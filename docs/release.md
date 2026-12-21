@@ -4,12 +4,9 @@ A release of Bifrost is a signed, notarised build of the app, published on the R
 Bifrost repo on GitHub together with the files that let installed copies update themselves, and,
 when you ask for them, the two npm packages module authors build with. The Release workflow
 (`.github/workflows/release.yml`) builds it on GitHub runners, and a person starts it by hand. This
-page explains how a release runs, how the npm packages go out, how the first native release takes
-over from the Electron app (the bridge), how that handover is checked, and which steps are still
-left for you and for the cutover commit.
-
-These workflows only run once the native code has replaced the Electron code in the Bifrost repo.
-Until then they wait here, ready for that commit.
+page explains how a release runs, how the npm packages go out, how to pull a release back, how the
+Electron copies that are still out there move to the native app (the bridge) and how each release
+checks that they can, and the one-time set-up behind it all.
 
 ## What a release publishes
 
@@ -22,9 +19,8 @@ Each release publishes four files:
 | `latest-mac.yml` | The update feed that the Electron app reads. |
 | `appcast.xml` | The update feed that the native app reads. |
 
-Later native releases carry the Electron feed and the ZIP as well. An Electron copy that's switched
-off during the first native release looks at whichever release is newest when it next checks, so
-the Electron feed has to stay for as long as an Electron copy might still be out there.
+An Electron copy looks at whichever release is newest when it next checks, however long ago it last
+ran, so every release has to carry the Electron feed for as long as one might still be out there.
 
 A release can also publish the module framework, `@bifrost-modules/module-framework`, and the
 scaffold, `@bifrost-modules/create-module`, to npm at the app's version, but only when you tick
@@ -40,17 +36,8 @@ Any other type, and a merge commit, gives no release. A commit counts as breakin
 a `!` (`feat!: ...`) or its message has a `BREAKING CHANGE:` footer. The tags have the form
 `v1.2.3`.
 
-The first native release is 1.0.0 (user decision, 2026-11-18), and nothing hard-codes that number.
-The last Electron release is v0.9.0, and the cutover commit is a breaking change, so
-semantic-release goes from 0.9.0 to 1.0.0 by its normal rules. After that, a fix gives 1.0.1, a
-feature 1.1.0 and the next breaking change 2.0.0. So the cutover commit message must have both the
-`!` and the footer, like this:
-
-```text
-feat!: replace the Electron app with the native app
-
-BREAKING CHANGE: Bifrost is now a native macOS app.
-```
+So after 1.7.0, a fix gives 1.7.1, a feature 1.8.0 and a breaking change 2.0.0. The last Electron
+release was v0.9.0, and every version from 1.0.0 on is the native app.
 
 The app's version (`CFBundleShortVersionString`) and its build number (`CFBundleVersion`) are both
 the semantic-release version, for example 1.0.1. Sparkle decides whether an update is newer by
@@ -221,8 +208,7 @@ A dry run goes through the first three jobs and npm-pack, with the next version,
 when no release is due. Its notes are the full notes of the dry run, or only the summary when no
 release is due. It keeps the files and the two npm tarballs as downloads on the workflow run for
 seven days, and makes no tag, no release and nothing on npm, whatever `publish_npm` says. Start
-with a dry run before each release, and never skip it before the first native one or the first one
-that publishes to npm.
+with a dry run before each release, and never skip it before the first one that publishes to npm.
 
 Every action in the workflows is pinned to the commit SHA of a release, with the tag in a comment
 beside it, because a tag can be moved. To update an action, look up the commit of its new tag and
@@ -354,6 +340,55 @@ change, and not something the workflow does today.
   stops with nothing published when it's newer than the run's version, or when npm can't say what
   it is.
 
+## Pulling a release back
+
+When a release turns out to be bad, turn it back into a draft straight away, so no more Macs get it,
+and then fix it with a new release:
+
+```sh
+gh release edit v<version> -R Keane54/bifrost --draft=true
+gh release view -R Keane54/bifrost
+```
+
+A draft isn't public, so GitHub's newest release is the one before it again, which the second
+command shows. The README's DMG link and both update feeds follow it, as they all read
+`releases/latest`, and the app's Release notes leave drafts out. The tag stays, and should.
+
+That stops the update spreading, but it doesn't take it off a Mac that has it. The feed then offers
+the older version, and Sparkle never installs one that's older than the app it's in, so those
+copies stay where they are until something newer comes out. One that had already downloaded the
+update can still install it when Bifrost quits.
+
+So the way out is forward. Fix it on `main`, or revert the commit, and start the Release workflow
+again: semantic-release counts from the tag of the pulled release, so after 1.8.0 the next fix is
+1.8.1, and every copy takes it. Its notes only cover the commits since that tag, so use the summary
+to say what the pulled release brought as well. If the pulled release has a row in
+`modules/protocol/releases.json`, keep it, and if it doesn't have one yet, add it as usual, as some
+Macs run that version and the next release's check goes by its tag.
+
+If the release published the npm packages too, npm's `latest` still points at them, and drafting
+the GitHub release doesn't change that. If the run is still waiting for the `npm` approval, press
+Reject and nothing goes up. Otherwise put both packages back to the last good version npm has, the
+scaffold first so nobody makes a new module that pins the bad framework:
+
+```sh
+npm login
+npm view @bifrost-modules/create-module versions
+npm dist-tag add @bifrost-modules/create-module@<last good version> latest
+npm dist-tag add @bifrost-modules/module-framework@<last good version> latest
+npm deprecate @bifrost-modules/create-module@<version> "Pulled, use another version."
+npm deprecate @bifrost-modules/module-framework@<version> "Pulled, use another version."
+```
+
+If npm has no earlier version worth going back to, as when the bad release is the first that
+published, leave `latest` where it is, deprecate both and fix forward.
+
+Don't unpublish them: npm never takes the same version again, and a module that pins that framework
+would stop installing. Don't re-run the pulled release's npm-publish job either, as it would put up
+whichever package was missing and move `latest` onto it. A module already built with the bad
+framework carries it in its own `module.js`, so its author has to update the framework and release
+the module again. The next release that publishes to npm moves `latest` on by itself.
+
 ## The bridge
 
 The installed Electron copies update with electron-updater 6.8.11, which hands the install to
@@ -362,8 +397,7 @@ names, check its size and its SHA-512 hash, and hand it to Squirrel.Mac. Squirre
 ZIP, takes the app inside that has the same bundle ID as the running app, and installs it only if
 it meets the running app's designated code requirement: in practice, the same bundle ID signed by
 the same Developer ID team. The native release app has the Electron app's bundle ID and is signed
-by the same team, so the first native release is the bridge on its own, and no extra Electron
-release is needed.
+by the same team, so any native release can take an Electron copy's place.
 
 The bridge must never reach a Mac older than macOS 26 (user decision, 2026-11-15), and
 `latest-mac.yml` says so in `minimumSystemVersion`. electron-updater compares that value with the
@@ -381,34 +415,17 @@ Sparkle on in the release app when both are there.
 
 ## The bridge check
 
-The bridge check takes the place of a rehearsal with two test releases (user decision,
-2026-11-18), because with two users, two test releases cost more than a failed update does. It has
-three steps.
+Every release and every dry run checks that an Electron copy would still accept the update, in two
+steps, and neither needs a published release:
 
-1. CI compares the code requirements. Every release and every dry run downloads the update ZIP
-   of the last Electron release (`BRIDGE_FROM_TAG` in `release.yml`, now `v0.9.0`), checks that it
-   really holds an Electron app (`electron-app.sh`), and reads that app's designated requirement
-   with `codesign`. Then it unpacks the new ZIP the way Squirrel.Mac does and checks the app inside
-   against that requirement with `codesign --verify --deep --strict --test-requirement`. The job
-   fails if the new app doesn't meet it. This step needs no release.
-2. CI builds the update files. It writes the update ZIP and `latest-mac.yml` in the form that
-   electron-updater reads. A dry run gives you both to look at.
-3. You update your own Mac first. As soon as the release is published, open Electron Bifrost on
-   your Mac and click "Check for updates" in Settings > Updates. The update should download, and
-   after the restart the native app should open in its place and import your data. The other Macs
-   check 10 seconds after Bifrost starts and then every hour, and they install a downloaded update
-   only when Bifrost quits or restarts, so there's a little time to react.
-
-If the update fails on your Mac, Electron Bifrost keeps running and keeps its data. Turn the
-release back into a draft straight away, so the other Macs don't get it:
-
-```sh
-gh release edit v1.0.0 -R Keane54/bifrost --draft=true
-```
-
-With the release a draft, the newest published release is v0.9.0 again, so the Electron copies see
-no update. On your own Mac, the fix is a manual install of the DMG. The other Macs wait for a fixed
-bridge, which is the next release: the tag `v1.0.0` stays, so a fix gives 1.0.1.
+1. The sign job compares the code requirements. It downloads the update ZIP of the last Electron
+   release (`BRIDGE_FROM_TAG` in `release.yml`, which is `v0.9.0`), checks that it really holds an
+   Electron app (`electron-app.sh`), and reads that app's designated requirement with `codesign`.
+   Then it unpacks the new ZIP the way Squirrel.Mac does and checks the app inside against that
+   requirement with `codesign --verify --deep --strict --test-requirement`. The job fails if the
+   new app doesn't meet it.
+2. It builds the update files. It writes the update ZIP and `latest-mac.yml` in the form that
+   electron-updater reads, and a dry run gives you both to look at.
 
 ## One-time steps
 
@@ -454,16 +471,17 @@ as a repository or organisation secret would undo that.
 
 The key pair exists: you made it on 2026-11-18. Its private key lives in your login Keychain and in
 your backup, and its public key is in `Config/Release.xcconfig` as `SPARKLE_PUBLIC_KEY`. Keep the
-pair for good: once a native release is out, the installed apps only accept updates signed with the
-private key that matches the public key they were built with.
+pair for good, as the installed apps only accept updates signed with the private key that matches
+the public key they were built with.
 
 An xcconfig file treats `//` as the start of a comment, so a key containing `//` would be cut short
 without any error. If you ever paste in a new key, write each `//` as `/$()/`.
 `scripts/release/check-sparkle.sh` compares the key in the built app with the full line of the file,
 and CI and every release run it.
 
-What's left is to put the private key into its secret. Run these on the Mac whose Keychain holds the
-key, from the repo after a package resolve (a `check.sh` run does one):
+The Release workflow signs with the copy in the `SPARKLE_PRIVATE_KEY` secret. If you ever have to
+set that secret again, run these on the Mac whose Keychain holds the key, from the repo after a
+package resolve (a `check.sh` run does one):
 
 ```sh
 tools=.build/spm/artifacts/sparkle/Sparkle/bin
@@ -584,31 +602,3 @@ These tests cover everything that doesn't need a secret:
 
 Never run `build-app.sh` on a Mac: it builds the Release app, which has the Electron app's bundle
 ID. `prepare.sh` needs the signing secrets, so only the sign job runs it.
-
-## What the cutover commit changes
-
-The cutover commit replaces the Electron code in the Bifrost repo with this repo. On the release
-side, it has to:
-
-- use the message form above (`feat!:` with a `BREAKING CHANGE:` footer), so the first native
-  release is 1.0.0;
-- replace the Electron release files with these: `ci.yml` and `release.yml` take over,
-  `pr-title.yml` stays the same, and `electron-builder.yml`, `electron-builder.release.ts`,
-  `RELEASING.md` (this page replaces it), `scripts/verify-release.ts`, the TypeScript scripts in
-  `scripts/release/`, and the Electron `package.json`, `pnpm-lock.yaml` and `pnpm-workspace.yaml`
-  go, with the small `package.json` and lockfile of this repo in their place;
-- give the README an Install section with the DMG link
-  (`https://github.com/Keane54/bifrost/releases/latest/download/Bifrost-arm64.dmg`), and update the
-  parts that say the repo is local only and has no CI;
-- update the header of `scripts/check.sh`, which says it stands in for CI until cutover. Its
-  `refuse-release` step stays as it is: CI runs `check.sh`, whose Release build never sets
-  `BIFROST_CUTOVER`, so the smoke script must still refuse that app. Only the release workflow adds
-  the condition;
-- update the comments that say "before cutover" (in `StartGuard.swift`, `AppDelegate.swift`,
-  `scripts/check_rules.py` and `Config/Release.xcconfig`), since the rule itself stays: no build
-  configuration ever sets the condition;
-- keep `BRIDGE_FROM_TAG` at the newest Electron release (v0.9.0 unless another one comes first).
-
-Before the first native release, the secret `SPARKLE_PRIVATE_KEY` must be set, the first CI run on
-`macos-26` must pass (it also proves the Xcode pin and the sandboxed tests on the runner), and a
-dry run should pass.
