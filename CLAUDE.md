@@ -14,16 +14,18 @@ AppKit way, never as a copy of the TypeScript code.
   `test:types` and `test:coverage`, each run only part of it, so never take one of them passing for
   the whole workspace passing. Judge every Vitest run by its exit status, never its counts or the
   JSON's `success`: a type project whose tsc can't run fails the run while its tests still count as
-  passed.
+  passed. While you work, run the file you're changing, then its package's `--project`, and leave
+  `pnpm test` for the end, before you hand the work on. `test:changed` only follows imports, so it
+  misses tests that run your code in a child process or read it from a file.
 - The workspace's tests keep `node:assert/strict`, as they did under node:test, and new tests can
   use `expect`. Vite's loader runs the test files and is more forgiving than Node's, so a test that
   proves what real Node does (a child process, the CLI, a package's exports, the compiler, or code a
   generator writes) runs Node itself with `spawnSync(process.execPath, ...)`, asks
   `import.meta.resolve`, or has its project hand the files to Node with `server.deps.external`. A
-  child that runs Vitest leaves the `VITEST` variables out of its environment, and a test that runs
-  `scripts/pack.ts`, which clears and rebuilds `lib/`, goes in the `workspace:packages` or
-  `create-module` project, which run one file at a time after every other project;
-  test/vitest-config.test.ts lists those tests.
+  child that runs Vitest leaves the `VITEST` variables out of its environment. No test runs
+  `scripts/pack.ts`, which clears and rebuilds `lib/`: test/pack-first.ts packs both packages once,
+  before any test starts, and a test that needs them takes them with `inject('packed')` in a project
+  that names that global set-up, as test/vitest-config.test.ts checks.
 - Type tests are `*.test-d.ts` or `*.test-d.tsx` files that tsc checks in a `<package>:types`
   project rather than Node runs. Put every check, `@ts-expect-error` lines included, inside a named
   `test`, as an error outside one fails only the file. A type project's tsconfig extends the one its

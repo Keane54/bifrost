@@ -10,8 +10,8 @@ name: Minimum Node
 # newest 26.x, on macOS, so this job on Linux is also the only place dev runs on Linux, where
 # fs.watch is inotify rather than kqueue and FSEvents. modules/test/minimum-node-workflow.test.ts
 # holds the version to every package's engines and create-module's oldestNode, and the paths to
-# what the module tools and create-module's tests run on and read, from the Vitest config to pack.ts
-# and the framework's recording hook.
+# what the module tools and create-module's tests run on and read, from the Vitest config to
+# pack.ts, the global set-up that runs it and the framework's recording hook.
 #
 # Each action is pinned by the SHA of its commit, as in ci.yml, because a tag can move. The comment
 # gives the tag of that commit.
@@ -30,6 +30,7 @@ on:
       - modules/framework/test/fixtures/recording-hook.ts
       - modules/scripts/pack.ts
       - modules/scripts/seed-offline.ts
+      - modules/test/pack-first.ts
       - modules/test/workflow.ts
       - modules/vitest.config.ts
       - modules/vitest.setup.ts
@@ -49,6 +50,7 @@ on:
       - modules/framework/test/fixtures/recording-hook.ts
       - modules/scripts/pack.ts
       - modules/scripts/seed-offline.ts
+      - modules/test/pack-first.ts
       - modules/test/workflow.ts
       - modules/vitest.config.ts
       - modules/vitest.setup.ts

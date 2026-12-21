@@ -1,7 +1,8 @@
 // The module workspace's one Vitest config, with a project for each package's tests and one for
 // the workspace's own. Every test runs in Node and imports test, expect and vi itself, as globals
 // stay off. Spies, stubbed globals and env, and fake timers go back to normal between tests, so
-// nothing one test does reaches the next. Workers stay few, as builds share this machine and CI's.
+// nothing one test does reaches the next.
+import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
 import { configDefaults, defineConfig } from 'vitest/config'
@@ -81,18 +82,18 @@ const projects = [
   {
     test: {
       // pack.ts clears the framework's lib/ and builds it again, and host-check's tests and the
-      // framework's SDK tests read it, so a test that runs pack.ts is in this project or
-      // create-module's, which run one file at a time, each in a group of its own after every other
-      // project. test/vitest-config.test.ts holds the packing tests to that.
+      // framework's SDK tests read it, so no test runs it: test/pack-first.ts packs both packages
+      // once, before any test starts, and the tests that read them take them from there, in this
+      // project or create-module's, which name it. A project of its own keeps the packing out of a
+      // run of the workspace's other tests. test/vitest-config.test.ts holds the tests to that.
       name: 'workspace:packages',
       root: '.',
       include: ['test/packages.test.ts'],
-      // The set-up builds and packs both packages in about 3 s on a quiet machine, so a minute only
+      globalSetup: ['test/pack-first.ts'],
+      // The set-up unpacks both tarballs, in under a second on a quiet machine, so a minute only
       // stops a hang.
       testTimeout: 60_000,
       hookTimeout: 60_000,
-      fileParallelism: false,
-      sequence: { groupOrder: 1 },
     },
   },
   {
@@ -100,13 +101,12 @@ const projects = [
       name: 'create-module',
       root: 'create-module',
       ...packageTests,
+      // The clean-machine test installs a module from both packages as npm gets them, which
+      // test/pack-first.ts packs before any test starts.
+      globalSetup: ['../test/pack-first.ts'],
       // The scaffold and workflow tests take under a second on a quiet machine, and many times
       // that under load, so 30 s only stops a hang. The clean-machine tests set their own.
       testTimeout: 30_000,
-      // The clean-machine test packs both packages, as the packages test does, and installs a
-      // module offline, so the files run one at a time, in a group after the packages test's.
-      fileParallelism: false,
-      sequence: { groupOrder: 2 },
     },
   },
   {
@@ -154,11 +154,18 @@ const coveredSource = [
   ...new Set(projects.map(project => project.test.name.replace(/:.*$/, ''))),
 ].map(name => (name === 'workspace' ? 'scripts' : `${name}/src`))
 
+// CI's runners are small, so CI keeps two workers. On a Mac the tests spend most of their time on
+// child processes, git and the compiler, so more workers help until the machine is busy: on a
+// 10-core Mac six were as quick as eight and used less memory. So it's the cores less four, from
+// two up to eight. VITEST_MAX_WORKERS or --maxWorkers picks another number either way.
+const onCI = !['', '0', 'false'].includes(process.env.CI ?? '')
+const maxWorkers = onCI ? 2 : Math.min(8, Math.max(2, availableParallelism() - 4))
+
 export default defineConfig({
   test: {
     environment: 'node',
     globals: false,
-    maxWorkers: 2,
+    maxWorkers,
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,

@@ -14,7 +14,7 @@ import { onSignal, useFocus, usePanels } from '../src/client/index.ts'
 import { Panels } from '../src/client/panels.ts'
 import type { Op } from '../src/renderer/renderer.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
-import { idOf, record, settle } from './harness.ts'
+import { idOf, record, settle, waitFor } from './harness.ts'
 
 const h = React.createElement
 
@@ -160,11 +160,24 @@ test('aHookInAPanelKeepsItsStateWhileAnotherOpensAndCloses', async t => {
 
 test('useFocusHearsEachFocus', async t => {
   const heard: string[] = []
+  let current = ''
+  let gone = false
   let setLabel = (_label: string) => {}
   let setShown = (_shown: boolean) => {}
   // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener({ label }: { label: string }) {
     useFocus(panel => heard.push(`${label} ${panel}`))
+    // React runs a component's effects and their clean-ups in order, so each of these says
+    // useFocus's own has run.
+    React.useLayoutEffect(() => {
+      current = label
+    })
+    React.useEffect(
+      () => () => {
+        gone = true
+      },
+      [],
+    )
     return null
   }
   // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
@@ -185,13 +198,13 @@ test('useFocusHearsEachFocus', async t => {
 
   // The listener from the latest render is the one that runs.
   setLabel('second')
-  await settle()
+  await waitFor(() => current === 'second', 'the second render')
   signal('focus', 'main')
   assert.deepEqual(heard.slice(3), ['second main'])
 
   // Once the component has gone it hears nothing.
   setShown(false)
-  await settle()
+  await waitFor(() => gone, 'the listener to go')
   signal('focus', 'main')
   assert.equal(heard.length, 4)
 })

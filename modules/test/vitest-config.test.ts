@@ -5,13 +5,14 @@
 // tsconfig, so a file the tsconfig leaves out is found, never checked, and reported as passed.
 // Vitest's own search is asked for the files, and tsc for the program, so theirs are the rules
 // tested. The same goes for every other test file, which has to be in a program pnpm typecheck
-// checks, and for the tests that rebuild lib/, which have to run after every test that reads it.
+// checks, and for the packing that rebuilds lib/, which has to finish before any test reads it.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { availableParallelism } from 'node:os'
+import { join, relative, resolve, sep } from 'node:path'
 
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 import type { TestProject, TestSpecification, Vitest } from 'vitest/node'
 import { createVitest } from 'vitest/node'
 
@@ -117,6 +118,17 @@ test('everyTestFileIsInAProgramPnpmTypecheckChecks', async () => {
   })
 })
 
+// CI's runners keep two workers whatever the machine, and a run anywhere else takes the cores less
+// four, from two up to eight, unless VITEST_MAX_WORKERS picks another number.
+test.each([
+  { where: 'on CI', ci: 'true', workers: 2 },
+  { where: 'off CI', ci: '', workers: Math.min(8, Math.max(2, availableParallelism() - 4)) },
+])('theWorkersSuitWhereTheSuiteRuns ($where)', async ({ ci, workers }) => {
+  vi.stubEnv('CI', ci)
+  vi.stubEnv('VITEST_MAX_WORKERS', undefined)
+  await withSearch(vitest => assert.equal(vitest.config.maxWorkers, workers))
+})
+
 // Every test file in a test folder runs, in a subfolder too, such as the framework's test/eir, as a
 // project that only looked at the top of its folder would skip the rest and still pass. Folders of
 // fixtures are left out, as they only stand in for a module, and so is a test the type projects
@@ -148,25 +160,31 @@ test('everyTestFileInATestFolderIsFound', async () => {
 })
 
 // pack.ts clears the framework's lib/ and builds it again, and host-check's tests and the
-// framework's SDK tests read it, so each test that runs pack.ts is in a project that runs one file
-// at a time, in a group of its own after every project that doesn't pack. A new test that packs
-// goes on this list and in one of those projects.
-const packers = ['test/packages.test.ts', 'create-module/test/clean-machine.test.ts']
+// framework's SDK tests read lib/, so no test runs it: test/pack-first.ts packs both packages once,
+// as a global set-up, which Vitest finishes before any test starts, and a test that reads them
+// takes them from it with Vitest's inject, in a project that names that set-up. The check looks for
+// a test that builds pack.ts's path, or has pnpm run pack-all or build, which rebuilds lib/ too. A
+// module's own pnpm build is fine, and the clean-machine test runs it in the module's folder.
+const readers = ['create-module/test/clean-machine.test.ts', 'test/packages.test.ts']
+const packSetUp = join(workspace, 'test', 'pack-first.ts')
 
-test('theTestsThatPackRunAloneAfterTheTestsThatReadLib', async () => {
-  await withSearch((vitest, found) => {
-    const packing = found.filter(each => packers.includes(fileOf(each)))
-    assert.deepEqual(packing.map(fileOf).sort(), [...packers].sort())
-    const projects = new Set(packing.map(each => each.project))
-    const groups = [...projects].map(project => project.config.sequence.groupOrder)
-    assert.equal(new Set(groups).size, groups.length, `packing projects share a group: ${groups}`)
-    for (const project of projects) {
-      assert.equal(project.config.maxWorkers, 1, `${project.name} runs files side by side`)
-    }
-    const first = Math.min(...groups)
-    for (const project of vitest.projects.filter(each => !projects.has(each))) {
-      const group = project.config.sequence.groupOrder
-      assert.ok(group < first, `${project.name} runs in group ${group}, with or after pack.ts`)
+test('onlyTheGlobalSetUpRunsPackTs', async () => {
+  await withSearch((_, found) => {
+    const files = found.filter(each => !isTypeProject(each.project))
+    const code = (each: TestSpecification) => readFileSync(each.moduleId, 'utf8')
+    const rebuildsLib = [
+      /'scripts\/pack\.ts'|'scripts', 'pack\.ts'/,
+      /'pnpm',\s*\[[^\]]*'(?:pack-all|build)'[^\]]*\](?!,\s*folder\b)/,
+      /\(\s*['"`]pnpm [^'"`]*\b(?:pack-all|build)\b/,
+    ]
+    const running = files.filter(each => rebuildsLib.some(way => way.test(code(each))))
+    assert.deepEqual(running.map(fileOf), [])
+    const reading = files.filter(each => /\binject\(\s*'packed'\s*\)/.test(code(each)))
+    assert.deepEqual(reading.map(fileOf).sort(), readers)
+    for (const each of reading) {
+      const { globalSetup, root } = each.project.config
+      const setUps = [globalSetup].flat().map(path => resolve(root, path))
+      assert.ok(setUps.includes(packSetUp), `${each.project.name} doesn't run test/pack-first.ts`)
     }
   })
 })
