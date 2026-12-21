@@ -382,7 +382,7 @@ function check(options: ScaffoldOptions, folder: string): { id: string; name: st
 
 // private keeps a module off npm by accident, and every version is exact, so the module builds
 // with what it was tested with until the author changes one. The name has a prefix so a module
-// whose id is react or esbuild doesn't share a name with one of its own dependencies.
+// whose id is react or vite doesn't share a name with one of its own dependencies.
 function packageJSON(id: string, framework: string) {
   return {
     name: `bifrost-module-${id}`,
@@ -402,7 +402,6 @@ function packageJSON(id: string, framework: string) {
     devDependencies: {
       '@biomejs/biome': versions['@biomejs/biome'],
       '@types/react': versions['@types/react'],
-      esbuild: versions.esbuild,
       typescript: versions.typescript,
       vite: versions.vite,
     },

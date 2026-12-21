@@ -83,7 +83,6 @@ test('theIdComesFromTheFolderName', async t => {
     'bifrost-module.json',
     'biome.json',
     'package.json',
-    'pnpm-workspace.yaml',
     'sample-data.json',
     'src/module.tsx',
     'test/module.test.ts',
@@ -163,7 +162,7 @@ test('aFolderThatCantBeAnIdAsksForOne', async t => {
 
 test('aModuleNamedLikeADependencyHasAPackageNameOfItsOwn', async t => {
   const root = tempFolder(t)
-  for (const id of ['react', 'esbuild', 'typescript']) {
+  for (const id of ['react', 'vite', 'typescript']) {
     const made = await scaffold({ folder: join(root, id), framework: '1.4.0' })
     const written = readJSON(join(made.folder, 'package.json'))
     assert.equal(written.name, `bifrost-module-${id}`)
@@ -465,7 +464,6 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   const framework = readJSON(join(workspace, 'framework', 'package.json'))
   assert.deepEqual(versions, {
     react: framework.peerDependencies.react,
-    esbuild: framework.peerDependencies.esbuild,
     vite: framework.peerDependencies.vite,
     typescript: root.devDependencies.typescript,
     '@types/react': root.devDependencies['@types/react'],
@@ -501,7 +499,6 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.deepEqual(made.devDependencies, {
     '@biomejs/biome': versions['@biomejs/biome'],
     '@types/react': versions['@types/react'],
-    esbuild: versions.esbuild,
     typescript: versions.typescript,
     vite: versions.vite,
   })
