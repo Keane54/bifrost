@@ -22,8 +22,9 @@ never share data. These checks run before anything else so that a wrong build st
 - The bundle ID decides the identity, and the development app's bundle ID ends in `.native-dev`.
   An app with no usable bundle ID doesn't start. A Debug build with a release identity doesn't
   start either, so it can never use the data folders of the release app.
-- The development app may always run. The release app runs only when the build sets the cutover
-  condition, and no build sets it before cutover.
+- The development app may always run. The release app runs only when its build set the
+  `BIFROST_CUTOVER` condition, which only the Release workflow does, so a Release build made any
+  other way refuses to start and never touches the data of the Bifrost you use.
 - The updater starts only for the release app, and only when it has a feed URL and a public key.
   The development app never updates itself.
 - The release app ignores `BIFROST_TEST_HOME`. In the development app, a test home that the app

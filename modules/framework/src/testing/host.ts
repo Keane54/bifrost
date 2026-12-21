@@ -52,6 +52,58 @@ export const prelude =
   const environment = { locale, timeZone };
   if (typeof inventory === 'string') environment.inventory = freeze(JSON.parse(inventory));
   globalThis.__bifrostEnvironment = Object.freeze(environment);
+  // JavaScriptCore's own default is US English in here, so each built-in that takes a
+  // locale gets the user's when the module gives it none. One the module does give goes on
+  // as it is, an empty list included. A Proxy leaves everything else about the built-in
+  // alone, and its handler has no prototype, so nothing a module puts on Object.prototype
+  // becomes a trap. A plain number or sort goes to a formatter made on its first use and
+  // kept, as JavaScriptCore keeps its own, since one for each call is many times slower.
+  const { apply, construct } = Reflect;
+  const localise = (owner, name, { at = 0, kind, once } = {}) => {
+    const fill = (args) => {
+      if (args[at] === undefined) args[at] = locale;
+      return args;
+    };
+    const value = new Proxy(owner[name], {
+      __proto__: null,
+      apply: (target, self, args) =>
+        typeof self === kind && args[at] === undefined && args[at + 1] === undefined
+          ? once(self, args[0])
+          : apply(target, self, fill(args)),
+      construct: (target, args, made) => construct(target, fill(args), made),
+    });
+    Object.defineProperty(owner, name, { value });
+    return value;
+  };
+  const localiseAll = () => {
+    const { NumberFormat, Collator } = Intl;
+    let format;
+    let compare;
+    const numbers = (value) => (format ??= new NumberFormat(locale).format)(value);
+    const strings = (a, b) => (compare ??= new Collator(locale).compare)(a, b);
+    for (const name of Object.getOwnPropertyNames(Intl)) {
+      if (typeof Intl[name].supportedLocalesOf !== 'function') continue;
+      const value = localise(Intl, name);
+      Object.defineProperty(value.prototype, 'constructor', { value });
+    }
+    for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+      localise(Date.prototype, name);
+    }
+    localise(Number.prototype, 'toLocaleString', { kind: 'number', once: numbers });
+    localise(BigInt.prototype, 'toLocaleString');
+    localise(Array.prototype, 'toLocaleString');
+    localise(Object.getPrototypeOf(Uint8Array.prototype), 'toLocaleString');
+    const sort = { at: 1, kind: 'string', once: strings };
+    localise(String.prototype, 'localeCompare', sort);
+    localise(String.prototype, 'toLocaleLowerCase');
+    localise(String.prototype, 'toLocaleUpperCase');
+  };
+  // With a locale JavaScriptCore doesn't take, its own default stays and the module starts.
+  let known = false;
+  try {
+    known = Intl.DateTimeFormat.supportedLocalesOf(locale).length > 0;
+  } catch {}
+  if (known) localiseAll();
   // Each waiting call keeps its promise's resolve and reject here until its result comes.
   const calls = new Map();
   const refusal = (code, message) => Object.assign(new Error(message), { code });

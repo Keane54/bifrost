@@ -43,8 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private static let isDebugBuild = false
     #endif
 
-    /// True only in a build that sets the condition BIFROST_CUTOVER. No build configuration
-    /// sets it before cutover. Thus the release build does not run before cutover.
+    /// True only in a build that sets the condition BIFROST_CUTOVER, which only the Release
+    /// workflow does. No build configuration sets it, so any other Release build refuses to start.
     #if BIFROST_CUTOVER
     private static let isCutoverBuild = true
     #else

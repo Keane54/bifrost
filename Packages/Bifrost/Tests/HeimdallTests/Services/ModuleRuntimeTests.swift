@@ -1054,8 +1054,8 @@ private let environmentProbe = Data(
     }));
     """.utf8)
 
-// A module whose first line says how plain toLocaleString() and Intl come out, with no locale
-// given, beside the same calls given the locale __bifrostEnvironment holds, or null for a locale
+// A module whose first line says how dates, numbers and a sort come out when the module gives no
+// locale, beside the same calls given the locale __bifrostEnvironment holds, or null for a locale
 // JavaScript turns down.
 private let localeProbe = Data(
     """
@@ -1063,9 +1063,15 @@ private let localeProbe = Data(
     const seen = (locale) => {
       try {
         return {
-          date: day.toLocaleDateString(locale), number: (1234567.891).toLocaleString(locale),
-          whole: day.toLocaleString(locale),
+          date: day.toLocaleDateString(locale), time: day.toLocaleTimeString(locale),
+          whole: day.toLocaleString(locale), number: (1234567.891).toLocaleString(locale),
+          percent: (0.256).toLocaleString(locale, { style: 'percent', minimumFractionDigits: 1 }),
+          big: 1234567n.toLocaleString(locale),
+          list: [1234.5, day].toLocaleString(locale),
+          typed: new Float64Array([1234.5]).toLocaleString(locale),
           month: new Intl.DateTimeFormat(locale, { month: 'long' }).format(day),
+          sorted: [...'z\u{E4}Za\u{E9}eo'].sort((a, b) => a.localeCompare(b, locale)).join(''),
+          upper: 'i'.toLocaleUpperCase(locale), lower: 'I'.toLocaleLowerCase(locale),
         };
       } catch {
         return null;
@@ -1073,7 +1079,112 @@ private let localeProbe = Data(
     };
     const { locale } = __bifrostEnvironment;
     const [plain, given] = [seen(undefined), seen(locale)];
-    console.log('locale ' + JSON.stringify({ locale, plain, given }));
+    const intl = Intl.DateTimeFormat().resolvedOptions().locale;
+    const empty = [day.toLocaleDateString([]), (1234.5).toLocaleString([])];
+    console.log('locale ' + JSON.stringify({ locale, plain, given, intl, empty }));
+    """.utf8)
+
+// A module that tries every function it can reach with a locale JavaScript turns down, and logs the
+// ones that read it, each with the argument it was in.
+private let localeWalk = Data(
+    """
+    const bad = 'not a tag!';
+    const receivers = [undefined, new Date(0), 1, 1n, [1], new Uint8Array([1]), 'a'];
+    const reads = (f, at) => receivers.some((receiver) => [Reflect.apply, Reflect.construct].some(
+      (run) => [undefined, { type: 'region' }].some((options) => {
+        const args = at === 0 ? [bad, options] : ['b', bad, options];
+        try {
+          if (run === Reflect.apply) run(f, receiver, args);
+          else run(f, args);
+        } catch (error) {
+          return error instanceof RangeError && error.message.includes('invalid language tag');
+        }
+        return false;
+      })));
+    const own = /^(set|clear)Timeout$|^queueMicrotask$|^console$|^__bifrost/;
+    const seen = new Set();
+    const found = [];
+    const walk = (value, path) => {
+      if (Object(value) !== value || seen.has(value)) return;
+      seen.add(value);
+      if (typeof value === 'function') {
+        const at = [0, 1].find((index) => reads(value, index));
+        if (at !== undefined) found.push(`${path.join('.')} ${at}`);
+      }
+      for (const key of Reflect.ownKeys(value)) {
+        if (path.length === 0 && own.test(String(key))) continue;
+        const property = Object.getOwnPropertyDescriptor(value, key);
+        for (const next of [property.value, property.get, property.set]) {
+          walk(next, [...path, String(key)]);
+        }
+      }
+    };
+    walk(Object.getPrototypeOf(Uint8Array), ['TypedArray']);
+    walk(globalThis, []);
+    console.log('walk ' + JSON.stringify({ found: found.sort() }));
+    """.utf8)
+
+// A module that describes the built-ins that take a locale in all the ways a module could look at
+// them, apart from the locale they use.
+private let builtInShapes = Data(
+    """
+    const attempt = (run) => {
+      try {
+        return String(run());
+      } catch (error) {
+        return error.constructor.name;
+      }
+    };
+    const shape = (owner, name) => {
+      const { value, ...flags } = Object.getOwnPropertyDescriptor(owner, name);
+      return {
+        flags, name: value.name, length: value.length, type: typeof value,
+        keys: Reflect.ownKeys(value).map(String).sort(),
+        parent: Object.getPrototypeOf(value) === Function.prototype,
+        made: attempt(() => typeof new value()),
+        called: attempt(() => typeof value()),
+        wrong: attempt(() => value.call({ toString: () => 'x' }, 'en')),
+        german: attempt(() => value.call(name === 'localeCompare' ? 'a' : 1234.5, 'de')),
+      };
+    };
+    const shapes = {};
+    const typed = Object.getPrototypeOf(Uint8Array.prototype);
+    for (const [owner, names] of Object.entries({
+      Date: ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'],
+      Number: ['toLocaleString'], BigInt: ['toLocaleString'], Array: ['toLocaleString'],
+      String: ['localeCompare', 'toLocaleLowerCase', 'toLocaleUpperCase'],
+    })) for (const name of names) {
+      shapes[`${owner}.${name}`] = shape(globalThis[owner].prototype, name);
+    }
+    shapes.typed = shape(typed, 'toLocaleString');
+    const options = { DisplayNames: { type: 'region' } };
+    for (const name of Object.getOwnPropertyNames(Intl)) {
+      const Made = Intl[name];
+      if (typeof Made.supportedLocalesOf !== 'function') continue;
+      const Sub = class extends Made { extra() { return 'extra'; } };
+      const [made, sub] = [new Made('de', options[name]), new Sub('de', options[name])];
+      const { value, ...flags } = Object.getOwnPropertyDescriptor(Made.prototype, 'constructor');
+      shapes[name] = {
+        ...shape(Intl, name), constructorFlags: flags, constructorIsIt: value === Made,
+        instance: made instanceof Made, madeBy: made.constructor === Made,
+        prototype: Object.getPrototypeOf(made) === Made.prototype,
+        sub: [sub instanceof Sub, sub instanceof Made, sub.extra(), sub.constructor === Sub],
+        german: [made, sub].map((each) => each.resolvedOptions().locale),
+        supported: [Made.supportedLocalesOf(), Sub.supportedLocalesOf(['de', 'zz'])],
+        tag: Object.prototype.toString.call(made),
+      };
+    }
+    shapes.nothing = attempt(() => String.prototype.localeCompare.call(null, 'a'));
+    shapes.symbol = attempt(() => 'a'.localeCompare(Symbol('b')));
+    shapes.missing = 'undefined'.localeCompare();
+    shapes.boxed = Object(1).toLocaleString('en');
+    shapes.zero = (-0).toLocaleString('en');
+    shapes.empty = [(1234.5).toLocaleString([]), new Date(0).toLocaleString([])];
+    shapes.canonical = [Intl.getCanonicalLocales(), attempt(() => new Intl.Locale())];
+    for (const [name, value] of Object.entries(shapes)) {
+      console.log(`shape ${name} ${JSON.stringify(value)}`);
+    }
+    console.log('shaped');
     """.utf8)
 
 // A module with one text field and a button. It logs each event with its seq, and answers an edit
@@ -1110,22 +1221,29 @@ private let callFlood = Data(
     });
     """.utf8)
 
-// A user's locale, and the day, the number and the month a module should show for it.
+// A user's locale, with the day a module should show for it and, where macOS versions agree on it,
+// the number.
 private struct LocaleCase: Sendable, CustomTestStringConvertible {
     let locale: String
     let date: String
-    let number: String
-    let month: String
+    let number: String?
 
     var testDescription: String { locale }
 
     static let all = [
-        LocaleCase(
-            locale: "en-GB", date: "21/12/2026", number: "1,234,567.891", month: "December"),
-        LocaleCase(
-            locale: "de-DE", date: "21.12.2026", number: "1.234.567,891", month: "Dezember"),
-        LocaleCase(
-            locale: "en-US", date: "12/21/2026", number: "1,234,567.891", month: "December"),
+        LocaleCase(locale: "en-GB", date: "21/12/2026", number: "1,234,567.891"),
+        LocaleCase(locale: "de-DE", date: "21.12.2026", number: "1.234.567,891"),
+        LocaleCase(locale: "en-US", date: "12/21/2026", number: "1,234,567.891"),
+        LocaleCase(locale: "en-IN", date: "21/12/2026", number: "12,34,567.891"),
+        LocaleCase(locale: "en-NZ", date: "21/12/2026", number: "1,234,567.891"),
+        LocaleCase(locale: "en-ZA", date: "2026/12/21", number: nil),
+        LocaleCase(locale: "en-DE", date: "21.12.2026", number: "1.234.567,891"),
+        LocaleCase(locale: "en-NL", date: "21/12/2026", number: "1.234.567,891"),
+        LocaleCase(locale: "es-PE", date: "21/12/2026", number: "1,234,567.891"),
+        LocaleCase(locale: "es-GT", date: "21/12/2026", number: "1,234,567.891"),
+        // Swedish sorts its last letters after z, and Turkish has a capital of its own for i.
+        LocaleCase(locale: "sv-SE", date: "2026-12-21", number: nil),
+        LocaleCase(locale: "tr-TR", date: "21.12.2026", number: "1.234.567,891"),
     ]
 }
 
@@ -1200,29 +1318,94 @@ struct ModuleRuntimeRealHostTests {
         #expect(older["inventory"] == .null)
     }
 
-    // Plain toLocaleString() and Intl come out in the user's locale, the same as when a module
-    // passes the locale itself. The host's self-test has to pass before any of this runs.
+    // Dates, times, numbers and sorts come out in the user's locale when the module gives none, the
+    // same as when it passes the locale itself. An empty list isn't none, so it still gets US
+    // English. The host's self-test has to pass before any of this runs.
     @Test(arguments: LocaleCase.all)
-    fileprivate func plainDatesAndNumbersFollowTheUsersLocale(_ user: LocaleCase) async throws {
+    fileprivate func theUsersLocaleIsTheDefault(_ user: LocaleCase) async throws {
         let seen = try await line("locale ", from: localeProbe, locale: user.locale)
         #expect(seen["locale"] == .string(user.locale))
-        guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
+        #expect(seen["intl"] == .string(user.locale))
+        guard case .object(let plain)? = seen["plain"], case .object(let given)? = seen["given"]
+        else { throw Unreadable() }
+        for (name, value) in given { #expect(plain[name] == value, "\(name)") }
         #expect(plain["date"] == .string(user.date))
-        #expect(plain["number"] == .string(user.number))
-        #expect(plain["month"] == .string(user.month))
-        #expect(seen["plain"] == seen["given"])
+        if let number = user.number { #expect(plain["number"] == .string(number)) }
+        if user.locale == "sv-SE" { #expect(plain["sorted"] == .string("ae\u{E9}ozZ\u{E4}")) }
+        if user.locale == "tr-TR" { #expect(plain["upper"] == .string("\u{130}")) }
+        #expect(seen["empty"] == .array([.string("12/21/2026"), .string("1,234.5")]))
     }
 
     // A locale that's empty, odd or unknown never stops a module starting. Dates and numbers then
     // come out in US English, as JavaScriptCore has them with no locale to go by, and the module
     // still gets the text as Bifrost sent it.
-    @Test(arguments: ["", "not a locale!", "zz-ZZ", "e\u{301}n-GB", "x-private"])
+    @Test(arguments: ["", "not a locale!", "zz-ZZ", "en_GB", "e\u{301}n-GB", "x-private"])
     func aLocaleTheHostCantUseStillStartsTheModule(_ locale: String) async throws {
         let seen = try await line("locale ", from: localeProbe, locale: locale)
         #expect(seen["locale"] == .string(locale))
         guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
         #expect(plain["date"] == .string("12/21/2026"))
         #expect(plain["number"] == .string("1,234,567.891"))
+    }
+
+    // Everything in this macOS's JavaScriptCore that takes a locale, found by trying each function
+    // a module can reach. All of it uses the user's by default, which the test above checks for the
+    // methods and this one for Intl, apart from supportedLocalesOf, getCanonicalLocales and
+    // Intl.Locale, which have no default. One that's new here isn't in the host's prelude yet.
+    @Test func everyBuiltInThatTakesALocaleIsKnown() async throws {
+        let formats = [
+            "Collator", "DateTimeFormat", "DisplayNames", "DurationFormat", "ListFormat",
+            "NumberFormat", "PluralRules", "RelativeTimeFormat", "Segmenter",
+        ]
+        let methods = [
+            "Array.prototype.toLocaleString 0", "BigInt.prototype.toLocaleString 0",
+            "Date.prototype.toLocaleDateString 0", "Date.prototype.toLocaleString 0",
+            "Date.prototype.toLocaleTimeString 0", "Number.prototype.toLocaleString 0",
+            "String.prototype.localeCompare 1", "String.prototype.toLocaleLowerCase 0",
+            "String.prototype.toLocaleUpperCase 0", "TypedArray.prototype.toLocaleString 0",
+        ]
+        let others = ["Intl.Locale 0", "Intl.getCanonicalLocales 0"]
+        let intl = formats.flatMap { ["Intl.\($0) 0", "Intl.\($0).supportedLocalesOf 0"] }
+        let walked = try await line("walk ", from: localeWalk, locale: "en-NZ")
+        guard case .array(let found)? = walked["found"] else { throw Unreadable() }
+        let known = (methods + others + intl).sorted().map(WireValue.string)
+        #expect(found.sorted { "\($0)" < "\($1)" } == known.sorted { "\($0)" < "\($1)" })
+        let probe = Data(
+            """
+            const options = { DisplayNames: { type: 'region' } };
+            console.log('intl ' + JSON.stringify(Object.fromEntries(
+              Object.getOwnPropertyNames(Intl).filter((name) => Intl[name].supportedLocalesOf)
+                .map((name) => [name, [undefined, 'en-NZ'].map((locale) =>
+                  new Intl[name](locale, options[name]).resolvedOptions().locale)]))));
+            """.utf8)
+        let seen = try await line("intl ", from: probe, locale: "en-NZ")
+        #expect(seen.keys.sorted() == formats)
+        for (name, locales) in seen {
+            guard case .array(let pair) = locales else { throw Unreadable() }
+            #expect(pair.first == pair.last, "\(name)")
+        }
+    }
+
+    // Giving the built-ins the user's locale changes nothing else about them: a module sees what it
+    // sees from JavaScriptCore's own, which is what it has when the host can't use the locale.
+    @Test func theBuiltInsStillLookLikeThemselves() async throws {
+        let own = try await shapes(locale: "")
+        let host = try await shapes(locale: "en-NZ")
+        #expect(own.count == 26)
+        #expect(host == own)
+        let format = try #require(host.first { $0.hasPrefix("shape DateTimeFormat ") })
+        for part in [
+            #""called":"object""#, #""constructorIsIt":true"#, #""german":["de","de"]"#,
+            #""sub":[true,true,"extra",true]"#,
+        ] { #expect(format.contains(part), "\(format)") }
+    }
+
+    private func shapes(locale: String) async throws -> [String] {
+        let module = try start(builtInShapes, locale: locale)
+        let log = module.log
+        await waitUntil { log.values.contains("shaped") }
+        await module.stop()
+        return log.values.filter { $0.hasPrefix("shape ") }
     }
 
     // A field edit's seq reaches the module with its text, and comes back as the field's valueSeq,
