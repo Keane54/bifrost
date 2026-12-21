@@ -8,7 +8,7 @@
 // same file, and the loop inside the worker, which only runs there.
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 
-import type { Diagnose, ModuleDiagnostic, ModuleInput } from '../build/check.ts'
+import type { Diagnose, KeptCheck, ModuleInput } from '../build/check.ts'
 
 // What tells this file it's been started as the check's worker, rather than imported.
 const role = 'bifrost-module-check'
@@ -19,8 +19,7 @@ interface Request {
 }
 
 type Reply =
-  | { readonly id: number; readonly diagnostics: readonly ModuleDiagnostic[] }
-  | { readonly id: number; readonly failure: Failure }
+  ({ readonly id: number } & KeptCheck) | { readonly id: number; readonly failure: Failure }
 
 // An error a check threw, as plain data that crosses to the main thread: its name, its message and
 // its own fields, such as a compiler error's toolchain, which the command reads to tell the
@@ -32,14 +31,28 @@ interface Failure {
 }
 
 interface Waiting {
-  readonly resolve: (diagnostics: readonly ModuleDiagnostic[]) => void
+  readonly resolve: (checked: KeptCheck) => void
   readonly reject: (error: unknown) => void
+}
+
+// A check that never came back, as its worker stopped first, which a crash in the compiler would
+// do. It carries the worker's own error's message when it had one, and none otherwise, as what to
+// say about it is still to be approved, and the worker's exit code. It's the tools' failure, and
+// the next check gets a new worker.
+export class CheckWorkerStopped extends Error {
+  readonly exitCode: number
+
+  constructor(exitCode: number, cause: unknown) {
+    super(cause instanceof Error ? cause.message : '', { cause })
+    this.name = 'CheckWorkerStopped'
+    this.exitCode = exitCode
+  }
 }
 
 // The main thread's side: one worker, started on the first check and kept for the session, with
 // the environment the session started with rather than whatever the process has by then, as Vite
-// sets NODE_ENV in the process it builds in. A worker that stops, which a crash in the compiler
-// would do, fails the checks it had and is started again for the next one.
+// sets NODE_ENV in the process it builds in. A worker that stops fails the checks it had with a
+// CheckWorkerStopped, and is started again for the next one.
 export class CheckWorker {
   readonly #env: Readonly<Record<string, string>>
   readonly #waiting = new Map<number, Waiting>()
@@ -52,12 +65,17 @@ export class CheckWorker {
     this.#env = Object.fromEntries(Object.entries(env).filter(set))
   }
 
-  readonly diagnose: Diagnose = module =>
-    new Promise((resolve, reject) => {
+  // What the check found, and every file it read.
+  check(module: ModuleInput): Promise<KeptCheck> {
+    return new Promise((resolve, reject) => {
       const id = this.#next++
       this.#waiting.set(id, { resolve, reject })
       this.#started().postMessage({ id, module } satisfies Request)
     })
+  }
+
+  // What the check found, as a build's own check gives it.
+  readonly diagnose: Diagnose = async module => (await this.check(module)).diagnostics
 
   async close(): Promise<void> {
     const worker = this.#worker
@@ -75,19 +93,17 @@ export class CheckWorker {
       const waiting = this.#waiting.get(reply.id)
       this.#waiting.delete(reply.id)
       if ('failure' in reply) waiting?.reject(rebuilt(reply.failure))
-      else waiting?.resolve(reply.diagnostics)
+      else waiting?.resolve({ diagnostics: reply.diagnostics, files: reply.files })
     })
     let failure: unknown = null
     worker.on('error', error => {
       failure = error
     })
-    worker.on('exit', () => {
+    worker.on('exit', code => {
       if (this.#worker === worker) this.#worker = null
       const waiting = [...this.#waiting.values()]
       this.#waiting.clear()
-      // A worker that stopped without an error of its own fails its checks with no words, as
-      // what to say about it is still to be approved.
-      for (const each of waiting) each.reject(failure ?? new Error(''))
+      for (const each of waiting) each.reject(new CheckWorkerStopped(code, failure))
     })
     this.#worker = worker
     return worker
@@ -129,7 +145,7 @@ if (port !== null && (workerData as { role?: unknown } | null)?.role === role) {
   port.on('message', ({ id, module }: Request) => {
     queue = queue.then(async () => {
       try {
-        port.postMessage({ id, diagnostics: await compiler.diagnose(module) } satisfies Reply)
+        port.postMessage({ id, ...(await compiler.check(module)) } satisfies Reply)
       } catch (error) {
         port.postMessage({ id, failure: failureOf(error) } satisfies Reply)
       }

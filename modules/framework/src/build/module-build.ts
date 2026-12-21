@@ -13,7 +13,8 @@
 //
 // The dev command builds through this same path for every edit, with a session (BuildSession) that
 // changes where the check runs, which lock the publication uses and when a newer edit makes the
-// build outdated, and nothing about the order or what stops a build.
+// build outdated, and hears what the bundle read, and nothing about the order or what stops a
+// build.
 import { Buffer } from 'node:buffer'
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -103,7 +104,7 @@ async function bundleStep(
   { declared, fixture }: FixtureOptions,
 ): Promise<CheckedBundle> {
   const root = realpathSync.native(resolve(options.root))
-  const entry = options.entry ?? 'src/module.tsx'
+  const entry = options.entry ?? buildDefaults.entry
   const { out } = options
   const rule = {
     root,
@@ -273,6 +274,9 @@ export interface BuildSession {
   // Whether the build is still the one wanted, asked before it bundles and again before it
   // publishes. Once it isn't, the build throws an OutdatedBuild and publishes nothing.
   readonly current?: () => boolean
+  // Told what the bundle step read as soon as it's done, whether or not the build goes on to
+  // publish, so the dev command can watch what a refused build read as well.
+  readonly bundled?: (inputs: Readonly<Record<string, OwnedBy | null>>) => void
 }
 
 // A build a newer edit made outdated before it published, which says nothing, as the newer one's
@@ -294,13 +298,12 @@ export async function buildModuleWithInputs(
 ): Promise<BuiltWithInputs> {
   const started = performance.now()
   const root = resolve(options.root)
-  const entry = options.entry ?? 'src/module.tsx'
-  const manifestName = options.manifest ?? 'bifrost-module.json'
+  const { entry, manifest: manifestName, tsconfig } = buildFiles(options)
   const out = buildOutFolder(options)
 
   const manifest = readManifest(root, manifestName)
   const sample = readSampleData(root, options.sampleData)
-  const module = { root, manifest: manifestName, entry, tsconfig: options.tsconfig }
+  const module = { root, manifest: manifestName, entry, tsconfig }
   const folder = relative(root, out).split(sep).join('/')
   const allowUnchecked = options.allowUnchecked === true
   const heading = buildFailed(folder)
@@ -308,7 +311,12 @@ export async function buildModuleWithInputs(
     if (session.current?.() === false) throw new OutdatedBuild()
   }
   const checking = timed(() => checkModule(module, { folder, allowUnchecked }, session.diagnose))
-  const bundle = () => timed(() => bundleChecked({ root, entry, out, heading }))
+  const bundle = () =>
+    timed(async () => {
+      const checkedBundle = await bundleChecked({ root, entry, out, heading })
+      session.bundled?.(checkedBundle.inputs)
+      return checkedBundle
+    })
   // A build's own check holds this thread while it runs, so its bundle waits for it.
   let bundling = session.diagnose === undefined ? null : bundle()
   bundling?.catch(() => {})
@@ -369,13 +377,40 @@ async function timed<T>(work: () => Promise<T>): Promise<Timed<T>> {
   return { value, ms: performance.now() - started }
 }
 
+// The names a build reads and writes when its options leave them out, kept in one place, so the
+// dev command watches exactly the files a build reads.
+export const buildDefaults = Object.freeze({
+  entry: 'src/module.tsx',
+  manifest: 'bifrost-module.json',
+  sampleData: 'sample-data.json',
+  tsconfig: 'tsconfig.json',
+  out: 'dist',
+})
+
+// The files a build with these options reads and the folder it writes, from the module's folder.
+// The sample data is optional unless the options name it, but this is its name either way.
+export interface BuildFiles {
+  readonly entry: string
+  readonly manifest: string
+  readonly sampleData: string
+  readonly tsconfig: string
+  readonly out: string
+}
+
+export function buildFiles(options: BuildModuleOptions): BuildFiles {
+  return {
+    entry: options.entry ?? buildDefaults.entry,
+    manifest: options.manifest ?? buildDefaults.manifest,
+    sampleData: options.sampleData ?? buildDefaults.sampleData,
+    tsconfig: options.tsconfig ?? buildDefaults.tsconfig,
+    out: options.out ?? buildDefaults.out,
+  }
+}
+
 // The folder a build with these options writes, by its full path, refused as the build refuses it.
 export function buildOutFolder(options: BuildModuleOptions): string {
-  const root = resolve(options.root)
-  const entry = options.entry ?? 'src/module.tsx'
-  const manifestName = options.manifest ?? 'bifrost-module.json'
-  const sampleName = options.sampleData ?? 'sample-data.json'
-  return outFolder(root, options.out ?? 'dist', [entry, manifestName, sampleName])
+  const { entry, manifest, sampleData, out } = buildFiles(options)
+  return outFolder(resolve(options.root), out, [entry, manifest, sampleData])
 }
 
 // The build leaves only what it published in its out folder, so it has to be a folder of its own

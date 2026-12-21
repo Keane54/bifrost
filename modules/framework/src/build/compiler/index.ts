@@ -116,6 +116,8 @@ export interface CheckOptions {
   // Whether to give a fingerprint of what the check read, which reads each input it hasn't got in
   // memory once more, so it's only made when it's asked for.
   readonly fingerprint?: boolean
+  // Whether to give the full path of every file the check read, for a caller that watches them.
+  readonly files?: boolean
 }
 
 // What a check read, so a caller can tell later whether anything has changed since without
@@ -299,6 +301,9 @@ export interface Diagnostics {
   readonly diagnostics: readonly ModuleDiagnostic[]
   // What the check read, when it was asked for.
   readonly fingerprint?: Fingerprint
+  // Where the check read from, when it was asked for: every file its program held, every tsconfig
+  // its settings came from and the manifest, each by its full path, whatever the diagnostics say.
+  readonly files?: readonly string[]
 }
 
 export interface ModuleCompilerOptions {
@@ -308,9 +313,10 @@ export interface ModuleCompilerOptions {
 
 interface Inputs {
   readonly files: ProjectFiles
-  // The manifest's name from the module's folder, the manifest as the build's check took it, and
-  // the SHA-256 of the bytes it was read from.
+  // The manifest's name from the module's folder and its full path, the manifest as the build's
+  // check took it, and the SHA-256 of the bytes it was read from.
   readonly name: string
+  readonly manifestPath: string
   readonly manifest: Manifest
   readonly manifestSha256: string
 }
@@ -381,11 +387,14 @@ export class ModuleCompiler {
         session.baseline(this.#declarations(inputs.manifest).text)
         return session.diagnostics()
       })
-      if (options.fingerprint !== true) return checked
+      if (options.fingerprint !== true && options.files !== true) return checked
       const session = this.#session
       if (session === undefined) throw new Error('Module compiler internal error: no session.')
+      const files =
+        options.files === true ? { files: [...session.files(), inputs.manifestPath] } : {}
+      if (options.fingerprint !== true) return { ...checked, ...files }
       const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
-      return { ...checked, fingerprint: fingerprintOf(read, typescript) }
+      return { ...checked, ...files, fingerprint: fingerprintOf(read, typescript) }
     })
   }
 
@@ -597,6 +606,7 @@ export class ModuleCompiler {
         entry: file(module.entry ?? 'src/module.tsx'),
       },
       name: relative(root, manifestPath).split(sep).join('/'),
+      manifestPath,
       manifest: checked,
       manifestSha256: sha256(bytes),
     }

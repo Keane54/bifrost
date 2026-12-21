@@ -1,12 +1,14 @@
 // Tests the dev command's session (src/dev/dev.ts) and its check worker (src/dev/check-worker.ts)
 // in this process, on modules in temporary folders: each build is the build command's own, with
 // the same bytes, the same refusals and the folder left as it was; a build a newer edit overtakes
-// publishes nothing and exactly one more follows; the session holds the out folder's lock for its
-// life and never waits on it, while another writer waits or refuses; a failed write keeps the last
-// build and the session goes on; nothing in the out folder starts a build; each build starts from
-// the session's own environment; and the worker finds what the build's check finds while this
-// thread stays free. The command's own output is cli.test.ts's. Vitest runs this file as it is:
-// pnpm exec vitest run framework/test/dev.test.ts, from modules/.
+// publishes nothing and exactly one more follows, even when only the session's own look finds the
+// edit; an edit outside src that the check read is built, after a refused build too; the session
+// holds the out folder's lock for its life and never waits on it, while another writer waits or
+// refuses; a failed write keeps the last build and the session goes on; nothing in the out folder
+// starts a build; each build starts from the session's own environment; and the worker finds what
+// the build's check finds while this thread stays free. The command's own output, and a worker
+// that stops, are cli.test.ts's. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/dev.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -58,12 +60,13 @@ async function dev(root: string, options: Partial<DevOptions> = {}): Promise<Run
 
 const read = (root: string, name: string) => readFileSync(join(root, 'dist', name))
 
-// Saves the module's code as an editor's safe save does, so the watcher sees one change, never a
-// file cut short on its way to the new text.
-function save(root: string, text: string) {
-  const temporary = join(root, 'src', `.module.tsx.${process.pid}`)
+// Saves a file of the module, the code when it's left out, as an editor's safe save does, so the
+// watcher sees one change, never a file cut short on its way to the new text.
+function save(root: string, text: string, name = 'src/module.tsx') {
+  const path = join(root, name)
+  const temporary = join(path, '..', `.saving.${process.pid}`)
   writeFileSync(temporary, text)
-  renameSync(temporary, join(root, 'src', 'module.tsx'))
+  renameSync(temporary, path)
 }
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -174,6 +177,86 @@ test('oneSaveToldOfManyTimesGivesOneBuild', async () => {
     ['built', 'built'],
   )
   assert.match(read(root, publicationNames.code).toString(), /in place/)
+})
+
+// The session looks at the files once more before it bundles and before it publishes, so an edit
+// made while a build runs stops it even when no source tells of the edit: every one is held back
+// here, and the session's own look is all that finds it.
+test('anEditOnlyTheSessionsOwnLookFindsStillStopsTheBuild', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root, {
+    watch: { sources: { kqueue: false, fsevents: false, poll: false } },
+    hold: async generation => {
+      if (generation === 1) save(root, labelled('edited'))
+    },
+  })
+  const overtaken = await running.next()
+  assert.equal(overtaken.outcome, 'outdated')
+  built(await running.next())
+  assert.match(read(root, publicationNames.code).toString(), /edited/)
+  assert.deepEqual(
+    running.events.map(event => event.outcome),
+    ['outdated', 'built'],
+  )
+})
+
+// What the type check reads is watched as well as what the bundle reads, so an edit outside src is
+// built: here a fix to a file in lib after the check refused the first build for it, which never
+// went ahead to say what it read, and a change to a file only a type import reaches, which the
+// bundle never reads, and which now makes the module one a build refuses.
+const usesHelper = "import { label } from '../lib/helper.ts'\n__bifrostSend([label])\n"
+
+test('aFixOutsideSrcAfterARefusedBuildIsBuilt', async () => {
+  const root = tempModule(t, {
+    'src/module.tsx': usesHelper,
+    'lib/helper.ts': "export const label: number = 'one'\n",
+    'extra/more.ts': "export const more: number = 'two'\n",
+  })
+  const running = await dev(root)
+  const error = stopped(await running.next())
+  assert.equal(error.name, 'CheckError')
+  save(root, 'export const label: number = 1\n', 'lib/helper.ts')
+  built(await running.next())
+  // And a refused edit that first brings in another file outside src watches that one too.
+  save(root, "import { more } from '../extra/more.ts'\n__bifrostSend([more])\n")
+  assert.equal(stopped(await running.next()).name, 'CheckError')
+  save(root, 'export const more: number = 2\n', 'extra/more.ts')
+  built(await running.next())
+  assert.deepEqual(
+    running.events.map(event => event.outcome),
+    ['stopped', 'built', 'stopped', 'built'],
+  )
+})
+
+// A refused build never stops a file being watched, even one it didn't read itself, as a build
+// that's refused can stop short of what the next one will read.
+test('aRefusedBuildNeverStopsAFileBeingWatched', async () => {
+  const root = tempModule(t, {
+    'src/module.tsx': usesHelper,
+    'lib/helper.ts': 'export const label: number = 1\n',
+  })
+  const running = await dev(root)
+  built(await running.next())
+  save(root, typeError)
+  assert.equal(stopped(await running.next()).name, 'CheckError')
+  save(root, 'export const label: number = 2\n', 'lib/helper.ts')
+  assert.equal(stopped(await running.next()).name, 'CheckError')
+})
+
+test('aChangeToAFileOnlyTheCheckReadsIsBuilt', async () => {
+  const root = tempModule(t, {
+    'src/module.tsx':
+      "import type { Label } from '../types/label.ts'\nconst label: Label = 1\n" +
+      '__bifrostSend([label])\n',
+    'types/label.ts': 'export type Label = number\n',
+  })
+  const running = await dev(root)
+  const first = built(await running.next())
+  assert.deepEqual(Object.keys(first.inputs), ['src/module.tsx'])
+  save(root, 'export type Label = string\n', 'types/label.ts')
+  const error = stopped(await running.next())
+  assert.equal(error.name, 'CheckError')
+  await assert.rejects(buildModule({ root }), { name: 'CheckError' })
 })
 
 // Edits made while a build runs make it outdated: it publishes nothing, and exactly one more build

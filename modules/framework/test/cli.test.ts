@@ -441,6 +441,76 @@ test('devInJsonSaysTheToolsFailedWhenTypeScriptIsMissing', async () => {
   assert.equal(await ended, 0)
 })
 
+// A module Node loads first, through --import, that runs in the check's worker too and changes
+// what it does with the replies it sends: it stops the worker as it's about to send its stopAt-th
+// reply, as a crash in the compiler would, or with null, drops every reply, as a check that never
+// ends would.
+const workerHook = (stopAt: number | null) =>
+  `data:text/javascript,${encodeURIComponent(`
+import { isMainThread, parentPort, workerData } from 'node:worker_threads'
+if (!isMainThread && workerData?.role === 'bifrost-module-check') {
+  const send = parentPort.postMessage.bind(parentPort)
+  let replies = 0
+  parentPort.postMessage = (...message) => {
+    replies += 1
+    if (${stopAt === null}) return
+    if (replies === ${stopAt ?? 0}) process.exit(9)
+    return send(...message)
+  }
+}
+`)}`
+
+// dev in JSON with Node's own options first, as devCommand without them.
+function devWith(node: readonly string[], root: string) {
+  const child = spawn(process.execPath, [...node, cli, 'dev', '--json'], { cwd: root })
+  t.onTestFinished(() => void child.kill('SIGKILL'))
+  const output = { stdout: '' }
+  child.stdout.on('data', data => {
+    output.stdout += String(data)
+  })
+  const ended = new Promise<{ code: number | null; signal: string | null }>(resolve => {
+    child.on('exit', (code, signal) => resolve({ code, signal }))
+  })
+  const reports = () => lines(output.stdout).map(line => JSON.parse(line))
+  return { child, reports, ended }
+}
+
+// A check worker that stops under a build has that build tried again with a new worker, so the
+// edit is built rather than lost until the next save, and the worker after it goes on too. Here
+// each worker stops as it's about to send its second reply.
+test('devBuildsAgainWhenItsCheckWorkerStops', async () => {
+  const root = tempModule(t)
+  const running = devWith(['--import', workerHook(2)], root)
+  await until(() => running.reports().length === 1)
+  for (const label of ['one', 'two']) {
+    const count = running.reports().length
+    save(root, `__bifrostSend([['create', 1, 'Panel', { id: '${label}' }]])\n`)
+    await until(() => running.reports().length === count + 1)
+  }
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.deepEqual(
+    running.reports().map(report => report.outcome),
+    ['built', 'built', 'built'],
+  )
+  assert.match(readFileSync(join(root, 'dist', 'module.js'), 'utf8'), /two/)
+  running.child.kill('SIGINT')
+  assert.deepEqual(await running.ended, { code: 0, signal: null })
+})
+
+// When the new worker stops too, the build is the tools' failure, reported as one, and not dropped
+// without a word to an agent reading the JSON.
+test('devReportsABuildWhoseWorkersBothStop', async () => {
+  const root = tempModule(t)
+  const running = devWith(['--import', workerHook(1)], root)
+  await until(() => running.reports().length === 1)
+  const [report] = running.reports()
+  assert.equal(report.outcome, 'failed')
+  assert.equal(report.generation, 1)
+  assert.deepEqual(report.diagnostics, [{ message: '' }])
+  running.child.kill('SIGINT')
+  assert.deepEqual(await running.ended, { code: 0, signal: null })
+})
+
 test.each([
   { wrong: 'an unknown flag', args: ['dev', '--verbose'] },
   { wrong: 'something after it', args: ['dev', 'now'] },

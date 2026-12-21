@@ -10,22 +10,37 @@
 // overtakes is outdated: it stops at its next check, before it bundles or before it publishes, and
 // only the newest generation's build goes on to the out folder. A change while a build runs gives
 // exactly one more build once it's done, however many changes there were, and a burst of changes
-// waits for 20 ms of quiet before it starts one. After each build the watcher takes in the files
-// that build read, the input record, as well as the source folders, the manifest, the sample data
-// and the config files it always watches, and never the out folder.
+// waits for 20 ms of quiet before it starts one. A build whose check's worker stopped under it is
+// built once more with a new worker, rather than wait for the next edit.
+//
+// After each build the watcher takes in what that build read: the files the type check read,
+// leaving out anything in node_modules, as an install shows up in the lockfile and
+// node_modules/.modules.yaml, and the bundle's input record, with the top folders of the module's
+// own files among them as source folders. That's as well as src, the manifest, the sample data and
+// the config files it always watches, and never the out folder. A refused build only ever adds to
+// what's watched, as the files it read are the ones its fix will be in, and a build that went ahead
+// sets it afresh.
 //
 // Each build starts from the environment the session started with. Vite sets NODE_ENV to
 // production in the process it builds in, so the session puts it back after every build rather
 // than have the next one, or the check's worker, take Vite's value by accident. What the session
 // reports, it reports as data, and the command decides how each outcome reads.
+//
+// The session keeps the build code, Vite and the compiler it started with for its whole life, as
+// Node can't load a module again, so after the SDK is updated it has to be started again.
 import { realpathSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 
-import type { BuiltWithInputs } from '../build/module-build.ts'
-import { buildModuleWithInputs, buildOutFolder, OutdatedBuild } from '../build/module-build.ts'
+import type { BuildModuleOptions, BuiltWithInputs } from '../build/module-build.ts'
+import {
+  buildFiles,
+  buildModuleWithInputs,
+  buildOutFolder,
+  OutdatedBuild,
+} from '../build/module-build.ts'
 import type { HeldLock } from '../build/publish.ts'
 import { holdLock } from '../build/publish.ts'
-import { CheckWorker } from './check-worker.ts'
+import { CheckWorker, CheckWorkerStopped } from './check-worker.ts'
 import type { WatchOptions, WatchSet } from './watch.ts'
 import { watchModule } from './watch.ts'
 
@@ -64,26 +79,25 @@ export interface DevSession {
   close(): Promise<void>
 }
 
-// The files every session watches besides what the build read: the manifest, the sample data, the
-// tsconfig and what an install changes.
-const alwaysWatched = [
-  'bifrost-module.json',
-  'sample-data.json',
-  'tsconfig.json',
+// What an install changes, which every session watches beside the files a build reads.
+const installFiles = [
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   'node_modules/.modules.yaml',
 ]
 
-const entry = 'src/module.tsx'
-
 export async function startDev(options: DevOptions): Promise<DevSession> {
   const root = realpathSync.native(resolve(options.root))
-  const build = { root, allowUnchecked: options.allowUnchecked === true }
+  const build: BuildModuleOptions = { root, allowUnchecked: options.allowUnchecked === true }
   const out = buildOutFolder(build)
   const folder = relative(root, out).split(sep).join('/')
   const quiet = options.quiet ?? 20
+  const { entry, manifest, sampleData, tsconfig } = buildFiles(build)
+  // The files every session watches, by full path, whatever a build reads.
+  const always = [entry, manifest, sampleData, tsconfig, ...installFiles].map(name =>
+    resolve(root, name),
+  )
   // The environment the session started with, which every build and the worker start from.
   const env = { ...process.env }
   const lock: HeldLock = await holdLock(out, {
@@ -97,6 +111,8 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
   let timer: ReturnType<typeof setTimeout> | null = null
   let running: Promise<void> | null = null
   let closed = false
+  // What the builds so far read, by full path, which the watcher watches beside the files above.
+  let read = new Set<string>()
 
   const changed = () => {
     if (closed) return
@@ -109,39 +125,66 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
       start()
     }, quiet)
   }
-  const watcher = watchModule(watchSet(root, out, {}), changed, options.watch)
+  const watcher = watchModule(watchSet(root, out, always, read), changed, options.watch)
 
   const restoreEnv = () => {
     if (env.NODE_ENV === undefined) Reflect.deleteProperty(process.env, 'NODE_ENV')
     else process.env.NODE_ENV = env.NODE_ENV
   }
 
-  const buildOnce = async (generation: number) => {
-    const startedAt = Date.now()
-    const seen = seenAt ?? startedAt
-    seenAt = null
+  // One build of the generation, which gives back whether its check's worker stopped under it, so
+  // it can be built again.
+  const buildOnce = async (generation: number, startedAt: number, seen: number) => {
     const stamp = { generation, seenAt: seen, startedAt }
+    const reads = new Set<string>()
     // Looking again before each of the build's checks finds a change kqueue hasn't told of yet, so
     // the build stops rather than publish what it read before the change.
     const current = () => {
       watcher.look()
       return !closed && generation === wanted
     }
-    const diagnose = async (module: Parameters<CheckWorker['diagnose']>[0]) => {
-      const found = await worker.diagnose(module)
+    const diagnose = async (module: Parameters<CheckWorker['check']>[0]) => {
+      const checked = await worker.check(module)
+      for (const file of checked.files) {
+        if (!file.split(sep).includes('node_modules')) reads.add(file)
+      }
       await options.hold?.(generation)
-      return found
+      return checked.diagnostics
+    }
+    const bundled = (inputs: Readonly<Record<string, unknown>>) => {
+      for (const path of Object.keys(inputs)) reads.add(resolve(root, path))
     }
     try {
-      const built = await buildModuleWithInputs(build, { diagnose, lock, current })
+      const built = await buildModuleWithInputs(build, { diagnose, lock, current, bundled })
+      read = reads
       options.report({ ...stamp, outcome: 'built', built })
-      watcher.watch(watchSet(root, out, built.inputs), startedAt)
     } catch (error) {
-      if (error instanceof OutdatedBuild) options.report({ ...stamp, outcome: 'outdated' })
-      else options.report({ ...stamp, outcome: 'stopped', error })
+      read = new Set([...read, ...reads])
+      if (closed || error instanceof OutdatedBuild) {
+        options.report({ ...stamp, outcome: 'outdated' })
+      } else if (error instanceof CheckWorkerStopped) {
+        return error
+      } else {
+        options.report({ ...stamp, outcome: 'stopped', error })
+      }
     } finally {
       restoreEnv()
+      watcher.watch(watchSet(root, out, always, read), startedAt)
     }
+    return null
+  }
+
+  // A generation's build, and once more when its check's worker stopped under it, with the
+  // failure reported only if the second one's worker stops too.
+  const buildGeneration = async (generation: number) => {
+    const startedAt = Date.now()
+    const seen = seenAt ?? startedAt
+    seenAt = null
+    const stopped = await buildOnce(generation, startedAt, seen)
+    if (stopped === null || closed) return
+    const again = await buildOnce(generation, startedAt, seen)
+    if (again === null) return
+    options.report({ generation, seenAt: seen, startedAt, outcome: 'stopped', error: again })
   }
 
   // Builds the newest generation, and again while a newer one came during the build and nothing's
@@ -150,7 +193,7 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
     let built = 0
     while (!closed && built !== wanted && timer === null) {
       built = wanted
-      await buildOnce(built)
+      await buildGeneration(built)
     }
   }
   const start = () => {
@@ -179,18 +222,21 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
   }
 }
 
-// What the session watches after a build that read these inputs, by their paths from the module's
-// folder, null owning the module's own: every one of them, the files it always watches, and the
-// folders the module's own files are in at the top of the module, src always among them.
-function watchSet(root: string, out: string, inputs: Readonly<Record<string, unknown>>): WatchSet {
-  const files = new Set(
-    [...alwaysWatched, entry, ...Object.keys(inputs)].map(path => resolve(root, path)),
-  )
+// What the session watches: the files it always watches, what the builds so far read, and as
+// source folders, walked for new files, src and the top folder of every file read from inside the
+// module, other than node_modules, dot folders and the out folder.
+function watchSet(
+  root: string,
+  out: string,
+  always: readonly string[],
+  read: ReadonlySet<string>,
+): WatchSet {
+  const files = new Set([...always, ...read])
   const folders = new Set([join(root, 'src')])
-  for (const [path, owner] of Object.entries(inputs)) {
-    const [top, ...rest] = path.split('/')
-    if (owner !== null || rest.length === 0 || top === undefined) continue
-    if (top === '..' || top === 'node_modules' || top.startsWith('.')) continue
+  for (const path of read) {
+    const [top, ...rest] = relative(root, path).split(sep)
+    if (rest.length === 0 || top === undefined) continue
+    if (top === '..' || top === 'node_modules' || top.startsWith('.') || top === '') continue
     const folder = join(root, top)
     if (folder !== out) folders.add(folder)
   }
