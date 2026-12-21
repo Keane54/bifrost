@@ -1155,18 +1155,23 @@ unaffected. To take them out too, revert these as well, in this order, and run t
 commands again:
 
 ```sh
-git revert --no-edit 42873d33 4b0abb85 c308d6b1 6a660660 af139301
+git revert --no-edit 6439125a 2e8b6f01 42873d33 4b0abb85 c308d6b1 6a660660 af139301
 ```
 
 | Commit | Subject |
 | --- | --- |
+| 6439125a | docs: put right the details the D2 review found in the module guide |
+| 2e8b6f01 | docs: bring the module guide and the READMEs up to the workflow that ships |
 | 42873d33 | test(framework): say test trips the Vitest refusal in its own process |
 | 4b0abb85 | fix(framework): refuse every form Vitest reads test's kept options by |
 | c308d6b1 | docs(framework): say test runs the module's own Vitest without leaning on the scaffold |
 | 6a660660 | feat(framework): add bifrost-module test, which runs Vitest with the config the SDK ships |
 | af139301 | feat(framework): add bifrost-module analyze, with each package's estimated bytes |
 
-The first three are fixes to what the fourth adds, so they go first.
+The first two rewrote lines in the framework's README and this guide next to the ones test and
+analyze brought, so they go first, and they take the guide's table of codes, its notes on fix and
+dev and the scaffold README's command list with them, which is fine, as that list names analyze.
+The next three are fixes to what the sixth adds, so they come before it.
 
 A module scaffolded while the scaffold used Vitest pins Vitest and runs `bifrost-module test`, and
 it keeps working for as long as it stays on the framework version it pins, as its lockfile holds
