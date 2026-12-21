@@ -43,9 +43,16 @@ export type Request =
 
 // Why Eir didn't make a change it was asked for: the plan it was given isn't the one the module
 // gives now; a file changed after Eir read it, so the write would have lost an edit; the preview
-// shows this SDK can't meet the change, or still has what the change was for; or the change would
-// be to a file outside the module.
-export type Refusal = 'stale-plan' | 'changed' | 'unsupported' | 'unresolved' | 'outside-module'
+// shows this SDK can't meet the change, or still has what the change was for; the change would be
+// to a file outside the module; or the check it rests on read a file outside the module and its
+// declared dependencies, so what it found can't be shown, and nothing can vouch for the change.
+export type Refusal =
+  | 'stale-plan'
+  | 'changed'
+  | 'unsupported'
+  | 'unresolved'
+  | 'outside-module'
+  | 'outside-dependencies'
 
 // A file a plan changes, with its text before and after.
 export interface Change {
@@ -66,6 +73,10 @@ export type Result = (
       readonly changes: readonly Change[]
       // Whether the check after the write found what the preview did.
       readonly previewed: boolean
+      // false when the check after the write read a file outside the module and its declared
+      // dependencies, so the change was made but what the check found can't be shown to vouch for
+      // it, and left out when it could be.
+      readonly verified?: false
     }
   | { readonly outcome: 'unchanged' }
   | { readonly outcome: 'refused'; readonly refusal: Refusal }
@@ -135,6 +146,12 @@ export type Shown = (read: CheckRead) => {
   readonly findings: readonly Finding[]
 }
 
+// Whether a result is a refusal for the command to exit 1 with: one Eir refused outright, or an
+// apply whose check after the write couldn't be shown.
+export function refusedBy(result: Result): boolean {
+  return result.outcome === 'refused' || (result.outcome === 'applied' && result.verified === false)
+}
+
 // The plan for a request: what would change, previewed, with its id, or why nothing would.
 // Nothing is written.
 export function plan(
@@ -193,12 +210,11 @@ async function run(
       return refused(nothing, 'changed', shown(look.checked), { file: error.file })
     }
     if (proposal.kind === 'unchanged') {
-      return {
-        outcome: 'unchanged',
-        ...shared,
-        ...proposal.details,
-        ...shown(look.checked),
+      const found = shown(look.checked)
+      if (found.findings !== undefined) {
+        return refused(shared, 'outside-dependencies', found, proposal.details)
       }
+      return { outcome: 'unchanged', ...shared, ...proposal.details, ...found }
     }
     if (proposal.kind === 'refused') {
       return refused(shared, proposal.refusal, shown(look.checked), proposal.details)
@@ -207,8 +223,13 @@ async function run(
       fingerprint: true,
       files: true,
     })
+    // Nothing is planned or written on a preview whose findings can't be shown.
+    const previewed = shown(preview)
+    if (previewed.findings !== undefined) {
+      return refused(shared, 'outside-dependencies', previewed, proposal.details)
+    }
     const refusal = refusalOf(request, preview)
-    if (refusal !== undefined) return refused(shared, refusal, shown(preview), proposal.details)
+    if (refusal !== undefined) return refused(shared, refusal, previewed, proposal.details)
     const changes = proposal.edits.map(({ file, read, after }) => ({
       file,
       before: read.text,
@@ -235,27 +256,31 @@ async function run(
         changes,
         ...shared,
         ...proposal.details,
-        ...shown(preview),
+        ...previewed,
       }
     }
     if (how.plan !== undefined && how.plan !== planId) {
-      return refused(shared, 'stale-plan', shown(preview), { plan: how.plan })
+      return refused(shared, 'stale-plan', previewed, { plan: how.plan })
     }
     for (const { file, read, after } of proposal.edits) {
       if (!compareAndSwap(look.pathOf(file), read.sha256, encode(after, read))) {
-        return refused(shared, 'changed', shown(preview), { file })
+        return refused(shared, 'changed', previewed, { file })
       }
     }
+    // The change is written by now, so a check after it that can't be shown still reports the
+    // change, as not verified.
     const checked = await compiler.check(module, { files: true })
+    const found = shown(checked)
     return {
       outcome: 'applied',
       planId,
       changes,
       previewed: canonical(checked.diagnostics) === canonical(preview.diagnostics),
+      ...(found.findings === undefined ? {} : { verified: false as const }),
       ...shared,
       ...proposal.details,
       hints: hintsFor(checked, readManifest(module.root, look.manifestFile)),
-      ...shown(checked),
+      ...found,
     }
   } finally {
     compiler.close()

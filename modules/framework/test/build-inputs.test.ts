@@ -1042,10 +1042,14 @@ test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }
     outcome: 'refused',
     diagnostics: [refusal],
   })
+  // fix refuses too, exit 1, rather than read as all clear, though the module already meets the
+  // revision it's asked for.
   const fix = run('fix', '--require', 'slack@1', '--dry-run')
-  assert.deepEqual(fix, { status: 0, stdout: '', stderr: line })
+  assert.deepEqual(fix, { status: 1, stdout: '', stderr: line })
   const fixMachine = run('fix', '--require', 'slack@1', '--dry-run', '--json')
-  assert.deepEqual(JSON.parse(fixMachine.stdout).diagnostics, [refusal])
+  assert.equal(fixMachine.status, 1, fixMachine.stderr)
+  const { outcome, refusal: why, diagnostics } = JSON.parse(fixMachine.stdout)
+  assert.deepEqual([outcome, why, diagnostics], ['refused', 'outside-dependencies', [refusal]])
   const shown = [human, machine, fix, fixMachine]
     .flatMap(each => [each.stdout, each.stderr])
     .join('\n')

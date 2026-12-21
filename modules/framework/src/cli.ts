@@ -244,7 +244,7 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
   const result = command.apply
     ? await eir.apply({ root }, request, { plan: command.plan, shown })
     : await eir.plan({ root }, request, { shown })
-  const code = result.outcome === 'refused' ? exitCodes.refused : exitCodes.done
+  const code = eir.refusedBy(result) ? exitCodes.refused : exitCodes.done
   const { format, capabilities } = await formatter()
   const { diagnostics, findings = [], changes, ...fields } = result
   const changed = Array.isArray(changes) ? (changes as Change[]) : []
