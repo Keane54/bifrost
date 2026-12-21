@@ -796,8 +796,9 @@ checks, so a type error leaves `dist`, and the module in Bifrost, as they were. 
 build found as `pnpm build` does, once until it changes, though a build that went ahead doesn't say
 so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
 long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
-so a `pnpm build` beside it waits and then refuses with BF-PUB-001. It keeps the framework it
-started with, so after you update the framework, TypeScript or Vite, stop it and start it again.
+so a `pnpm build` beside it waits up to ten seconds and then stops with exit code 1. It doesn't say
+why yet, but with `--json` the refusal is BF-PUB-001. dev keeps the framework it started with, so
+after you update the framework, TypeScript or Vite, stop it and start it again.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from
 `sample-data.json` in `dist` and never reaches the real data, and the badge then reads "Sample

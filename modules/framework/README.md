@@ -81,9 +81,10 @@ Run it in a module's folder, usually through the module's own scripts:
   `dist`. Each watched file holds a file watch open and is looked at once a second, which costs a
   few milliseconds of CPU a second for a scaffolded module's 35 files and about 30 for a module
   whose build reads 2,000. It holds `dist`'s lock while it runs, so a `bifrost-module build`
-  beside it waits and then refuses. Without `--json` it shows what each build found, as `build`
-  does, and with it, each build is one line of JSON on stdout, with what it built and how long the
-  type check, the bundle and the publication took, or why it stopped. It takes
+  beside it waits up to ten seconds and then exits with 1, saying nothing yet in text mode, while
+  `--json` gives the refusal as BF-PUB-001. Without `--json` it shows what each build found, as
+  `build` does, and with it, each build is one line of JSON on stdout, with what it built and how
+  long the type check, the bundle and the publication took, or why it stopped. It takes
   `--allow-unchecked` too. dev keeps the SDK it started with, so after you update the framework,
   TypeScript or Vite, stop it and start it again.
 - `bifrost-module test` runs the module's tests with Vitest, through Vitest's own `vitest run` and
