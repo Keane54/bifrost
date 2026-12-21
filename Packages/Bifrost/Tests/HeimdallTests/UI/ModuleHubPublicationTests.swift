@@ -181,7 +181,9 @@ struct ModuleHubPublicationTests {
         let first = try #require(core.desk.current)
         core.desk.answer(true, item: first.id)
         #expect(await waitUntil { watch.reloads == 1 })
-        #expect(await waitUntil { rig.runs == 3 })
+        // The run's usage.get has to be answered before a restart ends it, or publishedAnswers
+        // stops at the gap that leaves and the restart's wait can never be met.
+        #expect(await waitUntil { rig.runs == 3 && publishedAnswers(rig).count == 3 })
         #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
         #expect(rig.hub.entry("ideas")?.manifest.version.description == "1.0.1")
         #expect(rig.hub.notice(of: "ideas") == nil)
