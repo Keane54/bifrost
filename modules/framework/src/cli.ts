@@ -237,8 +237,8 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
   } as const
   // What of Eir's checks can show, judged as a build judges its own.
   const { inView } = await import('./build/check.ts')
-  const shown = (found: readonly ModuleDiagnostic[], files: readonly string[]) => {
-    const { diagnostics, refusals } = inView(root, { diagnostics: found, files })
+  const shown = (read: import('./eir/index.ts').CheckRead) => {
+    const { diagnostics, refusals } = inView(root, read)
     return { diagnostics, findings: refusals }
   }
   const result = command.apply

@@ -250,10 +250,10 @@ import types from can live there, as a type-only import never reaches the bundle
 types lead the check to a file outside all of those, such as one beside the module, everything it
 found gives way to BF-INP-001 naming that file, the same refusal the bundle gives a file outside the
 module's dependencies, and shared source beside the module counts as outside here unless it's a
-package the module declares. A tsconfig you extend from outside the folder, such as a workspace's
-base config, is your own setting, so it doesn't count, as long as its name starts with `tsconfig`
-or `jsconfig` and ends in `.json`: the check knows a config by its name, so a `base.json` outside
-the folder counts as a file outside.
+package the module declares. A config your tsconfig extends from outside the folder, such as a
+workspace's base config, is your own setting whatever it's called, so it doesn't count, though an
+error in it, or an unknown option, shows as BF-INP-001 naming it rather than in its own words. A
+JSON file a package's types import is code the check read, whatever it's called, so it counts.
 
 The bundle has checks of its own. Everything in it has to come from the module's own files or a
 package it declares in `dependencies` or `optionalDependencies`, and from what those packages

@@ -365,6 +365,18 @@ export class CompilerSession {
     return [...new Set([...program.getSourceFileNames(), ...this.#configFiles()])]
   }
 
+  // The same two kinds apart, as files() can't say which is which: the files the baseline's
+  // program holds as its sources, and the tsconfigs its settings came from. A file can be both,
+  // such as a JSON file the code imports that's also named in an extends, and it's in both lists.
+  sourceFiles(): string[] {
+    return [...this.#requireBaseline().program.getSourceFileNames()]
+  }
+
+  configFiles(): string[] {
+    this.#requireBaseline()
+    return this.#configFiles()
+  }
+
   // The local imports the baseline's program looked for and didn't find, so a caller that watches
   // what the check read can watch for them too: each import in the module's own files that starts
   // with ./ or ../ and resolved to nothing, as the full path it names from its file's folder, which

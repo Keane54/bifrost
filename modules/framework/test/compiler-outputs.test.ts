@@ -282,3 +282,42 @@ test('aPreviewOfTheTsconfigMatchesACheckOfItSaved', async () => {
   const fresh = project(t, { slack: 3 })
   assert.deepEqual(raised, await compiler().check({ root: fresh }))
 })
+
+// What a check read also comes apart, beside the one list that holds it all: the program's
+// sources, and the tsconfigs the project inherits, so a caller can tell a config the author chose
+// from code a package brought in. A preview gives its own, so a parent config that new settings
+// extend is in the preview's configs and not the check's, and a preview of requires reads what the
+// check read.
+test('aCheckAndAPreviewEachSayWhichFilesAreSourcesAndWhichConfigs', async () => {
+  const root = project(t)
+  const parent = join(root, 'parent.json')
+  writeFileSync(parent, '{ "compilerOptions": {} }\n')
+  const own = join(root, 'tsconfig.json')
+  const config = JSON.parse(readFileSync(own, 'utf8'))
+  const changed = JSON.stringify({ ...config, extends: [config.extends, './parent.json'] })
+  const service = compiler()
+
+  const checked = await service.check({ root }, { files: true })
+  const sources = checked.sourceFiles ?? []
+  const configs = checked.configFiles ?? []
+  assert.ok(sources.includes(join(root, 'src', 'module.tsx')))
+  assert.ok(configs.includes(own))
+  assert.equal(sources.includes(own), false)
+  assert.equal(configs.includes(parent), false)
+  assert.deepEqual(
+    new Set(checked.files),
+    new Set([...sources, ...configs, join(root, 'bifrost-module.json')]),
+  )
+
+  const preview = await service.simulate(
+    { root },
+    { tsconfig: { file: 'tsconfig.json', text: changed } },
+    { files: true },
+  )
+  assert.ok(preview.configFiles?.includes(parent))
+  assert.equal(preview.sourceFiles?.includes(parent), false)
+
+  const raised = await service.simulate({ root }, { requires: { slack: 3 } }, { files: true })
+  assert.deepEqual(new Set(raised.sourceFiles), new Set(sources))
+  assert.deepEqual(new Set(raised.configFiles), new Set(configs))
+})

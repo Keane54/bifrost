@@ -968,8 +968,9 @@ function typesLeadOutside(
   secretText: string,
   types: string,
   code: string,
+  file = 'secret.ts',
 ): { root: string; input: string } {
-  const { root, input } = leadsOutside(t, 'secret.ts', secretText, 'export const leak = 1\n')
+  const { root, input } = leadsOutside(t, file, secretText, 'export const leak = 1\n')
   const outside = relative(join(root, 'node_modules', 'evil'), dirname(join(root, input)))
   writeFileSync(
     join(root, 'node_modules', 'evil', 'index.d.ts'),
@@ -1200,12 +1201,14 @@ test('aDevDependencysTypesStillCantShowAFileOutside', t => {
   assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
 })
 
-// The check knows a tsconfig by its name (tsconfig*.json or jsconfig*.json), as the compiler hands
-// over every file a check read in one list. A base config the module's tsconfig extends from
-// inside the module's folder is the module's own whatever it's called, so the module's error shows.
-// One outside the folder under another name, such as base.json, is taken for a source the check
-// read outside the module's view, so it gives way to BF-INP-001 for it, which can only ever hide.
-test('aBaseConfigOutsideTheFolderCountsAsOneByItsName', async t => {
+// The configs the project inherits are the author's settings, so the compiler names them apart
+// from the program's sources and the check judges them only where a diagnostic is about one. A base
+// config in the extends chain leaves the module's errors to show whatever it's called and wherever
+// it is, inside the folder or outside it. A config outside the view keeps its own errors, and one
+// with no file, which only settings give, from showing, in favour of BF-INP-001 for it, so an
+// unknown option's name in it doesn't show. A file read both ways, extended by the module and
+// imported by a dependency's types as a JSON module, is a source, so the whole check gives way.
+test('aBaseConfigInTheExtendsChainLeavesTheModulesErrorsToShowWhateverItsName', async t => {
   const base = {
     extends: join(framework, 'tsconfig.module.json'),
     compilerOptions: { noEmit: true, allowImportingTsExtensions: true },
@@ -1221,31 +1224,86 @@ test('aBaseConfigOutsideTheFolderCountsAsOneByItsName', async t => {
     assert.equal(error.name, 'CheckError')
     return error as unknown as { diagnostics: { code: string }[]; findings: Finding[] }
   }
+  const outside = (name: string, text: object) => {
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
+    t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+    writeFileSync(join(elsewhere, name), JSON.stringify(text))
+    const root = moduleWith(t, files)
+    const extended = `${relative(root, elsewhere)}/${name}`
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({ extends: extended, include: ['src'] }),
+    )
+    return { root, extended }
+  }
 
   const inside = moduleWith(t, {
     ...files,
     'config/base.json': JSON.stringify(base),
     'tsconfig.json': JSON.stringify({ extends: './config/base.json', include: ['src'] }),
   })
-  const shown = await checkError(inside)
-  assert.deepEqual([shown.diagnostics.map(each => each.code), shown.findings], [['TS2322'], []])
+  const own = await checkError(inside)
+  assert.deepEqual([own.diagnostics.map(each => each.code), own.findings], [['TS2322'], []])
 
-  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
-  t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
-  writeFileSync(join(elsewhere, 'base.json'), JSON.stringify(base))
-  const outside = moduleWith(t, files)
-  const extended = `${relative(outside, elsewhere)}/base.json`
-  writeFileSync(
-    join(outside, 'tsconfig.json'),
-    JSON.stringify({ extends: extended, include: ['src'] }),
-  )
-  const hidden = await checkError(outside)
-  const message = `Can't bundle ${extended}. It's outside the module's dependencies.`
+  for (const name of ['base.json', 'tsconfig.base.json']) {
+    const shown = await checkError(outside(name, base).root)
+    assert.deepEqual([shown.diagnostics.map(each => each.code), shown.findings], [['TS2322'], []])
+  }
+
+  const unknown = { ...base, compilerOptions: { ...base.compilerOptions, [name]: true } }
+  const settings = outside('base.json', unknown)
+  const hidden = await checkError(settings.root)
+  assert.deepEqual(hidden.diagnostics, [])
   assert.deepEqual(
-    [hidden.diagnostics, hidden.findings],
-    [[], [{ code: 'BF-INP-001', file: extended, message, input: extended }]],
+    hidden.findings.map(({ code, file }) => ({ code, file })),
+    [{ code: 'BF-INP-001', file: settings.extended }],
   )
+  assert.equal(JSON.stringify(hidden).includes(name), false)
+
+  const both = outside('tsconfig.base.json', { ...base, secretKeyName: 1 })
+  const dep = join(both.root, 'node_modules', 'dep')
+  const imported = relative(dep, join(both.root, both.extended))
+  writeFileSync(
+    join(dep, 'index.d.ts'),
+    `import settings from '${imported}'\nexport declare const kind: typeof settings\n`,
+  )
+  const source = await checkError(both.root)
+  assert.deepEqual(source.diagnostics, [])
+  assert.deepEqual(
+    source.findings.map(({ code, file }) => ({ code, file })),
+    [{ code: 'BF-INP-001', file: both.extended }],
+  )
+  assert.equal(JSON.stringify(source).includes('secretKeyName'), false)
 })
+
+// The security re-review's probe for the name rule this replaced: a JSON file beside the module
+// named like a tsconfig, which a dependency's types import, is one of the program's sources, so the
+// check that read it is refused and none of its property names show, at any depth. The same for
+// one named jsconfig.json.
+test.each(['tsconfig.secret.json', 'jsconfig.json'])(
+  'a JSON module named %s outside shows none of its keys',
+  file => {
+    const { root, input } = typesLeadOutside(
+      { onTestFinished },
+      JSON.stringify({ secretKeyName: 'v', nested: { [secret]: 1 } }),
+      `import settings from '<outside>/${file}'\nexport declare const leak: typeof settings\n`,
+      "import { leak } from 'evil'\nconst n: number = leak\n__bifrostSend([n])\n",
+      file,
+    )
+    const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+    const { human, machine } = buildCommand(root)
+    assert.deepEqual(human, {
+      status: 1,
+      stdout: '',
+      stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${message}\n`,
+    })
+    assert.deepEqual(machine.document.diagnostics, [
+      { code: 'BF-INP-001', file: input, message, input },
+    ])
+    const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
+    assert.equal(holdsTheSecret(shown) || shown.includes('secretKeyName'), false, shown)
+  },
+)
 
 // The bundler's own helpers pass on the closed list: an import() of a template literal, and a
 // legacy decorator in a file with no import or export.

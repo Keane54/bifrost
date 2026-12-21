@@ -16,13 +16,15 @@
 // declared them. Once the program read a file outside, everything the check found gives way to
 // BF-INP-001 for each such file. A check that found nothing has nothing to show, so it goes ahead,
 // and the bundle judges what the module takes, with its own words for an undeclared package. A
-// tsconfig is the exception, as the settings it gives are the author's own choice, such as a
-// workspace's base config, so one outside the view only keeps a diagnostic about itself from
-// showing.
+// tsconfig the project inherits is the exception, by the compiler's own list of them, as the
+// settings it gives are the author's choice, such as a workspace's base config under any name: one
+// outside the view only keeps a diagnostic about itself from showing, and one with no file, which
+// only settings give. A file the program also read as a source, such as a JSON module named in an
+// extends, is judged as a source.
 
 import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Finding } from '../format.ts'
@@ -75,10 +77,14 @@ export interface Checked {
 }
 
 // What the compiler found in the module and every file its program read, by full path, its
-// tsconfigs among them, and nothing about whether it stops a build or what of it can show.
+// tsconfigs among them, and nothing about whether it stops a build or what of it can show, with
+// the program's sources and its tsconfigs apart when the caller has them. Without them every file
+// read is judged as a source.
 export interface CheckRun {
   readonly diagnostics: readonly ModuleDiagnostic[]
   readonly files: readonly string[]
+  readonly sourceFiles?: readonly string[]
+  readonly configFiles?: readonly string[]
 }
 
 export type Diagnose = (module: ModuleInput) => Promise<CheckRun>
@@ -132,11 +138,13 @@ export function inView(folder: string, run: CheckRun, makeView = viewOf): Shown 
     }
     return [...found.values()]
   }
-  const read = outside(run.files.filter(file => !isConfig(file)))
+  const read = outside(run.sourceFiles ?? run.files)
   if (read.length > 0) return { diagnostics: [], refusals: read }
+  const settings = run.sourceFiles === undefined ? [] : outside(run.configFiles ?? [])
   const refusals: Finding[] = []
   const diagnostics = run.diagnostics.filter(each => {
-    const placed = outside(placesOf(each).map(file => resolve(root, file)))
+    const places = placesOf(each)
+    const placed = places.length === 0 ? settings : outside(places.map(file => resolve(root, file)))
     refusals.push(...placed.filter(one => !refusals.some(other => other.input === one.input)))
     return placed.length === 0
   })
@@ -152,11 +160,6 @@ function placesOf(each: ModuleDiagnostic): string[] {
 
 // The view of the module in the folder, a walk of every package its types can come from.
 const viewOf = (root: string) => typeView({ root, framework, typescript: typescriptFolder() })
-
-// A tsconfig, by its name, as the compiler hands over the files a check read, its sources and its
-// tsconfigs, in one list. A config under any other name, such as base.json, is judged as a source,
-// so the name can only ever keep something from showing, never let it show.
-const isConfig = (file: string) => /^[jt]sconfig(?:\.[^/]*)?\.json$/.test(basename(file))
 
 // The framework doing the check, whose own types a module's are checked against, and the
 // TypeScript it checks with, found as the compiler finds it.
@@ -176,8 +179,9 @@ function typescriptFolder(): string | null {
 async function freshCheck(module: ModuleInput): Promise<CheckRun> {
   const compiler = await openCompiler()
   try {
-    const { diagnostics, files = [] } = await compiler.check(module, { files: true })
-    return { diagnostics, files }
+    const checked = await compiler.check(module, { files: true })
+    const { diagnostics, files = [], sourceFiles = [], configFiles = [] } = checked
+    return { diagnostics, files, sourceFiles, configFiles }
   } finally {
     // A compiler that fails to close mustn't take the place of what the check found.
     try {
@@ -207,6 +211,8 @@ export interface KeptCheck {
   readonly diagnostics: readonly ModuleDiagnostic[]
   readonly files: readonly string[]
   readonly missing: readonly string[]
+  readonly sourceFiles?: readonly string[]
+  readonly configFiles?: readonly string[]
 }
 
 export async function keepCompiler(): Promise<KeptCompiler> {
@@ -215,8 +221,14 @@ export async function keepCompiler(): Promise<KeptCompiler> {
     async check(module) {
       try {
         const checked = await compiler.check(module, { files: true })
-        const { diagnostics, files = [], missing = [] } = checked
-        return { diagnostics, files, missing }
+        const {
+          diagnostics,
+          files = [],
+          missing = [],
+          sourceFiles = [],
+          configFiles = [],
+        } = checked
+        return { diagnostics, files, missing, sourceFiles, configFiles }
       } finally {
         try {
           compiler.close()
