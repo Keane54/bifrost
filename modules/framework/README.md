@@ -102,9 +102,9 @@ Run it in a module's folder, usually through the module's own scripts:
   first, and last the bytes no package accounts for, such as the bundler's wrapper. Only the real
   size is exact. The estimates come from the bundle's source map, which credits code the minifier
   merged to whichever source came just before it, so they say roughly where the bytes come from,
-  and they always add up to the real size. `--json` gives the
-  same as data: `bytes`, `limit`, each package's `estimatedBytes` and the `unattributed` ones. A
-  module over the limit is still analysed, and exits 0.
+  and they always add up to the real size. `--json` gives the same as data: `bytes`, `limit`,
+  each package's `estimatedBytes` and the `unattributed` ones. A module over the limit is still
+  analysed, and exits 0.
 - `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
   `bifrost-module.json` and `module.js` to the tag's GitHub release with `gh`, then checks GitHub's
   checksums match. It won't add files to a release that already has them, as Bifrost won't use

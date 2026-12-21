@@ -277,9 +277,9 @@ What the type check and the bundle find goes to stderr, one finding after anothe
 where each one is, so stdout only ever has the line that says what was built. Each finding reads
 `<file>:<line>:<column> - <code>: <message>`, leaving out whatever part of the place it hasn't got,
 with what you can do about it indented underneath. TypeScript's own errors keep their `TS` codes,
-the bundler's warnings keep Rolldown's, such as `EVAL`, at their place in your file as you wrote it,
-and Bifrost's checks have codes of their own that stay the same from one release to the next, so
-they're the thing to search for or branch on:
+the bundler's warnings keep Rolldown's, such as `EVAL`, at their place in your file as you wrote it
+and with Rolldown's help under them, and Bifrost's checks have codes of their own that stay the
+same from one release to the next, so they're the thing to search for or branch on:
 
 | Code | What it's about |
 | --- | --- |
@@ -287,8 +287,8 @@ they're the thing to search for or branch on:
 | BF-CAP-002 | A `requires` entry this framework can't meet, a revision it hasn't got or a capability it doesn't know |
 | BF-CAP-003 | A setting the capability checks need, such as `strictNullChecks`, turned off in your tsconfig |
 | BF-CAP-004 | A file the type check couldn't look at, which `--allow-unchecked` lets through |
-| BF-CAP-005 | Types that declare APIs Bifrost may not have, from a dependency or from a tsconfig that doesn't extend the framework's module settings, which is a warning |
-| BF-CAP-006 | An API the module runtime hasn't got on the oldest macOS Bifrost runs on (see "Compatibility reference") |
+| BF-CAP-005 | Types that declare APIs Bifrost may not have, brought in by a dependency, a file of the module's own or its own `lib` or `types` setting, or a tsconfig that doesn't extend the framework's module settings, which is a warning |
+| BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, such as `fetch` (see "Compatibility reference") |
 | BF-INP-001 to 008 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules or a stylesheet |
 | BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
 | BF-LIM-001 | `module.js` over 4 MiB |
@@ -407,15 +407,15 @@ If you'd rather not keep a fallback, require the revision that brings the call i
 `bifrost-module.json` and what the type check would find afterwards, and `--apply` makes it. The
 call is always there after that, but a Bifrost older than that revision won't start the module.
 
-fix only ever adds or changes the one `requires` entry it was asked for and leaves every other byte
-of the manifest as it was. It changes nothing when the module already counts on that revision,
-whether from `requires`, a permission or the baseline, so running it twice is safe, and a revision
-this framework hasn't got is refused with BF-CAP-002. `--apply` works the change out afresh, writes
-nothing if the manifest changed after it read it, and checks the module again once it's written. A
-script or an agent can preview and apply exactly the same thing: `--dry-run --json` gives the
-change, the diagnostics and a `planId`, and `--apply --plan <planId>` applies that plan only if
-nothing it rests on has changed since, a comment in your code included, so run the dry run again
-when it refuses. A build never changes the manifest itself.
+`bifrost-module fix` only ever adds or changes the one `requires` entry it was asked for and leaves
+every other entry in the manifest as it was. It changes nothing when the module already counts on
+that revision, whether from `requires`, a permission or the baseline, so running it twice is safe,
+and a revision this framework hasn't got is refused with BF-CAP-002. `--apply` works the change out
+afresh, writes nothing if the manifest changed after it read it, and checks the module again once
+it's written. A script or an agent can preview and apply exactly the same thing: `--dry-run --json`
+gives the change, the diagnostics and a `planId`, and `--apply --plan <planId>` applies that plan
+only if nothing it rests on has changed since, a comment in your code included, so run the dry run
+again when it refuses. A build never changes the manifest itself.
 
 Whether a call is there says nothing about what the user allowed, so one you've tested for can
 still be refused with `not-allowed`. A hook over a call that isn't there makes no call and reports
@@ -793,9 +793,9 @@ it with Ctrl-C, so Bifrost reloads the module after every edit. Each build goes 
 checks, so a type error leaves `dist`, and the module in Bifrost, as they were. It shows what each
 build found as `pnpm build` does, once until it changes, though a build that went ahead doesn't say
 so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
-long the type check, the bundle and the write took. dev holds `dist` while it runs, so a
-`pnpm build` beside it waits and then refuses with BF-PUB-001. It keeps the framework it started
-with, so after you update the framework, TypeScript or Vite, stop it and start it again.
+long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
+so a `pnpm build` beside it waits and then refuses with BF-PUB-001. It keeps the framework it
+started with, so after you update the framework, TypeScript or Vite, stop it and start it again.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from
 `sample-data.json` in `dist` and never reaches the real data, and the badge then reads "Sample
