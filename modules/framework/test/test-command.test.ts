@@ -95,7 +95,9 @@ test('aFailingTestExitsWithVitestsStatus', () => {
 })
 
 // What comes after test goes to Vitest: a file filter runs only the files it names, and -t only
-// the tests whose names it matches. After a --, even an option the command keeps is Vitest's.
+// the tests whose names it matches. Options that share a first letter with one the command keeps,
+// such as --retry and --reporter, or a short one beside it, such as -u, pass. After a --, even an
+// option the command keeps is Vitest's.
 test('whatComesAfterTestGoesToVitest', () => {
   const root = withTests({
     'test/first.test.ts': passing,
@@ -111,25 +113,52 @@ test('whatComesAfterTestGoesToVitest', () => {
   const named = command(root, '-t', 'again')
   assert.equal(named.status, 0, named.stderr)
   assert.match(named.stdout, /Tests {2}1 passed \| 1 skipped \(2\)/)
+  assert.equal(files(['--retry', '0', '--reporter=default', '-u']), '2 passed (2)')
   assert.equal(files(['--', '--config', 'elsewhere.ts']), '2 passed (2)')
 })
 
 // An option that would swap the SDK's config, the way Vitest loads it or the module's folder for
-// another is a usage the command doesn't take, in any of the forms Vitest reads, and so is --json,
-// which gives the usage as JSON as every command does. Vitest never starts.
+// another is a usage the command doesn't take, in every form Vitest's parser reads: the long name,
+// the one-letter alias with one dash or two, either one with no-, a value or a field, and the alias
+// in a cluster. A shorter start of a long name is refused too, though today's parser ignores one,
+// and so is --json, which gives the usage as JSON as every command does. Vitest never starts.
 test.each([
   { args: '--config elsewhere.ts' },
   { args: '--config=elsewhere.ts' },
   { args: '-c elsewhere.ts' },
+  { args: '-c=elsewhere.ts' },
+  { args: '--c elsewhere.ts' },
+  { args: '--c=elsewhere.ts' },
   { args: '--no-config' },
+  { args: '--no-c' },
+  { args: '--conf elsewhere.ts' },
   { args: '--configLoader bundle' },
   { args: '--config-loader bundle' },
+  { args: '--configL bundle' },
   { args: '--root ..' },
+  { args: '--root=..' },
   { args: '-r ..' },
+  { args: '--r ..' },
+  { args: '--r=..' },
+  { args: '--r.x ..' },
+  { args: '--no-root' },
+  { args: '--no-r' },
+  { args: '--roo ..' },
   { args: '--dir ..' },
+  { args: '--dir=..' },
+  { args: '--di ..' },
   { args: '--project other' },
+  { args: '--project=other' },
+  { args: '-p other' },
+  { args: '-p=other' },
+  { args: '--p other' },
+  { args: '--no-project' },
+  { args: '--proj other' },
   { args: '-uc elsewhere.ts' },
+  { args: '-wr ..' },
+  { args: '-up other' },
   { args: 'second --root=..' },
+  { args: '--js' },
 ])('test $args is a usage it does not take', ({ args }) => {
   const done = command(withTests({ 'test/first.test.ts': passing }), ...args.split(' '))
   assert.deepEqual(done, { status: 2, stdout: '', stderr: `${usage}\n` })

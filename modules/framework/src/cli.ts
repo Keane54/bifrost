@@ -16,9 +16,9 @@
 // test runs the module's tests with Vitest's own command, `vitest run`, and the config the SDK
 // ships, so the module needs no config file of its own. What comes after test goes on to Vitest,
 // such as a file name to run or --watch, apart from what would swap the SDK's config or folder for
-// another (--config, --configLoader, --root, --dir, --project and their short forms) and --json,
-// which are a usage it doesn't take. It exits with Vitest's own status. Only test loads Vitest, in
-// a process of its own, so no other command ever does.
+// another (--config, --configLoader, --root, --dir and --project, in every form Vitest reads them,
+// -r and --r among them) and --json, which are a usage it doesn't take. It exits with Vitest's own
+// status. Only test loads Vitest, in a process of its own, so no other command ever does.
 //
 // analyze bundles the module as build does, without the type check, and writes nothing. It shows
 // module.js's real size against Bifrost's limit, then an estimate of how many of those bytes each
@@ -100,16 +100,23 @@ function parse(args: readonly string[]): Command | undefined {
   return undefined
 }
 
-// test with whatever Vitest takes after it, apart from the options that would swap the SDK's config
-// or the module's folder for another, as long or short options, with or without a value or no-,
-// and --json, which the command keeps for its own JSON. What comes after a -- is Vitest's alone.
+// test with whatever Vitest takes after it, apart from the options that would swap the SDK's
+// config or the module's folder for another, and --json, which the command keeps for its own JSON.
+// Vitest's parser reads each of those by its long name and by its one-letter alias with one dash or
+// two (-r and --r for --root, -c and --c for --config, -p and --p for --project), with no- in
+// front, a value after = or a field after a dot, and a one-letter alias in a cluster (-wr), so
+// every one of those is refused, and so is any shorter start of a long name (--roo), in case a
+// later parser takes unique prefixes. What comes after a -- is Vitest's alone.
+const keptFromVitest = ['config', 'configLoader', 'config-loader', 'root', 'dir', 'project', 'json']
+
 function parseTest(args: readonly string[]): Command | undefined {
   const end = args.indexOf('--')
   const options = end === -1 ? args : args.slice(0, end)
-  const taken =
-    /^--(?:no-)?(?:config|config-?loader|configLoader|root|dir|project|json)(?:[=.].*)?$/
-  const short = /^-[A-Za-z]*[cr]/
-  const swaps = (arg: string) => taken.test(arg) || (!arg.startsWith('--') && short.test(arg))
+  const swaps = (arg: string) => {
+    if (!arg.startsWith('--')) return /^-[A-Za-z]*[crp]/.test(arg)
+    const name = arg.slice(2).replace(/^no-/, '').split(/[=.]/)[0] ?? ''
+    return name !== '' && keptFromVitest.some(each => each.startsWith(name))
+  }
   return options.some(swaps) ? undefined : { name: 'test', json: false, args }
 }
 
