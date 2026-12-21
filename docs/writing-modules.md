@@ -235,13 +235,23 @@ Some code it can't vouch for: JavaScript without `checkJs`, a file with `// @ts-
 file a project your `tsconfig.json` references holds, which TypeScript leaves to that project.
 Each of those stops the build with the file named, unless you pass `--allow-unchecked`, which
 builds the module all the same and says it's only partially validated. The check leaves your
-dependencies' code in `node_modules` to them, only trusts global declarations in the module's own
+dependencies' code and declarations to them, only trusts global declarations in the module's own
 folder, so a shared `.d.ts` beside it that declares Node's globals doesn't make them yours, and
 can't see a call through a name worked out while the module runs, such as `bifrost.slack[name]`.
 It judges a `!` or a cast where it's written, so one you keep in a const and only call behind a
 guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
 still stops the build: guard the call itself rather than the const. Whatever gets through, Bifrost
 still refuses a call the host doesn't have when the module runs.
+
+The module config sets `skipLibCheck`, so what's wrong inside a `.d.ts` file isn't reported. Plenty
+of good packages, zod among them, have declarations that name `URL` or `AbortSignal`, which the
+module runtime hasn't got, and you couldn't fix those. Your own code is still checked against them,
+so using `URL` yourself is an error, but a type that isn't there reads as `any`, so what you do
+with a `URL` a package hands you goes unchecked. It covers your own `.d.ts` files as well, so
+a misspelt type in one turns into `any` without a word. Keep your types in `.ts` files, which are
+always checked, and only use a `.d.ts` to describe something that has no types. To check one, run
+`pnpm exec tsc --noEmit --skipLibCheck false` and look for your own files in what it says, or set
+`"skipLibCheck": false` in your `tsconfig.json` if none of your dependencies trips it.
 
 What the check finds only shows while everything it read is the module's own, TypeScript's, the
 framework's, or from a package the module declares and that package's types, as TypeScript's

@@ -31,7 +31,7 @@ import type { FixtureOptions } from '../src/build/module-build.ts'
 import { bundleChecked, bundleFixture } from '../src/build/module-build.ts'
 import type { Finding } from '../src/format.ts'
 import { formatText } from '../src/format.ts'
-import { tempModule } from './temp-module.ts'
+import { tempModule, tsconfig } from './temp-module.ts'
 
 const framework = join(import.meta.dirname, '..')
 const modules = join(framework, '..')
@@ -1056,10 +1056,11 @@ test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }
   assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
 })
 
-// What's wrong in the module's own file, in a declared dependency's types and in TypeScript's own
-// lib still shows as the check gives it, and so does the module's own error when its tsconfig
-// extends a base config outside its folder, as a workspace's can, as the settings a tsconfig gives
-// are the author's.
+// What's wrong in the module's own file still shows as the check gives it, and so does what's wrong
+// in a declared dependency's types and in TypeScript's own lib, once the module's tsconfig asks for
+// declarations to be checked, as the module config leaves them out. The module's own error shows
+// too when its tsconfig extends a base config outside its folder, as a workspace's can, as the
+// settings a tsconfig gives are the author's.
 test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
   const diagnosticsOf = async (root: string) => {
     const error = await refusedWith(buildModule({ root }))
@@ -1082,11 +1083,16 @@ test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
   })
   assert.deepEqual(await diagnosticsOf(own), [ownError])
 
-  const dependency = moduleWith(t, {
+  const checked = JSON.parse(tsconfig)
+  checked.compilerOptions.skipLibCheck = false
+  const declarationsToo = { 'tsconfig.json': JSON.stringify(checked) }
+  const broken = {
     'node_modules/dep/index.js': "export const kind = 'k'\n",
     'node_modules/dep/index.d.ts': 'export declare const kind: NoSuchType\n',
     'src/module.tsx': importsDep,
-  })
+  }
+  assert.deepEqual((await buildModule({ root: moduleWith(t, broken) })).diagnostics, [])
+  const dependency = moduleWith(t, { ...broken, ...declarationsToo })
   assert.deepEqual(await diagnosticsOf(dependency), [
     {
       code: 'TS2304',
@@ -1103,6 +1109,7 @@ test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
     'node_modules/dep/index.d.ts': types,
     'src/globals.d.ts': 'type PropertyKey = string\n',
     'src/module.tsx': importsDep,
+    ...declarationsToo,
   })
   const duplicates = await diagnosticsOf(lib)
   assert.deepEqual(

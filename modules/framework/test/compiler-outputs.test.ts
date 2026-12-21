@@ -363,7 +363,10 @@ test('aCheckAndAPreviewEachSayWhichFilesAreSourcesAndWhichConfigs', async () => 
 // outside the module it refers to, are in the preview's lists, so a caller judges the preview's
 // diagnostics by what the preview read.
 test('aPreviewOfRequiresGivesTheSourcesItRead', async () => {
-  const root = realpathSync(project(t, { files: { 'src/uses.ts': "import '../lib/helper'\n" } }))
+  // Declarations are checked here, as what the preview finds wrong is in one.
+  const files = { 'src/uses.ts': "import '../lib/helper'\n" }
+  const compilerOptions = { skipLibCheck: false }
+  const root = realpathSync(project(t, { files, compilerOptions }))
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
   onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
   const service = compiler()

@@ -28,13 +28,14 @@ const notPrograms = ['create-module/template', 'framework/test/module-compiler']
 
 // What every program may set for itself on top of the shared files: where its output goes, if it
 // has any, skipLibCheck for the type tests' programs, as Vitest's declarations name a few web
-// globals a module's program hasn't got, and exactOptionalPropertyTypes for the one that exists to
-// check with it.
+// globals a module's program hasn't got, and for the host check's modules, which are checked as an
+// author's module is, and exactOptionalPropertyTypes for the one that exists to check with it.
 const ownSettings = ['noEmit', 'rootDir', 'outDir', 'declaration']
 const deliberate: Record<string, string[]> = {
   'framework/test/tsconfig.types.json': ['skipLibCheck'],
   'framework/test/tsconfig.types-exact.json': ['skipLibCheck', 'exactOptionalPropertyTypes'],
   'host-check/test/tsconfig.types.json': ['skipLibCheck'],
+  'host-check/tsconfig.json': ['skipLibCheck'],
 }
 
 // What a tsconfig comes to once tsc has followed its extends, as tsc --showConfig prints it.
@@ -134,7 +135,8 @@ test('everyProgramHasItsRuntimesSettings', () => {
 // Every program checks with the base's settings, strict, erasableSyntaxOnly and nodenext
 // resolution among them, as they're what lets Node run the workspace's TypeScript as it is, and
 // it sets nothing else beyond its runtime's lib and types, its own output and the two deliberate
-// extras above.
+// extras above. Off is tsc's own default for skipLibCheck, which the SDK's programs set back over
+// the module config they extend, so it only counts where it's on.
 test('everyProgramKeepsTheBasesSharedSettings', () => {
   const base = options(baseConfig)
   for (const key of ['strict', 'erasableSyntaxOnly', 'module', 'moduleResolution']) {
@@ -148,7 +150,10 @@ test('everyProgramKeepsTheBasesSharedSettings', () => {
       if (!allowed.includes(key)) assert.deepEqual(own[key], value, `${name}: ${key}`)
     }
     const extra = Object.keys(own).filter(
-      key => !(key in base) && !['lib', 'types', ...allowed].includes(key),
+      key =>
+        !(key in base) &&
+        !['lib', 'types', ...allowed].includes(key) &&
+        !(key === 'skipLibCheck' && own[key] === false),
     )
     assert.deepEqual(extra, [], name)
   }

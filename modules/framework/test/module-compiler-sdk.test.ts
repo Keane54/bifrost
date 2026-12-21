@@ -1,13 +1,12 @@
 // The module compiler against the framework's own SDK: the catalogue the generator made, read
 // through the compiler's interface with nothing copied, and the real client, whose
 // module-client.d.ts in the built lib/ the compiler replaces. Each module here is linked to this
-// framework, as pnpm links an installed one, with the scaffold's own tsconfig, so it reads the
-// built lib/ and the module config every module extends; pnpm build makes lib/ before the
-// package's tests run. create-module's clean-machine test makes the same check through the packed
-// framework, installed offline.
+// framework, as pnpm links an installed one, with the scaffold's own tsconfig, checking
+// declarations too, so it reads the built lib/ and the module config every module extends; pnpm
+// build makes lib/ before the package's tests run. create-module's clean-machine test makes the
+// same check through the packed framework, installed offline.
 import assert from 'node:assert/strict'
 import {
-  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -51,7 +50,14 @@ function sdkProject(t: TestContext, options: Options): string {
   mkdirSync(join(root, 'node_modules', '@bifrost-modules'), { recursive: true })
   symlinkSync(framework, join(root, 'node_modules', frameworkSdk.specifier))
   writeFileSync(join(root, 'package.json'), '{ "name": "sdk-check", "type": "module" }\n')
-  cpSync(template, join(root, 'tsconfig.json'))
+  // An author's check skips every .d.ts, the client the compiler makes in memory among them, so
+  // they're checked here, or a type that client can't find would pass as any.
+  const config = readFileSync(template, 'utf8').replace(
+    '"noEmit": true',
+    '"noEmit": true, "skipLibCheck": false',
+  )
+  assert.ok(config.includes('"skipLibCheck": false'))
+  writeFileSync(join(root, 'tsconfig.json'), config)
   writeManifest(root, options.permissions ?? [], options.requires)
   writeFileSync(join(root, 'src', 'module.tsx'), options.code)
   return root
