@@ -287,6 +287,34 @@ Nothing goes to npm unless two separate things say yes:
    you're the repo's only administrator, so in practice the gate is your approval, which you can
    also skip as that administrator.
 
+#### A day's wait before a new framework installs
+
+A scaffolded module's `pnpm-workspace.yaml` sets `minimumReleaseAge: 1440`, and its `package.json`
+pins the framework at an exact version, so for about a day after the packages go to npm, a module
+made with the new scaffold can't install the framework it pins. Tried against a local registry
+with the pinned pnpm, 12.3.4:
+
+- `pnpm install` in a new module whose framework is under a day old stops with "within the
+  minimumReleaseAge cutoff" wherever nothing can answer, as in CI or a script. In a terminal pnpm
+  asks whether to add the version to `minimumReleaseAgeExclude` and go on: No stops it, and Yes
+  writes that exemption into the module's `pnpm-workspace.yaml`. It never waits, and with an exact
+  pin there's nothing older to fall back to. Only `minimumReleaseAgeStrict: false` would let it
+  through.
+- A store or metadata cache that already holds the version doesn't help, online or offline, and
+  nor does a lockfile that already has it, even with `--frozen-lockfile`, as pnpm checks the
+  publish time every time.
+- `pnpm create @bifrost-modules/module` waits about a day of its own accord, even with no setting,
+  so on publication day it runs the previous release's scaffold, which pins the previous framework
+  and installs fine. It does that even when the older versions are deprecated, as the 0.0.1 set-up
+  versions are, with a warning.
+- `npx @bifrost-modules/create-module` has no wait in npm 11, so it runs the new scaffold at once,
+  and the module it makes can't install until the framework is a day old.
+
+So once the packages are on npm, wait a day before you announce them or point authors at the new
+version. That matters most for the first release that publishes, when the version `pnpm create`
+falls back to is the 0.0.1 set-up one. The template exempts nothing from the wait, and changing
+that would be a change to the supply-chain policy rather than to how a release runs.
+
 #### Skipping npm when the app and the packages share a version
 
 The app and both packages share the semantic-release version, so a release that doesn't publish to
