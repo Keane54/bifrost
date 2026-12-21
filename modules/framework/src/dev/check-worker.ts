@@ -65,7 +65,8 @@ export class CheckWorker {
     this.#env = Object.fromEntries(Object.entries(env).filter(set))
   }
 
-  // What the check found, every file it read and every local import it didn't find.
+  // What the check found, every file it read with its sources and configs apart, as the build's
+  // own check judges them, and every local import it didn't find.
   check(module: ModuleInput): Promise<KeptCheck> {
     return new Promise((resolve, reject) => {
       const id = this.#next++
@@ -94,8 +95,8 @@ export class CheckWorker {
       this.#waiting.delete(reply.id)
       if ('failure' in reply) waiting?.reject(rebuilt(reply.failure))
       else {
-        const { diagnostics, files, missing } = reply
-        waiting?.resolve({ diagnostics, files, missing })
+        const { diagnostics, files, missing, sourceFiles, configFiles } = reply
+        waiting?.resolve({ diagnostics, files, missing, sourceFiles, configFiles })
       }
     })
     let failure: unknown = null

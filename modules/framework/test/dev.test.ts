@@ -7,20 +7,23 @@
 // session holds the out folder's lock for its life and never waits on it, while another writer
 // waits or refuses; a failed write keeps the last build and the session goes on; nothing in the out
 // folder starts a build; each build starts from the session's own environment; and the worker finds
-// what the build's check finds while this thread stays free. The command's own output, and a
-// worker that stops, are cli.test.ts's. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/dev.test.ts, from modules/.
+// what the build's check finds, judged as a build judges it, while this thread stays free. The
+// command's own output, and a worker that stops, are cli.test.ts's. Vitest runs this file as it
+// is: pnpm exec vitest run framework/test/dev.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import {
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
 
 import { onTestFinished, test, vi } from 'vitest'
 
@@ -585,6 +588,43 @@ test('theWorkerFindsExactlyWhatTheBuildsCheckFinds', async () => {
     (thrown: unknown) => thrown as Error,
   )
   assert.deepEqual([there.name, there.message], [here.name, here.message])
+})
+
+// The worker hands dev the compiler's sources and configs apart, as a build's own check has them,
+// so a session judges only the sources as a build does. A module whose tsconfig extends a base
+// config outside its folder, as a workspace's can, gets its own type error in TypeScript's words,
+// where judging every file the check read as a source would hide it behind BF-INP-001 for the base.
+test('aDevFindingBesideABaseConfigOutsideTheFolderShowsInTypeScriptsWords', async () => {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
+  t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  const framework = join(import.meta.dirname, '..')
+  const base = {
+    extends: join(framework, 'tsconfig.module.json'),
+    compilerOptions: { noEmit: true, allowImportingTsExtensions: true },
+  }
+  writeFileSync(join(elsewhere, 'tsconfig.base.json'), JSON.stringify(base))
+  const root = realpathSync(tempModule(t, { 'src/module.tsx': typeError }))
+  const extended = `${relative(root, elsewhere)}/tsconfig.base.json`
+  writeFileSync(
+    join(root, 'tsconfig.json'),
+    JSON.stringify({ extends: extended, include: ['src'] }),
+  )
+  const running = await dev(root)
+  const error = stopped(await running.next()) as Error & {
+    readonly diagnostics: readonly { readonly code: string; readonly message: string }[]
+    readonly findings: readonly unknown[]
+  }
+  assert.equal(error.name, 'CheckError')
+  const reference = await buildModule({ root }).then(
+    () => assert.fail('the build went ahead'),
+    (thrown: unknown) => thrown as typeof error,
+  )
+  assert.deepEqual(error.findings, [])
+  assert.deepEqual(
+    error.diagnostics.map(each => [each.code, each.message]),
+    [['TS2322', "Type 'string' is not assignable to type 'number'."]],
+  )
+  assert.deepEqual(error.diagnostics, reference.diagnostics)
 })
 
 async function frameworkCompilerOptions() {
