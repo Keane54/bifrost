@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { onTestFinished, test } from 'vitest'
 
 import { ManifestError } from '../../src/build/manifest.ts'
-import { tempModule } from '../temp-module.ts'
+import { manifest, tempModule } from '../temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', '..', 'src', 'cli.ts')
 const t = { onTestFinished }
@@ -100,24 +100,60 @@ test.each([
   assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), manifest)
 })
 
-// A revision above any Bifrost takes is the manifest check's own refusal, in its own words.
-test('aRevisionBifrostWouldRefuseIsTheManifestChecksRefusal', () => {
+// A revision this SDK can't meet is refused with BF-CAP-002 when the module already requires it
+// too, never called guaranteed, and an apply writes nothing.
+test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', () => {
+  const root = tempModule(t, {
+    'bifrost-module.json': `${JSON.stringify(manifest({ requires: { slack: 2 } }), null, 2)}\n`,
+  })
+  const before = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
+  const line =
+    'bifrost-module.json - BF-CAP-002: ' +
+    'requires.slack exceeds SDK support (2 requested, 1 supported).'
+  for (const how of ['--dry-run', '--apply']) {
+    assert.deepEqual(command(root, 'fix', '--require', 'slack@2', how), {
+      status: 1,
+      stdout: '',
+      stderr: `${line}\n`,
+    })
+    const done = json(root, 'fix', '--require', 'slack@2', how)
+    assert.equal(done.status, 1)
+    assert.equal(done.document.outcome, 'refused')
+    assert.equal(done.document.refusal, 'unsupported')
+    assert.deepEqual(
+      done.document.diagnostics.map((each: { code: string }) => each.code),
+      ['BF-CAP-002'],
+    )
+  }
+  assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), before)
+})
+
+// A revision outside the range Bifrost takes, above any it takes or 0, is the manifest check's own
+// refusal, in its own words, for a dry run and an apply alike.
+test.each([
+  { how: 'above any Bifrost takes', require: 'slack@10000' },
+  { how: '0', require: 'slack@0' },
+])('a revision $how is the manifest checks refusal', ({ require }) => {
   const root = tempModule(t)
+  const before = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
   const { message } = new ManifestError('badRequiresRevision', 'requires.slack')
-  assert.deepEqual(command(root, 'fix', '--require', 'slack@10000', '--dry-run'), {
-    status: 1,
-    stdout: '',
-    stderr: `${message}\n`,
-  })
-  assert.deepEqual(json(root, 'fix', '--require', 'slack@10000', '--dry-run'), {
-    status: 1,
-    document: {
-      schemaVersion: 1,
-      outcome: 'refused',
-      diagnostics: [{ file: 'bifrost-module.json', message, refusal: 'badRequiresRevision' }],
-    },
-    stderr: '',
-  })
+  for (const how of ['--dry-run', '--apply']) {
+    assert.deepEqual(command(root, 'fix', '--require', require, how), {
+      status: 1,
+      stdout: '',
+      stderr: `${message}\n`,
+    })
+    assert.deepEqual(json(root, 'fix', '--require', require, how), {
+      status: 1,
+      document: {
+        schemaVersion: 1,
+        outcome: 'refused',
+        diagnostics: [{ file: 'bifrost-module.json', message, refusal: 'badRequiresRevision' }],
+      },
+      stderr: '',
+    })
+  }
+  assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), before)
 })
 
 test.each([
