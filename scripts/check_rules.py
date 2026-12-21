@@ -12,12 +12,12 @@ Rules:
   the files below a folder named
   Fixtures, the files named LICENSE and the SVG files below a folder named Resources (a licence
   text and an icon file of an icon set stay as written), the files below
-  docs/archive/phase-records/, docs/archive/gates/ and docs/explainers/, and the bundled files of
-  Claude Code below App/Bifrost/Resources/live-mod/ and App/Bifrost/Resources/bifrost-skills/. It
-  also skips the table rows of a Markdown file (the lines that start with "|"), the link
-  definitions of a Markdown file ("[name]: address", because an address cannot wrap) and the
-  setting lines of a *.xcconfig file (a build setting cannot continue on the next line). A comment
-  line of a *.xcconfig file keeps the rule.
+  docs/archive/phase-records/, docs/archive/gates/, docs/explainers/ and docs/rollback/, and the
+  bundled files of Claude Code below App/Bifrost/Resources/live-mod/ and
+  App/Bifrost/Resources/bifrost-skills/. It also skips the table rows of a Markdown file (the
+  lines that start with "|"), the link definitions of a Markdown file ("[name]: address", because
+  an address cannot wrap) and the setting lines of a *.xcconfig file (a build setting cannot
+  continue on the next line). A comment line of a *.xcconfig file keeps the rule.
 - release-id: a line that holds the release bundle ID. The ID is the value of
   BIFROST_RELEASE_BUNDLE_ID in Config/Base.xcconfig. Only that file can hold it.
 - cutover-condition: a line of Config/*.xcconfig or of a project.pbxproj file that holds
@@ -38,10 +38,12 @@ RELEASE_ID = re.compile(r"^\s*BIFROST_RELEASE_BUNDLE_ID\s*=\s*(\S+)\s*$", re.MUL
 # The long-line rule skips the files below these folders. The phase records and the results of
 # the gates are not edited.
 # An explainer page is one HTML file with inline SVG. Its lines are long by design.
+# A rollback patch holds other files' lines with a character in front of each, the lock files'
+# and fixtures' among them, so it can't keep to the limit they keep to.
 # Claude Code reads the bundled files of the mod and of the skills plugin as they are. A field of
 # the frontmatter of a SKILL.md and a JSON string cannot continue on the next line.
 SKIPPED_FOLDERS = (
-    "docs/archive/phase-records/", "docs/archive/gates/", "docs/explainers/",
+    "docs/archive/phase-records/", "docs/archive/gates/", "docs/explainers/", "docs/rollback/",
     "App/Bifrost/Resources/live-mod/", "App/Bifrost/Resources/bifrost-skills/",
 )
 SKIPPED_SUFFIXES = (".pbxproj", ".xcscheme")

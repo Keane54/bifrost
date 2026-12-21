@@ -123,6 +123,7 @@ new_repo
 put bad/long-line.txt docs/archive/phase-records/ledger.md
 put bad/long-line.txt docs/archive/gates/pilot/RESULTS.md
 put bad/long-line.txt docs/explainers/page.html
+put bad/long-line.txt docs/rollback/back.patch
 put bad/long-line.txt Tests/Fixtures/cases.json
 put bad/long-line.txt App.xcodeproj/xcshareddata/xcschemes/App.xcscheme
 put bad/long-line.txt Config/Debug.xcconfig
