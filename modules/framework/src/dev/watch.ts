@@ -33,8 +33,11 @@
 //
 // Looks coalesce: a hint while one is waiting adds nothing, and the look clears it as it starts, so
 // a hint while it runs gives exactly one more. A file that joins the watched set gets a first
-// snapshot that reports nothing, unless it changed after the build that read it began. The out
-// folder is never looked into or watched, so a publication never looks like an edit.
+// snapshot that reports nothing, unless it changed after the build that read it began, and one
+// that's gone has: a file taken in with a build's start is one that build read. A missing path is
+// one the build looked for and didn't find, so being gone is no change for it, and it only counts
+// when a stand-in for it changed after the build began. The out folder is never looked into or
+// watched, so a publication never looks like an edit.
 //
 // A look costs an lstat a file on the main thread, and each file holds a kqueue descriptor.
 // Measured under --bench, 35 files take 1.4 ms a look and 2,000 files 12.7 ms, about 31 ms of CPU
@@ -76,7 +79,8 @@ export interface WatchOptions {
 export interface ModuleWatcher {
   // Watches this set from now on. What it newly takes in gets a first snapshot that reports
   // nothing, unless its ctime is at or after since, in milliseconds on the wall clock, which the
-  // dev command sets to when the build that read it began.
+  // dev command sets to when the build that read it began, or, given since, it's a file that's
+  // gone, as only a file that build read is taken in with since.
   watch(set: WatchSet, since?: number): void
   // Looks now, reports what changed and gives it back, as the dev command does before it publishes.
   look(): readonly string[]
@@ -422,10 +426,16 @@ export function watchModule(
         changed.push(path)
         continue
       }
-      // A missing path counts as changed since then when one of its stand-ins does.
+      // A file the build read that's gone has changed since then, and a missing path has when one
+      // of its stand-ins has.
       const since = joined[1]
       if (since === undefined) continue
-      const found = (lookedFor.get(path) ?? [path]).map(each => lookAt(each))
+      const standingIn = lookedFor.get(path)
+      if (standingIn === undefined && signed === null) {
+        changed.push(path)
+        continue
+      }
+      const found = (standingIn ?? [path]).map(each => lookAt(each))
       if (found.some(each => each !== null && changedSince(each.ctimeNs, since))) {
         changed.push(path)
       }
