@@ -1070,7 +1070,8 @@ go back to Node's own test runner, put the scaffold's own files back as they wer
 That's a change forward rather than a revert, so the framework, the Vite build and every fix since
 stay as they are, the input rule's and the guard's among them.
 `docs/rollback/back-to-node-test.patch` holds that change for the six files the move touched, the
-other way round, so from the repo's root on a branch of main:
+other way round, so from the repo's root, with a clean tree (commit or put aside anything changed or
+staged first), on a branch of main:
 
 ```sh
 git switch -c back-to-node-test main

@@ -1,15 +1,18 @@
 // What happens when the module changes while Eir works on it, with the change made from inside
 // Eir's own reads and writes, which this file wraps so a test can step in: a manifest saved after
-// the check but before Eir reads it, which the plan can't rest on, and a module file saved after
-// Eir's write but before its check afterwards, which the check finds and the result says wasn't
-// what the preview showed. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/eir/races.test.ts, from modules/.
+// the check but before Eir reads it, which the plan can't rest on, a module file saved after Eir's
+// write but before its check afterwards, which the check finds and the result says wasn't what the
+// preview showed, and a helper saved between the check and the preview, which only the preview
+// reads, so a plan resting on it goes stale when it changes. Vitest runs this file as it is: pnpm
+// exec vitest run framework/test/eir/races.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { onTestFinished, test, vi } from 'vitest'
 
+import { CompilerSession } from '../../src/build/compiler/adapter.ts'
+import { ModuleCompiler } from '../../src/build/compiler/index.ts'
 import { apply, plan } from '../../src/eir/index.ts'
 import { catalogue, project, sdk, tree } from '../module-compiler-fixture.ts'
 
@@ -83,4 +86,45 @@ test('aCheckAfterTheWriteThatDiffersFromThePreviewSaysSo', async () => {
     result.diagnostics.filter(each => each.file === 'src/label.ts').map(each => each.code),
     ['TS2322'],
   )
+})
+
+// A helper the module imports, saved after Eir's check and before its preview, as a save can land,
+// is only in the preview's program, and the plan rests on what that program read. Changed before
+// the apply so the module has an error, it makes the plan stale: the apply is refused and the
+// manifest and every other file keep their bytes. Both previews build on their check's program.
+test('aHelperOnlyThePreviewReadThatChangesMakesThePlanStale', async () => {
+  const root = project({ onTestFinished }, { files: { 'src/uses.ts': "import '../lib/helper'\n" } })
+  const helper = join(root, 'lib', 'helper.ts')
+  mkdirSync(dirname(helper))
+  const baselines = vi.spyOn(CompilerSession.prototype, 'baseline')
+  const saved = { text: "export const a: string = 'ok'\n" }
+  const simulate = ModuleCompiler.prototype.simulate
+  vi.spyOn(ModuleCompiler.prototype, 'simulate').mockImplementation(function (
+    this: ModuleCompiler,
+    ...args
+  ) {
+    writeFileSync(helper, saved.text)
+    return simulate.apply(this, args)
+  })
+  const planned = await plan({ root }, raise, options)
+  assert.equal(planned.outcome, 'planned')
+  assert.deepEqual(
+    planned.diagnostics.filter(each => each.file === 'lib/helper.ts'),
+    [],
+  )
+  rmSync(helper)
+  saved.text = 'export const a: string = 123\n'
+  const manifest = readFileSync(join(root, 'bifrost-module.json'))
+  const others = () => tree(root).filter(line => !line.startsWith('lib'))
+  const before = others()
+  const result = await apply({ root }, raise, { ...options, plan: String(planned.planId) })
+  assert.deepEqual([result.outcome, result.refusal], ['refused', 'stale-plan'])
+  assert.deepEqual(
+    result.diagnostics.filter(each => each.file === 'lib/helper.ts').map(each => each.code),
+    ['TS2322'],
+  )
+  assert.ok(readFileSync(join(root, 'bifrost-module.json')).equals(manifest))
+  assert.deepEqual(others(), before)
+  // One baseline for each run's check, which its preview built on.
+  assert.equal(baselines.mock.calls.length, 2)
 })

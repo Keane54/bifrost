@@ -2,10 +2,12 @@
 // compiler knowing it's there: the manifest a preview checks, on the compiler's public face; a
 // fingerprint of what a check read, the same for the same files in any folder and after a touch,
 // and the full path of each file it read; where each member is in a JSON or JSONC text, and what
-// taking one out removes; and a preview of a change to the module's tsconfig, read in place of the
-// file on disk. Each case is the compiler fixture's project. Vitest runs this file as it is: pnpm
-// exec vitest run framework/test/compiler-outputs.test.ts, from modules/.
+// taking one out removes; a preview of a change to the module's tsconfig, read in place of the
+// file on disk; and what a preview of requires gives of what its own program read. Each case is the
+// compiler fixture's project. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/compiler-outputs.test.ts, from modules/.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   mkdirSync,
   mkdtempSync,
@@ -18,18 +20,13 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { onTestFinished, test } from 'vitest'
+import { onTestFinished, test, vi } from 'vitest'
 
+import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import type { Diagnostics, JsonObjectLayout } from '../src/build/compiler/index.ts'
-import {
-  frameworkCatalogue,
-  frameworkSdk,
-  ModuleCompiler,
-  proposedManifest,
-} from '../src/build/compiler/index.ts'
+import { ModuleCompiler, proposedManifest } from '../src/build/compiler/index.ts'
 import { readManifest } from '../src/build/manifest.ts'
 import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
-import { tempModule } from './temp-module.ts'
 
 const t = { onTestFinished }
 
@@ -355,15 +352,12 @@ test('aCheckAndAPreviewEachSayWhichFilesAreSourcesAndWhichConfigs', async () => 
 // its own program's sources rather than the check's: a helper the module imports that wasn't there
 // for the check, outside the tsconfig's include so the settings are the same, and the declaration
 // outside the module it refers to, are in the preview's lists, so a caller judges the preview's
-// diagnostics by what the preview read. The module is the build tests' kind with the framework's
-// own catalogue, as the fixture's SDK, linked from outside any node_modules, makes every preview
-// start afresh.
+// diagnostics by what the preview read.
 test('aPreviewOfRequiresGivesTheSourcesItRead', async () => {
-  const root = realpathSync(tempModule(t, { 'src/uses.ts': "import '../lib/helper'\n" }))
+  const root = realpathSync(project(t, { files: { 'src/uses.ts': "import '../lib/helper'\n" } }))
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
   onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
-  const service = new ModuleCompiler({ catalogue: frameworkCatalogue, sdk: frameworkSdk })
-  onTestFinished(() => service.close())
+  const service = compiler()
   const checked = await service.check({ root }, { files: true })
   const helper = join(root, 'lib', 'helper.ts')
   const outside = join(elsewhere, 'outside.d.ts')
@@ -371,10 +365,87 @@ test('aPreviewOfRequiresGivesTheSourcesItRead', async () => {
   writeFileSync(outside, 'declare const outside: NoSuchType\n')
   mkdirSync(dirname(helper))
   writeFileSync(helper, `/// <reference path="${outside}" />\nexport {}\n`)
-  const raised = await service.simulate({ root }, { requires: { slack: 1 } }, { files: true })
+  const raised = await service.simulate({ root }, { requires: { slack: 3 } }, { files: true })
   assert.ok(raised.diagnostics.some(each => each.code === 'TS2304'))
   for (const file of [helper, outside]) {
     assert.ok(raised.sourceFiles?.includes(file), `${file} isn't among the preview's sources`)
     assert.ok(raised.files?.includes(file), `${file} isn't among the files the preview read`)
   }
+})
+
+// The rest of what a preview of requires gives of what it read is its own program's too: a helper
+// it found that the check didn't is in its fingerprint, by the text that program checked, and no
+// longer among the imports it didn't find. So any change to the helper changes the preview's
+// fingerprint, one that leaves what the preview found as it was as well as one that gives the
+// module an error, and the same module in another folder still gives the same fingerprint. Every
+// preview here builds on the check's program, as nothing the check read has changed.
+test('aPreviewOfRequiresFingerprintsWhatItsOwnProgramRead', async () => {
+  const baselines = vi.spyOn(CompilerSession.prototype, 'baseline')
+  const options = { files: true, fingerprint: true }
+  const withHelper = () =>
+    realpathSync(project(t, { files: { 'src/uses.ts': "import '../lib/helper'\n" } }))
+  const root = withHelper()
+  const helper = join(root, 'lib', 'helper.ts')
+  const service = compiler()
+  const checked = await service.check({ root }, options)
+  assert.ok(checked.missing?.includes(join(root, 'lib', 'helper')))
+  assert.equal(
+    checked.fingerprint?.inputs.some(each => each.name === 'lib/helper.ts'),
+    false,
+  )
+  mkdirSync(dirname(helper))
+  const preview = async (text: string) => {
+    writeFileSync(helper, text)
+    const previewed = await service.simulate({ root }, { requires: { slack: 3 } }, options)
+    const input = previewed.fingerprint?.inputs.find(each => each.name === 'lib/helper.ts')
+    assert.equal(input?.sha256, createHash('sha256').update(text).digest('hex'))
+    assert.ok(previewed.sourceFiles?.includes(helper))
+    assert.equal(previewed.missing?.includes(join(root, 'lib', 'helper')), false)
+    return previewed
+  }
+  const ok = await preview("export const a: string = 'ok'\n")
+  const other = await preview("export const a: string = 'new'\n")
+  assert.deepEqual(other.diagnostics, ok.diagnostics)
+  assert.notEqual(other.fingerprint?.digest, ok.fingerprint?.digest)
+  const broken = await preview('export const a: string = 123\n')
+  assert.ok(
+    broken.diagnostics.some(each => each.code === 'TS2322' && each.file === 'lib/helper.ts'),
+  )
+  assert.notEqual(broken.fingerprint?.digest, other.fingerprint?.digest)
+  assert.equal(baselines.mock.calls.length, 1)
+
+  const elsewhere = withHelper()
+  const again = compiler()
+  await again.check({ root: elsewhere }, options)
+  mkdirSync(join(elsewhere, 'lib'))
+  writeFileSync(join(elsewhere, 'lib', 'helper.ts'), 'export const a: string = 123\n')
+  const moved = await again.simulate({ root: elsewhere }, { requires: { slack: 3 } }, options)
+  assert.deepEqual(moved.fingerprint, broken.fingerprint)
+})
+
+// A preview gathers what its program read only when it's asked for it: with neither files nor a
+// fingerprint, derive hands back none of its sources, the imports it didn't find or a
+// fingerprint's inputs, with a fingerprint only the inputs, and with files only the two lists.
+test('aPreviewGathersWhatItReadOnlyWhenAskedForIt', async () => {
+  const derived = vi.spyOn(CompilerSession.prototype, 'derive')
+  const root = project(t)
+  const service = compiler()
+  const gathered = async (options: { files?: boolean; fingerprint?: boolean }) => {
+    const previewed = await service.simulate({ root }, { requires: { slack: 3 } }, options)
+    const kept = Object.keys(derived.mock.results.at(-1)?.value ?? {})
+    const returned = Object.keys(previewed)
+    return {
+      kept: kept.filter(key => ['sourceFiles', 'missing', 'inputs'].includes(key)),
+      returned: returned.filter(key => ['files', 'fingerprint'].includes(key)),
+    }
+  }
+  assert.deepEqual(await gathered({}), { kept: [], returned: [] })
+  assert.deepEqual(await gathered({ fingerprint: true }), {
+    kept: ['inputs'],
+    returned: ['fingerprint'],
+  })
+  assert.deepEqual(await gathered({ files: true }), {
+    kept: ['sourceFiles', 'missing'],
+    returned: ['files'],
+  })
 })

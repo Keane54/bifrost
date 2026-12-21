@@ -184,20 +184,21 @@ async function run(
   try {
     const look = await Look.take(compiler, catalogue, module)
     // Each check's diagnostics are judged by what that check read, a preview's by what the preview
-    // read, a parent config new settings extend among it.
+    // read, a parent config new settings extend among it. The lists go on as they come, and a
+    // check that didn't say what it read stops Eir, as nothing it found could be judged, rather
+    // than pass as one that read nothing.
     const shown = (checked: Diagnostics): ShownFields => {
-      const { diagnostics, files = [], sourceFiles, configFiles } = checked
+      const { diagnostics, files, sourceFiles, configFiles } = checked
+      if (options.shown === undefined) return { diagnostics }
+      if (files === undefined) throw new Error(unread)
       const read: CheckRead = {
         diagnostics,
         files,
         ...(sourceFiles === undefined ? {} : { sourceFiles }),
         ...(configFiles === undefined ? {} : { configFiles }),
       }
-      const judged = options.shown?.(read)
-      if (judged === undefined || judged.findings.length === 0) {
-        return { diagnostics: judged?.diagnostics ?? diagnostics }
-      }
-      return judged
+      const judged = options.shown(read)
+      return judged.findings.length === 0 ? { diagnostics: judged.diagnostics } : judged
     }
     let shared: { readonly request: Request; readonly hints: readonly Hint[] }
     let proposal: Proposal
@@ -286,6 +287,9 @@ async function run(
     compiler.close()
   }
 }
+
+// The words a build's own check stops with when the compiler doesn't say what it read.
+const unread = "Module compiler internal error: a check didn't say what it read."
 
 function propose(look: Look, request: Request): Promise<Proposal> {
   switch (request.remedy) {
