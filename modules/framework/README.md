@@ -93,7 +93,7 @@ Run it in a module's folder, usually through the module's own scripts:
   put back after every test. Anything after `test` goes to Vitest, such as a file name to run only
   that file, `-t <name>` or `--watch`, apart from `--config`, `--configLoader`, `--root`, `--dir`
   and `--project`, which would swap the framework's config or the module's folder for another. It
-  runs the module's own Vitest, which the scaffold pins, it's the only command that loads Vitest,
+  runs the Vitest in the module's own `devDependencies`, it's the only command that loads Vitest,
   and it exits with Vitest's own status.
 - `bifrost-module analyze` bundles the module as `build` does, without the type check, and writes
   nothing. It prints `module.js`'s real size against Bifrost's 4 MiB limit, then an estimate of
