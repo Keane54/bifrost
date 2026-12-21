@@ -78,9 +78,10 @@ Run it in a module's folder, usually through the module's own scripts:
   edit's build reaches `dist`. The type check runs in a worker thread beside the bundle. dev
   watches `src`, the files the type check and the bundle read, the manifest, the sample data and
   the config files, through kqueue, with a poll every second for anything that misses, and never
-  `dist`. Each watched file holds a file watch open and is looked at once a second, which costs a
-  few milliseconds of CPU a second for a scaffolded module's 35 files and about 30 for a module
-  whose build reads 2,000. It holds `dist`'s lock while it runs, so a `bifrost-module build`
+  `dist`. A local import that isn't there yet is watched for too, so making its file is enough to
+  build again. Each watched file holds a file watch open and is looked at once a second, which
+  costs a few milliseconds of CPU a second for a scaffolded module's 35 files and about 30 for a
+  module whose build reads 2,000. It holds `dist`'s lock while it runs, so a `bifrost-module build`
   beside it waits up to ten seconds and then exits with 1, saying nothing yet in text mode, while
   `--json` gives the refusal as BF-PUB-001. Without `--json` it shows what each build found, as
   `build` does, and with it, each build is one line of JSON on stdout, with what it built and how
