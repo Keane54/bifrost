@@ -9,17 +9,19 @@
 // rejects and never handles fails the test, where Bifrost would only drop it, so a module should
 // catch what its calls can refuse, as the hooks do. Bifrost's caps on how fast a module calls and
 // changes its panels aren't kept here, and nor is a text field's maxLength when a test edits it.
-// A call whose permission the manifest doesn't ask for is turned down with not-allowed before
-// anything answers it, as Bifrost does with sample data or without.
+// A call whose permission the module doesn't have is turned down with not-allowed before anything
+// answers it, as Bifrost does with sample data or without. The run plays a user who allows every
+// permission the manifest asks for, optional or not, apart from the ones it names as denied.
 //
 // A run plays one Bifrost, by the host inventory its code line hands the module: the framework's
 // own unless the test names another, such as an older one from inventoryAt. It answers only the
-// calls that inventory lists and holds the module's requires to it before any code runs, as
-// Heimdall does.
+// calls that inventory lists and holds the module's requires, and the permissions it needs, to it
+// before any code runs, as Heimdall does.
 import vm from 'node:vm'
 import type { BlockType } from '../blocks/schema.ts'
 import { maxWireID } from '../blocks/schema.ts'
-import { checkRequires, ManifestError } from '../build/manifest.ts'
+import type { PermissionId, RequestedPermission } from '../build/manifest.ts'
+import { checkPermissions, checkRequires, ManifestError } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
 import type { CatalogueInventory } from '../client/generated/catalogue.ts'
 import type { SignalName } from '../client/signals.ts'
@@ -29,7 +31,7 @@ import { BatchChecker } from './check-batch.ts'
 import { hostInventory } from './generated/index.ts'
 import { checkCall, isWellFormed, prelude } from './host.ts'
 import type { PlayedHost } from './inventory.ts'
-import { incompatibleLine, playedHost, unmetOf } from './inventory.ts'
+import { incompatibleLine, playedHost, unknownTo, unmetOf } from './inventory.ts'
 import type { Shown, ShownNode } from './replay.ts'
 import { replay } from './replay.ts'
 import type { Answer, AnswerContext } from './sample.ts'
@@ -55,10 +57,10 @@ type ReadonlyJson =
   | { readonly [key: string]: ReadonlyJson }
 
 export interface RunOptions {
-  // The module's bifrost-module.json as JSON.parse gives it. Only its panel ids, the ids of the
-  // permissions it asks for and its requires are read, with its id and version for the Event log
-  // line when the requires isn't met. A requires Bifrost would refuse at Load throws a
-  // ManifestError with Bifrost's text, as the build does.
+  // The module's bifrost-module.json as JSON.parse gives it. Only its panel ids, its permissions
+  // and its requires are read, with its id and version for the Event log line when that Bifrost
+  // can't run it. Permissions or a requires that the build would refuse throw a ManifestError with
+  // Bifrost's text, as the build does.
   manifest: unknown
   // Bifrost's side of the module's calls, sampleAnswers of an empty sample when left out.
   answer?: Answer
@@ -73,16 +75,23 @@ export interface RunOptions {
   // __bifrostEnvironment. Left out, it's the framework's own, and inventoryAt makes an older one.
   // That Bifrost answers only the calls its inventory lists, so any other gets unknown-call and an
   // arg key it doesn't list for the call gets bad-input, and a module whose requires it can't
-  // meet never starts: logs holds the line Bifrost's Event log gets, and none of the module's
-  // code runs. A listed call the framework doesn't know goes to the answer unchecked.
+  // meet, or that needs a permission it doesn't know, never starts: logs holds the line Bifrost's
+  // Event log gets, and none of the module's code runs. An optional permission it doesn't know
+  // doesn't stop the module. A listed call the framework doesn't know goes to the answer unchecked.
   //
   // 'none' plays a Bifrost from before the inventory: the module gets none and every call the
-  // framework knows is answered, but that Bifrost doesn't know the requires key either, so a
-  // module whose manifest has one never starts, and logs holds the text its Load turns the
-  // manifest down with. An object that isn't schema 1, such as one a test hands the SDK to see it
+  // framework knows is answered, but that Bifrost doesn't know the requires key either, or
+  // optional on a permission, so a module whose manifest has one never starts, and logs holds the
+  // text its Load turns the manifest down with. An object that isn't schema 1, such as one a test hands the SDK to see it
   // fall back, goes to the module as it is, every call the framework knows is answered and
-  // requires isn't held to it.
+  // neither requires nor the permissions are held to it.
   inventory?: 'none' | CatalogueInventory | { readonly [key: string]: ReadonlyJson }
+  // The permissions the user hasn't allowed, or has turned off since, out of the ones the manifest
+  // asks for, needed or optional. Their calls are still on bifrost where that Bifrost has them, as
+  // its inventory never says what the user allowed, and each is turned down with not-allowed.
+  // Left out, the user allowed everything the manifest asks for. One it doesn't ask for throws.
+  // Turning off llm-jobs-auto shows nothing here, as the harness never asks before a job.
+  denied?: readonly PermissionId[]
   // The Slack channels the user chose for the module, by their ids. A Slack call for any other is
   // turned down with channel-not-chosen before the answer hears it, as Bifrost does, and the
   // sample answers list only these. Left out, the sample answers take the channels their
@@ -98,8 +107,8 @@ export interface ModuleRun {
   readonly calls: readonly { name: string; args: Json }[]
   // The module's console lines, the lines an answer logs, and a line for each error the module
   // didn't catch, which Bifrost logs as Uncaught. For a module that never started it holds only
-  // why: the Event log line for a requires Bifrost can't meet, or the text a Bifrost from before
-  // the inventory turns the manifest down with.
+  // why: the Event log line for what Bifrost lacks that the module needs, or the text a Bifrost
+  // from before the inventory turns the manifest down with.
   readonly logs: readonly string[]
   // Why Heimdall would refuse a batch, in plain words. Bifrost pauses a module at its first
   // refused batch, so the run stops there too: later batches aren't checked, the tree stays as it
@@ -141,13 +150,14 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 export function runModule(code: string, options: RunOptions): ModuleRun {
   const panels = panelsOf(options.manifest)
   const permissions = permissionsOf(options.manifest)
+  const granted = grantedOf(permissions, options.denied ?? [])
   const open = openOf(panels, options.openPanels)
   const answer = options.answer ?? sampleAnswers({ version: 1 })
   const inventory = options.inventory ?? hostInventory
   // What the Bifrost the run plays has, or null when it plays one with no inventory to go by.
   const host = inventory === 'none' ? null : playedHost(inventory)
   // Why that Bifrost wouldn't start the module, when it wouldn't.
-  const unstarted = whyNotStarted(options.manifest, inventory, host)
+  const unstarted = whyNotStarted(options.manifest, permissions, inventory, host)
   const checker = new BatchChecker(panels)
   const batches: Op[][] = []
   // The batches Heimdall took, which are what it shows.
@@ -223,7 +233,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
 
   // A result never comes back before the call has returned, as it has two processes to cross in
   // Bifrost. A call Bifrost's router would turn down is turned down before the answer sees it, in
-  // the router's order: a name it doesn't know, then a permission the manifest doesn't ask for,
+  // the router's order: a name it doesn't know, then a permission the user hasn't allowed,
   // then args in the wrong shape, then a Slack channel the run doesn't name as chosen. The names
   // Bifrost knows are the ones its inventory lists, and the args it takes for each are the keys
   // listed for it, as well as what the framework's own parse takes. An answer that throws without
@@ -239,7 +249,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     const channel = typeof parsed === 'string' ? null : channelOf(parsed)
     const refused = !known
       ? 'unknown-call'
-      : needs !== null && !permissions.includes(needs)
+      : needs !== null && !granted.has(needs)
         ? 'not-allowed'
         : parsed === 'bad-input' || !takesEvery(takes, args)
           ? 'bad-input'
@@ -379,41 +389,57 @@ function panelsOf(manifest: unknown): string[] {
   })
 }
 
-// The ids of the permissions the manifest asks for. An entry without a string id asks for nothing,
-// and the build checks the rest.
-function permissionsOf(manifest: unknown): string[] {
-  const list = isObject(manifest) ? manifest.permissions : undefined
-  if (!Array.isArray(list)) return []
-  return list.flatMap((entry: unknown) => {
-    const id = isObject(entry) ? entry.id : undefined
-    return typeof id === 'string' ? [id] : []
-  })
+// The permissions the manifest asks for, held to the build's own check of them.
+function permissionsOf(manifest: unknown): RequestedPermission[] {
+  if (!isObject(manifest) || !Object.hasOwn(manifest, 'permissions')) return []
+  return checkPermissions(manifest.permissions)
+}
+
+// The permissions the user allowed: each one the manifest asks for, apart from the denied.
+function grantedOf(
+  permissions: readonly RequestedPermission[],
+  denied: readonly string[],
+): ReadonlySet<string> {
+  const granted = new Set<string>(permissions.map(({ id }) => id))
+  for (const id of new Set(denied)) {
+    if (!granted.delete(id)) {
+      throw new Error(`denied names ${JSON.stringify(id)}, which the manifest doesn't ask for`)
+    }
+  }
+  return granted
 }
 
 // Why Bifrost wouldn't start the module, as the line it writes and the error a run that never
 // started throws, or null when it would start it. A Bifrost from before the inventory doesn't know
-// the requires key, so its Load turns the manifest down. Any other reads requires as its Load does,
-// with checkRequires throwing Bifrost's own text for one it would refuse, and holds it to its
-// inventory before any of the module's code runs, unless the inventory isn't schema 1.
+// the requires key, or optional on a permission, so its Load turns the manifest down. Any other
+// reads requires as its Load does, with checkRequires throwing Bifrost's own text for one it would
+// refuse, and holds it and the permissions the module needs to its inventory before any of the
+// module's code runs, unless the inventory isn't schema 1.
 function whyNotStarted(
   manifest: unknown,
+  permissions: readonly RequestedPermission[],
   inventory: NonNullable<RunOptions['inventory']>,
   host: PlayedHost | null,
 ): { readonly line: string; readonly error: string } | null {
-  if (!isObject(manifest) || !Object.hasOwn(manifest, 'requires')) return null
+  if (!isObject(manifest)) return null
+  const requiring = Object.hasOwn(manifest, 'requires')
   if (inventory === 'none') {
-    const line = new ManifestError('unknownKey', 'requires').message
+    const optional = permissions.findIndex(each => each.optional === true)
+    if (!requiring && optional === -1) return null
+    const key = requiring ? 'requires' : `permissions[${optional}].optional`
+    const line = new ManifestError('unknownKey', key).message
     return { line, error: `Module couldn't start. ${line}` }
   }
-  const requires = checkRequires(manifest.requires)
+  const requires = requiring ? checkRequires(manifest.requires) : {}
   if (host === null) return null
   const unmet = unmetOf(host, requires)
-  if (unmet.length === 0) return null
+  const unknown = unknownTo(host, permissions)
+  if (unmet.length === 0 && unknown.length === 0) return null
   const { id, version } = manifest
   if (typeof id !== 'string' || typeof version !== 'string') {
     throw new Error('The manifest needs an id and version for the Event log.')
   }
-  const line = incompatibleLine(id, version, unmet)
+  const line = incompatibleLine(id, version, unmet, unknown)
   return { line, error: `Module couldn't start. ${line}` }
 }
 

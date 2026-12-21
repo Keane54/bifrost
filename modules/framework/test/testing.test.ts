@@ -1315,8 +1315,9 @@ function moved(revisions: Record<string, number>, capability: string, at: number
   return changed
 }
 
-// Asks for every permission, so not-allowed never gets in the way of what a test looks at.
-const everyPermission = permissionIds.map(id => ({ id, reason: 'Needs it.' }))
+// Asks for every permission, so not-allowed never gets in the way of what a test looks at, and
+// each as optional, so the module starts on a Bifrost that doesn't know one.
+const everyPermission = permissionIds.map(id => ({ id, reason: 'Needs it.', optional: true }))
 
 // What a run's module lists as it starts, and then each call's outcome, so the tests can see which
 // calls were there: absent, answered or the code it was refused with. made maps each operation's
@@ -1783,20 +1784,21 @@ test('oneBundleWithTheCallWithoutItAndWithoutItsPermission', async () => {
   const latest = revisionsOf(fixtureCatalogue)
   const withList = inventoryFrom(fixtureCatalogue, latest)
   const withoutList = inventoryFrom(fixtureCatalogue, { ...latest, notes: 1 })
-  const reading = { ...manifest, permissions: [{ id: 'notes-read', reason: 'Lists notes.' }] }
+  // The fixture's notes have a permission the framework doesn't know, so the answer stands in for
+  // the user's side of it rather than the manifest.
   const router =
-    (asked: typeof manifest): Answer =>
+    (allowed: boolean): Answer =>
     name => {
-      if (name === 'notes.list' && !('permissions' in asked)) throw refusal('not-allowed')
+      if (name === 'notes.list' && !allowed) throw refusal('not-allowed')
       return []
     }
-  const cases: [typeof manifest, CatalogueInventory, string, number][] = [
-    [reading, withList, 'listed 0', 1],
-    [reading, withoutList, 'fell back to the notes it has', 0],
-    [manifest, withList, 'refused not-allowed', 1],
+  const cases: [boolean, CatalogueInventory, string, number][] = [
+    [true, withList, 'listed 0', 1],
+    [true, withoutList, 'fell back to the notes it has', 0],
+    [false, withList, 'refused not-allowed', 1],
   ]
-  for (const [asking, inventory, shown, calls] of cases) {
-    const run = runModule(code, { manifest: asking, inventory, answer: router(asking) })
+  for (const [allowed, inventory, shown, calls] of cases) {
+    const run = runModule(code, { manifest, inventory, answer: router(allowed) })
     await run.settle()
     assert.deepEqual(run.logs, [shown])
     assert.deepEqual(run.calls, calls === 0 ? [] : [{ name: 'notes.list', args: { limit: 5 } }])

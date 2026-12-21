@@ -2,9 +2,10 @@
 // Bifrost than the framework's own. inventoryAt makes an inventory from the catalogue for the
 // revisions a test names, and the rest reads one the way the Bifrost that sent it holds it: the
 // calls it answers with the arg keys each one takes, and the revisions a module's requires is held
-// to before any of its code runs, with the Event log line Heimdall writes when they fall short
-// (HostInventory.unmet and Incompatibility.logLine). A test holds both to the case table the Swift
-// reads too.
+// to before any of its code runs, with the permissions it knows and the Event log line Heimdall
+// writes when something the module needs isn't there (HostInventory.unmet and
+// Incompatibility.logLine). A test holds them to the case table the Swift reads too.
+import type { RequestedPermission } from '../build/manifest.ts'
 import { byCodePoint, printableID } from '../build/manifest.ts'
 import type { CapabilityName } from '../client/generated/baseline.ts'
 import type { Catalogue, CatalogueInventory } from '../client/generated/catalogue.ts'
@@ -117,12 +118,38 @@ export function unmetOf(host: PlayedHost, requires: { readonly [name: string]: n
   return found.sort(order).map(each => each.unmet)
 }
 
+// The permissions the module needs that the host doesn't know, as it hasn't got the revision that
+// brought them, in the manifest's order. An optional one isn't among them, as the module starts
+// without it, and none of this says what the user allowed.
+export function unknownTo(
+  host: PlayedHost,
+  permissions: readonly RequestedPermission[],
+): readonly string[] {
+  const knows = (id: string) =>
+    Object.entries(catalogue.capabilities).some(([name, { permissions: brought }]) => {
+      const since = Object.entries(brought).find(([known]) => known === id)?.[1].since
+      return since !== undefined && (host.revisions.get(name) ?? 0) >= since
+    })
+  return permissions.filter(each => each.optional !== true && !knows(each.id)).map(({ id }) => id)
+}
+
 // The Event log line for a module the host can't run, with every unmet requirement as
-// capability@revision and what the host has of it (Incompatibility.logLine).
-export function incompatibleLine(id: string, version: string, unmet: readonly Unmet[]): string {
+// capability@revision and what the host has of it, then every permission it needs that the host
+// doesn't know (Incompatibility.logLine).
+export function incompatibleLine(
+  id: string,
+  version: string,
+  unmet: readonly Unmet[],
+  unknown: readonly string[] = [],
+): string {
   const each = unmet.map(requirement => {
     const has = requirement.has === null ? 'unavailable' : `available: ${requirement.has}`
     return `${requirement.capability}@${requirement.needs} (${has})`
   })
-  return `${id} ${version} incompatible. Requires ${each.join(', ')}.`
+  const asked = unknown.map(permission => `${permission} (unavailable)`)
+  return [
+    `${id} ${version} incompatible.`,
+    ...(each.length === 0 ? [] : [`Requires ${each.join(', ')}.`]),
+    ...(asked.length === 0 ? [] : [`Asks for ${asked.join(', ')}.`]),
+  ].join(' ')
 }

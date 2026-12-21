@@ -326,16 +326,17 @@ function checkKeys(fields: Fields) {
       if (isObject(panel)) refuseUnknownKey(panel, manifestRules.panelKeys, `panels[${index}].`)
     })
   }
-  const permissions = field(fields, 'permissions')
-  if (Array.isArray(permissions)) {
-    permissions.forEach((entry: unknown, index) => {
-      const path = `permissions[${index}].`
-      if (!isObject(entry) || isLaterPermission(entry)) return
-      refuseUnknownKey(entry, manifestRules.permissionKeys, path)
-    })
-  }
+  checkPermissionKeys(field(fields, 'permissions'))
   const suggests = field(fields, 'suggests')
   if (isObject(suggests)) refuseUnknownKey(suggests, manifestRules.suggestsKeys, 'suggests.')
+}
+
+function checkPermissionKeys(permissions: unknown) {
+  if (!Array.isArray(permissions)) return
+  permissions.forEach((entry: unknown, index) => {
+    if (!isObject(entry) || isLaterPermission(entry)) return
+    refuseUnknownKey(entry, manifestRules.permissionKeys, `permissions[${index}].`)
+  })
 }
 
 // When a level has more than one unknown key, the first in code point order is named, as Swift
@@ -473,6 +474,9 @@ function checkPanels(value: unknown) {
 // llm-jobs-auto can't come without llm-jobs, and a module that can't run without llm-jobs-auto
 // can't run without llm-jobs either. Only open-links can name hosts.
 export function checkPermissions(value: unknown): RequestedPermission[] {
+  // checkManifest has been over the keys by now, but the harness comes straight here, and a
+  // misspelt optional would otherwise quietly ask for a permission the module needs.
+  checkPermissionKeys(value)
   if (!Array.isArray(value) || value.length > manifestRules.permissionsMost) {
     throw new ManifestError('badPermissions')
   }
