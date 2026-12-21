@@ -319,3 +319,34 @@ test('anApplyAfterAnEditToTheTsconfigRefusesTheStalePlan', async () => {
   assert.equal(result.refusal, 'stale-plan')
   assert.equal(readFileSync(join(root, 'tsconfig.json'), 'utf8'), edited)
 })
+
+// The plan's id is bound to what its preview read, and the module config the migration brings in
+// is read only by the preview, so a change to it is another plan. Here the SDK's module config
+// starts to refuse unused locals, which the preview then finds where it found nothing before, and
+// the plan from before is refused with every file as it was. The plan from after still applies,
+// and the same module in another folder has the same plan.
+test('aChangeToTheModuleConfigTheMigrationBringsInMakesTheOldPlanStale', async () => {
+  const unused = 'const unused = 1\nexport {}\n'
+  const files = { 'tsconfig.json': scaffold, 'src/unused.ts': unused }
+  const root = project(t, { files })
+  const unusedLocal = (result: Result) => result.diagnostics.some(each => each.code === 'TS6133')
+  const before = planned(await plan({ root }, migrate, options))
+  assert.equal(unusedLocal(before), false)
+  const elsewhere = project(t, { files })
+  assert.equal(planned(await plan({ root: elsewhere }, migrate, options)).planId, before.planId)
+  const sdkConfig = join(dirname(root), 'store', 'sdk', 'tsconfig.module.json')
+  const settings = JSON.parse(readFileSync(sdkConfig, 'utf8'))
+  settings.compilerOptions.noUnusedLocals = true
+  writeFileSync(sdkConfig, `${JSON.stringify(settings, null, 2)}\n`)
+  const after = planned(await plan({ root }, migrate, options))
+  assert.equal(unusedLocal(after), true)
+  assert.notEqual(after.planId, before.planId)
+  const folder = tree(dirname(root))
+  const stale = await apply({ root }, migrate, { ...options, plan: before.planId })
+  assert.equal(stale.outcome, 'refused', JSON.stringify(stale))
+  assert.equal(stale.refusal, 'stale-plan')
+  assert.deepEqual(tree(dirname(root)), folder)
+  const applied = await apply({ root }, migrate, { ...options, plan: after.planId })
+  assert.equal(applied.outcome, 'applied', JSON.stringify(applied))
+  assert.equal(applied.previewed, true)
+})
