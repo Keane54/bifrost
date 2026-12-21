@@ -133,8 +133,9 @@ export const inputCodes = Object.freeze({
   // URL there's no import to name, so file is the worker itself. input is the worker's file.
   worker: 'BF-INP-009',
   // new URL('<path>', import.meta.url), which has Vite read the file the path names outside what
-  // the rule judges. No words yet either: file is the module whose text holds it, and input the
-  // path as written, or that module again when only Vite's rewrite of it was seen.
+  // the rule judges. file is the module whose text holds it, which the formatter shows as the
+  // place, so the words only say what to do. input is the path as written, or that module again
+  // when only Vite's rewrite of it was seen.
   assetUrl: 'BF-INP-010',
 })
 
@@ -222,10 +223,11 @@ export async function checkInputs(
   const found = new Map<string, Finding>()
   const shown = (path: string) => relative(root, path).split(sep).join('/')
   // One finding for each text, so a package an importing package doesn't declare is named once
-  // however many of its files it reads, and one for each place and file when there's no text yet.
-  const refuse = (finding: Finding) => {
+  // however many of its files it reads, and one for each place and file when the text doesn't say
+  // which, as when there's no text yet or BF-INP-010's, which reads the same wherever it is.
+  const refuse = (finding: Finding, byPlace = finding.message === '') => {
     const { code, file, message, input } = finding
-    const key = message === '' ? `${code}\n${file}\n${input}` : `${code}\n${message}`
+    const key = byPlace ? `${code}\n${file}\n${input}` : `${code}\n${message}`
     if (!found.has(key)) found.set(key, finding)
   }
   // Each file the bundle read, by its real path, with whether the rule let it in from every
@@ -415,7 +417,8 @@ export async function checkInputs(
   }
   for (const { importer, name } of [...record.assetUrls].sort(byImporter)) {
     const file = importingFile(importer)
-    refuse({ code: inputCodes.assetUrl, file, message: '', input: name === '' ? file : name })
+    const input = name === '' ? file : name
+    refuse({ code: inputCodes.assetUrl, file, message: newUrlUnsupported, input }, true)
   }
   // A file the bundle read shows only when the rule let it in. One it didn't read, such as the
   // package.json the resolver failed on, shows only when it belongs to the module, to a package
@@ -446,6 +449,10 @@ const cantBundle = (input: string) =>
 
 const cantBundleWorker = (input: string) =>
   `Can't bundle ${input}. Bifrost modules don't support workers.`
+
+const newUrlUnsupported =
+  "Bifrost modules don't support new URL(\u2026, import.meta.url). Remove it from code, comments " +
+  'and strings.'
 
 // Whether a package.json declares a name: the module's dependencies and optionalDependencies, and
 // for any other package those, its peerDependencies and its bundledDependencies too. The empty

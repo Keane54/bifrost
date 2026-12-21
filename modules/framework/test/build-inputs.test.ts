@@ -575,10 +575,42 @@ test('aNewUrlVitesTokeniserTakesForCodeInATemplateIsRefused', async t => {
   )
   const error = await refusedWith(bundle({ root }))
   assert.deepEqual(error.findings, [
-    { code: 'BF-INP-010', file: 'node_modules/evil/index.js', message: '', input: path },
+    { code: 'BF-INP-010', file: 'node_modules/evil/index.js', message: newUrlWords, input: path },
   ])
-  assert.equal(error.message, 'node_modules/evil/index.js - BF-INP-010')
+  assert.equal(error.message, `node_modules/evil/index.js - BF-INP-010: ${newUrlWords}`)
   assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
+})
+
+// BF-INP-010's words say what to do wherever the form is, so each module that holds it gets a
+// finding of its own, at that module, with the path it names as input, rather than one finding for
+// the words.
+const newUrlWords =
+  "Bifrost modules don't support new URL(\u2026, import.meta.url). Remove it from code, comments " +
+  'and strings.'
+
+test('eachModuleHoldingANewUrlIsRefusedAtItsOwnPlace', async t => {
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = `new URL('./a.txt', import.meta.url)`\n",
+    'src/module.tsx':
+      "import { kind } from 'dep'\n__bifrostSend([kind, \"new URL('./b.txt', import.meta.url)\"])\n",
+  })
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual(error.findings, [
+    {
+      code: 'BF-INP-010',
+      file: 'node_modules/dep/index.js',
+      message: newUrlWords,
+      input: './a.txt',
+    },
+    { code: 'BF-INP-010', file: 'src/module.tsx', message: newUrlWords, input: './b.txt' },
+  ])
+  assert.equal(
+    error.message,
+    [
+      `node_modules/dep/index.js - BF-INP-010: ${newUrlWords}`,
+      `src/module.tsx - BF-INP-010: ${newUrlWords}`,
+    ].join('\n'),
+  )
 })
 
 // Each of Vite's transforms that runs on a text match in Vite 8.4.4, with its pattern hidden in
