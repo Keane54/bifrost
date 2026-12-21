@@ -150,13 +150,19 @@ function lines(each: Entry, options: FormatOptions): string[] {
     'diagnostic' in each.source
       ? render(each.source.diagnostic, options)
       : { message: each.source.finding.message, under: each.source.finding.remedies ?? [] }
-  const [first = '', ...rest] = message.split('\n')
+  // A message can end in blank lines or carry spaces at the ends of its lines, as Rolldown's code
+  // frames do, which would only read as stray indented lines, so they're left off, and a blank line
+  // inside one stays blank.
+  const [first = '', ...rest] = message
+    .trimEnd()
+    .split('\n')
+    .map(line => line.trimEnd())
   // A finding whose words aren't approved yet has an empty message, and reads as its code alone.
   const what = each.code === null ? first : first === '' ? each.code : `${each.code}: ${first}`
   const place = placeOf(each)
   return [
     place === '' ? what : `${place} - ${what}`,
-    ...rest.map(line => (line.startsWith(indent) ? line : `${indent}${line}`)),
+    ...rest.map(line => (line === '' || line.startsWith(indent) ? line : `${indent}${line}`)),
     ...under.map(line => `${indent}${line}`),
   ]
 }

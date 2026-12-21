@@ -22,7 +22,7 @@ import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { BuildError, sha256 } from './files.ts'
 import type { Declarations, Judged, Owner } from './inputs.ts'
-import { checkInputs } from './inputs.ts'
+import { checkInputs, inputCodes } from './inputs.ts'
 import { readManifest } from './manifest.ts'
 import { publish } from './publish.ts'
 import { readSampleData } from './sample-data.ts'
@@ -119,7 +119,10 @@ async function bundleStep(
   // what the rule found goes with Rolldown's errors.
   if (bundled.code === null || bundled.inspected === null) {
     const judged = bundled.inspected?.findings ?? []
-    return refuse([...judged, ...bundled.logs.map(log => logFinding(log, shown))])
+    return refuse([
+      ...judged,
+      ...unreported(bundled.logs, judged).map(log => logFinding(log, shown)),
+    ])
   }
   const { code, map, inspected, changes, logs } = bundled
   const owners = inspected.owners
@@ -135,12 +138,29 @@ async function bundleStep(
     ...changes.map(change => changeFinding(change, shown, owners)),
     ...guarded,
   ]
+  if (refusals.length > 0) {
+    refuse([...refusals, ...unreported(logs, refusals).map(log => logFinding(log, shown))])
+  }
   const warnings = logs.map(log => logFinding(log, shown))
-  if (refusals.length > 0) refuse([...refusals, ...warnings])
   const inputs = Object.fromEntries(
     [...owners].map(([path, owner]) => [shown(path), owned(owner)] as const),
   )
   return { code, inputs, findings: warnings }
+}
+
+// Rolldown's warnings less the ones a refusal already says in its own words: an import the input
+// rule refuses as outside the module's dependencies is one Rolldown couldn't resolve, and it warns
+// that it couldn't (UNRESOLVED_IMPORT, with the importer's path from wherever the build ran) and
+// that it guessed a global for it (MISSING_GLOBAL_NAME), which only repeat the refusal.
+function unreported(logs: readonly BundlerLog[], refusals: readonly Finding[]): BundlerLog[] {
+  const refused = new Set(
+    refusals.filter(each => each.code === inputCodes.outside).map(each => each.input),
+  )
+  return logs.filter(log => {
+    if (log.code === 'UNRESOLVED_IMPORT') return !refused.has(log.exporter)
+    if (log.code === 'MISSING_GLOBAL_NAME') return !refused.has(log.id)
+    return true
+  })
 }
 
 const owned = (owner: Owner): OwnedBy | null =>

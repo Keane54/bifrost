@@ -303,7 +303,9 @@ test('aPackageWithNoRootExportBuilds', async t => {
 
 // What the rule allows and refuses beyond the module's own imports: a built-in a dependency maps
 // to false in its browser field builds, an import that doesn't resolve is refused at the file that
-// imports it, and a stylesheet is refused by its own code, with no words until they're approved.
+// imports it, with none of Rolldown's warnings that only repeat it (UNRESOLVED_IMPORT, whose
+// message names the importer from wherever the build ran, and MISSING_GLOBAL_NAME), and a
+// stylesheet is refused by its own code, with no words until they're approved.
 test('theRulesEdgesThroughARealBuild', async t => {
   const browser = moduleWith(t, {
     'node_modules/dep/package.json': JSON.stringify({
@@ -322,7 +324,7 @@ test('theRulesEdgesThroughARealBuild', async t => {
     'src/module.tsx': "import { x } from 'not-installed'\n__bifrostSend([x])\n",
   })
   const missing = await refusedWith(bundle({ root: unresolved }))
-  assert.deepEqual(brief(missing.findings.filter(each => each.code === 'BF-INP-001')), [
+  assert.deepEqual(brief(missing.findings), [
     {
       code: 'BF-INP-001',
       file: 'src/module.tsx',

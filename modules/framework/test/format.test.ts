@@ -133,6 +133,24 @@ test('remediesAndAMessagesOtherLinesGoUnderIt', () => {
   )
 })
 
+// Rolldown's messages can end with a line break and carry a code frame with spaces at the ends of
+// its lines, which read as nothing but stray indented lines, so the text leaves them off and keeps
+// a blank line inside a message blank. The JSON keeps the message as it came.
+test('aMessagesTrailingBlankLinesAndSpacesAreLeftOff', () => {
+  const warning: Finding = {
+    code: 'EVAL',
+    file: 'src/module.tsx',
+    line: 1,
+    column: 16,
+    message: 'Use of eval.\n   |  \n\n 1 | eval("1")   \n\n',
+  }
+  assert.equal(
+    text({ findings: [warning] }),
+    ['src/module.tsx:1:16 - EVAL: Use of eval.', '   |', '', '   1 | eval("1")'].join('\n'),
+  )
+  assert.equal(machineReport({ findings: [warning] }).diagnostics[0]?.message, warning.message)
+})
+
 // BF-CAP-002 is the compiler's own message, so its cases come from requirements.ts.
 const unmet = (requires: Record<string, number>): ModuleDiagnostic[] => {
   const slack = { name: 'slack', title: 'Slack', baseline: 1, latest: 3 }
