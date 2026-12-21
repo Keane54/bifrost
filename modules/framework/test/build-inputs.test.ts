@@ -483,7 +483,8 @@ const outsideForms: { form: string; index: string; codes: string[] }[] = [
   {
     form: 'new URL of a template',
     index:
-      "const n = globalThis.n ?? 'secret'\nconst s = new URL(`<out>/\u0024{n}.txt`, import.meta.url)",
+      "const n = globalThis.n ?? 'secret'\n" +
+      'const s = new URL(`<out>/\u0024{n}.txt`, import.meta.url)',
     codes: ['BF-INP-001', 'BF-SYN-001'],
   },
   { form: "a stylesheet's url()", index: "import s from './x.css?inline'", codes: ['BF-INP-008'] },

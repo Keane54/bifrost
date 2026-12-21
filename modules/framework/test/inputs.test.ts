@@ -420,9 +420,10 @@ test('theFrameworksNodeSideCodeIsATool', async t => {
 
 // The rule's list of the framework's Node-side code is kept by hand, so it's held to the source:
 // every top-level entry of the framework's src, from a listing, as the package ships it in lib, is
-// refused as a tool exactly when the build compiles it with Node's types (tsconfig.build-node.json),
-// and any entry with a file that imports one of Node's own modules has to be among those. A folder
-// added later fails here until the rule and the build both know which side it's on.
+// refused as a tool exactly when the build compiles it with Node's types
+// (tsconfig.build-node.json), and any entry with a file that imports one of Node's own modules has
+// to be among those. A folder added later fails here until the rule and the build both know which
+// side it's on.
 test('everyEntryOfTheFrameworksSourceIsModuleFacingOrATool', async t => {
   const name = '@bifrost-modules/module-framework'
   const src = join(import.meta.dirname, '..', 'src')
