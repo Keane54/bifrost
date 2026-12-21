@@ -42,7 +42,9 @@ tick for `slack-read` in Heimdall's channel picker, and the hosts `open-links` n
 approval lists. Your module never picks either.
 
 The user can turn any permission off later, and the module keeps running and gets `not-allowed`
-for those calls, so it should still make sense without each one. Some things no module can ever
+for those calls, so it should still make sense without each one. If your module can do without a
+permission altogether, mark it optional, so a Bifrost that hasn't got it yet can still run the
+module (see "Permissions your module can do without"). Some things no module can ever
 do, whatever it asks for, and every approval lists them: access secrets, use the network or read
 files on the Mac, start, read, type into or change a session, change Bifrost's settings, skills,
 hooks or repo trust, or give itself more permissions.
@@ -215,7 +217,8 @@ The manifest holds this, spread over more lines:
   hyphens, a title and an optional icon from Bifrost's set (see "Building blocks").
 - `permissions` gives each permission a reason of up to 200 characters on one line, with no quote
   marks, as the approval shows it in quotes. Write it for the person deciding. `open-links` can
-  also name `hosts` (see "Links").
+  also name `hosts` (see "Links"), any of them can have `"optional": true` (see "Permissions your
+  module can do without"), and a manifest can ask for 32 at most.
 - `suggests` asks for the model (`opus`, `sonnet` or `haiku`) and the daily cap (1 to 500) of the
   module's jobs. The approval shows both, and the user can change them in Settings > Modules.
 
@@ -446,19 +449,58 @@ call is always there after that, but a Bifrost older than that revision won't st
 
 `bifrost-module fix` only ever adds or changes the one `requires` entry it was asked for and leaves
 every other entry in the manifest as it was. It changes nothing when the module already counts on
-that revision, whether from `requires`, a permission or the baseline, so running it twice is safe,
-and a revision this framework hasn't got is refused with BF-CAP-002. `--apply` works the change out
-afresh, writes nothing if the manifest changed after it read it, and checks the module again once
-it's written. A script or an agent can preview and apply exactly the same thing: `--dry-run --json`
-gives the change, the diagnostics and a `planId`, and `--apply --plan <planId>` applies that plan
-only if nothing it rests on has changed since, a comment in your code included, so run the dry run
-again when it refuses. A build never changes the manifest itself.
+that revision, whether from `requires`, a permission the module needs or the baseline, so running it
+twice is safe, and a revision this framework hasn't got is refused with BF-CAP-002. `--apply` works
+the change out afresh, writes nothing if the manifest changed after it read it, and checks the
+module again once it's written. A script or an agent can preview and apply exactly the same thing:
+`--dry-run --json` gives the change, the diagnostics and a `planId`, and `--apply --plan <planId>`
+applies that plan only if nothing it rests on has changed since, a comment in your code included, so
+run the dry run again when it refuses. A build never changes the manifest itself.
 
 Whether a call is there says nothing about what the user allowed, so one you've tested for can
 still be refused with `not-allowed`. A hook over a call that isn't there makes no call and reports
 `not-available-yet` in its `error`. `bifrost.host.revision(capability)` gives the revision of a
 capability the Bifrost running your module has, such as `bifrost.host.revision('slack')`, or
 `undefined` when it doesn't have that capability.
+
+### Permissions your module can do without
+
+A Bifrost that doesn't know a permission your manifest asks for won't start the module, as it can't
+tell the user what they'd be allowing. If your module still does something useful without it, say
+so with `optional`:
+
+```json
+"permissions": [
+  { "id": "llm-jobs", "reason": "Summarises your notes." },
+  { "id": "slack-read", "reason": "Adds messages from the channels you choose.", "optional": true }
+]
+```
+
+`optional` only takes `true`, so leave it out for a permission the module needs. `llm-jobs-auto`
+needs `llm-jobs` beside it, and one the module needs can't lean on an optional one. A permission
+this framework doesn't know is refused by name even when it's optional, as it's nearly always a
+typo, so update the framework to ask for a newer one.
+
+It helps to keep four things apart, as each has its own place:
+
+| | Where it is | What it settles |
+| --- | --- | --- |
+| What a Bifrost has | Its host inventory, which `bifrost.host.revision()` reads | Whether a call from after the baseline is on `bifrost` |
+| What your module can't do without | `requires`, and each permission that isn't optional | Whether that Bifrost starts the module, and which calls the type check lets you make without testing for them |
+| What your module asks for | `permissions` in the manifest | What the user is asked about |
+| What the user allowed | Settings > Modules, never the manifest or the inventory | Whether a call is answered or refused with `not-allowed` |
+
+So an optional permission promises your code nothing. A call it covers that came after the baseline
+is still BF-CAP-001 until you test for it or require its revision, and once the call is there it
+can still be refused:
+
+- on a Bifrost without the call, it's `undefined`, so your fallback runs;
+- on a Bifrost that has it where the user hasn't allowed it, it rejects with `not-allowed`.
+
+Requiring the revision as well is fine, but then a Bifrost without it won't start the module, so
+there's not much left for `optional` to do. Every permission there is today came with the baseline,
+so every Bifrost your module can run on knows them all, and `optional` starts to matter with the
+first permission that comes later.
 
 ### Options from a later Bifrost: withOptions()
 
@@ -487,7 +529,9 @@ Asking makes no call, so it's fine on every render, and the call it hands back s
 you pass it. You can name any option that came after the call itself, so one that came with it,
 or a misspelt one, is a type error, and a name that could be either of two, such as a variable typed
 `'cursor' | 'since'`, unlocks neither. Pass a later option without asking and your editor says the
-value isn't assignable to `undefined` or `never`, as that's all the call can count on taking.
+value isn't assignable to `undefined` or `never`, as that's all the call can count on taking. That's
+one of TypeScript's own errors rather than BF-CAP-001, and requiring the revision that brought the
+option doesn't clear it as it would for a whole call, so ask with `withOptions()` either way.
 
 Once a later framework's baseline has `cursor`, every Bifrost your module can run on takes it, so
 `history` takes it directly, but `withOptions('cursor')` still compiles and always hands back the
@@ -901,7 +945,15 @@ const answer: Answer = (name, args, context) => {
 ```
 
 Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
-answer sees it, as in Bifrost. To run the tests without the build first, use
+answer sees it, as in Bifrost. A run allows every permission the manifest does ask for, optional or
+not, so to see what your module does when the user says no, or turns one off later, name it in
+`denied`:
+
+```ts
+const run = runModule(code, { manifest: readJSON('bifrost-module.json'), denied: ['slack-read'] })
+```
+
+`denied` only takes permissions the manifest asks for. To run the tests without the build first, use
 `pnpm exec bifrost-module test`. Anything after `test` goes to Vitest, such as a file's name to run
 only that file, `-t Summarise` to run only the tests whose names match, or `--watch` to run them
 again whenever you save, apart from the options that would swap the framework's config or the
@@ -922,10 +974,12 @@ That Bifrost turns down a call it hasn't got with `unknown-call`, and one that c
 framework baseline isn't on `bifrost` at all there, so your fallback runs without a call. If your
 manifest's `requires` asks for more than it has, the module never starts and `logs` holds the line
 Bifrost's Event log would get, such as
-`finder 1.5.0 incompatible. Requires slack@2 (available: 1).` Pass `inventory: 'none'` to play a
+`finder 1.5.0 incompatible. Requires slack@2 (available: 1).` It's the same for a permission your
+module needs that it doesn't know, which reads `Asks for slack-read (unavailable).`, but an optional
+one doesn't stop the module, so that's how to try the fallback. Pass `inventory: 'none'` to play a
 Bifrost that sends no inventory, and your module's client assumes the baseline. That Bifrost
-doesn't know `requires` either, so a module whose manifest has one never starts there, and `logs`
-holds the text its Load turns the manifest down with.
+doesn't know `requires` or `optional` either, so a module whose manifest has one never starts there,
+and `logs` holds the text its Load turns the manifest down with.
 
 ### Where the harness differs from Bifrost
 
