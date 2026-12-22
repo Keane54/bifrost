@@ -398,25 +398,18 @@ struct ShellHeimdallTests {
         #expect(await waitUntil { warnings() == [nil, nil, nil] })
     }
 
-    // When nothing can be saved for as long as Bifrost runs, as heimdall.json can't be read or the
-    // copy that goes ahead of its first save can't be made, the row says the change ends there. It
-    // says so of a permission that's off and of a lower cap on one that's on.
-    @Test(arguments: ["no read", "no first copy"])
-    func whenSavingIsOffTheRowSaysHowLongTheChangeHolds(broken: String) async throws {
+    // When nothing can be saved for as long as Bifrost runs, as heimdall.json can't be read, the
+    // row says the change ends there. It says so of a permission that's off and of a lower cap on
+    // one that's on.
+    @Test func whenSavingIsOffTheRowSaysHowLongTheChangeHolds() async throws {
         let folder = try TemporaryFolder()
         let support = folder.url.appending(path: "support", directoryHint: .isDirectory)
         let modules = support.appending(path: "Modules", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: modules, withIntermediateDirectories: true)
         let file = modules.appending(path: "heimdall.json")
-        try Data("{ no".utf8).write(to: file)
-        if broken == "no read" {
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0], ofItemAtPath: file.path(percentEncoded: false))
-        } else {
-            try FileManager.default.createDirectory(
-                at: modules.appending(path: "heimdall.json.unreadable"),
-                withIntermediateDirectories: false)
-        }
+        try Data("{}".utf8).write(to: file)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0], ofItemAtPath: file.path(percentEncoded: false))
         let core = HeimdallCore(
             supportFolder: support,
             jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),

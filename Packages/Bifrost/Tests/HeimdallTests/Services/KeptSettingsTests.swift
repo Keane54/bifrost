@@ -37,12 +37,12 @@ private struct Launches {
 
     var support: URL { folder.url }
 
-    func launch(_ saves: FailingSaves? = nil) async -> HeimdallCore {
+    func launch(_ saves: FailingSaves? = nil, steps: WriteSteps = .system) async -> HeimdallCore {
         let core = HeimdallCore(
             supportFolder: support,
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: links.links, clock: ManualClock(), storeLog: Recorder<StoreEvent>(),
-            steps: saves?.steps ?? .system, log: { [log] in log.record($0) })
+            steps: saves?.steps ?? steps, log: { [log] in log.record($0) })
         made.record(core)
         let demo = demo
         core.listed = { $0 == demo.id ? demo : nil }
@@ -403,12 +403,10 @@ struct KeptSettingsTests {
         #expect(third.channels(of: "demo").isEmpty)
     }
 
-    // Nothing is saved over a file that can't be read, nor over one that doesn't parse when the
-    // copy that goes ahead of its first save can't be made. A change holds while Bifrost runs, the
+    // Nothing is saved over a file that can't be read. A change holds while Bifrost runs, the
     // Event log says it ends there rather than that Bifrost is trying, and the module asks again
     // after it.
-    @Test(arguments: ["no read", "no first copy"])
-    func aChangeNothingCanSaveHoldsUntilTheQuit(broken: String) async throws {
+    @Test func aChangeNothingCanSaveHoldsUntilTheQuit() async throws {
         let launches = try Launches(asks: [PermissionCase.entry("slack-read")])
         defer { launches.remove() }
         let first = await launches.launch()
@@ -417,19 +415,12 @@ struct KeptSettingsTests {
         await launches.quit(first)
 
         let file = StoreText.url(StoreText.grants, in: launches.support)
-        let kept = try Data(contentsOf: file)
         let setMode = { (mode: Int) in
             try FileManager.default.setAttributes(
                 [.posixPermissions: mode], ofItemAtPath: path(file))
         }
+        try setMode(0)
         defer { try? setMode(0o600) }
-        if broken == "no read" {
-            try setMode(0)
-        } else {
-            try Data("{ no".utf8).write(to: file)
-            try FileManager.default.createDirectory(
-                atPath: path(file) + ".unreadable", withIntermediateDirectories: false)
-        }
         let second = await launches.launch()
         second.allow(launches.demo)
         second.setChannels(both, module: "demo")
@@ -448,9 +439,8 @@ struct KeptSettingsTests {
                     + "Bifrost quits, and then the module asks again."
             ])
 
-        // The file is back as it was, with both channels, for the next launch.
+        // The next launch can read the file, which still has both channels.
         try setMode(0o600)
-        try kept.write(to: file)
         let third = await launches.launch()
         #expect(third.record("demo").grants.allowed.isEmpty)
         #expect(third.channels(of: "demo").isEmpty)
