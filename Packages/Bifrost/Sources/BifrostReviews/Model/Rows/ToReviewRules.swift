@@ -61,14 +61,18 @@ enum ToReviewRules {
         let direct = pr.isDirectRequest
         guard direct || teamRequests else { return nil }
         if let reviewedHere, reviewedHere.head == pr.headSHA { return you(reviewedHere.verdict) }
+        // A draft on an older commit stopped the last review round (RoundFailure.otherCommit).
+        // That reason holds only while the user has a pending review.
+        let olderDraft = prState?.lastError == RoundFailure.otherCommit.message
         // The draft of Claude is on an older commit than the head: the author pushed new commits.
+        // The reason of a failed round goes first, or a click on Review would seem to do nothing.
         if let pending = pr.viewerPendingReviewID {
             if let mark = prState?.recommendation, mark.reviewID == pending,
                 mark.headSHA.hex != pr.headSHA
             {
-                return .newCommits
+                return prState?.lastError.map(ToReviewState.failed) ?? .newCommits
             }
-            return .draftReady
+            return olderDraft ? .failed(RoundFailure.otherCommit.message) : .draftReady
         }
         let mark = state.requests[pr.key]
         // The user acted on the request (a Review click or the posts of a round) after its first
@@ -80,7 +84,7 @@ enum ToReviewRules {
         if !isNew, let review = reviewOnHead(pr.viewerReviews, head: pr.headSHA) {
             return you(review)
         }
-        if let reason = prState?.lastError { return .failed(reason) }
+        if let reason = prState?.lastError, !olderDraft { return .failed(reason) }
         // A review of Claude with no draft: on the head it is Looks good, on an older commit it
         // is New commits.
         if let mark = prState?.recommendation, mark.reviewID == nil {
@@ -182,7 +186,7 @@ enum ToReviewRules {
             reviewers: [], notes: notes, status: status(pr, rowState, mark, result, now: now),
             reviewable: reviewable(
                 rowState, ownDraft: rowState == .draftReady && mark != nil, pr.ci),
-            approve: approve, draft: draftOffer(rowState, mark),
+            approve: approve, draft: draftOffer(rowState, pendingMark(pr, state.prs[pr.key])),
             approveCheck: approve == nil ? nil : approveCheck(mark), findingsPanel: findings,
             nits: findings ? mark?.findings.count(.nit) ?? 0 : 0, ci: pr.ci)
     }
@@ -231,12 +235,18 @@ enum ToReviewRules {
         return pr.ci == .running ? .waitsForCI : .ready
     }
 
-    // The Review panel: a Draft ready row whose mark is Claude's Comment or Request changes draft.
+    // The Review panel: a row whose mark is Claude's Comment or Request changes draft. A New
+    // commits or a failed row offers it too, so the user can get to a draft on an older commit,
+    // which stops a new review until it's gone.
     static func draftOffer(_ rowState: ToReviewState, _ mark: RecommendationMark?) -> DraftEvent? {
-        guard rowState == .draftReady, let mark, mark.reviewID != nil,
-            !ApproveGuard.isApprovable(mark)
-        else { return nil }
-        return mark.value == .requestChanges ? .requestChanges : .comment
+        guard let mark, mark.reviewID != nil, !ApproveGuard.isApprovable(mark) else { return nil }
+        switch rowState {
+        case .draftReady, .newCommits, .failed:
+            return mark.value == .requestChanges ? .requestChanges : .comment
+        case .newRequest, .reviewed, .waitingForYou, .trustNeeded, .reviewing, .queued, .paused,
+            .youApproved, .youRequestedChanges, .youCommented, .approvedByOthers, .teamRequest:
+            return nil
+        }
     }
 
     // True when a review round can start: no round runs or waits, the pending review of the user
@@ -297,8 +307,14 @@ enum ToReviewRules {
     private static func shownMark(
         _ pr: PullRequest, _ rowState: ToReviewState, _ prState: PRState?
     ) -> RecommendationMark? {
-        guard rowState == .draftReady || rowState == .reviewed,
-            let mark = prState?.recommendation, mark.reviewID == pr.viewerPendingReviewID
+        guard rowState == .draftReady || rowState == .reviewed else { return nil }
+        return pendingMark(pr, prState)
+    }
+
+    // The mark of Claude for the pending review of the user, or the mark with no draft while the
+    // user has no pending review.
+    private static func pendingMark(_ pr: PullRequest, _ prState: PRState?) -> RecommendationMark? {
+        guard let mark = prState?.recommendation, mark.reviewID == pr.viewerPendingReviewID
         else { return nil }
         return mark
     }

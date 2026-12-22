@@ -123,6 +123,11 @@ final class ReviewRound {
         {
             throw .failed(.ownDraft)
         }
+        // GitHub keeps one pending review of the user on a PR, and one on an older commit can't
+        // take this round's result (PendingReviewPlan), so no session starts for it.
+        if let pending = context.pending, pending.commit != context.headSHA {
+            throw .failed(.otherCommit)
+        }
         guard let base = BranchName(context.baseRef) else { throw .failed(.prepareFailed) }
         let (pr, repos) = (pr, repos)
         let fetched = try await git { () async throws(RepoError) in

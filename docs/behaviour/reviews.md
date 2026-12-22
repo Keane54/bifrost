@@ -872,6 +872,10 @@ with nothing posted, a pause, others' approval, a team request, and last a new r
 waits for you. So a PR you've reviewed never flashes, and a pause hides the flash of a new request
 until it ends.
 
+A failed round shows ahead of a pending review in one case, when that review is on an older commit
+than the head. Otherwise a click on Review would seem to do nothing, as the round stops at the
+draft and the row would go straight back to New commits or Draft ready.
+
 Your review of the head is your latest opinion on GitHub when it's on the head commit: an approval
 gives You approved and a change request gives You requested changes. With no such opinion, a
 comment of yours on the head gives You commented, and a comment never changes an opinion, so
@@ -891,7 +895,9 @@ turns the count red and notifies, as any new request does (see "The watcher").
 
 New commits replaces Claude's result when the head commit has moved on since Claude's review. The
 row shows no verdict and no Approve button, because Bifrost offers Approve only for the exact commit
-that Claude reviewed. The Review button starts a new review of the head, as on a new request.
+that Claude reviewed. The Review button starts a new review of the head, as on a new request. If
+Claude left a Comment or Request changes draft on the older commit, the row also opens that draft in
+the Review panel, where you can delete it, because a new review can't start while it's on GitHub.
 Failing or running CI still replaces the text, so a failing CI on the new head shows "CI failing".
 
 When Claude has a result for the row, the result replaces the text of the state, the line of the
@@ -1419,7 +1425,9 @@ A round goes like this:
    fetches its head and its base branch into the clone. A PR that has closed fails the round, and
    so does one whose head moved between the read and the fetch. If Claude's own draft review for
    this commit is still pending on GitHub, the round fails too, because a second round would add
-   every comment again.
+   every comment again. Any pending review of yours on another commit fails it as well, whether
+   Claude's or your own: you can only have one on a PR, so the result would have nowhere to go. The
+   row says why, and no session starts. Once that draft is sent or deleted, the row stops saying it.
 3. **The input folder.** The previous session of the PR is deleted first, so it can never write
    into the new round's folders. Then the worktree goes to the head, and the input folder gets
    `input.json`, `full.diff` (from the merge base to the head), `since.diff` for a re-review,

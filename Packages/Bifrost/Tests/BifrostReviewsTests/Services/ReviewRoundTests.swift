@@ -452,6 +452,47 @@ extension ReviewRoundTests.Rounds {
         await f.end()
     }
 
+    // A pending review on an older commit, Claude's or the user's own, can't take the result of a
+    // new round. So Review starts no session, posts nothing, keeps Claude's mark, and the row says
+    // why. Claude's draft can still be opened from that row.
+    @Test(arguments: [true, false])
+    func aDraftOnAnOlderCommitStartsNoSession(byClaude: Bool) async throws {
+        let older = try ReviewData.commit()
+        let draft = try ReviewData.node("PRR_old")
+        let f = try await RoundFixture(
+            pending: [
+                [
+                    "id": "PRR_old", "body": "Mine.", "viewerDidAuthor": true,
+                    "commit": ["oid": .string(older.hex)],
+                ]
+            ])
+        #expect(older != f.head)
+        if byClaude {
+            let pr = f.pr
+            await f.store.update { state in
+                state.prs[pr, default: PRState()].recommendation = RecommendationMark(
+                    value: .requestChanges, why: "", headSHA: older, reviewID: draft,
+                    at: Rows.at(-60))
+            }
+        }
+        await f.rounds.review(f.pr)
+        func started() -> Bool { f.deps.calls.claudeRuns.contains { $0.first == "--bg" } }
+        await waitUntil { started() || f.store.state.prs[f.pr]?.lastError != nil }
+        #expect(!started())
+        let reason = RoundFailure.otherCommit.message
+        #expect(f.writes.isEmpty && f.notices.values.isEmpty)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.lastError == reason)
+        #expect((state.recommendation?.reviewID == draft) == byClaude)
+        var request = try Rows.pull(f.pr.text, pending: "PRR_old")
+        request.headSHA = f.head.hex
+        let row = try #require(
+            Rows.toReview(Rows.answer(toReview: [request]), f.store.state).first)
+        #expect(row.toReviewState == .failed(reason) && row.status.tip == reason)
+        #expect(row.draft == (byClaude ? .requestChanges : nil))
+        await f.end()
+    }
+
     // A review round still starts a new session at each round, with the fixed names of its
     // input folder: Try again deletes the session of the last round first, then starts another.
     @Test func aReviewRoundStillStartsAFreshSession() async throws {
