@@ -1441,7 +1441,9 @@ Bifrost connected through Bifrost's own app in a workspace shares one budget, an
 Each method has its own queue, and one fetch runs from each at a time. A 429 holds that method back
 for Slack's `Retry-After`, from 1 s to 15 minutes, or a minute when it gives none, the fetch goes
 back to the front of its queue, and the Event log says "Slack: \<method\> is waiting \<n\> s, as
-Slack asked Bifrost to slow down." at most once a minute for each method.
+Slack asked Bifrost to slow down." at most once a minute for each method. That wait belongs to the
+workspace it came from, so another one you connect to doesn't sit through it, and it still holds if
+you go back within the time. The spacing in the table stays the same across a change of workspace.
 
 - A channel read in the last minute, or the last 10 s with your own app, is answered from memory
   with no call. Otherwise the ask queues one fetch for it, or joins the one already queued, and

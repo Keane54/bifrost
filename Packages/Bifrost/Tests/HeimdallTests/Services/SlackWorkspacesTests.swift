@@ -30,9 +30,13 @@ private final class Bed {
     let core: HeimdallCore
     let demo: ModuleEntry
     let router: any CallRouter
+    // The lines the reader writes to the Event log.
+    let lines: Recorder<String>
     private let browser = Browser()
 
-    init() async throws {
+    // leaving holds each Disconnect at the gate before the reader has heard of it.
+    init(leaving: TestGate? = nil) async throws {
+        let lines = Recorder<String>()
         let rig = try CoreRig()
         let web = FakeSlackWeb(clock: rig.clock)
         let browser = browser
@@ -43,9 +47,10 @@ private final class Bed {
                 browser.last = url
                 return true
             }, clock: rig.clock, now: { now }, log: { _ in })
+        if let leaving { account.onDisconnect = { await leaving.pass() } }
         let reader = SlackReader(
             tokens: FakeTokens(budget: .ownApp), web: web, clock: rig.clock, now: { now },
-            log: { _ in })
+            log: { lines.record($0) })
         web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         web.always(
             .conversationsList,
@@ -56,7 +61,7 @@ private final class Bed {
         core = rig.slackCore(SlackParts(account: account, reader: reader))
         demo = rig.module("demo", asks: [.slackRead])
         router = core.router(for: demo, isOn: { true })
-        (self.rig, self.web, self.account) = (rig, web, account)
+        (self.rig, self.web, self.account, self.lines) = (rig, web, account, lines)
         core.listed = { [demo] in $0 == "demo" ? demo : nil }
         await core.waitForOpen()
     }
@@ -64,7 +69,7 @@ private final class Bed {
     // Signs in to the workspace, as the user would in the browser. That takes them a few seconds,
     // by which time Slack can be asked for the next list: the reader leaves 3 s between two, across
     // a Disconnect too, and here only the test moves the clock.
-    func connect(_ team: String) async throws {
+    func connect(_ team: String, taking time: Duration = .seconds(5)) async throws {
         web.answer(.oauthAccess, .body(SlackFixtures.grant(team: team)))
         await account.connect()
         let url = try #require(browser.last)
@@ -73,12 +78,17 @@ private final class Bed {
         let back = "bifrost-dev://slack-auth?code=test-code-1&state=\(state)"
         #expect(account.handle(try #require(URL(string: back))))
         try #require(await waitUntil { self.core.slackService.workspace == team })
-        rig.clock.advance(by: .seconds(5))
+        rig.clock.advance(by: time)
     }
 
-    func change(to team: String) async throws {
+    func change(to team: String, taking time: Duration = .seconds(5)) async throws {
         await account.disconnect()
-        try await connect(team)
+        try await connect(team, taking: time)
+    }
+
+    // When each of the method's calls reached Slack, by the clock.
+    func times(_ method: SlackMethod) -> [Duration] {
+        web.calls(method).map { $0.at ?? .zero }
     }
 
     func read(_ id: String) async -> CallOutcome {
@@ -222,6 +232,90 @@ struct SlackWorkspacesTests {
         #expect(bed.core.channelName(channel) == nil)
         #expect(await bed.canRead(channel))
         #expect(bed.web.calls(.conversationsHistory).count == 2)
+    }
+
+    // An answer that's ready just as Slack goes is refused, even when Slack is connected again
+    // by the time it's handed over. The reader hasn't heard of the Disconnect here, so it gives the
+    // page, and only the count of Disconnects in the ask's mark says it's from before.
+    @Test func anAnswerFromBeforeADisconnectIsntHandedOver() async throws {
+        let (leaving, slack) = (TestGate(), TestGate())
+        let bed = try await Bed(leaving: leaving)
+        defer { bed.rig.remove() }
+        defer { for gate in [leaving, slack] { gate.openAll() } }
+        try await bed.connect(home)
+        bed.allow([channel], in: home)
+        bed.web.hold(.conversationsHistory, at: slack)
+        let reading = Task { await bed.read(channel) }
+        #expect(await slack.waitUntilHolding(1))
+        let going = Task { await bed.account.onDisconnect() }
+        #expect(await leaving.waitUntilHolding(1))
+        bed.account.onConnect()
+        #expect(bed.core.slackService.workspace == home)
+        slack.openAll()
+        #expect(await ended(reading) == notConnected)
+        let reader = try #require(bed.core.slackService.parts?.reader)
+        #expect(await reader.cachedCount(channel) == 1)
+        leaving.openAll()
+        await ended(going)
+    }
+
+    // Slack asks Bifrost to slow down in one workspace, and the next one doesn't sit through it:
+    // its first read and its picker's list go straight out. Back in the first within the time, the
+    // read waits for what's left of it and goes out when it's up, not before.
+    @Test func aWaitSlackAskedForStaysWithItsWorkspace() async throws {
+        let bed = try await Bed()
+        defer { bed.rig.remove() }
+        try await bed.connect(home)
+        bed.allow([channel], in: home)
+        bed.core.setChannels([channel], in: away, module: "demo")
+        for method in [SlackMethod.conversationsHistory, .conversationsList] {
+            bed.web.answer(method, .rateLimited(.seconds(900)))
+        }
+        let reading = Task { await bed.read(channel) }
+        let listing = Task { await bed.core.channelChoices(for: "demo") }
+        #expect(await waitUntil { bed.lines.values.filter { $0.contains("900 s") }.count == 2 })
+        let asked = try #require(bed.times(.conversationsHistory).first)
+
+        try await bed.change(to: away)
+        #expect(await ended(reading) == notConnected)
+        #expect(await ended(listing) == .failure(.notConnected))
+        let read = Task { await bed.canRead(channel) }
+        let list = Task { await bed.core.channelChoices(for: "demo") }
+        // Stops here rather than waiting for good on a clock nobody moves when they don't go out.
+        try #require(await waitUntil { bed.web.calls(.conversationsHistory).count == 2 })
+        try #require(await waitUntil { bed.web.calls(.conversationsList).count == 2 })
+        #expect(await ended(read))
+        #expect(try await ended(list).get().workspace == away)
+
+        try await bed.change(to: home)
+        #expect(await !bed.canRead(channel))
+        // 10 s have gone on the two sign-ins.
+        bed.rig.clock.advance(by: .seconds(889))
+        #expect(await !bed.canRead(channel))
+        #expect(bed.web.calls(.conversationsHistory).count == 2)
+        bed.rig.clock.advance(by: .seconds(1))
+        #expect(await waitUntil { bed.web.calls(.conversationsHistory).count == 3 })
+        #expect(bed.times(.conversationsHistory).last == asked + .seconds(900))
+    }
+
+    // The ordinary spacing is Bifrost's own, and holds across a change of workspace: the next list
+    // goes out 3 s after the last one, however quick the sign-in was.
+    @Test func theOrdinarySpacingHoldsAcrossAChange() async throws {
+        let bed = try await Bed()
+        defer { bed.rig.remove() }
+        try await bed.connect(home)
+        bed.allow([channel], in: home)
+        _ = try await bed.core.channelChoices(for: "demo").get()
+        try await bed.change(to: away, taking: .zero)
+        let listing = Task { await bed.core.channelChoices(for: "demo") }
+        // The list's queue sleeps out its 3 s, and the picker its 30.
+        #expect(await bed.rig.clock.waitForSleepers(exactly: 2))
+        bed.rig.clock.advance(by: .milliseconds(2_900))
+        #expect(bed.web.calls(.conversationsList).count == 1)
+        bed.rig.clock.advance(by: .milliseconds(100))
+        #expect(try await ended(listing).get().workspace == away)
+        let times = bed.times(.conversationsList)
+        #expect(times.count == 2 && times.last == times.first.map { $0 + .seconds(3) })
     }
 
     // Channels from before Bifrost kept the workspace could be anybody's, so they read as none,

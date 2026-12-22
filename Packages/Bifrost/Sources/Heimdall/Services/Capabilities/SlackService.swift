@@ -244,13 +244,13 @@ package final class SlackService: SlackCalls {
     // workspace's.
     package func channelChoices(for module: String) async -> Result<ChannelChoices, SlackProblem> {
         guard let workspace, let reader = parts?.reader else { return .failure(.notConnected) }
-        let seen = handed.picker
+        let seen = handed.picker(in: workspace)
         let list: [SlackChannel]
         switch await reader.publicChannels(seen: seen) {
         case .success(let read): list = read
         case .failure(let problem): return .failure(problem)
         }
-        guard seen == handed.picker, self.workspace == workspace else {
+        guard seen == handed.picker(in: self.workspace) else {
             return .failure(.notConnected)
         }
         let pickers = picking()
@@ -365,8 +365,11 @@ package final class SlackService: SlackCalls {
             case .notChosen: return .failure(.channelNotChosen)
             }
         }
-        guard isConnected, let reader = parts?.reader else { return .failure(.slackNotConnected) }
-        return .success(Ask(reader: reader, seen: handed.mark(module.id, channel: channel)))
+        guard let workspace, let reader = parts?.reader else {
+            return .failure(.slackNotConnected)
+        }
+        let seen = handed.mark(module.id, channel: channel, in: workspace)
+        return .success(Ask(reader: reader, seen: seen))
     }
 
     // The answer, when the module may still read Slack and the channel, if any, as this last
@@ -379,7 +382,7 @@ package final class SlackService: SlackCalls {
         channel: String? = nil, part: PermissivePart, target: String = ""
     ) -> Result<Answer, CallRefusal> {
         if case .failure(let refusal) = ready(module, channel: channel) { return .failure(refusal) }
-        guard ask.seen.connections == handed.picker.connections else {
+        guard ask.seen.connections == handed.connections else {
             return .failure(.slackNotConnected)
         }
         if case .success = answer { permissive(part, module.id, target) }
