@@ -30,16 +30,16 @@
 //    write for each workflow run of the failed jobs, in the order of the run IDs, each with the
 //    gate checked again just before it. After a write that fails, the rest does not go, and a
 //    write that GitHub may have made never goes again.
-// 9. fix: the work of a person stops the fix (an own request file, or a change that no round
-//    made), then the commit of the fix (RoundWrites.commit, with its checks of the listed paths),
-//    a fresh read and the gate again, which say whether the fix is still needed (FixNeed), and the
-//    rule that holds a fix for the user (CIFixRule) on the paths and the patch git gives for the
-//    commit. A fix that goes has one save of the fix (posting), the gate again, and the push
-//    (RoundWrites.push: Pusher with BranchMoved.stop, or SignedPusher, never force). A fix that
-//    waits, for the rule or because nothing says it's still needed, goes under a held ref, and one
-//    save adds its question (CIHold), counts it and ends the round, before the worktree goes back
-//    to the head. So does a fix whose head passed or moved, also when only the push finds the
-//    move, but its question is out of date from the start.
+// 9. fix: the work of a person stops the fix (an own request file, or an edit of a listed file
+//    that no round made), then the commit of the fix (RoundWrites.commit, with its checks of the
+//    listed paths), a fresh read and the gate again, which say whether the fix is still needed
+//    (FixNeed), and the rule that holds a fix for the user (CIFixRule) on the paths and the patch
+//    git gives for the commit. A fix that goes has one save of the fix (posting), the gate again,
+//    and the push (RoundWrites.push: Pusher with BranchMoved.stop, or SignedPusher, never force).
+//    A fix that waits, for the rule or because nothing says it's still needed, goes under a held
+//    ref, and one save adds its question (CIHold), counts it and ends the round, before the
+//    worktree goes back to the head. So does a fix whose head passed or moved, also when only the
+//    push finds the move, but its question is out of date from the start.
 // From step 5 on, each failure resets the worktree to the head while nobody uses the session, and
 // only when the worktree has no change that no round made (RepoStore.resetIfKnown). A round whose
 // session ran when Bifrost started goes on at step 6 (resume). One that was posting its fix looks
@@ -184,6 +184,9 @@ final class CIRound {
     // The head of a re-run that the round saved and did not send: the gate closed before the
     // first write. nil once a write goes, because GitHub can then have the re-run.
     private(set) var unsentRetry: CommitID?
+    // The commit of the fix that this round made in the copy, and the files to put back when the
+    // fix leaves it.
+    private var made: (fix: CommitID, paths: [String])?
 
     private let parts: Parts
     // The title of the PR in the poll, for the input file.
@@ -365,6 +368,8 @@ final class CIRound {
         guard let head = round.headSHA, let fix = round.fixSHA else {
             throw .failed(.session(.endFailed))
         }
+        // The record of the turn went with the quit, so its files can't be put back one by one.
+        made = (fix, [])
         if let mark = store.state.prs[pr]?.ci, mark.handledHead == head {
             saved = (head, mark.handled, (nil, []))
             key = mark.handled
@@ -545,6 +550,9 @@ final class CIRound {
             ended = try await shared.waitForEnd(
                 session: turn.session, startedAt: turn.startedAt, resultFile: input.files.result,
                 begun: turn.begun, check: { try? CIResult.check($0, input: input).get() },
+                listed: { answer in
+                    if case .fix(let plan, _, _) = answer.decision { Set(plan.paths) } else { [] }
+                },
                 reset: { await resetWorktree(to: turn.head, stoppedIt: $0) })
         } catch .timeout {
             throw .failed(.session(.timeout))
@@ -640,18 +648,21 @@ final class CIRound {
             // the listed files, so the fix does not go, and the worktree stays.
             throw .untried
         case .changes(let files):
+            // A file that the fix doesn't have stays out of its commit, and stays in the copy for
+            // the next round to name.
+            guard files.contains(where: Set(plan.paths).contains) else { break }
             Self.logger.notice(
                 """
-                The copy of \(self.pr.text, privacy: .private) changed after the turn of the CI \
-                round, so Bifrost doesn't push the fix.
+                A file of the fix of the CI round of \(self.pr.text, privacy: .private) changed \
+                after its turn, so Bifrost doesn't push the fix.
                 """)
             throw .forYou(waiting(files))
         case .unreadable:
             throw .failed(.commit(.git("git didn't show the changes in its copy.")))
         }
-        let made: RoundWrites.CommitResult
+        let result: RoundWrites.CommitResult
         do throws(FixCommitFailure) {
-            made = try await parts.writes.commit(
+            result = try await parts.writes.commit(
                 plan.paths, message: plan.message, head: head, pr: pr, own: false, stamps: nil)
         } catch {
             if Task.isCancelled { throw .halted }
@@ -661,12 +672,13 @@ final class CIRound {
             throw .failed(.commit(error))
         }
         let fix: CommitID
-        switch made {
+        switch result {
         case .made(let commit): fix = commit
         case .edited(let files):
             // git moved the commit back to changes already.
             throw .forYou(waiting(files))
         }
+        made = (fix, plan.paths)
         // From here the round's commit is known to be Bifrost's own, and a PR that merges or closes
         // lets the round decide about the fix itself (ReviewRounds.endsItself).
         await save(fix)
@@ -988,9 +1000,10 @@ final class CIRound {
     // Put the worktree at the head of the round: the files of the session go. It does not run
     // while a person can use the session (it works or shows a box), and it keeps a change that no
     // round made (RepoStore.resetIfKnown). stoppedIt: the round stopped the session, so nobody
-    // uses it.
+    // uses it. When it doesn't run, the fix still leaves the copy (RepoStore.takeBack).
     private func resetWorktree(to commit: CommitID, stoppedIt: Bool = false) async {
-        await shared.reset(to: commit, use: .request, stoppedIt: stoppedIt)
+        if await shared.reset(to: commit, use: .request, stoppedIt: stoppedIt) { return }
+        if let made { await repos.takeBack(pr, made.fix, paths: made.paths, to: commit) }
     }
 
     private func checkHalt() throws(Stop) {

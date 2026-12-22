@@ -176,17 +176,20 @@ package final class RoundWrites {
         // next own request commits on it. A pushed fix stays. A held commit was never in the
         // worktree, so an applying outbox leaves the worktree alone.
         let posts = sending.outbox.posts
-        let committed = posts.contains { post in
+        let fix = posts.lazy.compactMap { post -> (commit: CommitID, paths: [String])? in
             // The commit ID is there once the commit was made (a dropped fix keeps it).
-            if case .commit(_, _, let made) = post.write { made != nil } else { false }
-        }
+            guard case .commit(let paths, _, let made?) = post.write else { return nil }
+            return (made, paths)
+        }.first
         let pushed = posts.contains { post in
             if case .push = post.write { post.state == .done } else { false }
         }
-        if !outbox.own && !outbox.applying && end == .drop && committed && !pushed
+        if let fix, !outbox.own && !outbox.applying && end == .drop && !pushed
             && !sending.resetBlocked
         {
-            await resetWorktree(pr, to: outbox.headSHA, own: false)
+            if await !resetWorktree(pr, to: outbox.headSHA, own: false) {
+                await repos.takeBack(pr, fix.commit, paths: fix.paths, to: outbox.headSHA)
+            }
         }
         if let failure {
             Self.logger.notice(
@@ -395,13 +398,12 @@ package final class RoundWrites {
 
     // Reset the worktree of the PR to the head of the round, also when a refused fix commit is
     // its HEAD, unless a person uses the session now. The worktree of an own request keeps its
-    // files, and only a commit that git made goes back to changes.
-    fileprivate func resetWorktree(_ pr: PRKey, to head: CommitID, own: Bool) async {
-        if own {
-            await repos.uncommit(pr, to: head)
-            return
-        }
-        await RequestSessionTurn.resetUnlessInUse(
+    // files, and only a commit that git made goes back to changes. The result is true when the
+    // worktree is at the head.
+    @discardableResult
+    fileprivate func resetWorktree(_ pr: PRKey, to head: CommitID, own: Bool) async -> Bool {
+        if own { return await repos.uncommit(pr, to: head) }
+        return await RequestSessionTurn.resetUnlessInUse(
             pr, to: head, repos: repos, inUse: inUse(pr), stoppedIt: false)
     }
 

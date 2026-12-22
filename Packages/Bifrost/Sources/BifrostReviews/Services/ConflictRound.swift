@@ -525,7 +525,7 @@ final class ConflictRound {
             ended = try await sharedAtEnd(conflicted: turn.start.conflicted).waitForEnd(
                 session: turn.session, startedAt: turn.startedAt, resultFile: input.files.result,
                 begun: turn.begun,
-                check: { try? ConflictResult.check($0, input: input).get() },
+                check: { try? ConflictResult.check($0, input: input).get() }, listed: { _ in [] },
                 reset: { await resetWorktree(to: turn.head, stoppedIt: $0) })
         } catch .timeout {
             throw .failed(.session(.timeout))

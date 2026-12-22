@@ -533,8 +533,8 @@ package final class ReviewRounds {
             let more = files.count > 3 ? ", and more" : ""
             eventLine(
                 "Reviews: Bifrost deleted its copy of \(pr.text) with \(files.count) "
-                    + "\(files.count == 1 ? "change" : "changes") that no round made and that "
-                    + "are not on GitHub: \(names)\(more).")
+                    + "\(files.count == 1 ? "change that isn't" : "changes that aren't") on "
+                    + "GitHub: \(names)\(more).")
         }
         let copy = hasCopy && files.isEmpty
         if copy || proposals > 0 {

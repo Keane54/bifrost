@@ -20,16 +20,20 @@ import Testing
 // follows its arm (the record of the changes at the end of the turn). The action plays a person.
 private final class CIHookRunner: CommandRunner {
     private let real = ProcessRunner()
-    private let afterStatus = Mutex<(@Sendable () -> Void)?>(nil)
+    private let afterStatus = Mutex<(left: Int, action: @Sendable () -> Void)?>(nil)
 
-    func afterFirstStatus(_ action: @escaping @Sendable () -> Void) {
-        afterStatus.withLock { $0 = action }
+    func afterStatus(_ count: Int, _ action: @escaping @Sendable () -> Void) {
+        afterStatus.withLock { $0 = (count, action) }
     }
 
     func run(_ command: Command) async -> ExecResult {
         let result = await real.run(command)
-        if command.arguments.contains("status"), let action = afterStatus.withLock({ $0.take() }) {
-            action()
+        if command.arguments.contains("status") {
+            let action = afterStatus.withLock { waiting -> (@Sendable () -> Void)? in
+                waiting?.left -= 1
+                return waiting?.left == 0 ? waiting.take()?.action : nil
+            }
+            action?()
         }
         return result
     }
@@ -1993,28 +1997,72 @@ extension CIRoundTests.People {
         await f.end()
     }
 
-    // A person adds a file to the copy after the end of the turn and before the commit of the
-    // fix: nothing is pushed, the copy keeps the change and the file, and the row shows Unpushed
-    // changes with the file.
-    @Test func aChangeAfterTheTurnBeforeTheFixNeedsYou() async throws {
+    // A file that somebody saved in the copy while the round ran, and that the fix doesn't have:
+    // the fix goes without it, the file stays, and the next round stops and names it.
+    @Test func aFileSavedDuringTheTurnStaysAndTheFixGoes() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix()
+        let file = f.worktree + "/person.txt"
+        try "mine\n".write(toFile: file, atomically: false, encoding: .utf8)
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let fix = try await f.branch()
+        #expect(
+            await f.sourceGit(["diff", "--name-only", f.head.hex, fix.hex]) == CIFixture.file)
+        #expect(f.mark?.chain == [f.head, fix] && f.store.state.prs[f.pr]?.waiting == nil)
+        #expect(FileManager.default.fileExists(atPath: file))
+        try await f.followBranch()
+        try f.github(head: fix, jobs: [CIJob(id: 102, run: 9002, name: "lint")])
+        await ended(try f.pollNow())
+        #expect(f.store.state.prs[f.pr]?.waiting?.files == ["person.txt"])
+        #expect(f.prompts.sends.isEmpty && FileManager.default.fileExists(atPath: file))
+        await f.end()
+    }
+
+    // A fix that waits on a card leaves the copy even when a file saved during the turn keeps the
+    // copy from its reset. So an own request never commits on top of it and pushes it with no
+    // click.
+    @Test func aHeldFixLeavesACopyThatStays() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix()
+        try f.changeApp()
+        try "mine\n".write(
+            toFile: f.worktree + "/person.txt", atomically: false, encoding: .utf8)
+        try await f.endTurn(result: f.result(paths: [CIFixture.app, CIFixture.file]))
+        await ended(round)
+        #expect(f.heldChange?.paths == [CIFixture.app, CIFixture.file])
+        #expect(try await f.branch() == f.head)
+        #expect(await f.worktreeHead() == f.head)
+        #expect(await f.repos.store.changedPaths(f.pr) == ["person.txt"])
+        await f.end()
+    }
+
+    // A person edits the fixed file after the end of the turn and before its commit: nothing is
+    // pushed, the edit stays, and the row shows Unpushed changes with the file. The end of the turn
+    // reads git status twice (the changes and the ignored files), so the edit comes after the
+    // third.
+    @Test func anEditOfTheFixAfterTheTurnNeedsYou() async throws {
         let runner = CIHookRunner()
         let f = try await CIFixture(runner: runner)
         let round = try f.pollNow()
         await f.sessionWorks()
         try f.fix()
-        let file = f.worktree + "/person.txt"
-        runner.afterFirstStatus {
+        let file = f.worktree + "/" + CIFixture.file
+        runner.afterStatus(3) {
             try? "mine\n".write(toFile: file, atomically: false, encoding: .utf8)
         }
         try await f.endTurn(result: f.result())
         await ended(round)
         let state = try #require(f.store.state.prs[f.pr])
-        #expect(state.waiting?.kind == .unpushedCI && state.waiting?.files == ["person.txt"])
+        #expect(state.waiting?.kind == .unpushedCI && state.waiting?.files == [CIFixture.file])
         #expect(state.round == nil && state.lastError == nil && state.ci?.question == nil)
         #expect(state.ci?.fixes == 0 && state.ci?.handledHead == nil)
         #expect(try await f.branch() == f.head)
-        #expect(FileManager.default.fileExists(atPath: file))
-        #expect(f.fileA == CIFixture.lines([11: "line eleven fixed"]))
+        #expect(f.fileA == "mine\n")
         await f.end()
     }
 

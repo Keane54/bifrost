@@ -27,7 +27,7 @@ private func samples() throws -> [GitCommand] {
         .fetch(refspec: "+refs/pull/7/head:refs/bifrost/pr/7"),
         .worktreeAdd(folder, try commit()), .worktreePrune, .resetHard(try commit()),
         .resetIndex(try commit()), .clean, .checkoutPaths(try commit(), ["src/a.swift"]),
-        .status, .add(["src/a.swift"]), .commit(message: "Fix the thing"),
+        .status, .ignored, .add(["src/a.swift"]), .commit(message: "Fix the thing"),
         .mergeTree(base: try commit(), ours: try commit(other), theirs: try commit()),
         .mergeTreeNames(ours: try commit(other), theirs: try commit()),
         .writeTree,
@@ -64,6 +64,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .clean: "clean"
     case .checkoutPaths: "checkoutPaths"
     case .status: "status"
+    case .ignored: "ignored"
     case .add: "add"
     case .commit: "commit"
     case .mergeTree: "mergeTree"
@@ -103,7 +104,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 42)
+        #expect(Set(try samples().map(caseName)).count == 43)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -179,8 +180,9 @@ struct GitCommandTests {
         let clone = GitPlace.clone(try pr().repo)
         let worktree = GitPlace.worktree(try pr())
         let workTree: Set = [
-            "resetHard", "resetIndex", "clean", "checkoutPaths", "status", "add", "addHeld",
-            "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter", "hashObject",
+            "resetHard", "resetIndex", "clean", "checkoutPaths", "status", "ignored", "add",
+            "addHeld", "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter",
+            "hashObject",
         ]
         for command in try samples() {
             let name = caseName(command)
@@ -416,6 +418,11 @@ struct GitCommandTests {
             GitCommand.status.arguments == [
                 "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all",
                 "--no-renames", "--ignore-submodules=all",
+            ])
+        #expect(
+            GitCommand.ignored.arguments == [
+                "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                "--no-renames", "--ignore-submodules=all", "--ignored=matching",
             ])
         #expect(
             GitCommand.mergeTree(base: try commit(), ours: try commit(other), theirs: try commit())

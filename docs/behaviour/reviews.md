@@ -1325,42 +1325,40 @@ lower case:
 | `<clone>/.bifrost-worktrees/<number>` | The worktree of one PR, detached at the head that the round looks at, with mode 0700. It's the folder the PR session works in. A review round makes it afresh each time, while a request round keeps it from round to round and moves it to the new head |
 | `<clone>/.bifrost-io/<number>` | The input folder of one PR, with mode 0700. A review round makes it afresh each time. A request round keeps the folder but empties it, and gives each file the round's ID in its name, such as `input-0f8a2c1e5b7d.json` |
 
-A clone first goes to a temporary folder of its own, `<clone>~cloning-<random>`, and only moves
-into place once git has finished, so a stop half way never leaves something that looks like a
-clone, and two gits never write into one folder. A clone also removes any temporary folder of its
-repository that an earlier run left. Only one clone runs at a time. Turning Watch GitHub off, or
-quitting, stops a clone that's running: git gets a terminate signal (and a kill one second later
-if it's still there), and its temporary folder goes. That fits inside the two seconds a quit waits,
-and the Reviews state is saved and its lock freed at the same time, so no git outlives Bifrost. A
-stopped clone doesn't count as a failure. A clone that fails writes one line to the log and the
-repository is left alone for an hour; the next poll after that tries again, and a click on Review
-tries straight away. After a round, Bifrost counts
-the changes the session made in its worktree, logs the count, resets the worktree to its head,
-removes everything git doesn't track (ignored files included) and writes the worktree's `.git`
-file back, since a session can change it. The removal runs only after a reset that worked. If the
-reset fails, for example because of a lock file, every file stays where it is. Because the
-request session of a PR works in the same folders from round to round, and you can use that
-session yourself, a request round never touches
-those folders while the session is working or showing a box: it waits until the session is idle
-with no box, has stopped, or is gone (see "PR sessions"), so it never changes them while you're
-using the session. A reset after a request round is skipped in the same way while you're using
-the session. After its wait, the next round looks at what's in the worktree first: a change you
-asked Claude for goes to GitHub before the round, and a change that no round made stops the round
-rather than being reset away (see "Your own requests"). What's left over from the last round
-itself is reset as usual. Then the round keeps the worktree of the last round when it's still in
-place (a real folder, not a link, that belongs to the clone): it resets it to the new head and
-cleans it the same way. If the reset fails, `git status` still lists a file that git doesn't
-track, or the worktree's `HEAD` isn't the new head, Bifrost makes the worktree again instead and
-logs why, and the round then starts a new session. A folder at that place that doesn't belong to
-the clone (its admin folder is damaged) can't be checked for changes, so Bifrost never deletes
-it: it moves the folder next to the worktree as `<worktree>~kept-<time>`, with all its files, and
-the log gives the new path. A request that goes (merged or closed) follows the same rule. Use the
-kept folder only to copy files out: its `.git` file names the admin folder of the new
-worktree. Remove all clones deletes it too, and you can delete it earlier yourself. When a
-review request goes, its worktree and input folder go too. The clones themselves stay until you use
-Remove all clones in Settings. Every removal first checks that the path really is below the repos
-folder, also after resolving the links above it, and a link inside it is removed as a link, never
-followed.
+A clone first goes to a temporary folder of its own, `<clone>~cloning-<random>`, and only moves into
+place once git has finished, so a stop half way never leaves something that looks like a clone, and
+two gits never write into one folder. A clone also removes any temporary folder of its repository
+that an earlier run left. Only one clone runs at a time. Turning Watch GitHub off, or quitting,
+stops a clone that's running: git gets a terminate signal (and a kill one second later if it's still
+there), and its temporary folder goes. That fits inside the two seconds a quit waits, and the
+Reviews state is saved and its lock freed at the same time, so no git outlives Bifrost. A stopped
+clone doesn't count as a failure. A clone that fails writes one line to the log and the repository
+is left alone for an hour; the next poll after that tries again, and a click on Review tries
+straight away. After a round, Bifrost counts the changes the session made in its worktree, logs the
+count, resets the worktree to its head, removes everything git doesn't track (ignored files
+included, see "The safety net") and writes the worktree's `.git` file back, since a session can
+change it. The removal runs only after a reset that worked. If the reset fails, for example because
+of a lock file, every file stays where it is. Because the request session of a PR works in the same
+folders from round to round, and you can use that session yourself, a request round never touches
+those folders while the session is working or showing a box: it waits until the session is idle with
+no box, has stopped, or is gone (see "PR sessions"), so it never changes them while you're using the
+session. A reset after a request round is skipped in the same way while you're using the session.
+After its wait, the next round looks at what's in the worktree first: a change you asked Claude for
+goes to GitHub before the round, and a change that no round made stops the round rather than being
+reset away (see "Your own requests"). The files the last round's result listed are reset as usual.
+Then the round keeps the worktree of the last round when it's still in place (a real folder, not a
+link, that belongs to the clone): it resets it to the new head and cleans it the same way. If the
+reset fails, `git status` still lists a file that git doesn't track, or the worktree's `HEAD` isn't
+the new head, Bifrost makes the worktree again instead and logs why, and the round then starts a new
+session. A folder at that place that doesn't belong to the clone (its admin folder is damaged) can't
+be checked for changes, so Bifrost never deletes it: it moves the folder next to the worktree as
+`<worktree>~kept-<time>`, with all its files, and the log gives the new path. A request that goes
+(merged or closed) follows the same rule. Use the kept folder only to copy files out: its `.git`
+file names the admin folder of the new worktree. Remove all clones deletes it too, and you can
+delete it earlier yourself. When a review request goes, its worktree and input folder go too. The
+clones themselves stay until you use Remove all clones in Settings. Every removal first checks that
+the path really is below the repos folder, also after resolving the links above it, and a link
+inside it is removed as a link, never followed.
 
 Claude Code won't start a background session in a folder you haven't trusted, and it keeps that
 trust per folder in `~/.claude.json`. Bifrost never accepts the trust prompt for you and never
@@ -1922,8 +1920,8 @@ copy nor a proposal.
 No round or own request of the PR starts while its drop runs, and Remove all clones waits for the
 drop. When the copy of a merged PR had changes that no round made (the safety net's files, the files
 of the row, or an own request that didn't go), the line names the PR, the count and the first three
-files instead: "Reviews: Bifrost deleted its copy of owner/repo#7 with 2 changes that no round made
-and that are not on GitHub: a.swift, b.swift."
+files instead: "Reviews: Bifrost deleted its copy of owner/repo#7 with 2 changes that aren't on
+GitHub: a.swift, b.swift."
 
 At the next start, a round that was getting ready goes back to the queue, one whose session was
 running waits for it again, and one that was posting sends the rest of its writes. Remove all clones
@@ -2244,12 +2242,15 @@ result) stops the fix: Bifrost makes no commit, or moves a commit it made back t
 The other replies still go. When Claude wrote an own request file in that turn, every listed file
 counts as changed, so the fix stops and your own request goes alone, on the head of the round. A fix
 that is committed but doesn't reach GitHub (a conflict, for example) also moves the worktree back to
-the head of the round, unless you are using the session, so the next own request pushes. Each outbox
-keeps the stamp of every listed file from the end of the turn (or, for an own request, from the read
-of its file), so this holds also after Bifrost quit: a clean fix commits and pushes again, and an
-edit after the result still stops it. A round that finds no record of the copy (Bifrost restarted in
-a turn that left an own request file) stops the fix too. Only an outbox saved by an older version,
-with no stamps, counts the files that are there as the round's.
+the head of the round, so the next own request pushes. When the copy can't be reset, because you're
+using the session or a file of yours is in it, only the files of the fix go back (`takeBack`), and a
+CI fix that waits on a card leaves the copy the same way. That way your own request never sits on
+top of a fix that didn't go, which would push it along. Each outbox keeps the stamp of every listed
+file from the end of the turn (or, for an own request, from the read of its file), so this holds
+also after Bifrost quit: a clean fix commits and pushes again, and an edit after the result still
+stops it. A round that finds no record of the copy (Bifrost restarted in a turn that left an own
+request file) stops the fix too. Only an outbox saved by an older version, with no stamps, counts
+the files that are there as the round's.
 
 **The commit and the push.** Bifrost reads the file and removes it straight away, so nothing reads
 it twice. Then it saves an outbox with just two writes, the commit and the push, and sends them
@@ -2289,17 +2290,28 @@ the merge, so the next request works on the real branch.
 
 **The safety net.** A change with no file, because Claude didn't write one or you edited the
 worktree yourself, would otherwise be reset away by the next round. So before a round resets the
-worktree, Bifrost compares what's there with what it knows about: whatever the last round left at
-the end of its turn, and whatever stayed after Bifrost's own last reset. Anything else counts as
-yours. The round then doesn't start, its items wait for Handle now, and the row shows "Needs you".
-Once you've asked Claude in the session to commit the changes (it writes the file) or to undo them,
-Handle now starts the round again. A round checks again before it sends its prompt a second time,
-for example after a box at the send that you answered, and the resets after a round's turn and
-after its fix commit skip a worktree that holds a change of yours. Files that the last round itself
-left behind without listing them are still reset as before. The comparison works on `git status`,
-which leaves out the files git ignores, so an ignored file you asked for (a local `.env`, say) still
-goes with the round's clean. Bifrost keeps its record in memory only, so after a restart every
-change in the worktree counts as yours.
+worktree, Bifrost compares what's there with what it knows about: the files the last round's result
+listed, as they were at the end of its turn, and whatever stayed after Bifrost's own last reset.
+Anything else counts as yours. The round then doesn't start, its items wait for Handle now, and the
+row shows "Needs you". Once you've asked Claude in the session to commit the changes (it writes the
+file) or to undo them, Handle now starts the round again. A round checks again before it sends its
+prompt a second time, for example after a box at the send that you answered, and the resets after a
+round's turn and after its fix commit skip a worktree that holds a change of yours.
+
+A file that changed while the turn ran, and that the result doesn't list, counts as yours too, since
+nothing says who saved it. The fix still goes without it, the file stays, and the next round stops
+and names it. Now and then that's something the agent left behind, and then Discard changes is all
+it takes. A turn that ends with no good result (it was stopped, ran out of time or showed a prompt,
+or its result can't be used) lists nothing, so whatever it had changed stays in the same way. A
+conflict round's conflicted files are the exception, as the round made those on a merge of its own.
+
+A file that git ignores, such as a local `.env`, counts as well, because the round's clean would
+delete it. Two kinds don't. One is anything in a folder that's ignored as a whole, like `build/` or
+`node_modules/`, because an install or a build you ran there would stop every round, so **a file you
+keep in such a folder still goes**. The other is an ignored file that was there when a turn ended,
+because a result can't list those and tools leave their caches there, so one you save while a turn
+runs still goes with it. Finder's `.DS_Store` never counts. Bifrost keeps its record in memory only,
+so after a restart every change in the worktree counts as yours.
 
 When a round would need a new session (the old one is gone, or isn't the PR's any more), it runs
 the same check before it removes the old session, so a session that's still there stays for you to
@@ -2875,8 +2887,10 @@ since the new head is a new chain, and a finished fix is kept (see above). When 
 line, the Event log keeps it, such as "Bifrost couldn't push Claude's CI fix to acme/app#12: hook
 declined".
 
-**The safety net.** Changes in the worktree that no round made, found before the turn or just
-before the commit, stop the round and push nothing. The row shows "Unpushed changes" in amber with
+**The safety net.** Changes in the worktree that no round made stop the round before its turn, and
+so does an edit of one of the fix's files just before the commit. Nothing is pushed then. Any other
+file that turned up during the turn stays out of the fix, which goes as usual, and stops the next
+round. The row shows "Unpushed changes" in amber with
 the tip "Bifrost won't fix failing CI over changes that aren't on GitHub. Ask Claude to commit
 them, or discard them." and the buttons Open session and Discard changes. After Discard, the next
 poll tries again. An own request of yours goes first or right after the round, as in the other
