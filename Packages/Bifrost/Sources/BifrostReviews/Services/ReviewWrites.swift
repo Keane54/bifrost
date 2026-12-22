@@ -182,12 +182,13 @@ package final class ReviewWrites {
     }
 
     // The user looked on GitHub, so the wait ends. When the review is there, what went counts as
-    // submitted, as after a read that finds it. When it isn't, the form opens with all that's in
-    // it. Only a click does this, and it sends nothing.
+    // submitted, but what the user typed stays as earlier text, as it can be another review they
+    // saw. When it isn't, the form opens with all that's in it. Only a click does this, and it
+    // sends nothing.
     package func checkedByUser(_ pr: PRKey, isThere: Bool, click: UserClick) {
         guard isUnclear(pr), let submission = files[pr].submission else { return }
         if isThere {
-            files.type(pr) { $0.submitted() }
+            files.type(pr) { $0.submittedUnseen() }
             seen?.sent(submission.commit, pr)
             // A poll shows an approval or a change request, but never a comment.
             if submission.review?.verdict == .comment {

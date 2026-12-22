@@ -748,6 +748,36 @@ struct FindingsFlowTests {
         await last.end()
     }
 
+    // The review the user says yes to isn't what was sent, so GitHub may not have their words. The
+    // summary and each finding they changed stay as earlier text, once each, also after a restart
+    // and a new round.
+    @Test func whatYouTypedStaysWhenTheUserSaysItsThere() async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "Summary."
+        flow.edit(0, "My bug.")
+        flow.edit(3, "My nit.")
+        let write = try review(f, flow, .comment)
+        f.github.answers[FakeGitHub.key(write)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(await click(flow, .comment) == .unknown)
+        var other = try #require(DraftAnswers.saved(write))
+        other.body = "Another review of mine."
+        f.answerOwn([other])
+        await f.pollAnswered()
+        flow.checked(isThere: true, click: UserClick())
+        #expect(!flow.waitsForPoll && flow.ticked.isEmpty)
+        let bug = FlowFixture.findings[0].placeText + "\nMy bug."
+        let nit = FlowFixture.findings[3].placeText + "\nMy nit."
+        #expect(f.store.files[f.pr].earlierTexts(besides: flow.run) == ["Summary.", bug])
+        let next = try await f.restart()
+        await next.setMark(next.findingsMark(at: Rows.at(-1)))
+        let again = next.findingsFlow()
+        try again.open(next.pr)
+        #expect(
+            next.store.files[next.pr].earlierTexts(besides: again.run) == ["Summary.", bug, nit])
+        #expect(f.written == [write] && next.github.calls.isEmpty)
+        await next.end()
+    }
+
     // A reply in a thread is a review on GitHub too, but never one that Bifrost sent, so it doesn't
     // keep the wait. And while only a read can settle it, the click of the user does nothing.
     @Test func aReplyOfYoursDoesNotKeepTheWait() async throws {

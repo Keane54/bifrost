@@ -748,8 +748,8 @@ Fixed layout a module's panel opens as a tab in the middle.
 
 ### Signals
 
-A module hears four signals on the signal line, which came with protocol 2, each as `{"name": …, "type": "signal",
-"value": …}`, which the host hands to `__bifrostOnSignal`:
+A module hears four signals on the signal line, which came with protocol 2. Each is
+`{"name": …, "type": "signal", "value": …}`, and the host hands it to `__bifrostOnSignal`:
 
 - `refresh`, with no value, when you press Refresh.
 - `panels`, the ids of its open panels in the manifest's order, such as `["main","detail"]`,
