@@ -11,11 +11,13 @@ import { join } from 'node:path'
 import { describe, onTestFinished, test } from 'vitest'
 
 import { behindEngineFlags, floorLimited, withheldByHost } from '../src/build/module-runtime.ts'
+import { limits } from '../src/client/index.ts'
 import { parse } from '../src/commands.ts'
 import type { Entry } from '../src/reference/format.ts'
 import { answer } from '../src/reference/inspect.ts'
 import type { Knowledge } from '../src/reference/knowledge.ts'
 import { shippedKnowledge } from '../src/reference/knowledge.ts'
+import { hostLimits } from '../src/testing/host.ts'
 import { manifest } from './temp-module.ts'
 
 const recipes = join(import.meta.dirname, 'fixtures', 'recipes')
@@ -235,6 +237,27 @@ test('aThreadsCardShowsOneBifrostWouldRead', () => {
   assert.deepEqual([parent?.ts, parent?.replies, reply?.threadTs], [ts, 1, ts])
   const { json: history } = ask('bifrost.slack.history')
   assert.deepEqual(history.entry.sample.example[channel][0], parent)
+})
+
+// The module host turns some calls down itself, and says so in words for a log, so the card is
+// where an author finds out what to do about one.
+test('aRefusalOfTheHostsSaysWhatToDo', () => {
+  const says = {
+    'too-many-calls': /32 calls waiting, .*, so wait/,
+    'call-too-large': /`limits\.callArgsBytes`.* answer .*, so send or ask for less/,
+    'bad-call': /plain JSON.*, so /,
+    'bad-answer': /, so /,
+  }
+  assert.equal(hostLimits.callsInFlight, 32)
+  for (const [code, what] of Object.entries(says)) {
+    const { json } = ask(code)
+    assert.match(json.entry.summary, what, code)
+    assert.equal(json.entry.detail, undefined, 'it says it in one sentence')
+  }
+  const { json, text } = ask('limits.callArgsBytes')
+  assert.deepEqual([json.entry.id, json.entry.value], ['limit.callArgsBytes', limits.callArgsBytes])
+  assert.match(text, /32 KiB/)
+  assert.match(ask('list limit').text, /limit\.callArgsBytes/)
 })
 
 // Dates and numbers are JavaScript's own, so what's worth saying is that they work and whose locale
