@@ -26,6 +26,39 @@ private let head = "POST /v1/event HTTP/1.1\r\nHost: bifrost\r\n"
 private let modRequest =
     head + "Content-Type: application/json\r\nContent-Length: 27\r\n\r\n" + line
 
+// Forms the mod never sends. They're here with a type, as the compiler gives up on them inside the
+// Test macro.
+private let badForms: [String] = [
+    // A bare LF or a bare CR.
+    "POST /v1/event HTTP/1.1\nHost: b\n\n",
+    head + "X-A: b\nContent-Length: 0\r\n\r\n",
+    "POST /v1/event HTTP/1.1\rHost: b\r\n\r\n",
+    head + "X-A: b\r\r\n\r\n",
+    // An empty line before the request line.
+    "\r\n" + head + "\r\n",
+    // A request line that the mod does not send.
+    "POST  /v1/event HTTP/1.1\r\nHost: b\r\n\r\n",
+    "POST /v1/event  HTTP/1.1\r\nHost: b\r\n\r\n",
+    "POST /v1/event HTTP/1.1 \r\nHost: b\r\n\r\n",
+    "POST\t/v1/event HTTP/1.1\r\nHost: b\r\n\r\n",
+    "POST /v1/event\r\nHost: b\r\n\r\n",
+    "POST /v1/event HTTP/1.0\r\nHost: b\r\n\r\n",
+    "POST /v1/event HTTP/2.0\r\nHost: b\r\n\r\n",
+    "POST /v1/event http/1.1\r\nHost: b\r\n\r\n",
+    // A header line that is not name ":" value.
+    head + "X-A\r\n\r\n",
+    head + ": x\r\n\r\n",
+    head + "X A: b\r\n\r\n",
+    head + "Content-Length : 2\r\n\r\nhi",
+    head + "X-A: a\r\n b\r\n\r\n",
+    // Two Content-Length lines, also with the same value.
+    head + "Content-Length: 2\r\nContent-Length: 3\r\n\r\nabc",
+    head + "Content-Length: 2\r\ncontent-length: 2\r\n\r\nhi",
+    // A transfer coding: the mod sends no chunks.
+    head + "Transfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n",
+    head + "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\nhi",
+]
+
 @Suite("HTTP request parser")
 struct HTTPRequestParserTests {
     @Test func theRequestOfTheModGivesItsBody() {
@@ -98,36 +131,7 @@ struct HTTPRequestParserTests {
         #expect(parse(other) == .refused(.notFound))
     }
 
-    @Test(arguments: [
-        // A bare LF or a bare CR.
-        "POST /v1/event HTTP/1.1\nHost: b\n\n",
-        head + "X-A: b\nContent-Length: 0\r\n\r\n",
-        "POST /v1/event HTTP/1.1\rHost: b\r\n\r\n",
-        head + "X-A: b\r\r\n\r\n",
-        // An empty line before the request line.
-        "\r\n" + head + "\r\n",
-        // A request line that the mod does not send.
-        "POST  /v1/event HTTP/1.1\r\nHost: b\r\n\r\n",
-        "POST /v1/event  HTTP/1.1\r\nHost: b\r\n\r\n",
-        "POST /v1/event HTTP/1.1 \r\nHost: b\r\n\r\n",
-        "POST\t/v1/event HTTP/1.1\r\nHost: b\r\n\r\n",
-        "POST /v1/event\r\nHost: b\r\n\r\n",
-        "POST /v1/event HTTP/1.0\r\nHost: b\r\n\r\n",
-        "POST /v1/event HTTP/2.0\r\nHost: b\r\n\r\n",
-        "POST /v1/event http/1.1\r\nHost: b\r\n\r\n",
-        // A header line that is not name ":" value.
-        head + "X-A\r\n\r\n",
-        head + ": x\r\n\r\n",
-        head + "X A: b\r\n\r\n",
-        head + "Content-Length : 2\r\n\r\nhi",
-        head + "X-A: a\r\n b\r\n\r\n",
-        // Two Content-Length lines, also with the same value.
-        head + "Content-Length: 2\r\nContent-Length: 3\r\n\r\nabc",
-        head + "Content-Length: 2\r\ncontent-length: 2\r\n\r\nhi",
-        // A transfer coding: the mod sends no chunks.
-        head + "Transfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n",
-        head + "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\nhi",
-    ])
+    @Test(arguments: badForms)
     func aFormThatTheModDoesNotSendIsBad(request: String) {
         #expect(parse(request) == .refused(.bad))
         #expect(parseByteByByte(request).last == .refused(.bad))
