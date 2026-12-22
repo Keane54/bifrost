@@ -206,41 +206,48 @@ type Widened<T> = T extends string
  * replaces what's stored.** A read that's `too-fast` or `too-many-calls` goes again after 10
  * seconds, still `loading`. Any other refusal goes in `error`, and Refresh reads again.
  *
- * The set function shows the new value at once and never rejects: if Bifrost refuses it, `error`
- * says why and everyone goes back to the value Bifrost has. Saving `null` removes the key.
+ * The set function shows the new value at once and never rejects. It gives `true` when Bifrost
+ * takes the save, even if a newer one overtakes it, and `false` when it's refused. Then the value
+ * goes back, and `error` says why for the newest save. Keep things that change together under one
+ * key, and don't use `bifrost.storage.set` on a key a hook shows, as the hook's next save replaces
+ * it.
  *
- * One value stops at about 32 KiB as JSON (`limits.callArgsBytes`), and a longer one is
- * `call-too-large`, so give a list that grows a key for each day or item. The module can store 1
- * MiB in all, and after that it's `storage-full`. More than about 10 saves a second is `too-fast`.
- * A key is 1 to 64 of `a-z`, `0-9`, `.`, `_` and `-`.
+ * Saving `null` removes the key. Over about 32 KiB as JSON (`limits.callArgsBytes`) is
+ * `call-too-large`, so give a growing list a key for each day. Over 1 MiB in all is `storage-full`,
+ * and over about 10 saves a second `too-fast`. A key is 1 to 64 of `a-z`, `0-9`, `.`, `_` and `-`.
  *
- * The value's type is `initial`'s, widened, so `''` saves any string. Name it for a union or an
- * empty array, as in `useStorage<'list' | 'grid'>('view', 'list')`, and in a generic hook of your
- * own.
+ * The value's type is `initial`'s, widened. Name it for a union or an empty array, as in
+ * `useStorage<'list' | 'grid'>('view', 'list')`, and in a generic hook of your own.
  */
 // A named type takes the first signature: with none named, T has nothing to infer from and stays
 // never, which leaves the second. A generic hook has to name its own, as TypeScript can't match a
-// widened T to T itself, and an empty array gives never[] without one.
+// widened T to T itself, and an empty array gives never[] without one. The set
+// function's second signature is the one it had in 1.7.0, so a module that types it that way still
+// compiles. A call takes the first, so it gives the boolean.
 export function useStorage<T extends Json = never>(
   key: string,
   initial: NoInfer<T>,
-): [T, (value: T) => Promise<void>, CallState]
+): [T, { (value: T): Promise<boolean>; (value: T): Promise<void> }, CallState]
 /**
  * @remarks Saves something and has it back next time. The value is `initial` while the stored one
  * loads, so check `loading` before you act on it or let anything save, as a save before then
- * replaces what's stored. The set function never rejects, as a refusal goes in `error`. The type is
- * `initial`'s, widened, unless you name one.
+ * replaces what's stored. The set function never rejects: it resolves to `false` when Bifrost
+ * refuses the save, and `error` says why. The type is `initial`'s, widened, unless you name one.
  */
 // It's a tag as TypeScript runs the docs of every overload together, and an editor shows this one
 // for a call that names no type.
 export function useStorage<T extends Json>(
   key: string,
   initial: T,
-): [Widened<T>, (value: Widened<T>) => Promise<void>, CallState]
+): [
+  Widened<T>,
+  { (value: Widened<T>): Promise<boolean>; (value: Widened<T>): Promise<void> },
+  CallState,
+]
 export function useStorage<T extends Json>(
   key: string,
   initial: T,
-): [T, (value: T) => Promise<void>, CallState] {
+): [T, (value: T) => Promise<boolean>, CallState] {
   const subscribe = useCallback((changed: () => void) => watchStored(key, changed), [key])
   const { value, loading, error } = useSyncExternalStore(subscribe, () => storedValue(key))
   // The first initial for each key is kept, as an object literal is a new one every render, and an

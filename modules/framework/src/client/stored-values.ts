@@ -80,12 +80,14 @@ class StoredKey {
     )
   }
 
-  // Shows the value at once. Only the newest save's refusal goes in error, as an older one's has
-  // been saved over anyway.
-  async save(value: Json) {
+  // Shows the value at once, and says whether Bifrost took this save, whatever a newer one has done
+  // since. Only the newest save's refusal goes in error, as an older one's has been saved over
+  // anyway.
+  async save(value: Json): Promise<boolean> {
     const mine = ++this.latest
     this.saving.set(mine, value)
     this.show({ error: null })
+    let took = true
     try {
       await bifrost.storage.set(this.key, value)
       this.saving.delete(mine)
@@ -94,10 +96,12 @@ class StoredKey {
       this.loaded = true
       this.show({ loading: false })
     } catch (error) {
+      took = false
       this.saving.delete(mine)
       this.show(mine === this.latest ? { error: error as BifrostCallError } : {})
     }
     forget(this.key, this)
+    return took
   }
 
   private take(mine: number, value: Json | undefined) {
@@ -142,4 +146,4 @@ export const storedValue = (key: string): StoredValue => keys.get(key)?.now ?? n
 export const watchStored = (key: string, changed: () => void): (() => void) =>
   keyOf(key).subscribe(changed)
 
-export const saveStored = (key: string, value: Json): Promise<void> => keyOf(key).save(value)
+export const saveStored = (key: string, value: Json): Promise<boolean> => keyOf(key).save(value)

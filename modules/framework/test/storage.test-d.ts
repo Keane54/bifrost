@@ -62,3 +62,25 @@ test('anEmptyListNeedsItsTypeNamed', () => {
   setGuessed(['a'])
   expectTypeOf(guessed).toEqualTypeOf<never[]>()
 })
+
+// Saving one thing and then another goes by the first one's answer.
+test('aSaveSaysWhetherBifrostTookIt', async () => {
+  const [, saveNote] = useStorage('note', '')
+  const [, setView] = useStorage<'list' | 'grid'>('view', 'list')
+  expectTypeOf(await saveNote('A longer note')).toEqualTypeOf<boolean>()
+  if (await setView('grid')) await saveNote('')
+  const all: boolean[] = await Promise.all([saveNote('a'), setView('list')])
+  expectTypeOf(all).toEqualTypeOf<boolean[]>()
+})
+
+// In 1.7.0 a save gave a Promise<void>, and a module that types the set function so still compiles.
+test('aSetFunctionTypedAs1Point7HadItStillCompiles', () => {
+  const stored: [string, (value: string) => Promise<void>, unknown] = useStorage('note', '')
+  const [, save] = useStorage<string>('note', '')
+  const props: { readonly onSave: (value: string) => Promise<void> } = { onSave: save }
+  const press: () => void = () => save('pressed')
+  const wait = async (): Promise<void> => {
+    await save('waited')
+  }
+  expectTypeOf([stored, props, press, wait]).not.toBeAny()
+})

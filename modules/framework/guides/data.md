@@ -69,6 +69,12 @@ const { page } = useSlack(loading ? null : picked)
   theirs, so that's fine to keep.
 - `error` can be about a read or a save, so word its line for both, such as "Couldn't load or save
   the note." A read that failed goes again on Refresh.
+- The set function never rejects. It gives `true` when Bifrost took the save and `false` when it
+  didn't, so check it before a second save that depends on the first, as in
+  `if (await setDay(day)) await setRunning(null)`.
+- Keep things that change together under one key, as one of two saves can be refused.
+- Don't use `bifrost.storage.set` on a key a hook is showing. The hook doesn't hear about it, and
+  its next save goes over the top.
 - Save as things change rather than after a pause. Nothing tells the module its panel is closing, so
   anything it was still waiting to save is lost.
 - One value stops at about 32 KiB, so give a list that grows a key for each day, such as
