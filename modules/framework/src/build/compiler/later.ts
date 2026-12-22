@@ -48,6 +48,8 @@ export interface LaterUse {
   readonly path?: string
   // The prop a later icon was given to, such as Button.icon, when that's one of a block's own.
   readonly on?: string
+  // Whether it's a choice or an icon that isn't given to an element here, as in a typed table.
+  readonly held?: true
 }
 
 // One of TypeScript's errors, by where it is in its file and its code, which is the same error in
@@ -260,6 +262,14 @@ class LaterNames {
       const type = this.#checker.getTypeAtLocation(node)
       return { found: this.#given(taker, node.getText(), type, on), around: parent }
     }
+    const { found, around } = this.#held(node, value)
+    return { found: found.map(use => (isWord(use) ? { ...use, held: true } : use)), around }
+  }
+
+  // The same for a value that isn't given to an element here: one in a table or a variable, one a
+  // function returns or takes, or one that satisfies a type.
+  #held(node: Node, value: Node): Named {
+    const { parent } = node
     const type = this.#checker.getTypeAtLocation(value)
     if (isSatisfiesExpression(node)) {
       const found = this.#compared(this.#checker.getTypeAtLocation(node.type), type)
@@ -473,6 +483,11 @@ class LaterNames {
     if (symbol === undefined || (symbol.flags & SymbolFlags.Alias) === 0) return symbol
     return this.#checker.getAliasedSymbol(symbol)
   }
+}
+
+const isWord = ({ path }: LaterUse): boolean => {
+  const { choice, icon } = path === undefined ? {} : laterThing(path)
+  return choice !== undefined || icon !== undefined
 }
 
 // Each use once, by its path.

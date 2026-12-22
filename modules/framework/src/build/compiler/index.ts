@@ -202,6 +202,9 @@ export interface DrawingDiagnostic
   readonly prop?: string
   readonly choice?: string
   readonly icon?: string
+  // Set for a choice or an icon that isn't given to anything drawn here, such as one in a typed
+  // table or one a function returns. ifSupported has nothing to be spread into at this place.
+  readonly held?: true
   // The panel whose icon it is, by its id, for one the manifest gives.
   readonly panel?: string
   // Ask with ifSupported or test the block, or require the newer revision, which is all there is to

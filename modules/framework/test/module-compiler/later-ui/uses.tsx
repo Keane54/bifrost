@@ -4,6 +4,7 @@
 // biome-ignore-all lint/style/noNonNullAssertion: so is !
 // biome-ignore-all lint/correctness/noChildrenProp: and children as a prop
 // biome-ignore-all lint/suspicious/noTsIgnore: and a directive
+// biome-ignore-all lint/complexity/noExtraBooleanCast: and Boolean() is one way to guard
 import type { BadgeProps, CardProps, IconName } from '@bifrost-modules/module-framework'
 import * as SDK from '@bifrost-modules/module-framework'
 import {
@@ -102,6 +103,7 @@ export const guardedByACall = Boolean(Ribbon) ? <Ribbon /> : null // until 2: Ri
 // one place any more, and a block's props by typeof have the later ones in them where CardProps
 // hasn't.
 export const eitherBlock = createElement(flag ? Card : Toolbar) // until 2: something
+export const eitherDrawn = flag ? <Card /> : <Toolbar />
 export let changes = Card
 changes = Toolbar // until 2: something
 const OwnMotto = ({ motto, ...rest }: ComponentProps<typeof Card> & { motto: string }) => (
@@ -211,6 +213,14 @@ export const OneTone = (given: BadgeProps & { tone: 'festive' }) => <Badge {...g
 const looks = { tone: 'festive' as const }
 export const spreadTone = <Badge {...looks}>x</Badge> // until 3: Badge.tone.festive
 export const anyString = <Badge tone={items[0]?.id ?? ''}>x</Badge> // always: TS2322
+
+// What the build says to do about a tone in a table, and about an icon in a table.
+const held = { on: 'festive', off: 'neutral' } as const
+const heldIcons = { on: 'kite', off: 'check' } as const
+export const askedFromATable = (is: 'on' | 'off') => [
+  <Badge key="1" tone="accent" {...ifSupported(Badge, { tone: held[is] })} />,
+  <Button key="2" label="x" {...ifSupported(Button, { icon: heldIcons[is] })} />,
+]
 
 const kite: IconName = 'kite' // until 3: icons.kite
 export const typedIcon = <EmptyState title="x" icon={kite} />

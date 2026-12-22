@@ -360,8 +360,11 @@ function render(record: ModuleDiagnostic, options: FormatOptions): Words {
     case 'BF-CAP-001': {
       const { introduced, minimum } = record
       const operation = record.operation === undefined ? drawnName(record) : record.operation
-      const title = titleOf(record.capability, options)
-      const message = say(record.code, 'unguarded', { operation, title, introduced, minimum })
+      const revisions = { title: titleOf(record.capability, options), introduced, minimum }
+      const message =
+        operation === undefined
+          ? say(record.code, 'unnamed', revisions)
+          : say(record.code, 'unguarded', { operation, ...revisions })
       return { message, remedies: guardRemedy(record) }
     }
     case 'BF-CAP-002':
@@ -427,21 +430,20 @@ function guardRemedy(record: Unguarded): string[] {
 
 type Drawn = Exclude<Unguarded, { readonly call: string }>
 
-// What something a module draws with is called in a sentence.
-function drawnName({ block, prop, choice, icon, panel }: Drawn): string {
+// What something a module draws with is called in a sentence, when the types could say what it is.
+function drawnName({ block, prop, choice, icon, panel }: Drawn): string | undefined {
   if (panel !== undefined) return `The ${panel} panel's ${icon} icon`
   if (icon !== undefined) return `The ${icon} icon`
-  if (block === undefined) return 'Something here'
-  if (prop === undefined) return block
+  if (block === undefined || prop === undefined) return block
   return choice === undefined ? `${block}'s ${prop}` : `${block}'s ${choice} ${prop}`
 }
 
-function drawnRemedy({ block, prop, choice, icon, panel }: Drawn): string {
+function drawnRemedy({ block, prop, choice, icon, panel, held }: Drawn): string {
   if (panel !== undefined) return drawingRemedy('panel')
   if (block === undefined) return drawingRemedy(icon === undefined ? 'something' : 'icon')
   if (prop === undefined) return drawingRemedy('block', { block })
-  const value = choice !== undefined || icon !== undefined
-  return drawingRemedy(value ? 'value' : 'prop', { block, prop })
+  if (choice === undefined && icon === undefined) return drawingRemedy('prop', { block, prop })
+  return drawingRemedy(held === true ? 'held' : 'value', { block, prop })
 }
 
 // How to have the file checked, for the reason the check skipped it.

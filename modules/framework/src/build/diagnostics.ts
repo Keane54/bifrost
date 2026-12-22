@@ -31,6 +31,8 @@ export const diagnostics = {
     says: {
       unguarded:
         '{operation} requires {title} {introduced}. This module guarantees {title} {minimum}.',
+      unnamed:
+        'This only builds with {title} {introduced}. This module guarantees {title} {minimum}.',
     },
     remedies: {
       guard: 'Store {call} in a local constant and check it before calling it.',
@@ -351,8 +353,16 @@ const drawing = {
   value:
     'Keep one every Bifrost has on the {block}, and after it write ' +
     '{...ifSupported({block}, { {prop} })}.',
-  icon: 'Use an icon every Bifrost has, or ask for this one with ifSupported.',
-  something: 'Check the block, or ask for the prop with ifSupported.',
+  held:
+    'Ask for it on the {block} that draws it, with {...ifSupported({block}, { {prop} })}, and ' +
+    "hold it until then with `as const` rather than the block's own type.",
+  icon:
+    'Use an icon every Bifrost has, or ask for this one on the block that draws it, as in ' +
+    '{...ifSupported(Button, { icon })}, and hold it until then with `as const` rather than as ' +
+    'an IconName.',
+  something:
+    'Check the block before you draw it, or ask for the prop with ifSupported. If it picks one ' +
+    'of two blocks, pick between two elements instead, as in wide ? <Card /> : <Toolbar />.',
   panel: "Pick another icon, as a module can't ask about a panel's.",
 } as const
 

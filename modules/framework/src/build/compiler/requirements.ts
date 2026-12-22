@@ -140,7 +140,7 @@ export function laterThan(ui = 1, { later = {} }: Catalogue): ReadonlyMap<string
 
 // BF-CAP-001 for something a later ui brought, less where it is and what to do about it.
 export function drawing(
-  { path, on, since }: LaterUse,
+  { path, on, since, held }: LaterUse,
   { revision, source, permission }: Minimum,
   manifest: string,
 ): Omit<DrawingDiagnostic, 'file' | 'line' | 'column' | 'fixes'> {
@@ -150,6 +150,7 @@ export function drawing(
     ...(path === undefined ? {} : { item: path }),
     ...(on === undefined ? {} : laterThing(on)),
     ...(path === undefined ? {} : laterThing(path)),
+    ...(held === true ? { held } : {}),
     minimum: revision,
     introduced: since,
     source,

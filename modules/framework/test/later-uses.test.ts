@@ -430,17 +430,21 @@ test('aPanelsIconThatCameLaterIsFoundInTheManifest', async () => {
 
 test('eachKindIsPutInAnAuthorsWords', async () => {
   const root = module({
-    'src/module.tsx': `import type { CardProps } from '@bifrost-modules/module-framework'
+    'src/module.tsx': `import type {
+  BadgeProps, CardProps, IconName,
+} from '@bifrost-modules/module-framework'
 import { Badge, Button, Card, Ribbon } from '@bifrost-modules/module-framework'
 export const block = <Ribbon />
 export const prop = <Card motto="x" />
 export const choice = <Badge tone="festive">x</Badge>
 export const icon = <Button icon="kite" label="x" />
 export const something: CardProps['motto'] = 'x'
+export const looks: Record<string, BadgeProps['tone']> = { on: 'festive', off: 'neutral' }
+export const icons = (): IconName => 'kite'
 `,
   })
   const diagnostics = await check(root)
-  assert.equal(diagnostics.length, 5)
+  assert.equal(diagnostics.length, 7)
   const { capabilities } = catalogue
   const said = diagnostics.map(each =>
     formatText({ diagnostics: [each] }, { capabilities })
@@ -448,37 +452,51 @@ export const something: CardProps['motto'] = 'x'
       .map(line => line.trim()),
   )
   const needs = (what: string, ui: number) =>
-    `BF-CAP-001: ${what} requires Blocks ${ui}. This module guarantees Blocks 1.`
+    `BF-CAP-001: ${what} Blocks ${ui}. This module guarantees Blocks 1.`
   const see = (name: string) => `See bifrost-module inspect ${name}`
   assert.deepEqual(said, [
     [
-      `src/module.tsx:3:23 - ${needs('Ribbon', 2)}`,
+      `src/module.tsx:5:23 - ${needs('Ribbon requires', 2)}`,
       'Check Ribbon before you draw it, as in Ribbon ? <Ribbon /> : null. Inside a callback, ' +
         'check it there or put it in a constant first.',
       see('Ribbon'),
     ],
     [
-      `src/module.tsx:4:27 - ${needs("Card's motto", 2)}`,
+      `src/module.tsx:6:27 - ${needs("Card's motto requires", 2)}`,
       'Write {...ifSupported(Card, { motto })} on the Card instead, which gives nothing on an ' +
         'older Bifrost.',
       see('Card'),
     ],
     [
-      `src/module.tsx:5:30 - ${needs("Badge's festive tone", 3)}`,
+      `src/module.tsx:7:30 - ${needs("Badge's festive tone requires", 3)}`,
       'Keep one every Bifrost has on the Badge, and after it write ' +
         '{...ifSupported(Badge, { tone })}.',
       see('Badge'),
     ],
     [
-      `src/module.tsx:6:29 - ${needs('The kite icon', 3)}`,
+      `src/module.tsx:8:29 - ${needs('The kite icon requires', 3)}`,
       'Keep one every Bifrost has on the Button, and after it write ' +
         '{...ifSupported(Button, { icon })}.',
       see('Button'),
     ],
     [
-      `src/module.tsx:7:35 - ${needs('Something here', 2)}`,
-      'Check the block, or ask for the prop with ifSupported.',
+      `src/module.tsx:9:35 - ${needs('This only builds with', 2)}`,
+      'Check the block before you draw it, or ask for the prop with ifSupported. If it picks one ' +
+        'of two blocks, pick between two elements instead, as in wide ? <Card /> : <Toolbar />.',
       see('BF-CAP-001'),
+    ],
+    [
+      `src/module.tsx:10:60 - ${needs("Badge's festive tone requires", 3)}`,
+      'Ask for it on the Badge that draws it, with {...ifSupported(Badge, { tone })}, and hold it ' +
+        "until then with `as const` rather than the block's own type.",
+      see('Badge'),
+    ],
+    [
+      `src/module.tsx:11:38 - ${needs('The kite icon requires', 3)}`,
+      'Use an icon every Bifrost has, or ask for this one on the block that draws it, as in ' +
+        '{...ifSupported(Button, { icon })}, and hold it until then with `as const` rather than ' +
+        'as an IconName.',
+      see('IconName'),
     ],
   ])
 })
