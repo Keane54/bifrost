@@ -21,14 +21,24 @@ protocol PermissionSetting: Codable, Sendable, Equatable {
     // What's left of it when no answer of the user's stands behind it. Only something that can make
     // a later Allow give less, and never more, may stay.
     var withdrawn: Self { get }
+
+    // What's left of it once an Allow gives the permission afresh, or turns it back on.
+    var allowedAfresh: Self { get }
 }
 
 extension PermissionSetting {
     var withdrawn: Self { Self() }
+
+    // A field only a later Bifrost knows can't be in this one's ask, so the Allow doesn't give it.
+    var allowedAfresh: Self {
+        var left = self
+        left.unknown = UnknownFields()
+        return left
+    }
 }
 
-// How far a permission's settings let a module go: the channels, hosts or other targets they
-// name, and a number that's a limit, or nil while there's nothing to limit.
+// How far a permission's settings let a module go: the channels, hosts, model or other targets
+// they name, and a number that's a limit, or nil while there's nothing to limit.
 struct SettingReach: Sendable, Equatable {
     var targets: Set<String> = []
     var cap: Int?
@@ -84,10 +94,17 @@ struct JobSettings: PermissionSetting {
 
     var cap: Int { dailyCap ?? suggests?.dailyCap ?? CallLimits.standard.dailyCap }
 
-    func reach(on: Bool) -> SettingReach { SettingReach(cap: on ? cap : nil) }
+    // The model its jobs run on.
+    private var runsOn: ModelChoice { model ?? suggests?.model?.choice ?? .standard }
+
+    // The model is a target, so any change of it counts as leaving the module less than it had. A
+    // model costs what it costs whichever way it changes, as JobTerms.raises has it.
+    func reach(on: Bool) -> SettingReach {
+        on ? SettingReach(targets: [runsOn.rawValue], cap: cap) : SettingReach()
+    }
 
     // The cap the user picked, as an Allow drops one that's higher than its ask shows
-    // (ModuleRecord.allowJobs).
+    // (ModuleRecord.allowAfresh).
     var withdrawn: JobSettings {
         var left = JobSettings()
         left.dailyCap = dailyCap
@@ -139,6 +156,10 @@ struct ChannelSettings: PermissionSetting {
 
     // They count while slack-read is off too, as turning it back on reads the same ones.
     func reach(on: Bool) -> SettingReach { SettingReach(targets: Set(channels)) }
+
+    // Turning it back on keeps the channels, and the ask doesn't list them, so when a later Bifrost
+    // had something to say about them they go with it and the user chooses again.
+    var allowedAfresh: ChannelSettings { unknown == UnknownFields() ? self : ChannelSettings() }
 }
 
 // open-links: the hosts the user last allowed with it, or nil until they've allowed it, and [] once
@@ -177,6 +198,7 @@ protocol SettingPlace {
     func reach(in settings: PermissionSettings, on: Bool) -> SettingReach
     func clear(_ settings: inout PermissionSettings)
     func withdraw(_ settings: inout PermissionSettings)
+    func allowAfresh(_ settings: inout PermissionSettings)
     func holdsAnything(in settings: PermissionSettings) -> Bool
     func read(into settings: inout PermissionSettings, from decoder: any Decoder)
     func write(
@@ -201,6 +223,10 @@ struct PlaceOf<Setting: PermissionSetting>: SettingPlace {
 
     func withdraw(_ settings: inout PermissionSettings) {
         settings[keyPath: path] = settings[keyPath: path].withdrawn
+    }
+
+    func allowAfresh(_ settings: inout PermissionSettings) {
+        settings[keyPath: path] = settings[keyPath: path].allowedAfresh
     }
 
     func holdsAnything(in settings: PermissionSettings) -> Bool {
@@ -254,6 +280,16 @@ struct PermissionSettings: Sendable, Equatable {
         others = [:]
     }
 
+    // Drops what the ask couldn't show of the permissions an Allow gives afresh or turns back on,
+    // which is what a later Bifrost keeps for them, and all of it for a permission with no settings
+    // here. While a permission stands those stay, as they could be what narrows it.
+    mutating func allowAfresh(_ permissions: Set<ModulePermission>) {
+        for permission in permissions {
+            permission.setting?.allowAfresh(&self)
+            others[permission.rawValue] = nil
+        }
+    }
+
     func reach(on: Set<ModulePermission>) -> [ModulePermission: SettingReach] {
         var reach: [ModulePermission: SettingReach] = [:]
         for permission in ModulePermission.allCases {
@@ -264,21 +300,21 @@ struct PermissionSettings: Sendable, Equatable {
 }
 
 extension PermissionSettings {
-    // The settings of a record, from the entries under key. An entry that can't be read takes the
-    // strict end, and when that's all of them, so does each permission with an answer. What nobody
-    // has answered for reads as withdrawn.
+    // The settings of a record, from the entries under key. An entry that can't be read, null among
+    // them, takes the strict end, and when that's all of them, so does each permission with an
+    // answer. What nobody has answered for reads as withdrawn.
     init<Key>(
         in record: KeyedDecodingContainer<Key>, _ key: Key, loose: any Decoder,
         answered: Set<String>
     ) {
         var whole: (any Decoder)?
-        if record.holdsValue(key) { whole = try? record.superDecoder(forKey: key) }
+        if record.contains(key) { whole = try? record.superDecoder(forKey: key) }
         let entries = try? whole?.container(keyedBy: DynamicKey.self)
         for permission in ModulePermission.allCases {
             guard let whole, let place = permission.setting else { continue }
             let id = DynamicKey(stringValue: permission.rawValue)
             if let entries {
-                guard entries.holdsValue(id), let entry = try? entries.superDecoder(forKey: id)
+                guard entries.contains(id), let entry = try? entries.superDecoder(forKey: id)
                 else { continue }
                 place.read(into: &self, from: entry)
             } else if answered.contains(permission.rawValue) {

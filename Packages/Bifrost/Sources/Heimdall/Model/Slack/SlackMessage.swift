@@ -108,16 +108,10 @@ extension SlackChannel {
     // Slack's own cap on a channel's name.
     package static let nameUnits = 80
 
-    // The flags of a channel that isn't public. Each has to be missing or false.
-    static let notPublic = ["is_private", "is_im", "is_mpim", "is_group"]
-
-    // A channel from one object of Slack's answers, or nil for anything that isn't a public
-    // channel: an id that isn't a C id, or any of notPublic set, or set to anything but false. A
-    // C id doesn't prove a channel is public, as private channels have them too, so the flags are
-    // checked as well, though the scopes are the real barrier.
+    // A channel from one object of Slack's answers, or nil for one that SlackEligibility doesn't
+    // take or that has no name.
     init?(slack object: [String: Any]) {
-        guard let id = object["id"] as? String, SlackIDs.isChannel(id),
-            Self.notPublic.allSatisfy({ object[$0] == nil || object[$0] as? Bool == false })
+        guard SlackEligibility.verdict(object) == .eligible, let id = object["id"] as? String
         else { return nil }
         let name = FieldText.cut(
             cleanText(object["name"] as? String ?? "").trimmed()[...], to: Self.nameUnits)
@@ -152,14 +146,16 @@ enum SlackReads {
         }
     }
 
-    // One page of conversations.list: the public channels on it and the cursor for the next.
+    // One page of conversations.list: the public channels on it, how many were left out only
+    // because Slack didn't say whether they're public, and the cursor for the next.
     static func channels(_ data: Data)
-        -> Result<(channels: [SlackChannel], cursor: String?), SlackProblem>
+        -> Result<(channels: [SlackChannel], unproven: Int, cursor: String?), SlackProblem>
     {
         answer(data).flatMap { object in
             guard let list = object["channels"] as? [Any] else { return .failure(.badAnswer) }
-            let channels = list.compactMap { ($0 as? [String: Any]).flatMap(SlackChannel.init) }
-            return .success((channels, cursor(object)))
+            let objects = list.compactMap { $0 as? [String: Any] }
+            let unproven = objects.count { SlackEligibility.verdict($0) == .unproven }
+            return .success((objects.compactMap(SlackChannel.init), unproven, cursor(object)))
         }
     }
 

@@ -214,6 +214,15 @@ plain text, in a `json` value or in a format whose pattern is written another wa
 id a user chooses always gets the one format, and `SlackService` checks the channel again whatever
 the router did.
 
+A format says what a value looks like and nothing about what a module may do with it, as a release
+fixes a pattern for good and a policy has to be able to change. Slack's `channel` is the example: it
+takes any capital letter first, and that only a public channel whose id starts with C can be read is
+`SlackEligibility.swift`'s to say. With the C on the wire, a public channel under another letter
+would've taken a new permission that every user has to allow again, as a call can't take a second
+format under the same target and a target's format can't change. If Slack's ids ever outgrow the 31
+characters, the way out is a rule in `src/compare.ts` that lets a format widen when only Bifrost
+hands its values out, as a compiled module holds no copy of the pattern.
+
 A pattern is a run of ASCII characters and classes of ASCII ranges, each with an optional count,
 `{n}`, `{n,m}` or the name of a range limit, as in `"[a-z0-9._-]{storageKey}"`. Nothing else is
 taken: no `.`, `|`, `\d`, `*`, `+`, `?`, anchors or groups. A pattern also has to match only one
@@ -507,11 +516,13 @@ of its enums, and takes the core to 2, which gave it the most panels, permission
 entries a manifest can have, while every other revision stayed as it was. Later that day, still
 before it reached main, it took the core to 3, which gave it the lengths a manifest is held to and
 the `manifest` mark on each of its caps, `jobs` to 3, which gave it the models a manifest can name,
-and `slack` to 2, where a channel's and a user's id can run to 31 characters rather than 13. The
-framework 1 baseline moved with them. This is its SHA-256, which
-`shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
+and `slack` to 2, where a channel's and a user's id can run to 31 characters rather than 13. Then
+`slack` went to 3, where a channel's id can start with any capital letter, as which channels a
+module may read isn't the wire's to say. The framework 1 baseline moved with them. This is its
+SHA-256, which `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the
+lock in:
 
-`8bb231e20539d178bc1fd981ab2a528cd73ace1beb68144bde13605d34a165c7`
+`5cf6d5c0a2736ae202231b678092d1883d1aec7dc77d5cf23b0dc42365bc2cf5`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the

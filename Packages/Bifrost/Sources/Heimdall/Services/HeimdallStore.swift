@@ -200,13 +200,18 @@ extension HeimdallFile {
 // off the main actor.
 //
 // Every change to a record goes through update or forget, and either sees for itself when the
-// module may do less than before, whether that's a switch, a channel, a host, a lower daily cap, a
-// Remove or a permission a new version dropped. It then deletes the module's stamp (GrantStamps) in
-// the same turn, ahead of the save, and the stamp only comes back once a write with that change in
-// it has landed. A record with no stamp allows nothing at the next open, so a full disk, a failed
-// write or a crash between the two leaves the module asking again rather than holding what was
-// taken. An Allow is saved first and stamped after. A save that fails is tried again for as long as
-// Bifrost runs, and taken says how it's going.
+// module may do less than before, whether that's a switch, a channel, a host, a lower daily cap,
+// another model, a Remove or a permission a new version dropped. It then deletes the module's
+// stamp (GrantStamps) in the same turn, ahead of the save, and the stamp only comes back once a
+// write with that change in it has landed. A record with no stamp allows nothing at the next open
+// and keeps no channels, hosts or model, so a full disk, a failed write or a crash between the two
+// leaves the module asking again rather than holding what was taken. An Allow is saved first and
+// stamped after. A save that fails is tried again for as long as Bifrost runs, and taken says how
+// it's going.
+//
+// A power cut can undo what the disk hasn't been made to keep. So a delete is synced as soon as
+// it's made, and a write only counts as landed once its rename is synced too, as a stamp the disk
+// kept beside an older file would vouch for what was taken.
 @MainActor
 package final class HeimdallStore {
     // How saving what was taken from a module is going, and the permissions it was about.
@@ -251,11 +256,15 @@ package final class HeimdallStore {
     private var due: [String: Int] = [:]
     // The modules whose stamp has to go and couldn't be deleted.
     private var stuck: Set<String> = []
-    // What the file still allows the modules whose record was withdrawn at the open, until an
+    // The modules whose stamp vouches for a record this store read or wrote. Any other stamp may
+    // vouch for something nobody here has seen, as when heimdall.json couldn't be read, so it goes
+    // with the first change to its module.
+    private var vouched: Set<String> = []
+    // The records the file still has for the modules that were withdrawn at the open, until an
     // answer about one or a write that lands. Their stamps may only have been unreadable then.
-    private var withdrawn: [String: ModuleRecord.Reach] = [:]
-    // The modules withdrawn at the open whose grants the user hasn't answered since. A write that
-    // lands doesn't answer for them, so this outlives withdrawn.
+    private var withdrawn: [String: ModuleRecord] = [:]
+    // The modules that lost what they were allowed at the open and whose grants the user hasn't
+    // answered since. A write that lands doesn't answer for them, so this outlives withdrawn.
     private var unanswered: Set<String> = []
     // Hears of a module whose taken has changed, with what it was before.
     var takenChanged: (String, Taken?) -> Void = { _, _ in }
@@ -271,8 +280,8 @@ package final class HeimdallStore {
     // A count for all modules the file held but couldn't be read reads as the cap reached today,
     // past any cap Settings takes, rather than as no jobs, so a bad file holds every module's jobs
     // back until tomorrow rather than starting the count again.
-    // A record that allows something with no stamp to vouch for it is withdrawn, so the module asks
-    // again.
+    // A record with no stamp to vouch for what it allows, or for the settings it keeps, is
+    // withdrawn, so the module asks again. One that allowed nothing still has the user's answer.
     private init(
         _ file: HeimdallFile, saver: FileSaver?, stamps: GrantStamps, clock: any Clock<Duration>,
         log: any StoreLog
@@ -280,12 +289,12 @@ package final class HeimdallStore {
         self.stamps = stamps
         self.log = log
         records = file.records
-        for (id, record) in file.records
-        where !file.stamped.contains(id) && record.grants.allowsAnything {
-            withdrawn[id] = record.reach
+        vouched = file.stamped.intersection(file.records.keys)
+        for (id, record) in file.records where !vouched.contains(id) && record.needsStamp {
+            withdrawn[id] = record
+            if record.grants.allowsAnything { unanswered.insert(id) }
             records[id]?.withdraw()
         }
-        unanswered = Set(withdrawn.keys)
         asRead = file.asRead
         unread = file.unread
         discussSessions = file.discussSessions
@@ -318,8 +327,9 @@ package final class HeimdallStore {
         folder: URL, clock: any Clock<Duration> = ContinuousClock(),
         log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
     ) async -> HeimdallStore {
-        let stamps = GrantStamps(support: folder)
-        let opened = await openFile(file(in: folder), stamps: stamps, log: log, steps: steps)
+        let stamps = GrantStamps(support: folder, syncFolder: steps.syncFolder)
+        let opened = await openFile(
+            file(in: folder), stamps: stamps, log: log, steps: steps.syncingFolder())
         let store = HeimdallStore(
             opened.value, saver: opened.saver, stamps: stamps, clock: clock, log: log)
         if opened.value.countUnread || opened.value.recordCountUnread { _ = store.save() }
@@ -351,26 +361,26 @@ package final class HeimdallStore {
         _ id: String, told: () -> Void = {}, _ change: (inout ModuleRecord) -> Void
     ) -> Task<Void, Never> {
         var record = record(id)
-        let inFile = withdrawn.removeValue(forKey: id)
-        let before = inFile ?? record.reach
+        let before = withdrawn.removeValue(forKey: id) ?? record
         let grants = record.grants
         change(&record)
         if record.grants != grants { unanswered.remove(id) }
         records[id] = record
         unread[id] = nil
         told()
-        return save(id, before: before, after: record.reach, stampGoes: inFile != nil)
+        return save(id, before: before, after: record)
     }
 
     // Drops the module's record, so the id starts again from nothing.
     @discardableResult
     package func forget(_ id: String) -> Task<Void, Never> {
-        let before = withdrawn.removeValue(forKey: id) ?? record(id).reach
+        let before = withdrawn.removeValue(forKey: id) ?? record(id)
         records[id] = nil
         unanswered.remove(id)
         asRead[id] = nil
         unread[id] = nil
-        return save(id, before: before, after: ModuleRecord().reach, stampGoes: true)
+        vouched.remove(id)
+        return save(id, before: before, after: ModuleRecord())
     }
 
     // Tries what isn't saved again now, as a quit does: the write that failed, and the stamps
@@ -386,18 +396,20 @@ package final class HeimdallStore {
     // MARK: Stamps
 
     // Saves a change to what a module may do. The stamp goes ahead of the write when the module
-    // lost anything, and either way has to wait for this write before it can be made. For the
-    // first change to a record that was withdrawn at the open, before is what the file allows, so
-    // whatever it hasn't got back counts as lost, and the stamp goes even when it got it all back,
-    // as only this write can vouch for that.
-    private func save(
-        _ id: String, before: ModuleRecord.Reach, after: ModuleRecord.Reach,
-        stampGoes: Bool = false
-    ) -> Task<Void, Never> {
-        let lost = after.lost(since: before)
-        if lost.any || stampGoes { deleteStamp(id) }
+    // lost anything, or when it isn't known to vouch for what was there before, and either way has
+    // to wait for this write before it can be made. For the first change to a record that was
+    // withdrawn at the open, before is what the file has, so whatever it hasn't got back counts as
+    // lost, and the stamp goes even when it got it all back, as only this write can vouch for that.
+    private func save(_ id: String, before: ModuleRecord, after: ModuleRecord)
+        -> Task<Void, Never>
+    {
+        let lost = after.reach.lost(since: before.reach)
+        let stampGoes = lost.any || !vouched.contains(id)
+        if stampGoes { deleteStamp(id) }
         let write = save()
-        if lost.any || stampGoes || before != after { due[id] = queue?.generation }
+        if stampGoes || before.reach != after.reach || before.needsStamp != after.needsStamp {
+            due[id] = queue?.generation
+        }
         guard lost.any else { return write }
         let permissions = lost.permissions.union(taken[id]?.permissions ?? [])
         let state = queue == nil ? failedState(id) : .saving
@@ -417,9 +429,9 @@ package final class HeimdallStore {
     }
 
     // The file has everything up to the generation, withdrawn records among it, so each module
-    // that waited for it gets its stamp, or loses one that couldn't be deleted when it's allowed
-    // nothing now. A stamp that can't be made is tried again as the next write lands, and until
-    // then the module would only ask again after a restart.
+    // that waited for it gets its stamp, or loses one that couldn't be deleted when there's nothing
+    // left for it to vouch for. A stamp that can't be made is tried again as the next write lands,
+    // and until then the module would only ask again after a restart.
     private func land(_ generation: Int) {
         withdrawn = [:]
         if let needed = capInAllDue, needed <= generation {
@@ -430,10 +442,12 @@ package final class HeimdallStore {
             stuck.remove(id)
             setTaken(id, nil)
             do throws(FileError) {
-                if record(id).grants.allowsAnything {
+                if record(id).needsStamp {
                     try stamps.make(id)
+                    vouched.insert(id)
                 } else {
                     try stamps.delete(id)
+                    vouched.remove(id)
                 }
                 due[id] = nil
             } catch {
@@ -442,9 +456,14 @@ package final class HeimdallStore {
         }
     }
 
+    // The delete holds from this turn on for anything but a power cut, which needs the disk to have
+    // it too. That's off the main actor and nothing waits for it, as the change is made either way.
     private func deleteStamp(_ id: String) {
+        vouched.remove(id)
         do throws(FileError) {
-            try stamps.delete(id)
+            if try stamps.delete(id) {
+                Task { [stamps] in try? await BlockingExecutor.run { try stamps.sync() } }
+            }
             stuck.remove(id)
         } catch {
             if stuck.insert(id).inserted {

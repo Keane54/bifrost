@@ -75,8 +75,8 @@ struct RevocationTests {
         #expect(await reopened(support).record("bare").grants.allowed.isEmpty)
     }
 
-    // A module whose permissions are all off has no stamp and needs none, so it keeps the channels
-    // the user chose for when slack-read goes back on.
+    // A module whose permissions are all off keeps the channels the user chose for when slack-read
+    // goes back on, and the stamp that vouches for them with it.
     @Test func aRecordThatAllowsNothingKeepsItsChoices() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -84,7 +84,7 @@ struct RevocationTests {
         let store = await reopened(folder.url)
         await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
         await ended(store.update("demo") { $0.grants.set(.readUsage, on: false) })
-        #expect(stamps(folder.url).isEmpty)
+        #expect(stamps(folder.url) == ["demo"])
         let record = await reopened(folder.url).record("demo")
         #expect(record == store.record("demo") && record.channels == ["C0123ABCD"])
         #expect(record.dailyCap == 50 && record.model == .opus)

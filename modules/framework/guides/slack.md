@@ -82,4 +82,4 @@ function Message({ channel, message }: { channel: string; message: SlackMessage 
 ```
 
 Keep channel ids and a message's `ts` in storage if you need to find it again, and never its text or
-who wrote it.
+who wrote it. A channel's id is only a name for it, so don't read anything into its first letter.

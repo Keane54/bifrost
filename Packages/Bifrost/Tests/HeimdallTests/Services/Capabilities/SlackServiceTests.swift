@@ -706,8 +706,8 @@ struct SlackServiceTests {
         let kelvin = "U0123ABC\u{212A}"
         #expect(SlackIDs.isUser("U0123ABCK"))
         #expect(!SlackIDs.isUser(kelvin))
-        #expect(!SlackIDs.isChannel("C0123ABC\u{212A}"))
-        #expect(!SlackIDs.isChannel("C0123ABCD\u{301}"))
+        #expect(!SlackIDs.isConversation("C0123ABC\u{212A}"))
+        #expect(!SlackIDs.isConversation("C0123ABCD\u{301}"))
         #expect(!SlackIDs.isTimestamp("176510160\u{FF10}.000100"))
         let args = WireValue.object(["id": .string(kelvin)])
         #expect(SlackCall.parse(.user, args: args, limits: .standard) == .failure(.badInput))
@@ -851,6 +851,68 @@ struct SlackServiceTests {
         #expect(bed.web.calls.isEmpty)
         #expect(await bed.reader.cachedCount(other) == 0)
         #expect(bed.permissive.isEmpty)
+        await bed.stop()
+    }
+
+    // A direct message, a group message and a channel the user didn't choose are refused with the
+    // same code, so the answer says nothing about what the id is, and Slack hears nothing.
+    @Test(.tags(.realProcess)) func aDirectMessageIsNeverChosen() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let ids = ["D0EXAMPLE01", "G0EXAMPLE01", SlackFixtures.otherChannel]
+        let bed = try await SlackBed(rig, chosen: ["D0EXAMPLE01", SlackFixtures.channel])
+        bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
+        for id in ids {
+            let refused = CallRefusal.channelNotChosen.outcome
+            #expect(await bed.call("slack.history", ["channel": .string(id)]) == refused, "\(id)")
+            let ts = WireValue.string(SlackFixtures.ts(1))
+            #expect(
+                await bed.call("slack.thread", ["channel": .string(id), "ts": ts]) == refused,
+                "\(id)")
+        }
+        #expect(bed.web.calls.isEmpty)
+        #expect(bed.permissive.isEmpty)
+        await bed.stop()
+    }
+
+    // A heimdall.json somebody typed a direct and a group message's id into opens without them,
+    // so a module can't read them, while the channel beside them stays.
+    @Test(.tags(.realProcess)) func aDirectMessageTypedIntoTheFileIsRefused() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let bed = try await SlackBed(rig)
+        await bed.core.waitForWrites()
+        let support = rig.folder.url.appending(path: "reads", directoryHint: .isDirectory)
+        let file = HeimdallStore.file(in: support)
+        let typed = String(decoding: try Data(contentsOf: file), as: UTF8.self).replacing(
+            #""\#(SlackFixtures.channel)""#,
+            with: #""D0EXAMPLE01","G0EXAMPLE01","\#(SlackFixtures.channel)""#)
+        #expect(typed.contains("D0EXAMPLE01"))
+        try Data(typed.utf8).write(to: file)
+        let next = HeimdallCore(
+            supportFolder: support,
+            jobsRoot: rig.folder.url.appending(path: "jobs/typed", directoryHint: .isDirectory),
+            links: rig.links.links, slack: SlackParts(account: bed.account, reader: bed.reader),
+            clock: rig.clock, log: { _ in })
+        rig.others.record(next)
+        let demo = bed.demo
+        next.listed = { $0 == "demo" ? demo : nil }
+        await next.waitForOpen()
+        #expect(next.channels(of: "demo") == [SlackFixtures.channel])
+        bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
+        let router = next.router(for: demo, isOn: { true })
+        for id in ["D0EXAMPLE01", "G0EXAMPLE01"] {
+            #expect(
+                await rig.call(router, "slack.history", ["channel": .string(id)])
+                    == CallRefusal.channelNotChosen.outcome, "\(id)")
+        }
+        #expect(bed.web.calls.isEmpty)
+        let read = await rig.call(
+            router, "slack.history", ["channel": .string(SlackFixtures.channel)])
+        #expect(stamps(read) == [SlackFixtures.ts(1)])
+        next.stopAll()
         await bed.stop()
     }
 
