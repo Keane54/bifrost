@@ -797,8 +797,8 @@ struct ShellReviewsTests {
     }
 
     // The close of the quit ends only when the last save of the store is on the disk and the lock
-    // is free: a consent that saves just before the quit is not lost. A stop after it does
-    // nothing more.
+    // is free: a consent that saves just before the quit is not lost, and nor is what you typed in
+    // the last second. A stop after it does nothing more.
     @Test func theCloseOfTheQuitEndsAfterTheLastSave() async throws {
         let writes = ArmedGate()
         let h = try await Harness(steps: writes.steps)
@@ -806,6 +806,8 @@ struct ShellReviewsTests {
         writes.arm()
         #expect(await h.section.change(.autoFix, to: true))
         #expect(await writes.gate.waitUntilHolding())
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        try #require(h.parts.store).files.type(pr) { $0.draft.summary = "Two points." }
         let quit = h.parts.closeForQuit()
         // The save waits at the gate, so the store keeps its lock.
         await #expect(throws: ReviewsStoreError.otherCopy) {
@@ -818,6 +820,7 @@ struct ShellReviewsTests {
         #expect((saved as? [String: Any])?["autoFixConsent"] as? Bool == true)
         let again = try await ReviewsStore.open(layout: h.layout, log: Recorder<StoreEvent>())
         #expect(again.state.autoFixConsent == true)
+        #expect(again.files[pr].draft.summary == "Two points.")
         await again.close().value
         h.parts.stop()
         await h.end()

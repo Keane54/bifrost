@@ -1,7 +1,8 @@
 // What Bifrost saves of your own review of one PR (docs/behaviour/reviews.md, "What's saved of
-// your review"): the results of its review rounds with what you did to them, text whose review has
-// gone, and the review that went to GitHub without an answer. ReviewFiles keeps one file for each
-// PR, apart from state.json, because an older Bifrost drops a field of a PR that it doesn't know.
+// your review"): your draft, the files you've viewed and the line you left, the results of its
+// review rounds with what you did to them, text whose review has gone, and the review that went to
+// GitHub without an answer. ReviewFiles keeps one file for each PR, apart from state.json, because
+// an older Bifrost drops a field of a PR that it doesn't know.
 // - A file that lacks a part, or holds one of another form than this Bifrost knows, doesn't read,
 //   as a guess could lose your text or send a review twice. A field Bifrost doesn't know stays, in
 //   each run, finding, submission and operation too. A run that doesn't read stays as it is, and
@@ -14,6 +15,12 @@ package struct SavedReview: Sendable, Equatable {
     // The version of the file. A file of a later one is left alone.
     package static let version = 1
 
+    // Everything you've typed for GitHub and not sent.
+    package var draft = ReviewDraft()
+    // The files you've viewed, by path.
+    package var viewed: [String: ViewedMark] = [:]
+    // The line you left.
+    package var place: LinePlace?
     // The results of the review rounds, oldest first.
     package private(set) var runs: [ReviewRun] = []
     // Texts you typed on a review that has gone since. They only show, until you delete them.
@@ -24,6 +31,10 @@ package struct SavedReview: Sendable, Equatable {
     package var goneSince: Date?
     // The runs that this Bifrost can't read, as they are in the file.
     private var unreadRuns: [JSONValue] = []
+    // The marks of viewed files, and the line you left, that hold something this Bifrost doesn't
+    // know. Each stays as it is in the file until you change it.
+    private var oddViewed: [String: JSONValue] = [:]
+    private var oddPlace: JSONValue?
     package private(set) var unknown = UnknownFields()
 
     package init() {}
@@ -36,10 +47,11 @@ package struct SavedReview: Sendable, Equatable {
     }
 
     // True when nothing in the file would be missed: no text you typed, no review that may be on
-    // its way, and nothing that only a later Bifrost can read.
+    // its way, and nothing that only a later Bifrost can read. Nobody misses which files they'd
+    // viewed of a PR that's gone.
     package var isSpent: Bool {
-        earlier.isEmpty && submission == nil && unreadRuns.isEmpty && unknown.values.isEmpty
-            && runs.allSatisfy(\.isSpent)
+        draft.isSpent && earlier.isEmpty && submission == nil && unreadRuns.isEmpty
+            && unknown.values.isEmpty && runs.allSatisfy(\.isSpent)
     }
 
     // The run that left the mark. A mark from before the runs has none, so this makes one from it.
@@ -156,6 +168,19 @@ package struct SavedReview: Sendable, Equatable {
             guard let texts = earlier.every(\.string) else { return .unreadable }
             review.earlier = texts
         }
+        if let draft = fields["draft"] {
+            guard let draft = ReviewDraft(draft) else { return .unreadable }
+            review.draft = draft
+        }
+        // Neither of these holds anything you typed, so one that doesn't read costs no more than
+        // itself.
+        for (path, value) in fields["viewed"]?.object ?? [:] {
+            let mark = ViewedMark(value)
+            review.viewed[path] = mark
+            if mark?.json != value { review.oddViewed[path] = value }
+        }
+        review.place = fields["place"].flatMap(LinePlace.init)
+        if review.place?.json != fields["place"] { review.oddPlace = fields["place"] }
         // A build from before the runs kept the texts of the panel by themselves.
         let typed = fields["typed"].flatMap(Self.typedTexts)
         review.earlier += typed ?? []
@@ -165,8 +190,11 @@ package struct SavedReview: Sendable, Equatable {
         }
         // It only serves the clean-up, so one that doesn't read starts the time again.
         review.goneSince = fields["goneSince"]?.time
-        var known: Set = ["version", "pr", "runs", "earlier", "submission", "goneSince"]
+        var known: Set = [
+            "version", "pr", "draft", "place", "runs", "earlier", "submission", "goneSince",
+        ]
         if typed != nil { known.insert("typed") }
+        if fields["viewed"]?.object != nil { known.insert("viewed") }
         review.unknown = UnknownFields(fields, known: known)
         return .review(review)
     }
@@ -193,6 +221,13 @@ package struct SavedReview: Sendable, Equatable {
         var fields: [String: JSONValue] = [
             "version": .int(Self.version), "pr": .string(pr.text),
         ]
+        if draft != ReviewDraft() { fields["draft"] = draft.json }
+        // An odd one is written back as it was read, unless you've changed it since.
+        var viewed = oddViewed.filter { ViewedMark($0.value) == self.viewed[$0.key] }
+        viewed.merge(self.viewed.mapValues(\.json)) { odd, _ in odd }
+        if !viewed.isEmpty { fields["viewed"] = .object(viewed) }
+        let isOdd = oddPlace.map { LinePlace($0) == place } ?? false
+        fields["place"] = isOdd ? oddPlace : place?.json
         let runs = unreadRuns + runs.map(\.json)
         if !runs.isEmpty { fields["runs"] = .array(runs) }
         if !earlier.isEmpty { fields["earlier"] = .array(earlier.map(JSONValue.string)) }

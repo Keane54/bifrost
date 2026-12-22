@@ -747,8 +747,8 @@ saved. A failed save is logged, and the next update tries again, even one that c
 
 ### What's saved of your review
 
-The result of a review round is yours until you send it, and so is anything you type in the Review
-panel. Both are on disk in a file for each PR:
+The result of a review round is yours until you send it, and so is anything you type for GitHub.
+Both are on disk in a file for each PR:
 `~/.bifrost/reviews/prs/<owner>/<repo>/<number>.json`, in lower case and with the mode 0600. It
 isn't in `state.json`, because an older Bifrost drops a field of a PR it doesn't know. An older
 Bifrost never looks in this folder, so the files wait there for the next newer one. The store reads
@@ -758,6 +758,9 @@ alone.
 | Field | What it holds |
 | --- | --- |
 | `version`, `pr` | 1, and the PR as `Owner/Repo#12` |
+| `draft` | Everything you've typed for GitHub and not sent (see "Your draft") |
+| `viewed` | The files you've marked as viewed, by path, each with the blobs of its two sides at that moment (`old` and `new`). The mark holds while the file still has these two |
+| `place` | The line you left: its `path`, `side` and `line` |
 | `runs` | The result of each review round, oldest first: its `id`, the `commit` it looked at, the `base` at that moment (its `branch` and all the `mergeBases`), the time, the verdict with its reason, the private note, the summary with your version of it (`editedSummary`), the findings, and whether you've `sent` a review of it |
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
@@ -770,6 +773,40 @@ is a whole new file that takes the old one's place, so a crash in the middle lea
 before. A save that fails is tried again by itself, but a round whose result can't be saved fails
 with its reason, so the row never shows a result that would be gone tomorrow. Nothing in these files
 is ever sent by itself: a click sends what the panel shows.
+
+While a save keeps failing, as on a full disk, the PR counts as unsaved (`ReviewFiles.unsaved`), so
+that its window can tell you that the text would be gone after a restart. The text itself stays as
+you typed it. A quit starts the last save before it waits for anything else, because a round that's
+ending can use up most of the time a quit has, and it tries a save that failed once more.
+
+#### Your draft
+
+The draft of a PR is the one home for anything you type for GitHub (`ReviewDraft`), so there's never
+a second copy in a box or a window that could go missing with it. It's what the review window writes
+in, while the Review panel keeps its own edits with the result they belong to.
+
+| Field | What it holds |
+| --- | --- |
+| `comments` | Each comment's `id`, its text, whether it's `finished`, the `finding` it was made from if there was one, and its anchor: the `commit` its lines were read at, their path, line and side, and what they said (`lines`) |
+| `replies` | Each reply's `id`, its `conversation`, the newest comment you'd seen there when you wrote it (`lastSeen`), its text and whether it's `finished` |
+| `summary` | The text of the review itself |
+| `resolves` | The conversations you've ticked to resolve. It's a list of its own, so a tick never changes a reply or anything else in the draft |
+
+A comment or a reply is there from its first letter. While its box is open it isn't `finished`,
+which means it's never sent but never lost either, whatever closes the box. The decision to approve
+or to request changes isn't in the file at all, so after a restart you choose it again.
+
+A push doesn't move your comments, as a comment that ends up on the wrong line is public. Each one
+stays on the commit you wrote it on until you move the draft, which moves all of them at once
+(`ReviewDraft.move`). A comment only goes to a place that holds exactly the same lines on the same
+side of the diff. The others stay where they were, for you to place by hand, and so does everything
+you typed while Bifrost was looking.
+
+A comment, a reply or a tick that this Bifrost can't read stays in the file beside the others. A
+draft of a form it doesn't know at all makes the whole file unreadable, as below, but an odd viewed
+mark or place only counts as missing, since you never typed those.
+
+#### Files Bifrost can't use
 
 A file that Bifrost can't make sense of is never written over. It moves aside as
 `12.json.unreadable-` and a few letters, the Reviews log says so, and the panel does too: "Bifrost
@@ -795,12 +832,13 @@ deleted. Start a new review, or review on GitHub." The result of a new review wo
 
 What's saved of a PR goes 30 days after it merged or closed, or after it left every list of the
 poll, unless it holds work of yours, a review that isn't settled, or something only a newer Bifrost
-can read. Your work is any text you typed and haven't sent, and until you've sent a review of a
-result also anything else you did to it: a tick, a dismissed finding, a cleared summary. A poll that
-GitHub cut short, or that came back with errors, can't tell whether a PR has gone, so it doesn't
-start or end those 30 days, and a PR that comes back starts again. A file with nothing left in it
-goes at the next start. A file that was moved aside stays, and the panel keeps mentioning it, until
-you delete it. What a crash left of a write (`.tmp`) goes once a later write is in place.
+can read. Your work is any text you typed and haven't sent, a tick to resolve a conversation, and
+until you've sent a review of a result also anything else you did to it: a tick, a dismissed
+finding, a cleared summary. A poll that GitHub cut short, or that came back with errors, can't tell
+whether a PR has gone, so it doesn't start or end those 30 days, and a PR that comes back starts
+again. A file with nothing left in it goes at the next start. A file that was moved aside stays, and
+the panel keeps mentioning it, until you delete it. What a crash left of a write (`.tmp`) goes once
+a later write is in place.
 
 `state.json` keeps a short mark of the last result for the row. A Comment or Request changes that's
 only on your Mac has the value `local-comment` or `local-request-changes` there, because Bifrost up
