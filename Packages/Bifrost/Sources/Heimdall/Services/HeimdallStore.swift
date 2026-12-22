@@ -205,13 +205,13 @@ extension HeimdallFile {
 // off the main actor.
 //
 // Every change to a record goes through update or forget, and either sees for itself when the
-// module may do less than before, whether that's a switch, a channel, a host, a Remove or a
-// permission a new version dropped. It then deletes the module's stamp (GrantStamps) in the same
-// turn, ahead of the save, and the stamp only comes back once a write with that change in it has
-// landed. A record with no stamp allows nothing at the next open, so a full disk, a failed write
-// or a crash between the two leaves the module asking again rather than holding what was taken. An
-// Allow is saved first and stamped after. A save that fails is tried again for as long as Bifrost
-// runs, and taken says how it's going.
+// module may do less than before, whether that's a switch, a channel, a host, a lower daily cap, a
+// Remove or a permission a new version dropped. It then deletes the module's stamp (GrantStamps) in
+// the same turn, ahead of the save, and the stamp only comes back once a write with that change in
+// it has landed. A record with no stamp allows nothing at the next open, so a full disk, a failed
+// write or a crash between the two leaves the module asking again rather than holding what was
+// taken. An Allow is saved first and stamped after. A save that fails is tried again for as long as
+// Bifrost runs, and taken says how it's going.
 @MainActor
 package final class HeimdallStore {
     // How saving what was taken from a module is going, and the permissions it was about.

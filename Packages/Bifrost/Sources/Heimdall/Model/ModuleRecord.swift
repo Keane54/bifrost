@@ -84,6 +84,8 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         let unknown: Set<String>
         let channels: Set<String>
         let hosts: Set<String>
+        // The daily cap its jobs run with, or nil while it isn't allowed any.
+        let dailyCap: Int?
 
         // The permissions this has less of than the other did, and whether there's less of
         // anything at all, as an id only a later Bifrost knows can go too.
@@ -91,6 +93,7 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
             var permissions = other.allowed.subtracting(allowed)
             if !other.channels.isSubset(of: channels) { permissions.insert(.slackRead) }
             if !other.hosts.isSubset(of: hosts) { permissions.insert(.openLinks) }
+            if let dailyCap, let was = other.dailyCap, dailyCap < was { permissions.insert(.jobs) }
             return (permissions, !permissions.isEmpty || !other.unknown.isSubset(of: unknown))
         }
     }
@@ -98,7 +101,11 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
     var reach: Reach {
         Reach(
             allowed: grants.allowed, unknown: grants.unknownAllowed, channels: Set(channels),
-            hosts: Set(hosts ?? []))
+            hosts: Set(hosts ?? []), dailyCap: grants.allowed.contains(.jobs) ? cap : nil)
+    }
+
+    private var cap: Int {
+        dailyCap ?? suggests?.dailyCap ?? CallLimits.standard.dailyCap
     }
 
     // Takes back what was allowed when nothing vouches for the record, so the module asks again.

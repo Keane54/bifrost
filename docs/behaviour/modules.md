@@ -945,8 +945,9 @@ so a full disk that refuses the save doesn't bring the permission back. The row 
 Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
 module's next start asks you for its other permissions again. If not even the stamp could be
 deleted, it says "Off for now, but Bifrost couldn't save it, so it may be on again after a restart.
-Bifrost is still trying." A Slack channel you untick says the same of the change, as `slack-read`
-itself can still be on. The Event log says when it couldn't be saved, and again once it has been.
+Bifrost is still trying." A Slack channel you untick, or a daily cap you lower, says the same of the
+change, as `slack-read` or `llm-jobs` itself can still be on. The Event log says when it couldn't be
+saved, and again once it has been.
 
 ### What a module's start asks
 

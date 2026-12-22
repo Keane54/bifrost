@@ -50,8 +50,8 @@ package enum ModulesRows {
     // Beside a permission the module says it works without.
     package static let optional = "Optional"
     // Under a permission while Bifrost can't save what the user took away: the switch itself, or
-    // one of its channels, whose row can still be on. The restart line is for when nothing at all
-    // could be written, so what's on disk may still allow it.
+    // one of its channels or a lower daily cap, whose row can still be on. The restart line is for
+    // when nothing at all could be written, so what's on disk may still allow it.
     package static func unsaved(on: Bool, afterRestart: Bool) -> String {
         switch (on, afterRestart) {
         case (false, false): "Off. Bifrost couldn't save this yet and is trying again."

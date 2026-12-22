@@ -151,6 +151,36 @@ struct RevocationTests {
         }
     }
 
+    // A lower daily cap is less for a module that may run jobs, whether it was picked or the pick
+    // went for a suggestion that's lower. A higher one, a job that counts and a cap on jobs that
+    // are off take nothing.
+    @Test func aLowerDailyCapIsTakenAway() async throws {
+        let jobs = #"{"grants":{"allowed":["llm-jobs"]},"dailyCap":50,"suggests":{"dailyCap":5}}"#
+        let off = #"{"grants":{"allowed":["notify"],"removed":["llm-jobs"]},"dailyCap":50}"#
+        let edits: [(String, String, Set<ModulePermission>?, (inout ModuleRecord) -> Void)] = [
+            ("lowered", jobs, [.jobs], { $0.dailyCap = 49 }),
+            ("back to the suggestion", jobs, [.jobs], { $0.dailyCap = nil }),
+            ("raised", jobs, nil, { $0.dailyCap = 51 }),
+            ("a job", jobs, nil, { $0.jobsToday = 1 }),
+            ("jobs off", off, nil, { $0.dailyCap = 1 }),
+        ]
+        for (name, record, lost, edit) in edits {
+            let folder = try TemporaryFolder()
+            defer { folder.remove() }
+            let gate = WriteGate()
+            defer { gate.openAll() }
+            try StoreText.writeGrants(["demo": record], in: folder.url)
+            let store = await HeimdallStore.open(folder: folder.url, steps: gate.steps)
+            let saved = store.update("demo", edit)
+            #expect(stamps(folder.url) == (lost == nil ? ["demo"] : []), "\(name)")
+            #expect(store.taken["demo"]?.permissions == lost, "\(name)")
+            gate.open()
+            await ended(saved)
+            #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty, "\(name)")
+            #expect(await reopened(folder.url).record("demo") == store.record("demo"), "\(name)")
+        }
+    }
+
     // A forget takes the stamp the same way, and it doesn't come back.
     @Test func aForgetTakesTheStampFirst() async throws {
         let folder = try TemporaryFolder()
@@ -371,6 +401,41 @@ struct RevocationTests {
                 "demo: The permission that was taken away is saved now.",
             ])
         #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+    }
+
+    // A lowered cap that can't be saved holds, tries again and says so, and the module asks again
+    // after a restart rather than getting the old cap back. Its line in the Event log doesn't say
+    // a permission is off, as none is.
+    @Test func aLoweredCapThatCantBeSavedSaysSo() async throws {
+        let folder = try TemporaryFolder()
+        let (saves, log) = (FailingSaves(), Recorder<String>())
+        let jobs = #"{"grants":{"allowed":["llm-jobs"],"removed":[]},"dailyCap":50}"#
+        try StoreText.writeGrants(["demo": jobs], in: folder.url)
+        let (core, clock) = core(folder, saves, log)
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        await core.waitForOpen()
+        core.setDailyCap(10, module: "demo")
+        #expect(
+            await waitUntil {
+                core.taken("demo") == .init(state: .unsaved, permissions: [.jobs])
+            })
+        #expect(core.record("demo").dailyCap == 10)
+        #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
+        saves.letThrough()
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        #expect(await waitUntil { core.taken("demo") == nil })
+        #expect(
+            log.values == [
+                "demo: Bifrost couldn't save a change that lets this module do less. It still "
+                    + "applies, and Bifrost is trying again.",
+                "demo: The change that lets this module do less is saved now.",
+            ])
+        let next = await reopened(folder.url).record("demo")
+        #expect(next.grants.allowed == [.jobs] && next.dailyCap == 10)
     }
 
     // An unticked channel, a permission an update drops and a Remove go the same way, and each

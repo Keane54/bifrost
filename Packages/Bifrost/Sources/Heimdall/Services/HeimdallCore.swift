@@ -896,13 +896,17 @@ package final class HeimdallCore {
     ) {
         changes += 1
         guard before?.state != now?.state else { return }
+        // A channel or a lower cap leaves its permission on.
+        let permissions = (now ?? before)?.permissions ?? []
+        let on = !permissions.isEmpty && permissions.isSubset(of: record(id).grants.allowed)
         switch now?.state {
         case .unsaved, .stuck:
             saidUnsaved.insert(id)
-            log("\(id): \(now?.state == .stuck ? TakenText.stuck : TakenText.unsaved)")
+            let text = TakenText.unsaved(on: on, afterRestart: now?.state == .stuck)
+            log("\(id): \(text)")
         case .saving: break
         case nil:
-            if saidUnsaved.remove(id) != nil { log("\(id): \(TakenText.saved)") }
+            if saidUnsaved.remove(id) != nil { log("\(id): \(TakenText.saved(on: on))") }
         }
     }
 
@@ -967,15 +971,31 @@ package final class HeimdallCore {
     }
 }
 
-// The Event log's lines about something taken from a module.
+// The Event log's lines about something taken from a module: a permission, or, while the
+// permission itself is still on, a channel or part of its daily cap.
 private enum TakenText {
-    static let unsaved =
-        "Bifrost couldn't save a permission that was taken away. It stays off, and Bifrost is "
-        + "trying again."
-    static let stuck =
-        "Bifrost couldn't save a permission that was taken away, so it may be on again after a "
-        + "restart. Bifrost is still trying."
-    static let saved = "The permission that was taken away is saved now."
+    static func unsaved(on: Bool, afterRestart: Bool) -> String {
+        switch (on, afterRestart) {
+        case (false, false):
+            "Bifrost couldn't save a permission that was taken away. It stays off, and Bifrost "
+                + "is trying again."
+        case (false, true):
+            "Bifrost couldn't save a permission that was taken away, so it may be on again after a "
+                + "restart. Bifrost is still trying."
+        case (true, false):
+            "Bifrost couldn't save a change that lets this module do less. It still applies, and "
+                + "Bifrost is trying again."
+        case (true, true):
+            "Bifrost couldn't save a change that lets this module do less, so it may be undone "
+                + "after a restart. Bifrost is still trying."
+        }
+    }
+
+    static func saved(on: Bool) -> String {
+        on
+            ? "The change that lets this module do less is saved now."
+            : "The permission that was taken away is saved now."
+    }
 }
 
 // Lets the init hand the services and the desk closures that reach the core, which only exists

@@ -426,10 +426,11 @@ record only counts for what it allows while its stamp is there (`GrantStamps`).
 - A module with everything turned off has no stamp and doesn't need one, so it keeps its channels
   and picks for when you turn something back on.
 - Taking anything away deletes the stamp first and saves the record after, in that order. That
-  covers a permission's switch, a Slack channel you untick, a host, a Remove and a permission an
-  update or a Reload no longer asks for, as `HeimdallStore` works out for itself that the module
-  may do less than before. The stamp only comes back once a write that has the change in it has
-  landed, and an older write that lands meanwhile doesn't count.
+  covers a permission's switch, a Slack channel you untick, a host, a lower daily cap while
+  `llm-jobs` is on, a Remove and a permission an update or a Reload no longer asks for, as
+  `HeimdallStore` works out for itself that the module may do less than before. The stamp only comes
+  back once a write that has the change in it has landed, and an older write that lands meanwhile
+  doesn't count.
 - When the stamps can't be read at the open they may all still be there, so the first answer about a
   module that was withdrawn for it counts as taking something away too. Its stamp goes first and its
   row says so until the answer's saved.
