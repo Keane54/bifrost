@@ -315,8 +315,8 @@ test('aBlockAtTheRootThatIsntAPanelIsRefused', () => {
 test('somethingThisBifrostDoesntHaveSaysSo', () => {
   const line = (type: string, props: Record<string, unknown>) =>
     new BatchChecker(['main']).check([['create', 1, type, props]])
-  assert.deepEqual(line('Gauge', {}), [
-    `Op 0 makes a "Gauge", which is a block this version of Bifrost doesn't have`,
+  assert.deepEqual(line('Hologram', {}), [
+    `Op 0 makes a "Hologram", which is a block this version of Bifrost doesn't have`,
   ])
   assert.deepEqual(line('Toolbar', { footer: 'a' }), [
     `Toolbar node 1 has a prop ` +
@@ -326,8 +326,8 @@ test('somethingThisBifrostDoesntHaveSaysSo', () => {
     `Text node 1: tone "loud" is a value this version of Bifrost doesn't have, as it only takes ` +
       'normal, dim and strong',
   ])
-  assert.deepEqual(line('Button', { icon: 'rocket' }), [
-    `Button node 1: icon "rocket" is a value this version of Bifrost doesn't have, as it only ` +
+  assert.deepEqual(line('Button', { icon: 'unicorn' }), [
+    `Button node 1: icon "unicorn" is a value this version of Bifrost doesn't have, as it only ` +
       `takes ${icons.slice(0, -1).join(', ')} and ${icons.at(-1)}`,
   ])
   assert.deepEqual(line('Text', { tone: 1 }), ["Text node 1: tone 1 isn't text"])

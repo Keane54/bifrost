@@ -10,6 +10,7 @@ import { loadSpecs } from '../../protocol/src/check.ts'
 
 import * as components from '../src/blocks/generated/blocks.ts'
 import { blocks, moduleLimits } from '../src/blocks/schema.ts'
+import { frameworkCatalogue } from '../src/build/compiler/index.ts'
 import type { SignalName } from '../src/client/signals.ts'
 import { cleanText, hiddenRanges, isHidden } from '../src/text.ts'
 import type { SwiftFile } from './swift-source.ts'
@@ -18,9 +19,15 @@ import { readCases, readModuleLimits, readSwift, readTrueCases, swiftFile } from
 const rulesSwift = readSwift('BifrostSessions/Model/Rules.swift')
 
 // JSX checks the props, but what reaches the renderer is still the block's name.
+// One that came after the framework baseline isn't there with no Bifrost to have it, and
+// ifSupported comes with the first of them.
 test('eachBlockIsItsWireName', () => {
-  assert.deepEqual(Object.keys(components).sort(), Object.keys(blocks).sort())
-  for (const [name, component] of Object.entries(components)) assert.equal(component, name)
+  const { later = {} } = frameworkCatalogue
+  const drawn = Object.entries(components).filter(([name]) => name !== 'ifSupported')
+  assert.deepEqual(drawn.map(([name]) => name).sort(), Object.keys(blocks).sort())
+  for (const [name, component] of drawn) {
+    assert.equal(component, Object.hasOwn(later, name) ? undefined : name)
+  }
 })
 
 test('theLimitsMatchHeimdall', () => {

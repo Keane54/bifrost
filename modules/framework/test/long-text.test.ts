@@ -118,6 +118,8 @@ test('everyTextABlockOnlyShowsIsCut', async () => {
     Object.entries(props).flatMap(([key, rule]) => ('cut' in rule ? [`${type} ${key}`] : [])),
   )
   const tried = cases.map(([where]) => where).filter(where => !/^text in| option /.test(where))
+  const missing = cuts.filter(where => !tried.includes(where))
+  assert.deepEqual(missing, [], 'give each of these a line in cases')
   assert.deepEqual(tried.sort(), cuts.sort())
 })
 
