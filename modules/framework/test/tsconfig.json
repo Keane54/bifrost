@@ -11,6 +11,7 @@
     "../src/eir",
     "../src/dev",
     "../src/cli.ts",
+    "../src/commands.ts",
     "../src/format.ts",
     "../src/renderer/reconciler.d.ts"
   ],
