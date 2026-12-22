@@ -45,11 +45,14 @@ aim is that Bifrost always starts, and never writes over data it didn't manage t
 - A missing file, or a file whose values the store can't use, gives the defaults, and saving
   works as normal.
 - A file that doesn't parse at all is copied to `<file>.unreadable` once, just before the first
-  save over it. If the copy fails, the store turns saving off and the old file stays. A file
-  doesn't parse when the JSON parser refuses it, or when a raw value or an unknown field holds a
-  value with no JSON form (a number that `Double` can't hold, or a lone surrogate), also in a file
-  of another version, and the decode then throws `NoJSONForm`. The same kind of value in a typed
-  field is just a bad value, so that field gets its default, as in the Electron app.
+  save over it. A file doesn't parse when the JSON parser refuses it, or when a raw value or an
+  unknown field holds a value with no JSON form (a number that `Double` can't hold, or a lone
+  surrogate), also in a file of another version, and the decode then throws `NoJSONForm`. The same
+  kind of value in a typed field is just a bad value, so that field gets its default, as in the
+  Electron app.
+- If the copy before the first save fails, as it can on a full disk, nothing is saved and the old
+  file stays. Each later save tries the copy again, so saving starts once there's a copy, and only
+  the first failure is logged. It's the same for the copy of a file from a later version.
 - A read error, such as a folder at the path or no permission, gives the defaults and turns saving
   off, so the store never writes over a file it didn't read.
 - Each stored type keeps the unknown top-level fields of its file and writes them back when it
