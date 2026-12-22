@@ -125,11 +125,17 @@ package final class SetupDialogModel {
     @ObservationIgnored package var onClose: @MainActor (SetupDialogModel) -> Void = { _ in }
     @ObservationIgnored private let live: LiveModel
     @ObservationIgnored private let store: SettingsStore
+    // The line under account usage while its polls have stopped (SettingsLinks.accountUsageNote).
+    @ObservationIgnored private let usageNote: @MainActor () -> String?
 
-    package init(mode: SetupMode, live: LiveModel, store: SettingsStore) {
+    package init(
+        mode: SetupMode, live: LiveModel, store: SettingsStore,
+        usageNote: @escaping @MainActor () -> String?
+    ) {
         self.mode = mode
         self.live = live
         self.store = store
+        self.usageNote = usageNote
     }
 
     // MARK: - What the rows show
@@ -162,8 +168,8 @@ package final class SetupDialogModel {
         }
     }
 
-    // The lines under the row: the problem of its status and its version notes, then the reason
-    // of its last failed change.
+    // The lines under the row: the problem of its status and its version notes, or that account
+    // usage has stopped, then the reason of its last failed change.
     package func notes(_ row: SetupRow) -> [String] {
         var notes: [String?] = []
         switch row {
@@ -173,7 +179,7 @@ package final class SetupDialogModel {
             notes.append(LiveRules.liveVersionNote(live.status))
         case .skills:
             if case .problem(let message) = live.skillsNotice { notes.append(message) }
-        case .usage: break
+        case .usage: notes.append(usageNote())
         }
         if let error = errors[row], !notes.contains(error) { notes.append(error) }
         return notes.compactMap(\.self)
@@ -206,11 +212,13 @@ package final class SetupDialogModel {
     }
 
     private func change(_ row: SetupRow, _ part: LiveModel.Part, _ action: LiveAction) async {
-        if let failure = await live.runAction(action, part) {
-            errors[row] = failure.message
-        } else {
+        guard let failure = await live.runAction(action, part) else {
             needsReload = true
+            return
         }
+        // Done can close the dialog during the change, and then only Settings can show why it
+        // failed.
+        if isClosed { live.showError(part, failure) } else { errors[row] = failure.message }
     }
 
     private func setAccountUsage(_ on: Bool) async {
@@ -322,7 +330,9 @@ package final class SetupDialog {
     }
 
     private func open(_ mode: SetupMode) {
-        let model = SetupDialogModel(mode: mode, live: settings.live, store: settings.store)
+        let model = SetupDialogModel(
+            mode: mode, live: settings.live, store: settings.store,
+            usageNote: { [settings] in settings.links.accountUsageNote })
         if show(model) { startHandled = true }
     }
 }

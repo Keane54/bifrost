@@ -187,7 +187,7 @@ struct LiveNoticeTests {
         #expect(warns(nil, tooOld))
         #expect(warns(nil, missing))
         // A version that is too old for Live details warns only while the plugin is installed:
-        // after Skip, Live details off is the choice of the user.
+        // with no plugin, Live details off is the choice of the user.
         #expect(warns(status(plugin: .enabled, claudeVersion: "2.1.285", versionOk: false), good))
         #expect(
             warns(

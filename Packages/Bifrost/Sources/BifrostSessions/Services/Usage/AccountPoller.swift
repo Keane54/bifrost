@@ -36,6 +36,12 @@ package final class AccountPoller {
     // The result of the last poll. nil before the first poll and after a stop.
     package private(set) var lastResult: PollResult?
 
+    // True after a Keychain read that was not allowed, until a stop. Nothing polls meanwhile, so
+    // Settings and the Setup dialog say so.
+    package var notAllowed: Bool {
+        if case .notAllowed = phase { true } else { false }
+    }
+
     private enum Phase {
         case stopped
         // On, and no poll runs. The timer waits for the next poll.
@@ -60,7 +66,7 @@ package final class AccountPoller {
     @ObservationIgnored private let log: any AccountUsageLog
     @ObservationIgnored private let health: HealthReporter
     @ObservationIgnored private let timer: TimerSlot
-    @ObservationIgnored private var phase = Phase.stopped
+    private var phase = Phase.stopped
     // The start of the last poll on the timeline. A stop forgets it.
     @ObservationIgnored private var lastPollAt: Duration?
     // The end of the wait after a 429 on the timeline. The wait holds across a stop.
@@ -173,7 +179,7 @@ package final class AccountPoller {
         runner: any CommandRunner, fetcher: any UsageFetcher, now: @Sendable () -> Date
     ) async -> Outcome {
         let token: String
-        switch await AccessToken.read(runner, now: now()) {
+        switch await AccessToken.read(runner, now: now) {
         case .token(let read): token = read
         case .noToken: return .problem(.noToken)
         case .notAllowed: return .problem(.notAllowed)

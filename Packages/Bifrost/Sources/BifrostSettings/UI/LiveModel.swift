@@ -18,7 +18,7 @@
 //   the controls, and one action or busy read runs at a time in each section. An action that
 //   fails reads the status again, because it can change something before it fails, and then the
 //   section shows the text of the failure. An action of the Setup dialog gives its failure to
-//   the dialog (runAction(_:_:)).
+//   the dialog (runAction(_:_:)), which passes it on to the section once Done has closed it.
 // - While a warning shows, LiveRetry reads the Live details status again on its back-off, and
 //   the version too when it is not good. A read of Live details with the busy state counts as a
 //   read for the back-off.
@@ -404,7 +404,8 @@ package final class LiveModel {
         return worked
     }
 
-    private func showError(_ part: Part, _ failure: PluginFailure) {
+    // The section shows the text of the failure.
+    package func showError(_ part: Part, _ failure: PluginFailure) {
         update(part) { $0.error = failure.message }
     }
 

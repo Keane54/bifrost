@@ -5,6 +5,7 @@ import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import Observation
 import SwiftUI
 import Testing
 
@@ -267,6 +268,68 @@ struct SetupDialogTests {
         #expect(model.control(.live) == .toggle(on: true))
     }
 
+    // Done works while an install runs. A failure that comes after it shows in the section of
+    // Settings, because the dialog is gone.
+    @Test(arguments: [SetupRow.live, .skills])
+    func aFailureAfterDoneShowsInSettings(row: SetupRow) async throws {
+        let plugins = FakePlugins(row == .live ? .live : .skills)
+        plugins.change { $0.failing = "install" }
+        let s = try await SetupParts(
+            live: row == .live ? plugins : nil, skills: row == .skills ? plugins : nil)
+        defer { s.finish() }
+        await s.live.attach()
+        let model = try await s.shown()
+        plugins.hold(true)
+        let install = Task { await model.press(.install, row) }
+        #expect(await plugins.gate.waitUntilHolding())
+        model.done()
+        plugins.hold(false)
+        await install.value
+        let settings = s.settings.model
+        let errors = [
+            LiveSection(model: settings).content.error,
+            SkillsSection(model: settings).content.error,
+        ]
+        #expect(errors == (row == .live ? ["boom", nil] : [nil, "boom"]))
+    }
+
+    // After a Keychain read that was not allowed, the line shows under Account usage only, and
+    // goes when the reads start again.
+    @Test func theStoppedReadsShowUnderAccountUsage() async throws {
+        let s = try await SetupParts()
+        defer { s.finish() }
+        await s.live.attach()
+        let model = try await s.shown()
+        s.usage.stopped = true
+        let note = try #require(s.settings.model.links.accountUsageNote)
+        #expect(SetupRow.allCases.map(model.notes) == [[], [], [note]])
+        s.usage.stopped = false
+        #expect(SetupRow.allCases.map(model.notes) == [[], [], []])
+    }
+
+    // In the smallest window the rows no longer fit once a row has a line under it, so they
+    // scroll to a new line. That holds with an error higher up, and for a line that is there when
+    // the panel opens.
+    @Test func aNewLineScrollsIntoViewInTheSmallestWindow() async throws {
+        let plugins = FakePlugins(.live)
+        plugins.change { $0.failing = "install" }
+        let s = try await SetupParts(live: plugins)
+        defer { s.finish() }
+        let window = s.showInSmallestWindow()
+        defer { window.close() }
+        await s.live.attach()
+        let model = try await s.shown()
+        await model.press(.install, .live)
+        await waitUntil { s.hiddenBelow() > 8 }
+        #expect(s.hiddenAbove() == 0)
+        s.usage.stopped = true
+        await waitUntil { s.hiddenAbove() > 0 && s.hiddenBelow() <= 8 }
+        model.done()
+        s.settings.model.showIntroduction()
+        #expect(try await s.shown() !== model)
+        await waitUntil { s.hiddenAbove() > 0 && s.hiddenBelow() <= 8 }
+    }
+
     // A status that Bifrost can't read shows its problem with Try again, which reads it again.
     @Test func aStateThatBifrostCannotReadGivesTryAgain() async throws {
         let plugins = FakePlugins(.live)
@@ -398,10 +461,7 @@ struct SetupDialogTests {
         let model = try await s.shown()
         let resting = s.boxHeight()
         #expect(abs(resting - SetupDialogView.restingHeight) <= 8, "\(resting)")
-        let smallest = NSWindow.contentRect(
-            forFrameRect: NSRect(
-                x: 0, y: 0, width: WindowPlacement.minWidth, height: WindowPlacement.minHeight),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable])
+        let smallest = SetupParts.smallestWindow
         #expect(resting <= smallest.height - 32)
         #expect(SetupDialogView.width <= smallest.width - SideBarView.width - 32)
         // The reload note shows beside Done and moves nothing.
@@ -422,6 +482,13 @@ private final class SetupParts {
     let settings: SettingsParts
     let host = DialogHost(look: PanelLook(), clock: ManualClock())
     let setup: SetupDialog
+    let usage = UsageState()
+
+    // The content of the smallest window of the app.
+    static let smallestWindow = NSWindow.contentRect(
+        forFrameRect: NSRect(
+            x: 0, y: 0, width: WindowPlacement.minWidth, height: WindowPlacement.minHeight),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable])
 
     init(live plugins: FakePlugins? = nil, skills: FakePlugins? = nil, atStart: Bool = true)
         async throws
@@ -429,7 +496,9 @@ private final class SetupParts {
         live = try LiveParts(live: plugins, skills: skills)
         settings = try await SettingsParts(live: live.model)
         let host = host
+        let usage = usage
         settings.model.links.dialogShows = { host.isOpen }
+        settings.model.links.accountUsageStopped = { usage.stopped }
         setup = SetupDialog(settings: settings.model, atStart: atStart) { host.setup($0) }
     }
 
@@ -458,6 +527,36 @@ private final class SetupParts {
         return hosting.fittingSize.height + style.points(32)
     }
 
+    // The dialog layer in an off-screen window, as large as the canvas of the smallest window.
+    func showInSmallestWindow() -> NSWindow {
+        UITestApp.prepare()
+        let canvas = NSRect(
+            x: 0, y: 0, width: Self.smallestWindow.width - SideBarView.width,
+            height: Self.smallestWindow.height)
+        let window = SnapshotWindow(
+            contentRect: canvas, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host.view
+        return window
+    }
+
+    // The height of the rows that is scrolled out of sight above, and below. Both are 0
+    // before the rows draw.
+    func hiddenAbove() -> CGFloat { scroll?.documentVisibleRect.minY ?? 0 }
+
+    func hiddenBelow() -> CGFloat {
+        guard let scroll, let rows = scroll.documentView else { return 0 }
+        return rows.frame.height - scroll.documentVisibleRect.maxY
+    }
+
+    private var scroll: NSScrollView? {
+        host.view.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> NSScrollView? {
+            (view as? NSScrollView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return find(host.view)
+    }
+
     func finish() {
         live.finish()
     }
@@ -465,6 +564,13 @@ private final class SetupParts {
     enum SetupPartsError: Error {
         case noDialog
     }
+}
+
+// Whether the reads of account usage stopped, as the shell's link tells.
+@MainActor
+@Observable
+private final class UsageState {
+    var stopped = false
 }
 
 // A view outside the dialog layer that can take the focus.

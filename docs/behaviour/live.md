@@ -598,8 +598,11 @@ without a word beside it and takes the place of Install in the same column.
 ### How it behaves
 
 - Each row stands alone. A change that fails shows its reason under its own row, and the section in
-  Settings doesn't get that error. It stays until you press that row's control again. The problem
-  of a plugin's status and the version notes of Live details show in the same place.
+  Settings doesn't get that error. It stays until you press that row's control again. A change that
+  fails after you've pressed Done shows its reason in the section instead. The problem of a plugin's
+  status and the version notes of Live details show in the same place, and so does the line that
+  says account usage has stopped because Bifrost didn't get permission to read your login
+  ([usage.md](usage.md), "What each answer does").
 - Only one plugin change runs at a time, wherever it started, so the other plugin's control is
   greyed out until it ends. Account usage and Done always work.
 - "Sessions that run now get the change after /reload-plugins or a restart." shows once, beside
@@ -611,7 +614,8 @@ without a word beside it and takes the place of Install in the same column.
 - Nothing moves when a row changes state: the controls share a column of one size, and the top of
   the box stays where it is, so an error or an open part only pushes down what's below it. With
   everything closed the panel fits the smallest window. When it doesn't fit, the rows scroll,
-  with no scroll bar, and the title and Done stay in view.
+  with no scroll bar, and the title and Done stay in view. They scroll to a new line under a row,
+  so it's never out of sight.
 
 The last row of Settings > General, Introduction, has a "Show introduction" button that opens the
 same panel with everything as it is now. Opening it changes no setting.

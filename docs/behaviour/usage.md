@@ -74,7 +74,8 @@ Each poll reads the token again, then sends one request:
   may ask you to allow that, so the read has a 2-minute limit, which leaves you time to answer. The
   login must have a `claudeAiOauth` object with a non-empty `accessToken` and
   a numeric `expiresAt`. A token that expires within the next minute counts as no token, because
-  it could expire during the request.
+  it could expire during the request. That minute counts from the end of the read, as the question
+  can wait longer than that for its answer.
 - Bifrost uses only the access token: it never keeps the refresh token, and it never refreshes
   the login. Claude Code does that itself, and the next poll picks up the new token.
 - The request is a GET to `https://api.anthropic.com/api/oauth/usage` with the token as a bearer
@@ -101,9 +102,11 @@ usage, while an expired login or an unusable answer clears them.
 
 When you say no to the Keychain question, Bifrost doesn't ask again every five minutes. It reads
 nothing more until you turn Account usage off and on again or restart Bifrost, and opening the Usage
-HUD doesn't read either. The values it already has stay until they're 15 minutes old, and then the
-session values take over. `security` ends with 51 or 128 after a refusal (the low byte of
-`errSecAuthFailed` and of `errSecUserCanceled`), and with 44 when there's no Claude Code login. A
+HUD doesn't read either. Meanwhile (`AccountPoller.notAllowed`) a line under Account usage, in
+Settings > General and in the Setup dialog, says that the updates have stopped and how to try again,
+and turning the setting off clears it. The values it already has stay until they're 15 minutes old,
+and then the session values take over. `security` ends with 51 or 128 after a refusal (the low byte
+of `errSecAuthFailed` and of `errSecUserCanceled`), and with 44 when there's no Claude Code login. A
 missing or expired login isn't a refusal, so the next poll tries again.
 
 ### Reading the answer

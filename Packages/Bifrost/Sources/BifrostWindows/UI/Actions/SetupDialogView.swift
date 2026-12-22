@@ -5,7 +5,8 @@
 // Nothing moves when a row changes state. The controls share one column of a fixed size, the
 // reload note uses the free space beside Done, and the texts that come and go sit at the end of
 // their row. DialogLayer holds the top of the box still, so the box only grows downwards, and the
-// rows scroll once they no longer fit.
+// rows scroll once they no longer fit. They scroll to a text that comes, so it never lands out of
+// sight.
 import BifrostLive
 import BifrostLook
 import BifrostSettings
@@ -27,13 +28,20 @@ struct SetupDialogView: View {
         VStack(alignment: .leading, spacing: style.points(12)) {
             DialogTitle(text: model.mode.title, style: style)
             Text(SetupRow.intro).fixedSize(horizontal: false, vertical: true)
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(SetupRow.allCases, id: \.self) {
-                        SetupRowView(model: model, row: $0, style: style)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(SetupRow.allCases, id: \.self) { row in
+                            SetupRowView(model: model, row: row, style: style)
+                                .onChange(of: model.notes(row), initial: true) { _, notes in
+                                    if !notes.isEmpty { proxy.scrollTo(SetupNotesID(row: row)) }
+                                }
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                        rowsHeight = $0
                     }
                 }
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowsHeight = $0 }
             }
             // With a mouse, a scroll bar takes width from the rows and would move the controls
             // when an error no longer fits, so the cut-off row is what shows there's more.
@@ -50,6 +58,11 @@ struct SetupDialogView: View {
         }
         .accessibilityLabel(model.mode.title)
     }
+}
+
+// The place of the notes of a row, for the scroll to them.
+private struct SetupNotesID: Hashable {
+    let row: SetupRow
 }
 
 // A row: the name and the texts of the feature, and its control at the right.
@@ -69,8 +82,15 @@ private struct SetupRowView: View {
                     DialogNote(text: secondary, style: style)
                 }
                 more
-                ForEach(model.notes(row), id: \.self) { note in
-                    DialogNote(text: note, style: style, dim: false).textSelection(.enabled)
+                let notes = model.notes(row)
+                if !notes.isEmpty {
+                    VStack(alignment: .leading, spacing: style.points(4)) {
+                        ForEach(notes, id: \.self) { note in
+                            DialogNote(text: note, style: style, dim: false)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .id(SetupNotesID(row: row))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

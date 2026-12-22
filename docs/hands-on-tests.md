@@ -605,9 +605,12 @@ one. What opens can depend on the default apps of your Mac.
   later: the source line should again soon say "updated 0 s ago".
 - [ ] This one needs your own login, and only works if macOS asks about the Keychain. Turn on
   Account usage from Anthropic. If macOS asks to let `security` use "Claude Code-credentials", press
-  Deny: it shouldn't ask again in the next ten minutes, or when you open the Usage HUD. Turn the
-  setting off and on, wait half a minute before you press Allow, and the source line of the HUD
-  should name your Anthropic account. ([usage US12](ports/usage/DELIBERATE-DIFFERENCES.md))
+  Deny: a line under the row should say that updates have stopped, both there and in Show
+  introduction, and it shouldn't ask again in the next ten minutes, or when you open the Usage HUD.
+  Turn the setting off and on, wait half a minute before you press Allow, and the line should stay
+  away while the source line of the HUD names your Anthropic account. Then wait six minutes, so
+  another read comes, and note whether macOS asks again.
+  ([usage US12](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] With VoiceOver on, move through the Usage HUD. Each bar should read as one item, with its
   label, percent and reset text together.
   ([usage US10](ports/usage/DELIBERATE-DIFFERENCES.md))

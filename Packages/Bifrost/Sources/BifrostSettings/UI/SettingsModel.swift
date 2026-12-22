@@ -84,6 +84,9 @@ package struct SettingsLinks {
     package var appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)?
     // Why the last change of the login item failed, or nil.
     package var loginItemProblem: @MainActor () -> LoginItemError?
+    // True while account usage is on but its polls have stopped, because the Keychain read was not
+    // allowed (AccountPoller.notAllowed).
+    package var accountUsageStopped: @MainActor () -> Bool
     // Open the Login Items of System Settings, where the user allows a login item that waits.
     package var openLoginItems: @MainActor () -> Void
     // Runs at each open of the panel (SettingsPanels), for example to read the state of the login
@@ -112,6 +115,7 @@ package struct SettingsLinks {
         requestLayoutMode: @escaping @MainActor (LayoutMode) -> Void = { _ in },
         appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)? = nil,
         loginItemProblem: @escaping @MainActor () -> LoginItemError? = { nil },
+        accountUsageStopped: @escaping @MainActor () -> Bool = { false },
         openLoginItems: @escaping @MainActor () -> Void = {},
         onPanelOpen: @escaping @MainActor () -> Void = {},
         appVersion: String? = nil, reviews: ReviewsLinks = ReviewsLinks(),
@@ -126,6 +130,7 @@ package struct SettingsLinks {
         self.requestLayoutMode = requestLayoutMode
         self.appFinder = appFinder
         self.loginItemProblem = loginItemProblem
+        self.accountUsageStopped = accountUsageStopped
         self.openLoginItems = openLoginItems
         self.onPanelOpen = onPanelOpen
         self.appVersion = appVersion
@@ -133,6 +138,14 @@ package struct SettingsLinks {
         self.updates = updates
         self.dailyUpdate = dailyUpdate
         self.modules = modules
+    }
+
+    // The line under account usage while its polls have stopped, or nil. Settings > General and
+    // the Setup dialog show it.
+    package var accountUsageNote: String? {
+        guard accountUsageStopped() else { return nil }
+        return "Bifrost didn't get permission to read your Claude Code login, so updates have "
+            + "stopped until you turn this off and on again."
     }
 }
 

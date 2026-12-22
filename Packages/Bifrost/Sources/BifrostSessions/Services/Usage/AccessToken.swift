@@ -33,10 +33,14 @@ package enum AccessToken {
     }
 
     // The read never throws and logs nothing, so no error text can hold the Keychain data.
-    package static func read(_ runner: any CommandRunner, now: Date) async -> Answer {
+    // now gives the time after the read, because a token can expire while the question of macOS
+    // waits for its answer.
+    package static func read(
+        _ runner: any CommandRunner, now: @Sendable () -> Date
+    ) async -> Answer {
         let result = await runner.run(securityPath, arguments, timeout: timeout)
         if result.succeeded {
-            return token(in: result.stdout, now: now).map(Answer.token) ?? .noToken
+            return token(in: result.stdout, now: now()).map(Answer.token) ?? .noToken
         }
         switch result.end {
         case .timedOut: return .notAllowed

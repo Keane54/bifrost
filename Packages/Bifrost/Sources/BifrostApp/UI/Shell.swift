@@ -1265,6 +1265,7 @@ public final class Shell {
                 GeneralApps.find(home: home, terminal: $0, exists: ProjectApps.fileExists)
             },
             loginItemProblem: { [weak services] in services?.loginItemProblem },
+            accountUsageStopped: { [weak services] in services?.poller?.notAllowed ?? false },
             openLoginItems: { SystemLoginItem.openSystemSettings() },
             onPanelOpen: { [weak services] in services?.readLoginItemAgain() },
             appVersion: Self.appVersion,

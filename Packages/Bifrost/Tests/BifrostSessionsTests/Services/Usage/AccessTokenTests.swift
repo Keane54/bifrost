@@ -24,7 +24,7 @@ private func keychainText(
 }
 
 private func read(_ text: String, end: ExecEnd = .exited(0)) async -> AccessToken.Answer {
-    await AccessToken.read(FakeRunner(ExecResult(end, stdout: text)), now: now)
+    await AccessToken.read(FakeRunner(ExecResult(end, stdout: text)), now: { now })
 }
 
 private let later: JSONValue = .int(nowMs + 3_600_000)
@@ -43,7 +43,7 @@ private let badLogins: [(JSONValue, JSONValue?)] = [
 struct AccessTokenTests {
     @Test func theReadRunsSecurityWithFixedArguments() async throws {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: try keychainText()))
-        _ = await AccessToken.read(runner, now: now)
+        _ = await AccessToken.read(runner, now: { now })
         #expect(
             runner.calls == [
                 FakeRunner.Call(

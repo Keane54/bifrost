@@ -6,7 +6,8 @@
 // Three rows show values that the settings file does not keep. Display mode asks the window for its
 // mode, and Layout asks the shell to switch between the panels and the Fixed layout. Start at login
 // shows why the last change of the login item failed, with a button to the Login Items of System
-// Settings when macOS waits for the approval of the user.
+// Settings when macOS waits for the approval of the user. Account usage says when its polls have
+// stopped, because the Keychain read was not allowed.
 //
 // The section finds the installed apps of its two app selects when it shows, and again after each
 // change of the Terminal app (SettingsModel.findApps()).
@@ -304,9 +305,18 @@ package struct GeneralSection: View {
             ) { $0.escalationMinutes = $1 }
         case .startAtLogin:
             CheckRow(model: model, row, \.startAtLogin) {
-                LoginItemNoteView(model: model, note: loginItemNote, open: openLoginItems)
+                RowNoteView(model: model, text: loginItemNote?.text) {
+                    if loginItemNote?.opensSettings == true {
+                        Button(Self.openLoginItemsText, action: openLoginItems)
+                            .buttonStyle(DialogButtonStyle(style: PanelStyle(model)))
+                    }
+                }
             }
-        case .rowFlash, .notifications, .redBoxSound, .accountUsage, .animatedBackground:
+        case .accountUsage:
+            CheckRow(model: model, row, hint: Self.hint(row), \.accountUsage) {
+                RowNoteView(model: model, text: model.links.accountUsageNote) {}
+            }
+        case .rowFlash, .notifications, .redBoxSound, .animatedBackground:
             if let setting = Self.checkSetting(row) {
                 CheckRow(model: model, row, hint: Self.hint(row), setting)
             }
@@ -382,25 +392,21 @@ package struct GeneralSection: View {
     }
 }
 
-// The text under the Start at login row when the last change of the login item failed. A login
-// item that waits for the approval of the user gets the button that opens the Login Items of
-// System Settings.
-private struct LoginItemNoteView: View {
+// The text under a row that says what went wrong with its setting, with room for a button. Start at
+// login has one that opens the Login Items of System Settings. With no text, nothing shows.
+private struct RowNoteView<Action: View>: View {
     let model: SettingsModel
-    let note: LoginItemNote?
-    let open: () -> Void
+    let text: String?
+    @ViewBuilder let action: Action
 
     var body: some View {
-        if let note {
+        if let text {
             let style = PanelStyle(model)
             HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
-                Text(note.text)
+                Text(text)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if note.opensSettings {
-                    Button(GeneralSection.openLoginItemsText, action: open)
-                        .buttonStyle(DialogButtonStyle(style: style))
-                }
+                action
             }
             .padding(.horizontal, style.points(12))
             .padding(.bottom, style.points(4))

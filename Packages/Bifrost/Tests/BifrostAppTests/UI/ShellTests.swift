@@ -376,6 +376,11 @@ private struct FakeLogin: CommandRunner {
     }
 }
 
+// A Keychain read that the user refuses. It runs no program.
+private struct RefusedLogin: CommandRunner {
+    func run(_ command: Command) async -> ExecResult { ExecResult(.exited(51)) }
+}
+
 // The account usage answer: 10% of the 5-hour window and 95.4% of the 7-day window.
 private struct AccountAnswer: UsageFetcher {
     static let body = Data(
@@ -633,6 +638,24 @@ struct ShellTests {
             model.links.onPanelOpen()
             #expect(model.links.loginItemProblem() == nil)
             #expect(store.settings.startAtLogin)
+        }
+    }
+
+    // A refused Keychain read stops the polls of account usage, and Settings says so until the
+    // setting goes off.
+    @Test func aRefusedKeychainReadReachesTheSettingsLink() async throws {
+        let poller = AccountPoller(
+            runner: RefusedLogin(), fetcher: AccountAnswer(), clock: ManualClock(), now: Date.init,
+            log: Recorder<AccountUsageEvent>())
+        try await withShell(poller: poller) { scope in
+            await scope.services.start()
+            let store = try #require(scope.services.settings)
+            let links = scope.shell.settingsLinks()
+            #expect(links.accountUsageNote == nil)
+            try await store.edit { $0.accountUsage = true }
+            #expect(await waitUntil { links.accountUsageNote != nil })
+            try await store.edit { $0.accountUsage = false }
+            #expect(await waitUntil { links.accountUsageNote == nil })
         }
     }
 

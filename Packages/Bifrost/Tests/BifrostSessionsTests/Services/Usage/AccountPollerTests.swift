@@ -12,10 +12,10 @@ private let fakeToken = "fake-access-token-for-tests"
 private let now = Date(timeIntervalSince1970: 1_794_016_800)
 private let nowMs = 1_794_016_800_000
 
-private func keychainText() -> String {
+private func keychainText(validFor seconds: Int = 3600) -> String {
     """
     {"claudeAiOauth":{"accessToken":"\(fakeToken)","refreshToken":"fake-refresh-token",\
-    "expiresAt":\(nowMs + 3_600_000)}}
+    "expiresAt":\(nowMs + seconds * 1000)}}
 
     """
 }
@@ -90,7 +90,8 @@ private final class FakeFetcher: UsageFetcher {
     }
 }
 
-// The poller of a test with its fakes and a manual clock.
+// The poller of a test with its fakes and a manual clock. timeRuns: the time of day follows the
+// clock, else it stands still.
 @MainActor
 private final class PollerFixture {
     let clock = ManualClock()
@@ -101,12 +102,14 @@ private final class PollerFixture {
 
     init(
         _ answers: [UsageResponse?], keychainGate: TestGate? = nil, fetchGate: TestGate? = nil,
-        health: HealthReporter = .none
+        health: HealthReporter = .none, timeRuns: Bool = false
     ) {
+        let clock = clock
         keychain = FakeKeychain(gate: keychainGate)
         fetcher = FakeFetcher(answers, gate: fetchGate)
         poller = AccountPoller(
-            runner: keychain, fetcher: fetcher, clock: clock, now: { now }, log: log,
+            runner: keychain, fetcher: fetcher, clock: clock,
+            now: { timeRuns ? now + clock.now.offset / .seconds(1) : now }, log: log,
             health: health)
     }
 
@@ -222,24 +225,55 @@ struct AccountPollerTests {
     func aReadThatIsNotAllowedStopsTheReadsUntilTheNextStart(end: ExecEnd) async {
         let fixture = PollerFixture([ok(37), ok(41)])
         await fixture.start()
+        #expect(!fixture.poller.notAllowed)
+        // Settings and the Setup dialog follow the flag.
+        let changes = Recorder<Bool>()
+        withObservationTracking {
+            _ = fixture.poller.notAllowed
+        } onChange: {
+            changes.record(true)
+        }
         fixture.keychain.set(ExecResult(end))
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.poller.value == usage(percent: 37))
         #expect(fixture.poller.lastResult == .noData)
         #expect(fixture.log.values == [.notAllowed])
+        #expect(fixture.poller.notAllowed)
+        #expect(!changes.values.isEmpty)
         await fixture.clock.waitUntilNoSleepers()
         fixture.clock.advance(by: .seconds(3600))
         fixture.poller.hudOpened()
         fixture.poller.start()
         #expect(fixture.poller.pollTask == nil)
         #expect(fixture.keychain.readCount == 2)
+        #expect(fixture.poller.notAllowed)
         fixture.poller.stop()
+        #expect(!fixture.poller.notAllowed)
         #expect(fixture.poller.value == nil)
         fixture.keychain.set(goodKeychain)
         await fixture.start()
         #expect(fixture.keychain.readCount == 3)
         #expect(fixture.poller.value == usage(percent: 41))
+        #expect(!fixture.poller.notAllowed)
         #expect(await fixture.nextTimer() == .seconds(4200))
+    }
+
+    // The question of macOS can wait for two minutes. A token that ends meanwhile sends no
+    // request.
+    @Test func aTokenThatExpiresDuringTheQuestionSendsNoRequest() async {
+        let gate = TestGate()
+        defer { gate.openAll() }
+        let fixture = PollerFixture([ok(37)], keychainGate: gate, timeRuns: true)
+        fixture.keychain.set(ExecResult(.exited(0), stdout: keychainText(validFor: 120)))
+        fixture.poller.start()
+        let poll = fixture.poller.pollTask
+        await gate.waitUntilHolding(1)
+        fixture.clock.advance(by: .seconds(90))
+        gate.open()
+        await poll?.value
+        #expect(fixture.fetches == 0)
+        #expect(fixture.poller.lastResult == .noData)
+        #expect(fixture.log.values == [.noToken])
     }
 
     @Test(arguments: [401, 403])
