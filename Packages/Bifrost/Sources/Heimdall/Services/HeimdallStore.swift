@@ -318,6 +318,12 @@ package final class HeimdallStore {
         records[id] != nil || unread[id] != nil
     }
 
+    // True when the user's answer about the module is on record, even one that turned everything
+    // off, and it isn't one that was withdrawn as nothing vouched for it.
+    func hasAnswer(_ id: String) -> Bool {
+        withdrawn[id] == nil && record(id).grants.holdsAnswer
+    }
+
     // Changes the module's record at once and saves it. The task ends after the write of the
     // newest state, or at once when the store doesn't save. told runs once the record has
     // changed and before anything reaches the disk, for whoever has to act on it.

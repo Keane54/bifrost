@@ -908,7 +908,7 @@ buttons are Not now and Allow. The intro line depends on why it shows:
 | Update | You're on \<current\>. Here's what the release says is new: (then the notes, and "It asks for nothing new." or the line above) | The new ones, listed first |
 | You turn a permission back on in Settings | You turned the marked permission back on in Settings, so it needs your Allow again. | That permission |
 | A start, when Bifrost now knows a permission it asked for | This version of Bifrost can give \<name\> something it asked for before. It runs without these until you allow them, and Not now leaves them off. You can change any of them later in Settings > Modules. With one permission it ends "It runs without it until you allow it, and Not now leaves it off. You can change it later in Settings > Modules." | Nothing, as the list is only what's unanswered |
-| A start with nothing allowed on record | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without") | Nothing, for the same reason |
+| A start with no answer on record that Bifrost can trust, whether you allowed or turned off anything | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without") | Nothing, for the same reason |
 
 Two permissions get a line of Bifrost's own under the author's reason (user decisions, 2026-12-09
 and 2026-12-10). Under `slack-read`, when an Allow would give it to a module with no channels chosen
@@ -955,6 +955,8 @@ turned off, and its buttons are Not now and Allow:
 - Closing the panel while the question waits behind another, quitting, Remove, or a Reload, an
   update or a Go back that asks for itself takes it away unanswered, so a later start asks again if
   there's still something to ask.
+- An Allow in one of those answers for the start too, even when the start asked while it was already
+  up, so nothing's left asking for what you've just allowed.
 
 A higher job cap or a new link host isn't asked about at a start, as only a new version of the
 module brings one and that asks for itself. A module on sample data isn't asked about until it uses

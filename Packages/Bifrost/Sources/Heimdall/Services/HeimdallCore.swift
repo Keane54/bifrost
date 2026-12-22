@@ -372,7 +372,7 @@ package final class HeimdallCore {
         let outcome = await desk.outcome(
             of: approval(
                 module, new: Set(unapproved(in: manifest)),
-                kind: grants.allowed.isEmpty ? .askAgain : .newPermissions))
+                kind: store.hasAnswer(id) ? .newPermissions : .askAgain))
         guard mayAsk() else { return false }
         switch outcome {
         case .allowed(let choice):
@@ -405,10 +405,11 @@ package final class HeimdallCore {
     // it from a module that held it just as the switch in Settings does (lost), so each service
     // hears so, which for slack-read stops the reader for it and offers to clear what it stored,
     // and a later one that asks for that again takes the offer away, as the switch turned back on
-    // does.
+    // does. The question the module's start still has waiting goes, as this has answered it.
     func allow(_ module: ModuleEntry, choice: PermissionChoice = PermissionChoice()) {
         let manifest = module.manifest
         let id = manifest.id
+        desk.dropStartAsk(of: id)
         let reads = manifest.permissions.contains { $0.permission == .slackRead }
         whenOpen { [weak self] store in
             guard let self else { return }

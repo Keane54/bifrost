@@ -97,6 +97,9 @@ extension ModuleGrants {
     // True while the module may do anything, here or on a later Bifrost.
     var allowsAnything: Bool { !allowed.isEmpty || !unknownAllowed.isEmpty }
 
+    // True once the user has allowed or turned off anything, here or on a later Bifrost.
+    var holdsAnswer: Bool { allowsAnything || !removed.isEmpty || !unknownRemoved.isEmpty }
+
     // Takes back everything that was allowed, with no answer in its place, so the module asks
     // again. What the user turned off stays off.
     mutating func withdraw() {
