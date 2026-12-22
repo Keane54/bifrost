@@ -202,7 +202,8 @@ package final class ModuleHub {
             guard let self else { return false }
             return origin != .dev || self.developerOn == true
         }
-        core?.slackService.onUpdate = { [weak self] in self?.slackUpdated($0, connection: $1) }
+        core?.slackService.onUpdate = { [weak self] in self?.slackUpdated($0) }
+        core?.slackService.onConnection = { [weak self] in self?.slackConnection($0) }
         core?.onChannelsChanged = { [weak self] id, channels in
             self?.tellSlack(id, channels, chosen: true)
         }
@@ -641,20 +642,34 @@ package final class ModuleHub {
         core?.jobsService.refresh(id)
     }
 
-    // Slack's messages in these channels have changed, a read a module was answered pending for
-    // has ended, or Slack has connected or gone, which is a change of connection. Each running
-    // module that holds slack-read hears an update with the channels it reads among them, and
-    // one that reads none of them hears nothing. A module in sample mode reads only its file, so
-    // it never hears one.
-    package func slackUpdated(_ channels: [String], connection: Bool = false) {
+    // Slack's messages in these channels have changed, or a read a module was answered pending for
+    // has ended. Each running module that holds slack-read hears an update with the channels it
+    // reads among them, and one that reads none of them hears nothing.
+    package func slackUpdated(_ channels: [String]) {
         guard let core else { return }
-        for session in sessions.values.sorted(by: { $0.id < $1.id }) {
-            guard let module = entry(session.id), !module.sampleData,
-                core.record(session.id).grants.has(.slackRead, in: module.manifest)
-            else { continue }
-            tellSlack(
-                session.id, core.channels(of: session.id).filter { channels.contains($0) },
-                connection: connection)
+        for id in slackReaders {
+            let changed = core.channels(of: id).filter { channels.contains($0) }
+            if !changed.isEmpty { tellSlack(id, changed) }
+        }
+    }
+
+    // Slack has connected to the workspace, or gone from it. Each running module that holds
+    // slack-read and has channels in any workspace hears so, with the ones it has in this one. A
+    // module whose channels are all in another hears it with none named, as its calls get another
+    // answer now, and never the ids of a workspace that isn't the one that came or went.
+    package func slackConnection(_ workspace: String?) {
+        guard let core else { return }
+        for id in slackReaders where core.record(id).keepsChannels {
+            tellSlack(id, core.record(id).channels(in: workspace), connection: true)
+        }
+    }
+
+    // The modules with a session that hold slack-read, in order. A module in sample mode reads only
+    // its file, so it isn't one.
+    private var slackReaders: [String] {
+        sessions.keys.sorted().filter { id in
+            guard let core, let module = entry(id), !module.sampleData else { return false }
+            return core.record(id).grants.has(.slackRead, in: module.manifest)
         }
     }
 
@@ -667,7 +682,7 @@ package final class ModuleHub {
     private func tellSlack(
         _ id: String, _ channels: [String], connection: Bool = false, chosen: Bool = false
     ) {
-        guard !channels.isEmpty, let session = sessions[id], session.notice == nil,
+        guard let session = sessions[id], session.notice == nil,
             let runtime = session.runtime, entry(id)?.sampleData == false
         else { return }
         _ = runtime.send(.update(slack: channels, connection: connection, chosen: chosen))

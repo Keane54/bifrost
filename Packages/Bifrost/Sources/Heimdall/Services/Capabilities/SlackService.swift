@@ -39,13 +39,15 @@ import Observation
 package final class SlackService: SlackCalls {
     // Slack's account and reader, in a build that can connect it.
     @ObservationIgnored package let parts: SlackParts?
-    // Runs with the channels whose messages the reader has seen change, and with every channel
-    // any module reads right after Slack connects and once a Disconnect or a sign-out has dropped
-    // what the reader held, so each module asks again and hears what it can read now. connection
-    // is true for those two, as the framework's hooks ask again then even after a read that
-    // failed. The hub sets it and sends each running module that reads one of them an update.
-    @ObservationIgnored package var onUpdate:
-        @MainActor (_ channels: [String], _ connection: Bool) -> Void = { _, _ in }
+    // Runs with the channels whose messages the reader has seen change. The hub sets it and sends
+    // each running module that reads one of them an update.
+    @ObservationIgnored package var onUpdate: @MainActor (_ channels: [String]) -> Void = { _ in }
+    // Runs right after Slack connects, and once a Disconnect or a sign-out has dropped what the
+    // reader held, with the workspace that came or went, so each module asks again and hears what
+    // it can read now. The hub sets it and tells every running module that reads Slack.
+    @ObservationIgnored package var onConnection: @MainActor (_ workspace: String?) -> Void = {
+        _ in
+    }
     // Runs with every module that held slack-read once a Disconnect or a sign-out has dropped what
     // the reader held, as each has lost what it could read. The core sets it to tell its services.
     @ObservationIgnored package var onLost: @MainActor (ModulePermission, [String]) -> Void = {
@@ -62,8 +64,8 @@ package final class SlackService: SlackCalls {
     private var going = false
 
     @ObservationIgnored private let chosen: @MainActor (String) -> [String]
+    @ObservationIgnored private let access: @MainActor (String, String) -> ChannelAccess
     @ObservationIgnored private let readers: @MainActor () -> [String]
-    @ObservationIgnored private let everyChannel: @MainActor () -> [String]
     @ObservationIgnored private let picking: @MainActor () -> [String]
     @ObservationIgnored private let permissive: @MainActor (PermissivePart, String, String) -> Void
     // The newest channel list a picker loaded, kept only while a picker's on the desk and Slack's
@@ -83,21 +85,22 @@ package final class SlackService: SlackCalls {
     // everything, so the revoke that comes back hands it no stop.
     @ObservationIgnored private var losingAll = false
 
-    // channels gives the channels the user chose for a module, readers the modules whose record
-    // holds slack-read, everyChannel every channel any record has chosen, whether its slack-read
-    // is on or not, and picking the modules whose channel picker is on the desk. permissive writes
-    // a read's Event log line, at most one a minute for each module, part and target.
-    package init(
+    // channels gives the channels the user chose for a module in the connected workspace, access
+    // whether a module may read a channel, by the channel and then the module, readers the modules
+    // whose record holds slack-read, and picking the modules whose channel picker is on the desk.
+    // permissive writes a read's Event log line, at most one a minute for each module, part and
+    // target.
+    init(
         parts: SlackParts?, channels: @escaping @MainActor (String) -> [String],
+        access: @escaping @MainActor (_ channel: String, _ module: String) -> ChannelAccess,
         readers: @escaping @MainActor () -> [String],
-        everyChannel: @escaping @MainActor () -> [String],
         picking: @escaping @MainActor () -> [String],
         permissive: @escaping @MainActor (PermissivePart, String, String) -> Void
     ) {
         self.parts = parts
         chosen = channels
         self.readers = readers
-        self.everyChannel = everyChannel
+        self.access = access
         self.picking = picking
         self.permissive = permissive
         let me = ServiceRef()
@@ -110,17 +113,18 @@ package final class SlackService: SlackCalls {
         if let account = parts?.account {
             let before = account.onDisconnect
             account.onDisconnect = { [weak reader = parts?.reader] in
+                let leaving = me.service?.workspace
                 me.service?.going = true
                 me.service?.handed.disconnected()
                 await before()
                 await reader?.disconnected()
-                me.service?.gone()
+                me.service?.gone(leaving)
             }
             let connected = account.onConnect
             account.onConnect = {
                 connected()
                 me.service?.going = false
-                me.service?.tellEveryModule()
+                if let service = me.service { service.onConnection(service.workspace) }
             }
         }
         me.service = self
@@ -128,7 +132,7 @@ package final class SlackService: SlackCalls {
         if let reader = parts?.reader {
             Task {
                 await reader.setOnUpdate { channels in
-                    Task { @MainActor in me.service?.onUpdate(channels, false) }
+                    Task { @MainActor in me.service?.onUpdate(channels) }
                 }
             }
         }
@@ -148,7 +152,7 @@ package final class SlackService: SlackCalls {
         let now = Set(chosen(module.id))
         let found = result.map { list in list.filter { now.contains($0.id) } }
             .mapError(Self.namesRefusal)
-        let answer = handOver(found, module, part: .channels)
+        let answer = handOver(found, to: ask, module, part: .channels)
         if case .success(let list) = answer { noteChannelNames(list) }
         return answer
     }
@@ -167,7 +171,7 @@ package final class SlackService: SlackCalls {
         case .success(let page): answer = .success(await Self.cut(page, thread: false))
         case .failure(let problem): answer = .failure(Self.refusal(problem))
         }
-        return handOver(answer, module, channel: channel, part: .history, target: channel)
+        return handOver(answer, to: ask, module, channel: channel, part: .history, target: channel)
     }
 
     package func thread(channel: String, ts: String, for module: CallingModule) async
@@ -184,7 +188,7 @@ package final class SlackService: SlackCalls {
         case .success(let page): answer = .success(await Self.cut(page, thread: true))
         case .failure(let problem): answer = .failure(Self.refusal(problem))
         }
-        return handOver(answer, module, channel: channel, part: .thread, target: channel)
+        return handOver(answer, to: ask, module, channel: channel, part: .thread, target: channel)
     }
 
     package func user(id: String, for module: CallingModule) async
@@ -199,18 +203,22 @@ package final class SlackService: SlackCalls {
         let found = await ask.reader.user(id, for: module.id, seen: ask.seen)
             .mapError(Self.refusal)
         let answer = found.map { name in name.map { SlackUser(id: id, name: $0) } }
-        return handOver(answer, module, part: .user)
+        return handOver(answer, to: ask, module, part: .user)
     }
 
     // MARK: The connection, names and the picker's list
 
-    // True while Bifrost holds a working Slack connection. One that Slack signed out needs a
-    // Connect first, as a build with no account does, and one whose Disconnect or sign-out has
-    // started has gone already.
-    package var isConnected: Bool {
-        guard !going, case .connected? = parts?.account.state else { return false }
-        return true
+    // The id of the workspace Bifrost is connected to, which every channel in force belongs to, or
+    // nil while it isn't connected to one. A connection that Slack signed out needs a Connect
+    // first, as a build with no account does, and one whose Disconnect or sign-out has started has
+    // gone already.
+    package var workspace: String? {
+        guard !going, case .connected(let connection)? = parts?.account.state else { return nil }
+        return connection.teamID
     }
+
+    // True while Bifrost holds a working Slack connection.
+    package var isConnected: Bool { workspace != nil }
 
     // The channel's name for Settings while Slack's connected, once a picker's list or a module's
     // own channel list has given it this run, or nil. Names are never stored, so after a relaunch
@@ -226,23 +234,32 @@ package final class SlackService: SlackCalls {
         for channel in list { names[channel.id] = channel.name }
     }
 
-    // Every public channel in the workspace for Heimdall's picker, or notConnected while Slack
-    // isn't connected, in which case the reader isn't asked. While a picker's on the desk the
-    // list is kept for its Save, and Settings gets the names of the channels each module with a
-    // picker up already reads, so a picker cancelled after a relaunch still names them. A list
-    // that lands once a Disconnect or a sign-out has started keeps nothing.
-    package func publicChannels() async -> Result<[SlackChannel], SlackProblem> {
-        guard isConnected, let reader = parts?.reader else { return .failure(.notConnected) }
-        let result = await reader.publicChannels(seen: handed.picker)
-        guard case .success(let list) = result else { return result }
-        guard isConnected else { return .failure(.notConnected) }
+    // Every public channel in the workspace for the module's picker, with the workspace and what
+    // the module reads there, or notConnected while Slack isn't connected, in which case the reader
+    // isn't asked. While a picker's on the desk the list is kept for its Save, and Settings gets
+    // the names of the channels each module with a picker up already reads, so a picker cancelled
+    // after a relaunch still names them. A list that lands once a Disconnect or a sign-out has
+    // started keeps nothing, even when Slack has connected again by then, as it may be another
+    // workspace's.
+    package func channelChoices(for module: String) async -> Result<ChannelChoices, SlackProblem> {
+        guard let workspace, let reader = parts?.reader else { return .failure(.notConnected) }
+        let seen = handed.picker
+        let list: [SlackChannel]
+        switch await reader.publicChannels(seen: seen) {
+        case .success(let read): list = read
+        case .failure(let problem): return .failure(problem)
+        }
+        guard seen == handed.picker, self.workspace == workspace else {
+            return .failure(.notConnected)
+        }
         let pickers = picking()
         if !pickers.isEmpty {
             pickerList = list
             let read = Set(pickers.flatMap(chosen))
             noteChannelNames(list.filter { read.contains($0.id) })
         }
-        return result
+        return .success(
+            ChannelChoices(workspace: workspace, channels: list, chosen: chosen(module)))
     }
 
     // The newest list a picker loaded, for a Save to name the channels the user ticked. Once no
@@ -331,7 +348,8 @@ package final class SlackService: SlackCalls {
     }
 
     // The reader and the ask's mark, when the module may read Slack now: it's on, it holds
-    // slack-read, it chose the channel when the call reads one, and Slack's connected. slack-read
+    // slack-read, the user chose the channel for it when the call reads one, and Slack's connected,
+    // to the workspace they chose it in. slack-read
     // goes first, as a module keeps its channels while the switch is off. The mark is taken here,
     // in the same turn as the check, so it counts every stop and leave handed over before it.
     private func ready(_ module: CallingModule, channel: String? = nil)
@@ -339,8 +357,12 @@ package final class SlackService: SlackCalls {
     {
         guard module.isOn() else { return .failure(.moduleOff) }
         guard module.allows(.slackRead) else { return .failure(.notAllowed) }
-        if let channel, !chosen(module.id).contains(channel) {
-            return .failure(.channelNotChosen)
+        if let channel {
+            switch access(channel, module.id) {
+            case .inForce: break
+            case .notConnected: return .failure(.slackNotConnected)
+            case .notChosen: return .failure(.channelNotChosen)
+            }
         }
         guard isConnected, let reader = parts?.reader else { return .failure(.slackNotConnected) }
         return .success(Ask(reader: reader, seen: handed.mark(module.id, channel: channel)))
@@ -348,36 +370,33 @@ package final class SlackService: SlackCalls {
 
     // The answer, when the module may still read Slack and the channel, if any, as this last
     // check runs in the same turn as the answer goes back, with the Permissive line of a read
-    // that's handed over. Otherwise the refusal the module would get now.
+    // that's handed over. Otherwise the refusal the module would get now. An answer from before a
+    // Disconnect is refused as well, as Slack can be connected to another workspace by now, and one
+    // that has a channel of the same id.
     private func handOver<Answer>(
-        _ answer: Result<Answer, CallRefusal>, _ module: CallingModule, channel: String? = nil,
-        part: PermissivePart, target: String = ""
+        _ answer: Result<Answer, CallRefusal>, to ask: Ask, _ module: CallingModule,
+        channel: String? = nil, part: PermissivePart, target: String = ""
     ) -> Result<Answer, CallRefusal> {
         if case .failure(let refusal) = ready(module, channel: channel) { return .failure(refusal) }
+        guard ask.seen.connections == handed.picker.connections else {
+            return .failure(.slackNotConnected)
+        }
         if case .success = answer { permissive(part, module.id, target) }
         return answer
     }
 
     // A Disconnect or a sign-out has dropped what the reader held: the names and the picker's list
-    // go, every module that reads Slack hears so, and every module that held slack-read has lost
-    // what it could read.
-    private func gone() {
+    // go, every module that reads Slack hears which workspace went, and every module that held
+    // slack-read has lost what it could read.
+    private func gone(_ workspace: String?) {
         names = [:]
         pickerList = []
-        tellEveryModule()
+        onConnection(workspace)
         let lost = readers()
         guard !lost.isEmpty else { return }
         losingAll = true
         onLost(.slackRead, lost)
         losingAll = false
-    }
-
-    // Tells every module that reads Slack about all its channels, as Slack has connected or gone,
-    // by handing the hub every channel any module has chosen as a change of connection.
-    private func tellEveryModule() {
-        let all = everyChannel()
-        guard !all.isEmpty else { return }
-        onUpdate(all, true)
     }
 
     // Names that didn't come within the reader's wait are Bifrost waiting its turn, not Slack
@@ -404,6 +423,20 @@ package final class SlackService: SlackCalls {
     @concurrent
     private static func cut(_ page: SlackPage, thread: Bool) async -> SlackPage {
         page.cut(thread: thread)
+    }
+}
+
+// What a module's channel picker offers: the workspace Slack's connected to, by its team's id, its
+// public channels, and the ones the module reads there now.
+package struct ChannelChoices: Sendable, Equatable {
+    package let workspace: String
+    package let channels: [SlackChannel]
+    package let chosen: [String]
+
+    package init(workspace: String, channels: [SlackChannel], chosen: [String]) {
+        self.workspace = workspace
+        self.channels = channels
+        self.chosen = chosen
     }
 }
 

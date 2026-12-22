@@ -118,24 +118,32 @@ package struct DiscussAsk: Sendable, Equatable {
 
 // The channel picker for a module's slack-read, which only Heimdall puts up: after an Allow that
 // gives slack-read to a module with no channels chosen, and from Choose channels… in Settings,
-// never at a module's ask. chosen is what the module reads now, which the picker starts with
-// ticked, and ownApp says Slack's connected through the user's own app, which Slack doesn't hold
-// to one channel a minute.
+// never at a module's ask. It doesn't say what the module reads now, as that goes by the workspace
+// and comes with its list (ChannelChoices). ownApp says Slack's connected through the user's own
+// app, which Slack doesn't hold to one channel a minute.
 package struct ChannelPick: Sendable, Equatable {
     package let module: String
     package let moduleName: String
     package let source: String
-    package let chosen: [String]
     package let ownApp: Bool
 
-    package init(
-        module: String, moduleName: String, source: String, chosen: [String], ownApp: Bool
-    ) {
+    package init(module: String, moduleName: String, source: String, ownApp: Bool) {
         self.module = module
         self.moduleName = moduleName
         self.source = source
-        self.chosen = chosen
         self.ownApp = ownApp
+    }
+}
+
+// What a Save in the picker hands back: the channels ticked, and the workspace whose list they were
+// ticked in, by its team's id, as Slack can be connected to another by the time it's saved.
+package struct PickedChannels: Sendable, Equatable {
+    package let workspace: String
+    package let channels: [String]
+
+    package init(workspace: String, channels: [String]) {
+        self.workspace = workspace
+        self.channels = channels
     }
 }
 
@@ -241,7 +249,7 @@ package final class HeimdallDesk {
     @ObservationIgnored private var askers: [Int: CheckedContinuation<ApprovalOutcome, Never>] =
         [:]
     // The code waiting on each channel picker.
-    @ObservationIgnored private var pickers: [Int: CheckedContinuation<[String]?, Never>] = [:]
+    @ObservationIgnored private var pickers: [Int: CheckedContinuation<PickedChannels?, Never>] = [:]
     // The code waiting on each offer to clear a module's data.
     @ObservationIgnored private var clearers: [Int: CheckedContinuation<Bool, Never>] = [:]
     // What runs when the user presses Open link in each link confirm.
@@ -368,15 +376,16 @@ package final class HeimdallDesk {
 
     // MARK: Channel pickers
 
-    // Shows the module's channel picker, or queues it behind what shows, as an approval does,
-    // and gives the channels the user saved, or nil for their Cancel, a close of the panel or a
-    // picker Bifrost took off the desk. A cancel of the asking task takes it off the desk too.
-    package func pick(_ pick: ChannelPick) async -> [String]? {
+    // Shows the module's channel picker, or queues it behind what shows, as an approval does, and
+    // gives the channels the user saved and their workspace, or nil for their Cancel, a close of
+    // the panel or a picker Bifrost took off the desk. A cancel of the asking task takes it off the
+    // desk too.
+    package func pick(_ pick: ChannelPick) async -> PickedChannels? {
         guard !Task.isCancelled else { return nil }
         nextID += 1
         let id = nextID
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (picker: CheckedContinuation<[String]?, Never>) in
+            await withCheckedContinuation { (picker: CheckedContinuation<PickedChannels?, Never>) in
                 pickers[id] = picker
                 add(DeskItem(id: id, kind: .channels(pick)))
             }
@@ -387,9 +396,9 @@ package final class HeimdallDesk {
 
     // Save with the channels ticked, or Cancel with nil, in the picker the user clicked in, if
     // it's still the one that shows.
-    package func answerPick(_ channels: [String]?, item: DeskItem.ID) {
+    package func answerPick(_ picked: PickedChannels?, item: DeskItem.ID) {
         guard let current, current.id == item, case .channels = current.kind else { return }
-        endPick(item, channels)
+        endPick(item, picked)
     }
 
     // MARK: Clear offers
@@ -667,10 +676,10 @@ package final class HeimdallDesk {
         asker.resume(returning: outcome)
     }
 
-    private func endPick(_ id: Int, _ channels: [String]?) {
+    private func endPick(_ id: Int, _ picked: PickedChannels?) {
         guard let picker = pickers.removeValue(forKey: id) else { return }
         remove(id)
-        picker.resume(returning: channels)
+        picker.resume(returning: picked)
     }
 
     private func endClear(_ id: Int, _ clear: Bool) {

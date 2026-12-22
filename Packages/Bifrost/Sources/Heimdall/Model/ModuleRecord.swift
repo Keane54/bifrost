@@ -20,7 +20,7 @@ extension ModulePermission {
 // permission, and how many jobs it started on jobDay, a yyyy-MM-dd date, which is a count and not
 // something the user allowed.
 package struct ModuleRecord: Codable, Sendable, Equatable {
-    // The most channels a module can read.
+    // The most channels a module can read in a workspace.
     package static let mostChannels = 20
 
     package var grants: ModuleGrants
@@ -33,7 +33,7 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
     package init(
         grants: ModuleGrants = ModuleGrants(), suggests: JobSuggestion? = nil,
         model: ModelChoice? = nil, dailyCap: Int? = nil, jobDay: String? = nil, jobsToday: Int = 0,
-        channels: [String] = [], hosts: [String]? = nil
+        channels: [String: [String]] = [:], hosts: [String]? = nil
     ) {
         self.grants = grants
         settings = PermissionSettings()
@@ -43,7 +43,7 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         self.suggests = suggests
         self.model = model
         self.dailyCap = dailyCap
-        self.channels = channels
+        for (workspace, ids) in channels { choose(ids, in: workspace) }
         self.hosts = hosts
     }
 
@@ -63,10 +63,21 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         set { settings.jobs.dailyCap = newValue }
     }
 
-    // slack-read's channels (ChannelSettings).
-    package var channels: [String] {
-        get { settings.slack.channels }
-        set { settings.slack.channels = newValue }
+    // slack-read's channels in one workspace (ChannelSettings), by its team's id, and none when
+    // there's no workspace to go by. There's no way to ask for them without saying which.
+    package func channels(in workspace: String?) -> [String] {
+        workspace.flatMap { settings.slack.workspaces[$0] } ?? []
+    }
+
+    package mutating func choose(_ channels: [String], in workspace: String) {
+        settings.slack.choose(channels, in: workspace)
+    }
+
+    // The channels kept in any workspace, which says nothing about what may be read now.
+    package var keepsChannels: Bool { !settings.slack.workspaces.isEmpty }
+
+    func keeps(_ channel: String) -> Bool {
+        settings.slack.workspaces.values.contains { $0.contains(channel) }
     }
 
     // open-links' hosts (HostSettings).

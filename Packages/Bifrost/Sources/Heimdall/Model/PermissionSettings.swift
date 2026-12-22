@@ -132,30 +132,49 @@ struct JobSettings: PermissionSetting {
     }
 }
 
-// slack-read: the channels the user chose, as ids only, so no channel's name is ever on disk.
+// slack-read: the channels the user chose in each Slack workspace, by its team's id, as ids only,
+// so no name is ever on disk. A channel's id only names one within its workspace, so a list never
+// goes without it, and only the list of the workspace Bifrost is connected to is ever in force
+// (HeimdallCore.channels).
 struct ChannelSettings: PermissionSetting {
-    enum Keys: String, CodingKey, CaseIterable { case channels }
+    // Bifrost Dev builds wrote channels, with no workspace. Nothing says whose those were, so they
+    // read as none and are never written, and the key is only known here to keep it out of the
+    // unknown fields.
+    enum Keys: String, CodingKey, CaseIterable { case workspaces, channels }
 
-    var channels: [String] = []
+    // Never an empty list, as the last channel unticked takes its workspace's entry with it.
+    fileprivate(set) var workspaces: [String: [String]] = [:]
     var unknown = UnknownFields()
 
     init() {}
 
-    // A list that can't be read is none, and a channel Heimdall would never keep is dropped.
+    // A list that can't be read is none and leaves the others be, and a workspace or a channel
+    // Heimdall would never keep is dropped.
     init(from decoder: any Decoder) {
         let fields = try? decoder.container(keyedBy: Keys.self)
-        channels = ModuleRecord.chosen(
-            (try? fields?.decode([String].self, forKey: .channels)) ?? [])
+        let lists = try? fields?.decode([String: Lenient<[String]>].self, forKey: .workspaces)
+        for (workspace, list) in lists ?? [:] { choose(list.decoded ?? [], in: workspace) }
     }
 
     func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: Keys.self)
-        try fields.encode(channels, forKey: .channels)
+        try fields.encode(workspaces, forKey: .workspaces)
         try unknown.encode(to: encoder)
     }
 
-    // They count while slack-read is off too, as turning it back on reads the same ones.
-    func reach(on: Bool) -> SettingReach { SettingReach(targets: Set(channels)) }
+    mutating func choose(_ ids: [String], in workspace: String) {
+        guard SlackIDs.isTeam(workspace) else { return }
+        let kept = ModuleRecord.chosen(ids)
+        workspaces[workspace] = kept.isEmpty ? nil : kept
+    }
+
+    // Each channel counts with its workspace, as the same id in two of them is two channels. All
+    // of them count, whichever Bifrost is connected to and while slack-read is off too, as a
+    // reconnect or turning it back on reads the same ones.
+    func reach(on: Bool) -> SettingReach {
+        SettingReach(
+            targets: Set(workspaces.flatMap { team, ids in ids.map { "\(team)/\($0)" } }))
+    }
 
     // Turning it back on keeps the channels, and the ask doesn't list them, so when a later Bifrost
     // had something to say about them they go with it and the user chooses again.
@@ -343,9 +362,10 @@ extension PermissionSettings {
             if !besideEntries { jobs = loose }
             if loose.cap < jobs.cap { jobs.dailyCap = loose.cap }
         }
-        if let loose = Self.loose(ChannelSettings.self, in: record) {
-            if !besideEntries { slack = loose }
-            slack.channels.removeAll { !loose.channels.contains($0) }
+        // Loose channels never named their workspace, so they're none, and the narrower of none and
+        // anything is none.
+        if (try? record.container(keyedBy: ChannelSettings.Keys.self))?.contains(.channels) == true {
+            slack.workspaces = [:]
         }
         if let loose = Self.loose(HostSettings.self, in: record) {
             if !besideEntries { links = loose }
