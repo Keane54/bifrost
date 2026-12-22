@@ -120,7 +120,8 @@ describe('whatAHandlerIsGivenAndWhatIsCutStayAsTheyWere', () => {
       ({ blocks }) => {
         blocks.TextField.props.value.cut = true
       },
-      "TextField's prop value is cut to fit now, so a module can lose some of it and not hear",
+      "TextField's prop value is cut to fit now, so a module can lose some of it and not hear, " +
+        'add a new prop instead',
     ],
   ]
   test.each(rows)('%s', (_name, change, line) => {

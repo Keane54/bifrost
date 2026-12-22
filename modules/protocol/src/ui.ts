@@ -222,7 +222,7 @@ function propCuts(before: Json, after: Json, most: Sides): string[] {
   return [
     ...lines,
     is.cut === true
-      ? 'is cut to fit now, so a module can lose some of it and not hear'
+      ? 'is cut to fit now, so a module can lose some of it and not hear, add a new prop instead'
       : "isn't cut to fit now, so one that's too long is refused",
   ]
 }
