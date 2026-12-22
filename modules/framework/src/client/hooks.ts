@@ -22,6 +22,7 @@ import {
 } from 'react'
 import type { DiscussCard, JobAnswer, JobRequest, Json } from './calls.ts'
 import { BifrostCallError, bifrost } from './calls.ts'
+import { losesAccess, retryWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
 import { saveStored, storedValue, watchStored } from './stored-values.ts'
 
@@ -50,25 +51,6 @@ export function orAbsent<A extends unknown[], R>(
 ): (...args: A) => Promise<R> {
   return made ?? (() => Promise.reject(new BifrostCallError('not-available-yet', notAvailableText)))
 }
-
-// The refusals that mean the module can't read something any more: its permission taken away, the
-// module turned off, the channel unticked or Slack disconnected. These clear what a hook holds. Any
-// other, such as too-fast or a read that failed, passes, so the last value stays.
-const accessRefusals: readonly string[] = [
-  'not-allowed',
-  'module-off',
-  'channel-not-chosen',
-  'slack-not-connected',
-]
-export const losesAccess = (error: BifrostCallError) => accessRefusals.includes(error.code)
-
-// The refusals of an ask that never got as far as a read, as the host or the call cap turned it
-// down, so asking again in a while may well work.
-const unaskedRefusals: readonly string[] = ['too-fast', 'too-many-calls']
-export const wasUnasked = (error: BifrostCallError) => unaskedRefusals.includes(error.code)
-
-// How long a hook leaves it before it asks again after one of those, as neither says how long.
-export const retryWait = 10_000
 
 // The shortest wait between useCall's polls, and the longest a timer takes, as a longer one would
 // go off at once.
@@ -213,12 +195,12 @@ type Widened<T> = T extends string
  * uses a key shares its value. Needs no permission.
  *
  * The value is `initial` while the stored one loads, not only when nothing's stored, so check
- * `loading` before you act on it, say to read the channel the user picked last time. Refresh
- * doesn't load it again.
+ * `loading` before you act on it or let anything save. **A save before the first read has come back
+ * replaces what's stored.** A read that's `too-fast` or `too-many-calls` goes again after 10
+ * seconds, still `loading`. Any other refusal goes in `error`, and Refresh reads again.
  *
  * The set function shows the new value at once and never rejects: if Bifrost refuses it, `error`
- * says why and everyone goes back to the value Bifrost has. A set made while the value loads wins
- * over the load, and saving `null` removes the key.
+ * says why and everyone goes back to the value Bifrost has. Saving `null` removes the key.
  *
  * One value stops at about 32 KiB as JSON (`limits.callArgsBytes`), and a longer one is
  * `call-too-large`, so give a list that grows a key for each day or item. The module can store 1
@@ -238,8 +220,9 @@ export function useStorage<T extends Json = never>(
 ): [T, (value: T) => Promise<void>, CallState]
 /**
  * @remarks Saves something and has it back next time. The value is `initial` while the stored one
- * loads, so check `loading` before you act on it. The set function never rejects, as a refusal goes
- * in `error`. The type is `initial`'s, widened, unless you name one.
+ * loads, so check `loading` before you act on it or let anything save, as a save before then
+ * replaces what's stored. The set function never rejects, as a refusal goes in `error`. The type is
+ * `initial`'s, widened, unless you name one.
  */
 // It's a tag as TypeScript runs the docs of every overload together, and an editor shows this one
 // for a call that names no type.

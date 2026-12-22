@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { bundle } from '@bifrost-modules/module-framework/build'
-import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
+import { refusalTexts, runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
 import { expect, test } from 'vitest'
 
 const root = join(import.meta.dirname, '..')
@@ -46,4 +46,34 @@ test('the note saves, and Summarise shows the answer', async () => {
   })
   run.find('Text', 'A one-line note about trying Summarise.')
   expect(run.refusals).toEqual([])
+})
+
+// An empty field with a Save button under it would let a press replace the note with nothing.
+test("the note can't be saved over before it has loaded", async () => {
+  const answer = sampleAnswers(readJSON('sample-data.json'))
+  let refused: 'too-fast' | 'call-failed' | null = 'too-fast'
+  const run = runModule(await bundle({ root }), {
+    manifest: readJSON('bifrost-module.json'),
+    answer: (name, args, context) => {
+      if (refused !== null) throw { code: refused, message: refusalTexts[refused] }
+      return answer(name, args, context)
+    },
+  })
+  await run.settle()
+  run.find('Loading', 'Loading your note')
+  expect(() => run.find('Button', 'Save')).toThrow()
+
+  // Bifrost was only busy, so the hook asks again by itself after 10 seconds.
+  refused = null
+  await run.advance(10_000)
+  expect(run.find('TextField').props.value).toBe('Try Summarise on this note.')
+
+  // A save that fails says so, and what was typed stays in the field.
+  refused = 'call-failed'
+  run.edit(run.find('TextField'), 'Buy milk')
+  await run.settle()
+  run.press(run.find('Button', 'Save'))
+  await run.settle()
+  run.find('ErrorLine', "Couldn't load or save the note (call-failed).")
+  expect(run.find('TextField').props.value).toBe('Buy milk')
 })

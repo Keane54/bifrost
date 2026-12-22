@@ -22,12 +22,14 @@ function Notes() {
   // as it's the user's own. Don't keep a copy of something someone wrote elsewhere (a close
   // paraphrase counts), or anyone's name. Keep a link or an id instead, and fetch the text when
   // you show it.
-  const [saved, save] = useStorage('note', '')
+  const [saved, save, { loading, error }] = useStorage('note', '')
   // What's in the field, which is the saved note until it's edited.
   const [draft, setDraft] = useState<string | null>(null)
   const note = draft ?? saved
   const job = useModuleJob()
 
+  // Saving before the note has loaded would write an empty one over it.
+  if (loading) return <Loading label="Loading your note" />
   return (
     <Card title="Note">
       <Stack gap={8}>
@@ -42,6 +44,7 @@ function Notes() {
             Summarise
           </Button>
         </Row>
+        {error !== null && <ErrorLine>Couldn't load or save the note ({error.code}).</ErrorLine>}
         <Text tone="dim">
           Summarise sends your note to an AI model as a short job, and it waits until you press
           Refresh in the title bar.

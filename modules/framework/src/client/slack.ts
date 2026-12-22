@@ -15,7 +15,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BifrostCallError, Json, SlackChannel, SlackPage } from './calls.ts'
 import { bifrost } from './calls.ts'
 import type { CallState } from './hooks.ts'
-import { losesAccess, orAbsent, retryWait, wasUnasked } from './hooks.ts'
+import { orAbsent } from './hooks.ts'
+import { losesAccess, retryWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
 
 // How many times useSlack asks again for a pending page, and useSlackChannels after a refusal that

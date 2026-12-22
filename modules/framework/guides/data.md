@@ -51,7 +51,8 @@ is why the hooks keep the last value beside the error.
 ## Saving things
 
 `useStorage` is like `useState`, but it's still there next time. The value is `initial` while the
-stored one loads, so check `loading` before you act on it:
+stored one loads, so check `loading` before you act on it, and before you draw anything that saves.
+A save that goes before the first read has come back replaces what's stored:
 
 ```tsx
 const [picked, setPicked, { loading }] = useStorage<string | null>('channel', null)
@@ -62,6 +63,8 @@ const { page } = useSlack(loading ? null : picked)
   wrote elsewhere, a close paraphrase included, or anyone's name. Fetch it again when you show it,
   so an edit or a deletion shows up as it really is. What the user types into your own panel is
   theirs, so that's fine to keep.
+- `error` can be about a read or a save, so word its line for both, such as "Couldn't load or save
+  the note." A read that failed goes again on Refresh.
 - Save as things change rather than after a pause. Nothing tells the module its panel is closing, so
   anything it was still waiting to save is lost.
 - One value stops at about 32 KiB, so give a list that grows a key for each day, such as

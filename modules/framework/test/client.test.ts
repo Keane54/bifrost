@@ -517,7 +517,7 @@ test('useStorageLoadsAgainOnceNothingHasShownIt', async () => {
   // A load that was refused is asked again by the next component to show the key.
   const fourth = root()
   await waitFor(() => calls.length === 4, 'the load after the save')
-  calls[3].refuse(refusal('too-fast', 'Slow down'))
+  calls[3].refuse(refusal('call-failed', 'Refused.'))
   await waitFor(() => !fourth.stored()[2].loading, 'the refused load')
   const fifth = root()
   await waitFor(() => calls.length === 5, 'the load again')
@@ -526,6 +526,197 @@ test('useStorageLoadsAgainOnceNothingHasShownIt', async () => {
   assert.deepEqual(fifth.stored()[2], { loading: false, error: null })
   fourth.unmount()
   fifth.unmount()
+})
+
+// Bifrost turns a load away when a module asks for a lot at once, and nothing has said what's
+// stored yet, so the key is still loading until an ask is answered. A panel that waits for loading
+// can't save over what it hasn't seen.
+test('useStorageAsksAgainAfterALoadThatWasTurnedAway', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { calls, state } = standOrRefuse(() => 50)
+  for (const code of ['too-fast', 'too-many-calls']) {
+    calls.length = 0
+    state.code = code
+    const read = mount(t, () => useStorage(code, 0))
+    const asked = async (wait: number, count: number, what: string) => {
+      vi.advanceTimersByTime(wait)
+      await drain()
+      assert.equal(calls.length, count, `${what} ${code}`)
+    }
+    for (const count of [1, 2]) {
+      await asked(count === 1 ? 0 : 1, count, 'the ask')
+      assert.deepEqual([read()[0], read()[2]], [0, { loading: true, error: null }])
+      await asked(9_999, count, 'just before the wait ends after')
+    }
+    // Refresh doesn't wait, and takes the place of the ask that was coming.
+    signal('refresh', null)
+    await asked(0, 3, 'the Refresh after')
+    state.code = null
+    await asked(10_000, 4, 'the wait after the Refresh and')
+    assert.deepEqual([read()[0], read()[2]], [50, { loading: false, error: null }])
+    signal('refresh', null)
+    await asked(60_000, 4, 'once the value is known after')
+  }
+})
+
+// Asking again by itself wouldn't change any other refusal, so the panel can say so, and the user's
+// Refresh is what tries again.
+test('useStorageLoadsAgainOnRefreshAfterALoadThatFailed', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const read = mount(t, () => useStorage('failed', 'initial'))
+  const asked = async (count: number) => {
+    await drain()
+    assert.equal(calls.length, count)
+  }
+  await asked(1)
+  for (const count of [1, 2]) {
+    calls[count - 1].refuse(refusal('call-failed', 'Refused.'))
+    await asked(count)
+    const [value, , { loading, error }] = read()
+    assert.deepEqual([value, loading, error?.code], ['initial', false, 'call-failed'])
+    vi.advanceTimersByTime(600_000)
+    await asked(count)
+    signal('refresh', null)
+    await asked(count + 1)
+    assert.deepEqual(read()[2], { loading: true, error: null })
+  }
+  calls[2].answer('stored')
+  await drain()
+  assert.deepEqual([read()[0], read()[2]], ['stored', { loading: false, error: null }])
+  signal('refresh', null)
+  await asked(3)
+})
+
+// A save Bifrost took says what's stored, so there's nothing left to load, whatever becomes of the
+// load. One it refused says nothing, so the load goes on.
+test('useStorageNeedsNoLoadAfterASave', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const known = { loading: false, error: null }
+  const quiet = async (count: number) => {
+    vi.advanceTimersByTime(60_000)
+    signal('refresh', null)
+    await drain()
+    assert.equal(calls.length, count)
+  }
+
+  const waiting = mount(t, () => useStorage('waiting', 0))
+  await drain()
+  calls[0].refuse(refusal('too-fast', 'Slow down'))
+  await drain()
+  void waiting()[1](5)
+  await drain()
+  calls[1].refuse(refusal('storage-full', 'Full.'))
+  await drain()
+  assert.deepEqual([waiting()[0], waiting()[2].loading], [0, true])
+  assert.equal(waiting()[2].error?.code, 'storage-full')
+  void waiting()[1](6)
+  await drain()
+  calls[2].answer(null)
+  await drain()
+  assert.deepEqual([waiting()[0], waiting()[2]], [6, known])
+  await quiet(3)
+
+  const failed = mount(t, () => useStorage('failed-first', 0))
+  await drain()
+  calls[3].refuse(refusal('call-failed', 'Refused.'))
+  await drain()
+  void failed()[1](7)
+  await drain()
+  calls[4].answer(null)
+  await drain()
+  assert.deepEqual([failed()[0], failed()[2]], [7, known])
+  await quiet(5)
+
+  // The save is taken while the load is still on its way, and the load is then refused.
+  for (const code of ['too-fast', 'call-failed']) {
+    const beaten = mount(t, () => useStorage(`beaten-${code}`, 0))
+    await drain()
+    void beaten()[1](8)
+    await drain()
+    const [load, save] = calls.slice(-2)
+    save.answer(null)
+    await drain()
+    load.refuse(refusal(code, 'Refused.'))
+    await drain()
+    assert.deepEqual([beaten()[0], beaten()[2]], [8, known], code)
+    await quiet(calls.length)
+  }
+})
+
+// Nothing asks again for a key once the last component that showed it has gone.
+test('useStorageStopsAskingOnceNothingShowsTheKey', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { calls, state } = standOrRefuse(() => null)
+  for (const code of ['too-fast', 'call-failed']) {
+    calls.length = 0
+    state.code = code
+    record()
+    const root = createRoot()
+    root.render(h(() => h('Text', null, useStorage(`gone-${code}`, 'nothing')[0])))
+    await drain()
+    root.render(null)
+    await drain()
+    vi.advanceTimersByTime(60_000)
+    signal('refresh', null)
+    await drain()
+    assert.equal(calls.length, 1, code)
+  }
+})
+
+// A save still on its way keeps the key after its component has gone, but a load refused meanwhile
+// is asked for again by the next one.
+test('useStorageLoadsForTheNextComponentAfterARefusalNothingHeard', async t => {
+  const calls = hold()
+  let save = (_value: string) => Promise.resolve()
+  const root = createRoot()
+  record()
+  root.render(
+    h(() => {
+      save = useStorage('unheard', '')[1]
+      return null
+    }),
+  )
+  await settle()
+  void save('new')
+  root.render(null)
+  await settle()
+  calls[0].refuse(refusal('call-failed', 'Refused.'))
+  await settle()
+  const next = mount(t, () => useStorage('unheard', ''))
+  await settle()
+  assert.deepEqual([calls.length, calls[2]?.name], [3, 'storage.get'])
+  calls[1].refuse(refusal('storage-full', 'Full.'))
+  calls[2].answer('old')
+  await settle()
+  assert.deepEqual([next()[0], next()[2].loading], ['old', false])
+})
+
+// Bifrost takes 32 calls at a time, so a panel with a key for each day has some turned away.
+test('useStorageLoadsMoreKeysThanBifrostTakesAtOnce', async () => {
+  const code = await bundle(`
+    import { Panels, render, Text, useStorage } from '../src/index.ts'
+    function Day({ day }) {
+      const [value, , { loading }] = useStorage('day.' + day, 'none')
+      return <Text>{loading ? 'Loading' : value}</Text>
+    }
+    const days = Array.from({ length: 40 }, (_, day) => day)
+    render(<Panels panels={{ main: () => days.map(day => <Day key={day} day={day} />) }} />)
+  `)
+  const run = runModule(code, {
+    manifest: { panels: [{ id: 'main' }] },
+    answer: (_name, args) => `Stored ${(args as { key: string }).key}`,
+  })
+  await run.settle()
+  const texts = () => run.tree().flatMap(panel => (typeof panel === 'string' ? [] : panel.children))
+  const shown = () => texts().map(text => (typeof text === 'string' ? text : text.children[0]))
+  assert.equal(shown().filter(text => text === 'Loading').length, 8)
+  await run.advance(10_000)
+  assert.deepEqual(
+    shown(),
+    Array.from({ length: 40 }, (_, day) => `Stored day.${day}`),
+  )
 })
 
 // A component that takes over from another in one render, as one with a new React key does, carries

@@ -11,20 +11,34 @@ there to a release, and `bifrost-module inspect guide` lists them.
 ## What a module looks like
 
 ```tsx
-import { Button, Card, Panels, Text, render, useStorage } from '@bifrost-modules/module-framework'
+import {
+  Button,
+  Card,
+  ErrorLine,
+  Loading,
+  Panels,
+  Text,
+  render,
+  useStorage,
+} from '@bifrost-modules/module-framework'
 
 function Counter() {
-  const [count, setCount] = useStorage('count', 0)
+  const [count, setCount, { loading, error }] = useStorage('count', 0)
+  if (loading) return <Loading />
   return (
     <Card title="Counter">
       <Text>Presses: {count}</Text>
       <Button onPress={() => setCount(count + 1)}>Press</Button>
+      {error && <ErrorLine>Couldn't load or save the count.</ErrorLine>}
     </Card>
   )
 }
 
 render(<Panels panels={{ main: () => <Counter /> }} />)
 ```
+
+The count is 0 until the saved one has loaded, so the button waits for it, or a press would save 1
+over whatever was there.
 
 `main` is a panel named in the module's `bifrost-module.json`, and `Panels` only draws a panel while
 it's open. The module itself only runs while one of its panels is open, so it can't do anything in
