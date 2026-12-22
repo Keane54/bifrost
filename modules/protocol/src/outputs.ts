@@ -129,7 +129,7 @@ export function outputs(
   files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline, released))
   files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases, released))
   files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases, released))
-  files.set(`${reference}/protocol.json`, protocolReferenceText(specs, lock))
+  files.set(`${reference}/protocol.json`, protocolReferenceText(specs, lock, supported))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)

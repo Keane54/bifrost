@@ -14,6 +14,7 @@ import { protocolReferenceText } from '../src/emit-reference.ts'
 import type { Lock } from '../src/lock.ts'
 import { readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
+import { planLock } from '../src/plan.ts'
 import { nothingReleased } from '../src/released.ts'
 import type { Releases } from '../src/releases.ts'
 import { loadReleases } from '../src/releases.ts'
@@ -172,6 +173,44 @@ test('whatCameLaterSaysSo', () => {
   )
 })
 
+// inspect is where an author looks a signal up, so a key that came later says which revision
+// brought it and what to do without it, and never looks as if it's always there.
+test('aSignalsLaterKeySaysWhenItCame', () => {
+  const first = loadSpecs(good)
+  const slackIn = (specs: Specs) => {
+    const slack = specs.specs.find(each => each.capability === 'slack')
+    assert.ok(slack)
+    return slack
+  }
+  slackIn(first).signals = { update: { slack: { list: 'string' } } }
+  slackIn(first).signalDocs = { update: ['Slack has something new.'] }
+  const before = planLock(lockIn(good), first, nothingReleased).lock
+  const later = structuredClone(first)
+  Object.assign(slackIn(later).signals.update, { users: { list: 'string' }, team: 'string' })
+  slackIn(later).signalsWithout = {
+    'update.users': ['Ask for the names it draws.'],
+    'update.team': ['Leave it out.'],
+  }
+  const { lock } = planLock(before, later, nothingReleased)
+  const { revision } = before.capabilities.slack
+  const { signals } = reference(later, lock, {
+    baselines: { 1: { slack: revision } },
+    releases: [],
+  })
+  const since = revision + 1
+  assert.equal(
+    signals.update.doc.join(' '),
+    `Slack has something new. Since slack ${since}, so an older Bifrost never sends users. Ask ` +
+      `for the names it draws. Since slack ${since}, so an older Bifrost never sends team. Leave ` +
+      'it out.',
+  )
+  assert.deepEqual(signals.update.value, {
+    slack: { list: 'string' },
+    users: { list: 'string', optional: true, since },
+    team: { type: 'string', optional: true, since },
+  })
+})
+
 test('everyCallPermissionRefusalLimitAndSignalIsThere', () => {
   const specs = loadSpecs(real)
   const made = whole()
@@ -232,7 +271,7 @@ test('aPermissionNamesItsCallsAndItsTarget', () => {
 test('aCharacterOutsideASCIIIsAnEscape', () => {
   const specs = loadSpecs(good)
   specs.core.refusals['module-off'].message = 'It\u2019s off.'
-  const text = protocolReferenceText(specs, lockIn(good))
+  const text = protocolReferenceText(specs, lockIn(good), {})
   assert.ok(text.includes('It\\u2019s off.'))
   assert.deepEqual(JSON.parse(text).refusals['module-off'].message, ['It\u2019s off.'])
 })

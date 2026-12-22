@@ -24,25 +24,33 @@ export function laterSignals(spec: Spec, lock: Lock, baseline: Baseline): Map<st
   return later
 }
 
+// What a signal says for an author: its own doc, then for the signal and each key of it that came
+// later, the revision that brought it and what a module does without it. later is laterSignals'.
+export function signalDoc(spec: Spec, name: string, later: ReadonlyMap<string, number>): string[] {
+  const form = spec.signals[name]
+  const keys = typeof form === 'string' ? [] : Object.keys(form)
+  const without = (path: string, what: string) => {
+    const since = later.get(path)
+    if (since === undefined) return []
+    return [
+      '',
+      `Since ${spec.capability} ${since}, so an older Bifrost never sends ${what}.`,
+      ...(spec.signalsWithout[path] ?? []),
+    ]
+  }
+  return [
+    ...(spec.signalDocs[name] ?? []),
+    ...without(name, 'it'),
+    ...keys.flatMap(key => without(`${name}.${key}`, key)),
+  ]
+}
+
 export function tsSignals(specs: Specs, lock: Lock, baseline: Baseline): string {
   const signals = specs.specs.flatMap(spec => {
     const later = laterSignals(spec, lock, baseline)
-    const without = (name: string, what: string) => {
-      const since = later.get(name)
-      if (since === undefined) return []
-      return [
-        '',
-        `Since ${spec.capability} ${since}, so an older Bifrost never sends ${what}.`,
-        ...(spec.signalsWithout[name] ?? []),
-      ]
-    }
     return Object.entries(spec.signals).flatMap(([name, form]) => {
       const keys = typeof form === 'string' ? [] : Object.keys(form)
-      const doc = [
-        ...(spec.signalDocs[name] ?? []),
-        ...without(name, 'it'),
-        ...keys.flatMap(key => without(`${name}.${key}`, key)),
-      ]
+      const doc = signalDoc(spec, name, later)
       const late = keys.filter(key => later.has(`${name}.${key}`))
       return [...docComment(doc, '  '), ...memberLines(name, form, late)]
     })
