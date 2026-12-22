@@ -149,6 +149,31 @@ doesn't have them anyway, so removing them keeps a development run the same as a
 - A PTY child also gets `TERM=xterm-256color` and `COLORTERM=truecolor`. A claude run without a
   terminal gets neither.
 
+## Which account pays
+
+An API key in your shell is often there for another program, but Claude Code uses
+`ANTHROPIC_API_KEY` ahead of your plan: always in a print run, and in a session once you've said yes
+to it. So while you have a plan, nothing Bifrost runs gets the key, and nothing is billed to it by
+surprise. `ClaudeAccount` holds that rule and `ClaudeRunner` asks it for the environment of each run,
+so the session list, new sessions, chats, reviews, ticket jobs, the daily update and module jobs all
+follow it.
+
+- Bifrost asks with `claude auth status --json`, run without the key, and the method `claude.ai`
+  means a plan. With a key in the environment it asks before anything else runs, because the first
+  run can start the background service of Claude Code, which hands its own environment to your
+  sessions. Without a key nothing depends on the answer, so the start doesn't wait for it.
+- It asks again each time Settings opens, so a sign-in or a sign-out in a terminal counts from then
+  on. Settings > General says who pays, under Account that pays.
+- With no plan the key stays, and everything runs on it as before. If the first check fails, the key
+  is left out until one works, as a run that can't sign in says so and a bill doesn't. A later check
+  that fails keeps the last answer.
+- When `ANTHROPIC_BASE_URL` points anywhere other than `api.anthropic.com`, the key belongs to that
+  gateway and stays. `ANTHROPIC_AUTH_TOKEN` stays too, and so does a key that Claude Code's own
+  settings give it, since you set those up for Claude Code itself.
+- A terminal you open keeps your key, also one that Open in terminal opens, as it gets its
+  environment from your shell. A background service that such a terminal started before Bifrost keeps
+  that terminal's environment as well, and Bifrost can't change that.
+
 ## Finding claude when the app starts
 
 When you start Bifrost from Finder or the Dock, it inherits launchd's short `PATH`, which can miss

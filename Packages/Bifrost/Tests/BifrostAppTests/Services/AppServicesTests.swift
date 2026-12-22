@@ -297,6 +297,54 @@ struct AppServicesTests {
         }
     }
 
+    // With a plan and an API key in the shell, the check comes before every other run, and no run
+    // of the start gets the key. After a sign-out, the next open of Settings gives it back.
+    @Test func withAPlanTheStartGivesNoRunTheKey() async throws {
+        try await withScope { scope in
+            let fake = scope.fake
+            try fake.setSignIn("claude.ai")
+            let environment = fake.environment.merging(["ANTHROPIC_API_KEY": "sk-test"]) { $1 }
+            let (services, _) = try scope.services(environment: environment)
+            await services.start()
+            #expect(services.payer == .plan(leavesKeyOut: true))
+            await waitUntil { services.sessions.rows.count == 2 }
+            #expect(fake.runs().first == "auth status --json")
+            #expect(fake.keyedRuns().isEmpty)
+            try FileManager.default.removeItem(atPath: fake.signInFile)
+            services.readPayerAgain()
+            #expect(await waitUntil { services.payer == .shellKey })
+        }
+    }
+
+    // With only a key, the runs of the start have it, as they always did.
+    @Test func withOnlyAKeyTheStartUsesIt() async throws {
+        try await withScope { scope in
+            let fake = scope.fake
+            let environment = fake.environment.merging(["ANTHROPIC_API_KEY": "sk-test"]) { $1 }
+            let (services, _) = try scope.services(environment: environment)
+            await services.start()
+            #expect(services.payer == .shellKey)
+            await waitUntil { services.sessions.rows.count == 2 }
+            #expect(fake.keyedRuns().contains("agents --json"))
+            #expect(!fake.keyedRuns().contains("auth status --json"))
+        }
+    }
+
+    // With no key in the shell, the start doesn't wait for a check that changes nothing.
+    @Test func withNoKeyTheStartChecksNothing() async throws {
+        try await withScope { scope in
+            let fake = scope.fake
+            try fake.setSignIn("claude.ai")
+            let (services, _) = try scope.services()
+            await services.start()
+            await waitUntil { services.sessions.rows.count == 2 }
+            #expect(!fake.runs().contains("auth status --json"))
+            #expect(services.payer == nil)
+            services.readPayerAgain()
+            #expect(await waitUntil { services.payer == .plan(leavesKeyOut: false) })
+        }
+    }
+
     // An observer of the services sees the two plugin controls come in one step, never one
     // without the other. The plugin list of the Live details start runs before the marketplace
     // list of the skills start. The sources of the live model hold the two controls.

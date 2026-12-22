@@ -30,7 +30,8 @@ struct SettingsRowsTests {
             GeneralRow.allCases.map(\.rawValue) == [
                 "Terminal app", #"Default app for "Open project""#, "Escalation time",
                 "Row flash", "macOS notification", "Sound for a red box", "Start at login",
-                "Account usage from Anthropic", "Poll interval", "Snap distance",
+                "Account usage from Anthropic", "Account that pays", "Poll interval",
+                "Snap distance",
                 "Panel transparency", "Animated background", "Interface scale", "Terminal font",
                 "Display mode", "Layout", "Introduction",
             ])

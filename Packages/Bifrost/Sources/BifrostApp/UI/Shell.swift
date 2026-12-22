@@ -1307,8 +1307,12 @@ public final class Shell {
             },
             loginItemProblem: { [weak services] in services?.loginItemProblem },
             accountUsageProblem: { [weak services] in services?.poller?.problem },
+            payer: { [weak services] in services?.payer },
             openLoginItems: { SystemLoginItem.openSystemSettings() },
-            onPanelOpen: { [weak services] in services?.readLoginItemAgain() },
+            onPanelOpen: { [weak services] in
+                services?.readLoginItemAgain()
+                services?.readPayerAgain()
+            },
             appVersion: Self.appVersion,
             reviews: ReviewsLinks(
                 confirmAutoFix: { [weak services] in services?.reviews?.autoFixConfirmed() },

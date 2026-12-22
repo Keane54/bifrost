@@ -113,6 +113,12 @@
 #   "plugin marketplace remove <name>" needs that marketplace.
 # A change goes to a copy of the file first, and a rename then replaces the file in one step.
 #
+# "auth status --json" prints the file fake-auth.json of the test home, the answer of a claude that's
+# signed in. With no such file it answers as claude 2.1.356 does: the method api_key with
+# ANTHROPIC_API_KEY in its env, else the method none and exit 1.
+# Each call that has ANTHROPIC_API_KEY in its env adds its arguments to claude-key-calls.log in the
+# test home, so a test can show that no call got the key.
+#
 # Each other command exits 1.
 #
 # The smoke test sets HOME to the test home, as the smoke test of the Electron app does. A
@@ -160,6 +166,12 @@ agents="$home/fake-agents.json"
 $*
 CALL
 
+if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+    /bin/cat >>"$home/claude-key-calls.log" <<CALL
+$*
+CALL
+fi
+
 # A run with no arguments: the trust terminal of Reviews. The fake prints the one line
 # "FAKE TRUST", adds its real current folder to trust.log in the test home, and then adds each
 # byte of its input to trust-input.log at once, with no echo, until its input closes. The SIGHUP
@@ -181,6 +193,17 @@ print_agents() {
 }
 
 case "$#:$*" in
+    '3:auth status --json')
+        if [ -f "$home/fake-auth.json" ]; then
+            cat "$home/fake-auth.json"
+        elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+            echo '{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}'
+        else
+            echo '{"loggedIn":false,"authMethod":"none"}'
+            exit 1
+        fi
+        exit 0
+        ;;
     '1:--version')
         pwd -P >>"$home/claude-version-folders.log"
         if [ -f "$home/fake-version" ]; then

@@ -87,6 +87,8 @@ package struct SettingsLinks {
     // Why account usage gets no updates until the user does something (AccountPoller.problem), or
     // nil.
     package var accountUsageProblem: @MainActor () -> AccountUsageProblem?
+    // Which account pays for what Bifrost runs, or nil before the first check.
+    package var payer: @MainActor () -> AccountPayer?
     // Open the Login Items of System Settings, where the user allows a login item that waits.
     package var openLoginItems: @MainActor () -> Void
     // Runs at each open of the panel (SettingsPanels), for example to read the state of the login
@@ -116,6 +118,7 @@ package struct SettingsLinks {
         appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)? = nil,
         loginItemProblem: @escaping @MainActor () -> LoginItemError? = { nil },
         accountUsageProblem: @escaping @MainActor () -> AccountUsageProblem? = { nil },
+        payer: @escaping @MainActor () -> AccountPayer? = { nil },
         openLoginItems: @escaping @MainActor () -> Void = {},
         onPanelOpen: @escaping @MainActor () -> Void = {},
         appVersion: String? = nil, reviews: ReviewsLinks = ReviewsLinks(),
@@ -131,6 +134,7 @@ package struct SettingsLinks {
         self.appFinder = appFinder
         self.loginItemProblem = loginItemProblem
         self.accountUsageProblem = accountUsageProblem
+        self.payer = payer
         self.openLoginItems = openLoginItems
         self.onPanelOpen = onPanelOpen
         self.appVersion = appVersion

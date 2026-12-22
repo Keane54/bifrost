@@ -7,7 +7,8 @@
 // mode, and Layout asks the shell to switch between the panels and the Fixed layout. Start at login
 // shows why the last change of the login item failed, with a button to the Login Items of System
 // Settings when macOS waits for the approval of the user. Account usage says why it gets
-// no updates, after a refused Keychain read or with no Claude Code login.
+// no updates, after a refused Keychain read or with no Claude Code login. Account that pays has no
+// control: it says who pays for what Bifrost runs, and what that means for a key in the shell.
 //
 // The section finds the installed apps of its two app selects when it shows, and again after each
 // change of the Terminal app (SettingsModel.findApps()).
@@ -104,6 +105,48 @@ package struct GeneralSection: View {
         case .accountUsage: \.accountUsage
         case .animatedBackground: \.animatedBackground
         default: nil
+        }
+    }
+
+    // Who pays, and the hint under it.
+    package static func payerText(_ payer: AccountPayer?) -> (text: String, hint: String?) {
+        switch payer {
+        case nil: ("Not checked yet", nil)
+        case .plan(false): ("Your plan", nil)
+        case .plan(true):
+            (
+                "Your plan",
+                "There's an API key in your shell too. Bifrost leaves it out of everything it "
+                    + "runs, so nothing is billed to it. Terminals you open keep it."
+            )
+        case .shellKey:
+            (
+                "The API key in your shell",
+                "You aren't signed in with a plan, so everything Bifrost runs is billed to this "
+                    + "key."
+            )
+        case .other:
+            (
+                "The key, token or gateway you set up",
+                "It comes from your shell or the agent's own settings, and Bifrost doesn't "
+                    + "change it."
+            )
+        case .nobody:
+            (
+                "Nobody yet",
+                "The agent isn't signed in. Sign in from a terminal, then reopen Settings."
+            )
+        case .unknown(false):
+            (
+                "Not known",
+                "Bifrost couldn't check how the agent signs in. Reopen Settings to try again."
+            )
+        case .unknown(true):
+            (
+                "Not known",
+                "Bifrost couldn't check how the agent signs in, so it leaves the API key in your "
+                    + "shell out of everything it runs. Reopen Settings to try again."
+            )
         }
     }
 
@@ -315,6 +358,11 @@ package struct GeneralSection: View {
         case .accountUsage:
             CheckRow(model: model, row, hint: Self.hint(row), \.accountUsage) {
                 RowNoteView(model: model, text: model.links.accountUsageProblem()?.message) {}
+            }
+        case .payer:
+            let payer = Self.payerText(model.links.payer())
+            SettingRow(model: model, row: id, label: label, hint: payer.hint) {
+                Text(payer.text).textSelection(.enabled)
             }
         case .rowFlash, .notifications, .redBoxSound, .animatedBackground:
             if let setting = Self.checkSetting(row) {

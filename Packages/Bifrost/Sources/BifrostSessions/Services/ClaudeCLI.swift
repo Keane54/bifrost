@@ -83,13 +83,32 @@ package enum ClaudeLocator {
 // A PTY of PTYManager gets this env with TERM and COLORTERM.
 package struct ClaudeRunner: Sendable {
     package let path: String
-    package let environment: [String: String]
+    // The clean env, which can still have an API key that a run must not get.
+    private let base: [String: String]
     let runner: any CommandRunner
+    package let account: ClaudeAccount
 
-    package init(path: String, baseEnvironment: [String: String], runner: any CommandRunner) {
+    // Runners of the same claude share one account.
+    package init(
+        path: String, baseEnvironment: [String: String], runner: any CommandRunner,
+        account: ClaudeAccount = ClaudeAccount()
+    ) {
         self.path = path
-        environment = ChildEnvironment.make(from: baseEnvironment, pty: false)
+        base = ChildEnvironment.make(from: baseEnvironment, pty: false)
         self.runner = runner
+        self.account = account
+    }
+
+    // The env of a run now, with no API key while a plan pays (ClaudeAccount).
+    package var environment: [String: String] { account.environment(base) }
+
+    package var payer: AccountPayer { account.payer(base) }
+
+    // True when the env has an API key, so what a run gets depends on the account.
+    package var hasKey: Bool { ClaudeAccount.hasKey(base) }
+
+    package func checkAccount() async {
+        await account.check(base, path: path, runner: runner)
     }
 
     // On top of the env of every print run (-p). Claude Code reads each file that an @path in a

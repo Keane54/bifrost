@@ -29,7 +29,8 @@ struct GeneralSectionTests {
     private static let rowOrder = [
         "Terminal app", #"Default app for "Open project""#, "Escalation time",
         "Row flash", "macOS notification", "Sound for a red box", "Start at login",
-        "Account usage from Anthropic", "Poll interval", "Snap distance", "Panel transparency",
+        "Account usage from Anthropic", "Account that pays", "Poll interval", "Snap distance",
+        "Panel transparency",
         "Animated background", "Interface scale", "Terminal font", "Display mode", "Layout",
         "Introduction",
     ]
@@ -315,6 +316,24 @@ struct GeneralSectionTests {
         #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
         links.usageProblem = nil
         #expect(NSHostingView(rootView: section).fittingSize.height == plain.height)
+    }
+
+    // Account that pays says who pays, and with a key in the shell what happens to it.
+    @Test func theAccountThatPaysShowsWithItsHint() async throws {
+        let p = try await SettingsParts()
+        UITestApp.prepare()
+        let section = GeneralSection(model: p.model)
+        let plain = NSHostingView(rootView: section).fittingSize
+        #expect(GeneralSection.payerText(nil).text == "Not checked yet")
+        #expect(GeneralSection.payerText(.plan(leavesKeyOut: false)).hint == nil)
+        let plan = GeneralSection.payerText(.plan(leavesKeyOut: true))
+        #expect(plan.text == "Your plan")
+        #expect(plan.hint?.contains("nothing is billed to it") == true)
+        let key = GeneralSection.payerText(.shellKey)
+        #expect(key.text == "The API key in your shell")
+        #expect(key.hint?.contains("billed to this key") == true)
+        p.model.links.payer = { .plan(leavesKeyOut: true) }
+        #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
     }
 
     // The last line of General is the version of the app, or "Bifrost" with no version. The
