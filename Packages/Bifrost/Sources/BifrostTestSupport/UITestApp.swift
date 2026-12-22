@@ -6,6 +6,11 @@ import AppKit
 @MainActor
 package enum UITestApp {
     package static func prepare() {
+        // AppKit offers a text field the codes that come in by Mail or Messages, in a panel of its
+        // own. The tests run on the plain run loop of Swift's main, which stops at the first event
+        // AppKit posts, so a panel that opens can end the whole run part way with exit 0. This
+        // default is only for this process, nothing is saved.
+        UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false])
         let app = NSApplication.shared
         if app.activationPolicy() != .prohibited { app.setActivationPolicy(.prohibited) }
         if app.appearance?.name != .darkAqua { app.appearance = NSAppearance(named: .darkAqua) }
