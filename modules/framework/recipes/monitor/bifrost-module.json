@@ -1,0 +1,15 @@
+{
+  "id": "monitor",
+  "name": "Usage monitor",
+  "version": "0.1.0",
+  "framework": 1,
+  "panels": [{ "id": "main", "title": "Usage monitor", "icon": "gauge" }],
+  "permissions": [
+    { "id": "read-usage", "reason": "To show how much of your plan you've used." },
+    {
+      "id": "notify",
+      "reason": "To tell you when you reach the level you pick, while the panel is open.",
+      "optional": true
+    }
+  ]
+}

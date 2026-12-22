@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "calls": {
+    "slack.channels": [
+      {
+        "id": "C0GENERAL1",
+        "name": "general"
+      },
+      {
+        "id": "C0RELEASE1",
+        "name": "releases"
+      }
+    ],
+    "slack.history": {
+      "C0GENERAL1": [
+        {
+          "ts": "1782123300.000200",
+          "user": "U0AAAAAAA1",
+          "text": "The new build is out. Notes are at <https://example.com/notes|the usual place>.",
+          "threadTs": null,
+          "replies": 0,
+          "edited": false
+        },
+        {
+          "ts": "1782119700.000100",
+          "user": "U0AAAAAAA2",
+          "text": "Morning! Is anyone looking at the failing check &amp; the slow one?",
+          "threadTs": "1782119700.000100",
+          "replies": 2,
+          "edited": false
+        }
+      ],
+      "C0RELEASE1": []
+    },
+    "slack.user": {
+      "U0AAAAAAA1": "Release bot",
+      "U0AAAAAAA2": "Tester"
+    }
+  }
+}

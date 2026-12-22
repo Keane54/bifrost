@@ -30,6 +30,7 @@
   },
   "files": [
     "lib",
+    "recipes",
     "tsconfig.module.json",
     "README.md"
   ],
