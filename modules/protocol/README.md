@@ -122,7 +122,7 @@ is the smallest that still has a bit of everything.
 | `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
-| `types` | The objects its answers are made of, each a map of field names to values |
+| `types` | The objects its answers are made of, each with its `fields`, a map of names to values, and a `sample` with a value for each field that came later (see "Samples and examples") |
 | `calls` | Each call by its wire name (below) |
 | `samples` | Named sample-data.json contents the examples run on |
 | `examples` | Calls in sample mode, each with the answer or the refusal it gives |
@@ -226,6 +226,21 @@ when it's custom and one of the spec's `samples` gives it a value, as `llm.job`'
 call names and the `at` keys are the only keys Bifrost takes in the file. A custom sample none gives
 a value, such as notify's, which only logs, reads nothing from the file.
 
+An answer's field that comes after its type needs a value in the type's `sample`, such as `"sample":
+{ "pins": 0 }`, as an author's sample-data.json from before it won't have it, and both sides then
+read the file as if it did. The generator refuses a later field without one, whatever the framework
+baseline is, as an author's file stays as old as it was. It's only for sample files, so changing it
+takes no revision. The harness can also play an older Bifrost: each `check<Name>Sample(key, value,
+revision)` and `<name>SampleAnswers` leave out the fields that came after the revision they're
+given.
+
+The file can be ahead of Bifrost too. An answer's reader in the Swift leaves out a field it doesn't
+know, `SampleData` does the same with a call, and the Event log names what wasn't used once each
+time the module starts, so one file works on every Bifrost. Anything that's missing or the wrong
+shape is still refused, and so is a key at the top of the file. The generated TypeScript takes only
+the keys it knows, as that's what the author's build checks the file with, and `fault` hears the
+name of each key that's wrong or missing so the build can say which it was.
+
 An example runs one call in sample mode, with the sample it names, or an empty one, and the spec's
 permissions unless `grants` says otherwise, and gives either an `answer` or the code it's
 `refused` with. It can take a `name`, which the tests show when it fails. A long string in an
@@ -292,31 +307,39 @@ cap; an arg that had a `target` and has none now, whether the key went, it's `nu
 the arg changed shape, or whose target names another permission, as either would let a module past
 what the user chose; a changed pattern or default; an answer of another shape, down to the kind and
 value of a limit it names; a new value in an enum an answer can give, directly or through a type, a
-list or a map, as an installed module may handle each value it knew and nothing else, though an enum
-only args take can gain one, and so can an open one, which can't be closed again; a limit marked
-`client`, which a module can read, that loses the mark or, where an arg names it, goes down, as a
-module fits what it sends to the value it reads; a permission's target that allows fewer than it
-did, as saved grants can already hold as many as the old limit allowed, so a lower one needs a
-migration for saved grants first, which is a change of its own, and so does any other change to a
-target, such as how it's chosen, or a permission that gains or loses one, as each changes what a
-saved grant means; a limit only the policy holds that's gone, which a rename is too, as nothing maps
-the old name to the new, or that allows less, unless it's `reviewOnly`, read the way it means it, so
-a lower value such as a smaller `storageBytes`, a range narrower at either end such as
-`dailyCapRange` going from 1 to 500 to 1 to 400, which would also stop a saved manifest or setting
-outside it from loading, a shorter `"allowed"` time such as `jobWait`, or a longer `"wait"` such as
-`discussCooldown`, and one whose kind, unit or `time` changes, or that becomes `reviewOnly`; or a
-rate that lets a call be made less often, as a module paced to the old one would be refused more,
-whether a bucket gets a smaller burst or a slower refill, such as `notifyBurst` going from 10 to 9
-or `notifyRefill` from 6s to 7s, or a call moves to a bucket that allows fewer, to one where it had
-none of its own, or to one another call already takes from, so the two share it. A bucket's limits
-are compared by value, and a refill of another kind counts as fewer. In `core.json` that's a code of
-the core's or the host's that goes, or a limit or bucket that goes or allows less, such as a lower
-`callsPerSecond`. A spec that goes is refused too.
+list or a map, as an installed module may handle each value it knew and nothing else, though an open
+one can gain one and can't be closed again; a new value in an enum an arg takes, as an older Bifrost
+turns down a call that sends it, so what's new comes as an optional arg of its own, which a module
+can ask for; a limit marked `client`, which a module can read, that loses the mark or, where an arg
+names it, goes down, as a module fits what it sends to the value it reads; a permission's target
+that allows fewer than it did, as saved grants can already hold as many as the old limit allowed, so
+a lower one needs a migration for saved grants first, which is a change of its own, and so does any
+other change to a target, such as how it's chosen, or a permission that gains or loses one, as each
+changes what a saved grant means; a limit only the policy holds that's gone, which a rename is too,
+as nothing maps the old name to the new, or that allows less, unless it's `reviewOnly`, read the way
+it means it, so a lower value such as a smaller `storageBytes`, a range narrower at either end such
+as `dailyCapRange` going from 1 to 500 to 1 to 400, which would also stop a saved manifest or
+setting outside it from loading, a shorter `"allowed"` time such as `jobWait`, or a longer `"wait"`
+such as `discussCooldown`, and one whose kind, unit or `time` changes, or that becomes `reviewOnly`;
+or a rate that lets a call be made less often, as a module paced to the old one would be refused
+more, whether a bucket gets a smaller burst or a slower refill, such as `notifyBurst` going from 10
+to 9 or `notifyRefill` from 6s to 7s, or a call moves to a bucket that allows fewer, to one where it
+had none of its own, or to one another call already takes from, so the two share it. A bucket's
+limits are compared by value, and a refill of another kind counts as fewer. In `core.json` that's a
+code of the core's or the host's that goes, or a limit or bucket that goes or allows less, such as a
+lower `callsPerSecond`. A spec that goes is refused too.
 
 `ui.json` is held to the same idea, so whatever a module drew still draws and whatever it heard it
 still hears: a block, prop, choice, icon, signal or signal's key can't go, a prop can't take less,
 change type or become one the block can't do without, a block can't hold something else, and a key
 that was always there can't become optional.
+
+For now nothing in `ui` can grow either once a release has shipped it: no new block, prop, choice,
+icon, signal or key, and nothing that takes or allows more than it did. A module says which revision
+of `ui` it needs, but its build can't tell yet which revision the blocks it draws with came in, so
+one that used something new could still say it runs on a Bifrost that would refuse its tree.
+`uiCanGrow` in `ui.ts` is what holds it back, and the change that teaches the compiler which
+revision brought what turns it on. Until the first release `ui` grows like any other.
 
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so
@@ -631,6 +654,11 @@ fixture's notes at 1, so `client-notes.ts.golden` shows a call above it, and the
 `test/fixtures/generated` holds copies of that file and `client-baseline.ts.golden`, which its
 client tests and types check run.
 
+A field that came after its type is optional in the client while it's above the baseline, with the
+revision that brought it in a comment, so a module has to ask whether it's there. A whole new type
+has no such fields, as whatever answers with it has all of it, and neither does a type an arg takes,
+which can't gain a field.
+
 An arg that came after its call is a later option, which a host that has the call may not take.
 The generator hands such a call out through `withOptions` from the framework's
 `client/options.ts`, so `bifrost.slack.history.withOptions('cursor')` gives the same function
@@ -655,14 +683,14 @@ no later options, which is every real call today, is emitted as it was, so the r
 change until a spec gains one.
 
 The emitter tests prove it on `test/later.ts`, the good fixture one step on, where slack.history
-takes cursor from slack 2 and since from slack 3, and board.cards limit from board 2, against a
-baseline with slack and board at 1. Golden copies of that step's slack and board clients and
-catalogue are named `later-*.golden`, and its slack client and baseline made against baselines
-with slack at 2 and at 3 are `later-at2-*` and `later-at3-*`. The framework's
-`test/fixtures/generated` holds copies of them for its client tests and type tests, which the
-`framework:types` and `framework:types-exact` projects check with `exactOptionalPropertyTypes` off
-and on, and `baselines.test.ts` type-checks one author's unchanged code against the slack clients
-at all three baselines.
+takes cursor from slack 2 and since from slack 3, slack's messages have reactions from slack 2, and
+board.cards takes limit from board 2, against a baseline with slack and board at 1. Golden copies of
+that step's slack and board clients and catalogue are named `later-*.golden`, and its slack client
+and baseline made against baselines with slack at 2 and at 3 are `later-at2-*` and `later-at3-*`.
+The framework's `test/fixtures/generated` holds copies of them for its client tests and type tests,
+which the `framework:types` and `framework:types-exact` projects check with
+`exactOptionalPropertyTypes` off and on, and `baselines.test.ts` type-checks one author's unchanged
+code against the slack clients at all three baselines.
 
 On the host side, `not-available-yet` is only ever sent by a build with no call services, which no
 build with a host is, so a module sees it from a hook and not from Bifrost. The docs' row for it
