@@ -23,7 +23,7 @@ import type { AnswerHost } from './inventory.ts'
 import { discussSampleAnswers } from './samples/discuss.ts'
 import { jobsSampleAnswers } from './samples/jobs.ts'
 import { notifySampleAnswers } from './samples/notify.ts'
-import { slackSampleAnswers } from './samples/slack.ts'
+import { mayRead, slackSampleAnswers } from './samples/slack.ts'
 import { storageSampleAnswers } from './samples/storage.ts'
 
 /** What an answer is told about the run it's in. */
@@ -103,8 +103,9 @@ export function sampleAnswers(sample: unknown): Answer {
     const host = context?.host
     const call = readCall(name, args, host?.limits ?? ownLimits)
     if (call === 'unknown-call' || call === 'bad-input') refuse(call)
-    // The channels the user chose: the run's, when it names them, or the sample's own.
-    const chosen = context?.slackChannels ?? slack.channels ?? []
+    // The channels the user chose: the run's, when it names them, or the sample's own, less any
+    // that nobody could choose.
+    const chosen = (context?.slackChannels ?? slack.channels ?? []).filter(mayRead)
     const channel = channelOf(call)
     if (channel !== null && !chosen.includes(channel)) refuse('channel-not-chosen')
     switch (call.name) {
