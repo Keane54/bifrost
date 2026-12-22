@@ -179,6 +179,26 @@ struct OldClientTests {
         #expect(run.sourceLinks.map { compactJSON($0) } == links.map { compactJSON(wire($0)) })
     }
 
+    // The 1.7.0 client's own bundle, with the one Text it draws made into something this version of
+    // Bifrost doesn't have, as a module made for a later one would send. Bifrost is what tells the
+    // reasons apart, so a module built long before gets the notice that says so.
+    @Test(arguments: [
+        (#"M1="Text""#, #"M1="Gauge""#, BatchRefusal.unknownBlock("Gauge")),
+        ("(M1,{children:c})", "(M1,{footer:1,children:c})", .unknownProp(2, "footer")),
+        ("(M1,{children:c})", #"(M1,{tone:"loud",children:c})"#, .unknownValue(2, "tone")),
+    ])
+    func anOldModuleWithSomethingUnknownSaysSo(
+        _ from: String, _ to: String, _ refusal: BatchRefusal
+    ) async throws {
+        let run = try await OldClientRun.run(
+            .devClient, host: RealModuleHost.require(), edit: (from, to))
+        #expect(run.end == .paused(refusal), "\(run.log)")
+        #expect(run.end.flatMap { ModuleNotice.of($0) } == .pausedOnUnknown)
+        #expect(
+            run.log.contains("Paused because Bifrost refused a change it sent: \(refusal)."),
+            "\(run.log)")
+    }
+
     // The same checks over a router with one route cut turn exactly that route's checks red, so
     // none of them would pass against a router that lost a call.
     @Test(arguments: Disconnection.all)

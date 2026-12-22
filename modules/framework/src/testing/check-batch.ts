@@ -54,6 +54,10 @@ class Refused {
   }
 }
 
+// How a line puts a block, a prop or a value Bifrost doesn't have, which is the reason the panel's
+// notice gives for them too (ModuleNotice.pausedOnUnknown).
+const unknown = "this version of Bifrost doesn't have"
+
 const count = (value: number) => value.toLocaleString('en-GB')
 
 // A value from the module as a line shows it, cut short when it's long.
@@ -150,7 +154,7 @@ export class BatchChecker {
       const made = id(first)
       if (typeof second !== 'string') throw badOp(op, index)
       if (!Object.hasOwn(rules, second)) {
-        fail(`op ${index} makes a ${shown(second)}, which isn't a block Heimdall knows`)
+        fail(`op ${index} makes a ${shown(second)}, which is a block ${unknown}`)
       }
       if (!isObject(third)) throw badOp(op, index)
       this.#create(tree, made, second as BlockType, third, index)
@@ -425,7 +429,7 @@ function checkKnown(type: BlockType, key: string, where: string): PropRule {
   if (Object.hasOwn(rule.props, key)) return rule.props[key]
   const known = Object.keys(rule.props)
   const takes = known.length === 0 ? 'it takes no props' : `it only takes ${either(known, 'and')}`
-  return fail(`${where} has a prop Heimdall doesn't know, ${shown(key)}, as ${takes}`)
+  return fail(`${where} has a prop ${unknown}, ${shown(key)}, as ${takes}`)
 }
 
 // Every required prop is there, and of the props a block needs exactly one of, one is, so a
@@ -468,14 +472,10 @@ function checkProp(type: BlockType, key: string, value: Json, where: string, lim
       if (typeof value !== 'boolean') fail(`${prop} ${shown(value)} isn't true or false`)
       return
     case 'choice':
-      if (typeof value !== 'string' || !rule.values.includes(value)) {
-        fail(`${prop} ${shown(value)} isn't one of ${either(rule.values)}`)
-      }
+      checkValue(value, rule.values, prop)
       return
     case 'icon':
-      if (typeof value !== 'string' || !(icons as readonly string[]).includes(value)) {
-        fail(`${prop} ${shown(value)} isn't one of Bifrost's icons, which are ${either(icons)}`)
-      }
+      checkValue(value, icons, prop)
       return
     case 'options':
       checkOptions(value, rule, key, where, limits)
@@ -504,7 +504,17 @@ function checkProp(type: BlockType, key: string, value: Json, where: string, lim
     case 'slackRef':
       checkSlackRef(value, prop)
       return
+    default:
+      // A new kind of prop doesn't compile until it has its check above.
+      return rule satisfies never
   }
+}
+
+// One of the names a choice or an icon can be.
+function checkValue(value: Json, values: readonly string[], prop: string) {
+  if (typeof value !== 'string') fail(`${prop} ${shown(value)} isn't text`)
+  if (values.includes(value)) return
+  fail(`${prop} ${shown(value)} is a value ${unknown}, as it only takes ${either(values, 'and')}`)
 }
 
 // The longest a web link can be, in UTF-16 units (LinkRule.maxUnits).

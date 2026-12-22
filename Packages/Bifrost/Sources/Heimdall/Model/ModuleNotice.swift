@@ -1,11 +1,15 @@
 // What a module panel says across its top when the module isn't running as it should, with the
 // button that would help. The texts are the ones the user approved with the mockups on 2026-11-30
-// and 2026-12-07, and needsNewerBifrost's with the host inventory decisions on 2026-12-17.
+// and 2026-12-07, needsNewerBifrost's with the host inventory decisions on 2026-12-17, and the two
+// for something unknown on 2026-12-22.
 package enum ModuleNotice: Equatable, Sendable {
     // A batch was refused, so the host was killed and Resume starts a fresh one.
     case paused
     // A second pause soon after a Resume, which stops the module until its last panel closes.
     case stoppedAgain
+    // The same two, when what was refused is something this version of Bifrost doesn't have rather
+    // than too much or something broken.
+    case pausedOnUnknown, stoppedOnUnknown
     case crashed, overMemory, hung
     // module.js was rebuilt since Load or Reload recorded its hash.
     case codeChanged
@@ -33,6 +37,11 @@ package enum ModuleNotice: Equatable, Sendable {
         case .stoppedAgain:
             "This module was stopped because it kept sending more changes than Bifrost allows. "
                 + "Close its panel and open it again to restart it."
+        case .pausedOnUnknown:
+            "This module was paused because it uses something this version of Bifrost doesn't have."
+        case .stoppedOnUnknown:
+            "This module was stopped because it kept using something this version of Bifrost "
+                + "doesn't have. Close its panel and open it again to restart it."
         case .crashed: "This module stopped unexpectedly."
         case .overMemory: "This module was stopped because it used too much memory."
         case .hung: "This module stopped responding, so Bifrost stopped it."
@@ -51,20 +60,22 @@ package enum ModuleNotice: Equatable, Sendable {
 
     package var action: NoticeAction? {
         switch self {
-        case .paused: .resume
-        case .stoppedAgain, .notLoaded, .filesChanged, .needsNewerBifrost: nil
+        case .paused, .pausedOnUnknown: .resume
+        case .stoppedAgain, .stoppedOnUnknown, .notLoaded, .filesChanged, .needsNewerBifrost: nil
         case .crashed, .overMemory, .hung, .codeChanged, .couldntStart, .unsafe, .folderGone,
             .sampleDataInvalid:
             .reload
         }
     }
 
-    // The notice for how a run ended, or nil for a stop. The hub turns a pause soon after a
-    // Resume into stoppedAgain, and sets notLoaded itself, as no run gets that far.
-    package static func of(_ end: RuntimeEnd) -> ModuleNotice? {
+    // The notice for how a run ended, or nil for a stop. A pause again soon after a Resume stops
+    // the module, and the hub sets notLoaded itself, as no run gets that far.
+    package static func of(_ end: RuntimeEnd, afterResume: Bool = false) -> ModuleNotice? {
         switch end {
         case .stopped: nil
-        case .paused: .paused
+        case .paused(let refusal) where refusal.isUnknown:
+            afterResume ? .stoppedOnUnknown : .pausedOnUnknown
+        case .paused: afterResume ? .stoppedAgain : .paused
         case .failedToStart(.codeChanged): .codeChanged
         case .failedToStart(.selfTest), .failedToStart(.sandbox): .unsafe
         case .failedToStart: .couldntStart

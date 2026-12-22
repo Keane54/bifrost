@@ -58,8 +58,9 @@ package struct BlockSchema: Sendable, Equatable {
 
 extension PropType {
     // Checks the value of one prop of a node, where key is a name from the block's schema. A value
-    // of the wrong type or size refuses the prop, and a hidden character anywhere in it refuses
-    // the node.
+    // of the wrong type or size refuses the prop, and so does a choice or an icon this version of
+    // Bifrost doesn't have, as an unknown value. A hidden character anywhere in it refuses the
+    // node.
     func check(_ value: WireValue, key: String, node: NodeID, limits: ModuleLimits)
         throws(BatchRefusal)
     {
@@ -75,9 +76,9 @@ extension PropType {
         case (.bool, .bool):
             break
         case (.choice(let names), .string(let name)):
-            guard names.contains(name) else { throw refused }
+            guard names.contains(name) else { throw .unknownValue(node, key) }
         case (.icon, .string(let name)):
-            guard ModuleIcons.names.contains(name) else { throw refused }
+            guard ModuleIcons.names.contains(name) else { throw .unknownValue(node, key) }
         case (.options(let range), .array(let items)):
             guard range.contains(items.count) else { throw refused }
             var seen: Set<String> = []

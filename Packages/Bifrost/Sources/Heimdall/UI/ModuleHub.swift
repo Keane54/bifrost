@@ -900,9 +900,8 @@ package final class ModuleHub {
 
     // Starts a fresh host for a paused module, and notes the time for the "again soon" rule.
     package func resume(_ id: String) {
-        guard let session = sessions[id], session.notice == .paused, session.run == nil else {
-            return
-        }
+        guard let session = sessions[id], session.notice?.action == .resume, session.run == nil
+        else { return }
         session.lastResume = timeline.now()
         start(session)
     }

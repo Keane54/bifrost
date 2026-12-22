@@ -323,7 +323,9 @@ struct HubRig {
     }
 
     // A batch the shadow tree refuses, as no block is called Script, which pauses the module.
-    nonisolated static let badLine = #"{"ops":[["create",9,"Script",{}]],"type":"batch"}"#
+    nonisolated static let badLine = #"{"ops":[["create",0,"Stack",{}]],"type":"batch"}"#
+    // One this version of Bifrost doesn't have the block for.
+    nonisolated static let unknownLine = #"{"ops":[["create",9,"Script",{}]],"type":"batch"}"#
 
     // Counts the host's run in the runs file, then waits for the file go-<run> before the step,
     // so the test says when each run gets there.
@@ -415,7 +417,10 @@ struct ModuleHubTests {
             fds: .closed, read: .allowed, socket: .denied, spawn: .denied, write: .denied,
             lookup: .denied)
         let cases: [(RuntimeEnd, ModuleNotice?)] = [
-            (.stopped, nil), (.paused(.tooFast), .paused),
+            (.stopped, nil), (.paused(.tooFast), .paused), (.paused(.badProp(3, "gap")), .paused),
+            (.paused(.unknownBlock("Gauge")), .pausedOnUnknown),
+            (.paused(.unknownProp(3, "footer")), .pausedOnUnknown),
+            (.paused(.unknownValue(3, "tone")), .pausedOnUnknown),
             (.failedToStart(.codeChanged), .codeChanged),
             (.failedToStart(.selfTest(probes)), .unsafe), (.failedToStart(.sandbox), .unsafe),
             (.failedToStart(.spawn(ENOENT)), .couldntStart),
@@ -430,7 +435,11 @@ struct ModuleHubTests {
         #expect(ModuleNotice.folderGone.text == LoadRefusal.folderGone.text)
         #expect(ModuleNotice.filesChanged.text == LoadRefusal.filesChanged.text)
         #expect(ModuleNotice.paused.action == .resume)
-        for notice in [ModuleNotice.stoppedAgain, .notLoaded, .filesChanged] {
+        #expect(ModuleNotice.pausedOnUnknown.action == .resume)
+        let stuck: [ModuleNotice] = [
+            .stoppedAgain, .stoppedOnUnknown, .notLoaded, .filesChanged,
+        ]
+        for notice in stuck {
             #expect(notice.action == nil)
         }
         // A start whose read was refused: a folder that's gone and an installed module's changed
@@ -741,6 +750,29 @@ struct ModuleHubTests {
         rig.clock.advance(by: .seconds(180))
         #expect(rig.make("go-4"))
         #expect(await waitUntil { rig.hub.notice(of: "ideas") == .paused })
+    }
+
+    // A module that draws something this version doesn't have says so, and Resume and the 2 minutes
+    // work as they do for any other pause.
+    @Test func aPauseOnSomethingUnknownSaysSo() async throws {
+        let rig = try HubRig(afterCode: HubRig.onCue(FakeModuleHost.lines([HubRig.unknownLine])))
+        defer { rig.remove() }
+        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        rig.hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.runs == 1 })
+        #expect(rig.make("go-1"))
+        #expect(await waitUntil { rig.hub.notice(of: "ideas") != nil })
+        #expect(rig.hub.notice(of: "ideas") == .pausedOnUnknown)
+
+        rig.hub.resume("ideas")
+        #expect(await waitUntil { rig.runs == 2 })
+        #expect(rig.hub.notice(of: "ideas") == nil)
+        rig.clock.advance(by: .seconds(60))
+        #expect(rig.make("go-2"))
+        #expect(await waitUntil { rig.hub.notice(of: "ideas") != nil })
+        #expect(rig.hub.notice(of: "ideas") == .stoppedOnUnknown)
+        rig.hub.resume("ideas")
+        #expect(rig.hub.notice(of: "ideas") == .stoppedOnUnknown)
     }
 
     @Test func aCrashShowsReloadAndReloadReadsTheFolderAgain() async throws {

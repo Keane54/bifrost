@@ -803,8 +803,10 @@ there.
 
 | Notice | When | Button |
 | --- | --- | --- |
-| This module was paused because it sent more changes than Bifrost allows. | Heimdall refused a batch of changes, so it stopped the host | Resume |
+| This module was paused because it sent more changes than Bifrost allows. | Heimdall refused a batch of changes for any reason but something it doesn't know, so it stopped the host | Resume |
 | This module was stopped because it kept sending more changes than Bifrost allows. Close its panel and open it again to restart it. | A second pause within 2 minutes of a Resume | None |
+| This module was paused because it uses something this version of Bifrost doesn't have. | The batch had a block, a prop, or a choice or an icon Heimdall doesn't know, as a module made for a later Bifrost could send | Resume |
+| This module was stopped because it kept using something this version of Bifrost doesn't have. Close its panel and open it again to restart it. | The same again within 2 minutes of a Resume | None |
 | This module stopped unexpectedly. | The host crashed, ended by itself or broke the protocol | Reload |
 | This module was stopped because it used too much memory. | The host's footprint went over 256 MB | Reload |
 | This module stopped responding, so Bifrost stopped it. | Five pings in a row got no answer | Reload |
@@ -843,12 +845,13 @@ for whoever wrote the module:
 | The host stopped answering | Stopped because the module was not responding. |
 | A module job failed | A module job failed: \<detail\>. |
 
-A refusal's code names what was wrong and where, such as `unknown-block Foo` or `bad-prop onClick on
-12`, with any name from the module cleaned of hidden characters and cut short, to about 64
-characters. Two codes come from limits on the whole screen rather than one change: `too-much-text`
-when the strings in the module's tree add up to more than 400,000 units, and `screen-backlog` when a
-second backlog overflow comes within 5 seconds of the first. A crash, a memory kill and a hang have
-no code to add, so they show only their notice, and a crash's stderr goes to the log as above.
+A refusal's code names what was wrong and where, such as `unknown-block Foo`, `unknown-prop onClick
+on 12` or `bad-prop gap on 12`, with any name from the module cleaned of hidden characters and cut
+short, to about 64 characters. Two codes come from limits on the whole screen rather than one
+change: `too-much-text` when the strings in the module's tree add up to more than 400,000 units, and
+`screen-backlog` when a second backlog overflow comes within 5 seconds of the first. A crash, a
+memory kill and a hang have no code to add, so they show only their notice, and a crash's stderr
+goes to the log as above.
 
 Installs and updates write their own lines, with the module's id in front like the rest: "Installed
 \<version\> from \<source\>.", "Updated from \<old\> to \<new\>." and "Went back to \<version\>." A

@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { describe, test, vi } from 'vitest'
 
 import { loadSpecs } from '../../protocol/src/check.ts'
+import { icons } from '../src/blocks/schema.ts'
 import { checkRequires, ManifestError } from '../src/build/manifest.ts'
 import { limits } from '../src/client/calls.ts'
 import { baseline, baselineLimits } from '../src/client/generated/baseline.ts'
@@ -304,13 +305,40 @@ test('aBlockAtTheRootThatIsntAPanelIsRefused', () => {
   ])
 })
 
+// Something this version of Bifrost doesn't have gets the reason the panel's own notice gives, and
+// a value of the wrong type doesn't, as no version would take it.
+test('somethingThisBifrostDoesntHaveSaysSo', () => {
+  const line = (type: string, props: Record<string, unknown>) =>
+    new BatchChecker(['main']).check([['create', 1, type, props]])
+  assert.deepEqual(line('Gauge', {}), [
+    `Op 0 makes a "Gauge", which is a block this version of Bifrost doesn't have`,
+  ])
+  assert.deepEqual(line('Toolbar', { footer: 'a' }), [
+    `Toolbar node 1 has a prop ` +
+      `this version of Bifrost doesn't have, "footer", as it takes no props`,
+  ])
+  assert.deepEqual(line('Text', { tone: 'loud' }), [
+    `Text node 1: tone "loud" is a value this version of Bifrost doesn't have, as it only takes ` +
+      'normal, dim and strong',
+  ])
+  assert.deepEqual(line('Button', { icon: 'rocket' }), [
+    `Button node 1: icon "rocket" is a value this version of Bifrost doesn't have, as it only ` +
+      `takes ${icons.slice(0, -1).join(', ')} and ${icons.at(-1)}`,
+  ])
+  assert.deepEqual(line('Text', { tone: 1 }), ["Text node 1: tone 1 isn't text"])
+  assert.deepEqual(line('Button', { icon: 1 }), ["Button node 1: icon 1 isn't text"])
+})
+
 test('anUnknownPropIsRefused', () => {
   assert.deepEqual(
     check([
       ['create', 2, 'Stack', { colour: 'red' }],
       ['append', 1, 2],
     ]),
-    [`Stack node 2 has a prop Heimdall doesn't know, "colour", as it only takes gap and align`],
+    [
+      `Stack node 2 has a prop ` +
+        `this version of Bifrost doesn't have, "colour", as it only takes gap and align`,
+    ],
   )
   // A null prop is left out on the way to the screen, but an update can't take away one the block
   // doesn't have.
@@ -322,7 +350,7 @@ test('anUnknownPropIsRefused', () => {
     [],
   )
   assert.deepEqual(check([['update', 1, { colour: null }]]), [
-    `Panel node 1 has a prop Heimdall doesn't know, "colour", as it only takes id`,
+    `Panel node 1 has a prop this version of Bifrost doesn't have, "colour", as it only takes id`,
   ])
 })
 
@@ -497,7 +525,8 @@ test('aSourceLinkNeedsExactlyOneTarget', () => {
     'SourceLink node 2: label is 0 UTF-16 units long, and it needs at least 1',
   ])
   assert.deepEqual(check(sourceLink({ label: 'Docs', href: docs, onPress: { $fn: 1 } })), [
-    `SourceLink node 2 has a prop Heimdall doesn't know, "onPress", as it only takes label, ` +
+    `SourceLink node 2 has a prop ` +
+      `this version of Bifrost doesn't have, "onPress", as it only takes label, ` +
       'href, slack and disabled',
   ])
 })

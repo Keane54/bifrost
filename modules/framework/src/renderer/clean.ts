@@ -38,6 +38,10 @@ export const optionLines: Readonly<Record<string, boolean>> = Object.freeze({
   label: false,
 })
 
+// The kinds whose value goes to Heimdall as it is when it isn't a string.
+type WholeKind =
+  'text' | 'line' | 'int' | 'bool' | 'choice' | 'icon' | 'handler' | 'link' | 'slackRef'
+
 const rules: Readonly<Record<string, BlockRule>> = blocks
 
 // The rule of one prop of a block, or undefined for a block or prop Heimdall doesn't know. The
@@ -89,6 +93,9 @@ function cleanValue(type: string, key: string, value: unknown, onCut: OnCut): un
     return cleanEach(value, optionLines, { label })
   }
   if (rule?.kind === 'cards') return cleanEach(value, cardLines)
+  // Every other kind goes as it is. A new one doesn't compile until it's named here or handled
+  // above.
+  void (rule?.kind satisfies WholeKind | undefined)
   return value
 }
 

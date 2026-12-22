@@ -119,7 +119,9 @@ package struct ShadowTree: Sendable {
             try makeRoom(for: id)
             var kept: [String: WireValue] = [:]
             for (key, value) in props.sorted(by: { $0.key < $1.key }) where value != .null {
-                guard let type = schema(kind).props[key] else { throw .badProp(id, shown(key)) }
+                guard let type = schema(kind).props[key] else {
+                    throw .unknownProp(id, shown(key))
+                }
                 try type.check(value, key: key, node: id, limits: limits)
                 kept[key] = value
             }
@@ -208,7 +210,9 @@ package struct ShadowTree: Sendable {
         guard case .block(let kind, let old) = node.content else { throw .badOp(index: index) }
         var props = old
         for (key, change) in changes.sorted(by: { $0.key < $1.key }) {
-            guard let type = schema(kind).props[key] else { throw .badProp(id, shown(key)) }
+            guard let type = schema(kind).props[key] else {
+                throw .unknownProp(id, shown(key))
+            }
             if let change {
                 try type.check(change, key: key, node: id, limits: limits)
             }

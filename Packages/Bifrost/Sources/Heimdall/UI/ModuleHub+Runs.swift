@@ -250,11 +250,8 @@ extension ModuleHub {
 
     // A pause within againSoon of a Resume stops the module until its last panel closes.
     private func notice(after end: RuntimeEnd, of session: ModuleSession) -> ModuleNotice? {
-        guard case .paused = end else { return ModuleNotice.of(end) }
-        if let resumed = session.lastResume, timeline.now() - resumed < config.limits.againSoon {
-            return .stoppedAgain
-        }
-        return .paused
+        let soon = session.lastResume.map { timeline.now() - $0 < config.limits.againSoon }
+        return ModuleNotice.of(end, afterResume: soon ?? false)
     }
 
     // Kills the session's host at once, from this thread, and the run's end is ignored when it

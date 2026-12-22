@@ -199,14 +199,16 @@ struct OldClientRun: Sendable {
     // The old client's built folder loaded as Bifrost loads a dev module, and run in sample mode
     // as the hub runs one: the real host, Heimdall's runtime, and the router over the sample
     // policy and the samples from the module's own sample-data.json, or sample's in its place,
-    // which routing can wrap. The
-    // panels are open, as they are when someone looks at the module. The run goes until the
-    // module reports done or ends by itself, then the test reads the panel and stops it. A manual
-    // clock keeps the watchdog and the hello wait still, so a slow runner can't end it early. The
-    // services have to stay the samples, as this runs outside the test sandbox (OldClientHost).
+    // which routing can wrap. edit changes one place in the built code, for a module that differs
+    // from the fixture only there. The panels are open, as they are when someone looks at the
+    // module. The run goes until the module reports done or ends by itself, then the test reads the
+    // panel and stops it. A manual clock keeps the watchdog and the hello wait still, so a slow
+    // runner can't end it early. The services have to stay the samples, as this runs outside the
+    // test sandbox (OldClientHost).
     @MainActor
     static func run(
         _ client: OldClient, host: String, sample: SampleData? = nil,
+        edit: (from: String, to: String)? = nil,
         routing: (HeimdallRouter) -> any CallRouter = { $0 }
     ) async throws -> OldClientRun {
         var dev = try await DevFolder.load(
@@ -214,7 +216,14 @@ struct OldClientRun: Sendable {
         ).get()
         dev.sampleData = true
         let entry = dev.entry
-        let code = try await ModuleFolder.code(of: entry, limits: .standard).get()
+        var code = try await ModuleFolder.code(of: entry, limits: .standard).get()
+        if let edit {
+            let parts = String(decoding: code.bytes, as: UTF8.self)
+                .components(separatedBy: edit.from)
+            try #require(parts.count == 2, "\(edit.from) isn't in the code once")
+            let bytes = Data(parts.joined(separator: edit.to).utf8)
+            code = ModuleCode(bytes: bytes, sha256: ModuleCode.sha256(of: bytes))
+        }
         let own = try await DevFolder.sampleData(in: entry.folder, limits: .standard).get()
         let data = sample ?? own
         let clock = ManualClock()

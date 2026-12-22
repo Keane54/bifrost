@@ -84,7 +84,11 @@ package struct CheckedBatch: Sendable, Equatable {
 // code for the log, not a text for people.
 package enum BatchRefusal: Error, Equatable, Sendable, CustomStringConvertible {
     case badOp(index: Int)
+    // A block, a prop, or a choice or an icon that this version of Bifrost doesn't have, which a
+    // module made for a later one could draw.
     case unknownBlock(String)
+    case unknownProp(NodeID, String)
+    case unknownValue(NodeID, String)
     case badProp(NodeID, String)
     case hiddenCharacter(NodeID)
     case badID
@@ -104,10 +108,21 @@ package enum BatchRefusal: Error, Equatable, Sendable, CustomStringConvertible {
     case notJSON
     case screenBacklog
 
+    // Whether the module sent something this version of Bifrost doesn't have, rather than too much
+    // or something broken, which the panel's notice tells apart.
+    var isUnknown: Bool {
+        switch self {
+        case .unknownBlock, .unknownProp, .unknownValue: true
+        default: false
+        }
+    }
+
     package var description: String {
         switch self {
         case .badOp(let index): "bad-op at \(index)"
         case .unknownBlock(let name): "unknown-block \(name)"
+        case .unknownProp(let node, let key): "unknown-prop \(key) on \(node)"
+        case .unknownValue(let node, let key): "unknown-value \(key) on \(node)"
         case .badProp(let node, let key): "bad-prop \(key) on \(node)"
         case .hiddenCharacter(let node): "hidden-character in \(node)"
         case .badID: "bad-id"
