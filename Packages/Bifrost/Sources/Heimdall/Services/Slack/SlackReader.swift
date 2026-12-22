@@ -249,6 +249,9 @@ package actor SlackReader {
     // A channel's name, nil for one that isn't a public channel any more.
     private var names: [String: Known<SlackChannel?>] = [:]
     private var list: Known<[SlackChannel]>?
+    // When Slack last said, of each channel here, that it's private or that it doesn't have it. The
+    // list leaves these out until Slack gives the channel again or a newer list replaces it.
+    private var refused: [String: Duration] = [:]
     // The channels whose line has gone out since a lookup stopped their reads.
     private var saidGone: Set<String> = []
     // Every user a message held for each module names, worked out again after a change.
@@ -462,12 +465,14 @@ package actor SlackReader {
     // time up to 10 pages and kept 10 minutes. A list that hasn't come within 30 s, as Slack
     // keeps asking Bifrost to slow down, fails as rate limited, so the picker can say to try
     // again, and the fetch stops at Slack's next ask to slow down once nobody waits for it. seen
-    // refuses the ask once Slack has been disconnected since the service checked it.
+    // refuses the ask once Slack has been disconnected since the service checked it. A channel
+    // Slack has since said Bifrost can't read is left out, and the rest stays as it was, its age
+    // too.
     func publicChannels(seen: ReaderMark) async -> Result<[SlackChannel], SlackProblem> {
         guard !stopped, !isFromBefore(seen) else { return .failure(.notConnected) }
         follow(seen)
         sweep()
-        if let list, elapsed() - list.at < Self.listAge { return .success(list.value) }
+        if let list, elapsed() - list.at < Self.listAge { return .success(offered(list.value)) }
         let started = generation
         guard let fetch = queue(.list, .conversationsList, .list, for: nil) else {
             return .failure(.notConnected)
@@ -478,7 +483,11 @@ package actor SlackReader {
         case .landed, .dropped: break
         }
         guard started == generation, let list else { return .failure(.notConnected) }
-        return .success(list.value)
+        return .success(offered(list.value))
+    }
+
+    private func offered(_ list: [SlackChannel]) -> [SlackChannel] {
+        list.filter { refused[$0.id] == nil }
     }
 
     // A module's run has ended: its waiting fetches go unless another module asked for them, and
@@ -578,6 +587,7 @@ package actor SlackReader {
         users = [:]
         names = [:]
         saidGone = []
+        refused = [:]
         list = nil
         seenUsers = [:]
         queued = [:]
@@ -655,7 +665,7 @@ package actor SlackReader {
         if let list, at - list.at < Self.listAge, let channel = list.value.first(where: {
             $0.id == id
         }) {
-            return .some(channel)
+            return .some(refused[id] == nil ? channel : nil)
         }
         return nil
     }
@@ -663,8 +673,8 @@ package actor SlackReader {
     // True while a lookup that said the channel isn't public stands: for the hour a name is kept,
     // or until the picker's list has the channel as public again.
     private func isFoundPrivate(_ channel: String) -> Bool {
-        if case .some(.none) = knownName(channel) { return true }
-        return false
+        guard let known = names[channel], elapsed() - known.at < Self.nameAge else { return false }
+        return known.value == nil
     }
 
     // True when the reader holds the message in the channel, and it has replies.
@@ -823,6 +833,7 @@ package actor SlackReader {
             case .success(let read) where read.channel?.id == id:
                 names[id] = Known(value: read.channel, at: elapsed())
                 saidGone.remove(id)
+                refused[id] = nil
                 land(fetch.id, .landed)
             case .success(let read):
                 // An answer about some other channel says nothing of this one either.
@@ -875,6 +886,8 @@ package actor SlackReader {
     // request from here on, so the Event log says why, once until Slack says it's public again.
     private func foundPrivate(_ channel: String, _ fetch: Fetch, unproven: Bool) {
         names[channel] = Known(value: nil, at: elapsed())
+        // Slack leaving something out isn't Slack saying no, so the list keeps that channel.
+        if !unproven { refused[channel] = elapsed() }
         if saidGone.insert(channel).inserted { log(unproven ? Self.unsaidLine : Self.goneLine) }
         if dropHeld(channel, because: nil) { onUpdate?([channel]) }
         land(fetch.id, .landed)
@@ -895,6 +908,7 @@ package actor SlackReader {
             return held
         case .channel(let channel), .thread(let channel, _):
             names[channel] = nil
+            if SlackCodes.isGone(problem) { refused[channel] = elapsed() }
             return dropHeld(channel, because: problem)
         case .info, .user, .list:
             return false
@@ -950,6 +964,7 @@ package actor SlackReader {
             entry.fetchedAt = now()
             entry.readAt = elapsed()
             entry.failure = nil
+            refused[channel] = nil
         } else {
             (changed, needsOlder) = entry.cache.mergeOlder(
                 page.messages, stamps: page.stamps, hasMore: page.hasMore)
@@ -1077,11 +1092,13 @@ package actor SlackReader {
         if unproven > 0 { log(Self.unprovenLine(unproven)) }
         // Slack can take minutes to give the whole list, so a lookup made meanwhile is the newer
         // word on its channel, and one that said it isn't public keeps it out of the list as well.
+        // So does a refusal since the list was asked for, and one from before is out of date.
         let at = elapsed()
         let newer = names.filter { $0.value.at >= began }
         found.removeAll { newer[$0.id].map { $0.value == nil } == true }
+        refused = refused.filter { $0.value >= began }
         list = Known(value: found, at: at)
-        for channel in found {
+        for channel in offered(found) {
             saidGone.remove(channel.id)
             if newer[channel.id] == nil { names[channel.id] = Known(value: channel, at: at) }
         }

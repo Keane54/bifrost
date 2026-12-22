@@ -1492,6 +1492,12 @@ you go back within the time. The spacing in the table stays the same across a ch
   already on its way when Slack said so doesn't count. The Event log says why the channel went
   quiet, once until Slack says it's public again.
 - A channel that's gone or isn't public any more is `channel-not-readable` to a module that has it
+- When Slack has said `channel_not_found`, or that a channel isn't public, that one channel also
+  leaves the picker's list Bifrost is keeping for that workspace, with no request and no change to
+  the rest or to how long it's kept. It's back once Slack lets Bifrost read it, or a list asked for
+  after that has it. Slack being down or slow, a sign-in or a missing permission, or a code Bifrost
+  doesn't know isn't Slack saying no, so the list stays as it was. A picker that's already open
+  shows the change the next time it loads.
   ticked, for its messages and its threads, rather than `call-failed`, so the framework's hooks take
   the old page off the screen instead of keeping it beside a retry that can't work. It comes when
   Slack says `channel_not_found` or a lookup didn't show the channel's public, and it doesn't say
