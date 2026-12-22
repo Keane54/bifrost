@@ -39,6 +39,8 @@ struct RequestSandboxTests {
         let sandbox = try #require(settings["sandbox"]?.object)
         #expect(sandbox["enabled"] == true && sandbox["autoAllowBashIfSandboxed"] == true)
         #expect(sandbox["allowUnsandboxedCommands"] == false)
+        // Without it, Claude Code runs the commands with no sandbox when the sandbox can't start.
+        #expect(sandbox["failIfUnavailable"] == true)
         let network = try #require(sandbox["network"]?.object)
         #expect(network["strictAllowlist"] == true)
         let hosts = try Self.strings(network["allowedDomains"])
@@ -65,10 +67,13 @@ struct RequestSandboxTests {
         #expect(RequestSandbox.value(slash) == RequestSandbox.value(Self.paths))
     }
 
-    // Bash can't read the folders of the other PRs of the clone, the Reviews folder or a secret
-    // path of the home. It can read its own worktree, its own input folder and the .git folder
-    // of the clone, which git needs.
-    @Test func bashReadsOnlyItsOwnFolders() throws {
+    // Bash can't read the home. Inside it, it can read its own worktree, its own input folder and
+    // the .git folder of the clone, which git needs. The folders of the other PRs, the Reviews
+    // folder and each secret path are closed by name too.
+    @Test func bashReadsOnlyItsOwnFoldersInTheHome() throws {
+        #expect(
+            try Self.settings()["permissions"]?.object?["blockReadsOutsideWorkingDirectories"]
+                == true)
         let filesystem = try Self.filesystem()
         let denyRead = try Self.strings(filesystem["denyRead"])
         for path in [
@@ -77,7 +82,7 @@ struct RequestSandboxTests {
             Self.home + "/.aws", Self.home + "/.netrc", Self.home + "/.gnupg",
             Self.home + "/.docker", Self.home + "/.npmrc", Self.home + "/.gem/credentials",
             Self.home + "/.kube", Self.home + "/Library/Keychains",
-            Self.home + "/.git-credentials",
+            Self.home + "/.git-credentials", Self.home + "/.cargo/credentials.toml",
         ] {
             #expect(denyRead.contains(path), "\(path)")
         }
@@ -85,6 +90,34 @@ struct RequestSandboxTests {
         #expect(
             try Self.strings(filesystem["allowRead"])
                 == [Self.paths.worktree, Self.paths.inputFolder, Self.clone + "/.git"])
+        // The home itself is never in the list: an exact rule would also close the git settings
+        // that Claude Code opens.
+        #expect(!denyRead.contains(Self.home))
+    }
+
+    // The folders that the round may read as well are opened for reading only, and a secret path
+    // inside one stays on the closed list, which wins over a wider open folder.
+    @Test func theOpenedFoldersAreReadOnly() throws {
+        let tools = Self.home + "/.gem"
+        let text = try #require(
+            RequestSandbox.settings(Self.paths, access: RoundAccess(folders: [tools])))
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        let filesystem = try #require(value.object?["sandbox"]?.object?["filesystem"]?.object)
+        #expect(try Self.strings(filesystem["allowRead"]).last == tools)
+        #expect(try Self.strings(filesystem["denyRead"]).contains(tools + "/credentials"))
+        #expect(filesystem["allowWrite"] == nil)
+    }
+
+    // Claude Code leaves the home open to commands when the path a session starts in has a
+    // pattern character, so there are no settings for such a path, and the round doesn't start.
+    @Test(arguments: ["*", "?", "[", "]", "{", "}"])
+    func aPathWithAPatternGivesNoSettings(character: String) {
+        let clone = Self.reviews + "/repos/owner-a/re\(character)po"
+        let paths = SessionPaths(
+            clone: clone, worktree: clone + "/.bifrost-worktrees/7",
+            inputFolder: clone + "/.bifrost-io/7", reviews: Self.reviews, home: Self.home)
+        #expect(!paths.canCloseHome)
+        #expect(RequestSandbox.settings(paths) == nil)
     }
 
     // The file tools can't read a secret path either: each one has its read rule with the
@@ -106,7 +139,10 @@ struct RequestSandboxTests {
                 == [
                     ".bifrost", ".ssh", ".gnupg", ".aws", ".config/gh", ".netrc",
                     ".git-credentials", ".docker", ".npmrc", ".gem/credentials", ".kube",
-                    "Library/Keychains",
+                    "Library/Keychains", ".config/gcloud", ".azure", ".vault-token",
+                    ".cargo/credentials.toml", ".cargo/credentials", ".m2/settings.xml",
+                    ".gradle/gradle.properties", ".composer/auth.json", ".bundle/config",
+                    ".pypirc", ".yarnrc.yml", ".pub-cache/credentials.json",
                 ])
     }
 }

@@ -31,6 +31,14 @@ struct RoundFailureTests {
             "(the why field is empty)"))
     }
 
+    // Trying again can't help while the path stays as it is, so each kind of round says why.
+    @Test func aHomeThatStaysOpenSaysWhy() {
+        let text = RoundFailure.homeStaysOpen.message
+        #expect(text.contains("home folder") && !text.contains("Try again"))
+        #expect(RoundFailure.homeStaysOpen.message(for: .request) == text)
+        #expect(ConflictFailure.session(.homeStaysOpen).message == text)
+    }
+
     // A request round has its own texts for the failures that both kinds share: each one says
     // that Bifrost posted nothing, and names Claude rather than a review. The texts of a review
     // round stay.

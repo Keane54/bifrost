@@ -8,11 +8,18 @@
 //   no entry is a proxy that fetches a module from any host.
 // - Bash can't write the .git folder of the clone. The worktree of the PR is a linked worktree,
 //   so its git data is in that folder, and Bifrost runs git there.
-// - Bash can't read the input folders and the worktrees of the other PRs of the clone, the
-//   Reviews folder (the state with the token of each round, and the other clones) or a secret
-//   path of the home (SecretPath). It can read its own worktree, its own input folder and the
-//   .git folder of the clone, which git needs. The file tools stay in the working folders
-//   (--restricted, PRSessionArgs).
+// - Bash can't read the home of the user, the other homes or the other disks
+//   (blockReadsOutsideWorkingDirectories). Inside them it can read its own worktree, its own input
+//   folder, the .git folder of the clone, which git needs, and the folders of RoundAccess. Claude
+//   Code itself also opens the global git settings and the parts of ~/.claude that commands need.
+//   The rest of the disk, such as /opt/homebrew and /tmp, stays readable.
+// - The folders of the other PRs, the Reviews folder and each secret path (SecretPath) are closed
+//   by name as well, so they stay closed inside a wider folder that RoundAccess opens.
+// - Claude Code only closes the home when the path of the session has no pattern character, so
+//   settings gives nil for such a path (SessionPaths.canCloseHome).
+// - Without failIfUnavailable, Claude Code runs the commands with no sandbox when the sandbox
+//   can't start.
+// - The file tools stay in the working folders (--restricted, PRSessionArgs).
 // - Edit and Write can't write outside the worktree and the input folder.
 // - The deny list stops a commit, the push, gh, the web tools and the reads of the secret paths
 //   by the file tools. It also stops Edit and Write in the .git folder of the clone, so that
@@ -39,11 +46,26 @@ package enum SecretPath: String, CaseIterable, Sendable {
     case gem = ".gem/credentials"
     case kube = ".kube"
     case keychains = "Library/Keychains"
+    case gcloud = ".config/gcloud"
+    case azure = ".azure"
+    case vault = ".vault-token"
+    // The logins that build tools keep next to the packages a round may read.
+    case cargo = ".cargo/credentials.toml"
+    case oldCargo = ".cargo/credentials"
+    case maven = ".m2/settings.xml"
+    case gradle = ".gradle/gradle.properties"
+    case composer = ".composer/auth.json"
+    case bundler = ".bundle/config"
+    case pypi = ".pypirc"
+    case yarn = ".yarnrc.yml"
+    case dart = ".pub-cache/credentials.json"
 
     // True for a file. Each other secret path is a folder.
     package var isFile: Bool {
         switch self {
-        case .netrc, .gitCredentials, .npm, .gem: true
+        case .netrc, .gitCredentials, .npm, .gem, .vault, .cargo, .oldCargo, .maven, .gradle,
+            .composer, .bundler, .pypi, .yarn, .dart:
+            true
         default: false
         }
     }
@@ -73,6 +95,11 @@ package struct SessionPaths: Sendable, Equatable {
         self.home = Self.plain(home)
     }
 
+    // False when Claude Code wouldn't close the home to the commands of a session in these folders.
+    package var canCloseHome: Bool {
+        ![clone, worktree, inputFolder, reviews, home].contains(where: FolderRule.hasPattern)
+    }
+
     private static func plain(_ path: String) -> String {
         path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }
@@ -93,16 +120,22 @@ package enum RequestSandbox {
     ]
 
     // The settings for the folders of the session, as one argument. No shell reads it. nil when
-    // the encoder fails: then the round does not start, because empty settings have no sandbox.
-    package static func settings(_ paths: SessionPaths) -> String? {
+    // the encoder fails or the home would stay open: then the round does not start, because empty
+    // settings have no sandbox.
+    package static func settings(_ paths: SessionPaths, access: RoundAccess = RoundAccess())
+        -> String?
+    {
+        guard paths.canCloseHome else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(value(paths)) else { return nil }
+        guard let data = try? encoder.encode(value(paths, access: access)) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
 
     // The settings as a JSON value.
-    package static func value(_ paths: SessionPaths) -> JSONValue {
+    package static func value(_ paths: SessionPaths, access: RoundAccess = RoundAccess())
+        -> JSONValue
+    {
         let gitFolder = paths.clone + "/.git"
         // The worktree and the input folder are below the folder of Bifrost, and --restricted
         // keeps the file tools in them, so the deny rule of that folder is for Bash only.
@@ -115,16 +148,18 @@ package enum RequestSandbox {
                 paths.reviews, paths.clone + "/" + ReviewsLayout.ioFolder,
                 paths.clone + "/" + ReviewsLayout.worktreesFolder,
             ] + SecretPath.allCases.map { paths.home + "/" + $0.rawValue }
-        let allowRead = [paths.worktree, paths.inputFolder, gitFolder]
+        let allowRead = [paths.worktree, paths.inputFolder, gitFolder] + access.folders
         return [
             "statusLine": ["type": "command", "command": "true"],
             "disableAllHooks": true,
             "permissions": [
                 "blockWritesOutsideWorkingDirectories": true,
+                "blockReadsOutsideWorkingDirectories": true,
                 "deny": .array(deny.map(JSONValue.string)),
             ],
             "sandbox": [
                 "enabled": true,
+                "failIfUnavailable": true,
                 "autoAllowBashIfSandboxed": true,
                 "allowUnsandboxedCommands": false,
                 "filesystem": [

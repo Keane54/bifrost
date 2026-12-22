@@ -1689,8 +1689,42 @@ compares:
 | A strict network allow list of package registries only (npm, Yarn, PyPI, crates.io, RubyGems, Maven, Gradle and NuGet) | No GitHub host, so nothing can be pushed or posted from the session |
 | No writes to the clone's `.git` folder, by Bash, Edit or Write | The worktree's git data lives there, and Bifrost runs git on it |
 | `blockWritesOutsideWorkingDirectories` | Edit and Write stay in the worktree and the input folder |
-| Bash reads only its own folders | The sandbox refuses reads of the Reviews folder (the state, with every round's token, and every clone), the input folders and worktrees of the clone's other PRs, `~/.bifrost`, and the secret paths of your home: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, `~/.docker`, `~/.npmrc`, `~/.gem/credentials`, `~/.kube` and `~/Library/Keychains`. It still reads its own worktree, its own input folder and the clone's `.git` folder, which git needs. `SecretPath` is the one list of the secret paths |
+| `blockReadsOutsideWorkingDirectories`, with `allowRead` for the round's folders and the build tools | Bash can't read your home folder, other people's or other disks, apart from what "What a round can read" lists |
+| The secret paths, the Reviews folder and the folders of the clone's other PRs closed by name | They stay closed inside a wider folder that's opened. `SecretPath` is the one list of the secret paths |
+| `failIfUnavailable` | Without it Claude Code runs the commands with no sandbox when the sandbox can't start |
 | A deny list | `git push`, `git commit`, `gh`, WebFetch, WebSearch, and any read of those secret paths by the file tools |
+
+#### What a round can read
+
+Comment, CI and conflict rounds share the session, so all of this goes for each of them. Your home
+folder is closed to the round's commands, and so are other people's home folders and other disks.
+Inside them a command can still read:
+
+- the PR's worktree, the round's input folder and the clone's `.git` folder, which holds every
+  branch of the repository that Bifrost fetched;
+- the folders of known build tools that you have, for reading only (`ToolFolder` is the list):
+  version managers such as mise, nvm, asdf and rustup, and package stores and caches such as
+  pnpm's, Cargo's registry, Go's modules and Maven's repository. A variable that moves one, such
+  as `NVM_DIR`, is followed, unless it points at your home, at a place that holds logins or at a
+  folder as wide as `~/Library`;
+- your global git settings and the files they name, and the parts of `~/.claude` that commands
+  need, such as skills. Claude Code opens those itself.
+
+mise's own settings are opened only when they set no variables and have no word such as "token" in
+them, since its shims need them to pick a version. Xcode's DerivedData stays closed, as it holds
+pieces of your other projects, and so do the files in which build tools keep logins, such as
+`~/.cargo/credentials.toml` and `~/.m2/settings.xml`, whatever else is opened.
+
+A round doesn't start when the path of Bifrost's copy holds `*`, `?`, `[`, `]`, `{` or `}`. Claude
+Code reads the first three as a pattern and then leaves the home folder open, and Bifrost takes no
+chance with the others.
+
+It's worth knowing what this doesn't do. Everything outside those places stays readable, such as
+`/opt/homebrew`, `/usr/local`, `/Applications` and the shared temporary folders, and a command can
+see that a closed file exists, though not what's in it. The makers of Claude Code say themselves
+that its sandbox isn't a security boundary, so a hole in it undoes all of this. And a comment with
+hidden instructions can still make a round write a wrong reply, resolve the wrong thread or push a
+bad fix with what it can read.
 
 ### The result and the outcome
 

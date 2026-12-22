@@ -119,6 +119,9 @@ package final class PRSessions {
     // The time on the clock of the sessions, for the start of a round.
     package var time: Duration { timeline.now() }
 
+    // The environment that claude starts with, and so the one that the commands of a session get.
+    package var environment: [String: String] { claude.environment }
+
     // The text input that a turn gets now. A test reads it.
     package var currentInput: (any PromptInput)? { input() }
 

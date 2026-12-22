@@ -111,7 +111,9 @@ struct RequestSessionTurn {
 
     // The sandbox of the turn. Claude Code compares real paths, so the rules name the real paths
     // of the folders and --add-dir gets the real path of the input folder. With no real path or
-    // no settings, a rule can miss its path, so the session does not start.
+    // no settings, a rule can miss its path, so the session does not start. A path that Claude
+    // Code would read as a pattern leaves the home open, so the round says that instead. The
+    // folders of the build tools come from the disk and the environment of the sessions of now.
     func sandboxTurn(
         worktree: WorktreePlace, resultFile: URL, prompt: String
     ) async throws(RoundFailure) -> MineTurn {
@@ -120,19 +122,22 @@ struct RequestSessionTurn {
             resultFile.deletingLastPathComponent().plainPath,
             repos.layout.folder.plainPath, userHome.plainPath
         )
-        let real = await BlockingExecutor.run {
-            (
-                RealPath.of(clonePath), RealPath.of(treePath), RealPath.of(folderPath),
-                RealPath.of(reviewsPath), RealPath.of(homePath)
-            )
+        let environment = sessions.environment
+        let found = await BlockingExecutor.run { () -> (SessionPaths, RoundAccess)? in
+            guard let clone = RealPath.of(clonePath), let tree = RealPath.of(treePath),
+                let folder = RealPath.of(folderPath), let reviews = RealPath.of(reviewsPath),
+                let home = RealPath.of(homePath)
+            else { return nil }
+            let paths = SessionPaths(
+                clone: clone, worktree: tree, inputFolder: folder, reviews: reviews, home: home)
+            return (paths, RoundAccessFinder(home: home, environment: environment).find())
         }
-        guard let clone = real.0, let tree = real.1, let folder = real.2, let reviews = real.3,
-            let home = real.4,
-            let settings = RequestSandbox.settings(
-                SessionPaths(
-                    clone: clone, worktree: tree, inputFolder: folder, reviews: reviews,
-                    home: home))
-        else { throw .startFailed }
+        guard let (paths, access) = found else { throw .startFailed }
+        guard paths.canCloseHome else { throw .homeStaysOpen }
+        guard let settings = RequestSandbox.settings(paths, access: access) else {
+            throw .startFailed
+        }
+        let folder = paths.inputFolder
         return MineTurn(
             pr: pr, model: model, inputFolder: URL(filePath: folder, directoryHint: .isDirectory),
             skills: skills, settings: settings, prompt: prompt, worktree: worktree)

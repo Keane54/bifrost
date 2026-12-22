@@ -97,6 +97,7 @@ package enum ConflictFailure: Error, Sendable, Equatable {
                 + "Resolve now when it's finished."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub. \(error.message)" + again
+        case .homeStaysOpen: failure.message
         default: "Bifrost couldn't get Claude started on these conflicts." + again
         }
     }
