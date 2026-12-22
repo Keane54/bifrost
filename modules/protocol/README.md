@@ -364,7 +364,10 @@ gets a line:
   installed don't notice, but an author's code does when they update the framework. What it was
   comes from the base's own specs, as the lock doesn't hold it.
 - A cap a manifest is held to that went up: a limit marked `manifest`, or the target of a permission
-  whose manifest names it, such as the hosts `open-links` can have.
+  whose manifest names it, such as the hosts `open-links` can have. For one of the core's, the line
+  says some capability has to take a new revision too, as the next section explains.
+- A minimum a manifest is held to that went down, such as `manifestPanels` from 1 to 0, as every
+  older Bifrost calls a manifest under the old one malformed.
 
 ### A manifest and an older Bifrost
 

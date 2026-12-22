@@ -1144,6 +1144,7 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
 // that takes more, unless it's by a limit the module can read, and an optional arg that gains a
 // default. They're allowed, with a line each.
 describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
+  const turnedDown = ', so an older Bifrost turns down a call that uses it'
   const rows: [string, string, (spec: Loose) => void, string[]][] = [
     [
       'aLineBreak',
@@ -1151,7 +1152,7 @@ describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
       s => {
         s.calls['notes.write'].args.title.lines = '\n'
       },
-      ["notes.write's arg title takes more than it did"],
+      [`notes.write's arg title takes more than it did${turnedDown}`],
     ],
     [
       'null',
@@ -1159,7 +1160,7 @@ describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
       s => {
         s.calls['slack.thread'].args.ts = { nullable: 'ts' }
       },
-      ["slack.thread's arg ts takes more than it did"],
+      [`slack.thread's arg ts takes more than it did${turnedDown}`],
     ],
     [
       'aLimitOnlyBifrostKnows',
@@ -1167,7 +1168,7 @@ describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
       s => {
         s.limits.noteCards.value = 12
       },
-      ["notes.write's arg cards takes more than it did"],
+      [`notes.write's arg cards takes more than it did${turnedDown}`],
     ],
     [
       'aLimitAModuleReads',
@@ -1183,7 +1184,7 @@ describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
       s => {
         s.types.NoteCard.fields.label = { nullable: { text: 'noteLabel' } }
       },
-      ["NoteCard's field label takes more than it did"],
+      [`NoteCard's field label takes more than it did${turnedDown}`],
     ],
     [
       'anArgThatCanBeLeftOut',
@@ -1219,9 +1220,10 @@ describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
 })
 
 // A manifest over a cap is a later Bifrost's to one that has the old cap, so raising any of them is
-// listed, as a person has to see that a module over the old one says so in requires. These are the
+// listed, as a person has to see that a module over the old one says so in requires, and so is
+// lowering a minimum, as nothing in requires helps a module under the old one. These are the
 // real specs, as the caps are only worth anything if the ones a manifest is held to are marked.
-describe('aRaisedManifestCapNeedsReview', () => {
+describe('aManifestCapThatMovedNeedsReview', () => {
   const real = loadSpecs(join(import.meta.dirname, '..'))
   const base = planLock(locked, real).lock
   const raise = (change: (specs: Specs) => void) => {
@@ -1234,27 +1236,44 @@ describe('aRaisedManifestCapNeedsReview', () => {
   const limitOf = (specs: Specs, name: string): Loose =>
     [specs.core, ...specs.specs].flatMap(each => (each.limits as Loose)[name] ?? [])[0]
   const already = raise(() => {})
+  const revision =
+    ", and some capability has to take a new revision with it, as requires can't name core"
+  const malformed = ', and every older Bifrost calls that malformed, whatever the module requires'
   const rows: [string, (specs: Specs) => void, string][] = [
+    [
+      'noPanels',
+      specs => {
+        limitOf(specs, 'manifestPanels').range[0] = 0
+      },
+      `core: a manifest can go lower: manifestPanels went from 1\u20138 to 0\u20138${malformed}`,
+    ],
+    [
+      'noDailyCap',
+      specs => {
+        limitOf(specs, 'dailyCapRange').range[0] = 0
+      },
+      `jobs: a manifest can go lower: dailyCapRange went from 1\u2013500 to 0\u2013500${malformed}`,
+    ],
     [
       'panels',
       specs => {
         limitOf(specs, 'manifestPanels').range[1] = 12
       },
-      'core: a manifest can hold more: manifestPanels went from 1\u20138 to 1\u201312',
+      `core: a manifest can hold more: manifestPanels went from 1\u20138 to 1\u201312${revision}`,
     ],
     [
       'permissions',
       specs => {
         limitOf(specs, 'manifestPermissions').value = 40
       },
-      'core: a manifest can hold more: manifestPermissions went from 32 to 40',
+      `core: a manifest can hold more: manifestPermissions went from 32 to 40${revision}`,
     ],
     [
       'requires',
       specs => {
         limitOf(specs, 'manifestRequires').value = 33
       },
-      'core: a manifest can hold more: manifestRequires went from 32 to 33',
+      `core: a manifest can hold more: manifestRequires went from 32 to 33${revision}`,
     ],
     [
       'hosts',

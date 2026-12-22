@@ -29,7 +29,7 @@ import {
   historyOf,
   itemText,
   lockVersion,
-  manifestCapsRaised,
+  manifestCapsMoved,
   openedEnums,
   policy,
   policyChanges,
@@ -166,7 +166,7 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
     added: added(coreList, base.core.introduced, coreRevision),
     changes: coreChanges(base.core.surface, coreNow),
     refused: [],
-    review: manifestCapsRaised(base.core.surface, specs.core),
+    review: manifestCapsMoved('core', base.core.surface, specs.core),
     narrows: false,
   })
 
@@ -199,7 +199,7 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
           : [
               ...policyChanges(old.surface, old.policy, now.surface, now.policy),
               ...widerCalls(old.surface, now.surface, now.policy),
-              ...manifestCapsRaised(old.policy, spec),
+              ...manifestCapsMoved(name, old.policy, spec),
             ]),
         ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],

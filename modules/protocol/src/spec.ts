@@ -114,7 +114,7 @@ interface LimitOptions {
   client?: boolean
   doc?: string[]
   reviewOnly?: true
-  // A cap a manifest is held to, whose raise is listed for review (manifestCapsRaised).
+  // A cap a manifest is held to, whose moves are listed for review (manifestCapsMoved).
   manifest?: true
 }
 

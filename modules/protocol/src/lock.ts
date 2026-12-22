@@ -1416,13 +1416,14 @@ export function widerCalls(old: Surface, now: Surface, policy: Policy): string[]
   const held = { ...now, limits: { ...now.limits, ...Object.fromEntries(read) } }
   const takesMore = (before: Json, after: Json) =>
     widens(before, old, after, held) && !sameShape(before, old, after, held)
+  const more = 'takes more than it did, so an older Bifrost turns down a call that uses it'
   const lines: string[] = []
   for (const [call, { args }] of Object.entries(old.calls)) {
     for (const [name, was] of Object.entries(args)) {
       const is = now.calls[call]?.args[name]
       if (is === undefined) continue
       const arg = `${call}'s arg ${name}`
-      if (takesMore(was.form, is.form)) lines.push(`${arg} takes more than it did`)
+      if (takesMore(was.form, is.form)) lines.push(`${arg} ${more}`)
       if (was.required && !is.required) lines.push(`${arg} can be left out now`)
       else if (!was.required && !Object.hasOwn(was, 'default') && Object.hasOwn(is, 'default')) {
         lines.push(`${arg} has a default now`)
@@ -1433,36 +1434,53 @@ export function widerCalls(old: Surface, now: Surface, policy: Policy): string[]
     for (const [field, was] of Object.entries(old.types[type] ?? {})) {
       const is = now.types[type]?.[field]
       if (is !== undefined && takesMore(was, is)) {
-        lines.push(`${type}'s field ${field} takes more than it did`)
+        lines.push(`${type}'s field ${field} ${more}`)
       }
     }
   }
   return lines
 }
 
-// Each cap a manifest is held to that's higher than it was: the limits marked manifest and the
-// targets a manifest names. A Bifrost with the old cap takes a module over it for malformed unless
-// its requires names a revision that Bifrost hasn't got, so a person checks the module's build says
-// so.
-export function manifestCapsRaised(
+// Each cap a manifest is held to that's higher than it was, and each minimum that's lower: the
+// limits marked manifest and the targets a manifest names. A Bifrost with the old cap takes a
+// module over it for malformed unless its requires names a revision that Bifrost hasn't got, so a
+// person checks the module's build says so, and that there is one, as requires can't name the core.
+// One with the old minimum takes a module under it for malformed whatever it requires.
+export function manifestCapsMoved(
+  name: string,
   old: { limits: Record<string, CoreLimit>; permissions?: Policy['permissions'] },
   now: { limits: Record<string, Limit>; permissions?: Record<string, Permission> },
 ): string[] {
   const top = (limit: CoreLimit) =>
     'range' in limit ? limit.range[1] : 'value' in limit ? limit.value : limit.seconds
-  const higher = Object.entries(now.limits).flatMap(([name, is]) => {
-    const was = old.limits[name]
-    return is.manifest === true && was !== undefined && top(is) > top(was)
-      ? [`${name} went from ${limitText(was)} to ${limitText(is)}`]
-      : []
-  })
+  const least = (limit: CoreLimit) => ('range' in limit ? limit.range[0] : 0)
+  const moved = (when: (was: CoreLimit, is: CoreLimit) => boolean) =>
+    Object.entries(now.limits).flatMap(([limit, is]) => {
+      const was = old.limits[limit]
+      return is.manifest === true && was !== undefined && when(was, is)
+        ? [`${limit} went from ${limitText(was)} to ${limitText(is)}`]
+        : []
+    })
+  const higher = moved((was, is) => top(is) > top(was))
+  const lower = moved((was, is) => least(is) < least(was))
   for (const [id, { target }] of Object.entries(now.permissions ?? {})) {
     const was = targetOf(old.permissions?.[id]?.target ?? null)
     if (target?.chosenBy === 'manifest' && was !== undefined && target.most > was.most) {
       higher.push(`${id}'s ${target.kind} went from ${was.most} to ${target.most}`)
     }
   }
-  return higher.map(line => `a manifest can hold more: ${line}`)
+  const needs =
+    name === 'core'
+      ? ", and some capability has to take a new revision with it, as requires can't name core"
+      : ''
+  return [
+    ...higher.map(line => `a manifest can hold more: ${line}${needs}`),
+    ...lower.map(
+      line =>
+        `a manifest can go lower: ${line}, and every older Bifrost calls that malformed, ` +
+        'whatever the module requires',
+    ),
+  ]
 }
 
 // Each arg that skips a permission's target, with the reason the spec gives, where the base
