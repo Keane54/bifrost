@@ -18,6 +18,7 @@ import type { SlackPage } from '../src/client/index.ts'
 import {
   BifrostCallError,
   bifrost,
+  limits,
   onSignal,
   slackText,
   useCall,
@@ -31,6 +32,7 @@ import {
 import { hostFrom, readLimits, readSupport } from '../src/client/support.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
 import { hostInventory } from '../src/testing/generated/index.ts'
+import { hostLimits } from '../src/testing/host.ts'
 import type { RunOptions } from '../src/testing/index.ts'
 import { runModule } from '../src/testing/index.ts'
 import { bundle } from './bundle.ts'
@@ -747,6 +749,25 @@ test('useCallShowsAnAnswerAndClearsAPassedRefusal', async t => {
     await waitFor(() => read().error?.code === code, code)
     assert.equal(read().value, null, code)
   }
+})
+
+// Storage takes 1 MiB in all, but a set goes to Bifrost as a call, which takes far less, so limits
+// says how much. A list that grew past it used to stop saving with nothing in the guide to say why.
+test('limitsSaysHowMuchOneSetTakes', async () => {
+  const code = await bundle(`
+    import { bifrost, limits } from '../src/client/index.ts'
+    const room = limits.callArgsBytes - JSON.stringify({ key: 'log', value: '' }).length
+    const save = value => bifrost.storage.set('log', value).then(
+      () => console.log('saved'),
+      error => console.log(error.code),
+    )
+    save('a'.repeat(room)).then(() => save('a'.repeat(room + 1)))
+    console.log(limits.callArgsBytes < limits.storageBytes, Object.isFrozen(limits))
+  `)
+  const run = runModule(code, { manifest: { panels: [{ id: 'main' }] } })
+  await run.settle()
+  assert.deepEqual(run.logs, ['true true', 'saved', 'call-too-large'])
+  assert.equal(limits.callArgsBytes, hostLimits.callArgsBytes)
 })
 
 // The guide's own sample, word for word, as the last one kept showing a refusal that had passed.
@@ -1930,7 +1951,8 @@ test('aRaisedLimitWorksInAModuleBuiltEarlier', async () => {
     const given = inventory === undefined ? {} : { inventory }
     const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, ...given })
     await run.settle()
-    assert.deepEqual(run.logs, [`${Object.keys(baselineLimits).length} true`])
+    // The baseline's and callArgsBytes, which the module host gives rather than an inventory.
+    assert.deepEqual(run.logs, [`${Object.keys(baselineLimits).length + 1} true`])
     const [made] = run.calls
     assert.ok(made)
     return (made.args as { body: string }).body.length

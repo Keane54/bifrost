@@ -598,6 +598,12 @@ removed, or when the user clears it after your module loses Slack, which restart
 with nothing stored. A set that would go over the cap is refused with `storage-full` and changes
 nothing, and Bifrost writes the store a moment after a change, so a burst of sets writes once.
 
+One value stops a lot sooner, at about 32 KiB of JSON, as a set goes to Bifrost as a call and
+`limits.callArgsBytes` is the most a call's args can take. A longer one is refused with
+`call-too-large`, and `useStorage` goes back to the last value that fitted, so a list that keeps
+growing under one key stops saving. Give it a key for each day or item instead, such as
+`log.2026-12-22`, and drop the old ones by setting them to `null`.
+
 Keep what your module works out itself there, along with links and ids. Don't keep a copy of
 something someone wrote elsewhere, such as a message or a comment (a close paraphrase counts as a
 copy), or anyone's name. Keep the link or the id instead and fetch the text when you show it, so an

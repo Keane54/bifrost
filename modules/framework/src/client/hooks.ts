@@ -210,6 +210,9 @@ type Widened<T> = T extends string
  * if Bifrost refuses it, `error` says why and everyone goes back to the value Bifrost has. A set
  * made while the value loads wins over the load.
  *
+ * One value stops at about 32 KiB as JSON (`limits.callArgsBytes`), though the module can store 1
+ * MiB in all, so give a list that grows a key for each day or item rather than one for all of it.
+ *
  * The value's type comes from `initial`, widened, so `useStorage('note', '')` saves any string.
  * Name the type to keep it narrower, `useStorage<'list' | 'grid'>('view', 'list')`, for an empty
  * array, and in a generic hook of your own, `useStorage<T>(key, initial)`.
