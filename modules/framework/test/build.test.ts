@@ -447,10 +447,11 @@ test('aSampleRowBifrostWouldRefuseFailsTheBuild', async t => {
   }
   const without = (row: Record<string, unknown>, key: string) =>
     Object.fromEntries(Object.entries(row).filter(([name]) => name !== key))
+  // A state and a source can be ones this build doesn't know, but still a short text.
   const refused: [string, unknown][] = [
-    ['sessions.list', [{ ...session, state: 'busy' }]],
+    ['sessions.list', [{ ...session, state: '' }]],
     ['sessions.list', [without(session, 'branch')]],
-    ['usage.get', { ...usage, source: 'team' }],
+    ['usage.get', { ...usage, source: 'x'.repeat(41) }],
     ['usage.get', { ...usage, fiveHour: { usedPercent: 101, resetsAt: null } }],
     ['serviceStatus.get', [{ ...service, level: 'down' }]],
     ['serviceStatus.get', [{ ...service, incidents: [without(incident, 'startedAt')] }]],

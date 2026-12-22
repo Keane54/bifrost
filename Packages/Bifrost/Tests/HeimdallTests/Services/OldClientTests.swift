@@ -102,6 +102,23 @@ struct OldClientTests {
         Self.checkDevClient(run)
     }
 
+    // A state this build doesn't know, as a later Bifrost could answer with, reaches a module built
+    // before it as the string it is, and the module goes on with the states it does know.
+    @Test func aModuleSeesAStateItDoesntKnow() async throws {
+        let rows = #"""
+            [{"branch":"main","folder":"/work/alpha","name":"alpha","state":"needs-you"},
+            {"branch":null,"folder":"/work/beta","name":"beta","state":"waiting-for-review"}]
+            """#
+        let sample = try SampleData.parse(
+            Data(#"{"version":1,"calls":{"sessions.list":\#(rows)}}"#.utf8), limits: .standard
+        ).get()
+        let run = try await OldClientRun.run(
+            .devClient, host: RealModuleHost.require(), sample: sample)
+        run.checkRan()
+        run.check("sessions", is: #"{"ok":true,"value":\#(rows)}"#)
+        #expect(run.texts.contains("1 sessions need you: alpha"), "\(run.texts)")
+    }
+
     // The unreleased Slack and links client from eb0222a9: Slack reads through the router, the
     // policy's channel check, and both kinds of SourceLink through the block checks.
     @Test func theUnreleasedSlackClientStillWorks() async throws {

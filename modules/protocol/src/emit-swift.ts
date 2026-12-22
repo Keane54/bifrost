@@ -11,10 +11,12 @@ import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './mo
 import {
   camel,
   hasKeptText,
+  hasService,
   inventory,
   limitsIn,
   models,
   oneOfName,
+  openEnumMost,
   permissionCase,
   permissionList,
   refusalCase,
@@ -24,7 +26,7 @@ import {
 } from './model.ts'
 import type { PatternAtom } from './pattern.ts'
 import { parsePattern } from './pattern.ts'
-import type { Example, Json, Limit, Spec, Specs } from './spec.ts'
+import type { Example, Json, Limit, PropForm, Spec, Specs } from './spec.ts'
 
 const swiftKeywords = new Set([
   'associatedtype',
@@ -117,7 +119,7 @@ export function swiftCapabilities(specs: Specs, lock: Lock): string {
     permissionLines(specs),
     envelopeLines(specs),
     moduleCallLines(all),
-    servicesLines(all),
+    servicesLines(all.filter(model => hasService(model.spec))),
     inventoryLines(specs, lock),
   ]
   return `${parts.map(part => part.join('\n')).join('\n\n')}\n`
@@ -125,27 +127,41 @@ export function swiftCapabilities(specs: Specs, lock: Lock): string {
 
 // HostInventory.current, what this build implements, from the same models as ModuleCall's names
 // and the revisions in the lock: the value catalogue.json holds as its inventory. A capability
-// goes on one line when it fits, and otherwise with each call on a line of its own. The release
+// goes on one line when it fits, and otherwise with its calls and limits each on their own, one to
+// a line when they're still too long. The release
 // table stays out of it, as a build only knows the releases before it, which never have more than
 // it does, so the app never names a release (user decision, 2026-12-17).
 function inventoryLines(specs: Specs, lock: Lock): string[] {
   const entries = Object.entries(inventory(specs, lock).capabilities).flatMap(
-    ([name, { revision, calls }]) => {
+    ([name, { revision, calls, limits }]) => {
       const each = Object.entries(calls).map(
         ([wire, keys]) => `${swiftString(wire)}: [${keys.map(swiftString).join(', ')}]`,
       )
+      const most = Object.entries(limits).map(
+        ([limit, value]) => `${swiftString(limit)}: ${grouped(value)}`,
+      )
       const head = `        ${swiftString(name)}: Capability(`
-      if (each.length === 0) return [`${head}revision: ${revision}),`]
-      const whole = `${head}revision: ${revision}, calls: [${each.join(', ')}]),`
-      if (whole.length <= lineMost) return [whole]
-      const rest = `            revision: ${revision}, calls: [${each.join(', ')}]),`
-      if (rest.length <= lineMost) return [head, rest]
+      const lists = [
+        ...(each.length === 0 ? [] : [{ label: 'calls', items: each }]),
+        ...(most.length === 0 ? [] : [{ label: 'limits', items: most }]),
+      ]
+      const texts = lists.map(({ label, items }) => `${label}: [${items.join(', ')}]`)
+      const inside = `${[`revision: ${revision}`, ...texts].join(', ')}),`
+      if (head.length + inside.length <= lineMost) return [`${head}${inside}`]
+      if (12 + inside.length <= lineMost) return [head, `            ${inside}`]
       return [
         head,
         `            revision: ${revision},`,
-        '            calls: [',
-        ...each.flatMap(call => fit(`${call},`, '                ', 'swift')),
-        '            ]),',
+        ...lists.flatMap(({ label, items }, place) => {
+          const end = place === lists.length - 1 ? '),' : ','
+          const whole = `            ${texts[place]}${end}`
+          if (whole.length <= lineMost) return [whole]
+          return [
+            `            ${label}: [`,
+            ...items.flatMap(item => fit(`${item},`, '                ', 'swift')),
+            `            ]${end}`,
+          ]
+        }),
       ]
     },
   )
@@ -154,7 +170,8 @@ function inventoryLines(specs: Specs, lock: Lock): string[] {
       [
         'What this build implements for modules, which every code line hands the module: each ' +
           "capability at the revision wire.lock.json gives it, with each call's wire name and " +
-          'the arg keys its parse takes. catalogue.json holds the same inventory.',
+          'the arg keys its parse takes, and the limits a module sizes what it sends by. ' +
+          'catalogue.json holds the same inventory.',
       ],
       '',
     ),
@@ -223,6 +240,19 @@ function moduleCallLines(all: CapabilityModel[]): string[] {
     '        return .failure(.unknownCall)',
     '    }',
     '',
+    ...comment(
+      [
+        'The permission the call needs, or nil for one that needs none, by its spec, so serve ' +
+          "can't miss a call.",
+      ],
+      '    ',
+    ),
+    '    package var permission: ModulePermission? {',
+    '        switch self {',
+    ...eachCase(model => `${model.pascal}Call.permission(of: call.name)`),
+    '        }',
+    '    }',
+    '',
     '    // The chosen target the call reads, which the router checks the user chose for the ' +
       'module',
     '    // before anything else happens to the call.',
@@ -246,12 +276,33 @@ function moduleCallLines(all: CapabilityModel[]): string[] {
     '        }',
     '    }',
     '',
-    "    // Hands the call to its capability's service and encodes the answer. Nothing awaits " +
-      'before',
-    "    // the service starts, so it runs in the same main-actor turn as the router's last " +
-      'check.',
+    ...comment(
+      [
+        "Hands the call to its capability's service and encodes the answer, for a module that's on",
+        'and allowed to make it. Nothing awaits before the service starts, so it runs in the same',
+        'main-actor turn as this check. A service can wait, and the user can turn the module or',
+        'the permission off meanwhile, so an answer that needed the permission is checked once',
+        'more and dropped rather than handed over. A null says nothing, and what the call did is',
+        'done, so that one goes through.',
+      ],
+      '    ',
+    ),
     '    @MainActor',
     '    package func serve(with services: CapabilityServices, module: CallingModule) async',
+    '        -> Result<WireValue, CallRefusal>',
+    '    {',
+    '        guard module.isOn() else { return .failure(.moduleOff) }',
+    '        if let permission, !module.allows(permission) { return .failure(.notAllowed) }',
+    '        let answer = await dispatch(services, module)',
+    '        if let permission, case .success(let value) = answer, value != .null {',
+    '            guard module.isOn() else { return .failure(.moduleOff) }',
+    '            guard module.allows(permission) else { return .failure(.notAllowed) }',
+    '        }',
+    '        return answer',
+    '    }',
+    '',
+    '    @MainActor',
+    '    private func dispatch(_ services: CapabilityServices, _ module: CallingModule) async',
     '        -> Result<WireValue, CallRefusal>',
     '    {',
     '        switch self {',
@@ -270,7 +321,8 @@ function moduleCallLines(all: CapabilityModel[]): string[] {
   return lines
 }
 
-// CapabilityServices, one service for every spec, links.json's too, though it has no calls.
+// CapabilityServices, one service for every spec that has one, links.json's too, though it has no
+// calls.
 function servicesLines(all: CapabilityModel[]): string[] {
   const params = all.map(model => `${model.camel}: any ${model.pascal}Calls`)
   const lines = [
@@ -279,7 +331,8 @@ function servicesLines(all: CapabilityModel[]): string[] {
         "Every capability's service, which the router hands each call to: the core's services " +
           "for a real run, or a sample run's samples, which hold no link to a real one. A spec " +
           'with no calls, such as links.json, still has its service here, so each set says what ' +
-          'it holds for every capability.',
+          'it holds for every capability. Only a spec with no permissions either, such as ' +
+          'ui.json, has none.',
       ],
       '',
     ),
@@ -290,7 +343,16 @@ function servicesLines(all: CapabilityModel[]): string[] {
   const signature = `    package init(${params.join(', ')}) {`
   if (signature.length <= 100) lines.push(signature)
   else lines.push('    package init(', ...packed(params, '        '), '    ) {')
-  lines.push(...all.map(model => `        self.${model.camel} = ${model.camel}`), '    }', '}')
+  lines.push(
+    ...all.map(model => `        self.${model.camel} = ${model.camel}`),
+    '    }',
+    '',
+    "    // Every service in core.json's order, so each lifecycle event reaches them all.",
+    '    package var all: [any CapabilityService] {',
+    ...fit(`[${all.map(model => model.camel).join(', ')}]`, '        ', 'swift'),
+    '    }',
+    '}',
+  )
   return lines
 }
 
@@ -331,7 +393,7 @@ function bucketLines(specs: Specs): string[] {
 function limitLines(specs: Specs): string[] {
   const groups = [
     { source: 'core.json', limits: Object.entries(specs.core.limits) },
-    ...specs.specs.map(spec => ({
+    ...specs.specs.filter(hasService).map(spec => ({
       source: `${spec.capability}.json`,
       limits: Object.entries(spec.limits),
     })),
@@ -670,6 +732,10 @@ class CapabilitySwift {
         return `${this.name}Formats.${form.name}(${value}${limits})`
       }
       case 'enum':
+        // An open enum can gain values, so sample data can hold one this build doesn't know.
+        if (this.model.spec.openEnums.includes(form.name)) {
+          return `callText(${value}, 1...${openEnumMost})`
+        }
         return `wireString(${value}, in: ${this.name}Enums.${camel(form.name)})`
       case 'type':
       case 'oneOf': {
@@ -1674,4 +1740,74 @@ export function envelope(spec: Spec, sample: string): Json {
   }
   if (Object.keys(calls).length > 0) file.calls = calls
   return file
+}
+
+// UI.generated.swift in the tests: ui.json's blocks, icons and limits as BlockSchema, ModuleIcons
+// and ModuleLimits should have them, which BlocksTests compares with the ones written by hand.
+export function swiftUI(spec: Spec): string {
+  const range = ([low, high]: readonly [number, number]) => `${grouped(low)}...${grouped(high)}`
+  const most = (name: string) => {
+    const limit = spec.limits[name]
+    if (limit === undefined || !('value' in limit)) throw new SwiftError(`no value limit ${name}`)
+    return grouped(limit.value)
+  }
+  const prop = (form: PropForm): string => {
+    if (typeof form === 'string') return `.${form}`
+    if ('text' in form) return `.text(max: ${most(form.text)}, lines: ${form.lines === true})`
+    if ('choice' in form) return `.choice([${form.choice.map(swiftString).join(', ')}])`
+    if ('line' in form) return `.line(${range(form.line)})`
+    return 'int' in form ? `.int(${range(form.int)})` : `.options(${range(form.options)})`
+  }
+  const set = (list: string[]) =>
+    packed(list.map(swiftString), '        ').map((line, place, all) =>
+      place === all.length - 1 ? `${line},` : line,
+    )
+  const strings = (list: string[]) => `[${list.map(swiftString).join(', ')}]`
+  const blocks = Object.entries(spec.blocks).flatMap(([name, block]) => {
+    const props = Object.entries(block.props).flatMap(([key, form]) =>
+      fit(`${swiftString(key)}: ${prop(form)},`, '                ', 'swift'),
+    )
+    return [
+      `        ${swiftString(name)}: Block(`,
+      ...(props.length === 0
+        ? ['            props: [:],']
+        : ['            props: [', ...props, '            ],']),
+      `            required: ${strings(block.required)},`,
+      `            exactlyOne: ${strings(block.exactlyOne ?? [])}, children: .${block.children}),`,
+    ]
+  })
+  const limits = Object.keys(spec.limits).map(
+    name => `        ${swiftString(name)}: ${most(name)},`,
+  )
+  const lines = [
+    ...header(`capabilities/${spec.capability}.json`),
+    '',
+    '@testable import Heimdall',
+    '',
+    ...comment(
+      ["ui.json's blocks, icons and limits, for the tests to compare with what's written by hand."],
+      '',
+    ),
+    'enum UISpec {',
+    '    struct Block {',
+    '        let props: [String: PropType]',
+    '        let required: Set<String>',
+    '        let exactlyOne: Set<String>',
+    '        let children: ChildRule',
+    '    }',
+    '',
+    '    static let blocks: [String: Block] = [',
+    ...blocks,
+    '    ]',
+    '',
+    '    static let icons: Set<String> = [',
+    ...set(spec.icons),
+    '    ]',
+    '',
+    '    static let limits: [String: Int] = [',
+    ...limits,
+    '    ]',
+    '}',
+  ]
+  return `${lines.join('\n')}\n`
 }

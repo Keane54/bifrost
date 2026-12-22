@@ -247,6 +247,19 @@ package enum ModuleCall: Sendable, Equatable {
         return .failure(.unknownCall)
     }
 
+    // The permission the call needs, or nil for one that needs none, by its spec, so serve can't
+    // miss a call.
+    package var permission: ModulePermission? {
+        switch self {
+        case .storage(let call): StorageCall.permission(of: call.name)
+        case .notify(let call): NotifyCall.permission(of: call.name)
+        case .bifrostData(let call): BifrostDataCall.permission(of: call.name)
+        case .jobs(let call): JobsCall.permission(of: call.name)
+        case .discuss(let call): DiscussCall.permission(of: call.name)
+        case .slack(let call): SlackCall.permission(of: call.name)
+        }
+    }
+
     // The chosen target the call reads, which the router checks the user chose for the module
     // before anything else happens to the call.
     package var target: CallTarget? {
@@ -284,10 +297,28 @@ package enum ModuleCall: Sendable, Equatable {
         }
     }
 
-    // Hands the call to its capability's service and encodes the answer. Nothing awaits before
-    // the service starts, so it runs in the same main-actor turn as the router's last check.
+    // Hands the call to its capability's service and encodes the answer, for a module that's on and
+    // allowed to make it. Nothing awaits before the service starts, so it runs in the same
+    // main-actor turn as this check. A service can wait, and the user can turn the module or the
+    // permission off meanwhile, so an answer that needed the permission is checked once more and
+    // dropped rather than handed over. A null says nothing, and what the call did is done, so that
+    // one goes through.
     @MainActor
     package func serve(with services: CapabilityServices, module: CallingModule) async
+        -> Result<WireValue, CallRefusal>
+    {
+        guard module.isOn() else { return .failure(.moduleOff) }
+        if let permission, !module.allows(permission) { return .failure(.notAllowed) }
+        let answer = await dispatch(services, module)
+        if let permission, case .success(let value) = answer, value != .null {
+            guard module.isOn() else { return .failure(.moduleOff) }
+            guard module.allows(permission) else { return .failure(.notAllowed) }
+        }
+        return answer
+    }
+
+    @MainActor
+    private func dispatch(_ services: CapabilityServices, _ module: CallingModule) async
         -> Result<WireValue, CallRefusal>
     {
         switch self {
@@ -309,7 +340,8 @@ package enum ModuleCall: Sendable, Equatable {
 
 // Every capability's service, which the router hands each call to: the core's services for a real
 // run, or a sample run's samples, which hold no link to a real one. A spec with no calls, such as
-// links.json, still has its service here, so each set says what it holds for every capability.
+// links.json, still has its service here, so each set says what it holds for every capability. Only
+// a spec with no permissions either, such as ui.json, has none.
 package struct CapabilityServices: Sendable {
     package let storage: any StorageCalls
     package let notify: any NotifyCalls
@@ -331,20 +363,41 @@ package struct CapabilityServices: Sendable {
         self.slack = slack
         self.links = links
     }
+
+    // Every service in core.json's order, so each lifecycle event reaches them all.
+    package var all: [any CapabilityService] {
+        [storage, notify, bifrostData, jobs, discuss, slack, links]
+    }
 }
 
 // What this build implements for modules, which every code line hands the module: each capability
 // at the revision wire.lock.json gives it, with each call's wire name and the arg keys its parse
-// takes. catalogue.json holds the same inventory.
+// takes, and the limits a module sizes what it sends by. catalogue.json holds the same inventory.
 extension HostInventory {
     package static let current = HostInventory(capabilities: [
         "storage": Capability(
-            revision: 1, calls: ["storage.get": ["key"], "storage.set": ["key", "value"]]),
-        "notify": Capability(revision: 1, calls: ["notify": ["body", "title"]]),
+            revision: 1,
+            calls: ["storage.get": ["key"], "storage.set": ["key", "value"]],
+            limits: ["storageBytes": 1_048_576, "storageKey": 64]),
+        "notify": Capability(
+            revision: 1,
+            calls: ["notify": ["body", "title"]],
+            limits: ["notifyTitle": 80, "notifyBody": 300]),
         "bifrost-data": Capability(
-            revision: 1, calls: ["sessions.list": [], "usage.get": [], "serviceStatus.get": []]),
-        "jobs": Capability(revision: 2, calls: ["llm.job": ["input", "json", "prompt"]]),
-        "discuss": Capability(revision: 1, calls: ["discuss.request": ["cards", "title"]]),
+            revision: 2, calls: ["sessions.list": [], "usage.get": [], "serviceStatus.get": []]),
+        "jobs": Capability(
+            revision: 2,
+            calls: ["llm.job": ["input", "json", "prompt"]],
+            limits: ["jobPrompt": 8_000, "jobInput": 24_000]),
+        "discuss": Capability(
+            revision: 1,
+            calls: ["discuss.request": ["cards", "title"]],
+            limits: [
+                "discussTitle": 80,
+                "discussCards": 8,
+                "discussLabel": 40,
+                "discussText": 4_000,
+            ]),
         "slack": Capability(
             revision: 1,
             calls: [
@@ -352,7 +405,20 @@ extension HostInventory {
                 "slack.history": ["channel", "limit"],
                 "slack.thread": ["channel", "ts"],
                 "slack.user": ["id"],
-            ]),
+            ],
+            limits: ["slackHistory": 50, "slackHistoryDefault": 30]),
         "links": Capability(revision: 1),
+        "ui": Capability(
+            revision: 1,
+            limits: [
+                "nodes": 5_000,
+                "depth": 24,
+                "opsPerBatch": 20_000,
+                "longText": 8_000,
+                "shortText": 200,
+                "fieldMax": 10_000,
+                "textBudget": 400_000,
+                "codeBytes": 4_194_304,
+            ]),
     ])
 }

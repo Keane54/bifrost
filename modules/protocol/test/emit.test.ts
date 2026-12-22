@@ -325,6 +325,14 @@ test('theCatalogueListsEachCallByItsPathWithItsHistory', () => {
     revision: 2,
     permissions: { 'notes-read': { since: 1 }, 'notes-tidy': { since: 1 } },
     calls: ['bifrost.notes.list', 'bifrost.notes.write', 'bifrost.notes.tidy'],
+    limits: {
+      noteTitle: [{ since: 1, value: 80 }],
+      noteBody: [{ since: 1, value: 300 }],
+      notePrompt: [{ since: 1, value: 8000 }],
+      noteLabel: [{ since: 1, value: 40 }],
+      noteList: [{ since: 2, value: 50 }],
+      noteListDefault: [{ since: 2, value: 30 }],
+    },
   })
   // The TypeScript export holds the same catalogue.
   const ts = files.get('modules/framework/src/client/generated/catalogue.ts') ?? ''
@@ -363,20 +371,33 @@ test('eachCapabilityGoesByItsSpecsTitleOrItsName', () => {
 
 // The inventory is what a build made from the specs hands every module: each capability at the
 // lock's revision, so notes at 2, with each call's arg keys sorted rather than in its client's
-// order, as the code line sorts them. catalogue.json holds it, the Swift writes the same value as
-// HostInventory.current, and the harness takes the catalogue's rather than writing its own.
+// order, as the code line sorts them, and each limit its client can read. catalogue.json holds it,
+// the Swift writes the same value as HostInventory.current, and the harness takes the catalogue's
+// rather than writing its own.
 test('theInventoryIsEachCapabilityAtTheLocksRevisionWithItsCallsArgKeys', () => {
   const json = JSON.parse(files.get('modules/framework/src/client/generated/catalogue.json') ?? '')
   assert.deepEqual(json.inventory, {
     schema: 1,
     capabilities: {
-      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] } },
+      storage: {
+        revision: 1,
+        calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] },
+        limits: { storageBytes: 1048576, storageKey: 64 },
+      },
       notes: {
         revision: 2,
         calls: {
           'notes.list': ['limit'],
           'notes.write': ['body', 'cards', 'parent', 'title', 'topic'],
           'notes.tidy': ['json', 'prompt', 'state', 'topic'],
+        },
+        limits: {
+          noteTitle: 80,
+          noteBody: 300,
+          notePrompt: 8000,
+          noteLabel: 40,
+          noteList: 50,
+          noteListDefault: 30,
         },
       },
       slack: {
@@ -387,11 +408,12 @@ test('theInventoryIsEachCapabilityAtTheLocksRevisionWithItsCallsArgKeys', () => 
           'slack.thread': ['channel', 'ts'],
           'slack.user': ['id'],
         },
+        limits: { slackHistory: 50, slackHistoryDefault: 30 },
       },
-      board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] } },
+      board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] }, limits: {} },
     },
   })
-  // The Swift holds each capability at the same revision with the same calls and keys.
+  // The Swift holds each capability at the same revision with the same calls, keys and limits.
   const swift =
     files.get(
       'Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' + 'Capabilities.generated.swift',
@@ -400,13 +422,16 @@ test('theInventoryIsEachCapabilityAtTheLocksRevisionWithItsCallsArgKeys', () => 
   assert.ok(start > 0)
   const current = swift.slice(start)
   const quoted = (text: string) => `"${text}"`
-  for (const [name, { revision, calls }] of Object.entries(json.inventory.capabilities) as [
+  for (const [name, { revision, calls, limits }] of Object.entries(json.inventory.capabilities) as [
     string,
-    { revision: number; calls: Record<string, string[]> },
+    { revision: number; calls: Record<string, string[]>; limits: Record<string, number> },
   ][]) {
     assert.match(current, new RegExp(`${quoted(name)}: Capability\\(\\s*revision: ${revision}\\b`))
     for (const [wire, keys] of Object.entries(calls)) {
       assert.ok(current.includes(`${quoted(wire)}: [${keys.map(quoted).join(', ')}]`), wire)
+    }
+    for (const [limit, value] of Object.entries(limits)) {
+      assert.ok(current.replaceAll('_', '').includes(`${quoted(limit)}: ${value}`), limit)
     }
   }
   assert.match(current, /\n {4}package static let current = HostInventory\(capabilities: \[\n/)
@@ -473,17 +498,46 @@ test('onlyACallAboveTheBaselineWaitsForTheHost', () => {
   )
 })
 
+// The calls of an inventory without its limits, as the SDK's baseline holds them.
+function callsOnly(capabilities: Record<string, { limits: unknown }>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(capabilities).map(([name, { limits: _limits, ...rest }]) => [name, rest]),
+  )
+}
+
 // The baseline the SDK assumes for a host that sends no inventory is the inventory as the
 // baseline had it: each capability at its baseline revision with only the calls it had by then,
 // each with the arg keys it took then, sorted. So the fixture's has notes at 1 without notes.list.
+// Its limits are a table of their own, without the two notes.list brought.
 test('theBaselineIsTheInventoryAsTheBaselineHadIt', async () => {
   const made = await imported(clientFile(files, 'baseline.ts'))
   const inventory = JSON.parse(clientFile(files, 'catalogue.json')).inventory
   assert.equal(made.inventorySchema, inventory.schema)
   const { notes, ...rest } = inventory.capabilities
   const { 'notes.list': _list, ...older } = notes.calls
-  assert.deepEqual(made.baseline, { ...rest, notes: { revision: 1, calls: older } })
-  assert.deepEqual(Object.keys(made).sort(), ['baseline', 'inventorySchema'])
+  assert.deepEqual(made.baseline, {
+    ...callsOnly(rest),
+    notes: { revision: 1, calls: older },
+  })
+  assert.deepEqual(Object.keys(made).sort(), [
+    'baseline',
+    'baselineLimits',
+    'inventorySchema',
+    'limitCapabilities',
+  ])
+  const { noteList: _most, noteListDefault: _usual, ...noteLimits } = notes.limits
+  assert.deepEqual(made.baselineLimits, {
+    ...rest.storage.limits,
+    ...noteLimits,
+    ...rest.slack.limits,
+  })
+  assert.ok(Object.isFrozen(made.baselineLimits))
+  // Each limit says whose entry in the inventory gives it, the later two included.
+  const owners = made.limitCapabilities as Record<string, string>
+  assert.equal(owners.noteList, 'notes')
+  assert.equal(owners.slackHistory, 'slack')
+  assert.match(clientFile(files, 'baseline.ts'), /\n {2}readonly noteList\?: number\n/)
+  assert.match(clientFile(files, 'baseline.ts'), /\n {2}readonly noteTitle: number\n/)
   // Every capability the specs have can be named, whether or not the baseline has it.
   assert.ok(
     clientFile(files, 'baseline.ts').includes(
@@ -499,7 +553,10 @@ test('withTheLockAsTheBaselineNothingWaits', async () => {
   const made = outputs(loadSpecs(good), goodLock, noBaseline)
   for (const [path, text] of made) assert.deepEqual(guarded(text), [], path)
   const { baseline } = await imported(clientFile(made, 'baseline.ts'))
-  assert.deepEqual(baseline, JSON.parse(clientFile(made, 'catalogue.json')).inventory.capabilities)
+  assert.deepEqual(
+    baseline,
+    callsOnly(JSON.parse(clientFile(made, 'catalogue.json')).inventory.capabilities),
+  )
   // A capability the baseline doesn't have yet, as one added since would be, has every call
   // waiting for the host, and isn't in the baseline at all.
   const { board: _board, ...older } = fixtureBaseline
@@ -806,6 +863,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     },
     formats: {},
     enums: {},
+    openEnums: [],
     limits: {},
     buckets: {},
     refusals: {},
@@ -813,6 +871,9 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     calls: {},
     samples: {},
     examples: [],
+    blocks: {},
+    icons: [],
+    signals: {},
   }
   const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
   const made = outputs(specs, planLock({ ...goodLock, capabilities: {} }, specs).lock, noReleases)
@@ -843,12 +904,13 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     revision: 1,
     permissions: { 'open-pins': { since: 1 } },
     calls: [],
+    limits: {},
   })
   assert.deepEqual(catalogue.calls, {})
   // And the inventory says this build has it, with no calls.
   assert.deepEqual(catalogue.inventory, {
     schema: 1,
-    capabilities: { pins: { revision: 1, calls: {} } },
+    capabilities: { pins: { revision: 1, calls: {}, limits: {} } },
   })
   const shared =
     made.get(

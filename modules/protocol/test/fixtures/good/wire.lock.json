@@ -1,6 +1,6 @@
 {
   "generatedBy": "node modules/protocol/generate.ts",
-  "lockVersion": 2,
+  "lockVersion": 3,
   "core": {
     "revision": 1,
     "sha256": "bbd0c6ee225fa40a1bbeb50ee3efd2d9b27352681abd72397667f376eea5280d",

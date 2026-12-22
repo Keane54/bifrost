@@ -9,7 +9,21 @@
       "calls": [
         "bifrost.storage.get",
         "bifrost.storage.set"
-      ]
+      ],
+      "limits": {
+        "storageBytes": [
+          {
+            "since": 1,
+            "value": 1048576
+          }
+        ],
+        "storageKey": [
+          {
+            "since": 1,
+            "value": 64
+          }
+        ]
+      }
     },
     "notes": {
       "title": "notes",
@@ -26,7 +40,45 @@
         "bifrost.notes.list",
         "bifrost.notes.write",
         "bifrost.notes.tidy"
-      ]
+      ],
+      "limits": {
+        "noteTitle": [
+          {
+            "since": 1,
+            "value": 80
+          }
+        ],
+        "noteBody": [
+          {
+            "since": 1,
+            "value": 300
+          }
+        ],
+        "notePrompt": [
+          {
+            "since": 1,
+            "value": 8000
+          }
+        ],
+        "noteLabel": [
+          {
+            "since": 1,
+            "value": 40
+          }
+        ],
+        "noteList": [
+          {
+            "since": 2,
+            "value": 50
+          }
+        ],
+        "noteListDefault": [
+          {
+            "since": 2,
+            "value": 30
+          }
+        ]
+      }
     },
     "slack": {
       "title": "Slack",
@@ -41,7 +93,21 @@
         "bifrost.slack.history",
         "bifrost.slack.thread",
         "bifrost.slack.user"
-      ]
+      ],
+      "limits": {
+        "slackHistory": [
+          {
+            "since": 1,
+            "value": 50
+          }
+        ],
+        "slackHistoryDefault": [
+          {
+            "since": 1,
+            "value": 30
+          }
+        ]
+      }
     },
     "board": {
       "title": "board",
@@ -54,7 +120,8 @@
       "calls": [
         "bifrost.cards",
         "bifrost.size"
-      ]
+      ],
+      "limits": {}
     }
   },
   "calls": {
@@ -272,6 +339,10 @@
             "key",
             "value"
           ]
+        },
+        "limits": {
+          "storageBytes": 1048576,
+          "storageKey": 64
         }
       },
       "notes": {
@@ -293,6 +364,14 @@
             "state",
             "topic"
           ]
+        },
+        "limits": {
+          "noteTitle": 80,
+          "noteBody": 300,
+          "notePrompt": 8000,
+          "noteLabel": 40,
+          "noteList": 50,
+          "noteListDefault": 30
         }
       },
       "slack": {
@@ -310,6 +389,10 @@
           "slack.user": [
             "id"
           ]
+        },
+        "limits": {
+          "slackHistory": 50,
+          "slackHistoryDefault": 30
         }
       },
       "board": {
@@ -319,7 +402,8 @@
             "filter"
           ],
           "board.size": []
-        }
+        },
+        "limits": {}
       }
     }
   },

@@ -9,6 +9,7 @@ import type {
   Usage,
   UsageWindow,
 } from '../../client/generated/bifrost-data.ts'
+import { callText } from '../call-text.ts'
 
 // A call of bifrost-data.json as Bifrost reads it (parse in BifrostData.generated.swift).
 export type BifrostDataParsedCall =
@@ -89,7 +90,7 @@ function readSession(value: unknown): Session | undefined {
   const fields = exactFields(value, ['name', 'state', 'folder', 'branch'])
   if (fields === undefined) return undefined
   const name = str(fields.name)
-  const state = oneOf(fields.state, ['working', 'needs-you', 'error', 'idle', 'parked'] as const)
+  const state = text(fields.state, 1, 40, [])
   const folder = str(fields.folder)
   const branch = nullable(fields.branch, str)
   if (
@@ -108,7 +109,7 @@ function readSession(value: unknown): Session | undefined {
 function readUsage(value: unknown): Usage | undefined {
   const fields = exactFields(value, ['source', 'updatedAt', 'fiveHour', 'sevenDay'])
   if (fields === undefined) return undefined
-  const source = oneOf(fields.source, ['account', 'session'] as const)
+  const source = text(fields.source, 1, 40, [])
   const updatedAt = time(fields.updatedAt)
   const fiveHour = nullable(fields.fiveHour, readUsageWindow)
   const sevenDay = nullable(fields.sevenDay, readUsageWindow)
@@ -221,6 +222,16 @@ function time(value: unknown): number | undefined {
 
 function oneOf<T extends string>(value: unknown, values: readonly T[]): T | undefined {
   return values.find(each => each === value)
+}
+
+// Text a call sends, refused rather than cleaned (callText).
+function text(
+  value: unknown,
+  min: number,
+  max: number,
+  allowed: readonly number[],
+): string | undefined {
+  return callText(value, min, max, allowed) ?? undefined
 }
 
 // An array of up to most items, each read with read, and with unique no two holding the

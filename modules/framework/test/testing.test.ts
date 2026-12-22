@@ -14,7 +14,7 @@ import { describe, test, vi } from 'vitest'
 import { loadSpecs } from '../../protocol/src/check.ts'
 import { checkRequires, ManifestError } from '../src/build/manifest.ts'
 import { limits } from '../src/client/calls.ts'
-import { baseline } from '../src/client/generated/baseline.ts'
+import { baseline, baselineLimits } from '../src/client/generated/baseline.ts'
 import type {
   Catalogue,
   CatalogueCall,
@@ -530,6 +530,32 @@ test('theLinkRulesMatchHeimdall', () => {
 const refusal = (code: string) => ({
   code,
   message: refusalTexts[code as keyof typeof refusalTexts],
+})
+
+// A state and a source this SDK doesn't know, as a later Bifrost could answer with, reach the
+// module as the strings they are, while a closed enum still takes only its own values.
+test('aModuleSeesAStateItDoesntKnow', async () => {
+  const sessions = [{ branch: null, folder: '/work', name: 'Notes', state: 'waiting-for-review' }]
+  const usage = { source: 'team', updatedAt: 1, fiveHour: null, sevenDay: null }
+  const answer = sampleAnswers({
+    version: 1,
+    calls: { 'sessions.list': sessions, 'usage.get': usage },
+  })
+  assert.deepEqual(await answer('sessions.list', {}), sessions)
+  assert.deepEqual(await answer('usage.get', {}), usage)
+  const service = { id: 'a', name: 'A', since: null, checkedAt: null, incidents: [] }
+  assert.throws(() =>
+    sampleAnswers({
+      version: 1,
+      calls: { 'serviceStatus.get': [{ ...service, level: 'wobbly' }] },
+    }),
+  )
+  assert.throws(() =>
+    sampleAnswers({
+      version: 1,
+      calls: { 'sessions.list': [{ ...sessions[0], state: 'x'.repeat(41) }] },
+    }),
+  )
 })
 
 test('sampleAnswersServeStorageAndCalls', async () => {
@@ -1386,18 +1412,32 @@ const fixtureOperations = `
 // the generated inventory, and at the framework baseline it's the baseline the SDK assumes.
 test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   assert.deepEqual(inventoryAt(revisionsOf(catalogue)), hostInventory)
-  assert.deepEqual(inventoryAt(catalogue.baselines[1]), { schema: 1, capabilities: baseline })
+  // The framework's own baseline holds the calls and the limits apart.
+  const assumed = Object.entries(inventoryAt(catalogue.baselines[1]).capabilities)
+  assert.deepEqual(
+    Object.fromEntries(assumed.map(([name, { revision, calls }]) => [name, { revision, calls }])),
+    baseline,
+  )
+  assert.deepEqual(Object.assign({}, ...assumed.map(([, each]) => each.limits)), baselineLimits)
   assert.deepEqual(inventoryAt({ storage: 1, links: 1 }), {
     schema: 1,
     capabilities: {
-      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] } },
-      links: { revision: 1, calls: {} },
+      storage: {
+        revision: 1,
+        calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] },
+        limits: { storageBytes: 1048576, storageKey: 64 },
+      },
+      links: { revision: 1, calls: {}, limits: {} },
     },
   })
   // A capability left out, or left undefined, is one that Bifrost doesn't have, and llm.job came at
   // jobs 1, so a Bifrost on jobs 1 has it.
   assert.deepEqual(inventoryAt({ jobs: 1, slack: undefined }).capabilities, {
-    jobs: { revision: 1, calls: { 'llm.job': ['input', 'json', 'prompt'] } },
+    jobs: {
+      revision: 1,
+      calls: { 'llm.job': ['input', 'json', 'prompt'] },
+      limits: { jobPrompt: 8000, jobInput: 24000 },
+    },
   })
 
   // A release row's revisions go straight in, and the fixture's first release, on notes 1, has
@@ -1409,6 +1449,7 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
     'notes.tidy',
     'notes.write',
   ])
+  assert.ok(!('noteList' in (notesAt(first).capabilities.notes?.limits ?? {})))
   assert.deepEqual(notesAt(second), fixtureCatalogue.inventory)
 
   // The catalogue can't say what a capability it doesn't know, or a later revision, would have.

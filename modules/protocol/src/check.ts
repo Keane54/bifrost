@@ -9,7 +9,7 @@ import { camel, parseClient, sdkRoot } from './model.ts'
 import type { PatternAtom } from './pattern.ts'
 import { parsePattern } from './pattern.ts'
 import type { Core, Field, Spec, Specs, ValueForm } from './spec.ts'
-import { primitives } from './spec.ts'
+import { childRules, plainProps, primitives } from './spec.ts'
 import type { Forms, Way } from './values.ts'
 import { codePoint, isHidden, valueProblem } from './values.ts'
 
@@ -64,9 +64,9 @@ function quoted(text: string): string {
 const names = {
   // Spec files, permissions and refusal codes.
   kebab: /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/,
-  // Formats, limits, buckets, args, fields, samples, examples and fit functions.
+  // Formats, limits, buckets, args, fields, samples, examples, fit functions, props and signals.
   lower: /^[a-z][A-Za-z0-9]*$/,
-  // Types, enums and Swift type names.
+  // Types, enums, blocks and Swift type names.
   upper: /^[A-Z][A-Za-z0-9]*$/,
   // A call's wire name, such as storage.get.
   call: /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/,
@@ -239,6 +239,7 @@ interface Scope {
   permissions: Map<string, Obj>
   formats: Set<string>
   enums: Map<string, string[]>
+  openEnums: Set<string>
   types: Map<string, string[]>
   buckets: Set<string>
   // What the value checks read once everything above has passed.
@@ -314,6 +315,9 @@ const specKeys = [
   'examples',
   'caps',
 ]
+// The keys only the spec named uiSpec takes, as there's one set of blocks and one of signals.
+const uiSpec = 'ui'
+const uiKeys = ['blocks', 'icons', 'signals']
 const permissionKeys = ['tier', 'approved', 'title', 'target', 'swift']
 const targetKeys = ['kind', 'format', 'most', 'chosenBy', 'refusal']
 const callKeys = [
@@ -387,7 +391,15 @@ function fillSpec(raw: Obj): Spec {
     doc: raw.doc,
     permissions: raw.permissions ?? {},
     formats: raw.formats ?? {},
-    enums: raw.enums ?? {},
+    enums: Object.fromEntries(
+      Object.entries((raw.enums ?? {}) as Obj).map(([name, each]) => [
+        name,
+        enumParts(each).values,
+      ]),
+    ),
+    openEnums: Object.entries((raw.enums ?? {}) as Obj)
+      .filter(([, each]) => enumParts(each).open)
+      .map(([name]) => name),
     limits: raw.limits ?? {},
     buckets: raw.buckets ?? {},
     refusals: raw.refusals ?? {},
@@ -395,8 +407,18 @@ function fillSpec(raw: Obj): Spec {
     calls: raw.calls ?? {},
     samples: raw.samples ?? {},
     examples: raw.examples ?? [],
+    blocks: raw.blocks ?? {},
+    icons: raw.icons ?? [],
+    signals: raw.signals ?? {},
     caps: raw.caps ?? [],
   } as Spec
+}
+
+// An enum's values, from a plain list or from {"values": [...], "open": true}.
+function enumParts(raw: unknown): { values: unknown; open: boolean } {
+  return isObject(raw)
+    ? { values: raw.values, open: raw.open === true }
+    : { values: raw, open: false }
 }
 
 // A file's JSON object, with its raw text held to plain ASCII: any other character has to be a
@@ -495,7 +517,9 @@ interface CoreParts {
 
 function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
   check.object([], core, 'core.json', coreKeys, coreNeeds)
-  const capabilities = codes(check, core, 'capabilities', 'spec')
+  const capabilities = codes(check, core, 'capabilities', 'spec', (name, path) => {
+    if (name === 'core') check.fail(path, `"core" is what the lock calls core.json's own entry`)
+  })
   const hostRefusals = codes(check, core, 'hostRefusals', 'refusal', (code, path) => {
     define(check, 'refusal', 'refusal', code, path)
   })
@@ -547,6 +571,7 @@ function emptyScope(check: FileCheck): Scope {
     permissions: new Map(),
     formats: new Set(),
     enums: new Map(),
+    openEnums: new Set(),
     types: new Map(),
     buckets: new Set(),
     atoms: new Map(),
@@ -800,7 +825,8 @@ function checkSpec(
   unknownCalls: UnknownCalls,
 ): void {
   const before = check.count()
-  check.object([], spec, 'a spec', specKeys, ['capability', 'doc'])
+  const keys = name === uiSpec ? [...specKeys, ...uiKeys] : specKeys
+  check.object([], spec, 'a spec', keys, ['capability', 'doc'])
   if (has(spec, 'capability') && spec.capability !== name) {
     check.fail(['capability'], `needs to be "${name}", the spec's file name`)
   }
@@ -826,6 +852,7 @@ function checkSpec(
   scope.refusals = new Set([...core.refusals, ...checkRefusals(scope, spec.refusals, define)])
   checkCaps(scope, spec.caps, define)
   forms(scope, spec, define)
+  if (name === uiSpec) checkUI(scope, spec)
 
   const permissions = check.entries(['permissions'], spec.permissions, 'permission', names.kebab)
   for (const [id, raw] of permissions) {
@@ -928,13 +955,16 @@ function checkSpec(
 
 // Heimdall refuses what a module sends rather than cutting it, so kept text, which Bifrost cuts to
 // fit, can't be in an arg or in any type an arg reaches, through lists, nullables, maps and the
-// fields of each type.
+// fields of each type. Nor can an open enum, whose reader takes values this build doesn't know.
 function checkArgTexts(scope: Scope, calls: unknown): void {
   if (!isObject(calls)) return
   const reached = new Set<string>()
   const visit = (form: unknown, path: Path): void => {
     if (typeof form === 'string') {
       if (scope.fields.has(form)) reach(form)
+      if (scope.openEnums.has(form)) {
+        scope.check.fail(path, `"${form}" is open, so it can only be in what Bifrost answers`)
+      }
       return
     }
     if (!isObject(form)) return
@@ -1059,9 +1089,18 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
     else scope.atoms.set(format, read.atoms)
   }
 
-  for (const [enumName, values] of check.entries(['enums'], spec.enums, 'enum', names.upper)) {
+  for (const [enumName, raw] of check.entries(['enums'], spec.enums, 'enum', names.upper)) {
     const path = ['enums', enumName]
     define(check, 'form', 'enum', enumName, path)
+    let values = raw
+    if (isObject(raw)) {
+      check.object(path, raw, 'an open enum', ['values', 'open'], ['values', 'open'])
+      if (has(raw, 'open') && raw.open !== true) {
+        check.fail([...path, 'open'], 'can only be true, as a plain list is a closed enum')
+      }
+      values = raw.values
+      scope.openEnums.add(enumName)
+    }
     const list: unknown[] = Array.isArray(values) ? values : []
     scope.enums.set(
       enumName,
@@ -1105,6 +1144,122 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
         )
       }
       checkForm(scope, [...path, 'fields', field], form, 'field')
+    }
+  }
+}
+
+// The building blocks, icons and signals of ui.json, which the handwritten Swift and TypeScript are
+// tested against.
+function checkUI(scope: Scope, spec: Obj): void {
+  const { check } = scope
+  if (has(spec, 'icons')) nameList(check, ['icons'], spec.icons, 1)
+  for (const [name, raw] of check.entries(['blocks'], spec.blocks, 'block', names.upper)) {
+    const path = ['blocks', name]
+    const keys = ['props', 'required', 'exactlyOne', 'children']
+    const block = check.object(path, raw, 'a block', keys, ['props', 'required', 'children'])
+    if (block === undefined) continue
+    const props = check.entries([...path, 'props'], block.props, 'prop', names.lower)
+    for (const [prop, form] of props) checkProp(scope, [...path, 'props', prop], form)
+    const known = new Set(props.map(([prop]) => prop))
+    for (const [key, least] of [
+      ['required', 0],
+      ['exactlyOne', 2],
+    ] as const) {
+      if (!has(block, key)) continue
+      const listed = nameList(check, [...path, key], block[key], least)
+      listed.forEach((prop, place) => {
+        if (!known.has(prop)) {
+          check.fail([...path, key, place], `"${prop}" isn't a prop of the block`)
+        }
+      })
+    }
+    if (!(childRules as readonly unknown[]).includes(block.children)) {
+      check.fail([...path, 'children'], 'needs to be "none", "text" or "blocks"')
+    }
+  }
+  for (const [name, form] of check.entries(['signals'], spec.signals, 'signal', names.lower)) {
+    checkSignal(check, ['signals', name], form)
+  }
+}
+
+// A list of at least so many different names, each as an enum's value can be.
+function nameList(check: FileCheck, path: Path, value: unknown, least: number): string[] {
+  const good = (each: unknown) => typeof each === 'string' && names.enumValue.test(each)
+  if (
+    !Array.isArray(value) ||
+    value.length < least ||
+    !value.every(good) ||
+    new Set(value).size !== value.length
+  ) {
+    const most = least === 0 ? '' : `, ${least} or more`
+    check.fail(path, `needs to be a list of different names${most}`)
+    return []
+  }
+  return value
+}
+
+const propKinds = ['text', 'line', 'int', 'choice', 'options']
+
+function checkProp(scope: Scope, path: Path, form: unknown): void {
+  const { check } = scope
+  if ((plainProps as readonly unknown[]).includes(form)) return
+  const kinds = isObject(form) ? propKinds.filter(kind => has(form, kind)) : []
+  if (!isObject(form) || kinds.length !== 1) {
+    const plain = plainProps.map(kind => `"${kind}"`).join(', ')
+    const listed = propKinds.map(kind => `"${kind}"`).join(', ')
+    check.fail(path, `needs to be one of ${plain}, or an object with one of ${listed}`)
+    return
+  }
+  const kind = kinds[0]
+  const at = [...path, kind]
+  check.object(path, form, `a ${kind} prop`, kind === 'text' ? ['text', 'lines'] : [kind])
+  if (kind === 'text') {
+    limitNamed(scope, at, form.text, 'value')
+    if (has(form, 'lines') && form.lines !== true) {
+      check.fail([...path, 'lines'], 'can only be true, or left out')
+    }
+  } else if (kind === 'choice') {
+    nameList(check, at, form.choice, 1)
+  } else {
+    const ends = form[kind]
+    const good =
+      Array.isArray(ends) &&
+      ends.length === 2 &&
+      ends.every(end => Number.isSafeInteger(end) && end >= 0) &&
+      ends[0] <= ends[1]
+    if (!good) check.fail(at, 'needs to be [lowest, highest], whole numbers from 0')
+  }
+}
+
+const isStringList = (form: unknown) => isObject(form) && form.list === 'string'
+
+// A signal's value: "null", "string", {"list": "string"}, or an object of keys.
+function checkSignal(check: FileCheck, path: Path, form: unknown): void {
+  if (form === 'null' || form === 'string') return
+  if (isObject(form) && has(form, 'list')) {
+    check.object(path, form, 'a list', ['list'])
+    if (!isStringList(form)) check.fail([...path, 'list'], 'can only be "string"')
+    return
+  }
+  if (!isObject(form) || Object.keys(form).length === 0) {
+    check.fail(path, 'needs to be "null", "string", {"list": "string"} or an object of keys')
+    return
+  }
+  for (const [key, inner] of check.entries(path, form, 'key', names.lower)) {
+    const at = [...path, key]
+    if (key === 'only' || key === 'optional') {
+      check.fail(at, `a key can't be called "${key}", which says what a key holds`)
+      continue
+    }
+    if (inner === 'string') continue
+    const only = isObject(inner) && inner.only === true && !has(inner, 'list')
+    if (!isObject(inner) || (!only && (has(inner, 'only') || !isStringList(inner)))) {
+      check.fail(at, 'needs to be "string", {"list": "string"} or {"only": true}')
+      continue
+    }
+    check.object(at, inner, 'a key', [only ? 'only' : 'list', 'optional'])
+    if (has(inner, 'optional') && inner.optional !== true) {
+      check.fail([...at, 'optional'], 'can only be true, or left out')
     }
   }
 }

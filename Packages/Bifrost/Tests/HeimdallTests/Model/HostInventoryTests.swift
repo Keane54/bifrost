@@ -15,7 +15,8 @@ extension HostInventory {
     func with(_ name: String, at revision: Int) -> HostInventory {
         var capabilities = self.capabilities
         if let capability = capabilities[name] {
-            capabilities[name] = Capability(revision: revision, calls: capability.calls)
+            capabilities[name] = Capability(
+                revision: revision, calls: capability.calls, limits: capability.limits)
         }
         return HostInventory(capabilities: capabilities)
     }
@@ -81,10 +82,12 @@ private struct RequiresTable {
         var found: [String: HostInventory.Capability] = [:]
         for (name, value) in capabilities {
             guard case .object(let fields) = value, let revision = fields["revision"],
-                case .object(let calls)? = fields["calls"]
+                case .object(let calls)? = fields["calls"],
+                case .object(let limits)? = fields["limits"]
             else { throw Unreadable() }
             found[name] = HostInventory.Capability(
-                revision: try whole(revision), calls: try calls.mapValues(strings))
+                revision: try whole(revision), calls: try calls.mapValues(strings),
+                limits: try limits.mapValues(whole))
         }
         return HostInventory(capabilities: found)
     }
@@ -204,12 +207,14 @@ struct HostInventoryTests {
         let small = HostInventory(capabilities: [
             "links": .init(revision: 1),
             "storage": .init(
-                revision: 1, calls: ["storage.set": ["value", "key"], "storage.get": ["key"]]),
+                revision: 1, calls: ["storage.set": ["value", "key"], "storage.get": ["key"]],
+                limits: ["storageKey": 64, "storageBytes": 1_048_576]),
         ])
         #expect(
             try line(small.wire)
-                == #"{"capabilities":{"links":{"calls":{},"revision":1},"storage":{"calls":"#
-                + #"{"storage.get":["key"],"storage.set":["key","value"]},"revision":1}},"#
+                == #"{"capabilities":{"links":{"calls":{},"limits":{},"revision":1},"#
+                + #""storage":{"calls":{"storage.get":["key"],"storage.set":["key","value"]},"#
+                + #""limits":{"storageBytes":1048576,"storageKey":64},"revision":1}},"#
                 + #""schema":1}"#)
         let empty = try line(HostInventory(capabilities: [:]).wire)
         #expect(empty == #"{"capabilities":{},"schema":1}"#)
@@ -229,7 +234,7 @@ struct HostInventoryTests {
     @Test func currentIsWhatTheLockSays() throws {
         let locked = try LockedCapability.read()
         let current = HostInventory.current
-        #expect(locked.count >= 7)
+        #expect(locked.count >= 8)
         #expect(Set(current.capabilities.keys) == Set(locked.keys))
         for (name, entry) in locked {
             let has = current.capabilities[name]
