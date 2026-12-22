@@ -20,6 +20,8 @@
   .sub { color:#a8a8a8; font-size:15px; max-width:80ch; margin-bottom:16px; }
   .lead { color:#b4b4b4; margin-bottom:14px; max-width:84ch; }
   code { font-family:var(--mono); font-size:12.5px; color:var(--cyan); overflow-wrap:anywhere; }
+  a { color:var(--cyan); }
+  a:focus-visible, .fig:focus-visible, .scroll:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
   a.g { color:inherit; text-decoration:underline dotted rgba(255,255,255,.38); text-underline-offset:3px; }
   a.g:hover { color:var(--strong); text-decoration-color:var(--cyan); }
   .toc { margin:0 0 24px; font-size:13px; color:var(--dim); }
@@ -66,11 +68,42 @@
   svg .ln.cy { stroke:var(--cyan); stroke-dasharray:5 4; marker-end:url(#ahc); }
   svg .ln.gr { stroke:var(--green); marker-end:url(#ahg); }
   svg .bus { stroke:var(--red); stroke-width:1.4; fill:none; }
+  .tag { display:inline-block; font-size:12px; line-height:1.4; padding:1px 8px; border:1px solid var(--green);
+         color:var(--green); white-space:nowrap; }
+  .tag.idea { border-style:dashed; border-color:var(--amber); color:var(--amber); }
+  .status { font-size:13px; margin-bottom:16px; max-width:88ch; }
+  .card.idea { border:1px dashed var(--amber); margin-top:14px; }
+  .card.idea .tag { margin-bottom:8px; }
+  .out { border:1px solid var(--edge); background:#0f0f0f; margin:14px 0 0; padding:12px 14px; font-family:var(--mono);
+         font-size:12.5px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .try { border:1px solid var(--edge); background:var(--panel); margin:14px 0 0; padding:4px 14px 14px; min-width:0;
+         color-scheme:dark; }
+  .try legend { color:var(--strong); font-weight:600; padding:0 6px; margin-left:-6px; }
+  .picks { display:flex; flex-wrap:wrap; gap:8px; }
+  .picks label { display:flex; align-items:center; gap:8px; border:1px solid var(--edge); background:var(--panel2);
+                 padding:5px 12px 5px 9px; font-size:13px; cursor:pointer; }
+  .picks label:hover { border-color:rgba(255,255,255,.35); }
+  .picks label:has(:checked) { border-color:var(--cyan); color:var(--strong); }
+  .picks label:has(:focus-visible) { outline:2px solid var(--cyan); outline-offset:2px; }
+  .picks input { margin:0; accent-color:var(--cyan); }
+  .picks input:focus-visible { outline:none; }
+  .shows { margin-top:12px; display:grid; gap:12px; }
+  .show { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; min-width:0; align-content:start; }
+  .show > p { grid-column:1 / -1; font-size:13px; margin:0; max-width:none; }
+  .show .inner { margin:0; font-size:13px; }
+  .show .ok { border-left:3px solid var(--green); } .show .bad { border-left:3px solid var(--red); }
+  /* Every outcome sits in the same place, so picking another never moves the page. */
+  @supports selector(:has(*)) {
+    .show { grid-area:1 / 1; visibility:hidden; }
+    .try:has(.p1:checked) .s1, .try:has(.p2:checked) .s2, .try:has(.p3:checked) .s3,
+    .try:has(.p4:checked) .s4 { visibility:visible; }
+  }
   .scroll { overflow-x:auto; }
   .scroll table { min-width:560px; }
   table { border-collapse:collapse; width:100%; margin-top:12px; font-size:13px; }
   th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--edge); vertical-align:top; }
   th { color:var(--dim); font-weight:500; font-size:12px; white-space:nowrap; }
+  .nw { white-space:nowrap; } .nw code { overflow-wrap:normal; }
   .gloss { display:grid; grid-template-columns:190px 1fr; margin:12px 0 0; font-size:13px;
            border-top:1px solid var(--edge); }
   .gloss dt, .gloss dd { margin:0; padding:7px 10px; border-bottom:1px solid var(--edge); }
@@ -78,7 +111,7 @@
   .gloss dt:target, .gloss dt:target + dd { background:rgba(143,220,236,.08); }
   @media (max-width:820px) {
     body { padding:24px 16px 56px; }
-    .tldr, .grid2, .layers { grid-template-columns:1fr; }
+    .tldr, .grid2, .layers, .show { grid-template-columns:1fr; }
     .arrow { flex-direction:row; gap:8px; }
     .arrow b { transform:rotate(90deg); }
     .arrow br { display:none; }
@@ -107,6 +140,10 @@ installed from a GitHub release or a folder, or loaded from its folder in Develo
 it. With your say-so it can also read the Slack channels you pick and show links, which only open on your
 click.</p>
 
+<p class="status"><span class="tag">Built</span> Everything on this page is in Bifrost's code today, apart from one
+idea near the end that's marked <span class="tag idea">Proposed, not built</span>. Where an example needs something
+that doesn't exist, it says it's made up.</p>
+
 <nav class="toc" aria-label="Contents">On this page
   <ol>
     <li><a href="#picture">The big picture</a></li>
@@ -115,13 +152,18 @@ click.</p>
     <li><a href="#screen">The screen path</a></li>
     <li><a href="#events">Events and text fields</a></li>
     <li><a href="#wrong">When a module goes wrong</a></li>
-    <li><a href="#calls">Calls and permissions</a></li>
+    <li><a href="#calls">Calls and signals</a></li>
+    <li><a href="#permissions">Permissions</a></li>
     <li><a href="#jobs">Module jobs</a></li>
     <li><a href="#desk">Heimdall's panel</a></li>
     <li><a href="#secrets">The secret filter</a></li>
     <li><a href="#slack">Slack and links</a></li>
     <li><a href="#install">Installing and updating</a></li>
-    <li><a href="#developer">Developer mode and the author's tools</a></li>
+    <li><a href="#grow">Growing without breaking</a></li>
+    <li><a href="#build">From source to panel</a></li>
+    <li><a href="#developer">Developer mode</a></li>
+    <li><a href="#agents">For coding agents</a></li>
+    <li><a href="#proposed">Proposed, not built</a></li>
     <li><a href="#code-map">Where the code lives</a></li>
     <li><a href="#glossary">Glossary</a></li>
   </ol>
@@ -182,21 +224,18 @@ and nothing else. Each part below has one job, and the parts only talk through l
     <div class="wall">No files, no network, no processes, an empty environment</div>
   </div>
 </div>
-<p class="cap">A module runs in Bifrost Dev once its host is built, and in the Release app, which carries its
-own host in <code>Contents/Helpers</code>, signed with the app, and never looks anywhere else for one. An
+<p class="cap">The Release app carries its own host, signed with the app, and Bifrost Dev uses one you build. An
 <a class="g" href="#g-installed">installed module</a> runs whenever there's a host, and a
 <a class="g" href="#g-dev">dev module</a> only while <a class="g" href="#g-devmode">Developer mode</a> is on as
-well. A build with no host it can run only says why in Settings &gt; Modules, and never talks to GitHub or Slack
-for a module.</p>
+well. A build with no host says why in Settings &gt; Modules, and never talks to GitHub or Slack for a module. If
+you open two copies of Bifrost, only one of them runs modules (<a href="#one-copy">why</a>).</p>
 
 <h2 id="host">Starting a host</h2>
-<p class="lead">Every start of a module is a fresh host. Heimdall reads <code>module.js</code> again and checks it
-against the SHA-256 that Load recorded (an installed module checks both of its files against its
-<code>installed.json</code> record instead), then starts <code>bifrost-module-host</code> with nothing of Bifrost's
-own: no environment, the folder <code>/</code>, every signal back at its default with an empty mask, the utility
-QoS class, and only its three pipes, as every other descriptor closes. That's <code>CleanSpawn</code>, a
-<a class="g" href="#g-spawn">posix_spawn</a> start, because Foundation's <code>Process</code> can't reset the
-signals.</p>
+<p class="lead">Every start of a module is a fresh host, and it's given nothing of Bifrost's own. Heimdall first
+checks that the code is still what you loaded or installed, by its SHA-256, then starts
+<code>bifrost-module-host</code> with an empty environment, none of Bifrost's open files and three pipes to talk
+over. <code>CleanSpawn</code> does that with <a class="g" href="#g-spawn">posix_spawn</a>, which leaves nothing to
+chance about what a new process inherits.</p>
 
 <div class="fig">
 <svg viewBox="0 0 1000 400" role="img" aria-label="The lines between Heimdall and a new host, from the spawn to the first batch">
@@ -231,26 +270,24 @@ proves the sandbox works before the <a class="g" href="#g-hello">hello</a> goes 
 still says hello with the real outcomes, so Bifrost knows which probe got through, and then it exits.</p>
 
 <div class="grid2">
-  <div class="card go"><h3>The code line</h3><p>The code goes to the host once, as one line of up to 8 MiB that
-  also carries your locale and time zone, because the host has an empty environment and its sandbox keeps
-  preferences out, and the host inventory, what this build implements. The host sets <code>TZ</code> before its
-  context starts and gives the built-ins that take a locale yours by default, so dates come out in your time
-  and your format, and it gives the module all three on a frozen <code>__bifrostEnvironment</code>, the
-  inventory frozen all the way down. After that, a line to the host can be at most 64 KiB and a line from it at most 1 MiB.</p></div>
-  <div class="card go"><h3>The globals</h3><p>The module gets <code>setTimeout</code>,
-  <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,
-  <code>__bifrostSend</code> for its screen changes and <code>__bifrostCall</code> for calls to Bifrost, which
-  Heimdall's router answers (<a class="g" href="#calls">below</a>), and <code>__bifrostOnSignal</code>, the hook
-  it sets to hear a signal, which is <code>refresh</code>, <code>panels</code> or <code>focus</code>. There's no <code>fetch</code>, no
-  <code>WebSocket</code>, no workers, no WebAssembly, no module loader and no Node globals.</p></div>
+  <div class="card go"><h3>The code line</h3><p>The code goes to the host once, on one line of up to 8 MiB. Your
+  locale and time zone go with it, as the sandbox stops the host looking them up, so a module's dates come out the
+  way you'd expect. So does the <a class="g" href="#g-inventory">host inventory</a>, the list of what this Bifrost
+  has, which is how the framework knows which calls it can offer. After that a line to the host can be at most
+  64 KiB, and a line from it 1 MiB.</p></div>
+  <div class="card go"><h3>What the module finds there</h3><p>There's <code>setTimeout</code> and
+  <code>clearTimeout</code>, <code>queueMicrotask</code>, a
+  <code>console</code> that writes to Bifrost's Event log, and a few functions of Bifrost's own that the framework
+  wraps: <code>__bifrostSend</code> for the screen, <code>__bifrostCall</code> for
+  <a href="#calls">calls</a>, and two hooks that hear events and signals. There's no <code>fetch</code>, no
+  <code>WebSocket</code>, no workers, no WebAssembly, no module loader and nothing of Node's.</p></div>
   <div class="card win"><h3>The host always ends</h3><p>The host reads stdin on a thread of its own and
   queues each line for the module, up to 1,024 of them, so it never waits on the JavaScript. When Bifrost closes
   its end, or dies, the read sees the end and the host exits at once, even while the module spins in a
   loop.</p></div>
-  <div class="card hit"><h3>Lines it won't take</h3><p>A line that's too long, nested more than 16 deep, isn't
-  JSON, has a type the host doesn't know or is a second code line ends the host with exit 73, and so does a
-  queue that's full. Heimdall checks its own lines against the same caps first, so only a host that's gone
-  wrong ever meets one.</p></div>
+  <div class="card hit"><h3>Lines it won't take</h3><p>A line that's too long, nested too deeply, isn't JSON or has a
+  type the host doesn't know ends the host with exit 73, and so does a full queue. Heimdall holds its own lines to
+  the same caps first, so only a host that's gone wrong ever meets one.</p></div>
 </div>
 
 <div class="scroll"><table>
@@ -265,31 +302,27 @@ still says hello with the real outcomes, so Bifrost knows which probe got throug
 
 <h2 id="runtime">The runtime</h2>
 <p class="lead">Each run of a module is one <code>ModuleRuntime</code>, an <a class="g" href="#g-actor">actor</a>
-that owns the host from its spawn to its reap. Once the hello has passed and the code has gone, the reader, the
-writer, the <a class="g" href="#g-watchdog">watchdog</a> and any calls all run in one task group, so whatever
-ends the run kills the host, the host's end closes its stdout, the reader stops, and the rest of the group is
-cancelled and waited for before the host is reaped.</p>
+that owns the host from its start to its end. A reader, a writer, a <a class="g" href="#g-watchdog">watchdog</a> and
+any calls work side by side inside it, and whatever ends the run ends all of them and the host with it, so nothing's
+left behind.</p>
 
 <div class="grid2">
-  <div class="card go"><h3>The reader</h3><p>It takes the host's lines one at a time, up to 1 MiB, and
-  checks the nesting on the raw bytes before any decode, as the decoder recurses once a level and an actor runs
-  on a small stack. A batch goes to the screen path, a pong to the watchdog, a log line to the Event log at a
-  capped rate, and a call to its own child task. A second hello is the host breaking the protocol.</p></div>
-  <div class="card go"><h3>The writer</h3><p>Every line to the host after the code, an event, a ping or a
-  call's result, goes through one <a class="g" href="#g-outbox">outbox</a> of 64 lines, and one pump writes
-  them into stdin in order. When the host stops reading, the pipe fills and the pump waits, a full outbox turns
-  events and pings away and a result waits for room, so Bifrost never holds more than that.</p></div>
-  <div class="card go"><h3>The watchdog</h3><p>About every 250 ms the watchdog reads the host's footprint, the
-  memory figure Activity Monitor shows, and kills the host over 256 MB, since macOS has no memory cap of its own
-  for a process. Every second it sends a ping, and five missed pongs in a row kill a host that stopped
-  responding. A tick that comes more than two pings late means the Mac slept or
-  <a class="g" href="#g-appnap">App Nap</a> held Bifrost's timers, so the count starts again rather than blame
-  the module. Each kill also goes to Bifrost's <code>health.log</code> with the CPU time the host used, but it
-  never becomes one of the Performance panel's reasons, and the panel shows the hosts in a row of their own.</p></div>
-  <div class="card go"><h3>The first end wins</h3><p>How the run ended is kept under one lock with the
-  channel, so a stop, the watchdog, a refused batch or a quit can each end it, and only the first counts.
-  <code>kill()</code> and <code>send(_:)</code> work from any thread without waiting for the actor, and a kill
-  that comes while the host is still spawning lands as soon as the spawn is done.</p></div>
+  <div class="card go"><h3>The reader</h3><p>It takes the host's lines one at a time and checks how long and how
+  deeply nested each is before it decodes anything. A batch goes to the screen path, a pong to the watchdog, a log
+  line to the Event log at a capped rate, and a call to a task of its own, so a slow call never holds up the
+  screen.</p></div>
+  <div class="card go"><h3>The writer</h3><p>Every event, ping and answer waits in one
+  <a class="g" href="#g-outbox">outbox</a> of 64 lines and goes to the host in order. If the host stops reading, the
+  outbox fills, and then events and pings are turned away while answers wait for room, so a stuck module can't make
+  Bifrost's memory grow.</p></div>
+  <div class="card go"><h3>The watchdog</h3><p>macOS has no memory cap for a process, so about every 250 ms the
+  watchdog reads what the host uses, the figure Activity Monitor shows, and kills it over 256 MB. It also pings the
+  host every second, and five missed in a row mean the module has hung. If the Mac slept or
+  <a class="g" href="#g-appnap">App Nap</a> held Bifrost's timers, the count starts again rather than blame the
+  module.</p></div>
+  <div class="card go"><h3>The first end wins</h3><p>A stop, the watchdog, a refused batch and a quit can all end a
+  run, and two can come at the same moment. Only the first counts, so the panel gives one reason, and the right one.
+  A kill that comes while the host is still starting lands as soon as it has.</p></div>
 </div>
 
 <h2 id="screen">The screen path</h2>
@@ -376,17 +409,15 @@ applies everything waiting to the module's <a class="g" href="#g-mirror">mirror 
 the mirror is its own observable object, and an op only ever touches the nodes it names, so SwiftUI redraws just
 the views that read them. A <code>List</code> block builds only the rows in view.</p>
 
-<p>A module only sends its screen while one of its panels shows. Once none does, because they're in minimised
-frames or back tabs of stacks, or Bifrost's window is closed, minimised or hidden with the app, the runtime
-<a class="g" href="#g-attach">detaches</a> from the screen, though the shadow tree still takes every batch, and a
-panel that shows again attaches with a snapshot: the ops that build the shadow tree as it is now. A window that's
-only covered keeps its panels attached, so the relay keeps its waiting batches to 2 MiB of the lines they came
-in. Past that it drops them, and the next frame attaches again for a snapshot, so memory can't grow while no
-frame comes.
-Each attach has a <a class="g" href="#g-generation">generation</a>, and the frame clock applies only the batches
-of the mirror's own generation, drops older ones that the snapshot already holds, and keeps newer ones waiting
-until the mirror resets to them. A new run gets a new relay as well, so nothing of the old run can land on the
-new tree.</p>
+<p>A module only sends its screen while one of its panels shows. When none does, because they're minimised, in back
+tabs, or Bifrost's window is closed or hidden, the runtime <a class="g" href="#g-attach">detaches</a> from the screen
+while the shadow tree keeps up, and a panel that shows again starts from a snapshot of the tree as it is now. A window
+that's only covered stays attached, and up to 2 MiB of batches can wait there for a frame. Past that Heimdall drops
+them and takes a snapshot instead, so memory can't grow while nothing's being drawn.</p>
+
+<p>Each attach has a number, its <a class="g" href="#g-generation">generation</a>, and the mirror only takes batches
+with its own, so nothing the snapshot already holds is applied twice. A new run gets a new relay too, so nothing left
+over from the old run can land on the new screen.</p>
 
 <h2 id="events">Events and text fields</h2>
 <p class="lead">A module's function props come over the wire as <code>{"$fn": n}</code>, and the mirror node keeps
@@ -454,20 +485,20 @@ off.</p>
   disk after you installed it, so Bifrost won't run them. Remove it and install it again.</td><td>None</td></tr>
   <tr><td>A dev module in sample mode has a sample file Bifrost won't use</td><td>This module's sample data
   couldn't be read, so it didn't start.</td><td>Reload</td></tr>
+  <tr><td>It never started, as the module needs something this Bifrost hasn't got</td><td>Incompatible with this
+  version of Bifrost.</td><td>None</td></tr>
   <tr><td>The sandbox or the self-test failed</td><td>Bifrost couldn't start this module safely, so it didn't
   run it.</td><td>Reload</td></tr>
   <tr><td>Any other failed start</td><td>This module couldn't start.</td><td>Reload</td></tr>
 </table></div>
-<p class="cap">Two more notices come from the hub rather than a run: "This module isn't installed or loaded. Add it
-again from Settings &gt; Modules." for a panel whose module is on neither list, or a dev module's panel while
-Developer mode is off, and "Bifrost couldn't find this module's folder." when a start finds a dev module's folder
-gone. <code>docs/behaviour/modules.md</code>
-has every cap.</p>
+<p class="cap">A few more come up when there's no run at all: "This module isn't installed or loaded. Add it again from
+Settings &gt; Modules.", "Bifrost couldn't find this module's folder.", and in a second copy of Bifrost, why it runs no
+modules. <code>docs/behaviour/modules.md</code> has them all, with every cap.</p>
 
-<h2 id="calls">Calls and permissions</h2>
-<p class="lead">A module reaches Bifrost only through calls, and every call goes through one router that's bound
-to that module. Storage and the module's own panels need no permission. Everything else needs one the manifest
-asked for, with a reason, and you allowed.</p>
+<h2 id="calls">Calls and signals</h2>
+<p class="lead">A module reaches Bifrost only through calls, and every call goes through one router that belongs to
+that module's run. Storage and the module's own panels need nothing from you. Everything else needs a
+<a href="#permissions">permission</a> you've allowed.</p>
 
 <div class="fig"><svg viewBox="0 0 1106 120" role="img" aria-label="The router checks each call in eight steps">
   <rect class="node" x="14" y="30" width="118" height="58" rx="4"/><text x="28" y="54" class="h">1 Call cap</text><text x="28" y="74" class="d">100 a second</text>
@@ -489,66 +520,124 @@ has to be one you chose for the module. A call's module comes from the run that 
 args.</p>
 
 <div class="grid2">
-  <div class="card go"><h3>The calls</h3><p><code>storage.get</code> and <code>storage.set</code> need nothing.
-  <code>notify</code>, <code>sessions.list</code>, <code>usage.get</code>, <code>serviceStatus.get</code>,
-  <code>llm.job</code> and <code>discuss.request</code> each need the permission of the same kind, and the four
-  Slack calls need <code>slack-read</code>. Each has its own args, and one key more than it takes is
-  <code>bad-input</code>. Everything Bifrost gives a module is data, never a handle to anything.</p></div>
-  <div class="card go"><h3>Permissions and grants</h3><p>Most permissions are Standard, and the two that reach past
-  Bifrost, <code>slack-read</code> and <code>open-links</code>, are <a class="g" href="#g-permissive">Permissive</a>,
-  each with a target you pick or see. A <a class="g" href="#g-grant">grant</a> counts only
-  while the manifest still asks for the permission, you allowed it and you haven't turned it off, and
-  <code>llm-jobs-auto</code> also needs <code>llm-jobs</code>. A permission you turned off stays off through
-  Reloads. Heimdall reads the grant again in the same step as each side effect, so a switch turned off while a call
-  waits lets nothing through.</p></div>
-  <div class="card win"><h3>The approval</h3><p>Load, a Reload that asks for more and a switch turned back on each
-  show an approval in Heimdall's panel, with the permissions, the author's reasons and the list of what a module can
-  never do. "Don't allow" at a Load means the module doesn't load, and at a Reload it keeps the old version. A
-  module that asks for nothing doesn't need one at a Load, but an install and an update always ask, so you see
-  what's coming before any of it runs.</p></div>
-  <div class="card win"><h3>Permissions a module can do without</h3><p>A permission marked
-  <code>optional</code> in the manifest gets a switch in the approval, so you can allow the module without it, and
-  a call that needs it is then refused with <code>not-allowed</code>. A Bifrost that doesn't know an optional permission runs the module
-  anyway, and asks you about it at a start once an update brings it.</p></div>
-  <div class="card hit"><h3>Refusals are codes</h3><p>A refused call rejects with a stable code, such as
-  <code>not-allowed</code>, <code>too-fast</code> or <code>storage-full</code>, and a message for whoever reads the
-  console. The host's own refusals, such as <code>too-many-calls</code>, come before Heimdall hears of the call.
-  The full list is in <code>docs/behaviour/modules.md</code>.</p></div>
-  <div class="card go"><h3>One spec for each capability</h3><p>Each capability, from storage to Slack, is written
-  down once as a <a class="g" href="#g-spec">capability spec</a> in <code>modules/protocol</code>: its calls with
-  their args, caps and answers, its permissions and refusal codes, and examples of each call.
-  <code>node modules/protocol/generate.ts</code> writes Heimdall's side in Swift from the specs, from each call's
-  parse and answer types to the caps, the refusal codes and the permissions, and the framework's calls, types and
-  harness checks in TypeScript. Every example runs on both sides, so an author's tests answer a call as Bifrost
-  does, and a lock refuses any spec change that would break a module that's already installed.</p></div>
-  <div class="card go"><h3>Revisions, and what a release promised</h3><p>The core and each capability have a
-  revision of their own, which the generator raises when a spec gains something and which never follows Bifrost's
-  version. What each release shipped is kept in <code>modules/protocol/released</code>, and a later spec is held to
-  all of it. The building blocks have a revision too, from their one spec, <code>ui.json</code>. A module says the
-  least it needs in <code>requires</code>, and a Bifrost without that says so rather than start it.</p></div>
-  <div class="card win"><h3>A service for each</h3><p>Each capability's work sits in a
-  <a class="g" href="#g-service">service</a> of its own, from <code>StorageService</code> to
-  <code>SlackService</code>, while the core keeps the grants, the records and the desk. The router knows no call
-  by name: it asks the run's <a class="g" href="#g-policy">call policy</a> whether the module's on and whether you
-  allowed the call's permission and chose its target, such as a Slack channel, and the generated code hands the
-  call to its capability's service. A service is handed the module a call came from and reads its grants in the
-  same step as it acts, and the core tells every service when a run ends, a permission goes off, a module's
-  removed and Bifrost quits. A run in sample mode gets a policy and samples of its own, so nothing it calls can
-  reach a real service.</p></div>
+  <div class="card go"><h3>The calls</h3><p>A module can keep things in its own storage, show a notification, read your
+  session list, your plan usage or the service status, run a short job on an AI model, suggest a session, and read the
+  Slack channels you pick. That's all of them. Each takes exactly the args its spec lists, and what comes back is
+  plain data, never a handle to anything in Bifrost.</p></div>
+  <div class="card hit"><h3>Refusals are codes</h3><p>A refused call gives a code that stays the same, such as
+  <code>not-allowed</code>, <code>too-fast</code> or <code>storage-full</code>, so a module can say something useful
+  about each. A few come from the host before Heimdall hears of the call, such as <code>too-many-calls</code> when 32
+  are already waiting. The full list is in <code>docs/behaviour/modules.md</code>.</p></div>
+  <div class="card win"><h3>A service for each</h3><p>The router only decides whether a call may go through, by asking
+  the run's <a class="g" href="#g-policy">call policy</a>, then hands it to the
+  <a class="g" href="#g-service">service</a> that does the work, such as <code>StorageService</code> or
+  <code>SlackService</code>. The service looks at what you've allowed once more in the same step as it acts, so a switch
+  you turn off while a call waits lets nothing through.</p></div>
+  <div class="card win"><h3>Sample mode uses stand-ins</h3><p>A module that runs on sample data gets a policy and
+  services of its own that only read its sample file, so nothing it calls can reach your real data, whatever it asks
+  for.</p></div>
 </div>
 
 <h3 style="margin-top:22px">Signals</h3>
-<p>Besides events, four kinds of signal line go the other way, and the host hands each to
-<code>__bifrostOnSignal</code>. The title bar's Refresh sends <code>{"name":"refresh","type":"signal","value":null}</code>,
-so a module reads its data again, and it also lets the module's waiting jobs start. <code>panels</code> carries the
-ids of the module's open panels, such as <code>["main","detail"]</code>, straight after the code line and whenever the
-set changes, counting minimised panels and back tabs, so a module can skip work nobody would see. The framework
-draws nothing until the first one, so a panel that isn't open never runs.
-<code>focus</code> carries the id of its panel that has the keyboard focus, such as <code>"main"</code>, when a frame
-or a tab of it comes to the front while the window is key. <code>update</code> names the Slack channels a module
-reads whose messages have changed, or whose pending read has ended, with <code>chosen</code> or
-<code>connection</code> set when what it can read has changed. A host that still speaks protocol 1 fails to start
-and says <code>protocol 1</code> in the log, as it would otherwise exit on the new line.</p>
+<p>Bifrost can also tell a running module that something happened, without being asked. There are four of these
+<a class="g" href="#g-signal">signals</a>, and each is a hint rather than a promise, as Bifrost can drop one when a
+module's too busy to take it. Anything a module has to get right is a call.</p>
+<div class="scroll"><table>
+  <tr><th>Signal</th><th>When it comes</th><th>What it's for</th></tr>
+  <tr><td class="nw"><code>refresh</code></td><td>You press Refresh in the title bar</td><td>The module reads its data again, and
+  its waiting jobs can start</td></tr>
+  <tr><td class="nw"><code>panels</code></td><td>At the start, and when a panel opens or closes</td><td>Which panels are open,
+  minimised ones and back tabs too, so a module can skip work nobody would see</td></tr>
+  <tr><td class="nw"><code>focus</code></td><td>One of its panels gets the keyboard focus</td><td>Which panel you've just gone
+  to</td></tr>
+  <tr><td class="nw"><code>update</code></td><td>What it can read in Slack has changed, or a slow read has ended</td><td>Only for a
+  module that's allowed <code>slack-read</code>, so it knows to ask again</td></tr>
+</table></div>
+
+<h2 id="permissions">Permissions</h2>
+<p class="lead">A module names each permission it wants in its manifest, with a reason for you to read, and gets
+nothing until you say yes. Whatever you allow, it's Bifrost that shows the notification, reads Slack or opens the link.
+The module's own code still can't touch a file or the network.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>The approval</h3><p>Heimdall's panel lists what the module asks for, the author's reason for
+  each and what no module can ever do. Reading Slack and opening links reach past Bifrost, so a module that wants
+  either is marked <a class="g" href="#g-permissive">Permissive</a> rather than Standard. Your Allow covers what you
+  were shown and no more, so a later version that wants another permission, another link host or more jobs a day has to
+  ask again.</p></div>
+  <div class="card go"><h3>Required and optional</h3><p>A permission is required unless the manifest says it's
+  <code>optional</code>. An optional one has a switch of its own in the approval, so you can take the module without
+  it. A required one doesn't, though you can still turn it off in Settings later. It also matters on a Bifrost that's
+  never heard of the permission, which runs the module anyway if it's optional and won't start it if it
+  isn't.</p></div>
+  <div class="card hit"><h3>Turning one off</h3><p>Settings &gt; Modules turns off any permission, required or not, and
+  it counts at once. The module keeps running, and its calls for that thing are refused with <code>not-allowed</code>,
+  so a good one says so and carries on with the rest. Turning it back on brings up an approval, so the switch only
+  reads On once you've allowed it.</p></div>
+  <div class="card win"><h3>What's kept</h3><p>Off stays off through Reloads, updates and restarts, and Bifrost doesn't
+  ask about it again. It remembers the Slack channels you'd picked, for when you turn <code>slack-read</code> back on.
+  If a new version stops asking for a permission, your answer and its settings go, and a version that wants it back
+  has to ask. Remove forgets the lot.</p></div>
+</div>
+
+<h3 style="margin-top:22px" id="stay-off">Why off stays off</h3>
+<p>Your answers, each module's <a class="g" href="#g-grant">grants</a>, are saved in <code>heimdall.json</code>. That file alone isn't enough, because if a save failed just
+after you turned something off, the old file would still say yes at the next start. So each module you've allowed
+anything has a <a class="g" href="#g-stamp">stamp</a> as well, an empty file that says "these answers are the last ones
+given". Turning something off deletes the stamp first, then saves the answers, and the stamp only comes back once they're
+safely on the disk. A module with no stamp is allowed nothing, and asks you again when it next starts. Deleting a file
+usually works even on a full disk, which is what makes this hold.</p>
+
+<fieldset class="try">
+  <legend>You turn a permission off, and then&hellip;</legend>
+  <div class="picks">
+    <label><input class="p1" type="radio" name="off" checked>the save works</label>
+    <label><input class="p2" type="radio" name="off">the save fails, or Bifrost crashes</label>
+    <label><input class="p3" type="radio" name="off">the disk won't change at all</label>
+    <label><input class="p4" type="radio" name="off">the power goes that instant</label>
+  </div>
+  <div class="shows" aria-live="polite">
+    <div class="show s1">
+      <div class="inner"><div class="t">The saved answers</div>Say it's off.</div>
+      <div class="inner"><div class="t">The stamp</div>Deleted, then made again after the save.</div>
+      <div class="inner ok"><div class="t">After a restart</div>It's off, and everything else you allowed still
+      works.</div>
+      <p>This is what happens nearly every time.</p>
+    </div>
+    <div class="show s2">
+      <div class="inner"><div class="t">The saved answers</div>Still say it's on, as the old file is all there is.</div>
+      <div class="inner"><div class="t">The stamp</div>Gone, so the old file doesn't count.</div>
+      <div class="inner ok"><div class="t">After a restart</div>It's off. So is the rest, until you answer Heimdall's
+      panel again.</div>
+      <p>While Bifrost is still running it keeps trying to save, and the row in Settings says "Off. Bifrost couldn't save
+      this yet and is trying again."</p>
+    </div>
+    <div class="show s3">
+      <div class="inner"><div class="t">The saved answers</div>Still say it's on.</div>
+      <div class="inner"><div class="t">The stamp</div>Still there, as the disk refused the delete too.</div>
+      <div class="inner bad"><div class="t">After a restart</div>It may be on again.</div>
+      <p>This takes a disk that's failing or has turned read-only. Bifrost keeps trying, and from the moment it happens the
+      row in Settings says it may be on again after a restart.</p>
+    </div>
+    <div class="show s4">
+      <div class="inner"><div class="t">The saved answers</div>Still say it's on.</div>
+      <div class="inner"><div class="t">The stamp</div>May be back, if the disk hadn't yet kept the delete.</div>
+      <div class="inner bad"><div class="t">After a restart</div>It may be on again, so check Settings.</div>
+      <p>Bifrost asks the disk to keep the delete straight away, which takes a few milliseconds. A power cut inside that
+      moment can still undo what you did.</p>
+    </div>
+  </div>
+</fieldset>
+<p class="cap">The permission is off for as long as Bifrost runs in all four. What differs is what the next start finds.
+<code>docs/behaviour/stores.md</code> lists everything that's left, under <code>module-grants</code>.</p>
+
+<h3 style="margin-top:22px" id="one-copy">One copy at a time</h3>
+<p>Two open copies of Bifrost would each save their own idea of what's allowed, and the later save could bring back
+something you'd turned off in the other. So the copy that runs modules holds a lock, <code>Modules/.lock</code>, until it
+quits. A second copy works as usual but runs no modules, and says why in Settings &gt; Modules. To use them there, quit
+the first and open the second again. The lock can't stop a Bifrost from before it was added, which never looks for it, so
+don't run one of those alongside. Bifrost Dev keeps its data apart from the released app, so those two can both run
+modules.</p>
 
 <h2 id="jobs">Module jobs</h2>
 <p class="lead">A <a class="g" href="#g-job">module job</a> sends a short text to the Claude Code CLI that Bifrost
@@ -579,10 +668,10 @@ built so that the text is all it can use.</p>
 <p class="lead">Heimdall has one panel of its own, where everything that needs you is asked, and a module can't
 draw in it. A <a class="g" href="#g-desk">desk</a> behind it keeps the queue.</p>
 <div class="grid2">
-  <div class="card go"><h3>One item at a time</h3><p>An approval, a channel picker, a Discuss request, a link's
-  confirm or the notice of a link it didn't open shows, and the rest wait in order. The panel opens when the first
-  item comes and closes when the last has been answered. Closing it yourself answers every approval No and cancels
-  the rest.</p></div>
+  <div class="card go"><h3>One item at a time</h3><p>An approval, a channel picker, a Discuss request, a link to confirm
+  or an offer to clear what a module stored shows by itself, and the rest wait in order. The panel opens when something
+  needs you and closes once you've answered the last. Closing it yourself says No to every approval, clears nothing
+  and cancels the rest.</p></div>
   <div class="card win"><h3>Discuss</h3><p>A module can suggest a session with a title and up to eight cards. You see
   them in a dashed box marked as the module's, and none of it goes to the session. Only the prompt you write does,
   in a folder you choose, and a folder that holds module data, a dev module's own files or the folder a module was
@@ -594,15 +683,15 @@ draw in it. A <a class="g" href="#g-desk">desk</a> behind it keeps the queue.</p
   as Bifrost or another module.</p></div>
   <div class="card hit"><h3>The DiscussButton</h3><p>The building block builds its request from its own title and
   cards and hands it to Heimdall, never through the module, so a module can't fake a press. It's off while the
-  module shows a notice or has lost <code>discuss</code>.</p></div>
+  module shows a notice, runs on sample data or has lost <code>discuss</code>.</p></div>
 </div>
 
 <h2 id="secrets">The secret filter</h2>
 <p class="lead">Everything Bifrost hands a module, apart from the module's own storage, goes through the token mask on
 the way out, and so does everything that leaves through a job.</p>
 <div class="grid2">
-  <div class="card go"><h3>What it hides</h3><p>Tokens of the known shapes (GitHub, Anthropic, AWS, Slack, web tokens
-  and private key blocks), Bearer values, and any literal secret Bifrost knows. Each becomes <code>***</code>. It reads the text
+  <div class="card go"><h3>What it hides</h3><p>Tokens of the shapes it knows, such as GitHub's and Slack's, private key
+  blocks, Bearer values, and any literal secret Bifrost knows. Each becomes <code>***</code>. It reads the text
   without the characters that show nothing and replaces the whole span, so a zero-width character in the middle of
   a token can't split it.</p></div>
   <div class="card win"><h3>What it doesn't</h3><p>Text you type into a module's own field. A field exists to hand its
@@ -617,25 +706,32 @@ the way out, and so does everything that leaves through a job.</p>
 and in both Heimdall does the reaching itself, so a module never holds a token and never opens anything without
 your click.</p>
 <div class="grid2">
-  <div class="card go"><h3>Connecting Slack</h3><p>Settings &gt; Modules connects one workspace with a PKCE sign-in
-  and no client secret, through Bifrost's own Slack app or one you made. It asks for three user scopes, public
-  channels' messages and names and people's names, so no direct message is ever in reach, and a grant with
-  anything more is revoked at once. The tokens live in one keychain item, refreshed by one task at a time and saved
-  before they're used, and <code>slack.json</code> names the workspace but never holds a token. Disconnect
-  revokes both tokens at Slack and deletes them.</p></div>
-  <div class="card go"><h3>The channel picker</h3><p>Choosing channels is part of allowing <code>slack-read</code>,
-  so the picker lives in Heimdall's panel and only Heimdall opens it, after the Allow or from Choose
-  channels&hellip; in Settings. A module gets up to 20 public channels, kept as ids, and a call for any other is
-  refused before the <a class="g" href="#g-reader">reader</a> hears of it.</p></div>
-  <div class="card win"><h3>Reading within Slack's limits</h3><p>The reader asks Slack only when a running module
-  asks, queues one fetch for a channel however many modules want it, and waits out every
-  <code>Retry-After</code>. Slack gives an app that isn't on its Marketplace one history call a minute in a
-  workspace, shared by every Bifrost there, so a page often comes back <a class="g" href="#g-pending">pending</a>
-  first, and an <code>update</code> signal tells the module when the read lands or fails.</p></div>
-  <div class="card hit"><h3>What stays off the disk</h3><p>Message text, names and the channel list live in memory
-  only, and go when Bifrost quits, at a Disconnect, a minute after the modules that asked have stopped, or 30
-  minutes after the last ask. No log line holds a token or anything Slack wrote, and a module's reads write at
-  most one Event log line a minute for each channel it reads.</p></div>
+  <div class="card go"><h3>Connecting Slack</h3><p>You connect one workspace at a time in Settings &gt; Modules, by
+  signing in through your browser. Bifrost asks Slack for three things, the messages in public channels, those
+  channels' names and people's names, so a direct message is never in reach, and it turns away a sign-in that comes with
+  anything more. The tokens live in the keychain, and Disconnect revokes them at Slack and deletes them.</p></div>
+  <div class="card go"><h3>The channel picker</h3><p>Choosing channels is part of allowing <code>slack-read</code>, so
+  the picker is in Heimdall's panel and a module can never open it. A module gets up to 20 public channels, and a call
+  for any other is refused before the <a class="g" href="#g-reader">reader</a> hears of it.</p></div>
+  <div class="card win"><h3>Channels belong to a workspace</h3><p>A channel's id means nothing outside its workspace, so
+  Bifrost keeps your choice for each one apart, and the picker names the workspace its list came from. Connect to
+  another and the module reads nothing there until you choose, not even a channel with the same id. Go back to the
+  first and your channels are there again, with nothing to answer.</p></div>
+  <div class="card hit"><h3>When access changes</h3><p>Untick a channel, turn <code>slack-read</code> off or disconnect,
+  and the next read is refused. An <code>update</code> signal tells an open module, and the framework's Slack hooks drop
+  the messages, channels and names they held and ask again. A channel that's been deleted or made private is refused
+  with <code>channel-not-readable</code>, and its page goes too. Bifrost can't take back a copy the module made for
+  itself, and a busy module can miss the signal, so old messages can stay on screen until it asks again or its panels
+  close.</p></div>
+  <div class="card win"><h3>Reading within Slack's limits</h3><p>Bifrost asks Slack only when an open module asks, once
+  however many modules want the same channel. Until its own Slack app is on Slack's Marketplace, it gets one channel
+  read a minute in a workspace, shared by every Bifrost there. So a page often comes back
+  <a class="g" href="#g-pending">pending</a> first, and an <code>update</code> signal follows when the read has ended.
+  An app you've made yourself is much faster.</p></div>
+  <div class="card hit"><h3>What stays off the disk</h3><p>Bifrost keeps messages, names and the channel list in memory
+  only, and lets go of them when it quits, when you disconnect, or soon after the modules that asked have stopped. A
+  module could still have saved some of it in its own storage, so when one loses Slack, Heimdall offers to clear
+  that.</p></div>
   <div class="card go"><h3>SourceLink</h3><p>The only way a module opens anything. A press goes straight to
   Heimdall, never to the module. A link to a Slack message is built by Heimdall from the workspace's own address,
   so the module can't add to it, and opens at once. A web link needs <code>open-links</code>, whose manifest
@@ -692,10 +788,10 @@ it leaves the new one, and the next start clears whatever was left over under <c
   <a class="g" href="#g-versionfolder">version folder</a> and checks both hashes against the record. A file that
   changed, or a folder that's gone, stops it with a notice that says to install it again, as no Reload could put
   that right. Installed modules are never watched, and they run whatever Developer mode is.</p></div>
-  <div class="card hit"><h3>Releases that change underneath</h3><p>A tag you approved that now points at another
-  commit, or the release of a version Bifrost keeps with new checksums, is refused at the check and at the update,
-  and the module stays where it is. The tag is read again after you say Update, so one moved while you read the
-  notes puts nothing in.</p></div>
+  <div class="card hit"><h3>Releases that change underneath</h3><p>Bifrost refuses a tag you approved that now points at
+  another commit, a version it has with new checksums, and a new repo under the old one's name, and the module stays
+  where it is. The tag is read again after you say Update, so one that moves while you read the notes puts nothing
+  in.</p></div>
   <div class="card go"><h3>Updates</h3><p>Bifrost checks a minute after it starts, then daily, and on Check for
   updates, downloading nothing. An update downloads and checks the new files first, then shows both versions, the
   release's notes as plain text and any new permissions marked. Not now keeps the old version running, and a
@@ -703,76 +799,242 @@ it leaves the new one, and the next start clears whatever was left over under <c
   <div class="card win"><h3>Going back</h3><p>The version before stays on disk, so the row offers Go back while
   it's older than the installed one. Bifrost checks its files against the record first, asks only for what you
   haven't allowed before, and swaps the two versions, so Update can go forward again.</p></div>
-  <div class="card hit"><h3>Going back to an older Bifrost</h3><p>A module that needs more than the older Bifrost
-  has says it's incompatible, and one saved in a form it can't read at all is kept as it was, with its files, its
-  storage and your answers. Neither runs, and both work again on the later Bifrost.</p></div>
+  <div class="card hit"><h3>Going back to an older Bifrost</h3><p>A module the older one can't run or can't read is kept
+  as it was, with its files, its storage and your answers, and works again once you're back on the later Bifrost
+  (<a href="#grow">Growing without breaking</a>).</p></div>
 </div>
 
-<h2 id="developer">Developer mode and the author's tools</h2>
-<p class="lead"><a class="g" href="#g-devmode">Developer mode</a> in Settings &gt; Modules, off by default, is for
-whoever's writing a module: it loads one straight from its folder, reloads it whenever the build writes new files
-and can answer its calls from sample data, so an author never has to install their own work to try it.</p>
-<div class="grid2">
-  <div class="card go"><h3>Load from folder</h3><p>Load reads <code>bifrost-module.json</code> and
-  <code>module.js</code> from one open folder, with a cap on each and neither a link, checks the manifest and
-  that the code is UTF-8 and not empty, and records the code's SHA-256. Nothing in the folder ever runs inside
-  Bifrost. The list of loaded modules lives in <code>Modules/dev-modules.json</code>, and every start checks the
-  code against the recorded hash again. A module that asks for permissions shows its approval before it joins
-  the list, and one that asks for nothing starts at once.</p></div>
-  <div class="card go"><h3>On and off</h3><p>Turning Developer mode off stops every dev module and closes its
-  panels, but keeps the list, so the modules come back when it's turned on again. Installed modules run on, and
-  an install's or an update's approval stays. A module runs while any of its panels is open and stops when the
-  last one closes, and Bifrost kills every host as it quits, once its last saves are done.</p></div>
-  <div class="card win"><h3>Reloading as you build</h3><p>kqueue watches each dev module's folder for its two
-  files and its publication record, and for <code>sample-data.json</code> in sample mode, with FSEvents as a hint
-  and a one-second poll while a dev module is loaded to catch anything both miss. 300 ms after the last change
-  the module reloads
-  exactly as Reload would, approvals included, so a rebuild shows up on its own and a new permission still
-  asks.</p></div>
-  <div class="card win"><h3>Use sample data</h3><p>A dev module's switch that answers its data calls from
-  <code>sample-data.json</code> in its folder, with storage in memory and notifications and Discuss requests only
-  logged, so nothing real can be reached and the title bar says "Sample data". A call the file can't answer gets
-  <code>no-sample-data</code>.</p></div>
-  <div class="card go"><h3>The framework</h3><p><code>@bifrost-modules/module-framework</code> on npm holds
-  everything a module's built with: the <a class="g" href="#g-block">building blocks</a> as React components,
-  typed from the same rules Heimdall checks, the renderer, which takes hidden characters out of every string
-  before it leaves the module, the hooks over the calls and signals, a test harness that runs a bundle the way
-  the host does and checks each <a class="g" href="#g-batch">batch</a> against Heimdall's rules, and the
-  <code>bifrost-module</code> command that builds <code>dist</code> and releases it.</p></div>
-  <div class="card go"><h3>Checking a module as it's built</h3><p>Every build goes through
-  <a class="g" href="#g-compiler">ModuleCompiler</a>, which type checks the module against the revisions its
-  manifest guarantees. A call from a later revision that the module makes without testing for it stops the
-  build, and so does an API that JavaScriptCore on the oldest macOS Bifrost runs on hasn't got, so the author
-  hears about it rather than someone with an older Bifrost. Something that needs a permission the manifest doesn't
-  ask for gets a warning, which never stops the build or adds the permission.</p></div>
-  <div class="card go"><h3>Looking things up</h3><p><code>bifrost-module inspect</code> answers from the installed
-  framework, with no network and no copy of this repo: what a call, a hook or a block takes and which permission it
-  needs, the guides, the recipes, and with <code>inspect project</code> what the module itself declares and uses.
-  It's there for coding agents first, and its data is generated from the specs and the source as the framework's
-  built, so it can't describe another version.</p></div>
-  <div class="card win"><h3>Fixing what it finds</h3><p><a class="g" href="#g-eir">Eir</a> works out the change
-  that would put a finding right, such as raising the manifest's minimum of Slack, and shows it with what the
-  check would say afterwards. It only writes when it's told to with <code>bifrost-module fix --apply</code>,
-  and refuses if a file it rests on has changed since.</p></div>
-  <div class="card win"><h3>The scaffold and a release</h3><p><code>pnpm create @bifrost-modules/module</code>
-  makes a working module that asks for no permissions: one panel with a count it keeps, sample data, a test and
-  a release workflow. <code>--starter notes</code> gives one with a module job instead. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
-  attaches the manifest and <code>module.js</code> to that tag's GitHub release, checking GitHub's checksums.
-  Both packages go to npm at Bifrost's version with a release that's set to publish them, once the maintainer
-  approves that.</p></div>
+<h2 id="grow">Growing without breaking</h2>
+<p class="lead">A module you install today should still work on a much later Bifrost, and a module written later may land
+on yours. Both rest on the same two things: one description that each side's code is made from, and a number that goes up
+when it gains something.</p>
+
+<div class="layers">
+  <div class="box app">
+    <h3>Heimdall</h3>
+    <div class="where">generated in Swift</div>
+    <div class="inner"><div class="t">What a call may say</div>its args, its caps and its answer</div>
+    <div class="inner"><div class="t">What a block may hold</div>its props, choices and children</div>
+    <div class="inner"><div class="t">The host inventory</div>what this Bifrost has</div>
+  </div>
+  <div class="arrow"><b>&larr;</b>makes</div>
+  <div class="box owner">
+    <h3>The specs</h3>
+    <div class="where">JSON files in modules/protocol</div>
+    <div class="inner"><div class="t">One for each capability</div>storage, Slack, jobs and the rest: every call,
+    permission, refusal and cap</div>
+    <div class="inner"><div class="t">One for the building blocks</div><code>ui.json</code>: every block, prop and
+    icon</div>
+    <div class="inner"><div class="t">The lock</div>what each revision brought</div>
+  </div>
+  <div class="arrow"><b>&rarr;</b>makes</div>
+  <div class="box cc">
+    <h3>The framework</h3>
+    <div class="where">generated in TypeScript</div>
+    <div class="inner"><div class="t">What an author writes with</div>the calls, the blocks and their types</div>
+    <div class="inner"><div class="t">What a test checks</div>the same rules, on the author's machine</div>
+    <div class="inner"><div class="t">What an agent looks up</div>the reference behind <code>inspect</code></div>
+  </div>
 </div>
-<p>The host for Bifrost Dev comes from <code>scripts/build-module-host.sh</code>, which builds it into
-<code>.build/module-host</code> and signs it ad hoc with the hardened runtime. Bifrost Dev finds it through the
-<code>BifrostModuleHost</code> key of its Info.plist as it starts. The check app in
-<code>tools/module-host-check</code> runs the real host the same way Heimdall does and proves the sandbox, the
-protocol and the caps on it, as the test sandbox can't start a host of its own. Its two test modules live in
-<code>modules/host-check</code> and are built with the framework as an author's module is, so the check app is
-also the renderer's contract test: every pull request that changes React, the renderer or the host runs it in
-the real host. The host check in <code>dist</code>, the demo in <code>dist-demo</code> and the Slack demo in
-<code>dist-slack</code> are what the hands-on tests load and install. The Release app's host is built by the
-Release workflow, which puts it in <code>Contents/Helpers</code>, signs it with the app and starts it once more
-before anything's published (<code>docs/release.md</code>). <code>docs/writing-modules.md</code> is the guide for
-authors.</p>
+<p class="cap">Because both sides come from the same <a class="g" href="#g-spec">spec</a>, a test answers a call the way
+Bifrost would. How a block looks, and what a call does, is still written by hand. At run time only Heimdall's own check
+counts.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>Revisions</h3><p>Each capability has a <a class="g" href="#g-revision">revision</a>, such as
+  Slack 4, and so do the blocks. It goes up when a spec gains something a module could notice, and it doesn't follow
+  Bifrost's version. The generator works the number out, so nobody can forget to. A module that can't do without
+  something says so in its manifest, as <code>"requires": {"slack": 4}</code>.</p></div>
+  <div class="card win"><h3>What a release promised</h3><p>Once a release has gone out with something, the generator
+  refuses a change that would break a module that uses it, such as taking a call away or lowering a cap. Modules built
+  with older frameworks are kept too, and the full check runs them in the real host.</p></div>
+</div>
+
+<h3 style="margin-top:22px">What can come later</h3>
+<p>2.0.0 is the first release that carries modules, and what it has is what every module can count on. Everything in this
+table can be added after it. The way to add them is built and tested with made-up ones, and nothing real has needed it
+yet.</p>
+<div class="scroll"><table>
+  <tr><th>Something new</th><th>On a Bifrost that hasn't got it</th><th>What the author does</th></tr>
+  <tr><td>A call</td><td>It isn't there to call</td><td>Tests for it and has a fallback, or requires it</td></tr>
+  <tr><td>An option on a call</td><td>The call's <code>withOptions</code> gives nothing</td><td>Makes the call without
+  it</td></tr>
+  <tr><td>A block</td><td>It's <code>undefined</code></td><td>Tests for it before drawing it, or requires it</td></tr>
+  <tr><td>A block's prop, choice or icon</td><td><code>ifSupported</code> gives nothing</td><td>Writes what to show
+  instead, then asks for the new one</td></tr>
+  <tr><td>A signal</td><td>It never comes</td><td>Nothing, as a signal is only a hint</td></tr>
+  <tr><td>A permission</td><td>The module won't start, unless it's optional</td><td>Marks it optional if the module's
+  useful without it</td></tr>
+</table></div>
+
+<fieldset class="try">
+  <legend>A module draws a block that came later, and its author&hellip;</legend>
+  <div class="picks">
+    <label><input class="p1" type="radio" name="later" checked>tests for it</label>
+    <label><input class="p2" type="radio" name="later">requires it</label>
+    <label><input class="p3" type="radio" name="later">does neither</label>
+  </div>
+  <div class="shows" aria-live="polite">
+    <div class="show s1">
+      <p>In the code: <code>{Divider ? &lt;Divider /&gt; : null}</code></p>
+      <div class="inner ok"><div class="t">The build</div>Passes.</div>
+      <div class="inner ok"><div class="t">A Bifrost with the block</div>Draws the divider.</div>
+      <div class="inner ok"><div class="t">An older Bifrost</div>Draws everything but the divider.</div>
+    </div>
+    <div class="show s2">
+      <p>In the manifest: <code>"requires": {"ui": 2}</code></p>
+      <div class="inner ok"><div class="t">The build</div>Passes, as the manifest rules out anything older.</div>
+      <div class="inner ok"><div class="t">A Bifrost with the block</div>Draws the divider.</div>
+      <div class="inner bad"><div class="t">An older Bifrost</div>Won't run the module, and says "Incompatible with this
+      version of Bifrost."</div>
+    </div>
+    <div class="show s3">
+      <p>In the code: <code>&lt;Divider /&gt;</code></p>
+      <div class="inner bad"><div class="t">The build</div>Stops: "Divider requires Blocks 2. This module guarantees
+      Blocks 1."</div>
+      <div class="inner"><div class="t">A Bifrost with the block</div>Nothing new to run, as a refused build writes
+      nothing.</div>
+      <div class="inner"><div class="t">An older Bifrost</div>The same.</div>
+    </div>
+  </div>
+</fieldset>
+<p class="cap">The <code>Divider</code> and Blocks 2 are made up, to stand in for something that doesn't exist yet. The
+check can't see a use that's hidden behind a cast, so that one's still the author's to get right.</p>
+
+<h3 style="margin-top:22px">What an older Bifrost says</h3>
+<p>Bifrost compares what a module needs with its <a class="g" href="#g-inventory">inventory</a> before any of the
+module's code runs. It never guesses which release you'd need, as it only knows the ones before it, and the Event log has
+the detail. For a module that needed a made-up Slack 5 it would say "Requires slack@5 (available: 4)."</p>
+<div class="scroll"><table>
+  <tr><th>When</th><th>It says</th><th>What happens to the module</th></tr>
+  <tr><td>You install, load or open it</td><td>Incompatible with this version of Bifrost.</td><td>It doesn't run. One
+  that's already installed is kept for a Bifrost that can run it</td></tr>
+  <tr><td>An update needs more</td><td>1.3.0 is incompatible. Keeping 1.2.0.</td><td>The version you have carries
+  on</td></tr>
+  <tr><td>A later Bifrost saved it in a form this one can't read</td><td>This version of Bifrost can't use this module.
+  It's been kept as it was.</td><td>Its files, storage and your answers stay for when you go back</td></tr>
+  <tr><td>It gets as far as drawing something unknown</td><td>This module was paused because it uses something this
+  version of Bifrost doesn't have.</td><td>It stops, with what it last drew still showing</td></tr>
+</table></div>
+
+<h2 id="build">From source to panel</h2>
+<p class="lead">An author writes React and TypeScript, and Bifrost takes a manifest and one script.
+<code>bifrost-module build</code> gets from one to the other, and a build that finds something wrong leaves the last good
+one as it was.</p>
+
+<div class="fig"><svg viewBox="0 0 1000 232" role="img" aria-label="The source goes through ModuleCompiler, Vite and the last checks into the dist folder, which Heimdall checks again. A refusal at any step leaves dist as it was, and Eir can suggest a fix to the manifest.">
+  <rect class="node" x="10" y="20" width="146" height="82" rx="4"/><text x="22" y="44" class="h">The source</text><text x="22" y="66" class="d">the code, manifest</text><text x="22" y="84" class="d">and sample data</text>
+  <rect class="node" x="178" y="20" width="146" height="82" rx="4"/><text x="190" y="44" class="h">ModuleCompiler</text><text x="190" y="66" class="d">will it work on the</text><text x="190" y="84" class="d">Bifrosts it's for?</text>
+  <rect class="node" x="346" y="20" width="146" height="82" rx="4"/><text x="358" y="44" class="h">Vite</text><text x="358" y="66" class="d">makes it one file,</text><text x="358" y="84" class="m">module.js</text>
+  <rect class="node" x="514" y="20" width="146" height="82" rx="4"/><text x="526" y="44" class="h">Last checks</text><text x="526" y="66" class="d">what went in, the</text><text x="526" y="84" class="d">syntax and the size</text>
+  <rect class="node" x="682" y="20" width="146" height="82" rx="4"/><text x="694" y="44" class="h gt">dist</text><text x="694" y="66" class="d">the files, then a</text><text x="694" y="84" class="d">record of them</text>
+  <rect class="node" x="850" y="20" width="140" height="82" rx="4"/><text x="862" y="44" class="h pt">Heimdall</text><text x="862" y="66" class="d">checks it all again,</text><text x="862" y="84" class="d">then runs it</text>
+  <line class="ln" x1="156" y1="61" x2="177" y2="61"/><line class="ln" x1="324" y1="61" x2="345" y2="61"/><line class="ln" x1="492" y1="61" x2="513" y2="61"/>
+  <line class="ln gr" x1="660" y1="61" x2="681" y2="61"/><line class="ln" x1="828" y1="61" x2="849" y2="61"/>
+  <path class="bus" d="M286,102 V126 M419,102 V126 M587,102 V126 M286,126 H587"/>
+  <line class="ln red" x1="419" y1="126" x2="419" y2="147"/>
+  <rect class="pause" x="346" y="148" width="314" height="66" rx="4"/><text x="358" y="172" class="h rt">Stop, and say why</text><text x="358" y="194" class="d">dist stays as it was, so Bifrost keeps the last one</text>
+  <line class="ln cy" x1="214" y1="102" x2="214" y2="147"/>
+  <rect class="node" x="142" y="148" width="146" height="66" rx="4"/><text x="154" y="172" class="h">Eir</text><text x="154" y="194" class="d">works out the change</text>
+  <path class="ln cy" d="M142,181 H83 V104"/>
+</svg></div>
+
+<div class="grid2">
+  <div class="card go"><h3>ModuleCompiler checks it</h3><p><a class="g" href="#g-compiler">ModuleCompiler</a> type checks
+  the module against the Bifrosts its manifest says it runs on. A call that only a later one has, or a browser API that a
+  module never has, stops the build, so the author hears about it rather than someone using the module.</p></div>
+  <div class="card go"><h3>Vite bundles it</h3><p>Vite, a widely used build tool, turns the code and every package it uses
+  into one script, <code>module.js</code>. The framework gives it its settings, so an author has none to write. The build
+  then makes sure the script is one that macOS 26's JavaScript engine can read, and no bigger than 4 MiB.</p></div>
+  <div class="card win"><h3>Eir suggests the fix</h3><p><a class="g" href="#g-eir">Eir</a> works out a change that would
+  put a finding right, such as raising the revision the manifest requires, and shows what the check would say
+  afterwards. <code>bifrost-module fix</code> only makes the change when it's run with <code>--apply</code>. Given the
+  plan from a preview, it also refuses if a file the plan rests on has changed since.</p></div>
+  <div class="card win"><h3>Only a whole build gets in</h3><p>The last file a build writes is its
+  <a class="g" href="#g-publication">publication record</a>, with a hash of each of the others. Bifrost won't load a folder
+  whose files don't match the record, so it never picks up half a build, and a module that's open carries on with the last good
+  one.</p></div>
+</div>
+
+<h3 style="margin-top:22px">What the build tells an author</h3>
+<p>Each thing it finds says where it is, a code that never changes its meaning, and what to do about it. This one is for a
+made-up call, <code>slack.search</code>:</p>
+<div class="out">src/module.tsx:42:23 - BF-CAP-001: slack.search requires Slack 5. This module guarantees Slack 4.
+  Store bifrost.slack.search in a local constant and check it before calling it.
+  See bifrost-module inspect bifrost.slack.search</div>
+<p style="margin-top:10px">Most findings stop the build. A few only warn, because the build can't be sure, such as when the
+module uses something that needs a permission its manifest doesn't ask for. The build never adds the permission itself.
+<code>--json</code> gives the same findings as data, for a script or an agent.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>Testing it</h3><p><code>bifrost-module test</code> runs the module's tests against a stand-in
+  for Bifrost that keeps the same rules. A test can press buttons, move the clock, say no to a permission and play an older
+  Bifrost. They run in Node, so how a panel looks, and how it behaves in the real host, still need a try in Bifrost
+  Dev.</p></div>
+  <div class="card win"><h3>Starting one, and releasing it</h3><p><code>pnpm create @bifrost-modules/module</code> makes a
+  working module with a panel, a test and a release workflow. Pushing a version tag runs that workflow, which tests the
+  module and attaches its two files to a GitHub release, where Bifrost can install it from. Both packages go to npm with
+  the Bifrost releases that are set to publish them.</p></div>
+</div>
+
+<h2 id="developer">Developer mode</h2>
+<p class="lead"><a class="g" href="#g-devmode">Developer mode</a> in Settings &gt; Modules, off by default, is for
+whoever's writing a module: it loads one straight from its folder, reloads it with every build and can answer its calls
+from sample data, so an author never has to install their own work to try it.</p>
+<div class="grid2">
+  <div class="card go"><h3>Load from folder</h3><p>Load reads the manifest and <code>module.js</code> from one folder,
+  checks both and remembers the code's SHA-256, which every start checks again. Nothing in the folder ever runs inside
+  Bifrost itself. A module that asks for permissions shows its approval before it joins the list, and one that asks for
+  nothing joins at once.</p></div>
+  <div class="card go"><h3>On and off</h3><p>Turning Developer mode off stops every dev module and closes its panels, but
+  Bifrost remembers their folders, so they come back when it's on again. Installed modules carry on either way. Any
+  module only runs while one of its panels is open.</p></div>
+  <div class="card win"><h3>Reloading as you build</h3><p><code>bifrost-module dev</code> builds again on each save, and
+  Bifrost watches the folder and reloads the module once the new build is whole. That's the same as pressing Reload, so a
+  build that asks for a new permission still has to ask you.</p></div>
+  <div class="card win"><h3>Use sample data</h3><p>A switch on the module's row answers its calls from
+  <code>sample-data.json</code>, keeps its storage in memory and only logs its notifications and Discuss requests, so
+  nothing real can be reached. The title bar says "Sample data", and a call the file can't answer gets
+  <code>no-sample-data</code>.</p></div>
+</div>
+<p style="margin-top:14px">For anyone changing Bifrost itself, <code>scripts/build-module-host.sh</code> builds the host that
+Bifrost Dev uses. The check app in <code>tools/module-host-check</code> runs that real host the way Heimdall does and
+proves the sandbox, the protocol and the caps on it, with the test modules in <code>modules/host-check</code>. The Release
+app's host is built and signed with the app, and started once more before anything's published
+(<code>docs/release.md</code>).</p>
+
+<h2 id="agents">For coding agents</h2>
+<p class="lead">A coding agent is apt to guess at an API it half remembers. So what it needs to look up ships inside the
+framework, always matches the version that's installed, and is there with no network once the module's packages are
+installed. People can use all of it too.</p>
+<div class="scroll"><table>
+  <tr><th>What</th><th>What's in it</th><th>For example, after <code>bifrost-module</code></th></tr>
+  <tr><td>The reference</td><td>Every call, hook, block, limit and refusal: what it needs and how it can fail</td>
+  <td><code>inspect useStorage</code><br><code>inspect find save a setting</code></td></tr>
+  <tr><td>The guides</td><td>Ten short pages, each on one job, such as reading Slack or running on an older Bifrost</td>
+  <td><code>inspect guide permissions</code></td></tr>
+  <tr><td>The recipes</td><td>Four whole modules to copy from, with their tests: a counter, a note, a usage monitor and a
+  Slack reader</td><td><code>inspect recipe slack-reader</code></td></tr>
+  <tr><td>The build's codes</td><td>What a finding means and what to do instead</td>
+  <td><code>inspect BF-CAP-001</code></td></tr>
+  <tr><td>The module itself</td><td>What it asks for, which revisions it needs and the one thing to fix first</td>
+  <td><code>inspect project --check</code></td></tr>
+</table></div>
+<div class="grid2">
+  <div class="card win"><h3>It can't describe another version</h3><p>The reference is made from the specs and the
+  framework's own source as the framework's built, and each recipe is built and tested before the package can go out. A
+  name that isn't there gets a plain no, so an agent has no reason to invent it. <code>inspect</code> writes nothing and
+  runs none of the module's code, and <code>--json</code> gives its answers as data.</p></div>
+  <div class="card hit"><h3>What it leaves to a person</h3><p>A new module comes with an <code>AGENTS.md</code>, and the
+  framework has one of its own. They tell an agent to look a name up before using it, and to ask before it leaves older
+  Bifrosts out or lets jobs run without a press of Refresh. Releasing the module is always the person's to do. These
+  are instructions rather than locks, but only you can allow a permission.</p></div>
+</div>
+
+<h2 id="proposed">Proposed, not built</h2>
+<div class="card idea"><span class="tag idea">Proposed, not built</span>
+<p>Modules with a backend of their own, reached over MCP, are only a study for later. None of it is in Bifrost, and
+nothing above depends on it.</p></div>
 
 <h2 id="code-map">Where the code lives</h2>
 <div class="scroll"><table>
@@ -790,10 +1052,14 @@ authors.</p>
   <code>ScreenRelay.swift</code>, <code>CallRouter.swift</code>, <code>ModuleCode.swift</code></td></tr>
   <tr><td>Calls, grants and storage</td><td><code>Heimdall/Services/HeimdallRouter.swift</code>,
   <code>CallPolicy.swift</code>, <code>HeimdallCore.swift</code>, <code>ModuleStorage.swift</code>,
-  <code>HeimdallStore.swift</code> and <code>Heimdall/Model/CallRequests.swift</code>, <code>Permissions.swift</code>,
-  <code>ModuleGrants.swift</code></td></tr>
-  <tr><td>Capability specs and services</td><td><code>modules/protocol</code> (the specs, <code>core.json</code>,
-  <code>wire.lock.json</code> and the generator), <code>Heimdall/Model/Capabilities</code> (the generated Swift,
+  <code>HeimdallStore.swift</code>, <code>GrantStamps.swift</code> and <code>Heimdall/Model/CallRequests.swift</code>,
+  <code>Permissions.swift</code>, <code>PermissionSettings.swift</code>, <code>ModuleGrants.swift</code>,
+  <code>ModuleRecord.swift</code></td></tr>
+  <tr><td>One copy at a time</td><td><code>BifrostApp/Services/ModulesLock.swift</code></td></tr>
+  <tr><td>What this Bifrost has, and what a module needs</td><td><code>Heimdall/Model/HostInventory.swift</code>,
+  <code>Incompatibility.swift</code>, <code>HeldModule.swift</code></td></tr>
+  <tr><td>Capability specs and services</td><td><code>modules/protocol</code> (the specs, <code>ui.json</code> for the
+  blocks among them, <code>core.json</code>, <code>wire.lock.json</code>, <code>released</code> and the generator), <code>Heimdall/Model/Capabilities</code> (the generated Swift,
   <code>ModuleCall</code>, <code>CallLimits</code>, <code>CallRefusal</code> and <code>ModulePermission</code>
   among it, with <code>CapabilitySeam.swift</code> and <code>CapabilityFit.swift</code> by hand),
   <code>Heimdall/Model/CallArgs.swift</code>, <code>Heimdall/Services/Capabilities</code> (each service and its
@@ -802,7 +1068,7 @@ authors.</p>
   <code>Heimdall/Model/JobArgs.swift</code></td></tr>
   <tr><td>Heimdall's panel</td><td><code>Heimdall/Services/HeimdallDesk.swift</code>,
   <code>DiscussFolders.swift</code> and <code>Heimdall/UI/HeimdallPanelView.swift</code>,
-  <code>ApprovalView.swift</code>, <code>DiscussView.swift</code>, <code>Blocks/DiscussBlock.swift</code></td></tr>
+  <code>ApprovalView.swift</code>, <code>DiscussView.swift</code>, <code>ClearDataView.swift</code>, <code>Blocks/DiscussBlock.swift</code></td></tr>
   <tr><td>The secret filter</td><td><code>Heimdall/Model/SecretFilter.swift</code> and
   <code>BifrostFoundation/Model/TokenMask.swift</code></td></tr>
   <tr><td>Slack</td><td><code>Heimdall/Services/Slack/SlackAccount.swift</code>, <code>SlackReader.swift</code>,
@@ -814,7 +1080,7 @@ authors.</p>
   <code>PermissiveLog.swift</code> and <code>Heimdall/UI/Blocks/SourceLinkBlock.swift</code>,
   <code>LinkConfirmView.swift</code></td></tr>
   <tr><td>The rules</td><td><code>Heimdall/Model/ShadowTree.swift</code>, <code>ScreenOp.swift</code>,
-  <code>Blocks.swift</code>, <code>ModuleLimits.swift</code>, <code>RateBucket.swift</code>,
+  <code>Blocks.swift</code>, the generated <code>Blocks.generated.swift</code>, <code>ModuleLimits.swift</code>, <code>RateBucket.swift</code>,
   <code>FieldValueRule.swift</code>, <code>FieldText.swift</code>, <code>ModuleManifest.swift</code>,
   <code>ModuleNotice.swift</code></td></tr>
   <tr><td>The screen</td><td><code>Heimdall/UI/FrameClock.swift</code>, <code>MirrorTree.swift</code>,
@@ -822,6 +1088,7 @@ authors.</p>
   <code>Heimdall/UI/Blocks</code></td></tr>
   <tr><td>Loading and the list</td><td><code>Heimdall/Services/DevFolder.swift</code>,
   <code>ModuleFolder.swift</code>, <code>DevModuleStore.swift</code>, <code>Heimdall/Model/ModuleEntry.swift</code>,
+  <code>PublicationRecord.swift</code>,
   <code>ModuleVersion.swift</code> and <code>Heimdall/UI/ModuleHub.swift</code>,
   <code>ModuleHub+Runs.swift</code></td></tr>
   <tr><td>Installing and updating</td><td><code>Heimdall/Services/InstalledModules.swift</code>,
@@ -843,17 +1110,21 @@ authors.</p>
   <tr><td>The module framework and the scaffold</td><td><code>modules/framework</code> (the building blocks,
   the renderer, the hooks, Slack's in <code>src/client/slack.ts</code>, the harness in <code>src/testing</code> and
   the command in <code>src/cli.ts</code>, <code>src/build</code>, <code>src/dev</code> and
-  <code>src/release</code>, with ModuleCompiler in <code>src/build/compiler</code> and Eir in
-  <code>src/eir</code>), <code>modules/create-module</code> and its
+  <code>src/release</code>, with ModuleCompiler in <code>src/build/compiler</code>, Vite in
+  <code>src/build/vite.ts</code> and Eir in <code>src/eir</code>), <code>modules/create-module</code> and its
   <code>template</code>,
   <code>modules/scripts/pack.ts</code>, the npm jobs of <code>.github/workflows/release.yml</code></td></tr>
+  <tr><td>What an agent looks things up in</td><td><code>modules/framework/src/reference</code>, <code>guides</code>,
+  <code>recipes</code> and <code>AGENTS.md</code> beside it</td></tr>
   <tr><td>The Release app's host</td><td><code>scripts/release/build-app.sh</code>, <code>add-host.sh</code>,
   <code>sign-app.sh</code>, <code>verify-app.sh</code>, <code>host-check.sh</code> and the check-app job of
   <code>.github/workflows/release.yml</code></td></tr>
   <tr><td>The check app and the test modules</td><td><code>tools/module-host-check/probe</code>,
   <code>modules/host-check</code>, <code>scripts/module-host-check/build.sh</code>,
   <code>contract.sh</code> and <code>.github/workflows/module-host-check.yml</code></td></tr>
-  <tr><td>The rules in words</td><td><code>docs/writing-modules.md</code> (the guide for authors),
+  <tr><td>The rules in words</td><td><code>docs/writing-modules.md</code> (for authors),
+  <code>docs/module-framework.md</code> (for changing the framework), <code>modules/protocol/README.md</code> (the
+  specs),
   <code>docs/behaviour/modules.md</code>,
   <code>docs/behaviour/settings.md</code> (Settings &gt; Modules), <code>docs/behaviour/stores.md</code> (the
   files), <code>docs/behaviour/process.md</code> (the channel)</td></tr>
@@ -883,10 +1154,11 @@ authors.</p>
   module, such as <code>SlackService</code>, behind the protocol generated from its spec.
   <code>HeimdallCore</code> makes one of each.</dd>
   <dt id="g-spec">Capability spec</dt><dd>One JSON file in <code>modules/protocol/capabilities</code> that
-  describes everything a module can ask of one capability, such as Slack. Heimdall's Swift and the framework's
-  TypeScript for its calls are generated from it, and Bifrost never reads it while it runs.</dd>
-  <dt id="g-desk">Desk</dt><dd><code>HeimdallDesk</code>, the queue behind Heimdall's panel. It holds the approvals
-  and the Discuss request that wait for you and shows one at a time.</dd>
+  describes everything a module can ask of one capability, such as Slack. The building blocks have one too,
+  <code>ui.json</code>. Code for both Heimdall and the framework is generated from it, and Bifrost never reads it while
+  it runs.</dd>
+  <dt id="g-desk">Desk</dt><dd><code>HeimdallDesk</code>, the queue behind Heimdall's panel. It holds everything
+  that waits for you and shows one item at a time.</dd>
   <dt id="g-dev">Dev module</dt><dd>A module loaded from a folder in Developer mode, which runs straight from that
   folder while Developer mode is on.</dd>
   <dt id="g-devmode">Developer mode</dt><dd>The switch in Settings &gt; Modules, off by default, that lets Bifrost
@@ -907,10 +1179,12 @@ authors.</p>
   outcomes.</dd>
   <dt id="g-installed">Installed module</dt><dd>A module installed from a GitHub release or a folder, which runs
   from Bifrost's own copy of its two files whenever there's a host, and gets updates.</dd>
+  <dt id="g-inventory">Host inventory</dt><dd>What one build of Bifrost has: the revision of each capability, its calls
+  and its caps. It's the same for every module and says nothing about you or what you've allowed.</dd>
   <dt id="g-ime">Input method composing</dt><dd>When an input method, such as the one for Japanese, shows text
   you're still building with an underline. It isn't your text until you confirm it.</dd>
   <dt id="g-compiler">ModuleCompiler</dt><dd>The framework's type check, which knows which revision brought each
-  call and what the manifest guarantees. Building, <code>bifrost-module dev</code> and Eir all go through
+  call and block and what the manifest guarantees. Building, <code>bifrost-module dev</code> and Eir all go through
   it.</dd>
   <dt id="g-job">Module job</dt><dd>A short text sent to the Claude Code CLI for a module, with no tools, files or
   web, started by <code>llm.job</code>.</dd>
@@ -930,9 +1204,13 @@ authors.</p>
   rather than Standard.</dd>
   <dt id="g-spawn">posix_spawn</dt><dd>The system call that starts a program, with attributes for its signals,
   its descriptors and its QoS class that Foundation's <code>Process</code> doesn't offer.</dd>
+  <dt id="g-publication">Publication record</dt><dd><code>bifrost-publication.json</code>, which a build writes last with
+  the SHA-256 of each file, so Bifrost can tell a whole build from half of one.</dd>
   <dt id="g-record">Record</dt><dd><code>Modules/installed.json</code>, which names each installed module's
   current and previous version, their folders and the SHA-256 of both files, and the tags you approved with their
   commits. Saving it is what installs or updates a module.</dd>
+  <dt id="g-revision">Revision</dt><dd>A whole number that says how much of a capability a Bifrost has, such as Slack 4.
+  It only goes up, and it has nothing to do with Bifrost's own version.</dd>
   <dt id="g-relay">Screen relay</dt><dd><code>ScreenRelay</code>, which carries checked batches from a runtime to
   the main actor, with the generation each was sent under.</dd>
   <dt id="g-sandbox">Sandbox</dt><dd>The deny-by-default profile the host gives <code>sandbox_init</code> before it
@@ -946,8 +1224,12 @@ authors.</p>
   typing.</dd>
   <dt id="g-shadow">Shadow tree</dt><dd><code>ShadowTree</code>, Heimdall's own copy of a module's tree in the
   runtime. Every batch is checked against it before the screen sees any of it.</dd>
+  <dt id="g-signal">Signal</dt><dd>A short line Bifrost sends a running module when something has happened, such as a
+  press of Refresh. It can get lost, so it's only ever a hint.</dd>
   <dt id="g-reader">Slack reader</dt><dd><code>SlackReader</code>, the one actor that reads Slack for every module,
   within Slack's limits, and holds what it read in memory only.</dd>
+  <dt id="g-stamp">Stamp</dt><dd>An empty file, <code>module-grants/&lt;id&gt;</code>, that vouches for what
+  <code>heimdall.json</code> says about a module. With no stamp, nothing counts as allowed.</dd>
   <dt id="g-versionfolder">Version folder</dt><dd>One installed version's two files in
   <code>Modules/installed/&lt;id&gt;/</code>, named by the first 16 hex characters of the manifest's SHA-256 and
   never changed once written.</dd>
