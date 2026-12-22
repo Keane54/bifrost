@@ -1255,7 +1255,9 @@ struct HeimdallCoreTests {
             list
                 == .success(
                     ChannelChoices(
-                        workspace: SlackFixtures.teamID, channels: listed, chosen: [])))
+                        workspace: SlackWorkspace(
+                            id: SlackFixtures.teamID, name: SlackFixtures.teamName),
+                        channels: listed, chosen: [])))
         core.desk.savePick(["C0TEST0001"], item: item)
         #expect(await waitUntil { core.channelName("C0TEST0001") == "general" })
         #expect(core.channelName("C0TEST0002") == nil)

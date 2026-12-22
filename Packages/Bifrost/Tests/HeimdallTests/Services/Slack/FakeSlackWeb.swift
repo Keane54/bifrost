@@ -24,13 +24,13 @@ enum SlackFixtures {
     // only when asked for.
     static func grant(
         _ pair: Int = 0, scope: String = scopes, expiresIn: Int = 43_199, bot: String? = nil,
-        team: String = teamID
+        team: String = teamID, name: String = teamName
     ) -> Data {
         let top = bot.map { #""access_token":"\#($0)","token_type":"bot","# } ?? ""
         return Data(
             """
             {"ok":true,"app_id":"A0EXAMPLE1","enterprise":null,"is_enterprise_install":false,\(top)
-            "team":{"id":"\(team)","name":"\(teamName)"},
+            "team":{"id":"\(team)","name":"\(name)"},
             "authed_user":{"id":"\(userID)","scope":"\(scope)","access_token":"\(access[pair])",
             "token_type":"user","refresh_token":"\(refresh[pair])","expires_in":\(expiresIn)}}
             """.utf8)

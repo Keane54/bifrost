@@ -1399,21 +1399,27 @@ with no channels chosen yet in the connected workspace, and from "Choose channel
 It reads "Choose channels for \<name\>", with the module's id and source under it, then "\<name\>
 can read messages in the public channels you tick, and nothing else in Slack." With Bifrost's own
 app it adds "Until Bifrost is on the Slack Marketplace, Slack lets it read one channel a minute, so
-a few channels work best." Under that come a Search channels field, "\<n\> of 20 chosen" and
-Slack's public channels that aren't archived, each on one line with `#` in front, with the
-module's own channels ticked, then Cancel and Save.
+a few channels work best." Under that come the workspace the list is from, as "Workspace:
+\<name\>", a Search channels field, "\<n\> of 20 chosen" and Slack's public channels that aren't
+archived, each on one line with `#` in front, with the module's own channels ticked, then Cancel and
+Save.
 
 - The list loads as the picker shows, with "Loading your channels…", 200 channels at a time and up
   to 10 pages, and it's kept for 10 minutes. One that hasn't come within 30 s, or that Slack
   failed, says "Bifrost couldn't load your channels from Slack, so try again in a minute." with
   Try again.
 - With Slack not connected it says "Connect Slack in Settings > Modules first." with Open Settings,
+- The workspace's name comes with the list, from the sign-in the list was asked for with, so it's
+  never one workspace's name over another's channels. It's the name Slack gave at that sign-in, so a
+  workspace that's been renamed since shows its new one the next time you connect. With no name it
+  shows the workspace's id.
   and the list loads by itself once Slack connects.
 - Your ticks belong to the workspace the list came from. A list from another one starts them again
   from what the module reads there, and a Save keeps them under the workspace you ticked them in,
   even if Slack has connected to another since.
-- A channel the module reads that Slack's list doesn't have any more stays at the top under its id,
-  so a Save never drops it without you seeing. Nothing past the twentieth can be ticked.
+- A channel the module reads, or that you've ticked, that Slack's list doesn't have any more stays
+  at the top under its id, so a Save never drops it without you seeing and you can untick it.
+  Nothing past the twentieth can be ticked.
 - Save needs the list, so you've seen what you're saving. Cancel, or closing the panel, keeps the
   channels as they were.
 

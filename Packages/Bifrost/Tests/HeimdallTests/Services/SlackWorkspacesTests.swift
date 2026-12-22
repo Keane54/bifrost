@@ -12,6 +12,7 @@ import Testing
 // a browser or the keychain.
 
 private let (home, away) = (SlackFixtures.teamID, "T0EXAMPLE2")
+private let names = [home: "example-team", away: "other-team"]
 private let (channel, other) = (SlackFixtures.channel, SlackFixtures.otherChannel)
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -70,7 +71,8 @@ private final class Bed {
     // by which time Slack can be asked for the next list: the reader leaves 3 s between two, across
     // a Disconnect too, and here only the test moves the clock.
     func connect(_ team: String, taking time: Duration = .seconds(5)) async throws {
-        web.answer(.oauthAccess, .body(SlackFixtures.grant(team: team)))
+        web.answer(
+            .oauthAccess, .body(SlackFixtures.grant(team: team, name: names[team] ?? "")))
         await account.connect()
         let url = try #require(browser.last)
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
@@ -192,19 +194,43 @@ struct SlackWorkspacesTests {
         bed.allow([other], in: home)
         let choosing = bed.core.chooseChannels(for: "demo")
         let choices = try await bed.core.channelChoices(for: "demo").get()
-        #expect(choices.workspace == home && choices.chosen == [other])
+        #expect(choices.workspace.id == home && choices.chosen == [other])
         try await bed.change(to: away)
         let told = Recorder<String>()
         bed.core.onChannelsChanged = { id, _ in told.record(id) }
         let item = try #require(bed.core.desk.current?.id)
         bed.core.desk.answerPick(
-            PickedChannels(workspace: choices.workspace, channels: [channel]), item: item)
+            PickedChannels(workspace: choices.workspace.id, channels: [channel]), item: item)
         await ended(choosing)
         #expect(bed.core.record("demo").channels(in: home) == [channel])
         #expect(bed.core.channels(of: "demo").isEmpty && told.values.isEmpty)
         #expect(await bed.read(channel) == notChosen)
         let after = try await bed.core.channelChoices(for: "demo").get()
-        #expect(after.workspace == away && after.chosen.isEmpty)
+        #expect(after.workspace.id == away && after.chosen.isEmpty)
+    }
+
+    // The picker's list comes with the name of the workspace it's from, as the sign-in gave it. One
+    // asked for in the first workspace that comes in once Slack is on the next gives nothing.
+    @Test func eachListNamesItsOwnWorkspace() async throws {
+        let bed = try await Bed()
+        defer { bed.rig.remove() }
+        try await bed.connect(home)
+        let first = try await bed.core.channelChoices(for: "demo").get()
+        #expect(first.workspace == SlackWorkspace(id: home, name: "example-team"))
+        bed.rig.clock.advance(by: .seconds(600))
+        let gate = TestGate()
+        defer { gate.openAll() }
+        bed.web.hold(.conversationsList, at: gate)
+        let late = Task { await bed.core.channelChoices(for: "demo") }
+        #expect(await gate.waitUntilHolding(1))
+        try await bed.change(to: away)
+        gate.openAll()
+        #expect(await ended(late) == .failure(.notConnected))
+        let reader = try #require(bed.core.slackService.parts?.reader)
+        #expect(await readerSettles(reader))
+        let second = try await bed.core.channelChoices(for: "demo").get()
+        #expect(second.workspace == SlackWorkspace(id: away, name: "other-team"))
+        #expect(bed.web.calls(.conversationsList).count == 3)
     }
 
     // A read and the picker's list that are still with Slack when the workspace changes are
@@ -285,7 +311,7 @@ struct SlackWorkspacesTests {
         try #require(await waitUntil { bed.web.calls(.conversationsHistory).count == 2 })
         try #require(await waitUntil { bed.web.calls(.conversationsList).count == 2 })
         #expect(await ended(read))
-        #expect(try await ended(list).get().workspace == away)
+        #expect(try await ended(list).get().workspace.id == away)
 
         try await bed.change(to: home)
         #expect(await !bed.canRead(channel))
@@ -313,7 +339,7 @@ struct SlackWorkspacesTests {
         bed.rig.clock.advance(by: .milliseconds(2_900))
         #expect(bed.web.calls(.conversationsList).count == 1)
         bed.rig.clock.advance(by: .milliseconds(100))
-        #expect(try await ended(listing).get().workspace == away)
+        #expect(try await ended(listing).get().workspace.id == away)
         let times = bed.times(.conversationsList)
         #expect(times.count == 2 && times.last == times.first.map { $0 + .seconds(3) })
     }

@@ -19,14 +19,14 @@ package struct DiscussForm: Equatable {
     package var starting = false
 }
 
-// What the channel picker that shows holds: Slack's list once it's loaded, with the workspace it's
-// from and the channels the module reads there, the channels ticked, the module's own first and
-// then in the order the user ticked them, and the search. It belongs to one desk item, so the next
-// picker starts from its own module's channels.
+// What the channel picker that shows holds: Slack's list once it's loaded, in one value with the
+// workspace it's from and the channels the module reads there, the channels ticked, the module's
+// own first and then in the order the user ticked them, and the search. It belongs to one desk
+// item, so the next picker starts from its own module's channels.
 package struct ChannelForm: Equatable {
     package enum List: Equatable {
         case loading
-        case loaded([SlackChannel])
+        case loaded(ChannelChoices)
         // Slack didn't hand the list over, so the picker offers Try again.
         case failed
         // Slack isn't connected, so the picker offers Settings, where it connects.
@@ -35,9 +35,10 @@ package struct ChannelForm: Equatable {
 
     package let item: DeskItem.ID
     package var list = List.loading
-    // The workspace the ticks are for, nil until a list has loaded.
-    package fileprivate(set) var workspace: String?
-    package fileprivate(set) var chosen: [String] = []
+    // The id of the workspace the ticks are for, nil until a list has loaded. It outlives the list,
+    // so the next one can tell whether they still count. Whatever shows or saves goes by the
+    // list's.
+    fileprivate var tickedIn: String?
     package var ticked: [String] = []
     package var search = ""
 }
@@ -248,13 +249,14 @@ package final class HeimdallPanels: PanelBodiesPart {
         editPick(item) { form in
             switch result {
             case .success(let choices):
-                if form.workspace != choices.workspace { form.ticked = choices.chosen }
-                form.workspace = choices.workspace
-                form.chosen = choices.chosen
+                if form.tickedIn != choices.workspace.id { form.ticked = choices.chosen }
+                form.tickedIn = choices.workspace.id
                 var ids: Set<String> = []
+                let sorted = choices.channels.filter { ids.insert($0.id).inserted }
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
                 form.list = .loaded(
-                    choices.channels.filter { ids.insert($0.id).inserted }
-                        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+                    ChannelChoices(
+                        workspace: choices.workspace, channels: sorted, chosen: choices.chosen))
             case .failure(.notConnected), .failure(.needsConnect):
                 form.list = .notConnected
             case .failure:
@@ -263,18 +265,20 @@ package final class HeimdallPanels: PanelBodiesPart {
         }
     }
 
-    // The lines the list shows for the search: first every channel the module reads that
-    // Slack's list doesn't have, under its id, then each channel whose name holds the search,
-    // ignoring case. A name shows cleaned and on one line, with # in front.
+    // The lines the list shows for the search: first every channel the module reads, or the user
+    // has ticked, that Slack's list doesn't have, under its id, so it can still be unticked, then
+    // each channel whose name holds the search, ignoring case. A name shows cleaned and on one
+    // line, with # in front.
     package func channelRows(item: DeskItem.ID) -> [ChannelRow] {
         let form = channelForm(for: item)
-        guard case .loaded(let list) = form.list else { return [] }
+        guard case .loaded(let choices) = form.list else { return [] }
         let search = Self.searchTerm(form.search)
         let ticked = Set(form.ticked)
-        let known = Set(list.map(\.id))
-        let gone = form.chosen.filter { !known.contains($0) && Self.holds($0, search) }
+        let known = Set(choices.channels.map(\.id))
+        let kept = choices.chosen + form.ticked.filter { !choices.chosen.contains($0) }
+        let gone = kept.filter { !known.contains($0) && Self.holds($0, search) }
             .map { ChannelRow(id: $0, label: "#\($0)", ticked: ticked.contains($0)) }
-        let found = list.compactMap { channel -> ChannelRow? in
+        let found = choices.channels.compactMap { channel -> ChannelRow? in
             let name = cleanText(channel.name)
             guard Self.holds(name, search) else { return nil }
             return ChannelRow(
@@ -287,11 +291,12 @@ package final class HeimdallPanels: PanelBodiesPart {
     // already reads. Nothing past the twentieth can be ticked.
     package func toggle(_ channel: String, item: DeskItem.ID) {
         let form = channelForm(for: item)
-        guard pick(item) != nil, case .loaded(let list) = form.list else { return }
+        guard pick(item) != nil, case .loaded(let choices) = form.list else { return }
         if form.ticked.contains(channel) {
             editPick(item) { $0.ticked.removeAll { $0 == channel } }
         } else if form.ticked.count < ModuleRecord.mostChannels,
-            form.chosen.contains(channel) || list.contains(where: { $0.id == channel })
+            choices.chosen.contains(channel)
+                || choices.channels.contains(where: { $0.id == channel })
         {
             editPick(item) { $0.ticked.append(channel) }
         }
@@ -320,10 +325,11 @@ package final class HeimdallPanels: PanelBodiesPart {
     // the picker under it.
     package func savePick(item: DeskItem.ID) {
         let form = channelForm(for: item)
-        guard hasSettled(item), canSave(item: item), let workspace = form.workspace else { return }
+        guard hasSettled(item), canSave(item: item), case .loaded(let choices) = form.list
+        else { return }
         picked = nil
         desk.answerPick(
-            PickedChannels(workspace: workspace, channels: form.ticked), item: item)
+            PickedChannels(workspace: choices.workspace.id, channels: form.ticked), item: item)
     }
 
     // Cancel keeps the channels the module had, once the picker has shown for settle.
@@ -355,8 +361,8 @@ package final class HeimdallPanels: PanelBodiesPart {
     {
         guard let current = desk.current, case .channels = current.kind else { return nil }
         let form = channelForm(for: current.id)
-        guard case .loaded(let list) = form.list else { return nil }
-        return (current.id, list.map { ($0.id, $0.name) }, form.ticked)
+        guard case .loaded(let choices) = form.list else { return nil }
+        return (current.id, choices.channels.map { ($0.id, $0.name) }, form.ticked)
     }
     #endif
 

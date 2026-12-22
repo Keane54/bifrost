@@ -213,9 +213,11 @@ package final class SlackService: SlackCalls {
     // nil while it isn't connected to one. A connection that Slack signed out needs a Connect
     // first, as a build with no account does, and one whose Disconnect or sign-out has started has
     // gone already.
-    package var workspace: String? {
+    package var workspace: String? { connection?.teamID }
+
+    private var connection: SlackConnection? {
         guard !going, case .connected(let connection)? = parts?.account.state else { return nil }
-        return connection.teamID
+        return connection
     }
 
     // True while Bifrost holds a working Slack connection.
@@ -236,15 +238,18 @@ package final class SlackService: SlackCalls {
     }
 
     // Every public channel in the workspace for the module's picker, with the workspace and what
-    // the module reads there, or notConnected while Slack isn't connected, in which case the reader
-    // isn't asked. While a picker's on the desk the list is kept for its Save, and Settings gets
-    // the names of the channels each module with a picker up already reads, so a picker cancelled
-    // after a relaunch still names them. A list that lands once a Disconnect or a sign-out has
-    // started keeps nothing, even when Slack has connected again by then, as it may be another
-    // workspace's.
+    // the module reads there. The workspace's id and name are the connection's as the list was
+    // asked for, and the list is refused once that's gone, so all of it is from one connection. The
+    // name came with the sign-in, so it costs no request. It's notConnected while Slack isn't
+    // connected, in which case the reader isn't asked. While a picker's on the desk the list is
+    // kept for its Save, and Settings gets the names of the channels each module with a picker up
+    // already reads, so a picker cancelled after a relaunch still names them. A list that lands
+    // once a Disconnect or a sign-out has started keeps nothing, even when Slack has connected
+    // again by then, as it may be another workspace's.
     package func channelChoices(for module: String) async -> Result<ChannelChoices, SlackProblem> {
-        guard let workspace, let reader = parts?.reader else { return .failure(.notConnected) }
-        let seen = handed.picker(in: workspace)
+        guard let connection, let reader = parts?.reader else { return .failure(.notConnected) }
+        let workspace = SlackWorkspace(id: connection.teamID, name: connection.teamName)
+        let seen = handed.picker(in: workspace.id)
         let list: [SlackChannel]
         switch await reader.publicChannels(seen: seen) {
         case .success(let read): list = read
@@ -439,14 +444,27 @@ package final class SlackService: SlackCalls {
     }
 }
 
-// What a module's channel picker offers: the workspace Slack's connected to, by its team's id, its
-// public channels, and the ones the module reads there now.
+// The workspace a channel list is from: its team's id, which the channels are kept under, and the
+// name Slack gave with the sign-in, which is only there to show.
+package struct SlackWorkspace: Sendable, Equatable {
+    package let id: String
+    package let name: String
+
+    package init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+// What a module's channel picker offers: the workspace Slack's connected to, its public channels,
+// and the ones the module reads there now. The picker shows and saves from this one value, so the
+// name it shows is always of the workspace the channels are in.
 package struct ChannelChoices: Sendable, Equatable {
-    package let workspace: String
+    package let workspace: SlackWorkspace
     package let channels: [SlackChannel]
     package let chosen: [String]
 
-    package init(workspace: String, channels: [SlackChannel], chosen: [String]) {
+    package init(workspace: SlackWorkspace, channels: [SlackChannel], chosen: [String]) {
         self.workspace = workspace
         self.channels = channels
         self.chosen = chosen
