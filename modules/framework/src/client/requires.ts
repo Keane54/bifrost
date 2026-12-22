@@ -6,4 +6,4 @@
 // A build never reads this. It goes by the manifest's requires, which is what Bifrost holds a
 // module to, so a file that says more than the manifest only fools the editor.
 // biome-ignore lint/suspicious/noEmptyInterface: only an interface can be added to
-export interface Requires {}
+export interface GuaranteedRevisions {}

@@ -6,9 +6,11 @@
 // here for the same reason: it's every revision of ui the module is sure of, which its blocks are
 // typed by (blocks/later.ts).
 import type { BifrostClient } from './calls.ts'
-import type { Requires } from './requires.ts'
+import type { GuaranteedRevisions } from './requires.ts'
 
 export interface ModuleClient extends BifrostClient {}
 
 // 1 stands for the framework baseline, whatever its revision, as nothing it has is typed by one.
-export type GuaranteedUI = Requires extends { readonly ui: infer N extends number } ? N : 1
+export type GuaranteedUI = GuaranteedRevisions extends { readonly ui: infer N extends number }
+  ? N
+  : 1

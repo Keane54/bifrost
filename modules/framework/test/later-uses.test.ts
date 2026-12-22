@@ -337,7 +337,7 @@ export const c = <Badge tone="festive">x</Badge>
   ]
   const claims = `import ${sdk}
 declare module ${sdk} {
-  interface Requires {
+  interface GuaranteedRevisions {
     ui: 1 | 2 | 3
   }
 }

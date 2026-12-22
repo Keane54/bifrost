@@ -37,7 +37,7 @@ function said(
   text: string,
 ): (Omit<TextEdit, 'text'> & { readonly revisions: number[] }) | undefined {
   const found =
-    /\binterface\s+Requires\s*\{\s*(?:readonly\s+)?ui\s*:\s*((?:\|\s*)?\d+(?:\s*\|\s*\d+)*)/d.exec(
+    /\bGuaranteedRevisions\s*\{\s*(?:readonly\s+)?ui\s*:\s*((?:\|\s*)?\d+(?:\s*\|\s*\d+)*)/d.exec(
       text,
     )
   const [start, end] = found?.indices?.[1] ?? []
@@ -63,12 +63,12 @@ export function editorTypesEdit(
 }
 
 const fresh = (sdk: string, revision: number) => `\
-// Written by bifrost-module fix, so your editor goes by the Blocks that bifrost-module.json asks
-// for. A build doesn't read it.
+// Written by bifrost-module fix, so your editor and tsc know which Blocks bifrost-module.json asks
+// for. Run fix again rather than edit it. A build doesn't read it.
 import ${sdk}
 
 declare module ${sdk} {
-  interface Requires {
+  interface GuaranteedRevisions {
     ui: ${union(revision)}
   }
 }

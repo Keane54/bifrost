@@ -37,13 +37,13 @@ const uiOf = (root: string) => JSON.parse(textOf(root, 'bifrost-module.json')).r
 const hintsOf = (root: string, ui: number, its = blocks) =>
   editorHints({ minimums: { ui }, sources: {} }, { module: { root }, catalogue: its })
 
-const first = 'Written by bifrost-module fix, so your editor goes by the Blocks that'
-const written = `// ${first} bifrost-module.json asks
-// for. A build doesn't read it.
+const written = `\
+// Written by bifrost-module fix, so your editor and tsc know which Blocks bifrost-module.json asks
+// for. Run fix again rather than edit it. A build doesn't read it.
 import '@bifrost-modules/module-framework'
 
 declare module '@bifrost-modules/module-framework' {
-  interface Requires {
+  interface GuaranteedRevisions {
     ui: 1 | 2
   }
 }

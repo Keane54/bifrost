@@ -43,7 +43,7 @@ afterAll(() => {
 const requires = (ui: number) => `import '@bifrost-modules/module-framework'
 
 declare module '@bifrost-modules/module-framework' {
-  interface Requires {
+  interface GuaranteedRevisions {
     ui: ${Array.from({ length: ui }, (_, at) => at + 1).join(' | ')}
   }
 }
