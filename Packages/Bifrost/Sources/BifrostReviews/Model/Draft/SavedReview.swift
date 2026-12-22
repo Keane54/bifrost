@@ -196,7 +196,8 @@ package struct SavedReview: Sendable, Equatable {
         let typed = fields["typed"].flatMap(Self.typedTexts)
         review.earlier += typed ?? []
         if let submission = fields["submission"] {
-            guard let submission = Submission(submission) else { return .unreadable }
+            // Moved aside, a review that may be on GitHub would be forgotten and offered again.
+            guard let submission = Submission(submission) else { return .later }
             review.submission = submission
         }
         // It only serves the clean-up, so one that doesn't read starts the time again.

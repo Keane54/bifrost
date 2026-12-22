@@ -6,7 +6,7 @@
 // - A comment is anchored to the lines it's about, on the commits they were read at, with their
 //   text. Neither a push nor another target moves it by itself: you move the whole draft, and a
 //   comment whose lines have changed stays where it was until you've looked at it.
-// - A draft keeps what this Bifrost doesn't know, in each comment and reply too, and one that
+// - A draft keeps what this Bifrost doesn't know, in each comment, reply and tick too, and one that
 //   doesn't read stays as it is beside the others.
 import BifrostFoundation
 import Foundation
@@ -58,13 +58,26 @@ package struct DraftReply: Sendable, Equatable, Identifiable {
     fileprivate var isNothing: Bool { text.trimmed().isEmpty && unknown.values.isEmpty }
 }
 
+// A conversation you ticked to resolve.
+package struct ResolveTick: Sendable, Equatable {
+    package let conversation: NodeID
+    // The newest comment there that was on the screen when you ticked it.
+    package let lastSeen: NodeID
+    private var unknown = UnknownFields()
+
+    package init(conversation: NodeID, lastSeen: NodeID) {
+        self.conversation = conversation
+        self.lastSeen = lastSeen
+    }
+}
+
 package struct ReviewDraft: Sendable, Equatable {
     package var comments: [DraftNote] = []
     package var replies: [DraftReply] = []
     package var summary = ""
     // The conversations you ticked to resolve. It's a list of its own, so a tick never touches
     // anything you wrote there.
-    package var resolves: [NodeID] = []
+    package var resolves: [ResolveTick] = []
     // What this Bifrost can't read of the comments, the replies and the ticks, as it's in the file.
     private var unread: [String: [JSONValue]] = [:]
     private var unknown = UnknownFields()
@@ -78,9 +91,9 @@ package struct ReviewDraft: Sendable, Equatable {
             && unknown.values.isEmpty
     }
 
-    // True when it has comments or replies that only a later Bifrost can read, so what this one
-    // shows isn't all of it.
-    package var hasUnread: Bool { !unread.isEmpty }
+    // True when it has something only a later Bifrost can read, so what this one shows isn't all of
+    // it.
+    package var hasUnread: Bool { !unread.isEmpty || !unknown.values.isEmpty }
 
     // MARK: - After a push
 
@@ -237,6 +250,23 @@ extension DraftReply {
     }
 }
 
+extension ResolveTick {
+    init?(_ value: JSONValue) {
+        guard let fields = value.object, let conversation = fields["conversation"]?.nodeID,
+            let lastSeen = fields["lastSeen"]?.nodeID
+        else { return nil }
+        self.init(conversation: conversation, lastSeen: lastSeen)
+        unknown = UnknownFields(fields, known: ["conversation", "lastSeen"])
+    }
+
+    var json: JSONValue {
+        .object(
+            unknown.merged(with: [
+                "conversation": .string(conversation.text), "lastSeen": .string(lastSeen.text),
+            ]))
+    }
+}
+
 extension ReviewDraft {
     // nil when a part has another form than this Bifrost knows, as with the file itself.
     init?(_ value: JSONValue) {
@@ -262,7 +292,7 @@ extension ReviewDraft {
         }
         guard let comments = items("comments", DraftNote.init),
             let replies = items("replies", DraftReply.init),
-            let resolves = items("resolves", \.nodeID)
+            let resolves = items("resolves", ResolveTick.init)
         else { return nil }
         (self.comments, self.replies, self.resolves) = (comments, replies, resolves)
         self.unread = unread
@@ -277,7 +307,7 @@ extension ReviewDraft {
         }
         put("comments", comments.map(\.json))
         put("replies", replies.map(\.json))
-        put("resolves", resolves.map { .string($0.text) })
+        put("resolves", resolves.map(\.json))
         if !summary.isEmpty { fields["summary"] = .string(summary) }
         return .object(unknown.merged(with: fields))
     }

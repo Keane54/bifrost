@@ -97,7 +97,8 @@ struct ReviewDraftTests {
             $0.place = LinePlace(path: "src/a.swift", side: .left, line: 3)
         }
         let before = store.files[pr].draft
-        store.files.type(pr) { $0.draft.resolves = [thread] }
+        let tick = ResolveTick(conversation: thread, lastSeen: try ReviewData.node("PRRC_2"))
+        store.files.type(pr) { $0.draft.resolves = [tick] }
         #expect(store.files[pr].draft.replies == before.replies)
         #expect(store.files[pr].draft.comments == before.comments)
         let saved = store.files[pr]
@@ -191,10 +192,11 @@ struct ReviewDraftTests {
             {"id": "6f1f0c1e-9a0b-4b0e-8a55-0a4f3f0d2c12", "conversation": "PRRT_1",
              "lastSeen": "PRRC_1", "text": "Yes.", "finished": false, "new": [2]}
             """
+        let tick = "{\"conversation\": \"PRRT_1\", \"lastSeen\": \"PRRC_1\", \"new\": 3}"
         let text = """
             {"version": 1, "pr": "Owner-A/Repo-A#7", "earlier": ["Old."], "notes": ["n"],
              "draft": {"comments": [\(odd), \(known)], "replies": [\(reply)], "summary": "S",
-                       "resolves": [3, "PRRT_1"], "new": {"a": 1}},
+                       "resolves": [3, \(tick)], "new": {"a": 1}},
              "viewed": {"a.swift": {"new": "\(commit)", "at": 5}, "b.swift": "seen",
                         "c.swift": {"old": "\(commit)", "at": 6}},
              "place": {"path": "a.swift", "side": "RIGHT", "line": 4, "column": 2}}
@@ -235,12 +237,15 @@ struct ReviewDraftTests {
         folder.remove()
     }
 
-    // A draft in a form this Bifrost doesn't know at all isn't guessed at. The file stays where it
-    // is with nothing written over it, for the Bifrost that knows it. Marks and places are only
-    // that, so they don't cost the file.
+    // A draft or a submission in a form this Bifrost doesn't know at all isn't guessed at. The file
+    // stays where it is with nothing written over it, for the Bifrost that knows it. Marks and
+    // places are only that, so they don't cost the file.
     @Test func aDraftOfAnotherFormIsLeftAlone() async throws {
-        for draft in ["3", "{\"comments\": 3}", "{\"summary\": 1}", "{\"resolves\": \"x\"}"] {
-            let text = "{\"version\": 1, \"earlier\": [\"Old.\"], \"draft\": \(draft)}"
+        for part in [
+            "\"draft\": 3", "\"draft\": {\"comments\": 3}", "\"draft\": {\"summary\": 1}",
+            "\"draft\": {\"resolves\": \"x\"}", "\"submission\": {}",
+        ] {
+            let text = "{\"version\": 1, \"earlier\": [\"Old.\"], \(part)}"
             #expect(SavedReview.read(Data(text.utf8)) == .later)
             try FileManager.default.createDirectory(
                 at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -270,8 +275,9 @@ struct ReviewDraftTests {
         review.draft.comments = [try note(" \n", finished: false)]
         #expect(review.isSpent && !review.isEmpty)
         let thread = try ReviewData.node("PRRT_1")
+        let tick = ResolveTick(conversation: thread, lastSeen: thread)
         let changes: [(inout ReviewDraft) throws -> Void] = [
-            { $0.comments[0].text = "x" }, { $0.summary = "S" }, { $0.resolves = [thread] },
+            { $0.comments[0].text = "x" }, { $0.summary = "S" }, { $0.resolves = [tick] },
             {
                 $0.replies = [
                     DraftReply(
@@ -290,7 +296,10 @@ struct ReviewDraftTests {
     // it leaves what you couldn't see.
     @Test func theDraftReadsAsTexts() throws {
         let thread = try ReviewData.node("PRRT_1")
-        let later: JSONValue = ["comments": [["id": "later"]], "resolves": ["PRRT_2"]]
+        let later: JSONValue = [
+            "comments": [["id": "later"]],
+            "resolves": [["conversation": "PRRT_2", "lastSeen": "PRRC_1"]],
+        ]
         var draft = try #require(ReviewDraft(later))
         draft.comments = [try note("Use `<`."), try note(" ", finished: false)]
         draft.replies = [

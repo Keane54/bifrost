@@ -11,7 +11,7 @@ import Foundation
 package enum ConversationStanding: Sendable, Equatable {
     case open
     case resolved
-    // Somebody wrote there after the comment you'd seen.
+    // Somebody wrote there after the comment you'd seen, which each reply and tick has (lastSeen).
     case newComment
     case gone
     case notKnown
@@ -55,7 +55,8 @@ package enum SubmissionHold: Error, Sendable, Equatable {
     case targetChanged(String)
     // The target has the same name and another history.
     case targetRewritten
-    // The target moved on, and the merge base with it, so the changes aren't the ones you saw.
+    // The merge base is another one than the list was made with, so the changes aren't the ones you
+    // saw then.
     case basesChanged
     case targetNotKnown
     case severalBases
@@ -92,8 +93,9 @@ extension Submission {
                 switch operation.content {
                 case .reply(let reply): conversationHold(reply.conversation, reading)
                 // Somebody else may have resolved it, and then there's nothing to do.
-                case .resolve(let id) where reading.conversations[id] == .resolved: nil
-                case .resolve(let id): conversationHold(id, reading)
+                case .resolve(let tick)
+                where reading.conversations[tick.conversation] == .resolved: nil
+                case .resolve(let tick): conversationHold(tick.conversation, reading)
                 case .push, .review: commitHold(operation, reading, look: look)
                 case .request, nil: nil
                 }
@@ -109,7 +111,8 @@ extension Submission {
         return standing == .open ? nil : .conversation(id, standing)
     }
 
-    // The checks of the push and of the review, which both name a commit.
+    // The checks of the push and of the review, which both name a commit. So another target only
+    // matters to an approval.
     private func commitHold(
         _ operation: Operation, _ reading: SubmissionReading, look: FullBases?
     ) -> SubmissionHold? {
@@ -121,8 +124,6 @@ extension Submission {
                 return operation.state == .confirmed ? nil : from
             }.first ?? commit
         if fresh.headSHA != head { return .newCommit(fresh.headSHA) }
-        guard let target else { return .targetNotKnown }
-        if fresh.target != target { return .targetChanged(fresh.target) }
         guard case .review(let review)? = operation.content else { return nil }
         guard let reviews = reading.reviews else { return .otherReview(nil) }
         if let other = reviews.first(where: { !known.contains($0) }) { return .otherReview(other) }
@@ -139,23 +140,27 @@ extension Submission {
     // The merge bases of the commit with the target as it is now, or nil when they aren't known.
     private func mergeBases(_ reading: SubmissionReading) -> [CommitID]? {
         guard let tip = reading.tip, let bases = reading.bases, bases.head == commit,
-            bases.tip == tip, bases.base.branch == target
+            bases.tip == tip, bases.base.branch == reading.fresh.target
         else { return nil }
         return bases.base.mergeBases
     }
 
     // An approval says that this commit may go into that branch, so it needs a look at just that,
-    // which still holds now, and an explicit pass of CI.
+    // which still holds now, and an explicit pass of CI. The look has to start from the merge base
+    // of the list, as another comparison you've opened since isn't the one you approved.
     private func approvalHold(
         _ reading: SubmissionReading, look: FullBases?
     ) -> SubmissionHold? {
         let fresh = reading.fresh
+        guard let target else { return .targetNotKnown }
+        if fresh.target != target { return .targetChanged(fresh.target) }
         guard let look, look.head == commit, look.base.branch == target else { return .notLooked }
         // No one diff tells the truth with more than one.
         if look.base.mergeBases.count > 1 { return .severalBases }
         guard look.base.mergeBases.count == 1, let tip = reading.tip else {
             return .targetNotKnown
         }
+        if look.base.mergeBases.first != base { return .basesChanged }
         if tip != look.tip {
             guard let bases = mergeBases(reading), let isOnTop = reading.isOnTop else {
                 return .targetNotKnown
@@ -177,19 +182,13 @@ package struct ConversationNow: Sendable, Equatable {
         package var id: String
         package var author: String
         package var text: String
-        // nil when GitHub doesn't say.
-        package var isEdited: Bool?
-        // False in your pending review, where only you see it.
+        // False in your pending review, where only you see it. nil when GitHub doesn't say.
         package var isVisible: Bool?
 
-        package init(
-            id: String, author: String, text: String, isEdited: Bool? = false,
-            isVisible: Bool? = true
-        ) {
+        package init(id: String, author: String, text: String, isVisible: Bool? = true) {
             self.id = id
             self.author = author
             self.text = text
-            self.isEdited = isEdited
             self.isVisible = isVisible
         }
     }
@@ -206,16 +205,16 @@ package struct ConversationNow: Sendable, Equatable {
     }
 }
 
-// What one read says of an operation in doubt.
+// What one read says of an operation in doubt, or of one that's about to be tried again. A reply or
+// a review that's never been tried is always missing, as one of yours that looks like it is older.
 package enum SubmissionSight: Sendable, Equatable {
     case there(String?)
     case hidden(String)
-    // Something of yours is new there that isn't it, but could be it with other words.
+    // The read was complete, and it isn't there as it was sent. Something else of yours is new
+    // there, which could be it with other words.
     case changed
     // The read was complete, and it isn't there.
     case missing
-    // The conversation has gone, so it isn't there and can't go again.
-    case gone
     case notKnown
 
     // A reply is a comment of yours in that conversation that wasn't there before, with the same
@@ -224,6 +223,7 @@ package enum SubmissionSight: Sendable, Equatable {
         _ operation: Submission.Operation, by account: String, in now: ConversationNow?
     ) -> SubmissionSight {
         guard case .reply(let reply)? = operation.content, let now else { return .notKnown }
+        guard let before = operation.before else { return .missing }
         // It got an ID when it fell into your pending review, so only that one is it.
         if let id = operation.githubID {
             guard let comment = now.comments.first(where: { $0.id == id }) else {
@@ -233,7 +233,7 @@ package enum SubmissionSight: Sendable, Equatable {
             return isVisible ? .there(id) : .hidden(id)
         }
         let new = now.comments.filter {
-            $0.author.lowercased() == account.lowercased() && !operation.before.contains($0.id)
+            $0.author.lowercased() == account.lowercased() && !before.contains($0.id)
         }
         let text = OwnReview.plain(reply.text)
         let same = new.filter { OwnReview.plain($0.text) == text }
@@ -242,9 +242,9 @@ package enum SubmissionSight: Sendable, Equatable {
             return first.isVisible == nil ? .notKnown : .hidden(first.id)
         }
         // Somewhere it has to meet what was there before, or it may be further back.
-        guard now.isWhole || now.comments.contains(where: { operation.before.contains($0.id) })
+        guard now.isWhole || now.comments.contains(where: { before.contains($0.id) })
         else { return .notKnown }
-        return new.allSatisfy { $0.isEdited == false } ? .missing : .changed
+        return new.isEmpty ? .missing : .changed
     }
 
     // Doing a resolve twice does no harm, so how the conversation stands is the whole answer.
@@ -261,7 +261,8 @@ package enum SubmissionSight: Sendable, Equatable {
         limit: Int
     ) -> SubmissionSight {
         guard case .review(let sent)? = operation.content, let reviews else { return .notKnown }
-        let new = reviews.filter { !operation.before.contains($0.id) }
+        guard let before = operation.before else { return .missing }
+        let new = reviews.filter { !before.contains($0.id) }
         let whole = new.filter { !$0.isReply }
         let matches = whole.map { $0.matches(sent, on: commit) }
         if let found = matches.firstIndex(of: true) { return .there(whole[found].id) }
@@ -273,9 +274,10 @@ package enum SubmissionSight: Sendable, Equatable {
     }
 }
 
-// GitHub can take a moment to show what it has, so "missing" is only believed after two complete
-// reads at least half a minute apart, the first no sooner than that after the write. It's in memory
-// only: after a restart the two reads start again.
+// GitHub can take a moment to show what it has, so "it isn't there" is only believed after two
+// complete reads at least half a minute apart, the first no sooner than that after the write. One
+// that found something else of yours counts too, and the last one says whether you have to look at
+// it. It's in memory only: after a restart the two reads start again.
 package struct EmptyReads: Sendable {
     private var first: (operation: String, sentAt: Date, at: Date)?
 
@@ -285,18 +287,23 @@ package struct EmptyReads: Sendable {
     package mutating func outcome(
         of sight: SubmissionSight, for operation: Submission.Operation, at time: Date
     ) -> SubmissionOutcome? {
-        if sight != .missing { first = nil }
+        let settled: SubmissionOutcome
         switch sight {
-        case .there(let id): return .there(id)
-        case .hidden(let id): return .hidden(id)
-        case .changed: return .differs(nil)
-        case .gone: return .missing
-        case .notKnown: return nil
-        case .missing: break
+        case .there(let id):
+            first = nil
+            return .there(id)
+        case .hidden(let id):
+            first = nil
+            return .hidden(id)
+        case .notKnown:
+            first = nil
+            return nil
+        case .changed: settled = .differs(nil)
+        case .missing: settled = .missing
         }
         // A resolve can go again without harm.
         if case .resolve? = operation.content { return .missing }
-        // One that was found before it was sent has no time of its own.
+        // One that a look found after it had counted as not sent has no time of its own.
         let sentAt = operation.sentAt ?? .distantPast
         guard time.timeIntervalSince(sentAt) >= Submission.settleTime else { return nil }
         guard let earlier = first, earlier.operation == operation.id, earlier.sentAt == sentAt
@@ -306,6 +313,6 @@ package struct EmptyReads: Sendable {
         }
         guard time.timeIntervalSince(earlier.at) >= Submission.settleTime else { return nil }
         first = nil
-        return .missing
+        return settled
     }
 }

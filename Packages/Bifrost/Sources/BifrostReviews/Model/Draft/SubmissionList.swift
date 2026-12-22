@@ -4,6 +4,8 @@
 // never saved beside it.
 // - Before a write the one that goes is saved as sent. So after a crash there can be doubt about
 //   one of them, and never a second one of it.
+// - Only something that's been tried can turn up on GitHub. What was there before its first try is
+//   never taken for it, however often it goes.
 // - What went leaves the draft in the same save that confirms it. Until then the draft has it too,
 //   so taking one out of the list loses nothing.
 // - Only a click sends. Nothing here starts a write, and a saved list never goes by itself.
@@ -92,6 +94,9 @@ extension Submission {
         let waiting = Set(
             draft.replies.filter { !$0.finished && !$0.text.trimmed().isEmpty }
                 .map(\.conversation))
+        // The first of two ticks saw less, so it's the safe one.
+        let ticks = Dictionary(
+            draft.resolves.map { ($0.conversation, $0) }, uniquingKeysWith: { first, _ in first })
         var answered: Set<NodeID> = []
         for reply in replies {
             guard answered.insert(reply.conversation).inserted else {
@@ -100,19 +105,15 @@ extension Submission {
             contents.append(
                 .reply(
                     SentReply(
-                        conversation: reply.conversation, text: reply.text, draft: reply.id)))
-            if draft.resolves.contains(reply.conversation)
-                && !waiting.contains(reply.conversation)
-            {
-                contents.append(.resolve(reply.conversation))
+                        conversation: reply.conversation, lastSeen: reply.lastSeen,
+                        text: reply.text, draft: reply.id)))
+            if let tick = ticks[reply.conversation], !waiting.contains(reply.conversation) {
+                contents.append(.resolve(tick))
             }
         }
-        var ticked: Set<NodeID> = []
-        for conversation in draft.resolves
-        where !answered.contains(conversation) && !waiting.contains(conversation)
-            && ticked.insert(conversation).inserted
-        {
-            contents.append(.resolve(conversation))
+        for tick in draft.resolves
+        where !waiting.contains(tick.conversation) && answered.insert(tick.conversation).inserted {
+            contents.append(.resolve(tick))
         }
         if case .approve? = decision, draft.hasUnread { return .failure(.unread) }
         let elsewhere =
@@ -120,7 +121,9 @@ extension Submission {
             ?? notes.filter { $0.anchor.commit != now.head || $0.anchor.place.side == .left }
         let unplaced = elsewhere.filter(\.finished).map(\.id)
         if !unplaced.isEmpty { return .failure(.notPlaced(unplaced)) }
-        switch review(notes, draft.summary, decision, on: now, isOwn: isOwn, shows: shows) {
+        switch review(
+            notes, draft.summary, decision, on: now, base: base, isOwn: isOwn, shows: shows)
+        {
         case .failure(let problem): return .failure(problem)
         case .success(let review): if let review { contents.append(.review(review)) }
         }
@@ -135,7 +138,7 @@ extension Submission {
     // The review of the list, or nil when there's nothing for one to say.
     private static func review(
         _ notes: [DraftNote], _ summary: String, _ decision: SubmissionDecision?, on now: PRNow,
-        isOwn: Bool, shows: (DraftComment) -> Bool
+        base: CommitID?, isOwn: Bool, shows: (DraftComment) -> Bool
     ) -> Result<SentReview?, SubmissionProblem> {
         let summary = summary.trimmed().isEmpty ? "" : summary
         guard let decision else {
@@ -149,9 +152,9 @@ extension Submission {
             if summary.isEmpty { return .failure(.needsSummary) }
         case .approve(let look):
             if isOwn { return .failure(.ownPR) }
-            guard look.head == now.head, look.base.branch == now.target else {
-                return .failure(.notLooked)
-            }
+            guard look.head == now.head, look.base.branch == now.target, let base,
+                look.base.mergeBases.contains(base)
+            else { return .failure(.notLooked) }
         }
         let comments = notes.map { note in
             let place = note.anchor.place
@@ -222,7 +225,8 @@ extension Submission {
             }
             switch operation.state {
             case .notSent: if operation.githubID != nil { return false }
-            case .sent, .unsure: if operation.sentAt == nil { return false }
+            case .sent, .unsure:
+                if operation.sentAt == nil || operation.before == nil { return false }
             case .confirmed, .hidden, .differs: break
             case .other: return false
             }
@@ -280,7 +284,8 @@ package enum SubmissionOutcome: Sendable, Equatable {
     case refused(String)
     // It surely isn't there.
     case missing
-    // GitHub has something else than what was sent. With an ID it's what this write made.
+    // GitHub has something else than what was sent. With an ID it's what this write made, and
+    // without one it's something of yours that may be it.
     case differs(String?)
 }
 
@@ -309,7 +314,7 @@ extension SavedReview {
             case .reply(let reply):
                 held.items.insert(reply.draft)
                 held.conversations.insert(reply.conversation)
-            case .resolve(let conversation): held.conversations.insert(conversation)
+            case .resolve(let tick): held.conversations.insert(tick.conversation)
             // One that differs with an ID has left the draft already.
             case .review(let review) where operation.githubID == nil:
                 held.items.formUnion(review.notes)
@@ -333,13 +338,14 @@ extension SavedReview {
     }
 
     // The write of the operation goes once this is on disk. before: what's there of yours already,
-    // your comments in that conversation or your reviews, so none of them is taken for it.
+    // your comments in that conversation or your reviews, so none of them is taken for it. Only the
+    // first try counts, or one that turns up late would be taken for an old one and go twice.
     package mutating func willSend(_ id: String, before: [String], at now: Date) -> Bool {
         guard case .notSent(let next)? = submission?.next, next.id == id else { return false }
         change(id) {
             $0.state = .sent
             $0.sentAt = now
-            $0.before = before
+            $0.before = $0.before ?? before
             $0.reason = nil
         }
         return true
@@ -354,8 +360,11 @@ extension SavedReview {
         let operation = submission.operations[index]
         switch (submission.next, outcome) {
         case (.inDoubt(operation), _): break
-        // The look just before a write found that it's there already.
-        case (.notSent(operation), .there), (.notSent(operation), .hidden): break
+        // The look just before another try found that an earlier one got there after all. One
+        // that's never been tried can't be there, whatever looks like it. A resolve can, as
+        // somebody else may have done it.
+        case (.notSent(operation), .there), (.notSent(operation), .hidden):
+            if operation.before == nil, operation.kind != "resolve" { return false }
         // A later read found it after all.
         case (.differs(operation), .there) where operation.githubID == nil: break
         // The read back of a review that went, as long as nothing has gone after it.
@@ -399,8 +408,8 @@ extension SavedReview {
         return true
     }
 
-    // You looked, and the comment there isn't the reply you sent, so it can go again. It's the one
-    // place where something in doubt can, and you've seen both texts.
+    // You looked, and the comment there isn't the reply you sent. Two complete reads have said by
+    // then that your own words aren't there (EmptyReads), so it can go again.
     package mutating func isNotThere(_ id: String) -> Bool {
         guard case .differs(let next)? = submission?.next, next.id == id, next.githubID == nil,
             case .reply? = next.content
@@ -422,7 +431,8 @@ extension SavedReview {
         left.operations.removeAll { other in
             if other.id == id { return true }
             guard case .reply(let reply) = content, other.state == .notSent else { return false }
-            return other.content == .resolve(reply.conversation)
+            guard case .resolve(let tick)? = other.content else { return false }
+            return tick.conversation == reply.conversation
         }
         self.submission = left.operations.isEmpty ? nil : left
         return true
@@ -432,7 +442,6 @@ extension SavedReview {
         change(id) {
             $0.state = .notSent
             $0.sentAt = nil
-            $0.before = []
             $0.githubID = nil
             $0.reason = reason
         }
@@ -454,7 +463,8 @@ extension SavedReview {
         case .reply(let reply):
             draft.replies.removeAll { $0.id == reply.draft && $0.text == reply.text }
             if asEarlier { earlier.append(reply.text) }
-        case .resolve(let conversation): draft.resolves.removeAll { $0 == conversation }
+        case .resolve(let tick):
+            draft.resolves.removeAll { $0.conversation == tick.conversation }
         case .review(let review):
             let sent = Dictionary(
                 zip(review.notes, review.comments.map(\.body)), uniquingKeysWith: { $1 })

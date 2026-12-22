@@ -31,9 +31,11 @@ package struct SentReview: Sendable, Equatable {
     package var isEmpty: Bool { body.trimmed().isEmpty && comments.isEmpty }
 }
 
-// A reply as it goes to GitHub, and the one of your draft that it was.
+// A reply as it goes to GitHub, and the one of your draft that it was. lastSeen: the newest comment
+// there that you'd seen when you wrote it, so after a restart a later one still counts as new.
 package struct SentReply: Sendable, Equatable {
     package var conversation: NodeID
+    package var lastSeen: NodeID
     package var text: String
     package var draft: UUID
 }
@@ -45,7 +47,7 @@ package struct Submission: Sendable, Equatable {
             // The branch goes from one commit to the other.
             case push(from: CommitID, to: CommitID)
             case reply(SentReply)
-            case resolve(NodeID)
+            case resolve(ResolveTick)
             case review(SentReview)
             // Ask these people to look again.
             case request([String])
@@ -98,9 +100,10 @@ package struct Submission: Sendable, Equatable {
         // What goes, or nil for a kind or a content this Bifrost doesn't know.
         package var content: Content?
         package var sentAt: Date?
-        // The IDs of what you had there just before it went, your reviews of the PR or the comments
-        // of the conversation, so none of them is taken for it.
-        package var before: [String] = []
+        // The IDs of what you had there just before its first try, your reviews of the PR or the
+        // comments of the conversation, so none of them is taken for it. nil until then. It stays
+        // through every later try, as the first one can still turn up.
+        package var before: [String]?
         // The ID in GitHub's answer, or nil without one. It's the only proof of which one it is.
         package var githubID: String?
         // GitHub's words when it refused it.
@@ -297,10 +300,8 @@ extension Submission.Operation {
             "id": .string(id), "kind": .string(kind), "state": .string(state.name),
         ]
         if let content { fields["content"] = .object(unknownContent.merged(with: content.fields)) }
-        if let sentAt {
-            fields["sentAt"] = .time(sentAt)
-            fields["before"] = .array(before.map(JSONValue.string))
-        }
+        if let sentAt { fields["sentAt"] = .time(sentAt) }
+        if let before { fields["before"] = .array(before.map(JSONValue.string)) }
         if let githubID { fields["githubId"] = .string(githubID) }
         if let reason { fields["reason"] = .string(reason) }
         return .object(unknown.merged(with: fields))
@@ -318,13 +319,16 @@ extension Submission.Operation.Content {
             self = .push(from: from, to: to)
         case "reply":
             guard let conversation = fields["conversation"]?.nodeID,
-                let text = fields["text"]?.string,
+                let lastSeen = fields["lastSeen"]?.nodeID, let text = fields["text"]?.string,
                 let draft = fields["draft"]?.string.flatMap(UUID.init(uuidString:))
             else { return nil }
-            self = .reply(SentReply(conversation: conversation, text: text, draft: draft))
+            self = .reply(
+                SentReply(conversation: conversation, lastSeen: lastSeen, text: text, draft: draft))
         case "resolve":
-            guard let conversation = fields["conversation"]?.nodeID else { return nil }
-            self = .resolve(conversation)
+            guard let conversation = fields["conversation"]?.nodeID,
+                let lastSeen = fields["lastSeen"]?.nodeID
+            else { return nil }
+            self = .resolve(ResolveTick(conversation: conversation, lastSeen: lastSeen))
         case Submission.Operation.review:
             guard let review = SentReview(fields) else { return nil }
             self = .review(review)
@@ -340,10 +344,15 @@ extension Submission.Operation.Content {
         case .push(let from, let to): ["from": .string(from.hex), "to": .string(to.hex)]
         case .reply(let reply):
             [
-                "conversation": .string(reply.conversation.text), "text": .string(reply.text),
+                "conversation": .string(reply.conversation.text),
+                "lastSeen": .string(reply.lastSeen.text), "text": .string(reply.text),
                 "draft": .string(reply.draft.uuidString.lowercased()),
             ]
-        case .resolve(let conversation): ["conversation": .string(conversation.text)]
+        case .resolve(let tick):
+            [
+                "conversation": .string(tick.conversation.text),
+                "lastSeen": .string(tick.lastSeen.text),
+            ]
         case .review(let review): review.fields
         case .request(let people): ["people": .array(people.map(JSONValue.string))]
         }

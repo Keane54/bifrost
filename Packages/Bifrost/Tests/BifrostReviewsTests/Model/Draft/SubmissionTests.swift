@@ -45,6 +45,11 @@ struct SubmissionTests {
             text: text, finished: finished)
     }
 
+    private func tick(_ conversation: String) throws -> ResolveTick {
+        ResolveTick(
+            conversation: try ReviewData.node(conversation), lastSeen: try ReviewData.node("c1"))
+    }
+
     private func reply(_ conversation: String, _ text: String, finished: Bool = true) throws
         -> DraftReply
     {
@@ -58,7 +63,7 @@ struct SubmissionTests {
     private func draft() throws -> ReviewDraft {
         var draft = ReviewDraft()
         draft.replies = [try reply("t1", "It does now."), try reply("t2", "Rename this first.")]
-        draft.resolves = [try ReviewData.node("t3"), try ReviewData.node("t1")]
+        draft.resolves = [try tick("t3"), try tick("t1")]
         draft.comments = [try note("Use `<`."), try note("Not done", finished: false)]
         draft.summary = "Two points."
         return draft
@@ -130,7 +135,7 @@ struct SubmissionTests {
             switch operation.content {
             case .push: "push"
             case .reply(let reply): "reply \(reply.conversation.text)"
-            case .resolve(let conversation): "resolve \(conversation.text)"
+            case .resolve(let tick): "resolve \(tick.conversation.text)"
             case .review(let review): "\(review.verdict) \(review.comments.count) \(review.body)"
             case .request(let people): "request \(people)"
             case nil: "?"
@@ -151,7 +156,7 @@ struct SubmissionTests {
     @Test func whatIsNotFinishedStaysBehind() throws {
         var draft = ReviewDraft()
         draft.replies = [try reply("t1", "Half a", finished: false), try reply("t2", "Yes.")]
-        draft.resolves = [try ReviewData.node("t1")]
+        draft.resolves = [try tick("t1")]
         let list = try list(draft, nil).get()
         #expect(list.operations.map(\.kind) == ["reply"])
         // The same with one that's finished in that conversation.
@@ -189,7 +194,12 @@ struct SubmissionTests {
         let fine = try note("A")
         #expect(
             try problem(.comment, shows: false) { $0.comments = [fine] } == .notInDiff([fine.id]))
-        for other in [try self.look(target: "basket-v2"), try self.look(head: ReviewData.oldHex)] {
+        // The approval was chosen on another comparison than the one that's on the screen now.
+        let others = [
+            try self.look(target: "basket-v2"), try self.look(head: ReviewData.oldHex),
+            try self.look(bases: [ReviewData.oldHex]),
+        ]
+        for other in others {
             #expect(try problem(.approve(other)) { _ in } == .notLooked)
         }
     }
@@ -237,7 +247,7 @@ struct SubmissionTests {
     private func name(_ operation: Submission.Operation) -> String {
         switch operation.content {
         case .reply(let reply): "reply \(reply.conversation.text)"
-        case .resolve(let conversation): "resolve \(conversation.text)"
+        case .resolve(let tick): "resolve \(tick.conversation.text)"
         default: operation.kind
         }
     }
@@ -453,8 +463,11 @@ struct SubmissionTests {
             outcomes([(30, .missing), (50, .notKnown), (61, .missing), (91, .missing)])
                 == [nil, nil, nil, .missing])
         #expect(outcomes([(1, .there("c1"))]) == [.there("c1")])
-        #expect(outcomes([(1, .gone)]) == [.missing])
-        #expect(outcomes([(1, .changed)]) == [.differs(nil)])
+        // Something else of yours there doesn't say it sooner, as yours may only be late.
+        #expect(outcomes([(1, .changed), (30, .changed), (59, .changed)]) == [nil, nil, nil])
+        #expect(outcomes([(30, .changed), (60, .changed)]) == [nil, .differs(nil)])
+        #expect(outcomes([(30, .missing), (60, .changed)]) == [nil, .differs(nil)])
+        #expect(outcomes([(30, .changed), (60, .missing)]) == [nil, .missing])
         // A resolve can go twice without harm, so one read is enough.
         let resolve = try #require(review.submission?.operations.first { $0.kind == "resolve" })
         var empty = EmptyReads()
@@ -477,20 +490,18 @@ struct SubmissionTests {
                     isResolved: false, comments: (old ?? [mine]) + new, isWhole: whole))
         }
         func comment(
-            _ text: String, by author: String = Rows.viewer, edited: Bool? = false,
-            visible: Bool? = true
+            _ text: String, by author: String = Rows.viewer, visible: Bool? = true
         ) -> Comment {
-            Comment(id: "new", author: author, text: text, isEdited: edited, isVisible: visible)
+            Comment(id: "new", author: author, text: text, isVisible: visible)
         }
         #expect(sight([comment("It does now.\r\n")]) == .there("new"))
         #expect(sight([comment("It does now.", visible: false)]) == .hidden("new"))
         #expect(sight([comment("It does now.", visible: nil)]) == .notKnown)
-        // The one from before isn't it, nor is somebody else's, nor one that never had these words.
+        // The one from before isn't it, nor is somebody else's. A new one of yours with other words
+        // can be, as GitHub may have changed them.
         #expect(sight([]) == .missing)
         #expect(sight([comment("It does now.", by: "user-b")]) == .missing)
-        #expect(sight([comment("Another session")]) == .missing)
-        #expect(sight([comment("It did.", edited: true)]) == .changed)
-        #expect(sight([comment("It did.", edited: nil)]) == .changed)
+        #expect(sight([comment("It did.")]) == .changed)
         // A cut read has to reach what was there before.
         #expect(sight([], whole: false) == .missing)
         #expect(sight([comment("X", by: "user-b")], whole: false, old: []) == .notKnown)
@@ -498,8 +509,83 @@ struct SubmissionTests {
         // One in your pending review goes by its ID: shown later it's there, thrown away it's not.
         sent.githubID = "new"
         #expect(sight([comment("It does now.", visible: false)]) == .hidden("new"))
-        #expect(sight([comment("Edited since", edited: true)]) == .there("new"))
+        #expect(sight([comment("Edited since")]) == .there("new"))
         #expect(sight([]) == .missing && sight([], whole: false) == .notKnown)
+    }
+
+    // You said the same there last week. That one is never taken for the new one, which hasn't been
+    // tried, or everything after it would go with the answer missing.
+    @Test func anOldReplyWithTheSameWordsIsNotIt() throws {
+        var review = try open(.approve(try look()), whole: false)
+        guard case .notSent(let next)? = review.submission?.next else { return }
+        func sight(_ operation: Submission.Operation?, _ ids: [String]) throws -> SubmissionSight {
+            .reply(
+                try #require(operation), by: Rows.viewer,
+                in: ConversationNow(
+                    isResolved: false,
+                    comments: ids.map {
+                        ConversationNow.Comment(id: $0, author: Rows.viewer, text: "It does now.")
+                    }, isWhole: true))
+        }
+        #expect(try sight(next, ["old"]) == .missing)
+        let before = review
+        holds(!review.settle(next.id, .there("old")) && !review.settle(next.id, .hidden("old")))
+        #expect(review == before)
+        holds(review.willSend(next.id, before: ["old"], at: Rows.now))
+        let sent = review.submission?.operations.first
+        #expect(try sight(sent, ["old"]) == .missing)
+        #expect(try sight(sent, ["old", "new"]) == .there("new"))
+    }
+
+    // It got no answer, two reads didn't have it, and then it turns up after all. The look before
+    // the next try finds it, after a restart too, and a try that goes all the same doesn't take it
+    // for an old one.
+    @Test func aReplyThatTurnsUpLateGoesOnce() throws {
+        let pr = try ReviewData.pr()
+        var world = try World(try open(.approve(try look()), whole: false), pr)
+        var review = try world.review()
+        guard case .notSent(let first)? = review.submission?.next else { return }
+        holds(review.willSend(first.id, before: ["old"], at: Rows.now))
+        holds(review.settle(first.id, .missing))
+        try world.save(review, pr)
+        review = try world.review()
+        guard case .notSent(let again)? = review.submission?.next else {
+            Issue.record("It isn't what's next.")
+            return
+        }
+        #expect(again.id == first.id && again.before == ["old"] && again.sentAt == nil)
+        let now = ConversationNow(
+            isResolved: false,
+            comments: ["old", "late"].map {
+                ConversationNow.Comment(id: $0, author: Rows.viewer, text: "It does now.")
+            }, isWhole: true)
+        #expect(SubmissionSight.reply(again, by: Rows.viewer, in: now) == .there("late"))
+        var tried = review
+        holds(tried.willSend(first.id, before: ["old", "late"], at: Rows.now))
+        let sent = try #require(tried.submission?.operations.first)
+        #expect(SubmissionSight.reply(sent, by: Rows.viewer, in: now) == .there("late"))
+        holds(review.settle(first.id, .there("late")))
+        #expect(review.submission?.operations.first?.state == .confirmed)
+        #expect(review.draft.replies.map(\.text) == ["Rename this first."])
+    }
+
+    // The reply has left the draft by then, so only the list can say what you'd seen there. A
+    // question somebody asked since has to count as new after a restart too.
+    @Test func whatYouHadSeenOutlastsARestart() throws {
+        let pr = try ReviewData.pr()
+        var review = try open(.comment, whole: false)
+        guard case .notSent(let first)? = review.submission?.next else { return }
+        holds(review.willSend(first.id, before: [], at: Rows.now))
+        holds(review.settle(first.id, .there("mine")))
+        let operations = try #require(try World(review, pr).review().submission?.operations)
+        let seen = operations.compactMap { operation -> String? in
+            switch operation.content {
+            case .reply(let reply): "\(reply.conversation.text) \(reply.lastSeen.text)"
+            case .resolve(let tick): "\(tick.conversation.text) \(tick.lastSeen.text)"
+            default: nil
+            }
+        }
+        #expect(seen == ["t1 c0", "t1 c1", "t2 c0", "t3 c1"])
     }
 
     // The three answers of GitHub that need their own case: a pending review that's there already
@@ -541,7 +627,8 @@ struct SubmissionTests {
                 == .conversation(t2, .notKnown))
     }
 
-    // The one place where something in doubt goes again: you've seen both texts, and it's a reply.
+    // A reply goes again on your word once the reads have said it isn't there and you've seen the
+    // comment that is. While it's only in doubt your word isn't enough.
     @Test func onlyYouCanSendAReplyInDoubtAgain() throws {
         var review = try open(.comment, whole: false)
         guard case .notSent(let first)? = review.submission?.next else { return }
@@ -581,6 +668,10 @@ struct SubmissionTests {
         #expect(sight([own("r1", "", cut: true)]) == .notKnown)
         #expect(sight([own("r1", "A reply", isReply: true)], old: false, limit: 1) == .notKnown)
         #expect(SubmissionSight.review(sent, on: commit, in: nil, limit: 20) == .notKnown)
+        // One from before that says the same isn't one that has never been tried.
+        #expect(
+            SubmissionSight.review(next, on: commit, in: [own("r0", "Use `<`.")], limit: 20)
+                == .missing)
     }
 
     // MARK: - What holds it
@@ -645,6 +736,9 @@ struct SubmissionTests {
         let old = try ReviewData.commit(ReviewData.oldHex)
         #expect(hold(try reading { $0.headSHA = old }, look) == .newCommit(old))
         #expect(hold(try reading(), try self.look(head: ReviewData.oldHex)) == .notLooked)
+        // You've opened the comparison with another merge base since you chose to approve.
+        let newer = try self.look(tip: newTipHex, bases: [ReviewData.oldHex])
+        #expect(hold(try reading(tip: newTipHex), newer) == .basesChanged)
         // More than one merge base.
         let several = try self.look(bases: [baseHex, ReviewData.oldHex])
         #expect(hold(try reading(), several) == .severalBases)
@@ -700,6 +794,11 @@ struct SubmissionTests {
         #expect(try hold(left, try look()) == .targetNotKnown)
         let other = try look(tip: newTipHex, bases: [ReviewData.oldHex])
         #expect(try hold(left, other) == .basesChanged)
+        // Another target with the same merge base leaves the old lines where they were.
+        let moved = try look(target: "basket-v2", tip: newTipHex)
+        #expect(try hold(left, moved) == .targetNotKnown)
+        let changed = try reading(tip: newTipHex, bases: moved) { $0.target = "basket-v2" }
+        #expect(left.hold(changed, of: pr, .everything, look: nil) == nil)
         draft.comments = [try note("New")]
         #expect(try hold(try list(draft, .comment, base: ReviewData.oldHex).get(), nil) == nil)
         // With no comparison on the screen nothing says which lines the old ones are.
@@ -716,10 +815,13 @@ struct SubmissionTests {
         #expect(more.hasUnread)
         #expect(try list(more, .approve(try look())) == .failure(.unread))
         #expect(try list(more, .comment).get().operations.count == 1)
+        let field = try #require(ReviewDraft(["summary": "S", "labels": ["bug"]]))
+        #expect(field.hasUnread)
+        #expect(try list(field, .approve(try look())) == .failure(.unread))
     }
 
     // Without a comparison a comment still goes, and with two merge bases so does Request changes.
-    // They name the commit, so only the target and the commit have to be the same.
+    // They name the commit, so another target doesn't hold them either.
     @Test func aCommentNeedsNoLook() throws {
         let pr = try ReviewData.pr()
         for decision in [SubmissionDecision.comment, .requestChanges] {
@@ -730,8 +832,7 @@ struct SubmissionTests {
             reading.tip = nil
             #expect(list.hold(reading, of: pr, .everything, look: nil) == nil)
             reading.fresh.target = "basket-v2"
-            #expect(
-                list.hold(reading, of: pr, .everything, look: nil) == .targetChanged("basket-v2"))
+            #expect(list.hold(reading, of: pr, .everything, look: nil) == nil)
         }
     }
 
@@ -803,19 +904,4 @@ struct SubmissionTests {
         list.operations[0].sentAt = Rows.now
         #expect(list.review == nil && !list.isUnsettled && list.isOpen)
     }
-
-    // MARK: - What waits
-
-    // The rows of the two tables that need more than these rules. Each has what it waits for.
-    @Test(.disabled("Waits for the one that sends (step 8), P1 and P7"))
-    func aRealWriteStopsTheSameWay() {}
-
-    @Test(.disabled("Waits for the sheet (step 8) and ComparisonShown (lane C)"))
-    func approveIsChosenAgainAfterAChangeOfTarget() {}
-
-    @Test(.disabled("Waits for ComparisonShown and the fixtures of the build check (lane C)"))
-    func anApprovalWithoutALookDoesNotCompile() {}
-
-    @Test(.disabled("Waits for the checks after a changed target (ruling 8)"))
-    func checksFromBeforeTheTargetChangedAreNamed() {}
 }
