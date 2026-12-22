@@ -223,6 +223,20 @@ test('everyEntryHasACardInTextAndJSON', () => {
   }
 })
 
+// Bifrost only reads a thread for a message it's already read from the channel, with replies, so
+// the short card says so and the example is one it would take.
+test('aThreadsCardShowsOneBifrostWouldRead', () => {
+  const { json, text } = ask('bifrost.slack.thread')
+  assert.match(text.split('\n\n')[0] ?? '', /already\s+read\s.*\sreplies/s)
+  const [[key, [parent, reply]]] = Object.entries(json.entry.sample.example) as [
+    [string, Record<string, unknown>[]],
+  ]
+  const [channel = '', ts] = key.split('/')
+  assert.deepEqual([parent?.ts, parent?.replies, reply?.threadTs], [ts, 1, ts])
+  const { json: history } = ask('bifrost.slack.history')
+  assert.deepEqual(history.entry.sample.example[channel][0], parent)
+})
+
 // Dates and numbers are JavaScript's own, so what's worth saying is that they work and whose locale
 // they go by.
 test('aDateOrANumberIsFormattedByTheRuntime', () => {

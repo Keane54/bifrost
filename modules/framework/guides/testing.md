@@ -59,7 +59,8 @@ Slack's answers are keyed by channel, by thread and by person:
 ```
 
 `inspect` shows the shape and an example on each call's card, as `Sample`. A thread goes under
-`slack.thread`, by its channel and `ts` with a `/` between. The channels listed
+`slack.thread`, by its channel and `ts` with a `/` between, the message first and then its replies,
+and that message is in the channel's history too with its `replies` counted. The channels listed
 count as the ones the user chose. Everything but `version` can be left out, and a call with no
 answer gets `no-sample-data`. The build names any key that's missing or that Bifrost doesn't know.
 Make the data up, with no real names or messages, as it ships with the module's source.

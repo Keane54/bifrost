@@ -46,8 +46,8 @@ test('aSampleSaysItsShapeAndGivesAnExample', () => {
     ts: '1765101600.000100',
     user: 'U0123ABCD',
     text: 'Hello',
-    threadTs: null,
-    replies: 0,
+    threadTs: '1765101600.000100',
+    replies: 1,
     edited: false,
   }
   assert.deepEqual(operations['bifrost.slack.history'].sample, {
@@ -55,6 +55,11 @@ test('aSampleSaysItsShapeAndGivesAnExample', () => {
     type: '{ readonly [key: string]: SlackMessage[] }',
     takes: 'SlackMessage[] for each channel',
     example: { C0123ABCD: [message] },
+  })
+  // Bifrost only reads a thread whose parent has a reply, so the example has one too.
+  const reply = { ...message, ts: '1765101660.000200', text: 'Hello again', replies: 0 }
+  assert.deepEqual(operations['bifrost.slack.thread'].sample.example, {
+    'C0123ABCD/1765101600.000100': [message, reply],
   })
   assert.equal(operations['bifrost.slack.user'].sample.takes, 'string for each user')
   assert.equal(operations['bifrost.sessions'].sample.takes, 'Session[]')

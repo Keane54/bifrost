@@ -213,18 +213,21 @@ export function sampleEntry(
   const under = 'at' in key ? key.at : `calls["${key.call}"]`
   const name = 'at' in key ? key.at : key.call
   const given = Object.values(model.spec.samples).map(each => each[name] ?? null)
-  const example = shortened(given.find(each => each !== null) ?? null)
+  // One of a thing is all an example needs, but a thread is its parent and a reply.
+  const most = call.fit === 'thread' ? 2 : 1
+  const example = shortened(given.find(each => each !== null) ?? null, most)
   if (shape === undefined) return { under, example }
   const each =
     shape.kind === 'map' ? `${tsType(shape.value)} for each ${shape.keys.join('/')}` : tsType(shape)
   return { under, type: tsType(shape), takes: each, example }
 }
 
-// The sample with one item in each list, which is all an example needs.
-function shortened(value: Json): Json {
-  if (Array.isArray(value)) return value.slice(0, 1).map(shortened)
+// The sample with so many items at most in each list.
+function shortened(value: Json, most: number): Json {
+  if (Array.isArray(value)) return value.slice(0, most).map(each => shortened(each, most))
   if (typeof value !== 'object' || value === null) return value
-  return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, shortened(each)]))
+  const fields = Object.entries(value).map(([key, each]) => [key, shortened(each, most)])
+  return Object.fromEntries(fields)
 }
 
 // True when a value of the form isn't a Json to TypeScript as it stands, as an interface has no

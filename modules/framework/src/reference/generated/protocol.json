@@ -642,8 +642,8 @@
               "ts": "1765101600.000100",
               "user": "U0123ABCD",
               "text": "Hello",
-              "threadTs": null,
-              "replies": 0,
+              "threadTs": "1765101600.000100",
+              "replies": 1,
               "edited": false
             }
           ]
@@ -656,8 +656,9 @@
       "since": 1,
       "permission": "slack-read",
       "doc": [
-        "A thread by its parent's ts: the parent, then its replies oldest first. A parent",
-        "Bifrost hasn't seen in the channel's history is bad-input."
+        "A thread, the parent then its replies oldest first, by the ts of a parent",
+        "Bifrost has already read from the channel and that has replies. Any other is",
+        "bad-input."
       ],
       "args": [
         {
@@ -703,7 +704,15 @@
               "ts": "1765101600.000100",
               "user": "U0123ABCD",
               "text": "Hello",
-              "threadTs": null,
+              "threadTs": "1765101600.000100",
+              "replies": 1,
+              "edited": false
+            },
+            {
+              "ts": "1765101660.000200",
+              "user": "U0123ABCD",
+              "text": "Hello again",
+              "threadTs": "1765101600.000100",
               "replies": 0,
               "edited": false
             }
