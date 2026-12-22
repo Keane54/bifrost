@@ -658,6 +658,10 @@ fields, these are only in the file once they have a value, and so are a mark's `
 `closure` and `closedAt`. A mark that's lost a field, or has one Bifrost can't read, goes on its
 own while the rest stay, and the log names `reviewed`.
 
+`opened` holds the time you last had each PR open in the review window, for the newest 1,000 of
+them, so the window's list can tell what's new since (`docs/behaviour/review-window.md`). It's only
+in the file once you've opened one there.
+
 An open question also says what kind of ask it is, in its `ask` field. Most needs-you items are
 proposals you can apply, and each kind keeps what Apply needs. A held change keeps its commit, the
 base it sits on, its message, paths and diffstat, and the item whose result made it, since one held

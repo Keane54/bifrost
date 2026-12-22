@@ -487,6 +487,19 @@ package final class ReviewsWatcher {
         store.change { $0.noteReview(request, review, now: time) }
     }
 
+    // The list of the review window, from the rows of now.
+    package var queue: PRQueue {
+        PRQueue.make(
+            toReview: toReview, mine: mine, reviewed: reviewed, closed: closed, answer: answer,
+            state: store?.state ?? ReviewsState())
+    }
+
+    // You have the PR open in the review window, or just left it.
+    package func noteOpened(_ pr: PRKey) {
+        let time = now()
+        store?.change { $0.noteOpened(pr, now: time) }
+    }
+
     // Change the state at once, then build the rows again. The store saves the change.
     private func edit(_ change: (inout ReviewsState) -> Void) {
         guard let store else { return }

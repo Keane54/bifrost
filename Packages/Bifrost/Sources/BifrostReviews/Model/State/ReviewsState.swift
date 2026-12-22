@@ -14,7 +14,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package static let maxPosted = 2_000
     package static let maxDrafts = 2_000
     package static let maxVoicePairs = 1_000
-    package static let maxReviewed = 1_000, maxCleared = 1_000
+    package static let maxReviewed = 1_000, maxCleared = 1_000, maxOpened = 1_000
     // The reason of each request round that the take-over stopped.
     package static let takeOverReason =
         "Bifrost stopped this round before it finished. Choose Try again."
@@ -74,6 +74,9 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // The PRs you cleared, with the time of the clear. Only a review after that time brings one
     // back. The newest maxCleared stay.
     package var cleared: [PRKey: Date] = [:]
+    // When you last had a PR open in the review window, so its row can tell what's new since. The
+    // newest maxOpened stay.
+    package var opened: [PRKey: Date] = [:]
 
     package init() {}
 
@@ -82,7 +85,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         "version", "turnedOnAt", "baseline", "requests", "pauses", "prs", "posted", "drafts",
         "voicePairs", "queue", "repos", "setUpAt", "fixFrom", "autoFixConsent",
         "conflictConsent", "ciConsent", "hidden", "marksInDoubt", "reviewedFrom", "reviewed",
-        "cleared",
+        "cleared", "opened",
     ]
 
     // A value that is not an object gives the empty state. A version other than 1 gives the
@@ -127,10 +130,19 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         cleared = Self.keepNewest(
             object.map("cleared", &dropped, key: { PRKey(text: $0) }, \.time), Self.maxCleared
         ) { $0 }
+        opened = Self.keepNewest(
+            object.map("opened", &dropped, key: { PRKey(text: $0) }, \.time), Self.maxOpened
+        ) { $0 }
     }
 
-    // The fields of the Reviewed tab and the doubt flag are written only when they have a value,
-    // so the file of an older app gains no key.
+    // You have the PR open now, or just left it.
+    package mutating func noteOpened(_ pr: PRKey, now: Date) {
+        opened[pr] = now
+        opened = Self.keepNewest(opened, Self.maxOpened) { $0 }
+    }
+
+    // The fields of the Reviewed tab, the opened PRs and the doubt flag are written only when they
+    // have a value, so the file of an older app gains no key.
     package var stored: JSONValue {
         var fields: [String: JSONValue] = [
             "version": .int(Self.version),
@@ -155,6 +167,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         if let reviewedFrom { fields["reviewedFrom"] = .time(reviewedFrom) }
         if !reviewed.isEmpty { fields["reviewed"] = .stored(reviewed) }
         if !cleared.isEmpty { fields["cleared"] = .times(cleared) }
+        if !opened.isEmpty { fields["opened"] = .times(opened) }
         return .object(unknown.merged(with: fields))
     }
 

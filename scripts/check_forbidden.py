@@ -45,7 +45,8 @@ code: user-click (a UserClick made outside the Reviews panels, in each file that
 and reviews-process (a Command made in the Reviews module outside GHRunner.swift and
 RepoGit.swift). The trust-run rule reads the code too: a call of TrustRuns.check( outside the
 Reviews module, in each file that is not a test, so only Reviews (and the tests) can start claude
-in a review clone.
+in a review clone. The comparison-shown rule does the same for a ComparisonShown, which an approval
+needs: only ReviewPage.swift, which knows what's on the screen, makes one.
 """
 
 import os
@@ -330,6 +331,15 @@ REVIEWS_PROCESS_FILES = (
 # app can start claude in a folder of its choice. The rule finds a call that spans lines. Limit of
 # the rule: it cannot find a call through a function value (let f = TrustRuns.check).
 TRUST_RUN = re.compile(r"\bTrustRuns\s*\.\s*check\s*\(")
+
+# comparison-shown (code): the value that says a comparison was on the screen, which an approval
+# needs. Only the page of the review window makes it, once the viewer has drawn the comparison
+# that's up, and the tests. Limit of the rule: it cannot find an init through a type alias.
+COMPARISON_SHOWN = re.compile(
+    r"\bComparisonShown\s*(?:\(|\.\s*(?:self\s*\.\s*)?init\b|\??\s*=\s*\.\s*init\b)"
+    r"|(?:->|:)\s*ComparisonShown\s*\??\s*\{\s*(?:return\s+)?\.\s*init\b"
+)
+COMPARISON_SHOWN_FILE = os.path.join(REVIEWS_UI, "Workspace", "ReviewPage.swift")
 
 TYPE_NAME = re.compile(r"\b(?:struct|class|enum|actor|protocol|typealias)\s+(\w+)")
 
@@ -775,6 +785,8 @@ def main(roots):
                     findings += dict.fromkeys(check_spanning(text, ("user-click", USER_CLICK)))
                 if not (package and relative.startswith(REVIEWS_MODULE)):
                     findings += check_spanning(text, ("trust-run", TRUST_RUN))
+                if not (package and relative == COMPARISON_SHOWN_FILE):
+                    findings += check_spanning(text, ("comparison-shown", COMPARISON_SHOWN))
             for number, rule, source in findings:
                 print(f"{path}:{number}: {rule}: {source}")
                 found += 1

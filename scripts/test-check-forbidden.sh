@@ -27,7 +27,8 @@
 # apply to the sources of Packages/Bifrost: github-write, github-never and git-push read the text
 # of the string literals, each with its own folders and files, and user-click and reviews-process
 # read the code, as trust-run does (a check of a trust run outside the Reviews module and the
-# tests). The script tests these fixtures at the paths of these rules.
+# tests), and comparison-shown (one made outside the page of the review window). The script tests
+# these fixtures at the paths of these rules.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 fix="$here/forbidden-fixtures"
@@ -50,6 +51,7 @@ for file in "$fix"/bad/*.swift; do
     case "$name" in
         home-lookup | ui-import* | model-io* | test-temp-folder | app-parts-init) continue ;;
         github-* | git-push* | user-click* | reviews-process | trust-run) continue ;;
+        comparison-shown) continue ;;
         private-api*) rule=private-api ;;
         shared-state*) rule=shared-state ;;
         pty-spawn*) rule=pty-spawn ;;
@@ -416,6 +418,15 @@ for file in $reviews/Services/RepoSetup.swift "$tests" \
     Bifrost/Tests/BifrostChatTests/UI/Trust/T.swift; do
     expect_pass bad/trust-run.swift "$file"
 done
+
+# comparison-shown: only the page of the review window and the tests make one, not another file of
+# the same folder.
+for file in $reviews/Services/Approver.swift $panels/Workspace/ReviewWindow.swift \
+    $src/BifrostTestSupport/FakeGitHub.swift App/Bifrost/Fixture.swift; do
+    expect_lines bad/comparison-shown.swift "$file" comparison-shown 4
+done
+expect_pass bad/comparison-shown.swift $panels/Workspace/ReviewPage.swift
+expect_pass bad/comparison-shown.swift "$tests"
 
 # The string rules read the text that a literal makes: an escape \u{...} gives its character, and
 # a backslash at the end of a line of a multi-line string joins the next line.
