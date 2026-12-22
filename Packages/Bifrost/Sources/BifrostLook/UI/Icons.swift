@@ -63,6 +63,8 @@ nonisolated package enum IconName: String, Sendable, CaseIterable {
     case appWindow = "app-window"
     case slash, power
     case eyeOff = "eye-off"
+    // The notice of extra usage in the Usage panel. Lucide also names it circle-exclamation-point.
+    case circleAlert = "circle-alert"
     // The page button of Service status.
     case externalLink = "external-link"
     // The Refresh button of the Reviews panel.
