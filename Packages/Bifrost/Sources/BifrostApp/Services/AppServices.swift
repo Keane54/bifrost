@@ -530,18 +530,18 @@ public final class AppServices {
         guard phase == .starting else { return }
         let monitor = UsageAlertMonitor(
             store: store, home: plan.sharedHome, enabled: { settings.settings.notifications },
-            notify: { [weak self] in self?.notifyUsage(title: $0, body: $1) }, now: now)
+            notify: { [weak self] in self?.notifyUsage($0) }, now: now)
         monitor.follow(
             session: { [weak self] in self?.registry?.usage },
             account: { [weak self] in self?.poller?.value })
         usageAlerts = monitor
     }
 
-    // The usage notification goes straight to the notifier: unlike a box alert, it shows also
+    // A usage notification goes straight to the notifier: unlike a box alert, it shows also
     // while the window has the focus. A click shows the window and opens the Usage HUD.
-    private func notifyUsage(title: String, body: String) {
+    private func notifyUsage(_ note: AlertNote) {
         notifier.show(
-            AlertNote(title: title, body: body, source: .usageLimit),
+            note,
             onClick: { [weak self] _ in self?.onUsageClick() },
             onFailed: { [weak self] in self?.notificationRefused() })
     }

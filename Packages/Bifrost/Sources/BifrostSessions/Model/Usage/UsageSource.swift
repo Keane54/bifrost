@@ -1,15 +1,24 @@
 // The usage values of the Anthropic account: the answer of the usage endpoint. fetchedAt is the
 // wall time of the answer in milliseconds since 1970. extraUsage is true when extra usage (the
-// spend above the plan) is on, and nil when the answer gives no flag.
+// spend above the plan) is on, and nil when the answer gives no flag. credits is what the answer
+// reports about the spend, and rise says when it last went up (ExtraUsageRules), while that's
+// recent. The poller sets rise, as one answer alone can't show it.
 package struct AccountUsage: Sendable, Equatable {
     package var fetchedAt: Int
     package var limits: RateLimits
     package var extraUsage: Bool?
+    package var credits: ExtraUsageCredits?
+    package var rise: CreditsRise?
 
-    package init(fetchedAt: Int, limits: RateLimits, extraUsage: Bool? = nil) {
+    package init(
+        fetchedAt: Int, limits: RateLimits, extraUsage: Bool? = nil,
+        credits: ExtraUsageCredits? = nil, rise: CreditsRise? = nil
+    ) {
         self.fetchedAt = fetchedAt
         self.limits = limits
         self.extraUsage = extraUsage
+        self.credits = credits
+        self.rise = rise
     }
 }
 

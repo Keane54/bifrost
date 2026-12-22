@@ -399,6 +399,25 @@ private struct AccountAnswer: UsageFetcher {
     }
 }
 
+// Account answers whose spend of extra usage credits goes up with each fetch.
+private final class RisingSpend: UsageFetcher {
+    private let count = Mutex(0)
+
+    func fetch(token: String, timeout: Duration) async -> UsageResponse? {
+        let spent = count.withLock { count in
+            count += 100
+            return count
+        }
+        return UsageResponse(
+            status: 200,
+            body: Data(
+                """
+                {"seven_day":{"utilization":40,"resets_at":"2100-01-07T00:00:00+00:00"},\
+                "extra_usage":{"is_enabled":true,"used_credits":\(spent),"currency":"USD"}}
+                """.utf8))
+    }
+}
+
 // Run the body with a new scope, then finish the scope, also when the body throws.
 @MainActor
 private func withShell(
@@ -2311,6 +2330,28 @@ struct ShellTests {
                         source: "account", updatedAt: fetchedAt,
                         fiveHour: UsageWindow(usedPercent: 10, resetsAt: 4_102_444_800_000),
                         sevenDay: UsageWindow(usedPercent: 95, resetsAt: 4_102_963_200_000)))
+        }
+    }
+
+    // The Usage HUD's button gets its amber dot once two answers show that the spend went up.
+    @Test func aRiseOfTheSpendGivesTheUsageDot() async throws {
+        let clock = ManualClock()
+        let poller = AccountPoller(
+            runner: FakeLogin(), fetcher: RisingSpend(), clock: clock,
+            now: { Date(timeIntervalSince1970: 1_800_000_000 + clock.now.offset / .seconds(1)) },
+            log: Recorder<AccountUsageEvent>())
+        try await withShell(moduleHost: Self.noHost, poller: poller) { scope in
+            poller.start()
+            await poller.pollTask?.value
+            #expect(scope.shell.sideBar.dot(.usageHud) == nil)
+            clock.advance(by: .seconds(61))
+            poller.hudOpened()
+            await poller.pollTask?.value
+            let dot = scope.shell.sideBar.dot(.usageHud)
+            #expect(dot?.text == SideBarView.usageAttention)
+            #expect(dot?.colour == ThemeTokens.usageRaised)
+            poller.stop()
+            #expect(scope.shell.sideBar.dot(.usageHud) == nil)
         }
     }
 

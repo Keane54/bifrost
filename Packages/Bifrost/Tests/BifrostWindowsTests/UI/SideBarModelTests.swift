@@ -194,6 +194,24 @@ struct SideBarModelTests {
         #expect(view.panelButtons.filter { $0.dot != nil }.map(\.id) == ["reviews"])
     }
 
+    // The Usage HUD button's dot is amber, and its tooltip says the same in words.
+    @Test func theUsageButtonShowsItsAmberDot() async throws {
+        let p = try await Parts()
+        let sideBar = SideBarModel(
+            layout: p.model, store: p.store,
+            dot: { panel in
+                panel == .usageHud
+                    ? SideBarDot(text: SideBarView.usageAttention, colour: ThemeTokens.usageRaised)
+                    : nil
+            })
+        let view = SideBarView(model: sideBar, bodies: FakeBodies())
+        let usage = try #require(view.panelButtons.first { $0.id == "usage-hud" })
+        #expect(usage.label == "Usage HUD")
+        #expect(usage.tip == "Usage HUD - extra usage credits used recently")
+        #expect(usage.dot == usage.tip)
+        #expect(usage.dotColour == ThemeTokens.usageRaised)
+    }
+
     // The Daily update button shows its dot while the marker of the Daily update shows, with
     // the text of the dot as its tooltip.
     @Test func theDailyUpdateButtonShowsItsDot() async throws {
