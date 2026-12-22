@@ -4,7 +4,8 @@
 // would break a module that's already installed writes nothing and fails, with --check or
 // without, and prints each thing it refuses once, by the spec file to edit. --check writes
 // nothing either way and fails listing each file that's stale, which check.sh's capabilities step
-// runs. Both print what the change does to each revision first.
+// runs. Both print what the change does to each revision first, and a plain run whose change adds a
+// call or a capability ends with the files that still need changing by hand.
 //
 // The base is wire.lock.json as the --base commit has it, which CI sets to the PR's base or the
 // commit before the push, so a lock rewritten in the same change can't vouch for itself. In CI
@@ -166,6 +167,7 @@ try {
   for (const path of result.written) console.log(`wrote ${path}`)
   for (const path of result.removed) console.log(`removed ${path}`)
   console.log(`checked core.json and ${count}, and every generated file is up to date`)
+  if (!check) for (const line of result.byHand) console.log(line)
 } catch (error) {
   if (!known(error)) throw error
   console.error((error as Error).message)

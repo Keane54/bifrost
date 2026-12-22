@@ -11,7 +11,7 @@ import { Buffer } from 'node:buffer'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { limits } from '../client/calls.ts'
+import { limits } from '../client/generated/index.ts'
 import { storageKey } from '../testing/call-args.ts'
 import { checkBifrostDataSample } from '../testing/generated/bifrost-data.ts'
 import { sampleCallKeys, sampleTopKeys } from '../testing/generated/index.ts'

@@ -10,6 +10,9 @@ import type { TestContext } from 'vitest'
 import { describe, test, vi } from 'vitest'
 
 import { call, member } from '../src/client/calls.ts'
+import type { ClientLimits } from '../src/client/generated/baseline.ts'
+import { baseline, baselineLimits, limitCapabilities } from '../src/client/generated/baseline.ts'
+import { catalogue } from '../src/client/generated/catalogue.ts'
 import { orAbsent } from '../src/client/hooks.ts'
 import type { SlackPage } from '../src/client/index.ts'
 import {
@@ -24,7 +27,7 @@ import {
   useSlackUser,
   useStorage,
 } from '../src/client/index.ts'
-import { hostFrom, readSupport } from '../src/client/support.ts'
+import { hostFrom, readLimits, readSupport } from '../src/client/support.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
 import { hostInventory } from '../src/testing/generated/index.ts'
 import type { RunOptions } from '../src/testing/index.ts'
@@ -1310,6 +1313,115 @@ test('withNoInventoryOrAnUnknownOneOnlyTheBaselineIsThere', () => {
   }
 })
 
+// The real client's limits, on a host whose notify entry is the one given.
+const limitsWith = (notify: unknown) =>
+  readLimits(environment({ schema: 1, capabilities: { notify } }))
+
+// Each limit is the host's own when its inventory gives one that makes sense, higher or lower than
+// the SDK knew, and the baseline's when it doesn't, one at a time, so a module is never left with
+// no number to size what it sends by, or with one that amounts to no limit.
+describe('limitsComeFromTheHostElseTheBaseline', () => {
+  test('theHostsValueIsUsedAndEveryOtherStaysTheBaselines', () => {
+    const given = limitsWith({ revision: 2, calls: {}, limits: { notifyBody: 500 } })
+    assert.deepEqual(given, { ...baselineLimits, notifyBody: 500 })
+    assert.ok(Object.isFrozen(given))
+    const whole = readLimits(environment(catalogue.inventory))
+    const named = Object.values(catalogue.inventory.capabilities).map(each => each.limits)
+    assert.deepEqual(whole, Object.assign({}, ...named))
+  })
+
+  // No Bifrost has a limit below the baseline. If one ever did, it'd be the cap it keeps, so
+  // sending less is what gets the call taken.
+  test('aLowerValueIsUsedToo', () => {
+    assert.equal(
+      limitsWith({ revision: 1, calls: {}, limits: { notifyBody: 100 } }).notifyBody,
+      100,
+    )
+  })
+
+  test.each([
+    ['nothing', undefined],
+    ['null', null],
+    ['text', '500'],
+    ['true', true],
+    ['a list', [500]],
+    ['a range', { max: 500 }],
+    ['a fraction', 299.5],
+    ['a negative number', -1],
+    ['zero, which a module could never split its text by', 0],
+    ['a number too big to count by', 1e300],
+    ['a number JSON reads as infinite', Number.POSITIVE_INFINITY],
+  ])('%s falls back for that one alone', (_, value) => {
+    const given = limitsWith({
+      revision: 1,
+      calls: {},
+      limits: { notifyTitle: 90, notifyBody: value },
+    })
+    assert.deepEqual(given, { ...baselineLimits, notifyTitle: 90 })
+  })
+
+  test('aLimitItDoesntKnowOrInAnotherCapabilitysEntryIsLeftOut', () => {
+    const limits = JSON.parse('{"notifySound":9,"jobPrompt":9,"__proto__":{"notifyBody":9}}')
+    assert.deepEqual(limitsWith({ revision: 1, calls: {}, limits }), baselineLimits)
+  })
+
+  test.each([
+    ['no environment', undefined],
+    ['no inventory', environment()],
+    ['a newer schema', environment({ ...catalogue.inventory, schema: 2 })],
+    ['no capabilities', environment({ schema: 1 })],
+    ['an entry with no limits', environment({ schema: 1, capabilities: { notify: {} } })],
+    ['limits as null', environment({ schema: 1, capabilities: { notify: { limits: null } } })],
+    ['limits as text', environment({ schema: 1, capabilities: { notify: { limits: 'x' } } })],
+    ['a capability as null', environment({ schema: 1, capabilities: { notify: null } })],
+  ])('with %s they are all the baseline', (_, given) => {
+    assert.deepEqual(readLimits(given), baselineLimits)
+  })
+
+  // A limit from after the baseline has no value to fall back on, so it's only there when the host
+  // gives it.
+  test('aLaterLimitIsOnlyThereWhenTheHostGivesIt', () => {
+    const { notifyBody: _, ...assumed } = baselineLimits
+    const read = (limits: object) =>
+      readLimits(
+        environment({ schema: 1, capabilities: { notify: { limits } } }),
+        assumed as ClientLimits,
+      )
+    assert.equal('notifyBody' in read({}), false)
+    assert.equal('notifyBody' in read({ notifyBody: 'long' }), false)
+    assert.equal(read({ notifyBody: 300 }).notifyBody, 300)
+    assert.deepEqual(Object.keys(baselineLimits).sort(), Object.keys(limitCapabilities).sort())
+  })
+})
+
+// One bundle, built once with this SDK, sizes what it sends by the Bifrost it's running on, so a
+// limit raised after it was built is one it can use, with no rebuild.
+test('aRaisedLimitWorksInAModuleBuiltEarlier', async () => {
+  const code = await bundle(`
+    import { bifrost, limits } from '../src/client/index.ts'
+    bifrost.notify('Hi', 'a'.repeat(limits.notifyBody)).catch(() => {})
+    console.log(Object.keys(limits).length, Object.isFrozen(limits))
+  `)
+  const { notify, ...others } = catalogue.inventory.capabilities
+  const sent = async (inventory: RunOptions['inventory']) => {
+    const given = inventory === undefined ? {} : { inventory }
+    const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, ...given })
+    await run.settle()
+    assert.deepEqual(run.logs, [`${Object.keys(baselineLimits).length} true`])
+    const [made] = run.calls
+    assert.ok(made)
+    return (made.args as { body: string }).body.length
+  }
+  const withBody = (notifyBody: number) => ({
+    schema: 1,
+    capabilities: { ...others, notify: { ...notify, limits: { ...notify.limits, notifyBody } } },
+  })
+  assert.equal(await sent(withBody(500)), 500)
+  assert.equal(await sent(withBody(100)), 100)
+  assert.equal(await sent(undefined), notify.limits.notifyBody)
+  assert.equal(await sent('none'), baselineLimits.notifyBody)
+})
+
 // A call's entry is a list of text, which can be empty. Anything else is a call the host doesn't
 // have, and a revision that isn't a whole number from 1 isn't one the SDK believes, while the
 // valid entries beside them stay.
@@ -1452,7 +1564,9 @@ test('theRealClientReadsTheInventoryWhenItStarts', async () => {
   assert.deepEqual(Object.keys(bifrost.host), ['revision'])
   assert.ok(Object.isFrozen(bifrost.host))
   // This process has no __bifrostEnvironment, so it's the baseline, which has slack.
-  assert.equal(bifrost.host.revision('slack'), 1)
+  const assumed = { slack: baseline.slack?.revision, storage: baseline.storage?.revision }
+  assert.ok(assumed.slack !== undefined && assumed.storage !== undefined)
+  assert.equal(bifrost.host.revision('slack'), assumed.slack)
   const code = await bundle(`
     import { bifrost } from '../src/index.ts'
     const revision = name => bifrost.host.revision(name) ?? null
@@ -1461,25 +1575,26 @@ test('theRealClientReadsTheInventoryWhenItStarts', async () => {
     }))
   `)
   const storageOnly = { storage: { revision: 3, calls: { 'storage.get': ['key'] } } }
-  const cases: [RunOptions['inventory'], { slack: number | null; storage: number | null }][] = [
-    ['none', { slack: 1, storage: 1 }],
-    [hostInventory, { slack: 1, storage: 1 }],
-    [
-      { schema: 1, capabilities: storageOnly },
-      { slack: null, storage: 3 },
-    ],
-    [
-      { schema: 2, capabilities: storageOnly },
-      { slack: 1, storage: 1 },
-    ],
+  // A Slack call is there when the baseline has it or the inventory lists it.
+  const slackNames = (listed: object = {}) =>
+    Object.entries(catalogue.calls)
+      .filter(([, { capability }]) => capability === 'slack')
+      .filter(([, { wire }]) => wire in listed || wire in (baseline.slack?.calls ?? {}))
+      .map(([path]) => path.slice('bifrost.slack.'.length))
+  const { slack, storage } = hostInventory.capabilities
+  const current = { slack: slack.revision, storage: storage.revision }
+  const cases: [RunOptions['inventory'], object, string[]][] = [
+    ['none', assumed, slackNames()],
+    [hostInventory, current, slackNames(slack.calls)],
+    [{ schema: 1, capabilities: storageOnly }, { slack: null, storage: 3 }, slackNames()],
+    [{ schema: 2, capabilities: storageOnly }, assumed, slackNames()],
   ]
-  const slackCalls = ['channels', 'history', 'thread', 'user']
-  for (const [inventory, revisions] of cases) {
+  for (const [inventory, revisions, calls] of cases) {
     const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, inventory })
     await run.settle()
     assert.deepEqual(
       run.logs.map(line => JSON.parse(line) as unknown),
-      [{ ...revisions, calls: slackCalls }],
+      [{ ...revisions, calls }],
       JSON.stringify(inventory),
     )
   }

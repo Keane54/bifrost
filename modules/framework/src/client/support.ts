@@ -3,12 +3,18 @@
 // calls ask it whether the host has a call that came after the framework baseline, and leave the
 // call out when it doesn't, so a module can test for one and fall back without making it. With no
 // inventory, or one of a form this SDK doesn't read, it assumes the baseline, which every Bifrost
-// a module can run on has. It's advice for the module's own client and nothing more: Heimdall
+// a module can run on has. The limits a module sizes what it sends by come the same way. It's
+// advice for the module's own client and nothing more: Heimdall
 // checks every call again, so a wrong answer here can only cost a module a call, never get it
 // one, and nothing here knows what the user allowed or connected.
 
-import type { CapabilityName } from './generated/baseline.ts'
-import { baseline, inventorySchema } from './generated/baseline.ts'
+import type { CapabilityName, ClientLimits } from './generated/baseline.ts'
+import {
+  baseline,
+  baselineLimits,
+  inventorySchema,
+  limitCapabilities,
+} from './generated/baseline.ts'
 
 // A capability as the inventory holds it: its revision, and each call's wire name with the arg
 // keys the host takes for it.
@@ -83,10 +89,41 @@ export function readSupport(
   })
 }
 
-// What the host has, read once, as this module is evaluated.
-export const support = readSupport(
-  (globalThis as { readonly __bifrostEnvironment?: unknown }).__bifrostEnvironment,
-)
+// A limit is a whole number a module can count by. Zero isn't one, as a module that splits its text
+// by a limit would never finish, and neither is one past the numbers JavaScript counts exactly.
+const isLimit = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) > 0
+
+// The limits the host keeps, from __bifrostEnvironment as given, each from its own capability's
+// entry in the inventory. One the host doesn't give, or gives as something that isn't a limit,
+// falls back to the one assumed for it, the baseline's, and leaves the rest as they are, so a
+// module always has a number to size what it sends by. A name this SDK doesn't know is left out,
+// and one that came after the baseline is only there when the host gives it.
+//
+// The host's value is used whether it's higher or lower. No Bifrost goes below the baseline, whose
+// limits are the ones a module built with SDK 1.7.0 has written into it, but if one did, its value
+// would be the cap it keeps, and sending more would only be refused.
+export function readLimits(
+  environment: unknown,
+  assumed: ClientLimits = baselineLimits,
+): ClientLimits {
+  const capabilities = listed(environment)
+  const limits: Record<string, number> = { ...assumed }
+  for (const [name, owner] of Object.entries(limitCapabilities)) {
+    const capability = capabilities?.[owner]
+    const given = isObject(capability) ? capability.limits : undefined
+    if (!isObject(given) || !Object.hasOwn(given, name)) continue
+    const value = given[name]
+    if (isLimit(value)) limits[name] = value
+  }
+  return Object.freeze(limits) as unknown as ClientLimits
+}
+
+const environment = (globalThis as { readonly __bifrostEnvironment?: unknown }).__bifrostEnvironment
+
+// What the host has, and the limits it keeps, read once, as this module is evaluated.
+export const support = readSupport(environment)
+export const limits = readLimits(environment)
 
 // What bifrost.host tells a module about the Bifrost it runs on. Whether a call is there is the
 // guard for a whole call, and revision is for the rest, such as telling a newer refusal apart.

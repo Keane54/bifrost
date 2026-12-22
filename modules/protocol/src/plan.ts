@@ -5,7 +5,8 @@
 // Each item the base has keeps the revision the base gave it, and an item the base hasn't seen
 // came with the new revision. A change that narrows what a module relies on is refused whatever
 // else it does, and then the plan's lock means nothing and nothing is written. A change to a
-// policy that was already there takes the next revision and is listed for a person to review.
+// policy that was already there takes the next revision and is listed for a person to review, as is
+// an arg that skips the target of its call's permission.
 
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import {
@@ -29,6 +30,7 @@ import {
   policyChanges,
   rateNarrowing,
   revisionOf,
+  skippedTargets,
   surface,
   targetNarrowing,
 } from './lock.ts'
@@ -48,8 +50,8 @@ export interface EntryPlan {
   changes: string[]
   // Each way the change narrows what a module relies on, any of which stops the whole plan.
   refused: string[]
-  // Each change to policy that was already there, or a unit only the docs read, which a person
-  // reviews.
+  // Each change to policy that was already there, or a unit only the docs read, and each new arg
+  // that skips its target, which a person reviews.
   review: string[]
 }
 
@@ -133,7 +135,10 @@ export function planLock(base: Lock, specs: Specs): Plan {
               ...rateNarrowing(old.policy, nowPolicy),
               ...limitNarrowing(old.surface, old.policy, now, nowPolicy),
             ],
-      review: old === undefined ? [] : policyChanges(old.surface, old.policy, now, nowPolicy),
+      review: [
+        ...(old === undefined ? [] : policyChanges(old.surface, old.policy, now, nowPolicy)),
+        ...skippedTargets(old?.policy, now, nowPolicy),
+      ],
     })
   }
 

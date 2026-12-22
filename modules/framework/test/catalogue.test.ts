@@ -67,16 +67,13 @@ test('withNoInventoryBifrostHasTheBaselinesCalls', () => {
 
 // Only a call with an option that came after it has withOptions, and every such call has it,
 // whatever the baseline, so a guard a module wrote keeps compiling once the baseline has the
-// option. No real call has one yet, so today none has it.
+// option.
 test('onlyACallWithLaterOptionsHasWithOptions', () => {
   const sdk = functions(bifrostCalls)
-  let gated = 0
   for (const [path, call] of calls) {
     const later = call.args.some(arg => arg.since > call.since)
     assert.equal('withOptions' in (sdk.get(path) ?? {}), later, path)
-    if (later) gated += 1
   }
-  assert.equal(gated, 0)
 })
 
 test('theHandWrittenNamesMapToTheirWireNames', () => {

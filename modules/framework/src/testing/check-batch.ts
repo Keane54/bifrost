@@ -13,7 +13,8 @@ import type { BlockRule, BlockType, PropRule } from '../blocks/schema.ts'
 import { blocks, icons, maxWireID, moduleLimits } from '../blocks/schema.ts'
 import { isHostName } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
-import { limits } from '../client/calls.ts'
+import type { ClientLimits } from '../client/generated/baseline.ts'
+import { limits as ownLimits } from '../client/generated/index.ts'
 import { isHidden } from '../text.ts'
 import { discussCards, slackIDs } from './call-args.ts'
 import { isWellFormed } from './host.ts'
@@ -75,15 +76,20 @@ const isWhole = (value: unknown, min: number, max: number): value is number =>
 
 export class BatchChecker {
   private readonly panels: ReadonlySet<string>
+  private readonly limits: ClientLimits
   private tree: Tree = {
     nodes: new Map([[0, { content: { kind: 'root' }, parent: null, children: [], hidden: false }]]),
     loose: new Set(),
     panelNodes: new Map(),
   }
 
-  // panels are the ids of the manifest's panels, which are the only ones a Panel can draw.
-  constructor(panels: readonly string[]) {
+  // panels are the ids of the manifest's panels, which are the only ones a Panel can draw. limits
+  // are those of the Bifrost a run plays, this SDK's own when left out, and what they change is a
+  // DiscussButton's title and cards, which are a Discuss request's. The caps on the tree itself are
+  // the same on every Bifrost, as ui.json can't change one yet.
+  constructor(panels: readonly string[], limits: ClientLimits = ownLimits) {
     this.panels = new Set(panels)
+    this.limits = limits
   }
 
   // Checks one batch against the tree the batches before it built, and keeps it when it passes.
@@ -174,7 +180,7 @@ export class BatchChecker {
     for (const key of Object.keys(props).sort()) {
       const value = props[key]
       if (value === null || value === undefined) continue
-      checkProp(type, key, value, where)
+      checkProp(type, key, value, where, this.limits)
       kept[key] = value
     }
     checkRequired(type, kept, where)
@@ -198,7 +204,7 @@ export class BatchChecker {
         checkKnown(type, key, where)
         delete props[key]
       } else {
-        checkProp(type, key, change, where)
+        checkProp(type, key, change, where, this.limits)
         props[key] = change
       }
     }
@@ -432,7 +438,7 @@ function checkRequired(type: BlockType, props: Props, where: string) {
 
 // Checks one prop's value against its rule: its type and size, and no hidden character anywhere
 // in it.
-function checkProp(type: BlockType, key: string, value: Json, where: string) {
+function checkProp(type: BlockType, key: string, value: Json, where: string, limits: ClientLimits) {
   const rule = checkKnown(type, key, where)
   const prop = `${where}: ${key}`
   switch (rule.kind) {
@@ -443,7 +449,7 @@ function checkProp(type: BlockType, key: string, value: Json, where: string) {
       return
     case 'line':
       if (typeof value !== 'string') fail(`${prop} ${shown(value)} isn't text`)
-      checkLength(value, rule.min, rule.max, prop)
+      checkLength(value, rule.min, type === 'DiscussButton' ? limits.discussTitle : rule.max, prop)
       checkCharacters(value, false, prop)
       return
     case 'int':
@@ -476,7 +482,7 @@ function checkProp(type: BlockType, key: string, value: Json, where: string) {
       return
     }
     case 'cards':
-      checkCards(value, key, where)
+      checkCards(value, key, where, limits)
       return
     case 'link':
       if (typeof value !== 'string') fail(`${prop} ${shown(value)} isn't text`)
@@ -594,8 +600,8 @@ function checkOptions(value: Json, min: number, max: number, key: string, where:
 
 // Cards as a Discuss request takes them (DiscussRequest.cards). Cards it turns down are looked
 // through for a hidden character first, as one of those refuses the node in any prop.
-function checkCards(value: Json, key: string, where: string) {
-  if (discussCards(value) !== null) return
+function checkCards(value: Json, key: string, where: string, limits: ClientLimits) {
+  if (discussCards(value, limits) !== null) return
   if (Array.isArray(value)) {
     value.forEach((item, at) => {
       if (!isObject(item)) return

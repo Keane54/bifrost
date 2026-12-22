@@ -2,12 +2,24 @@
 // take them, and each tarball's file list and package.json are checked. The framework ships only
 // its build, README and module config, and the scaffold its build, README and template. Neither has
 // a licence file (the packages are UNLICENSED), a test outside the template or a workspace: range,
-// and the scaffold depends on nothing at all.
+// and the scaffold depends on nothing at all. The framework's declarations are type-checked as they
+// ship too, as a module's own check leaves every package's to the package.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 
 import { afterAll, beforeAll, inject, test } from 'vitest'
 
@@ -167,6 +179,82 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
   const config = framework.lib['testing/vitest.config.js'] ?? ''
   const imported = [...config.matchAll(/\bfrom\s*['"]([^'"]+)['"]/g)].map(match => match[1])
   assert.deepEqual(imported, ['../build/vite.js'])
+})
+
+// A module's tsconfig has skipLibCheck on, so nothing an author runs would say that a declaration
+// the framework ships is broken: a name it can't find would just turn into any. So every one of
+// them is checked here with it off, from the unpacked tarball in a module's node_modules: the
+// module-facing ones by a module's own tsconfig, with no DOM or Node, and then all of them with
+// Node's types, as the build, release and testing entries are for code that runs under Node.
+// change edits the installed package first.
+function checkDeclarations(name: string, change: (lib: string) => void = () => {}): string[] {
+  const root = join(realpathSync(out), name)
+  const modules = join(root, 'node_modules')
+  const installed = join(modules, '@bifrost-modules', 'module-framework')
+  mkdirSync(join(modules, '@types'), { recursive: true })
+  mkdirSync(dirname(installed))
+  cpSync(join(out, 'framework', 'package'), installed, { recursive: true })
+  for (const peer of ['react', 'react-reconciler', 'typescript', 'vite']) {
+    symlinkSync(join(workspace, 'framework', 'node_modules', peer), join(modules, peer))
+  }
+  for (const types of ['@types/react', '@types/node']) {
+    symlinkSync(join(workspace, 'node_modules', types), join(modules, types))
+  }
+  const lib = join(installed, 'lib')
+  change(lib)
+
+  // What only runs under Node is what the module-facing build leaves out.
+  const build = readFileSync(join(workspace, 'framework', 'tsconfig.build.json'), 'utf8')
+  const node = (JSON.parse(build).exclude as string[]).map(path =>
+    path.replace(/^src\//, '').replace(/\.ts$/, '.d.ts'),
+  )
+  const all = filesUnder(lib).filter(path => path.endsWith('.d.ts'))
+  const module = all.filter(
+    path => !node.some(each => path === each || path.startsWith(`${each}/`)),
+  )
+  assert.ok(module.includes('index.d.ts') && !module.includes('cli.d.ts'), module.join(', '))
+  const template = readFileSync(join(workspace, 'create-module/template/tsconfig.json'), 'utf8')
+  const { extends: base, compilerOptions } = JSON.parse(template.replace(/^\s*\/\/.*$/gm, ''))
+  const programs = [
+    { files: module, options: {} },
+    { files: all, options: { lib: ['es2026'], types: ['node'] } },
+  ]
+  return programs.map(({ files, options }, place) => {
+    const config = join(root, `tsconfig.${place}.json`)
+    writeFileSync(
+      config,
+      JSON.stringify({
+        extends: base,
+        compilerOptions: { ...compilerOptions, ...options, skipLibCheck: false },
+        files: files.map(path => join(lib, path)),
+      }),
+    )
+    const tsc = join(workspace, 'node_modules', '.bin', 'tsc')
+    const done = spawnSync(tsc, ['-p', config], { cwd: root, encoding: 'utf8', timeout: 60_000 })
+    assert.ok(done.status !== null, `tsc didn't finish: ${done.error}`)
+    return done.status === 0 ? '' : `${done.stdout}${done.stderr}`
+  })
+}
+
+test('everyPackedDeclarationTypeChecks', () => {
+  assert.deepEqual(checkDeclarations('declarations'), ['', ''])
+})
+
+// The check above has to see a break in each entry's declarations, whichever program it's in.
+test.each([
+  { file: 'client/calls.d.ts', programs: [true, true] },
+  { file: 'testing/index.d.ts', programs: [false, true] },
+  { file: 'build/index.d.ts', programs: [false, true] },
+  { file: 'release/index.d.ts', programs: [false, true] },
+])('aBrokenDeclarationIn $file isSeen', ({ file, programs }) => {
+  const found = checkDeclarations(`broken-${file.replace(/\W/g, '-')}`, lib => {
+    const text = readFileSync(join(lib, file), 'utf8')
+    writeFileSync(join(lib, file), `${text}export declare const broken: NoSuchType\n`)
+  })
+  assert.deepEqual(
+    found.map(text => text.includes(`${file}(`) && text.includes("Cannot find name 'NoSuchType'")),
+    programs,
+  )
 })
 
 test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {

@@ -4,27 +4,32 @@
 // and the revision that brought each item a module can notice: each call and each of its args,
 // refusal code, enum value, type field, limit and permission, and the core's codes, limits and
 // buckets. A capability's surface is its calls with their permissions, args and answers, its types'
-// fields, its enums, formats, refusal codes and permissions, and every limit its args, answers and
-// types name, with its kind and unit, and its policy is the rest of what a module or its user could
-// notice: each permission's tier and target, each call's bucket, secret filter and fit, and each
-// of its own limits and buckets. The core's surface is its own refusal codes, the host's codes,
-// its limits and its buckets, which hold the cap every module's calls run under. Wording isn't in
-// any of it: docs, titles, refusal messages, examples and the sample settings only sample mode
-// reads can change without a new revision, though the generated files still have to match, and
-// nor is the order of anything a module reads by name or as a set, such as an enum's values.
+// fields, its enums and which of them are open, formats, refusal codes and permissions, its blocks,
+// icons and signals, and every limit its args, answers, types and props name, with its kind and
+// unit, and its policy is the rest of what a module or its user could notice: each permission's
+// tier and target, each call's bucket, secret filter and fit and why any arg of it skips its
+// target, and each of its own limits and buckets. The core's surface is its
+// own refusal codes, the host's codes, its limits and its buckets, which hold the cap every
+// module's calls run under. Wording isn't in any of it: docs, titles, refusal messages, examples
+// and the sample settings only sample mode reads can change without a new revision, though the
+// generated files still have to match, and nor is the order of anything a module reads by name or
+// as a set, such as an enum's values.
 //
 // A change that narrows what a module can rely on is refused whatever else changes: a call, arg,
 // answer field, type, format, enum value, permission or refusal code that goes, an arg that's
-// needed now, an arg or a field of a type only args take that takes less than it did, a changed
-// pattern or default, an answer or a field of any other type of another shape, down to the value
-// of a limit it names, a new value in an enum an answer can give, any change to a permission's
-// target but a higher limit, a limit only the policy held that goes or allows less, read the way
-// it means it, or whose kind, unit or time changes, unless it's reviewOnly, or a rate that lets a
-// call be made less often, by a bucket that allows fewer calls or a call moved to such a bucket.
+// needed now, an arg or a field of a type only args take that takes less than it did, an arg whose
+// target goes, is null or names another permission, whatever reason it gives, a changed pattern or
+// default, an answer or a field of any other type of another shape, down to the value of a limit
+// it names, a new value in a closed enum an answer can give, an open enum that closes, a block, an
+// icon or a signal that takes or hands over less (ui.ts), any change to a permission's target but a
+// higher limit, a limit only the policy held that goes or allows less, read the way it means it,
+// or whose kind, unit or time changes, unless it's reviewOnly, or a rate that lets a call be made
+// less often, by a bucket that allows fewer calls or a call moved to such a bucket.
 // In the core, a code of its own or the host's that goes, and a limit or a bucket that goes or
 // allows less, are refused the same way. A change to a policy that was already there, such as a
 // tier, the secret filter, a fit, a reviewOnly limit or the unit of a limit a form names, takes the
-// next revision and is listed for a person to review.
+// next revision and is listed for a person to review, as is a new arg that skips the target of its
+// call's permission, with its reason.
 //
 // Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
 // commit and the specs, and this file holds what that lock is and how a change is compared.
@@ -35,19 +40,33 @@ import { size } from './emit-docs.ts'
 import type { ArgModel, CapabilityModel, Form } from './model.ts'
 import { capabilityModel, isOptional, limitsIn, typesIn } from './model.ts'
 import type { Core, Json, Limit, Spec } from './spec.ts'
+import type { UISurface } from './ui.ts'
+import {
+  isBlock,
+  isSignal,
+  uiChanges,
+  uiItems,
+  uiLimits,
+  uiNarrowing,
+  uiSurface,
+  unorderedUI,
+} from './ui.ts'
 
 export const generatedBy = 'node modules/protocol/generate.ts'
 
-// The form of wire.lock.json this generator writes, and the only one readLock reads: a lock that
-// says any other fails with that number rather than being misread. Form 2 took the revisions and
-// the history of each item out of the specs and into the lock, with each capability's policy
-// beside its surface. planLock compares each fingerprint with the base's as the base stored it, so
-// a change to what a fingerprint covers gives every entry whose fingerprint moves the next
-// revision, and a new form makes a base in the old one fail, as nothing reads it. Until main has a
-// lock, either is made by rewriting the seed in place with every revision and history kept, as the
-// README's seed section says. After that, either first needs a planner that reads the old form, or
-// works the base's fingerprints out again from the surface and policy it stored.
-export const lockVersion = 2
+// The form of wire.lock.json this generator writes. readLock reads each older form in upgrades too
+// and gives it back as this one, and a lock that says any other fails with that number rather than
+// being misread. Form 2 took the revisions and the history of each item out of the specs and into
+// the lock, with each capability's policy beside its surface. Form 3 added blocks, icons, signals
+// and open enums, each left out while it's empty, so an entry that has none keeps the text and the
+// fingerprint it had in form 2, and planLock can still compare a fingerprint with the base's as the
+// base stored it. A later form that can't do that has to work the base's fingerprints out again
+// from the surface and policy it stored, or every entry would take the next revision.
+export const lockVersion = 3
+
+// How an entry of each older form is turned into one of today's, from data to data, as nothing from
+// an old commit is ever run. A form 2 entry is a form 3 one without the members form 3 added.
+const upgrades: Readonly<Record<number, (entry: Json) => Json>> = { 2: entry => entry }
 
 export interface Lock {
   generatedBy?: string
@@ -87,6 +106,13 @@ export interface Introduced {
   fields: OwnedRevisions
   limits: Revisions
   permissions: Revisions
+  // Left out while they're empty, as the surface's are.
+  blocks?: Revisions
+  props?: OwnedRevisions
+  choices?: OwnedRevisions
+  icons?: Revisions
+  signals?: Revisions
+  signalKeys?: OwnedRevisions
 }
 
 // The same for the core: its own codes, the host's, its limits and its buckets.
@@ -122,7 +148,7 @@ interface CallSurface {
   answer: Json
 }
 
-export interface Surface {
+export interface Surface extends UISurface {
   calls: Record<string, CallSurface>
   types: Record<string, Record<string, Json>>
   enums: Record<string, string[]>
@@ -132,6 +158,8 @@ export interface Surface {
   // Each limit an arg, an answer, a type's field, a default or a format's count names, with its
   // kind and unit.
   limits: Record<string, SurfaceLimit>
+  // The enums that can gain values, left out while there are none.
+  openEnums?: string[]
 }
 
 const emptyCore: Core = {
@@ -238,6 +266,7 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
   for (const pattern of Object.values(spec.formats)) {
     for (const [, limit] of pattern.matchAll(/\{([a-z][A-Za-z0-9]*)\}/g)) name(limit)
   }
+  uiLimits(spec).forEach(name)
   return {
     calls,
     types: Object.fromEntries(
@@ -251,17 +280,28 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
     refusals: model.refusals,
     permissions: Object.keys(spec.permissions),
     limits,
+    ...(spec.openEnums.length === 0 ? {} : { openEnums: [...spec.openEnums] }),
+    ...uiSurface(spec),
   }
 }
 
 // What a capability decides about its calls beyond what they take and give: each permission's
-// tier and its target, or null, each call's bucket, secret filter and fit, each of the spec's own
-// limits, and each of its buckets by the limits it takes from.
+// tier and its target, or null, each call's bucket, secret filter and fit, with the reason for each
+// arg that skips the target of the call's permission, each of the spec's own limits, and each of
+// its buckets by the limits it takes from.
 export interface Policy {
   permissions: Record<string, { tier: string; target: Json }>
-  calls: Record<string, { bucket: string | null; filterAnswer: boolean; fit: string | null }>
+  calls: Record<string, CallPolicy>
   limits: Record<string, PolicyLimit>
   buckets: Record<string, Record<string, string>>
+}
+
+// whyNoTarget is only there for a call with an arg that skips its target, by the arg's name.
+interface CallPolicy {
+  bucket: string | null
+  filterAnswer: boolean
+  fit: string | null
+  whyNoTarget?: Record<string, string>
 }
 
 export function policy(spec: Spec, core: Core = emptyCore): Policy {
@@ -271,14 +311,20 @@ export function policy(spec: Spec, core: Core = emptyCore): Policy {
       target: (permission.target ?? null) as unknown as Json,
     })),
     calls: Object.fromEntries(
-      capabilityModel(spec, core).calls.map(call => [
-        call.wire,
-        {
-          bucket: call.bucket ?? null,
-          filterAnswer: call.filterAnswer,
-          fit: call.fit ?? null,
-        },
-      ]),
+      capabilityModel(spec, core).calls.map(call => {
+        const reasons = call.args.flatMap(({ name, whyNoTarget }) =>
+          whyNoTarget === undefined ? [] : [[name, whyNoTarget]],
+        )
+        return [
+          call.wire,
+          {
+            bucket: call.bucket ?? null,
+            filterAnswer: call.filterAnswer,
+            fit: call.fit ?? null,
+            ...(reasons.length === 0 ? {} : { whyNoTarget: Object.fromEntries(reasons) }),
+          },
+        ]
+      }),
     ),
     limits: entries(spec.limits, policyLimit),
     buckets: entries(spec.buckets, bucket => ({ ...bucket }) as Record<string, string>),
@@ -326,6 +372,8 @@ function unordered(surface: Surface): Surface {
     refusals: [...surface.refusals].sort(),
     permissions: [...surface.permissions].sort(),
     limits: surface.limits,
+    ...(surface.openEnums === undefined ? {} : { openEnums: [...surface.openEnums].sort() }),
+    ...unorderedUI(surface),
   }
 }
 
@@ -397,8 +445,12 @@ export interface Item {
 }
 
 // The members whose items sit under an owner: an arg under its call, an enum's value under the
-// enum and a field under its type.
-const ownedMembers = new Set(['args', 'enums', 'fields'])
+// enum, a field under its type, a prop under its block, a choice's value under its block and prop,
+// and a signal's key under the signal.
+const ownedMembers = new Set(['args', 'enums', 'fields', 'props', 'choices', 'signalKeys'])
+// The members form 3 of the lock added, which are only there when they hold something.
+const laterSurface = ['openEnums', 'blocks', 'icons', 'signals']
+const laterHistory = ['blocks', 'props', 'choices', 'icons', 'signals', 'signalKeys']
 
 export const emptyIntroduced = (): Introduced => ({
   calls: {},
@@ -435,6 +487,7 @@ export function capabilityItems(surface: Surface, limits: string[]): Item[] {
     ),
     ...limits.map(limit => ({ member: 'limits', name: limit })),
     ...surface.permissions.map(id => ({ member: 'permissions', name: id })),
+    ...uiItems(surface),
   ]
 }
 
@@ -472,6 +525,7 @@ export function historyOf<T extends History>(
   const history = empty as unknown as HistoryJson
   for (const item of items) {
     const at = (base === undefined ? undefined : revisionOf(base, item)) ?? revision
+    history[item.member] ??= {}
     const member = history[item.member]
     if (item.owner === undefined) {
       member[item.name] = at
@@ -503,6 +557,18 @@ export function itemText(item: Item): string {
       return `the limit ${item.name}`
     case 'buckets':
       return `the bucket ${item.name}`
+    case 'blocks':
+      return `the block ${item.name}`
+    case 'props':
+      return `${item.owner}'s prop ${item.name}`
+    case 'choices':
+      return `${item.owner}'s choice ${item.name}`
+    case 'icons':
+      return `the icon ${item.name}`
+    case 'signals':
+      return `the signal ${item.name}`
+    case 'signalKeys':
+      return `the signal ${item.owner}'s key ${item.name}`
     default:
       return `the permission ${item.name}`
   }
@@ -541,7 +607,14 @@ function isCallSurface(value: Json): boolean {
 type Member = [(value: Json | undefined) => boolean, string]
 type Members<T> = Record<keyof T, Member>
 
-const surfaceMembers: Members<Surface> = {
+// A member form 3 added, which can be missing but never empty, so there's one way to write a lock.
+const orLeftOut =
+  (fits: (value: Json) => boolean) =>
+  (value: Json | undefined): boolean =>
+    value === undefined ||
+    (value !== null && typeof value === 'object' && Object.keys(value).length > 0 && fits(value))
+
+const surfaceMembers: Members<Required<Surface>> = {
   calls: [
     value => recordOf(value, isCallSurface),
     'an object of calls, each with its permission, args and answer',
@@ -552,6 +625,16 @@ const surfaceMembers: Members<Surface> = {
   refusals: [isStrings, 'a list of codes'],
   permissions: [isStrings, 'a list of permission ids'],
   limits: [value => recordOf(value, isSurfaceLimit), `an object of limits, ${limitKinds}`],
+  openEnums: [orLeftOut(isStrings), 'a list of enum names, or left out'],
+  blocks: [
+    orLeftOut(value => recordOf(value, isBlock)),
+    'an object of blocks, each with its props, required, exactlyOne and children, or left out',
+  ],
+  icons: [orLeftOut(isStrings), 'a list of icon names, or left out'],
+  signals: [
+    orLeftOut(value => recordOf(value, isSignal)),
+    'an object of signals, each with its value, or left out',
+  ],
 }
 
 // One of {"value": n}, {"range": [a, b]} or {"seconds": n}, with nothing else in it.
@@ -589,9 +672,12 @@ const policyMembers: Members<Policy> = {
           isObjectJson(item) &&
           (item.bucket === null || typeof item.bucket === 'string') &&
           typeof item.filterAnswer === 'boolean' &&
-          (item.fit === null || typeof item.fit === 'string'),
+          (item.fit === null || typeof item.fit === 'string') &&
+          (item.whyNoTarget === undefined ||
+            recordOf(item.whyNoTarget, reason => typeof reason === 'string')),
       ),
-    'an object of calls, each with its bucket, secret filter and fit',
+    'an object of calls, each with its bucket, secret filter and fit, and the reason for each ' +
+      'arg that skips its target',
   ],
   limits: [
     value => recordOf(value, isPolicyLimit),
@@ -644,13 +730,20 @@ const coreMembers: Members<CoreSurface> = {
   ],
 }
 
-// Reads a wire.lock.json, the checkout's or a base's as file names it, or throws a SpecError
-// saying what's wrong with it. A lock that's missing or broken is never read as empty, as that
-// would let any change to a spec through.
-export function readLock(text: string, file = 'wire.lock.json'): Lock {
-  const fail = (path: (string | number)[], message: string): never => {
+type Path = (string | number)[]
+type Fail = (path: Path, message: string) => never
+
+const failIn =
+  (file: string): Fail =>
+  (path, message) => {
     throw new SpecError([{ file, path: pathText(path), message }])
   }
+
+// Reads a wire.lock.json, the checkout's or a base's as file names it, or throws a SpecError
+// saying what's wrong with it. A lock that's missing or broken is never read as empty, as that
+// would let any change to a spec through. A lock of an older form comes back as one of today's.
+export function readLock(text: string, file = 'wire.lock.json'): Lock {
+  const fail: Fail = failIn(file)
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -662,108 +755,138 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     return fail([], 'needs to be an object with the capabilities it locks')
   }
   const lock = value as Lock
-  if (lock.lockVersion !== lockVersion) {
-    fail(
-      ['lockVersion'],
-      `needs to be ${lockVersion}, the only form of the lock this generator ` + 'reads',
-    )
-  }
-  // An entry's revision and fingerprint, each of its parts with each member as the part's members
-  // say, such as its surface, and the history of its items under the names in history, which has
-  // to give each item the entry has a revision from 1 to the entry's, and nothing else. items
-  // gives those items from the entry.
-  const entry = <T>(
-    path: string[],
-    raw: unknown,
-    parts: [string, Record<string, Member>][],
-    history: string[],
-    items: (entry: T) => Item[],
-  ) => {
-    const fields = raw as Partial<LockEntry>
-    if (!isObjectJson(raw as Json)) fail(path, 'needs to be an object')
-    if (!Number.isSafeInteger(fields.revision) || (fields.revision ?? 0) < 1) {
-      fail([...path, 'revision'], 'needs to be a whole number from 1')
-    }
-    if (typeof fields.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(fields.sha256)) {
-      fail([...path, 'sha256'], 'needs to be a SHA-256 in lower-case hex')
-    }
-    for (const [name, members] of parts) {
-      const part = (raw as { [key: string]: Json })[name]
-      if (!isObjectJson(part)) fail([...path, name], 'needs to be an object')
-      for (const [member, [fits, what]] of Object.entries<Member>(members)) {
-        if (!fits((part as { [key: string]: Json })[member])) {
-          fail([...path, name, member], `needs to be ${what}`)
-        }
-      }
-    }
-
-    const revision = fields.revision as number
-    const at = [...path, 'introduced']
-    const given = fields.introduced as unknown as Json
-    if (!isObjectJson(given)) return fail(at, 'needs to be an object')
-    const isRevision = (value: Json) =>
-      Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= revision
-    for (const member of history) {
-      const owned = ownedMembers.has(member)
-      const fits = owned
-        ? recordOf(given[member], owner => recordOf(owner, isRevision))
-        : recordOf(given[member], isRevision)
-      if (!fits) {
-        fail(
-          [...at, member],
-          `needs to be an object of revisions from 1 to ${revision}` +
-            (owned ? ", under the name of each item's owner" : ''),
-        )
-      }
-    }
-    for (const extra of Object.keys(given).filter(key => !history.includes(key))) {
-      fail([...at, extra], "isn't a member the history has")
-    }
-    const expected = items(raw as T)
-    for (const item of expected) {
-      if (revisionOf(given as unknown as History, item) === undefined) {
-        fail([...at, item.member], `has no revision for ${itemText(item)}, which the entry has`)
-      }
-    }
-    const keys = new Set(expected.map(itemKey))
-    for (const member of history) {
-      const extra = itemsIn(member, given[member] as { [key: string]: Json }).find(
-        item => !keys.has(itemKey(item)),
-      )
-      if (extra !== undefined) {
-        fail(
-          [...at, member],
-          `has a revision for ${itemText(extra)}, which the entry doesn't ` + 'have',
-        )
-      }
-    }
-    return undefined
-  }
-  entry(
+  checkForm(lock.lockVersion, file)
+  checkEntry(
     ['core'],
-    lock.core,
+    lock.core as unknown as Json,
+    fail,
     [['surface', coreMembers]],
     Object.keys(emptyCoreIntroduced()),
-    (core: CoreEntry) => coreItems(core.surface),
+    [],
+    core => coreItems((core as unknown as CoreEntry).surface),
   )
-  for (const [name, raw] of Object.entries(lock.capabilities)) {
-    entry(
-      ['capabilities', name],
-      raw,
-      [
-        ['surface', surfaceMembers],
-        ['policy', policyMembers],
-      ],
-      Object.keys(emptyIntroduced()),
-      (capability: LockEntry) =>
-        capabilityItems(capability.surface, Object.keys(capability.policy.limits)),
-    )
-  }
   return {
     generatedBy: lock.generatedBy,
-    lockVersion: lock.lockVersion,
+    lockVersion,
     core: lock.core,
-    capabilities: lock.capabilities,
+    capabilities: Object.fromEntries(
+      Object.entries(lock.capabilities).map(([name, raw]) => [
+        name,
+        entryOf(raw, lock.lockVersion, ['capabilities', name], file),
+      ]),
+    ),
+  }
+}
+
+// Reads one capability's entry on its own, as a lock of the form lockVersion holds it, and gives
+// it back as one of today's, or throws a SpecError as readLock does.
+export function readEntry(value: unknown, version: number, file: string): LockEntry {
+  checkForm(version, file)
+  return entryOf(value, version, ['entry'], file)
+}
+
+function checkForm(version: unknown, file: string): void {
+  if (version === lockVersion) return
+  if (typeof version === 'number' && Object.hasOwn(upgrades, version)) return
+  const forms = [...Object.keys(upgrades), lockVersion].join(' or ')
+  failIn(file)(['lockVersion'], `needs to be ${forms}, the forms of the lock this generator reads`)
+}
+
+function entryOf(raw: unknown, version: number, path: Path, file: string): LockEntry {
+  const fail: Fail = failIn(file)
+  // Form 2 had none of the later members, so one in it was written by hand.
+  const later = version === 2 ? [] : laterHistory
+  if (version === 2 && isObjectJson(raw as Json)) {
+    const surface = (raw as { [key: string]: Json }).surface
+    const early = laterSurface.find(key => isObjectJson(surface) && Object.hasOwn(surface, key))
+    if (early !== undefined) fail([...path, 'surface', early], "isn't a member form 2 has")
+  }
+  checkEntry(
+    path,
+    raw as Json,
+    fail,
+    [
+      ['surface', surfaceMembers],
+      ['policy', policyMembers],
+    ],
+    Object.keys(emptyIntroduced()),
+    later,
+    entry => {
+      const { surface, policy } = entry as unknown as LockEntry
+      return capabilityItems(surface, Object.keys(policy.limits))
+    },
+  )
+  return (upgrades[version] ?? (entry => entry))(raw as Json) as unknown as LockEntry
+}
+
+// Checks an entry's revision and fingerprint, each of its parts with each member as the part's
+// members say, such as its surface, and the history of its items under the names in history, and
+// any of later that it has, which has to give each item the entry has a revision from 1 to the
+// entry's, and nothing else. items gives those items from the entry.
+function checkEntry(
+  path: Path,
+  raw: Json,
+  fail: Fail,
+  parts: [string, Record<string, Member>][],
+  history: string[],
+  later: string[],
+  items: (entry: Json) => Item[],
+): void {
+  if (!isObjectJson(raw)) fail(path, 'needs to be an object')
+  const { revision, sha256 } = raw
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+    fail([...path, 'revision'], 'needs to be a whole number from 1')
+  }
+  if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) {
+    fail([...path, 'sha256'], 'needs to be a SHA-256 in lower-case hex')
+  }
+  for (const [name, members] of parts) {
+    const part = raw[name]
+    if (!isObjectJson(part)) fail([...path, name], 'needs to be an object')
+    for (const [member, [fits, what]] of Object.entries<Member>(members)) {
+      if (!fits(part[member])) fail([...path, name, member], `needs to be ${what}`)
+    }
+  }
+
+  const at = [...path, 'introduced']
+  const given = raw.introduced
+  if (!isObjectJson(given)) fail(at, 'needs to be an object')
+  const isRevision = (value: Json) =>
+    Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= revision
+  const there = [...history, ...later.filter(member => Object.hasOwn(given, member))]
+  for (const member of there) {
+    const owned = ownedMembers.has(member)
+    const fits = owned
+      ? recordOf(given[member], owner => recordOf(owner, isRevision))
+      : recordOf(given[member], isRevision)
+    if (!fits) {
+      fail(
+        [...at, member],
+        `needs to be an object of revisions from 1 to ${revision}` +
+          (owned ? ", under the name of each item's owner" : ''),
+      )
+    }
+  }
+  for (const extra of Object.keys(given).filter(key => !there.includes(key))) {
+    fail([...at, extra], "isn't a member the history has")
+  }
+  const expected = items(raw)
+  for (const item of expected) {
+    if (revisionOf(given as unknown as History, item) === undefined) {
+      fail([...at, item.member], `has no revision for ${itemText(item)}, which the entry has`)
+    }
+  }
+  const keys = new Set(expected.map(itemKey))
+  for (const member of there) {
+    const extra = itemsIn(member, given[member] as { [key: string]: Json }).find(
+      item => !keys.has(itemKey(item)),
+    )
+    if (extra !== undefined) {
+      fail(
+        [...at, member],
+        `has a revision for ${itemText(extra)}, which the entry doesn't ` + 'have',
+      )
+    }
   }
 }
 
@@ -852,8 +975,13 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
   }
   // An installed module may handle each value an answer's enum had and nothing else, so an enum
   // an answer can give, directly or through a type, a list or a map, keeps the values it had and
-  // gains none. One only args take can take more, as every old call still sends a value it knows.
-  for (const name of answerEnums(old)) {
+  // gains none, unless it was open, which told a module to expect one it doesn't know. One only
+  // args take can take more, as every old call still sends a value it knows.
+  const wasOpen = old.openEnums ?? []
+  for (const name of gone(wasOpen, now.openEnums ?? [])) {
+    if (Object.hasOwn(now.enums, name)) lines.push(`the enum ${name} was open and is closed now`)
+  }
+  for (const name of [...answerEnums(old)].filter(each => !wasOpen.includes(each))) {
     const known = old.enums[name] ?? []
     for (const value of (now.enums[name] ?? []).filter(each => !known.includes(each))) {
       lines.push(
@@ -913,8 +1041,15 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
       lines.push(...argNarrowing(`${call}'s arg ${arg}`, had, was, old, now))
     }
   }
+  lines.push(...uiNarrowing(old, now, valuesOf(old, now)))
   return lines
 }
+
+// The value of a limit a block's text names, on each side.
+const valuesOf = (old: Surface, now: Surface) => ({
+  was: (limit: string) => valueIn(limit, old),
+  is: (limit: string) => valueIn(limit, now),
+})
 
 // What the new policy does to grants already saved: a permission's target that allows fewer than
 // it did, as saved grants can hold more, and any other change to what a target is, how it's
@@ -1157,8 +1292,9 @@ const cutText = (owner: string, cut: Cut): string =>
 
 // The changes to policy that was already there, which take the next revision like any other but
 // can change what a user allowed or what a call does without changing what a module sends or
-// reads, so a person reviews each: a permission's tier, a call's secret filter and fit, and a
-// change to a limit only its policy holds that's only for review, its removal included. Targets are
+// reads, so a person reviews each: an enum that's open now, a permission's tier, a call's secret
+// filter and fit, and a change to a limit only its policy holds that's only for review, its removal
+// included. Targets are
 // targetNarrowing's and the other limits limitNarrowing's, which refuse any change that takes
 // something away, and rates and buckets are rateNarrowing's, so one that only allows more needs
 // no review. A new unit on a limit the surface names is reviewed too, as only the docs read it but
@@ -1170,6 +1306,15 @@ export function policyChanges(
   now: Policy,
 ): string[] {
   const lines: string[] = []
+  // A module that knew every value has to expect others now. It's allowed under review while no
+  // release has shipped the enum closed.
+  for (const name of nowSurface.openEnums ?? []) {
+    if (Object.hasOwn(oldSurface.enums, name) && !(oldSurface.openEnums ?? []).includes(name)) {
+      lines.push(
+        `the enum ${name} is open now, so an answer can give a value a module doesn't know`,
+      )
+    }
+  }
   const unitOf = (limit: SurfaceLimit) => ('seconds' in limit ? undefined : limit.unit) ?? 'none'
   for (const [id, was] of Object.entries(old.permissions)) {
     const is = now.permissions[id]
@@ -1215,6 +1360,20 @@ export function policyChanges(
     }
   }
   return lines
+}
+
+// Each arg that skips the target of its call's permission, with the reason the spec gives, where
+// the base doesn't have the same reason for it already. It's listed for a new call and a new
+// capability too, as nothing but a person can tell whether the reason holds.
+export function skippedTargets(old: Policy | undefined, nowSurface: Surface, now: Policy) {
+  return Object.entries(now.calls).flatMap(([call, { whyNoTarget = {} }]) =>
+    Object.entries(whyNoTarget)
+      .filter(([arg, reason]) => old?.calls[call]?.whyNoTarget?.[arg] !== reason)
+      .map(
+        ([arg, reason]) =>
+          `${call}'s arg ${arg} skips ${nowSurface.calls[call].permission}'s target: ${reason}`,
+      ),
+  )
 }
 
 // One limit that's there before and after, as the revision summary says what became of it: a
@@ -1328,6 +1487,7 @@ export function changes(
       }
     }
   }
+  lines.push(...uiChanges(oldSurface, nowSurface, valuesOf(oldSurface, nowSurface)))
   return lines
 }
 
@@ -1373,8 +1533,15 @@ function argNarrowing(
   ) {
     lines.push(`${what} has another default`)
   }
-  if (after.target !== undefined && after.target !== before.target) {
+  // The router only checks a call's target where the arg says it has one, so taking it away, or
+  // checking it against what the user chose for something else, would let every module past what
+  // the user allowed. No reason in the spec makes that all right for an arg that had one.
+  if (before.target === undefined && after.target !== undefined) {
     lines.push(`${what} has to be one of ${after.target}'s chosen targets now`)
+  } else if (after.target === undefined && before.target !== undefined) {
+    lines.push(`${what} lost its target, ${before.target}, which can't be taken away`)
+  } else if (before.target !== after.target) {
+    lines.push(`${what}'s target moved from ${before.target} to ${after.target}`)
   }
   if (!widens(before.form, old, after.form, now)) lines.push(`${what} takes less than it did`)
   return lines

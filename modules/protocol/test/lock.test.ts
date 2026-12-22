@@ -33,6 +33,7 @@ import {
   surface,
 } from '../src/lock.ts'
 import { OutputError } from '../src/outputs.ts'
+import type { EntryPlan } from '../src/plan.ts'
 import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
 import type { RunOptions } from '../src/run.ts'
 import { run, seedSha256, writeAll } from '../src/run.ts'
@@ -1143,6 +1144,88 @@ test('aTargetThatChangesOtherThanByAHigherLimitIsRefused', () => {
   )
 })
 
+// The router checks a call's target against what the user chose, so an arg that had one keeps it,
+// whatever the arg turns into and whatever reason it gives.
+describe('anArgKeepsTheTargetItHad', () => {
+  const lost = "slack.history's arg channel lost its target, slack-read, which can't be taken away"
+  const moved = "slack.history's arg channel's target moved from slack-read to slack-write"
+  test.each<{ how: string; channel: Loose; wanted: string[] }>([
+    { how: 'the key goes', channel: { format: 'channel' }, wanted: [lost] },
+    { how: 'the arg is a bare name', channel: 'channel', wanted: [lost] },
+    { how: "it's null", channel: { format: 'channel', target: null }, wanted: [lost] },
+    {
+      how: "it's null with a reason",
+      channel: { format: 'channel', target: null, whyNoTarget: 'It reads nothing.' },
+      wanted: [lost],
+    },
+    { how: 'the arg takes any string now', channel: 'string', wanted: [lost] },
+    {
+      how: 'the arg is optional now',
+      channel: { format: 'channel', optional: true },
+      wanted: [lost],
+    },
+    {
+      how: 'the arg is a list now',
+      channel: { list: 'channel', most: 3 },
+      wanted: [lost, "slack.history's arg channel takes less than it did"],
+    },
+    { how: 'it moves', channel: { format: 'channel', target: 'slack-write' }, wanted: [moved] },
+  ])('when $how', ({ channel, wanted }) => {
+    refused(
+      'slack',
+      spec => {
+        spec.calls['slack.history'].args.channel = channel
+      },
+      wanted,
+    )
+  })
+})
+
+// A new arg can skip its permission's target only with a reason, which the lock keeps, so the diff
+// shows it, and the plan lists it for a person, in a new capability too.
+test('aNewArgThatSkipsItsTargetNeedsReview', () => {
+  const reason = 'The name is the same in every channel.'
+  const line = `slack.user's arg at skips slack-read's target: ${reason}`
+  const withReason = (whyNoTarget: Loose) =>
+    changed('slack', spec => {
+      spec.calls['slack.user'].args.at = {
+        format: 'channel',
+        optional: true,
+        target: null,
+        whyNoTarget,
+      }
+    })
+  const slackEntry = (entries: EntryPlan[]) => entries.find(entry => entry.name === 'slack')
+  const plan = planLock(locked, withReason(reason))
+  assert.deepEqual(plan.breaches, [])
+  assert.deepEqual(slackEntry(plan.entries)?.review, [line])
+  assert.ok(summaryLines(plan.entries).includes(`  slack: ${line}`))
+  assert.ok(stepSummary(plan.entries, plan.breaches, false).includes(`- slack: ${line}\n`))
+  assert.deepEqual(plan.lock.capabilities.slack.policy.calls['slack.user'].whyNoTarget, {
+    at: reason,
+  })
+  assert.deepEqual(readLock(lockText(plan.lock)), {
+    generatedBy: plan.lock.generatedBy,
+    ...plan.lock,
+  })
+  // The same reason over several lines is the same reason, and once it's in the base it's been
+  // reviewed, until its words change.
+  const base = plan.lock
+  const again = planLock(base, withReason(['The name is the same', 'in every channel.']))
+  assert.equal(lockText(again.lock), lockText(base))
+  assert.deepEqual(slackEntry(again.entries)?.review, [])
+  const reworded = planLock(base, withReason('Names are public.'))
+  assert.equal(slackEntry(reworded.entries)?.to, base.capabilities.slack.revision + 1)
+  assert.deepEqual(slackEntry(reworded.entries)?.review, [
+    "slack.user's arg at skips slack-read's target: Names are public.",
+  ])
+
+  const without = structuredClone(locked)
+  delete without.capabilities.slack
+  const isNew = planLock(without, withReason(reason))
+  assert.deepEqual(slackEntry(isNew.entries)?.review, [line])
+})
+
 // The real specs' own limits, as each one means it, planned against the real lock: what the
 // reviews that found them tried, and the same changes the other way, which allow more and pass.
 test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
@@ -1754,7 +1837,14 @@ test('aMissingOrBrokenLockIsAnError', () => {
   writeFileSync(path, JSON.stringify(withPolicy))
   fails(
     'wire.lock.json: capabilities.slack.policy.calls: needs to be an object of calls, each ' +
-      'with its bucket, secret filter and fit',
+      'with its bucket, secret filter and fit, and the reason for each arg that skips its target',
+  )
+  withPolicy.capabilities.slack.policy = JSON.parse(lockedText).capabilities.slack.policy
+  withPolicy.capabilities.slack.policy.calls['slack.user'].whyNoTarget = { id: null }
+  writeFileSync(path, JSON.stringify(withPolicy))
+  fails(
+    'wire.lock.json: capabilities.slack.policy.calls: needs to be an object of calls, each ' +
+      'with its bucket, secret filter and fit, and the reason for each arg that skips its target',
   )
   withPolicy.capabilities.slack.policy = JSON.parse(lockedText).capabilities.slack.policy
   delete withPolicy.capabilities.slack.policy.permissions['slack-read'].target.most
@@ -1773,16 +1863,16 @@ test('aMissingOrBrokenLockIsAnError', () => {
   delete whole.lockVersion
   writeFileSync(path, JSON.stringify(whole))
   fails(
-    'wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
+    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
       'reads',
   )
   whole.lockVersion = 1
   writeFileSync(path, JSON.stringify(whole))
   fails(
-    'wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
+    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
       'reads',
   )
-  whole.lockVersion = 2
+  whole.lockVersion = 3
   delete whole.core
   writeFileSync(path, JSON.stringify(whole))
   fails('wire.lock.json: core: needs to be an object')

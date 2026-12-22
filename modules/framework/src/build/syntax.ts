@@ -99,8 +99,8 @@ const allowed: Readonly<Record<string, string>> = Object.freeze({
 const regexpFlags = new Set('dgimsuvy')
 
 // The codes the guard refuses with. Each form JavaScriptCore 26.0 can't run, or the host can't, is
-// BF-SYN-001 with its own name; the others have no approved words yet, so their message is empty
-// and their fields say what was found.
+// BF-SYN-001 with its own name, and the others say what they can in words, with the rest of what
+// was found in their fields.
 export const syntaxCodes = Object.freeze({
   // A named form: decorators, auto-accessors, using and await using, import.defer(),
   // import.source(), import.meta or an import() the bundler couldn't resolve.
@@ -147,7 +147,7 @@ export function checkSyntax(code: string, parse: Parse): SyntaxRefusal[] {
   const refusals: SyntaxRefusal[] = parsed.errors.map(error => ({
     code: syntaxCodes.parse,
     offset: error.labels?.[0]?.start ?? 0,
-    message: '',
+    message: `module.js doesn't parse as a script: ${error.message}`,
     fields: { reason: error.message },
   }))
   const named = (offset: number, node: string, form: string) =>
@@ -183,12 +183,14 @@ export function checkSyntax(code: string, parse: Parse): SyntaxRefusal[] {
       const phase = node.phase === 'defer' || node.phase === 'source' ? node.phase : 'import'
       named(offset, type, forms[phase])
     } else if (allowed[type] === undefined) {
-      refusals.push({ code: syntaxCodes.node, offset, message: '', fields: { node: type } })
+      const message = cantRun(`${type} syntax`)
+      refusals.push({ code: syntaxCodes.node, offset, message, fields: { node: type } })
     } else if (type === 'VariableDeclaration') {
       const kind = String(node.kind)
       if (kind === 'using' || kind === 'await using') named(offset, type, forms[kind])
       else if (kind !== 'var' && kind !== 'let' && kind !== 'const') {
-        refusals.push({ code: syntaxCodes.node, offset, message: '', fields: { node: type, kind } })
+        const message = cantRun(`'${kind}' declarations`)
+        refusals.push({ code: syntaxCodes.node, offset, message, fields: { node: type, kind } })
       }
     } else if (type === 'MetaProperty') {
       const meta = (node.meta as { name?: unknown } | undefined)?.name
@@ -196,7 +198,7 @@ export function checkSyntax(code: string, parse: Parse): SyntaxRefusal[] {
     } else if (type === 'Literal' && typeof node.regex === 'object' && node.regex !== null) {
       const refused = regexpRefusal(node.regex as { pattern?: unknown; flags?: unknown })
       if (refused !== null) {
-        refusals.push({ code: syntaxCodes.regexp, offset, message: '', fields: refused })
+        refusals.push({ code: syntaxCodes.regexp, offset, ...refused })
       }
     }
   }
@@ -214,16 +216,21 @@ const at = (refusal: SyntaxRefusal) => refusal.offset
 function regexpRefusal(regex: {
   pattern?: unknown
   flags?: unknown
-}): Record<string, string> | null {
+}): Pick<SyntaxRefusal, 'message' | 'fields'> | null {
   const pattern = String(regex.pattern ?? '')
   const flags = String(regex.flags ?? '')
   const fields = { node: 'Literal', pattern, flags }
-  if ([...flags].some(flag => !regexpFlags.has(flag))) return { ...fields, reason: 'flags' }
+  const unknown = [...flags].find(flag => !regexpFlags.has(flag))
+  if (unknown !== undefined) {
+    const message = cantRun(`a regular expression with the ${unknown} flag`)
+    return { message, fields: { ...fields, reason: 'flags' } }
+  }
   try {
     new RegExp(pattern, flags)
     return null
   } catch (error) {
-    return { ...fields, reason: error instanceof Error ? error.message : String(error) }
+    const reason = error instanceof Error ? error.message : String(error)
+    return { message: cantRun('this regular expression'), fields: { ...fields, reason } }
   }
 }
 

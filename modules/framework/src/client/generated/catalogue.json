@@ -9,7 +9,21 @@
       "calls": [
         "bifrost.storage.get",
         "bifrost.storage.set"
-      ]
+      ],
+      "limits": {
+        "storageBytes": [
+          {
+            "since": 1,
+            "value": 1048576
+          }
+        ],
+        "storageKey": [
+          {
+            "since": 1,
+            "value": 64
+          }
+        ]
+      }
     },
     "notify": {
       "title": "Notifications",
@@ -21,11 +35,25 @@
       },
       "calls": [
         "bifrost.notify"
-      ]
+      ],
+      "limits": {
+        "notifyTitle": [
+          {
+            "since": 1,
+            "value": 80
+          }
+        ],
+        "notifyBody": [
+          {
+            "since": 1,
+            "value": 300
+          }
+        ]
+      }
     },
     "bifrost-data": {
       "title": "Bifrost Data",
-      "revision": 1,
+      "revision": 2,
       "permissions": {
         "read-sessions": {
           "since": 1
@@ -41,7 +69,8 @@
         "bifrost.sessions",
         "bifrost.usage",
         "bifrost.serviceStatus"
-      ]
+      ],
+      "limits": {}
     },
     "jobs": {
       "title": "Jobs",
@@ -56,7 +85,21 @@
       },
       "calls": [
         "bifrost.job"
-      ]
+      ],
+      "limits": {
+        "jobPrompt": [
+          {
+            "since": 1,
+            "value": 8000
+          }
+        ],
+        "jobInput": [
+          {
+            "since": 1,
+            "value": 24000
+          }
+        ]
+      }
     },
     "discuss": {
       "title": "Discuss",
@@ -68,7 +111,33 @@
       },
       "calls": [
         "bifrost.discuss"
-      ]
+      ],
+      "limits": {
+        "discussTitle": [
+          {
+            "since": 1,
+            "value": 80
+          }
+        ],
+        "discussCards": [
+          {
+            "since": 1,
+            "value": 8
+          }
+        ],
+        "discussLabel": [
+          {
+            "since": 1,
+            "value": 40
+          }
+        ],
+        "discussText": [
+          {
+            "since": 1,
+            "value": 4000
+          }
+        ]
+      }
     },
     "slack": {
       "title": "Slack",
@@ -83,7 +152,21 @@
         "bifrost.slack.history",
         "bifrost.slack.thread",
         "bifrost.slack.user"
-      ]
+      ],
+      "limits": {
+        "slackHistory": [
+          {
+            "since": 1,
+            "value": 50
+          }
+        ],
+        "slackHistoryDefault": [
+          {
+            "since": 1,
+            "value": 30
+          }
+        ]
+      }
     },
     "links": {
       "title": "Links",
@@ -93,7 +176,64 @@
           "since": 1
         }
       },
-      "calls": []
+      "calls": [],
+      "limits": {}
+    },
+    "ui": {
+      "title": "Blocks",
+      "revision": 1,
+      "permissions": {},
+      "calls": [],
+      "limits": {
+        "nodes": [
+          {
+            "since": 1,
+            "value": 5000
+          }
+        ],
+        "depth": [
+          {
+            "since": 1,
+            "value": 24
+          }
+        ],
+        "opsPerBatch": [
+          {
+            "since": 1,
+            "value": 20000
+          }
+        ],
+        "longText": [
+          {
+            "since": 1,
+            "value": 8000
+          }
+        ],
+        "shortText": [
+          {
+            "since": 1,
+            "value": 200
+          }
+        ],
+        "fieldMax": [
+          {
+            "since": 1,
+            "value": 10000
+          }
+        ],
+        "textBudget": [
+          {
+            "since": 1,
+            "value": 400000
+          }
+        ],
+        "codeBytes": [
+          {
+            "since": 1,
+            "value": 4194304
+          }
+        ]
+      }
     }
   },
   "calls": {
@@ -293,6 +433,10 @@
             "key",
             "value"
           ]
+        },
+        "limits": {
+          "storageBytes": 1048576,
+          "storageKey": 64
         }
       },
       "notify": {
@@ -302,15 +446,20 @@
             "body",
             "title"
           ]
+        },
+        "limits": {
+          "notifyTitle": 80,
+          "notifyBody": 300
         }
       },
       "bifrost-data": {
-        "revision": 1,
+        "revision": 2,
         "calls": {
           "sessions.list": [],
           "usage.get": [],
           "serviceStatus.get": []
-        }
+        },
+        "limits": {}
       },
       "jobs": {
         "revision": 2,
@@ -320,6 +469,10 @@
             "json",
             "prompt"
           ]
+        },
+        "limits": {
+          "jobPrompt": 8000,
+          "jobInput": 24000
         }
       },
       "discuss": {
@@ -329,6 +482,12 @@
             "cards",
             "title"
           ]
+        },
+        "limits": {
+          "discussTitle": 80,
+          "discussCards": 8,
+          "discussLabel": 40,
+          "discussText": 4000
         }
       },
       "slack": {
@@ -346,11 +505,30 @@
           "slack.user": [
             "id"
           ]
+        },
+        "limits": {
+          "slackHistory": 50,
+          "slackHistoryDefault": 30
         }
       },
       "links": {
         "revision": 1,
-        "calls": {}
+        "calls": {},
+        "limits": {}
+      },
+      "ui": {
+        "revision": 1,
+        "calls": {},
+        "limits": {
+          "nodes": 5000,
+          "depth": 24,
+          "opsPerBatch": 20000,
+          "longText": 8000,
+          "shortText": 200,
+          "fieldMax": 10000,
+          "textBudget": 400000,
+          "codeBytes": 4194304
+        }
       }
     }
   },
@@ -358,11 +536,12 @@
     "1": {
       "storage": 1,
       "notify": 1,
-      "bifrost-data": 1,
+      "bifrost-data": 2,
       "jobs": 2,
       "discuss": 1,
       "slack": 1,
-      "links": 1
+      "links": 1,
+      "ui": 1
     }
   },
   "releases": []

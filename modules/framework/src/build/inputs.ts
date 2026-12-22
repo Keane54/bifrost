@@ -125,8 +125,7 @@ export const inputCodes = Object.freeze({
   tool: 'BF-INP-005',
   outFolder: 'BF-INP-006',
   builtin: 'BF-INP-007',
-  // A stylesheet, which module.js has no use for, as the host has no page to style. Its words
-  // aren't approved yet, so its message is empty and its fields say which file.
+  // A stylesheet, which module.js has no use for, as the host has no page to style.
   stylesheet: 'BF-INP-008',
   // A worker, which the host has no way to start. file is where it's imported, which the formatter
   // shows as the place, so the message only names the worker. When Vite began the worker from a
@@ -217,9 +216,10 @@ export async function checkInputs(
   const found = new Map<string, Finding>()
   const shown = (path: string) => relative(root, path).split(sep).join('/')
   // One finding for each text, so a package an importing package doesn't declare is named once
-  // however many of its files it reads, and one for each place and file when the text doesn't say
-  // which, as when there's no text yet or BF-INP-010's, which reads the same wherever it is.
-  const refuse = (finding: Finding, byPlace = finding.message === '') => {
+  // however many of its files it reads, and one for each place and file with byPlace, as for a
+  // stylesheet, which each file importing it has to drop, or BF-INP-010, whose text reads the same
+  // wherever it is.
+  const refuse = (finding: Finding, byPlace = false) => {
     const { code, file, message, input } = finding
     const key = byPlace ? `${code}\n${file}\n${input}` : `${code}\n${message}`
     if (!found.has(key)) found.set(key, finding)
@@ -373,7 +373,8 @@ export async function checkInputs(
   for (const { importer, name } of [...record.stylesheets].sort(byImporter)) {
     const file = fileOf(name)
     const input = file === null ? name.replace('\0', '') : shown(file)
-    refuse({ code: inputCodes.stylesheet, file: importingFile(importer), message: '', input })
+    const message = `Can't bundle ${input}. Bifrost modules can't use stylesheets.`
+    refuse({ code: inputCodes.stylesheet, file: importingFile(importer), message, input }, true)
   }
   // A worker Vite began as a bundle of its own has no import in the record to name it by, so the
   // worker's own file is where it's refused.

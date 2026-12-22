@@ -1,23 +1,27 @@
 import BifrostModuleHostCore
 
-// What this build of Bifrost really implements for modules: each capability it has, at the
-// revision it's at, with each call's wire name and the arg keys this build takes for it. It's the
-// same for every module and every run, sample mode included, as it says nothing about the user:
-// whether a call is allowed and whether its service is connected are separate facts, which the
-// router answers on every call. A module's requires is held to it before any of the module's code
-// runs, and the code line hands it to the module as __bifrostEnvironment.inventory. This build's
-// own is HostInventory.current, which the generator writes into Capabilities.generated.swift from
-// the specs and wire.lock.json.
+// What this build of Bifrost really implements for modules: each capability it has, at the revision
+// it's at, with each call's wire name and the arg keys this build takes for it, and the limits a
+// module sizes what it sends by. It's the same for every module and every run, sample mode
+// included, as it says nothing about the user: whether a call is allowed and whether its service is
+// connected are separate facts, which the router answers on every call. A module's requires is held
+// to it before any of the module's code runs, and the code line hands it to the module as
+// __bifrostEnvironment.inventory. This build's own is HostInventory.current, which the generator
+// writes into Capabilities.generated.swift from the specs and wire.lock.json.
 package struct HostInventory: Sendable, Equatable {
     package struct Capability: Sendable, Equatable {
         package let revision: Int
         // Each call's wire name and the arg keys this build takes for it. A capability with no
         // calls of its own, such as Links, has none.
         package let calls: [String: [String]]
+        // Each limit by its name in the spec: a range as its highest, a time in milliseconds and
+        // text in UTF-16 units.
+        package let limits: [String: Int]
 
-        package init(revision: Int, calls: [String: [String]] = [:]) {
+        package init(revision: Int, calls: [String: [String]] = [:], limits: [String: Int] = [:]) {
             self.revision = revision
             self.calls = calls
+            self.limits = limits
         }
     }
 
@@ -31,14 +35,15 @@ package struct HostInventory: Sendable, Equatable {
         self.capabilities = capabilities
     }
 
-    // The value the code line carries: the schema and each capability's revision and calls, with
-    // each call's arg keys sorted.
+    // The value the code line carries: the schema and each capability's revision, calls and limits,
+    // with each call's arg keys sorted. An SDK from before the limits only reads the first two.
     package var wire: JSONValue {
         let capabilities = capabilities.mapValues { capability in
             JSONValue.object([
                 "revision": .number(Double(capability.revision)),
                 "calls": .object(
                     capability.calls.mapValues { .array($0.sorted().map(JSONValue.string)) }),
+                "limits": .object(capability.limits.mapValues { .number(Double($0)) }),
             ])
         }
         return .object([

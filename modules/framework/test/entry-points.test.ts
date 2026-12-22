@@ -266,7 +266,8 @@ test('theBuildShowsTheCallWhereItsJsonPutsIt', { timeout: 60_000 }, () => {
 
 const unguardedLine =
   'src/module.tsx:3:45 - BF-CAP-001: slack.channels requires Slack 1. ' +
-  'This module guarantees Slack 0.'
+  'This module guarantees Slack 0.\n' +
+  '  Store bifrost.slack.channels in a local constant and check it before calling it.'
 
 // The change raising notify to 1 makes, as fix shows it.
 const diff = [

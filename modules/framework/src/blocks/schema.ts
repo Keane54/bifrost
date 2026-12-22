@@ -1,7 +1,8 @@
 // The building blocks' rules as data, the same ones Heimdall checks every batch against
 // (BlockSchema.of in Blocks.swift, with ModuleLimits.standard). The block types read them, and so
 // do the renderer's clean and the test harness, and a test reads the Swift to keep them in step.
-import { limits } from '../client/calls.ts'
+import { discussLimits } from '../client/generated/discuss.ts'
+import { uiLimits } from '../client/generated/ui.ts'
 
 // What a prop can hold. Text caps count UTF-16 units, as a string's length does. A text is on one
 // line unless lines lets LF and tab in, and a line is one line that can't be shorter than min.
@@ -29,25 +30,11 @@ export interface BlockRule {
   readonly children: 'none' | 'text' | 'blocks'
 }
 
-// The caps Heimdall keeps on a module's tree (ModuleLimits.standard). They're named apart from
-// the client's limits, which are the caps on what a call sends.
-export const moduleLimits = Object.freeze({
-  // The nodes in the tree, text nodes included, and how deep it can go, where the root is 0.
-  nodes: 5_000,
-  depth: 24,
-  // The ops one batch can hold.
-  opsPerBatch: 20_000,
-  // A text node or a long prop such as a detail takes up to longText, with LF and tab allowed. A
-  // label, a title or an option takes up to shortText on one line.
-  longText: 8_000,
-  shortText: 200,
-  // The most a text field's value and maxLength can be.
-  fieldMax: 10_000,
-  // Every string in the tree together, text nodes and props alike.
-  textBudget: 400_000,
-  // The most module.js can be.
-  codeBytes: 4 * 1_048_576,
-})
+// The caps Heimdall keeps on a module's tree (ModuleLimits.standard), from ui.json. They're this
+// SDK's own rather than those of the Bifrost a module runs on, which are the client's limits, as
+// the harness and the build check a module with them in Node. The renderer runs in a module, but it
+// only takes from a rule whether a text can hold lines.
+export { uiLimits as moduleLimits } from '../client/generated/ui.ts'
 
 // The icons a block or a panel can name, each one of Bifrost's own (ModuleIcons.names).
 export const icons = [
@@ -71,9 +58,9 @@ export type IconName = (typeof icons)[number]
 // from 1 to it, and a field's valueSeq goes up to it too.
 export const maxWireID = 2_147_483_647
 
-const short = { kind: 'text', max: moduleLimits.shortText, lines: false } as const
-const long = { kind: 'text', max: moduleLimits.longText, lines: true } as const
-const field = { kind: 'text', max: moduleLimits.fieldMax, lines: true } as const
+const short = { kind: 'text', max: uiLimits.shortText, lines: false } as const
+const long = { kind: 'text', max: uiLimits.longText, lines: true } as const
+const field = { kind: 'text', max: uiLimits.fieldMax, lines: true } as const
 const gap = { kind: 'int', min: 0, max: 32 } as const
 const handler = { kind: 'handler' } as const
 
@@ -149,7 +136,7 @@ export const blocks = {
       defaultValue: field,
       value: field,
       valueSeq: { kind: 'int', min: 0, max: maxWireID },
-      maxLength: { kind: 'int', min: 1, max: moduleLimits.fieldMax },
+      maxLength: { kind: 'int', min: 1, max: uiLimits.fieldMax },
       disabled: { kind: 'bool' },
       onChange: handler,
       onSubmit: handler,
@@ -169,7 +156,7 @@ export const blocks = {
   DiscussButton: {
     props: {
       label: short,
-      title: { kind: 'line', min: 1, max: limits.discussTitle },
+      title: { kind: 'line', min: 1, max: discussLimits.discussTitle },
       cards: { kind: 'cards' },
       disabled: { kind: 'bool' },
     },
@@ -179,7 +166,7 @@ export const blocks = {
   // No handler either, as a press goes to Heimdall, which opens the link or asks first.
   SourceLink: {
     props: {
-      label: { kind: 'line', min: 1, max: moduleLimits.shortText },
+      label: { kind: 'line', min: 1, max: uiLimits.shortText },
       href: { kind: 'link' },
       slack: { kind: 'slackRef' },
       disabled: { kind: 'bool' },

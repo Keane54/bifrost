@@ -61,7 +61,7 @@ import type {
 } from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
-import { clientDeclarations } from './declarations.ts'
+import { callPath, clientDeclarations } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
 import type { Minimum, MinimumSource } from './requirements.ts'
 import {
@@ -146,6 +146,8 @@ export interface CapabilityDiagnostic {
   // The operation's wire name, such as slack.search, and its capability.
   readonly operation: string
   readonly capability: string
+  // The call as a module makes it, such as bifrost.slack.search, however this one reached it.
+  readonly call: string
   // The revision the module counts on, and the one that brought the operation in.
   readonly minimum: number
   readonly introduced: number
@@ -153,7 +155,7 @@ export interface CapabilityDiagnostic {
   readonly source: MinimumSource
   // The manifest checked, whose permissions and requires the minimum was worked out from.
   readonly manifest: string
-  // When a permission the manifest asks for set the minimum, which one.
+  // When a permission the module needs set the minimum, which one.
   readonly permission?: string
   // Guard the call and choose a fallback, or require the newer revision.
   readonly fixes: readonly ['guard', 'raise-minimum']
@@ -295,7 +297,7 @@ export interface Diagnostics {
   // The revision of each capability the check counted on, and where each one came from.
   readonly minimums: Readonly<Record<string, number>>
   readonly sources: Readonly<Record<string, MinimumSource>>
-  // For each minimum a permission set, the permission, left out when none did.
+  // For each minimum a permission the module needs set, the permission, left out when none did.
   readonly permissions?: Readonly<Record<string, string>>
   // The manifest's requires entries that set no minimum, as the baseline or a permission already
   // guarantees as much, by name in code point order, left out when there are none. A fix can drop
@@ -713,6 +715,7 @@ export class ModuleCompiler {
           column: found.member.column,
           operation: operation.name,
           capability: operation.capability,
+          call: callPath(operation),
           minimum: minimum.revision,
           introduced: operation.introduced,
           source: minimum.source,

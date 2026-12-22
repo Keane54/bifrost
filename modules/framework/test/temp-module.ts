@@ -26,6 +26,9 @@ export function manifest(fields: Record<string, unknown> = {}): Record<string, u
   }
 }
 
+// What the JSON adds to a finding that stops the build, whichever kind it is.
+export const stops = { category: 'error', blocks: true }
+
 // The module's code, which sends one Panel when it runs.
 export const code = `
 const panel: [string, number, string, object] = ['create', 1, 'Panel', { id: 'main' }]

@@ -3,16 +3,26 @@
 // bifrost.slack.history, with its wire name, its capability, the revision that brought it, each of
 // its args with the revision that brought that, and the permission it needs, then each
 // capability's title, revision and permissions with the revision that brought each, so one with no
-// calls, such as links, still lists what it lets a module ask for, then the host inventory a
+// calls, such as links, still lists what it lets a module ask for, and each limit a client can read
+// with every value it has had, then the host inventory a
 // build made from these specs hands every module, and last the release table: the framework
 // baseline every supported host has and each release with the module host, oldest first, as
 // releases.json records them. The revisions come from the lock the generator writes beside it, so
 // the SDK, the host's inventory and the CLI's diagnostics all read one history.
 import { header, tsString } from './emit-ts.ts'
-import { lineMost } from './layout.ts'
+import { comment, lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import { generatedBy } from './lock.ts'
-import { clientOrder, inventory, inventorySchema, isOptional, models, sdkPath } from './model.ts'
+import {
+  clientLimits,
+  clientOrder,
+  clientValue,
+  inventory,
+  inventorySchema,
+  isOptional,
+  models,
+  sdkPath,
+} from './model.ts'
 import type { Releases } from './releases.ts'
 import type { Json, Specs } from './spec.ts'
 
@@ -51,6 +61,13 @@ export function catalogue(specs: Specs, lock: Lock, releases: Releases): { [key:
         Object.keys(model.spec.permissions).map(id => [id, { since: introduced.permissions[id] }]),
       ),
       calls: model.calls.map(call => sdkPath(model.spec, call)),
+      // Nothing has been released yet, so the value the spec has is the only one there's been.
+      limits: Object.fromEntries(
+        clientLimits(model.spec).map(([limit, value]) => [
+          limit,
+          [{ since: introduced.limits[limit], value: clientValue(value) }],
+        ]),
+      ),
     }
   }
   const { schema, capabilities: inventoried } = inventory(specs, lock)
@@ -113,7 +130,7 @@ export function tsCatalogue(specs: Specs, lock: Lock, releases: Releases): strin
     "// The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its",
     '// wire name, its capability, the revision of that capability that brought it, each of its',
     '// args with the revision that brought that, and the permission it needs, then each',
-    "// capability's title, revision and permissions, one with no calls included, the host",
+    "// capability's title, revision, permissions and limits, one with no calls included, the host",
     '// inventory a build made from these specs hands every module, and the release table.',
     "// catalogue.json beside it holds the same for tools that don't read TypeScript.",
     'export interface CatalogueArg {',
@@ -138,17 +155,28 @@ export function tsCatalogue(specs: Specs, lock: Lock, releases: Releases): strin
     '  readonly revision: number',
     '  readonly permissions: { readonly [id: string]: { readonly since: number } }',
     '  readonly calls: readonly string[]',
+    ...comment(
+      [
+        'Each limit a module can size what it sends by, with every value it has had, oldest first,',
+        'and the revision that brought each, in the units of the inventory.',
+      ],
+      '  ',
+    ),
+    '  readonly limits: {',
+    '    readonly [name: string]: readonly { readonly since: number; readonly value: number }[]',
+    '  }',
     '}',
     '',
     '// What a build of Bifrost implements, as its code line hands every module: each',
     "// capability's revision, with each call's wire name and the arg keys Bifrost takes for it,",
-    '// sorted. HostInventory.current is this one in Swift.',
+    '// sorted, and its limits. HostInventory.current is this one in Swift.',
     'export interface CatalogueInventory {',
     `  readonly schema: ${inventorySchema}`,
     '  readonly capabilities: {',
     '    readonly [name: string]: {',
     '      readonly revision: number',
     '      readonly calls: { readonly [wire: string]: readonly string[] }',
+    '      readonly limits: { readonly [name: string]: number }',
     '    }',
     '  }',
     '}',

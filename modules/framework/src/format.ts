@@ -1,8 +1,8 @@
 // The one way a diagnostic reads, which the bifrost-module command, the build and later the dev
 // command all use: the module compiler's diagnostics, and any other kind a command reports, such
 // as a manifest the build refuses, as the text an author reads or as the versioned JSON an agent
-// or CI reads. It only renders. What stops a build is each command's call, and nothing here reads
-// a file or prints a line.
+// or CI reads. It only renders: severity.ts says what stops a build, and nothing here reads a file
+// or prints a line.
 //
 // A diagnostic reads `<file>:<line>:<column> - <code>: <message>`, with any part it hasn't got left
 // out, so `<file>:<line> - <code>: <message>`, `<file> - <code>: <message>` or `<code>: <message>`,
@@ -11,10 +11,14 @@
 // TypeScript's can be, go underneath it at their own indentation. Diagnostics come in the order of
 // where they are, so the same findings always read the same, whatever order they were found in.
 // The JSON is { schemaVersion: 1, diagnostics }, with each diagnostic in that order and every field
-// it has kept as it is, so an agent can act on the fields without reading the text. A change Eir
-// would make, or has made, to a file reads as a unified diff.
+// it has kept as it is, so an agent can act on the fields without reading the text. Each one also
+// has the text's message, its category, whether it blocks this build and the remedies the text
+// shows, whichever kind it is. A change Eir would make, or has made, to a file reads as a unified
+// diff.
 import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
 import { byCodePoint } from './build/manifest.ts'
+import type { Category } from './build/severity.ts'
+import { blocks, categoryOf } from './build/severity.ts'
 
 // Any other kind of finding a command reports, as plain data: a manifest or sample data the build
 // refuses, an error from the bundler or a refusal of the build's own. Every field it has goes into
@@ -46,11 +50,27 @@ export interface FormatOptions {
   readonly capabilities?: readonly Pick<CatalogueCapability, 'name' | 'title'>[]
 }
 
+export interface MachineOptions extends FormatOptions {
+  // Whether the build was told to let BF-CAP-004 through, which decides if one blocks it. A fix
+  // makes no build, so what it gives says what a plain one would do.
+  readonly allowUnchecked?: boolean
+}
+
+// What every diagnostic in the JSON has, whichever kind it is.
+export interface MachineFields {
+  readonly message: string
+  readonly category: Category
+  // Whether it stops this build.
+  readonly blocks: boolean
+  // What to do about it, a line each as the text has them, left out when there's nothing to say.
+  readonly remedies?: readonly string[]
+}
+
 // The JSON form, which goes up a version only when a reader of this one would misread it. A
 // command can add fields of its own beside the diagnostics, such as what a build wrote.
 export interface MachineReport {
   readonly schemaVersion: 1
-  readonly diagnostics: readonly (ModuleDiagnostic | Finding)[]
+  readonly diagnostics: readonly ((ModuleDiagnostic | Finding) & MachineFields)[]
   readonly [field: string]: unknown
 }
 
@@ -128,16 +148,30 @@ export function formatText(report: Report, options: FormatOptions = {}): string 
 
 // The report as JSON, which is all a command in machine mode puts on stdout, with any fields the
 // command adds between the version and the diagnostics.
-export function formatJSON(report: Report, fields: Readonly<Record<string, unknown>> = {}): string {
-  return JSON.stringify(machineReport(report, fields), null, 2)
+export function formatJSON(
+  report: Report,
+  fields: Readonly<Record<string, unknown>> = {},
+  options: MachineOptions = {},
+): string {
+  return JSON.stringify(machineReport(report, fields, options), null, 2)
 }
 
 export function machineReport(
   report: Report,
   fields: Readonly<Record<string, unknown>> = {},
+  options: MachineOptions = {},
 ): MachineReport {
   const { schemaVersion: _, diagnostics: __, ...added } = fields
-  const diagnostics = ordered(report).map(({ record }) => record)
+  const diagnostics = ordered(report).map(each => {
+    const { message, remedies } = wordsOf(each, options)
+    return {
+      ...each.record,
+      message,
+      category: categoryOf(each.record),
+      blocks: blocks(each.record, options.allowUnchecked === true),
+      ...(remedies.length === 0 ? {} : { remedies }),
+    }
+  })
   return { schemaVersion: 1, ...added, diagnostics }
 }
 
@@ -202,10 +236,7 @@ function canonical(value: unknown): string {
 // The place, the code and the message's first line on one line, then the rest of the message and
 // what goes under it, each indented.
 function lines(each: Entry, options: FormatOptions): string[] {
-  const { message, under } =
-    'diagnostic' in each.source
-      ? render(each.source.diagnostic, options)
-      : { message: each.source.finding.message, under: each.source.finding.remedies ?? [] }
+  const { message, details = [], remedies } = wordsOf(each, options)
   // A message can end in blank lines or carry spaces at the ends of its lines, as Rolldown's code
   // frames do, which would only read as stray indented lines, so they're left off, and a blank line
   // inside one stays blank.
@@ -213,13 +244,12 @@ function lines(each: Entry, options: FormatOptions): string[] {
     .trimEnd()
     .split('\n')
     .map(line => line.trimEnd())
-  // A finding whose words aren't approved yet has an empty message, and reads as its code alone.
-  const what = each.code === null ? first : first === '' ? each.code : `${each.code}: ${first}`
+  const what = each.code === null ? first : `${each.code}: ${first}`
   const place = placeOf(each)
   return [
     place === '' ? what : `${place} - ${what}`,
     ...rest.map(line => (line === '' || line.startsWith(indent) ? line : `${indent}${line}`)),
-    ...under.map(line => `${indent}${line}`),
+    ...[...details, ...remedies].map(line => `${indent}${line}`),
   ]
 }
 
@@ -232,35 +262,52 @@ function placeOf({ file, line, column }: Entry): string {
   return column === null ? `${file}:${line}` : `${file}:${line}:${column}`
 }
 
-// The message one of the compiler's diagnostics reads as, and the remedies and details that go
-// under it.
-function render(
-  record: ModuleDiagnostic,
-  options: FormatOptions,
-): { message: string; under: readonly string[] } {
+// What a diagnostic says, in the text and the JSON alike: its message, what more there is to know
+// about it, which the JSON has as fields, and what to do about it.
+interface Words {
+  readonly message: string
+  readonly details?: readonly string[]
+  readonly remedies: readonly string[]
+}
+
+// The words for a diagnostic or a finding, never without a message, as the bundler or a tool's
+// error could come with an empty one.
+function wordsOf({ source }: Entry, options: FormatOptions): Words {
+  const words =
+    'diagnostic' in source
+      ? render(source.diagnostic, options)
+      : { message: source.finding.message, remedies: source.finding.remedies ?? [] }
+  return words.message.trim() === '' ? { ...words, message: 'No details were given.' } : words
+}
+
+// The words for one of the compiler's diagnostics.
+function render(record: ModuleDiagnostic, options: FormatOptions): Words {
   switch (record.code) {
     case 'BF-CAP-001': {
       const title = titleOf(record.capability, options)
       const message =
         `${record.operation} requires ${title} ${record.introduced}. ` +
         `This module guarantees ${title} ${record.minimum}.`
-      return { message, under: [] }
+      return { message, remedies: guardRemedy(record) }
     }
     case 'BF-CAP-002':
-      return { message: record.message, under: [] }
+      return { message: record.message, remedies: [] }
     case 'BF-CAP-003':
       return {
         message: `Capability checks require ${record.setting}.`,
-        under: [`Set "${record.setting}": true in ${record.file}.`],
+        remedies: [`Set "${record.setting}": true in ${record.file}.`],
       }
     case 'BF-CAP-004':
-      return { message: 'Capability checks skipped for this file.', under: uncheckedRemedy(record) }
+      return {
+        message: 'Capability checks skipped for this file.',
+        remedies: uncheckedRemedy(record),
+      }
     case 'BF-CAP-005':
-      return { message: record.message, under: extraDetails(record) }
+      return { message: record.message, ...extraWords(record) }
     case 'BF-CAP-006':
-      return { message: record.message, under: unavailableDetails(record) }
+      return { message: record.message, details: unavailableDetails(record), remedies: [] }
     default:
-      return { message: record.message, under: [] }
+      return { message: record.message, remedies: [] }
   }
 }
 
@@ -268,9 +315,24 @@ function titleOf(capability: string, options: FormatOptions): string {
   return options.capabilities?.find(({ name }) => name === capability)?.title ?? capability
 }
 
+type Unguarded = Extract<ModuleDiagnostic, { code: 'BF-CAP-001' }>
 type Unchecked = Extract<ModuleDiagnostic, { code: 'BF-CAP-004' }>
 type Extra = Extract<ModuleDiagnostic, { code: 'BF-CAP-005' }>
 type Unavailable = Extract<ModuleDiagnostic, { code: 'BF-CAP-006' }>
+
+// How to guard a call so the check can see it. TypeScript only narrows a call through a constant of
+// its own, so a test of anything else, such as the host's revision or a boolean, leaves the call
+// as it was, however safe it is. It names the call on bifrost, whatever the module reached it by.
+// A ! or a cast has to go too, as one on the constant would hide the same thing, and so does a
+// directive, which would have nothing left to hide.
+function guardRemedy({ call, asserted, suppressedBy }: Unguarded): string[] {
+  return [
+    `Store ${call} in a local constant and check it before calling it.`,
+    ...(asserted === 'non-null' ? ['Remove the non-null assertion (!).'] : []),
+    ...(asserted === 'cast' ? ['Remove the cast.'] : []),
+    ...(suppressedBy === undefined ? [] : [`Remove // @${suppressedBy}.`]),
+  ]
+}
 
 // How to have the file checked, for the reason the check skipped it.
 function uncheckedRemedy({ reason, project, tsconfig }: Unchecked): string[] {
@@ -285,15 +347,16 @@ const namesShown = 10
 
 // What BF-CAP-005 gives beyond its message: the APIs the declarations add, or for a tsconfig that
 // doesn't extend the module config, the extends to set and its own settings to take out.
-function extraDetails({ names = [], extends: config, remove = [] }: Extra): string[] {
+function extraWords({ names = [], extends: config, remove = [] }: Extra): Omit<Words, 'message'> {
   const details: string[] = []
+  const remedies: string[] = []
   if (names.length > 0) {
     const more = names.length > namesShown ? ` and ${names.length - namesShown} more` : ''
     details.push(`APIs: ${names.slice(0, namesShown).join(', ')}${more}.`)
   }
-  if (config !== undefined) details.push(`Set "extends": "${config}".`)
-  if (remove.length > 0) details.push(`Remove these overrides: ${remove.join(', ')}.`)
-  return details
+  if (config !== undefined) remedies.push(`Set "extends": "${config}".`)
+  if (remove.length > 0) remedies.push(`Remove these overrides: ${remove.join(', ')}.`)
+  return { details, remedies }
 }
 
 // What BF-CAP-006 gives beyond its message: where the declaration the use reached is and what

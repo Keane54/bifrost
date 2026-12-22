@@ -22,6 +22,13 @@ function key(name: string): string {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : `'${name}'`
 }
 
+// A call as a module makes it, such as bifrost.slack.search or bifrost.notify, whose wire name can
+// be another one.
+export function callPath({ group, member }: CatalogueOperation): string {
+  const read = (name: string) => (key(name) === name ? `.${name}` : `[${key(name)}]`)
+  return `bifrost${group === null ? '' : read(group)}${read(member)}`
+}
+
 // What an interface extends: nothing when the SDK has no client type of its own, and otherwise
 // that type without the members the interface declares, so the SDK's other members stay as it has
 // them.

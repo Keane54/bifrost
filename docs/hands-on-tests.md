@@ -1420,11 +1420,6 @@ Open Settings and choose the Updates tab. You need a network connection for the 
 - [ ] When Sparkle's window shows an update, it should show that release's notes too: the summary,
   then the sections with their headings, with bold and code shown as bold and code.
   ([updates RN3](ports/updates/DELIBERATE-DIFFERENCES.md))
-- [ ] At the first native release, update your own Mac before any other (step 3 of the bridge check
-  in [`docs/release.md`](release.md#the-bridge-check)). In Electron Bifrost, check for updates: it
-  should download the new version and, after the restart, open the native app in its place, with
-  your sessions, layout and settings imported. If it fails, Electron Bifrost keeps running, and that
-  page says how to stop the other Macs.
 
 ## Daily update
 

@@ -2,19 +2,22 @@
 // Bifrost than the framework's own. inventoryAt makes an inventory from the catalogue for the
 // revisions a test names, and the rest reads one the way the Bifrost that sent it holds it: the
 // calls it answers with the arg keys each one takes, and the revisions a module's requires is held
-// to before any of its code runs, with the Event log line Heimdall writes when they fall short
-// (HostInventory.unmet and Incompatibility.logLine). A test holds both to the case table the Swift
-// reads too.
+// to before any of its code runs, with the permissions it knows and the Event log line Heimdall
+// writes when something the module needs isn't there (HostInventory.unmet and
+// Incompatibility.logLine). A test holds them to the case table the Swift reads too.
+import type { RequestedPermission } from '../build/manifest.ts'
 import { byCodePoint, printableID } from '../build/manifest.ts'
-import type { CapabilityName } from '../client/generated/baseline.ts'
+import type { CapabilityName, ClientLimits } from '../client/generated/baseline.ts'
+import { baseline } from '../client/generated/baseline.ts'
 import type { Catalogue, CatalogueInventory } from '../client/generated/catalogue.ts'
 import { catalogue } from '../client/generated/catalogue.ts'
+import { readLimits } from '../client/support.ts'
 
 // The revision of each capability a host has. A capability left out is one it doesn't have.
 export type Revisions<Name extends string = string> = { readonly [name in Name]?: number }
 
 // The inventory a Bifrost with these revisions of the catalogue's capabilities would hand a module:
-// each capability at the revision given, with every call and arg key that revision had, so
+// each capability at the revision given, with every call, arg key and limit that revision had, so
 // inventoryAt({ storage: 1, slack: 1 }) plays a Bifrost that has only those two. The catalogue only
 // knows what its own capabilities had up to their current revisions, so it throws for a name or a
 // revision outside them.
@@ -46,10 +49,19 @@ export function inventoryFrom(
     }
     given.set(name, revision)
   }
-  const capabilities = new Map<string, { revision: number; calls: Record<string, string[]> }>()
-  for (const name of known.keys()) {
+  const capabilities = new Map<
+    string,
+    { revision: number; calls: Record<string, string[]>; limits: Record<string, number> }
+  >()
+  for (const [name, capability] of known) {
     const revision = given.get(name)
-    if (revision !== undefined) capabilities.set(name, { revision, calls: {} })
+    if (revision === undefined) continue
+    const limits: Record<string, number> = {}
+    for (const [limit, values] of Object.entries(capability.limits)) {
+      const value = values.findLast(each => each.since <= revision)?.value
+      if (value !== undefined) limits[limit] = value
+    }
+    capabilities.set(name, { revision, calls: {}, limits })
   }
   for (const call of Object.values(source.calls)) {
     const capability = capabilities.get(call.capability)
@@ -95,6 +107,24 @@ export function playedHost(inventory: unknown): PlayedHost | null {
   return { calls, revisions }
 }
 
+// What an answer can go by to answer as the Bifrost a run plays would: its revision of a
+// capability, or undefined when it doesn't have it, and the limits it keeps.
+export interface AnswerHost {
+  revision(capability: string): number | undefined
+  readonly limits: ClientLimits
+}
+
+// That for the inventory a run hands its module, with what playedHost made of it. One with nothing
+// to go by has the baseline's revisions and limits, and a limit it doesn't give is the baseline's,
+// both as the module's own client takes them.
+export function answerHost(inventory: unknown, host: PlayedHost | null): AnswerHost {
+  return Object.freeze({
+    revision: (capability: string) =>
+      host === null ? baseline[capability]?.revision : host.revisions.get(capability),
+    limits: readLimits({ inventory }),
+  })
+}
+
 // A requirement the host can't meet (UnmetRequirement): the capability as the manifest names it,
 // made printable, the revision the module needs, and the one the host has, or null for none.
 export interface Unmet {
@@ -117,12 +147,38 @@ export function unmetOf(host: PlayedHost, requires: { readonly [name: string]: n
   return found.sort(order).map(each => each.unmet)
 }
 
+// The permissions the module needs that the host doesn't know, as it hasn't got the revision that
+// brought them, in the manifest's order. An optional one isn't among them, as the module starts
+// without it, and none of this says what the user allowed.
+export function unknownTo(
+  host: PlayedHost,
+  permissions: readonly RequestedPermission[],
+): readonly string[] {
+  const knows = (id: string) =>
+    Object.entries(catalogue.capabilities).some(([name, { permissions: brought }]) => {
+      const since = Object.entries(brought).find(([known]) => known === id)?.[1].since
+      return since !== undefined && (host.revisions.get(name) ?? 0) >= since
+    })
+  return permissions.filter(each => each.optional !== true && !knows(each.id)).map(({ id }) => id)
+}
+
 // The Event log line for a module the host can't run, with every unmet requirement as
-// capability@revision and what the host has of it (Incompatibility.logLine).
-export function incompatibleLine(id: string, version: string, unmet: readonly Unmet[]): string {
+// capability@revision and what the host has of it, then every permission it needs that the host
+// doesn't know (Incompatibility.logLine).
+export function incompatibleLine(
+  id: string,
+  version: string,
+  unmet: readonly Unmet[],
+  unknown: readonly string[] = [],
+): string {
   const each = unmet.map(requirement => {
     const has = requirement.has === null ? 'unavailable' : `available: ${requirement.has}`
     return `${requirement.capability}@${requirement.needs} (${has})`
   })
-  return `${id} ${version} incompatible. Requires ${each.join(', ')}.`
+  const asked = unknown.map(permission => `${permission} (unavailable)`)
+  return [
+    `${id} ${version} incompatible.`,
+    ...(each.length === 0 ? [] : [`Requires ${each.join(', ')}.`]),
+    ...(asked.length === 0 ? [] : [`Asks for ${asked.join(', ')}.`]),
+  ].join(' ')
 }

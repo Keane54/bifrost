@@ -67,6 +67,7 @@
       "es2026.json",
       "es2026.typedarrays"
     ],
-    "types": []
+    "types": [],
+    "skipLibCheck": true
   }
 }

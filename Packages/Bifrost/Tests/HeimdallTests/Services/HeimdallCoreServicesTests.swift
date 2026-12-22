@@ -75,30 +75,29 @@ private struct ServicesRig {
 }
 
 extension HeimdallCoreTests {
-    // A notification whose grant goes as it's served gets null, as any notify call does, and
-    // nothing is sent, not even a look at whether Notifications are on.
+    // A notification whose grant goes as it's served is not-allowed, and nothing is sent, not even
+    // a look at whether Notifications are on.
     @Test func aNotifyCallThatLosesItsGrantAsItsServedSendsNothing() async throws {
         let rig = try ServicesRig()
         defer { rig.remove() }
         let demo = rig.module(asks: [.notify])
         let router = try await rig.router(for: demo, losing: .notify)
         let answer = await router.answer(name: "notify", args: .object(["title": .string("Hi")]))
-        #expect(answer == .value(.null))
+        #expect(answer == CallRefusal.notAllowed.outcome)
         #expect(!rig.core.granted(.notify, to: demo))
         #expect(rig.links.notes.isEmpty)
         #expect(!rig.links.seen.values.contains("notificationsOn"))
     }
 
-    // A data call whose grant goes as it's served gets the empty answer it always has, never
-    // not-allowed, and Bifrost's data isn't read.
-    @Test func aDataCallThatLosesItsGrantAsItsServedAnswersEmpty() async throws {
-        // Each call, the permission it loses, its empty answer and the link it would read.
-        let calls: [(String, ModulePermission, WireValue, String)] = [
-            ("sessions.list", .readSessions, .array([]), "sessions"),
-            ("usage.get", .readUsage, .null, "usage"),
-            ("serviceStatus.get", .readServiceStatus, .array([]), "serviceStatus"),
+    // A data call whose grant goes as it's served is not-allowed rather than an empty answer, which
+    // would read as having no sessions, and Bifrost's data isn't read.
+    @Test func aDataCallThatLosesItsGrantAsItsServedIsNotAllowed() async throws {
+        // Each call, the permission it loses and the link it would read.
+        let calls: [(String, ModulePermission, String)] = [
+            ("sessions.list", .readSessions, "sessions"), ("usage.get", .readUsage, "usage"),
+            ("serviceStatus.get", .readServiceStatus, "serviceStatus"),
         ]
-        for (name, permission, empty, link) in calls {
+        for (name, permission, link) in calls {
             let rig = try ServicesRig()
             defer { rig.remove() }
             rig.links.rows = [
@@ -109,7 +108,7 @@ extension HeimdallCoreTests {
             let demo = rig.module(asks: [permission])
             let router = try await rig.router(for: demo, losing: permission)
             let answer = await router.answer(name: name, args: .object([:]))
-            #expect(answer == .value(empty), "\(name)")
+            #expect(answer == CallRefusal.notAllowed.outcome, "\(name)")
             #expect(!rig.core.granted(permission, to: demo), "\(name)")
             #expect(!rig.links.seen.values.contains(link), "\(name)")
         }

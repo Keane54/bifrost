@@ -37,3 +37,46 @@ export const baseline: {
   },
   board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] } },
 }
+
+// Each limit a module can size what it sends by, in the units it sends: a range as its highest, a
+// time in milliseconds and text in UTF-16 units. One that came after the framework baseline is only
+// there when the host gives it.
+export interface ClientLimits {
+  readonly storageBytes: number
+  readonly storageKey: number
+  readonly noteTitle: number
+  readonly noteBody: number
+  readonly notePrompt: number
+  readonly noteLabel: number
+  readonly noteList?: number
+  readonly noteListDefault?: number
+  readonly slackHistory: number
+  readonly slackHistoryDefault: number
+}
+
+// The capability whose entry in the host's inventory gives each limit.
+export const limitCapabilities: { readonly [name in keyof ClientLimits]-?: CapabilityName } = {
+  storageBytes: 'storage',
+  storageKey: 'storage',
+  noteTitle: 'notes',
+  noteBody: 'notes',
+  notePrompt: 'notes',
+  noteLabel: 'notes',
+  noteList: 'notes',
+  noteListDefault: 'notes',
+  slackHistory: 'slack',
+  slackHistoryDefault: 'slack',
+}
+
+// Each limit at the framework baseline, for a host that gives none. No Bifrost a module can run on
+// has a lower one.
+export const baselineLimits: ClientLimits = Object.freeze({
+  storageBytes: 1_048_576,
+  storageKey: 64,
+  noteTitle: 80,
+  noteBody: 300,
+  notePrompt: 8_000,
+  noteLabel: 40,
+  slackHistory: 50,
+  slackHistoryDefault: 30,
+})

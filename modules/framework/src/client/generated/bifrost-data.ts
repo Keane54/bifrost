@@ -49,11 +49,13 @@ export interface ServiceStatus {
   readonly incidents: Incident[]
 }
 
-export type SessionState = 'working' | 'needs-you' | 'error' | 'idle' | 'parked'
+// It can gain values, so handle one that isn't here.
+export type SessionState = 'working' | 'needs-you' | 'error' | 'idle' | 'parked' | (string & {})
 
 export type ServiceLevel = 'none' | 'minor' | 'major' | 'critical' | 'maintenance' | 'unknown'
 
-export type UsageSource = 'account' | 'session'
+// It can gain values, so handle one that isn't here.
+export type UsageSource = 'account' | 'session' | (string & {})
 
 // The caps Bifrost keeps on what bifrost-data.json's calls send (CallLimits.standard), for a module
 // to size what it sends: a range as its highest, a time in milliseconds and text in UTF-16 units. A

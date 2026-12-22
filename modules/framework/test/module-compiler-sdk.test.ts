@@ -1,13 +1,12 @@
 // The module compiler against the framework's own SDK: the catalogue the generator made, read
 // through the compiler's interface with nothing copied, and the real client, whose
 // module-client.d.ts in the built lib/ the compiler replaces. Each module here is linked to this
-// framework, as pnpm links an installed one, with the scaffold's own tsconfig, so it reads the
-// built lib/ and the module config every module extends; pnpm build makes lib/ before the
-// package's tests run. create-module's clean-machine test makes the same check through the packed
-// framework, installed offline.
+// framework, as pnpm links an installed one, with the scaffold's own tsconfig, checking
+// declarations too, so it reads the built lib/ and the module config every module extends; pnpm
+// build makes lib/ before the package's tests run. create-module's clean-machine test makes the
+// same check through the packed framework, installed offline.
 import assert from 'node:assert/strict'
 import {
-  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,8 +19,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { onTestFinished, test } from 'vitest'
 
+import { loadSpecs } from '../../protocol/src/check.ts'
 import type { Catalogue, ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import {
   catalogueFrom,
@@ -30,6 +30,8 @@ import {
   ModuleCompiler,
 } from '../src/build/compiler/index.ts'
 import { catalogue as generated } from '../src/client/generated/catalogue.ts'
+import { formatText, machineReport } from '../src/format.ts'
+import { withRealReact } from './module-compiler-fixture.ts'
 import { testBaseline } from './same-bundle.ts'
 
 const framework = join(import.meta.dirname, '..')
@@ -51,7 +53,14 @@ function sdkProject(t: TestContext, options: Options): string {
   mkdirSync(join(root, 'node_modules', '@bifrost-modules'), { recursive: true })
   symlinkSync(framework, join(root, 'node_modules', frameworkSdk.specifier))
   writeFileSync(join(root, 'package.json'), '{ "name": "sdk-check", "type": "module" }\n')
-  cpSync(template, join(root, 'tsconfig.json'))
+  // An author's check skips every .d.ts, the client the compiler makes in memory among them, so
+  // they're checked here, or a type that client can't find would pass as any.
+  const config = readFileSync(template, 'utf8').replace(
+    '"noEmit": true',
+    '"noEmit": true, "skipLibCheck": false',
+  )
+  assert.ok(config.includes('"skipLibCheck": false'))
+  writeFileSync(join(root, 'tsconfig.json'), config)
   writeManifest(root, options.permissions ?? [], options.requires)
   writeFileSync(join(root, 'src', 'module.tsx'), options.code)
   return root
@@ -144,18 +153,24 @@ function unguarded(
       frameworkCatalogue.operations.find(each => each.name === operation)?.introduced ?? -1,
     source,
     manifest: 'bifrost-module.json',
+    call: Object.entries(generated.calls).find(([, each]) => each.wire === operation)?.[0] ?? '',
     fixes: ['guard', 'raise-minimum'],
   }
 }
 
+// The revision of a capability the framework baseline has, which is 0 for one that came after it.
+function baselineOf(name: string): number {
+  const baseline: Readonly<Record<string, number>> = generated.baselines['1']
+  return baseline[name] ?? 0
+}
+
 test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
-  const baseline = generated.baselines['1']
   assert.deepEqual(
     frameworkCatalogue.capabilities,
     Object.entries(generated.capabilities).map(([name, { title, revision }]) => ({
       name,
       title,
-      baseline: baseline[name as keyof typeof baseline],
+      baseline: baselineOf(name),
       latest: revision,
     })),
   )
@@ -193,15 +208,28 @@ test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
   )
 })
 
+// Every type and enum a spec names, which are what its calls answer with and take, can be imported
+// from the framework, so an author can name what a call gave them. client/calls.ts and
+// client/index.ts export each by hand, and leaving one out breaks nothing else.
+test('everyTypeASpecNamesIsExportedToAuthors', async t => {
+  const specs = loadSpecs(join(framework, '..', 'protocol')).specs
+  const names = specs.flatMap(spec => Object.keys({ ...spec.enums, ...spec.types })).sort()
+  assert.ok(names.includes('SlackPage') && names.includes('SessionState'))
+  const from = `from '${frameworkSdk.specifier}'`
+  const code = names.map(name => `export type { ${name} } ${from}\n`).join('')
+  const result = await compiler(t).check({ root: sdkProject(t, { code }) })
+  assert.deepEqual(result.diagnostics, [])
+})
+
 // At the release table's baseline every call on the real client is direct, the SDK's own globals
 // are its own rather than extra declarations, and nothing else comes back.
 test('atTheBaselineTheRealClientsCallsAreDirectAndItsGlobalsAreAllowed', async t => {
   const root = sdkProject(t, { code: calls.join('\n') })
-  const baseline = generated.baselines['1']
+  const names = Object.keys(generated.capabilities)
   const result = await compiler(t).check({ root })
   assert.deepEqual(result, {
-    minimums: baseline,
-    sources: Object.fromEntries(Object.keys(baseline).map(name => [name, 'baseline'])),
+    minimums: Object.fromEntries(names.map(name => [name, baselineOf(name)])),
+    sources: Object.fromEntries(names.map(name => [name, 'baseline'])),
     diagnostics: [],
   })
 })
@@ -260,7 +288,9 @@ test('aPreviewThatRequiresSlack1ClearsTheCallAndMatchesTheSavedChange', async t 
 // A requires entry the real SDK can't meet: a Slack revision above the one it has, and a
 // capability it doesn't know, the same from a check and a preview.
 test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
-  const requires = { slack: 2, github: 1 }
+  const supported = generated.capabilities.slack.revision
+  const requested = supported + 1
+  const requires = { slack: requested, github: 1 }
   const root = sdkProject(t, { code: slackOnly.join('\n') })
   const preview = await compiler(t).simulate({ root }, { requires })
   const shared = { code: 'BF-CAP-002', category: 'error', file: 'bifrost-module.json' } as const
@@ -271,7 +301,7 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
       column: null,
       message:
         "requires.github isn't a capability. " +
-        'Known: storage, notify, bifrost-data, jobs, discuss, slack, links.',
+        `Known: ${Object.keys(generated.capabilities).join(', ')}.`,
       capability: 'github',
       requested: 1,
       supported: null,
@@ -280,10 +310,11 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
       ...shared,
       line: null,
       column: null,
-      message: 'requires.slack exceeds SDK support (2 requested, 1 supported).',
+      message:
+        'requires.slack exceeds SDK support ' + `(${requested} requested, ${supported} supported).`,
       capability: 'slack',
-      requested: 2,
-      supported: 1,
+      requested,
+      supported,
     },
   ])
   const saved = sdkProject(t, { code: slackOnly.join('\n'), requires })
@@ -317,4 +348,215 @@ test('aPreviewOfBifrostDataMatchesAFreshCheck', async t => {
   assert.deepEqual(operations(preview), [])
   const saved = sdkProject(t, { code, requires: { 'bifrost-data': 1 } })
   assert.deepEqual(preview, await compiler(t, older).check({ root: saved }))
+})
+
+// The shipped catalogue with Slack a revision on and thread arriving in it, so a module that
+// guarantees Slack 1 has to guard bifrost.slack.thread.
+const threadLater: Catalogue = {
+  ...atBaseline({ ...testBaseline, slack: 1 }),
+  operations: frameworkCatalogue.operations.map(each =>
+    each.name === 'slack.thread' ? { ...each, introduced: 2 } : each,
+  ),
+}
+
+const panel = (...body: string[]) =>
+  [
+    "import { Button, bifrost } from '@bifrost-modules/module-framework'",
+    "import { useEffect } from 'react'",
+    '',
+    ...body,
+    '',
+    'export const used = [Button, bifrost, useEffect]',
+    '',
+  ].join('\n')
+
+const storeThread = 'Store bifrost.slack.thread in a local constant and check it before calling it.'
+
+// Safe ways of guarding a later call that TypeScript can't narrow through, so the check refuses
+// them, each with the same code after an author has done what the line under BF-CAP-001 says.
+const safeStyles: { how: string; before: string[]; after: string[] }[] = [
+  {
+    how: 'a JSX && with the call in an onPress closure',
+    before: [
+      'export const Load = () =>',
+      '  bifrost.slack.thread && (',
+      "    <Button label=\"Load\" onPress={() => void bifrost.slack.thread('C1', '1')} />",
+      '  )',
+    ],
+    after: [
+      'export const Load = () => {',
+      '  const thread = bifrost.slack.thread',
+      "  return thread && <Button label=\"Load\" onPress={() => void thread('C1', '1')} />",
+      '}',
+    ],
+  },
+  {
+    how: 'an early return with the call in a closure',
+    before: [
+      'export function Load() {',
+      '  useEffect(() => {',
+      '    if (!bifrost.slack.thread) return',
+      "    const timer = setTimeout(() => void bifrost.slack.thread('C1', '1'), 10)",
+      '    return () => clearTimeout(timer)',
+      '  }, [])',
+      '  return null',
+      '}',
+    ],
+    after: [
+      'export function Load() {',
+      '  useEffect(() => {',
+      '    const thread = bifrost.slack.thread',
+      '    if (!thread) return',
+      "    const timer = setTimeout(() => void thread('C1', '1'), 10)",
+      '    return () => clearTimeout(timer)',
+      '  }, [])',
+      '  return null',
+      '}',
+    ],
+  },
+  {
+    how: 'a boolean const',
+    before: [
+      'export async function load() {',
+      '  const canLoad = bifrost.slack.thread !== undefined',
+      "  return canLoad ? bifrost.slack.thread('C1', '1') : null",
+      '}',
+    ],
+    after: [
+      'export async function load() {',
+      '  const thread = bifrost.slack.thread',
+      '  const canLoad = thread !== undefined',
+      "  return canLoad ? thread('C1', '1') : null",
+      '}',
+    ],
+  },
+  {
+    how: 'a module-level boolean const',
+    before: [
+      'const canLoad = bifrost.slack.thread !== undefined',
+      "export const load = async () => (canLoad ? bifrost.slack.thread('C1', '1') : null)",
+    ],
+    after: [
+      'const thread = bifrost.slack.thread',
+      "export const load = async () => (thread ? thread('C1', '1') : null)",
+    ],
+  },
+  {
+    how: "bifrost.host.revision('slack') >= 2",
+    before: [
+      'export async function load() {',
+      "  if ((bifrost.host.revision('slack') ?? 0) >= 2) return bifrost.slack.thread('C1', '1')",
+      '  return null',
+      '}',
+    ],
+    after: [
+      'export async function load() {',
+      '  const thread = bifrost.slack.thread',
+      "  if (thread) return thread('C1', '1')",
+      '  return null',
+      '}',
+    ],
+  },
+  {
+    how: "'thread' in bifrost.slack",
+    before: [
+      'export async function load() {',
+      "  return 'thread' in bifrost.slack ? bifrost.slack.thread('C1', '1') : null",
+      '}',
+    ],
+    after: [
+      'export async function load() {',
+      '  const { thread } = bifrost.slack',
+      "  return thread ? thread('C1', '1') : null",
+      '}',
+    ],
+  },
+  {
+    how: 'a supports() helper',
+    before: [
+      'const supports = (name: keyof typeof bifrost.slack) => bifrost.slack[name] !== undefined',
+      'export async function load() {',
+      "  return supports('thread') ? bifrost.slack.thread('C1', '1') : null",
+      '}',
+    ],
+    after: [
+      'const supports = (name: keyof typeof bifrost.slack) => bifrost.slack[name] !== undefined',
+      'export async function load() {',
+      '  const thread = bifrost.slack.thread',
+      "  return supports('thread') && thread ? thread('C1', '1') : null",
+      '}',
+    ],
+  },
+]
+
+test.each(safeStyles)('the line under BF-CAP-001 clears $how', async ({ before, after }) => {
+  const t = { onTestFinished } as TestContext
+  const check = async (body: string[]) => {
+    const root = sdkProject(t, { code: panel(...body) })
+    withRealReact(root)
+    return (await compiler(t, threadLater).check({ root })).diagnostics
+  }
+  const refused = await check(before)
+  const { capabilities } = threadLater
+  assert.deepEqual(
+    machineReport({ diagnostics: refused }, {}, { capabilities }).diagnostics.map(each => [
+      each.code,
+      each.message,
+      each.remedies,
+    ]),
+    [
+      [
+        'BF-CAP-001',
+        'slack.thread requires Slack 2. This module guarantees Slack 1.',
+        [storeThread],
+      ],
+    ],
+  )
+  assert.ok(formatText({ diagnostics: refused }).endsWith(`\n  ${storeThread}`))
+  assert.deepEqual(await check(after), [])
+})
+
+// The line reads right however the call was reached, as it names the call on bifrost rather than
+// what the module calls it, and storing it is no guard on its own. A ! or a cast has to go as well,
+// as one on the constant would hide the same thing again, and so does a directive.
+test.each([
+  {
+    how: 'through a constant nothing checks',
+    body: ['const thread = bifrost.slack.thread', "export const load = () => thread('C1', '1')"],
+    remedies: [storeThread],
+  },
+  {
+    how: 'by destructuring',
+    body: ['const { thread } = bifrost.slack', "export const load = () => thread('C1', '1')"],
+    remedies: [storeThread],
+  },
+  {
+    how: 'through an alias of the object it is on',
+    body: ['const api = bifrost.slack', "export const load = () => api.thread('C1', '1')"],
+    remedies: [storeThread],
+  },
+  {
+    how: 'with a !',
+    body: ["export const load = () => bifrost.slack.thread!('C1', '1')"],
+    remedies: [storeThread, 'Remove the non-null assertion (!).'],
+  },
+  {
+    how: 'with a cast',
+    body: ["export const load = () => (bifrost.slack.thread as any)('C1', '1')"],
+    remedies: [storeThread, 'Remove the cast.'],
+  },
+  {
+    how: 'under a directive',
+    body: ['// @ts-ignore', "export const load = () => bifrost.slack.thread('C1', '1')"],
+    remedies: [storeThread, 'Remove // @ts-ignore.'],
+  },
+])('the line under BF-CAP-001 reads right for a call reached $how', async each => {
+  const t = { onTestFinished } as TestContext
+  const root = sdkProject(t, { code: panel(...each.body) })
+  withRealReact(root)
+  const { diagnostics } = await compiler(t, threadLater).check({ root })
+  assert.deepEqual(
+    machineReport({ diagnostics }).diagnostics.map(({ code, remedies }) => [code, remedies]),
+    [['BF-CAP-001', each.remedies]],
+  )
 })

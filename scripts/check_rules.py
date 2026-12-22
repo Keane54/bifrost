@@ -12,17 +12,17 @@ Rules:
   the files below a folder named
   Fixtures, the files named LICENSE and the SVG files below a folder named Resources (a licence
   text and an icon file of an icon set stay as written), the files below
-  docs/archive/phase-records/, docs/archive/gates/ and docs/explainers/, the *.patch files below
-  docs/rollback/, and the bundled files of Claude Code below App/Bifrost/Resources/live-mod/ and
-  App/Bifrost/Resources/bifrost-skills/. It also skips the table rows of a Markdown file (the
-  lines that start with "|"), the link definitions of a Markdown file ("[name]: address", because
-  an address cannot wrap) and the setting lines of a *.xcconfig file (a build setting cannot
-  continue on the next line). A comment line of a *.xcconfig file keeps the rule.
+  docs/archive/phase-records/, docs/archive/gates/ and docs/explainers/, and the bundled files of
+  Claude Code below App/Bifrost/Resources/live-mod/ and App/Bifrost/Resources/bifrost-skills/. It
+  also skips the table rows of a Markdown file (the lines that start with "|"), the link
+  definitions of a Markdown file ("[name]: address", because an address cannot wrap) and the
+  setting lines of a *.xcconfig file (a build setting cannot continue on the next line). A comment
+  line of a *.xcconfig file keeps the rule.
 - release-id: a line that holds the release bundle ID. The ID is the value of
   BIFROST_RELEASE_BUNDLE_ID in Config/Base.xcconfig. Only that file can hold it.
 - cutover-condition: a line of Config/*.xcconfig or of a project.pbxproj file that holds
-  BIFROST_CUTOVER. Only that condition lets the release build run (StartGuard), so no build
-  configuration can set it before cutover.
+  BIFROST_CUTOVER. Only that condition lets a release build run (StartGuard), and only the Release
+  workflow sets it, on the command line, so a Release build made any other way never starts.
 
 Exit 0: no finding. Exit 1: one or more findings, one line each. Exit 2: the check cannot run.
 """
@@ -44,11 +44,6 @@ SKIPPED_FOLDERS = (
     "docs/archive/phase-records/", "docs/archive/gates/", "docs/explainers/",
     "App/Bifrost/Resources/live-mod/", "App/Bifrost/Resources/bifrost-skills/",
 )
-# A rollback patch holds other files' lines with a character in front of each, so it can't keep to
-# the limit they keep to. Only the patches there are skipped, and anything else in the folder keeps
-# the rule.
-ROLLBACK_FOLDER = "docs/rollback/"
-PATCH_SUFFIX = ".patch"
 SKIPPED_SUFFIXES = (".pbxproj", ".xcscheme")
 # A build setting cannot continue on the next line, so only a comment line of a build
 # configuration file keeps the long-line rule.
@@ -118,8 +113,6 @@ def long_lines_apply(path):
     """True when the long-line rule applies to the file at this relative path."""
     parts = path.split("/")
     if path.startswith(SKIPPED_FOLDERS) or "Fixtures" in parts[:-1]:
-        return False
-    if path.startswith(ROLLBACK_FOLDER) and path.endswith(PATCH_SUFFIX):
         return False
     if (parts[-1] == LICENCE_NAME or parts[-1].endswith(ICON_SUFFIX)) and "Resources" in parts[:-1]:
         return False

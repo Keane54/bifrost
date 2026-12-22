@@ -233,6 +233,39 @@ test('twoBranchesLandingInTurnGetTheirOwnRevisions', () => {
   assert.equal(notes.introduced.args['notes.write'].colour, 4)
 })
 
+// README.md's steps for a merge that stopped on a conflict. HEAD is still the branch's own commit
+// then, so a run with no base plans against the main the branch left and gives its addition the
+// revision main has used, while MERGE_HEAD is the main being merged in. Once the merge is
+// committed, a run with no base finds that main by itself and has nothing left to write.
+test('duringAConflictedMergeTheBaseIsMergeHead', () => {
+  const root = newRepo()
+  const { protocol, base } = addProtocol(root)
+  edit(protocol, 'notes', addArg('pinned'))
+  run(protocol, root, false, withBase(base))
+  const main = commit(root, 'pin notes')
+  git(root, 'update-ref', 'refs/remotes/origin/main', main)
+  git(root, 'checkout', '-q', '-b', 'mine', base)
+  edit(protocol, 'notes', addArg('colour'))
+  run(protocol, root, false, withBase(base))
+  commit(root, 'colour notes')
+
+  assert.throws(() => git(root, 'merge', '-q', 'origin/main'))
+  const conflicted = git(root, 'diff', '--name-only', '--diff-filter=U').split('\n')
+  assert.ok(conflicted.includes('modules/protocol/wire.lock.json'))
+  git(root, 'checkout', '-q', '--theirs', '--', ...conflicted)
+  edit(protocol, 'notes', addArg('colour'))
+  assert.equal(defaultBase(root), base)
+  run(protocol, root, false, withBase('MERGE_HEAD'))
+  const notes = notesOf(protocol)
+  assert.equal(notes.revision, 4)
+  const { pinned, colour } = notes.introduced.args['notes.write']
+  assert.deepEqual([pinned, colour], [3, 4])
+
+  commit(root, 'merge main')
+  assert.equal(defaultBase(root), main)
+  assert.deepEqual(run(protocol, root, true, withBase(main)).stale, [])
+})
+
 // The history the base has is the one that counts, so a marker taken out of the checkout's lock
 // only makes that lock stale, and the plain run puts it back.
 test('aMarkerTakenOutOfTheCheckoutsLockIsPutBack', () => {
@@ -400,8 +433,8 @@ test('aBaseGitCantReadIsAnError', () => {
     (error: unknown) =>
       error instanceof SpecError &&
       error.message ===
-        `modules/protocol/wire.lock.json at ${broken.slice(0, 12)}: lockVersion: needs to be 2, ` +
-          'the only form of the lock this generator reads',
+        `modules/protocol/wire.lock.json at ${broken.slice(0, 12)}: lockVersion: needs to be 2 ` +
+          'or 3, the forms of the lock this generator reads',
   )
 })
 

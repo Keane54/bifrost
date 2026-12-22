@@ -89,11 +89,14 @@ export interface MapForm {
 
 // What an arg adds to an object form: optional lets it be left out (null isn't left out),
 // default is its value when it is, and target names the permission whose chosen targets it must
-// be one of. A default for an int can name a value limit.
+// be one of. A default for an int can name a value limit. An arg that holds what its call's
+// permission targets can only go without with a null target, and whyNoTarget then says why the call
+// is safe, which the lock keeps and a person reviews.
 export interface ArgOptions {
   optional?: boolean
   default?: Json
-  target?: string
+  target?: string | null
+  whyNoTarget?: DocText
 }
 
 export type ObjectForm = Exclude<ValueForm, string>
@@ -215,6 +218,35 @@ export interface CallTable {
 // the limit's value as the docs write it, such as "1 MiB" or "10 min".
 export type CapRow = [string, DocText]
 
+// What a block's prop can hold, as Heimdall's PropType has it: one of the plain kinds, text up to a
+// value limit's units, on one line unless lines lets LF and tab in, one line whose units are in a
+// range, a whole number in a range, one of some strings, or a list of options as long as the range
+// allows.
+export const plainProps = ['bool', 'icon', 'handler', 'cards', 'link', 'slackRef'] as const
+export type PropForm =
+  | (typeof plainProps)[number]
+  | { text: string; lines?: true }
+  | { line: [number, number] }
+  | { int: [number, number] }
+  | { choice: string[] }
+  | { options: [number, number] }
+
+// A building block: its props, the ones it can't do without, and what it can hold, nothing, only
+// text, or any block but a Panel. It needs one of the props exactlyOne names and never two.
+export const childRules = ['none', 'text', 'blocks'] as const
+export interface Block {
+  props: Record<string, PropForm>
+  required: string[]
+  exactlyOne?: string[]
+  children: (typeof childRules)[number]
+}
+
+// What a signal hands a module: nothing, a string, a list of strings, or an object of keys, where
+// a key can be one that's only ever true and one that isn't always there says so.
+export type SignalForm = 'null' | 'string' | { list: 'string' } | { [key: string]: SignalKey }
+export type SignalKey =
+  'string' | { list: 'string'; optional?: true } | { only: true; optional?: true }
+
 // One call in sample mode with the named sample (or an empty one) and the spec's permissions,
 // unless grants says otherwise, and what it gives: an answer or a refusal's code.
 interface ExampleBase {
@@ -244,6 +276,9 @@ export interface Spec {
   permissions: Record<string, Permission>
   formats: Record<string, string>
   enums: Record<string, string[]>
+  // The enums that can gain values, which the spec writes as {"values": [...], "open": true}. A
+  // module is told to expect one it doesn't know, so only what Bifrost answers can hold one.
+  openEnums: string[]
   limits: Record<string, Limit>
   buckets: Record<string, Bucket>
   refusals: Record<string, Refusal>
@@ -251,6 +286,11 @@ export interface Spec {
   calls: Record<string, Call>
   samples: Record<string, { [key: string]: Json }>
   examples: Example[]
+  // The building blocks, the icons they can name and the signals a module hears, which only
+  // ui.json has.
+  blocks: Record<string, Block>
+  icons: string[]
+  signals: Record<string, SignalForm>
   // Only the docs read caps, so a spec with none can leave it out.
   caps?: CapRow[]
 }

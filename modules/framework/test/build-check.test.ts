@@ -17,11 +17,12 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
 import { onTestFinished, test, vi } from 'vitest'
-import { blocks, inView, keepCompiler } from '../src/build/check.ts'
+import { inView, keepCompiler } from '../src/build/check.ts'
 import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import type { CheckError } from '../src/build/index.ts'
 import { buildModule } from '../src/build/index.ts'
+import { blocks } from '../src/build/severity.ts'
 import { manifest, tempModule, tsconfig } from './temp-module.ts'
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
@@ -199,6 +200,7 @@ const kinds: { kind: string; diagnostic: ModuleDiagnostic; stops: [boolean, bool
       introduced: 2,
       source: 'baseline',
       manifest: 'bifrost-module.json',
+      call: 'bifrost.slack.search',
       fixes: ['guard', 'raise-minimum'],
     },
     stops: [true, true],

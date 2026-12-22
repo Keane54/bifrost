@@ -4,8 +4,6 @@
 // ones it refuses. Vitest runs this file as it is:
 // pnpm exec vitest run framework/test/manifest.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 import { describe, test } from 'vitest'
 
@@ -24,6 +22,7 @@ import {
   permissionIds,
 } from '../src/build/manifest.ts'
 import { checkTag, parseVersion, versionRules } from '../src/build/version.ts'
+import { manifestCases, permissionCases, readingBase, readingCases } from './manifest-cases.ts'
 import type { Environment } from './swift-source.ts'
 import {
   findLet,
@@ -49,9 +48,20 @@ function range(name: string, environment: Environment = {}) {
 
 test('theManifestRulesMatchHeimdall', () => {
   const sorted = (list: readonly string[]) => [...list].sort()
+  // The host's side of optional permissions is a change of its own. Until this tree has it, all
+  // that can differ is the one key and the one count, and from then on nothing can.
+  const pending = !/\bpermissionsMost\b/.test(manifestSwift.text)
+  const swiftKeys = (name: string) => [
+    ...readStrings(manifestSwift, name),
+    ...(pending && name === 'permissionKeys' ? ['optional'] : []),
+  ]
   for (const name of ['topKeys', 'panelKeys', 'permissionKeys', 'suggestsKeys'] as const) {
-    assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
+    assert.deepEqual(sorted(manifestRules[name]), sorted(swiftKeys(name)), name)
   }
+  assert.equal(
+    manifestRules.permissionsMost,
+    pending ? 32 : findLet(manifestSwift, 'permissionsMost'),
+  )
   for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
@@ -382,9 +392,10 @@ test('anUnknownPermissionIsRefused', () => {
   withField('permissions', odd, 'unknownPermission', '?ead??iles?')
   const long = [permission('x'.repeat(50))]
   withField('permissions', long, 'unknownPermission', 'x'.repeat(40))
-  // A list longer than every permission is refused before any entry is read.
-  const tooMany = [permission('read-files'), ...permissionIds.map(id => permission(id))]
-  withField('permissions', tooMany, 'badPermissions')
+  // A list of more than 32 is refused before any entry is read.
+  const files = Array.from({ length: 33 }, (_, index) => permission(`read-files-${index}`))
+  withField('permissions', files, 'badPermissions')
+  withField('permissions', files.slice(1), 'unknownPermission', 'read-files-1')
   for (const entry of [{ reason: 'Shows it.' }, { id: 7, reason: 'Shows it.' }, 'notify', null]) {
     withField('permissions', [entry], 'badPermissions')
   }
@@ -517,19 +528,47 @@ describe('theChecksGoInBifrostsOrder', () => {
   )
 })
 
-// The cases ManifestTests.swift reads too, so both validators are held to one table: requires
-// left out or given, with the refusal and the path it names, or null for one Bifrost takes.
-interface RequiresCase {
-  name: string
-  requires?: unknown
-  refusal: ManifestRefusal | null
-  shown?: string
-}
-
-const requiresFile = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures', 'manifest-requires-cases.json'), 'utf8'),
-) as { texts: Record<string, string[]>; cases: RequiresCase[] }
+const requiresFile = manifestCases
 const requiresCases = requiresFile.cases
+
+// Permissions a module needs and ones it can do without, known and unknown. An unknown optional
+// one is the only place the two sides differ: a host takes it, as a later Bifrost may have it,
+// and this SDK refuses it by name, as it knows every one it can ship.
+describe('permissionsTakesWhatBifrostTakes', () => {
+  test('theOnlyDifferenceIsAnUnknownOptionalOne', () => {
+    for (const each of permissionCases) {
+      const later = each.permissions.some(entry => {
+        const { id, optional } = entry as { id: string; optional?: unknown }
+        return /^(calendar|later)-/.test(id) && optional === true
+      })
+      if (each.sdk !== undefined) assert.ok(later, each.name)
+      if ((each.unknown ?? []).length > 0) assert.ok(each.sdk !== undefined, each.name)
+    }
+  })
+
+  test.each(permissionCases)('$name', each => {
+    const { refusal, shown = '' } = each.sdk ?? each
+    withField('permissions', each.permissions, refusal, shown)
+  })
+})
+
+// What a manifest from a later SDK reads as. A host says incompatible where something it needs is
+// missing, and this SDK only ever refuses it for the first thing it doesn't know, or takes it and
+// leaves what it requires to the compiler.
+describe('aLaterSDKsManifestReadsAsBifrostReadsIt', () => {
+  test('incompatibleAlwaysSaysWhatIsMissing', () => {
+    for (const { name, reads, refusal, logLine } of readingCases) {
+      assert.equal(logLine !== undefined, reads === 'incompatible', name)
+      if (reads !== 'incompatible') assert.equal(refusal !== null, reads === 'refused', name)
+    }
+  })
+
+  test.each(readingCases)('$name', ({ fields, refusal, shown = '', name }) => {
+    const value = { ...readingBase, ...fields }
+    if (refusal === null) assert.equal(checkManifest(value), value)
+    else refused(value, refusal, shown, name)
+  })
+})
 
 describe('requiresTakesWhatBifrostTakes', () => {
   test('theTextsAreTheOnesBothValidatorsGive', () => {

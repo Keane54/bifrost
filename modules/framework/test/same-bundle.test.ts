@@ -118,7 +118,12 @@ function textsIn(shown: readonly Shown[]): string[] {
 test('theFixtureFallsBackOnlyWhereSlackIsMissing', async () => {
   const read = (name: string) => readFileSync(join(fixture, name), 'utf8')
   const code = read('module.js')
-  const manifest = JSON.parse(read('bifrost-module.json')) as { permissions: unknown[] }
+  // The module falls back, so it can do without Slack, and a Bifrost without Slack would never
+  // start it otherwise. The build is committed for the Swift tests, which read its manifest too,
+  // so it's marked here.
+  const saved = JSON.parse(read('bifrost-module.json')) as { permissions: object[] }
+  const permissions = saved.permissions.map(each => ({ ...each, optional: true }))
+  const manifest = { ...saved, permissions }
   const answer = sampleAnswers(JSON.parse(read('sample-data.json')))
   const withoutSlack = inventoryAt({
     storage: 1,
@@ -175,15 +180,15 @@ test('theFixtureFallsBackOnlyWhereSlackIsMissing', async () => {
     ],
     [[], ['Slack unavailable. No saved messages to search.']],
   ]
-  for (const [saved, texts] of scopes) {
-    const storage = { ...sample.storage, 'read-messages': saved }
+  for (const [messages, texts] of scopes) {
+    const storage = { ...sample.storage, 'read-messages': messages }
     const run = runModule(code, {
       manifest,
       inventory: withoutSlack,
       answer: sampleAnswers({ ...sample, storage }),
     })
     await run.settle()
-    assert.deepEqual(textsIn(run.tree()), texts, `${saved.length} saved`)
+    assert.deepEqual(textsIn(run.tree()), texts, `${messages.length} saved`)
   }
 })
 
@@ -277,7 +282,7 @@ test('theSlackHooksReportAMissingSlackWithoutACall', async () => {
     ...sample,
     calls: { ...sample.calls, 'slack.user': { U0123ABCD: 'user-a' } },
   })
-  const reading = [{ id: 'slack-read', reason: 'Reads the channel.' }]
+  const reading = [{ id: 'slack-read', reason: 'Reads the channel.', optional: true }]
   const manifest = (permissions: typeof reading) => ({
     framework: 1,
     id: 'slack-hooks',

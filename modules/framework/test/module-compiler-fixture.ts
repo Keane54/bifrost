@@ -109,7 +109,8 @@ export interface ProjectChanges {
   readonly files?: Readonly<Record<string, string>>
   // The slack revision the manifest requires, or null for none.
   readonly slack?: number | null
-  // The permissions the manifest asks for, each with a reason, or none at all for an empty list.
+  // The permissions the manifest asks for, each with a reason and optional where ? comes after its
+  // id, or none at all for an empty list.
   readonly permissions?: readonly string[]
   // Settings to add to the tsconfig's compilerOptions.
   readonly compilerOptions?: Readonly<Record<string, unknown>>
@@ -171,7 +172,7 @@ export function withRealReact(root: string): void {
   const react = dirname(realpathSync(framework.resolve('react/package.json')))
   const workspace = createRequire(join(import.meta.dirname, '..', '..', 'package.json'))
   const types = dirname(realpathSync(workspace.resolve('@types/react/package.json')))
-  rmSync(join(root, 'node_modules', 'react'))
+  rmSync(join(root, 'node_modules', 'react'), { force: true })
   symlinkSync(react, join(root, 'node_modules', 'react'))
   mkdirSync(join(root, 'node_modules', '@types'), { recursive: true })
   symlinkSync(types, join(root, 'node_modules', '@types', 'react'))
@@ -189,7 +190,11 @@ export function edit(root: string, changes: ProjectChanges): void {
     else if (changes.slack !== undefined) manifest.requires = { slack: changes.slack }
     if (changes.permissions?.length === 0) delete manifest.permissions
     else if (changes.permissions !== undefined) {
-      manifest.permissions = changes.permissions.map(id => ({ id, reason: 'For the tests.' }))
+      manifest.permissions = changes.permissions.map(id => ({
+        id: id.replace(/\?$/, ''),
+        reason: 'For the tests.',
+        ...(id.endsWith('?') ? { optional: true } : {}),
+      }))
     }
     writeFileSync(join(root, 'bifrost-module.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   }

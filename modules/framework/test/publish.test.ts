@@ -468,8 +468,9 @@ test('aSecondWriterRefusesOnceItsWaitRunsOut', async t => {
   )
   assert.ok(error instanceof PublishError)
   assert.equal(error.code, publishCodes.locked)
-  // The words wait for approval, so the refusal has none yet, and its details say who holds it.
-  assert.equal(error.message, '')
+  // It says who holds the folder, in words and in its details.
+  const by = `another build or bifrost-module dev is using it (process ${process.pid})`
+  assert.equal(error.message, `Couldn't update dist: ${by}.`)
   assert.deepEqual(error.details, {
     folder: 'dist',
     lock: names.lock,

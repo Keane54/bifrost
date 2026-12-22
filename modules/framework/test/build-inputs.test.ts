@@ -31,7 +31,7 @@ import type { FixtureOptions } from '../src/build/module-build.ts'
 import { bundleChecked, bundleFixture } from '../src/build/module-build.ts'
 import type { Finding } from '../src/format.ts'
 import { formatText } from '../src/format.ts'
-import { tempModule } from './temp-module.ts'
+import { stops, tempModule, tsconfig } from './temp-module.ts'
 
 const framework = join(import.meta.dirname, '..')
 const modules = join(framework, '..')
@@ -146,6 +146,7 @@ test('theBuildAndTheCommandShowEachFinding', async t => {
         file: 'node_modules/dep/index.js',
         message: "node_modules/dep/index.js imports fs. Bifrost modules can't use Node.js APIs.",
         builtin: 'fs',
+        ...stops,
       },
     ],
   })
@@ -216,6 +217,46 @@ test('theFindingsComeInOneOrderHoweverBusyTheBuild', async t => {
     const all = await Promise.all(Array.from({ length: 8 }, findings))
     for (const each of all) assert.deepEqual(each, first)
   }
+})
+
+// Rolldown can warn that plugins took a while once a build runs past about 3 seconds, which says
+// how busy the Mac was and nothing about the module, so the build leaves that one check off. The
+// plugin here holds one build up for longer than that, and the same build with the check back on
+// gets the warning, so the test can't pass because Rolldown moved the limit. The module's own
+// warnings are the same however long it took.
+test('aSlowBuildFindsWhatAQuickOneDoes', async t => {
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx': [
+      "import * as dep from 'dep'",
+      "console.log(eval('1'), dep.missing)",
+      '',
+    ].join('\n'),
+  })
+  const slow: Plugin = {
+    name: 'slow',
+    enforce: 'pre',
+    async transform(_code, id) {
+      if (id.endsWith('/module.tsx')) await new Promise(resolve => setTimeout(resolve, 3500))
+      return null
+    },
+  }
+  const checkOn: Plugin = {
+    name: 'check-on',
+    config: () => ({ build: { rolldownOptions: { checks: { bundlerTimings: true } } } }),
+  }
+  const findings = async (...plugins: Plugin[]) =>
+    (await bundleFixture({ root }, { fixture: { plugins } })).findings
+  const [quick, held, warned] = await Promise.all([
+    findings(),
+    findings(slow),
+    findings(slow, checkOn),
+  ])
+  const codes = quick.map(each => each.code)
+  assert.ok(codes.includes('EVAL') && codes.includes('IMPORT_IS_UNDEFINED'), codes.join(', '))
+  assert.deepEqual(held, quick)
+  const extra = warned.map(each => each.code).filter(code => !codes.includes(code))
+  assert.deepEqual(extra, ['PLUGIN_TIMINGS'])
 })
 
 // The same module bundles to the same bytes in separate processes, host-check's real module among
@@ -340,10 +381,19 @@ test('theRulesEdgesThroughARealBuild', async t => {
   })
   const style = await refusedWith(bundle({ root: styled }))
   assert.deepEqual(style.findings, [
-    { code: 'BF-INP-008', file: 'src/module.tsx', message: '', input: 'src/panel.css' },
+    {
+      code: 'BF-INP-008',
+      file: 'src/module.tsx',
+      message: "Can't bundle src/panel.css. Bifrost modules can't use stylesheets.",
+      input: 'src/panel.css',
+    },
   ])
   // bundle() has no folder to name, so its message is the findings as the formatter renders them.
-  assert.equal(style.message, 'src/module.tsx - BF-INP-008')
+  assert.equal(
+    style.message,
+    "src/module.tsx - BF-INP-008: Can't bundle src/panel.css. Bifrost modules can't use " +
+      'stylesheets.',
+  )
   assert.equal(missing.message, formatText({ findings: missing.findings }))
 })
 
@@ -837,7 +887,9 @@ test.each(unreadable)(
     assert.deepEqual(JSON.parse(machine.stdout), {
       schemaVersion: 1,
       outcome: 'refused',
-      diagnostics: [{ code: 'BF-INP-001', file: 'node_modules/evil/index.js', message, input }],
+      diagnostics: [
+        { code: 'BF-INP-001', file: 'node_modules/evil/index.js', message, input, ...stops },
+      ],
     })
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     for (const line of text.split('\n').filter(each => each !== '')) {
@@ -1022,7 +1074,7 @@ const typeRoutes = [
 
 test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }) => {
   const { root, input } = typesLeadOutside({ onTestFinished }, secretText, types, code)
-  const refusal = { code: 'BF-INP-001', file: input, message: typesHidden }
+  const refusal = { code: 'BF-INP-001', file: input, message: typesHidden, ...stops }
   const line = `${input} - BF-INP-001: ${typesHidden}\n`
   const cli = join(framework, 'src', 'cli.ts')
   const run = (...args: string[]) => {
@@ -1056,10 +1108,11 @@ test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }
   assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
 })
 
-// What's wrong in the module's own file, in a declared dependency's types and in TypeScript's own
-// lib still shows as the check gives it, and so does the module's own error when its tsconfig
-// extends a base config outside its folder, as a workspace's can, as the settings a tsconfig gives
-// are the author's.
+// What's wrong in the module's own file still shows as the check gives it, and so does what's wrong
+// in a declared dependency's types and in TypeScript's own lib, once the module's tsconfig asks for
+// declarations to be checked, as the module config leaves them out. The module's own error shows
+// too when its tsconfig extends a base config outside its folder, as a workspace's can, as the
+// settings a tsconfig gives are the author's.
 test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
   const diagnosticsOf = async (root: string) => {
     const error = await refusedWith(buildModule({ root }))
@@ -1082,11 +1135,16 @@ test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
   })
   assert.deepEqual(await diagnosticsOf(own), [ownError])
 
-  const dependency = moduleWith(t, {
+  const checked = JSON.parse(tsconfig)
+  checked.compilerOptions.skipLibCheck = false
+  const declarationsToo = { 'tsconfig.json': JSON.stringify(checked) }
+  const broken = {
     'node_modules/dep/index.js': "export const kind = 'k'\n",
     'node_modules/dep/index.d.ts': 'export declare const kind: NoSuchType\n',
     'src/module.tsx': importsDep,
-  })
+  }
+  assert.deepEqual((await buildModule({ root: moduleWith(t, broken) })).diagnostics, [])
+  const dependency = moduleWith(t, { ...broken, ...declarationsToo })
   assert.deepEqual(await diagnosticsOf(dependency), [
     {
       code: 'TS2304',
@@ -1103,6 +1161,7 @@ test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
     'node_modules/dep/index.d.ts': types,
     'src/globals.d.ts': 'type PropertyKey = string\n',
     'src/module.tsx': importsDep,
+    ...declarationsToo,
   })
   const duplicates = await diagnosticsOf(lib)
   assert.deepEqual(
@@ -1182,7 +1241,7 @@ test('aTypeOnlyDevDependencyLeavesTheModulesOwnErrorToShow', t => {
     schemaVersion: 1,
     outcome: 'refused',
     diagnostics: [
-      { code: 'TS2322', category: 'error', file: 'src/module.tsx', line: 3, column: 7, message },
+      { code: 'TS2322', file: 'src/module.tsx', line: 3, column: 7, message, ...stops },
     ],
   })
 })
@@ -1207,7 +1266,7 @@ test('aDevDependencysTypesStillCantShowAFileOutside', t => {
     stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
   })
   assert.deepEqual(machine.document.diagnostics, [
-    { code: 'BF-INP-001', file: input, message: typesHidden },
+    { code: 'BF-INP-001', file: input, message: typesHidden, ...stops },
   ])
   const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
   assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
@@ -1275,7 +1334,7 @@ test('aBaseConfigInTheExtendsChainLeavesTheModulesErrorsToShowWhateverItsName', 
     stdout: '',
     stderr: `Type check failed. dist unchanged.\n${line}`,
   })
-  assert.deepEqual(machine.document.diagnostics, [atConfig])
+  assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops }])
   assert.equal(
     [JSON.stringify(hidden), human.stderr, machine.stdout].join('').includes(name),
     false,
@@ -1364,7 +1423,7 @@ test('theConfigsJudgedAreTheOnesTypeScriptFollowed', async t => {
       stderr: `Type check failed. dist unchanged.\n${config} - BF-INP-001: ${cantShowTypes}\n`,
     })
     assert.equal(machine.status, 1, machine.stderr)
-    assert.deepEqual(machine.document.diagnostics, [atConfig])
+    assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops }])
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     assert.equal(shown.includes(name), false, shown)
   }
@@ -1391,7 +1450,7 @@ test.each(['tsconfig.secret.json', 'jsconfig.json'])(
       stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
     })
     assert.deepEqual(machine.document.diagnostics, [
-      { code: 'BF-INP-001', file: input, message: typesHidden },
+      { code: 'BF-INP-001', file: input, message: typesHidden, ...stops },
     ])
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     assert.equal(holdsTheSecret(shown) || shown.includes('secretKeyName'), false, shown)

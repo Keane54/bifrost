@@ -8,7 +8,8 @@
 # from. HeimdallTests' "Old clients in the real host" suite runs each one in the real
 # bifrost-module-host, with its calls answered by Heimdall's router over the sample services, and
 # checks what the old client saw. "Module runtime in the real host" checks what a module's first
-# line sees, the host inventory included, "Same bundle in the real host" runs one bundle, from
+# line sees, the host inventory and the user's locale included, that a field edit's seq reaches the
+# module, and the cap on calls in flight. "Same bundle in the real host" runs one bundle, from
 # Fixtures/SameBundle, on a Bifrost with Slack and on one without, and "Runtime contract in the
 # real host" runs the probe in Fixtures/RuntimeContract, which checks what JavaScriptCore has and
 # lacks on this macOS against the module runtime's table. The host puts its own sandbox on

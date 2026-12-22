@@ -12,9 +12,9 @@
       "title": "See the service status Bifrost checks" }
   },
   "enums": {
-    "SessionState": ["working", "needs-you", "error", "idle", "parked"],
+    "SessionState": { "values": ["working", "needs-you", "error", "idle", "parked"], "open": true },
     "ServiceLevel": ["none", "minor", "major", "critical", "maintenance", "unknown"],
-    "UsageSource": ["account", "session"]
+    "UsageSource": { "values": ["account", "session"], "open": true }
   },
   "types": {
     "Session": {

@@ -26,6 +26,19 @@ export { permissionIds }
 
 export type PermissionId = (typeof permissionIds)[number]
 
+// One permission the manifest asks for, with the reason the user reads. It's only ever a request:
+// the user decides whether the module gets it, and can take it away again. A module can't run
+// without one that isn't optional, so only a Bifrost that knows it starts the module. An optional
+// one is left out of that: a Bifrost that doesn't know it still starts the module, which has to
+// check each call the permission is for. optional is only ever true, and left out otherwise. hosts
+// goes only on open-links, as the sites whose links open without asking.
+export interface RequestedPermission {
+  readonly id: PermissionId
+  readonly reason: string
+  readonly optional?: true
+  readonly hosts?: readonly string[]
+}
+
 // The models a manifest can suggest for its jobs, which are the ones --model takes (ModelChoice
 // without its empty default).
 export const models = ['opus', 'sonnet', 'haiku'] as const
@@ -40,8 +53,7 @@ export interface Manifest {
   version: string
   framework: number
   panels: { id: string; title: string; icon?: IconName }[]
-  // hosts goes only on open-links, as the sites whose links open without asking.
-  permissions?: { id: PermissionId; reason: string; hosts?: string[] }[]
+  permissions?: RequestedPermission[]
   suggests?: { model?: (typeof models)[number]; dailyCap?: number }
   requires?: Requires
   codeSha256?: string
@@ -56,6 +68,8 @@ export const manifestRules = Object.freeze({
   panelCount: { min: 1, max: 8 },
   panelIDLength: { min: 1, max: 30 },
   reasonLength: { min: 1, max: 200 },
+  // The most permissions a manifest can ask for, comfortably more than there are.
+  permissionsMost: 32,
   // The daily caps a manifest can suggest, from jobs.json (CallLimits.dailyCapRange).
   dailyCaps: callLimits.dailyCapRange,
   // The most hosts open-links can name, from links.json (LinkHost.most).
@@ -79,7 +93,7 @@ export const manifestRules = Object.freeze({
     'requires',
   ],
   panelKeys: ['id', 'title', 'icon'],
-  permissionKeys: ['id', 'reason', 'hosts'],
+  permissionKeys: ['id', 'reason', 'hosts', 'optional'],
   suggestsKeys: ['model', 'dailyCap'],
   // The names Bifrost's own parts go by, which no module can take as its id or name.
   reserved: ['bifrost', 'heimdall'],
@@ -274,7 +288,7 @@ export function checkManifest(value: unknown): Manifest {
   const builtIn = builtInName(name)
   if (builtIn !== undefined) throw new ManifestError('reservedName', builtIn)
   checkPanels(field(value, 'panels'))
-  checkPermissions(value)
+  if (Object.hasOwn(value, 'permissions')) checkPermissions(value.permissions)
   checkSuggests(value)
   if (Object.hasOwn(value, 'requires')) checkRequires(value.requires)
   const version = field(value, 'version')
@@ -302,7 +316,8 @@ function checkFramework(value: unknown) {
 }
 
 // The top level, each panel, each permission and suggests hold only their own keys. A level whose
-// value has the wrong shape is left for its own check to refuse.
+// value has the wrong shape is left for its own check to refuse, and so is a permission this SDK
+// doesn't know, as its id says more about what's wrong than a key of its own would.
 function checkKeys(fields: Fields) {
   refuseUnknownKey(fields, manifestRules.topKeys, '')
   const panels = field(fields, 'panels')
@@ -311,15 +326,17 @@ function checkKeys(fields: Fields) {
       if (isObject(panel)) refuseUnknownKey(panel, manifestRules.panelKeys, `panels[${index}].`)
     })
   }
-  const permissions = field(fields, 'permissions')
-  if (Array.isArray(permissions)) {
-    permissions.forEach((entry: unknown, index) => {
-      const path = `permissions[${index}].`
-      if (isObject(entry)) refuseUnknownKey(entry, manifestRules.permissionKeys, path)
-    })
-  }
+  checkPermissionKeys(field(fields, 'permissions'))
   const suggests = field(fields, 'suggests')
   if (isObject(suggests)) refuseUnknownKey(suggests, manifestRules.suggestsKeys, 'suggests.')
+}
+
+function checkPermissionKeys(permissions: unknown) {
+  if (!Array.isArray(permissions)) return
+  permissions.forEach((entry: unknown, index) => {
+    if (!isObject(entry) || isLaterPermission(entry)) return
+    refuseUnknownKey(entry, manifestRules.permissionKeys, `permissions[${index}].`)
+  })
 }
 
 // When a level has more than one unknown key, the first in code point order is named, as Swift
@@ -449,38 +466,69 @@ function checkPanels(value: unknown) {
   }
 }
 
-// A missing list asks for nothing. The list holds each permission once at most, so a longer one
-// is refused before any entry is read. An unknown id is named, made printable, and llm-jobs-auto
-// can't come without llm-jobs. Only open-links can name hosts.
-function checkPermissions(fields: Fields) {
-  if (!Object.hasOwn(fields, 'permissions')) return
-  const value = fields.permissions
-  if (!Array.isArray(value) || value.length > permissionIds.length) {
+// Gives back the permissions a manifest asks for as they were when Bifrost would take them, and
+// throws a ManifestError with Bifrost's text when it wouldn't. The list holds each permission once
+// at most and 32 in all, which goes before any entry, and optional is only ever true. An unknown
+// id is named, made printable. Bifrost lets a module keep an optional one it doesn't know, for a
+// later version that does, but this SDK knows every one it can ship, so here it's a mistake too.
+// llm-jobs-auto can't come without llm-jobs, and a module that can't run without llm-jobs-auto
+// can't run without llm-jobs either. Only open-links can name hosts.
+export function checkPermissions(value: unknown): RequestedPermission[] {
+  // checkManifest has been over the keys by now, but the harness comes straight here, and a
+  // misspelt optional would otherwise quietly ask for a permission the module needs.
+  checkPermissionKeys(value)
+  if (!Array.isArray(value) || value.length > manifestRules.permissionsMost) {
     throw new ManifestError('badPermissions')
   }
-  const found: string[] = []
+  // Whether each one found so far is optional, by its id.
+  const found = new Map<string, boolean>()
   for (const entry of value as unknown[]) {
     const id = isObject(entry) ? field(entry, 'id') : undefined
     if (!isObject(entry) || typeof id !== 'string') throw new ManifestError('badPermissions')
-    if (!permissionIds.some(known => known === id)) {
+    const known = permissionIds.some(each => each === id)
+    if (!known && !isPermissionID(id)) {
       throw new ManifestError('unknownPermission', printableID(id))
     }
-    const reason = field(entry, 'reason')
-    if (
-      found.includes(id) ||
-      typeof reason !== 'string' ||
-      !within(reason.length, manifestRules.reasonLength) ||
-      !isPlainText(reason) ||
-      Array.from(reason).some(character => manifestRules.quotes.includes(character))
-    ) {
+    if (found.has(id) || !isReason(field(entry, 'reason')) || !isOptionalOrLeftOut(entry)) {
       throw new ManifestError('badPermissions')
     }
+    if (!known) throw new ManifestError('unknownPermission', id)
     if (Object.hasOwn(entry, 'hosts')) checkHosts(entry.hosts, id)
-    found.push(id)
+    found.set(id, Object.hasOwn(entry, 'optional'))
   }
-  if (found.includes('llm-jobs-auto') && !found.includes('llm-jobs')) {
+  const auto = found.get('llm-jobs-auto')
+  const jobs = found.get('llm-jobs')
+  if (auto !== undefined && (jobs === undefined || (jobs && !auto))) {
     throw new ManifestError('badPermissions')
   }
+  return value as RequestedPermission[]
+}
+
+// The shape every permission's id has, whichever version of Bifrost brought it.
+function isPermissionID(id: string): boolean {
+  return /^[a-z0-9-]{1,40}$/.test(id)
+}
+
+// A well-formed request for a permission this SDK doesn't know, whose other keys it can't judge.
+function isLaterPermission(entry: Fields): boolean {
+  const id = field(entry, 'id')
+  if (typeof id !== 'string' || !isPermissionID(id) || !isOptionalOrLeftOut(entry)) return false
+  return !permissionIds.some(known => known === id)
+}
+
+function isOptionalOrLeftOut(entry: Fields): boolean {
+  return !Object.hasOwn(entry, 'optional') || entry.optional === true
+}
+
+// The author's reason, 1 to 200 characters on one line, with nothing in it that could hide or pass
+// for Bifrost's own words.
+function isReason(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    within(value.length, manifestRules.reasonLength) &&
+    isPlainText(value) &&
+    !Array.from(value).some(character => manifestRules.quotes.includes(character))
+  )
 }
 
 // Given, hosts is 1 to 10 patterns that parseHost takes as written, each once, so the approval

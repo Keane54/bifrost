@@ -42,7 +42,9 @@ tick for `slack-read` in Heimdall's channel picker, and the hosts `open-links` n
 approval lists. Your module never picks either.
 
 The user can turn any permission off later, and the module keeps running and gets `not-allowed`
-for those calls, so it should still make sense without each one. Some things no module can ever
+for those calls, so it should still make sense without each one. If your module can do without a
+permission altogether, mark it optional, so a Bifrost that hasn't got it yet can still run the
+module (see "Permissions your module can do without"). Some things no module can ever
 do, whatever it asks for, and every approval lists them: access secrets, use the network or read
 files on the Mac, start, read, type into or change a session, change Bifrost's settings, skills,
 hooks or repo trust, or give itself more permissions.
@@ -65,10 +67,13 @@ as `fetch` or `Math.sumPrecise`, is an error, whether the dependency has code or
 doesn't look for packages that patch globals. If you want your own implementation of something,
 define it in your own code, or import it by name from the package that has it and call that.
 
-The host also sets `__bifrostEnvironment` to `{ locale, timeZone }`. Local time in the host is
-already the user's, so `Date` gives local times as you'd expect, but the host has no locale of its
-own, so pass `__bifrostEnvironment.locale` to `Intl` when you format a date or a number. The
-framework doesn't type it, so declare it where you use it:
+Dates, numbers and sorting follow the user without you passing anything: local time is theirs, and
+plain `toLocaleString()`, `localeCompare` and `Intl` use their language and region. Leave the locale
+out or pass `undefined` for that, as in `toLocaleTimeString(undefined, { hour: '2-digit' })`. A
+locale you do pass is used as it is, and an empty list, `[]`, gives US English in Bifrost. If you
+need to know the user's locale, to pick a translation say, the host sets it on
+`__bifrostEnvironment` with the time zone. The framework doesn't type that global, so declare it in
+the file that reads it:
 
 ```ts
 declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }
@@ -212,7 +217,8 @@ The manifest holds this, spread over more lines:
   hyphens, a title and an optional icon from Bifrost's set (see "Building blocks").
 - `permissions` gives each permission a reason of up to 200 characters on one line, with no quote
   marks, as the approval shows it in quotes. Write it for the person deciding. `open-links` can
-  also name `hosts` (see "Links").
+  also name `hosts` (see "Links"), any of them can have `"optional": true` (see "Permissions your
+  module can do without"), and a manifest can ask for 32 at most.
 - `suggests` asks for the model (`opus`, `sonnet` or `haiku`) and the daily cap (1 to 500) of the
   module's jobs. The approval shows both, and the user can change them in Settings > Modules.
 
@@ -235,13 +241,23 @@ Some code it can't vouch for: JavaScript without `checkJs`, a file with `// @ts-
 file a project your `tsconfig.json` references holds, which TypeScript leaves to that project.
 Each of those stops the build with the file named, unless you pass `--allow-unchecked`, which
 builds the module all the same and says it's only partially validated. The check leaves your
-dependencies' code in `node_modules` to them, only trusts global declarations in the module's own
+dependencies' code and declarations to them, only trusts global declarations in the module's own
 folder, so a shared `.d.ts` beside it that declares Node's globals doesn't make them yours, and
 can't see a call through a name worked out while the module runs, such as `bifrost.slack[name]`.
 It judges a `!` or a cast where it's written, so one you keep in a const and only call behind a
 guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
-still stops the build: guard the call itself rather than the const. Whatever gets through, Bifrost
-still refuses a call the host doesn't have when the module runs.
+still stops the build: leave the cast out and guard the call as it is. Whatever gets through,
+Bifrost still refuses a call the host doesn't have when the module runs.
+
+The module config sets `skipLibCheck`, so what's wrong inside a `.d.ts` file isn't reported. Plenty
+of good packages, zod among them, have declarations that name `URL` or `AbortSignal`, which the
+module runtime hasn't got, and you couldn't fix those. Your own code is still checked against them,
+so using `URL` yourself is an error, but a type that isn't there reads as `any`, so what you do
+with a `URL` a package hands you goes unchecked. It covers your own `.d.ts` files as well, so
+a misspelt type in one turns into `any` without a word. Keep your types in `.ts` files, which are
+always checked, and only use a `.d.ts` to describe something that has no types. To check one, run
+`pnpm exec tsc --noEmit --skipLibCheck false` and look for your own files in what it says, or set
+`"skipLibCheck": false` in your `tsconfig.json` if none of your dependencies trips it.
 
 What the check finds only shows while everything it read is the module's own, TypeScript's, the
 framework's, or from a package the module declares and that package's types, as TypeScript's
@@ -310,12 +326,15 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-LIM-001 | `module.js` over 4 MiB |
 | BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
 
-A few of these don't have their words yet, so the text says little or nothing about them for now,
-and `--json` has every detail. With `--json` the command puts one JSON document on stdout and
-nothing else: `schemaVersion`, which only goes up if a reader of this one would misread it, an
-`outcome`, what was built when it was, and `diagnostics`, every finding with every field it has,
-such as a BF-CAP-001's `operation`, `minimum` and `introduced`, so a script or an agent can act on
-the fields without reading the text. The exit code says how it went whichever way you run it: 0
+With `--json` the command puts one JSON document on stdout and nothing else: `schemaVersion`, which
+only goes up if a reader of this one would misread it, an `outcome`, what was built when it was, and
+`diagnostics`, every finding in the same order. Each one has the `message` the text shows, a
+`category`, which is `error`, `warning`, `suggestion` or `message`, and `blocks`, which says whether
+it stops this build, so a BF-CAP-004 is still an `error` under `--allow-unchecked` but doesn't
+block. What you can do about it is in `remedies`, when there's something to say, and each kind has
+fields of its own as well, such as a BF-CAP-001's `operation`, `call`, `minimum` and `introduced`,
+so a script or an agent can act on them without reading the text. In what `fix` gives, `blocks` is
+what a plain `build` would make of it. The exit code says how it went whichever way you run it: 0
 when it built, 1 when it refused, as for a build the type check stopped, 2 for a usage it doesn't
 take, and 3 when the tools themselves went wrong rather than your module, such as TypeScript
 missing.
@@ -403,10 +422,13 @@ function SessionCount() {
 }
 ```
 
-`bifrost` holds every call, `limits` the caps on what each one sends and `onSignal(name, listener)`
-Bifrost's raw signals, for when a hook doesn't fit. "Calls" in
-[`behaviour/modules.md`](behaviour/modules.md) lists every call, what it needs and what each
-refusal code means.
+`bifrost` holds every call, `limits` the caps on what each one sends and on what a panel draws, and
+`onSignal(name, listener)` Bifrost's raw signals, for when a hook doesn't fit. `limits` holds the
+numbers of the Bifrost your module is running on, so size what you send by `limits.notifyBody`
+rather than by 300, and a cap that's raised later is yours without a rebuild. An older Bifrost can
+have a lower cap than the newest one, but never one below the framework baseline's. "Calls" in
+[`behaviour/modules.md`](behaviour/modules.md) lists every call, what it needs and what each refusal
+code means.
 
 Every call so far is in the framework baseline, which every Bifrost that runs modules has, so each
 one is always on `bifrost`. A call that comes in a later Bifrost, say a `bifrost.slack.search`,
@@ -418,6 +440,11 @@ const search = bifrost.slack.search
 const found = search ? await search(query) : searchLoadedMessages(query)
 ```
 
+Keep that shape, with the call in a constant and the constant checked, as it's the one the type
+check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it
+again in a closure, or going by `bifrost.host.revision('slack')`, `'search' in bifrost.slack` or a
+helper of your own, may be just as safe, but the check can't tell and stops with BF-CAP-001.
+
 If you'd rather not keep a fallback, require the revision that brings the call instead.
 `bifrost-module fix --require slack@3 --dry-run` shows the change it would make to
 `bifrost-module.json` and what the type check would find afterwards, and `--apply` makes it. The
@@ -425,19 +452,58 @@ call is always there after that, but a Bifrost older than that revision won't st
 
 `bifrost-module fix` only ever adds or changes the one `requires` entry it was asked for and leaves
 every other entry in the manifest as it was. It changes nothing when the module already counts on
-that revision, whether from `requires`, a permission or the baseline, so running it twice is safe,
-and a revision this framework hasn't got is refused with BF-CAP-002. `--apply` works the change out
-afresh, writes nothing if the manifest changed after it read it, and checks the module again once
-it's written. A script or an agent can preview and apply exactly the same thing: `--dry-run --json`
-gives the change, the diagnostics and a `planId`, and `--apply --plan <planId>` applies that plan
-only if nothing it rests on has changed since, a comment in your code included, so run the dry run
-again when it refuses. A build never changes the manifest itself.
+that revision, whether from `requires`, a permission the module needs or the baseline, so running it
+twice is safe, and a revision this framework hasn't got is refused with BF-CAP-002. `--apply` works
+the change out afresh, writes nothing if the manifest changed after it read it, and checks the
+module again once it's written. A script or an agent can preview and apply exactly the same thing:
+`--dry-run --json` gives the change, the diagnostics and a `planId`, and `--apply --plan <planId>`
+applies that plan only if nothing it rests on has changed since, a comment in your code included, so
+run the dry run again when it refuses. A build never changes the manifest itself.
 
 Whether a call is there says nothing about what the user allowed, so one you've tested for can
 still be refused with `not-allowed`. A hook over a call that isn't there makes no call and reports
 `not-available-yet` in its `error`. `bifrost.host.revision(capability)` gives the revision of a
 capability the Bifrost running your module has, such as `bifrost.host.revision('slack')`, or
 `undefined` when it doesn't have that capability.
+
+### Permissions your module can do without
+
+A Bifrost that doesn't know a permission your manifest asks for won't start the module, as it can't
+tell the user what they'd be allowing. If your module still does something useful without it, say
+so with `optional`:
+
+```json
+"permissions": [
+  { "id": "llm-jobs", "reason": "Summarises your notes." },
+  { "id": "slack-read", "reason": "Adds messages from the channels you choose.", "optional": true }
+]
+```
+
+`optional` only takes `true`, so leave it out for a permission the module needs. `llm-jobs-auto`
+needs `llm-jobs` beside it, and one the module needs can't lean on an optional one. A permission
+this framework doesn't know is refused by name even when it's optional, as it's nearly always a
+typo, so update the framework to ask for a newer one.
+
+It helps to keep four things apart, as each has its own place:
+
+| | Where it is | What it settles |
+| --- | --- | --- |
+| What a Bifrost has | Its host inventory, which `bifrost.host.revision()` reads | Whether a call from after the baseline is on `bifrost` |
+| What your module can't do without | `requires`, and each permission that isn't optional | Whether that Bifrost starts the module, and which calls the type check lets you make without testing for them |
+| What your module asks for | `permissions` in the manifest | What the user is asked about |
+| What the user allowed | Settings > Modules, never the manifest or the inventory | Whether a call is answered or refused with `not-allowed` |
+
+So an optional permission promises your code nothing. A call it covers that came after the baseline
+is still BF-CAP-001 until you test for it or require its revision, and once the call is there it
+can still be refused:
+
+- on a Bifrost without the call, it's `undefined`, so your fallback runs;
+- on a Bifrost that has it where the user hasn't allowed it, it rejects with `not-allowed`.
+
+Requiring the revision as well is fine, but then a Bifrost without it won't start the module, so
+there's not much left for `optional` to do. Every permission there is today came with the baseline,
+so every Bifrost your module can run on knows them all, and `optional` starts to matter with the
+first permission that comes later.
 
 ### Options from a later Bifrost: withOptions()
 
@@ -466,7 +532,9 @@ Asking makes no call, so it's fine on every render, and the call it hands back s
 you pass it. You can name any option that came after the call itself, so one that came with it,
 or a misspelt one, is a type error, and a name that could be either of two, such as a variable typed
 `'cursor' | 'since'`, unlocks neither. Pass a later option without asking and your editor says the
-value isn't assignable to `undefined` or `never`, as that's all the call can count on taking.
+value isn't assignable to `undefined` or `never`, as that's all the call can count on taking. That's
+one of TypeScript's own errors rather than BF-CAP-001, and requiring the revision that brought the
+option doesn't clear it as it would for a whole call, so ask with `withOptions()` either way.
 
 Once a later framework's baseline has `cursor`, every Bifrost your module can run on takes it, so
 `history` takes it directly, but `withOptions('cursor')` still compiles and always hands back the
@@ -810,8 +878,8 @@ checks, so a type error leaves `dist`, and the module in Bifrost, as they were. 
 build found as `pnpm build` does, once until it changes, though a build that went ahead doesn't say
 so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
 long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
-so a `pnpm build` beside it waits up to ten seconds and then stops with exit code 1. It doesn't say
-why yet, but with `--json` the refusal is BF-PUB-001. dev keeps the framework it started with, so
+so a `pnpm build` beside it waits up to ten seconds, then says what's using `dist` and stops with
+exit code 1, which is BF-PUB-001 in `--json`. dev keeps the framework it started with, so
 after you update the framework, TypeScript or Vite, stop it and start it again.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from
@@ -880,7 +948,15 @@ const answer: Answer = (name, args, context) => {
 ```
 
 Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
-answer sees it, as in Bifrost. To run the tests without the build first, use
+answer sees it, as in Bifrost. A run allows every permission the manifest does ask for, optional or
+not, so to see what your module does when the user says no, or turns one off later, name it in
+`denied`:
+
+```ts
+const run = runModule(code, { manifest: readJSON('bifrost-module.json'), denied: ['slack-read'] })
+```
+
+`denied` only takes permissions the manifest asks for. To run the tests without the build first, use
 `pnpm exec bifrost-module test`. Anything after `test` goes to Vitest, such as a file's name to run
 only that file, `-t Summarise` to run only the tests whose names match, or `--watch` to run them
 again whenever you save, apart from the options that would swap the framework's config or the
@@ -898,13 +974,16 @@ const older = runModule(code, {
 ```
 
 That Bifrost turns down a call it hasn't got with `unknown-call`, and one that came after the
-framework baseline isn't on `bifrost` at all there, so your fallback runs without a call. If your
-manifest's `requires` asks for more than it has, the module never starts and `logs` holds the line
-Bifrost's Event log would get, such as
-`finder 1.5.0 incompatible. Requires slack@2 (available: 1).` Pass `inventory: 'none'` to play a
-Bifrost that sends no inventory, and your module's client assumes the baseline. That Bifrost
-doesn't know `requires` either, so a module whose manifest has one never starts there, and `logs`
-holds the text its Load turns the manifest down with.
+framework baseline isn't on `bifrost` at all there, so your fallback runs without a call. That
+Bifrost keeps its own limits too, and `sampleAnswers` leaves out any field it didn't have yet. If
+your manifest's `requires` asks for more than it has, the module never starts and `logs` holds the
+line Bifrost's Event log would get, such as
+`finder 1.5.0 incompatible. Requires slack@2 (available: 1).` It's the same for a permission your
+module needs that it doesn't know, which reads `Asks for slack-read (unavailable).`, but an optional
+one doesn't stop the module, so that's how to try the fallback. Pass `inventory: 'none'` to play a
+Bifrost that sends no inventory, and your module's client assumes the baseline. That Bifrost doesn't
+know `requires` or `optional` either, so a module whose manifest has one never starts there, and
+`logs` holds the text its Load turns the manifest down with.
 
 ### Where the harness differs from Bifrost
 
@@ -1062,57 +1141,3 @@ bundler's findings and out of the type check's are all built on the Vite build, 
 give every one of them up: a module's build would take in files, workers and
 `new URL(..., import.meta.url)` it refuses today, and its findings could show what's in a file
 outside the module.
-
-### Going back to node:test in the scaffold
-
-A new module runs its tests with Vitest through `bifrost-module test`. If the scaffold ever has to
-go back to Node's own test runner, put the scaffold's own files back as they were before it moved.
-That's a change forward rather than a revert, so the framework, the Vite build and every fix since
-stay as they are, the input rule's and the guard's among them.
-`docs/rollback/back-to-node-test.patch` holds that change for the six files the move touched, the
-other way round, so from the repo's root, with a clean tree (commit or put aside anything changed or
-staged first), on a branch of main:
-
-```sh
-git switch -c back-to-node-test main
-git apply --3way docs/rollback/back-to-node-test.patch
-git commit -m "feat(create-module): scaffold modules on node:test again"
-```
-
-It puts back the template's test on `node:test`, `pnpm test` as
-`bifrost-module build && node --test 'test/*.test.ts'`, Vitest out of a new module's
-`devDependencies` and versions.ts, and the seed back to resolving the scaffold without installing
-it. The clean-machine test reads the Vitest pin from the module it scaffolds, so with no pin it
-runs the module's test on Node's runner, and needs no change. On the tree the patch was made from
-it applies as it is, and on a later main `git apply --3way` merges it with any change main has made
-to those files since. If main changed the same lines, it stops and marks the conflicts in the files
-it names: resolve each one so main's change and the patch's both stay, `git add` the files and then
-commit. To stop there instead, run `git reset --merge`, which takes the half-applied patch back out
-and leaves main's commits and any changes you hadn't staged alone, then `git switch main` and
-`git branch -D back-to-node-test`. Until the reset, `git switch main` is refused, as the conflicts
-are still in the index.
-
-Two docs still say tests run on Vitest: the scaffold's README, under `pnpm test`, and the paragraph
-on testing earlier in this guide, so change those to Node's test runner as well. Then, from the
-repo's root:
-
-```sh
-pnpm --dir modules install --frozen-lockfile --prefer-offline
-pnpm --dir modules seed-offline
-pnpm --dir modules test
-```
-
-The workspace's lockfile doesn't change, as the workspace has always had Vitest, and the seed needs
-the network, as it has to fill pnpm's cache for the scaffold as it is now. Nothing here touches the
-module client, so the SameBundle fixture stays as it is and needs no rebuild.
-
-A module scaffolded before the change pins Vitest and runs `bifrost-module test`, and it keeps
-working, as the framework still has that command. To move one onto Node's test runner as well, as
-a new module would be, make three changes:
-
-1. In `package.json`, set the test script back to
-   `"test": "bifrost-module build && node --test 'test/*.test.ts'"`.
-2. In each test file, import `test` from `node:test` and `assert` from `node:assert/strict` in
-   place of `vitest`'s `expect` and `test`, and write `expect(a).toEqual(b)` as
-   `assert.deepEqual(a, b)` and `expect(a).toBe(b)` as `assert.equal(a, b)`.
-3. Run `pnpm remove vitest`.

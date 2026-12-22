@@ -1,12 +1,12 @@
 # The capability specs
 
 Everything a module can ask Bifrost for is a capability: its own storage, notifications, Bifrost's
-data, module jobs, Discuss, Slack and links. Each one is described once, in a JSON spec in this
-folder, and the generator here writes the Swift that Heimdall checks and answers calls with and the
-TypeScript the module framework hands authors, so both sides read a call by the same rules. This is
-a private package in the module workspace that's never published, and Bifrost never reads a spec
-while it runs: the generated code is committed, and Swift's check is the only one that counts at
-run time.
+data, module jobs, Discuss, Slack, links and the blocks it draws with. Each one is described once,
+in a JSON spec in this folder, and the generator here writes the Swift that Heimdall checks and
+answers calls with and the TypeScript the module framework hands authors, so both sides read a call
+by the same rules. This is a private package in the module workspace that's never published, and
+Bifrost never reads a spec while it runs: the generated code is committed, and Swift's check is the
+only one that counts at run time.
 
 `docs/behaviour/modules.md` describes the calls as a module sees them, and "Specs and services"
 there covers how Heimdall's side fits around the generated code.
@@ -39,7 +39,8 @@ makes every output, checks them as a set, and writes each generated file that is
 make, the lock among them, through a temporary file that's renamed into place once they're all
 written, and removes any file in a generated folder that nothing makes any more. A rename swaps a
 whole file in, so a run that fails partway leaves every file as it was or as it should be, and
-says how many it wrote, which another run finishes. `--check` writes nothing and fails with each
+says how many it wrote, which another run finishes. When the change adds a call or a capability it
+ends with the files that still need changing by hand. `--check` writes nothing and fails with each
 file that's stale, which is the `capabilities` step of `scripts/check.sh`, so CI fails when
 someone edits a spec and forgets to generate.
 
@@ -75,12 +76,13 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | File | What's in it |
 | --- | --- |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that checks the module is on and has the call's permission, hands it to that capability's service and drops the answer if either went while it waited; `CapabilityServices`, which holds a service for every capability with calls or permissions, with `all` to walk them in order; and `HostInventory.current`, what this build implements, with each capability at the lock's revision, each call's arg keys and each `client` limit, the value the catalogue holds as its inventory |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
+| `Packages/Bifrost/Tests/HeimdallTests/Model/UI.generated.swift` | `ui.json`'s blocks, icons and caps, which `BlocksTests` holds the handwritten `Blocks.swift` and `ModuleLimits.swift` to |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it, and an option that came after its call and the baseline only through `withOptions` (see "The baseline and the client") |
-| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's title, revision and permissions, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
+| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's title, revision, permissions and `client` limits, each with the values it has had, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
-| `modules/framework/src/client/generated/baseline.ts` | What the SDK knows before it reads a host's inventory: `CapabilityName`, every capability a module can ask `bifrost.host` about, the inventory schema it reads, and the framework baseline in the inventory's shape, which it assumes for a host that sends none |
+| `modules/framework/src/client/generated/baseline.ts` | What the SDK knows before it reads a host's inventory: `CapabilityName`, every capability a module can ask `bifrost.host` about, the inventory schema it reads, and what it assumes for a host that sends none: the framework baseline's calls in the inventory's shape, and `baselineLimits`, each `client` limit at the baseline, with `limitCapabilities` saying whose entry in the inventory gives it |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, the keys sample-data.json takes, and `hostInventory`, which is the catalogue's |
 | `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface, policy and the revision that brought each item |
@@ -115,8 +117,8 @@ is the smallest that still has a bit of everything.
 | `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way |
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
-| `enums` | Named lists of strings, such as a session's states |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
+| `enums` | Named lists of strings, such as a service's levels. One that can gain values is `{"values": [...], "open": true}`, such as a session's states: its TypeScript type takes any string beside the known ones, so a module has to handle one it doesn't know, and only an answer can hold it, never an arg |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each a map of field names to values |
@@ -124,6 +126,16 @@ is the smallest that still has a bit of everything.
 | `samples` | Named sample-data.json contents the examples run on |
 | `examples` | Calls in sample mode, each with the answer or the refusal it gives |
 | `caps` | The rows in the docs' call caps table, a capability's in its spec and the router's own in `core.json`, each the cap's name and its value as text, where `{limitName}` stands for that limit as the docs write it, such as "1 MiB" or "10 min" |
+
+`ui.json` is the one spec with these three keys and with no calls or permissions, so it has no
+service. The Swift and the TypeScript that check and draw blocks are written by hand, and tests on
+both sides hold them to it.
+
+| Key | What it holds |
+| --- | --- |
+| `blocks` | Each building block's `props`, the ones that are `required`, the two or more it needs `exactlyOne` of, and the `children` it takes: `none`, `text` or `blocks`. A prop is `"bool"`, `"icon"`, `"handler"`, `"cards"`, `"link"` or `"slackRef"`, or one of `{"text": "<limit>"}`, with `"lines": true` to let new lines in, `{"line": [a, b]}`, `{"int": [a, b]}`, `{"choice": [...]}` and `{"options": [a, b]}` |
+| `icons` | The icons a block or a panel can name |
+| `signals` | What each signal hands a module: `"null"`, `"string"`, `{"list": "string"}` or an object of keys, where one that isn't always there says `"optional": true` and one that's only ever true is `{"only": true}` |
 
 A call takes `client`, its signature in the framework as `name(arg, arg, { arg, arg })`, its `args`,
 its `answer` (a value, or `"null"` for a call that answers `null`), a `doc`, its `table` (the Answer
@@ -160,6 +172,27 @@ Values, in args, answers and fields, are one of these:
 An arg can also say `optional`, a `default` it takes when it's left out, and `target`, the
 permission whose chosen targets it has to be one of. `null` is never the same as leaving an arg
 out, so a `null` the call doesn't take is `bad-input`, on both sides.
+
+The router checks the one arg with a `target` against what the user chose, so the checker won't let
+a call forget it. Where the call's permission has a target with a `format`, an arg of that format
+has to say `"target": "<that permission>"`, and it can't be `optional`, as nothing would check a
+call that leaves it out. An arg that only holds the format somewhere inside, in a list, a
+`nullable`, a map's key or a type's field, can't have a target, so take the value as an arg of its
+own. A permission some call needs can't have a target without a `format` either. If an arg really
+is safe without the check, such as a second channel in one call whose service checks it itself, say
+so and say why:
+
+```json
+"place": { "format": "channel", "target": null,
+           "whyNoTarget": "SlackService holds it to the chosen channels itself." }
+```
+
+The reason can be a list of lines, like a `doc`. It goes into the lock under the call's policy and
+the run lists it under "Needs review", and changing its words later takes a revision and a review of
+its own. It's only for a new arg: one that already had a target keeps it (see "What earns a
+revision"). The checker goes by the format's name, so it can't tell when a call takes a channel as
+plain text, which is why an id a user chooses always gets a format, and `SlackService` checks the
+channel again whatever the router did.
 
 A pattern is a run of ASCII characters and classes of ASCII ranges, each with an optional count,
 `{n}`, `{n,m}` or the name of a range limit, as in `"[a-z0-9._-]{storageKey}"`. Nothing else is
@@ -207,13 +240,14 @@ the same order of checks, in Bifrost and in an author's tests.
 A module that's already installed has to keep working, so `wire.lock.json` holds, for `core.json`
 and for each capability, its revision, a SHA-256 of everything about it a module could notice, the
 surface a change is compared on, and the revision that brought each item a module can notice: each
-call and each of its args, refusal code, enum value, type field, limit and permission, and the
-core's codes, limits and buckets. A capability's fingerprint covers its surface, which is what its
-calls take and give, with the kind and unit of each limit they name, and its policy: each
-permission's tier and target, each call's bucket, secret filter and fit, each of its own limits
-with its kind, unit, `time` and `reviewOnly`, and its buckets. The core's covers its own refusal
-codes, the host's codes, its limits and its buckets, which hold the cap every module's calls run
-under.
+call and each of its args, refusal code, enum value, type field, limit, permission, block, prop, a
+prop's choice, icon, signal and signal's key, and the core's codes, limits and buckets. A
+capability's fingerprint covers its surface, which is what its calls take and give, with the kind
+and unit of each limit they name, and its policy: each permission's tier and target, each call's
+bucket, secret filter and fit, with the reason for any arg that skips its target, each of its own
+limits with its kind, unit, `time` and `reviewOnly`, and its buckets. The core's covers its own
+refusal codes, the host's codes, its limits and its buckets, which hold the cap every module's calls
+run under.
 
 Wording isn't what a module relies on, so docs, titles, refusal messages, the core's included,
 examples, `client`, `sdk` and `swift` names, the `caps` rows and a call's `sample`, which only
@@ -234,47 +268,59 @@ a new one comes in at the new revision, which is where the docs' "since" notes c
 running the generator again changes nothing, taking the whole change back gives the base's lock
 back byte for byte, and a branch that's behind is planned against where it left main.
 
+The lock's own form is its `lockVersion`, 3 today. The generator still reads form 2, which had no
+blocks, icons, signals or open enums, and since each of those is left out where there are none, an
+entry that hasn't changed keeps the fingerprint form 2 gave it. An older form is turned into today's
+as data, and nothing from an old commit is ever run.
+
 ### What earns a revision
 
 A revision says something a module or its user could notice has changed: a new call, arg, field,
 enum value, refusal code, limit or permission, an arg or cap that takes more, or a change of
-policy. Some changes would break a module, and the generator refuses them whatever else changes:
-a call, arg, answer field, type, format, enum value, permission or refusal code that goes; an arg
+policy. Some changes would break a module, and the generator refuses them whatever else changes: a
+call, arg, answer field, type, format, enum value, permission or refusal code that goes; an arg
 that has to be there now; an arg that takes less than it did, such as a smaller range or text cap;
-a changed pattern or default; an answer of another shape, down to the kind and value of a limit it
-names;
-a new value in an enum an answer can give, directly or through a type, a list or a map, as an
-installed module may handle each value it knew and nothing else, though an enum only args take can
-gain one; a permission's target that allows fewer than it did, as saved grants can already hold as
-many as the old limit allowed, so a lower one needs a migration for saved grants first, which is a
-change of its own, and so does any other change to a target, such as how it's chosen, or a
-permission that gains or loses one, as each changes what a saved grant means; a limit only the
-policy holds that's gone, which a rename is too, as nothing maps the old name to the new, or that
-allows less, unless it's `reviewOnly`, read the way it means it, so a lower value
-such as a smaller `storageBytes`, a range narrower at either end such as `dailyCapRange` going from
-1 to 500 to 1 to 400, which would also stop a saved manifest or setting outside it from loading, a
-shorter `"allowed"` time such as `jobWait`, or a longer `"wait"` such as `discussCooldown`, and one
-whose kind, unit or `time` changes, or that becomes `reviewOnly`; or a rate that lets a call be made
-less often, as a module paced to the old one
-would be refused more, whether a bucket gets a smaller burst or a slower refill, such as
-`notifyBurst` going from 10 to 9 or `notifyRefill` from 6s to 7s, or a call moves to a bucket
-that allows fewer, to one where it had none of its own, or to one another call already takes from,
-so the two share it. A bucket's limits are compared by value, and a refill of another kind counts
-as fewer. In `core.json` that's a code of the core's or the
-host's that goes, or a limit or bucket that goes or allows less, such as a lower `callsPerSecond`.
-A spec that goes is refused too.
+an arg that had a `target` and has none now, whether the key went, it's `null` with a reason or the
+arg changed shape, or whose target names another permission, as either would let a module past what
+the user chose; a changed pattern or default; an answer of another shape, down to the kind and
+value of a limit it names; a new value in an enum an answer can give, directly or through a type, a
+list or a map, as an installed module may handle each value it knew and nothing else, though an
+enum only args take can gain one, and so can an open one, which can't be closed again; a
+permission's target that allows fewer than it did, as saved grants can already hold as many as the
+old limit allowed, so a lower one needs a migration for saved grants first, which is a change of its
+own, and so does any other change to a target, such as how it's chosen, or a permission that gains
+or loses one, as each changes what a saved grant means; a limit only the policy holds that's gone,
+which a rename is too, as nothing maps the old name to the new, or that allows less, unless it's
+`reviewOnly`, read the way it means it, so a lower value such as a smaller `storageBytes`, a range
+narrower at either end such as `dailyCapRange` going from 1 to 500 to 1 to 400, which would also
+stop a saved manifest or setting outside it from loading, a shorter `"allowed"` time such as
+`jobWait`, or a longer `"wait"` such as `discussCooldown`, and one whose kind, unit or `time`
+changes, or that becomes `reviewOnly`; or a rate that lets a call be made less often, as a module
+paced to the old one would be refused more, whether a bucket gets a smaller burst or a slower
+refill, such as `notifyBurst` going from 10 to 9 or `notifyRefill` from 6s to 7s, or a call moves to
+a bucket that allows fewer, to one where it had none of its own, or to one another call already
+takes from, so the two share it. A bucket's limits are compared by value, and a refill of another
+kind counts as fewer. In `core.json` that's a code of the core's or the host's that goes, or a limit
+or bucket that goes or allows less, such as a lower `callsPerSecond`. A spec that goes is refused
+too.
+
+`ui.json` is held to the same idea, so whatever a module drew still draws and whatever it heard it
+still hears: a block, prop, choice, icon, signal or signal's key can't go, a prop can't take less,
+change type or become one the block can't do without, a block can't hold something else, and a key
+that was always there can't become optional.
 
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so
-both commands list it under "Needs review" for a person to look at: a permission's tier, a call's
-secret filter or fit, or a `reviewOnly` limit no arg, answer, type or bucket names, such as the
-default daily cap on jobs or when storage writes to disk. A change of unit on a limit an arg,
-answer or type names is listed there too: each form measures in its own way, whatever the unit
-says, so no module can tell, but the unit is what the docs say the limit counts. Such a limit
-can't change its kind on its own, as the checker holds each form to a value or a range limit, so
-it only changes with the forms that name it, which are compared like any other. A rate or limit
-that only allows more, such as a bigger burst, a call moved to a more generous bucket of its own
-or a wider range, needs no review.
+both commands list it under "Needs review" for a person to look at: an enum that's open now, a
+permission's tier, a call's secret filter or fit, or a `reviewOnly` limit no arg, answer, type or
+bucket names, such as the default daily cap on jobs or when storage writes to disk. An arg that
+skips its permission's target is listed there with its reason, in a new call or a new capability
+too. A change of unit on a limit an arg, answer or type names is listed there too: each form
+measures in its own way, whatever the unit says, so no module can tell, but the unit is what the
+docs say the limit counts. Such a limit can't change its kind on its own, as the checker holds each
+form to a value or a range limit, so it only changes with the forms that name it, which are compared
+like any other. A rate or limit that only allows more, such as a bigger burst, a call moved to a
+more generous bucket of its own or a wider range, needs no review.
 
 The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
 left it, rather than the checkout's own, which a change could rewrite to match itself. The
@@ -366,10 +412,26 @@ Nothing was written. Undo these changes, or add the new call or limit beside the
 so you keep the range, and where a call really has to work another way, add a new call beside it.
 
 Now say another branch lands its own slack 2, `slack.reactions`, first. Bring your branch up to
-date with main, by merging it in or with Update branch, and run the generator again: it plans
-against the new main, so reactions keeps 2 and search moves to 3. Where git shows a conflict in
-`wire.lock.json` or a generated file, take main's side and run the generator rather than picking
-either revision by hand, and push, so CI checks the result against the new base.
+date with main and run the generator again, so it plans against the new main: reactions keeps 2
+and search moves to 3. If main went in without a conflict, or with Update branch, the plain command
+does it, as your branch's last commit then has main in it.
+
+If the merge stops on a conflict, which it usually does in `wire.lock.json`, don't pick either
+revision by hand. Settle the specs first, keeping both changes, then take main's side of the lock
+and of any generated file that conflicts, and name the main you're merging as the base:
+
+```sh
+git checkout --theirs modules/protocol/wire.lock.json
+node modules/protocol/generate.ts --base MERGE_HEAD
+```
+
+Leaving the base out there gives the wrong answer, and `--check` agrees with it. Until you commit
+the merge your last commit is still the old one, so the generator plans against the main you first
+branched from and gives search the 2 that reactions already has. It should say `slack 2 -> 3`.
+Commit the merge with what it wrote, run `node modules/protocol/generate.ts --check`, which now
+finds the new main without being told, and push, so CI checks the result against the new base. When
+you rebase onto `origin/main` instead, the plain command is right during a conflict too, though
+main's side is then `--ours`.
 
 When a call has to change in a way the rules refuse, add its replacement beside it and keep the old
 one working through an adapter in the service, so installed modules get the same answers, defaults
@@ -555,7 +617,9 @@ but slack-read, so both need telling. On the framework's side `parseCall`, `call
 `refusalTexts`, `refusalCodes` and `limits` come from the generated index files, so the call only
 needs its place in `sampleAnswers` in `testing/sample.ts`, and in `bifrost` in `client/calls.ts`
 where that capability's calls are listed one by one, which the catalogue's test holds to the path
-the catalogue gives it. The harness checks a call's target with
+the catalogue gives it. Any type or enum the spec gains needs exporting from `client/calls.ts` and
+`client/index.ts`, so an author can name what a call gave them, and a framework test fails for one
+that isn't. The harness checks a call's target with
 `channelOf` in `testing/call-args.ts`, which is written by hand, so a new call that reads a channel,
 or names any other target, needs it there too.
 
@@ -564,3 +628,7 @@ A brand new capability needs a spec, its place in `core.json`'s list (and any ne
 or hand-written. `CapabilityServices` gets a field for it from the spec, so the compiler won't
 build until the core's `services` and `CapabilityServices.samples` hand it its service and its
 sample.
+
+You needn't remember all that, as a run that adds a call or a capability ends with the files it
+still needs changing by hand. It can't tell which you've already done, so it names them each time
+until the change is on main.

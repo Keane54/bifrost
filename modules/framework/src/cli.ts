@@ -207,9 +207,10 @@ async function main(command: Command): Promise<number> {
     const folder = relative(root, built.out)
     const { bytes, codeSha256, validation, diagnostics, findings } = built
     if (command.json) {
-      const { format } = await formatter()
+      const { format, capabilities } = await formatter()
       const fields = { outcome: 'built', out: folder, bytes, codeSha256, validation }
-      console.log(format.formatJSON({ diagnostics, findings }, fields))
+      const options = { capabilities, allowUnchecked: command.allowUnchecked }
+      console.log(format.formatJSON({ diagnostics, findings }, fields, options))
       return exitCodes.done
     }
     await show(diagnostics, findings)
@@ -251,7 +252,7 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
   if (command.json) {
     const shown = changed.map(change => ({ file: change.file, diff: format.formatDiff(change) }))
     const report = { ...fields, ...(changes === undefined ? {} : { changes: shown }) }
-    console.log(format.formatJSON({ diagnostics, findings }, report))
+    console.log(format.formatJSON({ diagnostics, findings }, report, { capabilities }))
     return code
   }
   const report = { ...fields, diagnostics, findings, changes: changed }
@@ -289,6 +290,7 @@ async function dev(
 ): Promise<number> {
   const { startDev } = await import('./dev/dev.ts')
   const { format, capabilities } = await formatter()
+  const options = { capabilities, allowUnchecked: command.allowUnchecked }
   // The session works from the module folder's real path, so the out folder is named from it.
   const real = realpathSync.native(root)
   let shown = ''
@@ -300,7 +302,7 @@ async function dev(
       shown = ''
       if (command.json) {
         const fields = { outcome: failure.outcome, ...stamp }
-        console.log(JSON.stringify(format.machineReport(failure.json, fields)))
+        console.log(JSON.stringify(format.machineReport(failure.json, fields, options)))
         return
       }
       if (failure.message !== '') console.error(failure.message)
@@ -326,7 +328,8 @@ async function dev(
         changed,
         timings,
       }
-      console.log(JSON.stringify(format.machineReport({ diagnostics, findings }, fields)))
+      const line = format.machineReport({ diagnostics, findings }, fields, options)
+      console.log(JSON.stringify(line))
       return
     }
     const text = format.formatText({ diagnostics, findings }, { capabilities })
@@ -335,15 +338,23 @@ async function dev(
   }
   const session = await startDev({ root, allowUnchecked: command.allowUnchecked, report })
   await new Promise<void>(resolve => {
-    // Either signal stops the session, and both go back to Node's own handling at once, so a
-    // Ctrl-C after a TERM, or a second Ctrl-C, ends the process while it stops.
-    const stop = () => {
-      process.off('SIGINT', stop)
-      process.off('SIGTERM', stop)
-      resolve()
+    // The first signal stops the session and the second ends the process as it would any other, so
+    // a Ctrl-C after a TERM, or a second Ctrl-C, doesn't wait for a build. It keeps listening until
+    // the second, as two can be waiting by the time a busy session looks, and one that had stopped
+    // listening after the first would never see the other.
+    let stopping = false
+    const onSignal = (signal: NodeJS.Signals) => {
+      if (!stopping) {
+        stopping = true
+        resolve()
+        return
+      }
+      process.off('SIGINT', onSignal)
+      process.off('SIGTERM', onSignal)
+      process.kill(process.pid, signal)
     }
-    process.on('SIGINT', stop)
-    process.on('SIGTERM', stop)
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
   })
   await session.close()
   return exitCodes.done
@@ -378,11 +389,13 @@ async function failed(error: unknown, command: Command): Promise<number> {
   const failure = failureOf(error)
   const code = failure.refused ? exitCodes.refused : exitCodes.internal
   if (command.json) {
-    const { format } = await formatter()
-    console.log(format.formatJSON(failure.json, { outcome: failure.outcome }))
+    const { format, capabilities } = await formatter()
+    const allowUnchecked = 'allowUnchecked' in command && command.allowUnchecked
+    const options = { capabilities, allowUnchecked }
+    console.log(format.formatJSON(failure.json, { outcome: failure.outcome }, options))
     return code
   }
-  // A refusal whose words aren't approved yet has none, and says nothing here, as --json has it.
+  // A refused bundle with no heading has its findings to show and nothing of its own to say.
   if (failure.message !== '') console.error(failure.message)
   await show(failure.text.diagnostics, failure.text.findings)
   return code

@@ -48,10 +48,9 @@ const projects = [
       name: 'capcheck',
       root: 'capcheck',
       ...packageTests,
-      // The slowest test takes about 3 s on a quiet machine and the slowest set-up about 1.5 s,
-      // and both take several times that under load, so 30 s only stops a hang.
+      // The slowest test takes about 1.5 s on a quiet machine, and several times that under load,
+      // so 30 s only stops a hang.
       testTimeout: 30_000,
-      hookTimeout: 30_000,
     },
   },
   {

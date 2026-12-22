@@ -121,9 +121,19 @@ function row(rows: string[], first: string): string {
   return found
 }
 
+// The rows of a table that today's has too, by their first cell, without the args that came later,
+// so a new call, code, cap or arg isn't a difference and anything else is.
+function known(rows: string[], today: string[]): string[] {
+  const first = (line: string) => line.split(' | ')[0]
+  const names = new Set(today.map(first))
+  const laterArg = /,? optional `\w+` \(since [\w-]+ \d+\)/g
+  return rows.filter(line => names.has(first(line))).map(line => line.replace(laterArg, ''))
+}
+
 test('theTablesMatchTodaysText', () => {
-  const tables = docsTables(loadSpecs(protocol), lockIn(protocol), loadReleases(protocol))
-  assert.deepEqual(tables.calls, todaysCalls)
+  const specs = loadSpecs(protocol)
+  const tables = docsTables(specs, lockIn(protocol), loadReleases(protocol))
+  assert.deepEqual(known(tables.calls, todaysCalls), todaysCalls)
 
   // The rows follow refusalOrder, as CallRefusal does, so not-available-yet comes before
   // no-sample-data rather than last, and bifrost-job-cap-reached came with jobs 2.
@@ -135,12 +145,12 @@ test('theTablesMatchTodaysText', () => {
     0,
     '| `bifrost-job-cap-reached` | Daily module job cap reached. (since jobs 2) |',
   )
-  assert.deepEqual(tables.refusals, refusals)
+  assert.deepEqual(known(tables.refusals, refusals), refusals)
 
   // The call rows left the Caps table for one of their own, with core.json's first and then each
   // spec's together, and the cap for all modules came with jobs 2.
   const cap = (name: string) => row(todaysCallCaps, name)
-  assert.deepEqual(tables['call-caps'], [
+  const caps = [
     '| Cap | Value |',
     '| --- | --- |',
     cap('Calls per module'),
@@ -153,14 +163,30 @@ test('theTablesMatchTodaysText', () => {
     '| Module jobs for all modules | 200 a day unless set (1 to 1,000, since jobs 2) |',
     cap('A Discuss request'),
     cap('Discuss session ids remembered'),
-  ])
+  ]
+  assert.deepEqual(known(tables['call-caps'], caps), caps)
 
   // The release table has a column for the core and each capability, and the framework 1
-  // baseline first, at what the first release with the module host ships.
+  // baseline first, at what the first release with the module host ships, where a capability that
+  // came later has a dash.
+  const shipped = {
+    storage: 1,
+    notify: 1,
+    'bifrost-data': 2,
+    jobs: 2,
+    discuss: 1,
+    slack: 1,
+    links: 1,
+    ui: 1,
+  }
+  const baseline = new Map<string, number>(Object.entries(shipped))
+  const columns = specs.specs.map(spec => spec.capability)
+  assert.deepEqual(new Set([...columns, ...baseline.keys()]), new Set(columns))
+  const line = (cells: unknown[]) => `| ${cells.join(' | ')} |`
   assert.deepEqual(tables.releases.slice(0, 3), [
-    '| Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-    '| Framework 1 baseline | - | 1 | 1 | 1 | 2 | 1 | 1 | 1 |',
+    line(['Bifrost', 'core', ...columns]),
+    line(['---', '---', ...columns.map(() => '---')]),
+    line(['Framework 1 baseline', '-', ...columns.map(name => baseline.get(name) ?? '-')]),
   ])
 })
 

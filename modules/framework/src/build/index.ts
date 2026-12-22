@@ -10,7 +10,13 @@ import type { BuildModuleOptions, Built, BundleOptions } from './module-build.ts
 export type { Validation } from './check.ts'
 export { CheckError } from './check.ts'
 export { BuildError, sha256 } from './files.ts'
-export type { Manifest, ManifestRefusal, PermissionId, Requires } from './manifest.ts'
+export type {
+  Manifest,
+  ManifestRefusal,
+  PermissionId,
+  RequestedPermission,
+  Requires,
+} from './manifest.ts'
 export {
   checkManifest,
   checkRequires,

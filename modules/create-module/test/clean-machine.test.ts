@@ -325,6 +325,7 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
       introduced: 1,
       source: 'baseline',
       manifest: 'bifrost-module.json',
+      call: 'bifrost.slack.channels',
       fixes: ['guard', 'raise-minimum'],
     },
   )
@@ -374,24 +375,18 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   }
 
   // The module's test runs with its own Vitest, at the scaffold's pin, through bifrost-module test
-  // and the framework's config, as the module has none of its own. The pin is read from the module,
-  // which scaffold.test.ts holds to versions.ts, so the module guide's way back to node:test, which
-  // puts the scaffold's own files back as they were, leaves this test needing no change: with no
-  // pin, the module's test runs on Node's own runner and only has to pass.
-  const pin = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).devDependencies?.vitest
+  // and the framework's config, as the module has none of its own.
   const tested = await run('pnpm', ['test'], folder, env)
-  if (pin !== undefined) {
-    const vitest = JSON.parse(
-      readFileSync(join(folder, 'node_modules', 'vitest', 'package.json'), 'utf8'),
-    )
-    assert.equal(vitest.version, pin)
-    assert.deepEqual(
-      readdirSync(folder).filter(name => /^vite(?:st)?\.config\./.test(name)),
-      [],
-    )
-    assert.match(tested, new RegExp(`RUN {2}v${String(pin).replaceAll('.', '\\.')} `))
-    assert.match(tested, /Test Files {2}1 passed \(1\)/)
-  }
+  const vitest = JSON.parse(
+    readFileSync(join(folder, 'node_modules', 'vitest', 'package.json'), 'utf8'),
+  )
+  assert.equal(vitest.version, versions.vitest)
+  assert.deepEqual(
+    readdirSync(folder).filter(name => /^vite(?:st)?\.config\./.test(name)),
+    [],
+  )
+  assert.match(tested, new RegExp(`RUN {2}v${versions.vitest.replaceAll('.', '\\.')} `))
+  assert.match(tested, /Test Files {2}1 passed \(1\)/)
   // The bundler reads the module's tsconfig too, extends and all, and only warns if it can't
   // follow it, so the build has to say nothing about it.
   const building = await attempt('pnpm', ['build'], folder, env)
@@ -563,6 +558,102 @@ describe('inside another workspace', () => {
       assert.deepEqual(readdirSync(outer).sort(), ['mods', 'package.json', 'pnpm-workspace.yaml'])
     },
   )
+})
+
+// A module made from the packed packages, with a dependency from fixtures/ whose declarations name
+// URL without bringing it along, as zod's do. A module can't fix a dependency's declarations, so
+// they're left to it, while the module's own use of something the runtime lacks still stops the
+// build, and what a package's types bring into the whole program is still seen.
+describe("a dependency's own declarations", () => {
+  let root = ''
+  let folder = ''
+  let env: NodeJS.ProcessEnv = {}
+  let installed: string[] = []
+  const fixtures = join(import.meta.dirname, 'fixtures')
+  const code = (lines: string[]) =>
+    writeFileSync(join(folder, 'src', 'dependency-check.ts'), `${lines.join('\n')}\n`)
+  // A build with what it reported, from its JSON.
+  const build = async () => {
+    const done = await attempt('pnpm', ['exec', 'bifrost-module', 'build', '--json'], folder, env)
+    const report = JSON.parse(done.stdout)
+    // A file in a package goes by the package's name, as pnpm's path to it holds this machine's.
+    const place = (file: string) =>
+      file
+        .split('/node_modules/')
+        .at(-1)
+        ?.replace(/\/[^/]*$/, '')
+    const found = report.diagnostics.map((each: { code: string; api?: string; file: string }) =>
+      [each.code, each.api, each.file.startsWith('src/') ? each.file : place(each.file)]
+        .filter(Boolean)
+        .join(' '),
+    )
+    return { ok: done.ok, outcome: report.outcome, validation: report.validation, found }
+  }
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+    env = environment(root)
+    folder = join(root, 'with-dependency')
+    await scaffoldFrom(packedPackages(), root, folder, env)
+    installed = [`file:${join(fixtures, 'url-types')}`, `file:${join(fixtures, 'dom-types')}`]
+    await run('pnpm', ['add', '--offline', ...installed], folder, env)
+    // Everything src holds is checked, so the entry only has to reach the probe for the bundle.
+    const entry = join(folder, 'src', 'module.tsx')
+    writeFileSync(entry, `import './dependency-check'\n${readFileSync(entry, 'utf8')}`)
+  }, 180_000)
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  test('a module that uses one naming URL type-checks and builds', {
+    timeout: 60_000,
+  }, async () => {
+    code(["import { text } from 'url-types'", 'console.log(text(1))'])
+    await run('pnpm', ['typecheck'], folder, env)
+    assert.deepEqual(await build(), {
+      ok: true,
+      outcome: 'built',
+      validation: 'full',
+      found: [],
+    })
+  })
+
+  test("the module's own use of what the runtime lacks stops it", { timeout: 60_000 }, async () => {
+    code([
+      "import { text } from 'url-types'",
+      "console.log(text(new URL('https://example.com')), Math.sumPrecise([1]))",
+    ])
+    const file = 'src/dependency-check.ts'
+    assert.deepEqual(await build(), {
+      ok: false,
+      outcome: 'refused',
+      validation: undefined,
+      found: [`TS2304 ${file}`, `BF-CAP-006 Math.sumPrecise ${file}`],
+    })
+  })
+
+  test("the module's own or an imported implementation is fine", { timeout: 60_000 }, async () => {
+    code([
+      "import { structuredClone } from 'url-types'",
+      'class URL {',
+      '  readonly href: string',
+      '  constructor(href: string) {',
+      '    this.href = href',
+      '  }',
+      '}',
+      "console.log(structuredClone({ at: new URL('https://example.com').href }))",
+    ])
+    assert.deepEqual((await build()).found, [])
+  })
+
+  test('types it brings into the whole program are still seen', { timeout: 60_000 }, async () => {
+    code(["import { title } from 'dom-types'", "console.log(title(), fetch('x'))"])
+    const { ok, found } = await build()
+    assert.equal(ok, false)
+    // React's own types name the browser's too, once something has brought them in.
+    assert.deepEqual(found, [
+      'BF-CAP-005 @types/react',
+      'BF-CAP-005 dom-types',
+      'BF-CAP-006 fetch src/dependency-check.ts',
+    ])
+  })
 })
 
 // The packed command's build, a programmatic build through the packed build entry, fix's dry run

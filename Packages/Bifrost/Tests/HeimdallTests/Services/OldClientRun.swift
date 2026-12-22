@@ -198,14 +198,15 @@ struct OldClientRun: Sendable {
 
     // The old client's built folder loaded as Bifrost loads a dev module, and run in sample mode
     // as the hub runs one: the real host, Heimdall's runtime, and the router over the sample
-    // policy and the samples from the module's own sample-data.json, which routing can wrap. The
+    // policy and the samples from the module's own sample-data.json, or sample's in its place,
+    // which routing can wrap. The
     // panels are open, as they are when someone looks at the module. The run goes until the
     // module reports done or ends by itself, then the test reads the panel and stops it. A manual
     // clock keeps the watchdog and the hello wait still, so a slow runner can't end it early. The
     // services have to stay the samples, as this runs outside the test sandbox (OldClientHost).
     @MainActor
     static func run(
-        _ client: OldClient, host: String,
+        _ client: OldClient, host: String, sample: SampleData? = nil,
         routing: (HeimdallRouter) -> any CallRouter = { $0 }
     ) async throws -> OldClientRun {
         var dev = try await DevFolder.load(
@@ -214,7 +215,8 @@ struct OldClientRun: Sendable {
         dev.sampleData = true
         let entry = dev.entry
         let code = try await ModuleFolder.code(of: entry, limits: .standard).get()
-        let data = try await DevFolder.sampleData(in: entry.folder, limits: .standard).get()
+        let own = try await DevFolder.sampleData(in: entry.folder, limits: .standard).get()
+        let data = sample ?? own
         let clock = ManualClock()
         let services = Recorder<String>()
         let router = HeimdallRouter(

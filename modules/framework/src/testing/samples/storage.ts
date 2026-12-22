@@ -12,13 +12,15 @@ import { storageRefusalTexts } from '../generated/storage.ts'
 type JsonObject = { [key: string]: Json }
 
 // The answers of one run, from the sample's storage values as the sample check took them. A get
-// gives the stored value or null, and a set that would take the values past storageBytes throws
-// storage-full and changes nothing.
-export function storageSampleAnswers(values: JsonObject): (call: StorageParsedCall) => Json {
+// gives the stored value or null, and a set that would take the values past the cap, storageBytes
+// unless the run plays a Bifrost with another, throws storage-full and changes nothing.
+export function storageSampleAnswers(
+  values: JsonObject,
+): (call: StorageParsedCall, cap?: number) => Json {
   const storage = new SampleStorage(values)
-  return call => {
+  return (call, cap = storageLimits.storageBytes) => {
     if (call.name === 'storage.get') return storage.get(call.key)
-    if (!storage.set(call.key, call.value)) {
+    if (!storage.set(call.key, call.value, cap)) {
       throw new BifrostCallError('storage-full', storageRefusalTexts['storage-full'])
     }
     return null
@@ -27,7 +29,7 @@ export function storageSampleAnswers(values: JsonObject): (call: StorageParsedCa
 
 // The run's storage, measured as Bifrost measures the real one: each entry is its key and value as
 // compact JSON with a colon between, and the values together are those entries inside braces with
-// a comma between each, which can't go over storageBytes.
+// a comma between each, which can't go over the cap.
 class SampleStorage {
   private readonly values = new Map<string, Json>()
   private readonly sizes = new Map<string, number>()
@@ -45,7 +47,7 @@ class SampleStorage {
 
   // A null value removes the key. A value that would take the values past the cap changes
   // nothing, and gives false.
-  set(key: string, value: Json): boolean {
+  set(key: string, value: Json, cap: number): boolean {
     const old = this.sizes.get(key)
     if (value === null) {
       if (old !== undefined) {
@@ -58,7 +60,7 @@ class SampleStorage {
     const size = entrySize(key, value)
     const count = this.values.size + (old === undefined ? 1 : 0)
     const total = totalBytes(this.entryBytes - (old ?? 0) + size, count)
-    if (total > storageLimits.storageBytes) return false
+    if (total > cap) return false
     this.entryBytes -= old ?? 0
     this.put(key, value, size)
     return true

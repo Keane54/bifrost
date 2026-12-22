@@ -4,7 +4,7 @@
 // module sends, so nothing here adds a power or relies on a check of its own.
 import { bifrostDataCalls } from './generated/bifrost-data.ts'
 import { discussCalls } from './generated/discuss.ts'
-import { limits, refusalCodes } from './generated/index.ts'
+import { refusalCodes } from './generated/index.ts'
 import type { JobAnswer } from './generated/jobs.ts'
 import { jobsCalls } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
@@ -12,7 +12,7 @@ import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
 import type { ModuleClient } from './module-client.ts'
 import type { Support } from './support.ts'
-import { hostFrom, support } from './support.ts'
+import { hostFrom, limits, support } from './support.ts'
 
 // The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
 export type {
@@ -22,28 +22,30 @@ export type {
   Session,
   SessionState,
   Usage,
+  UsageSource,
   UsageWindow,
 } from './generated/bifrost-data.ts'
 // A card the user can copy from when Bifrost shows a Discuss request, which discuss.json
 // describes. It never goes with their prompt.
 export type { DiscussCard } from './generated/discuss.ts'
-// A job's answer, which jobs.json describes.
-export type { JobAnswer } from './generated/jobs.ts'
+// A job's answer, which jobs.json describes: a text job's or a JSON job's.
+export type { JobAnswer, JobJSON, JobText } from './generated/jobs.ts'
 // What the Slack calls give, which slack.json describes: a public channel the user chose, one
 // message, whose text is in Slack's own markup for slackText to read, and a page of them. A page
 // can hold fewer messages than were asked for, as Bifrost keeps each answer under the host's size
 // cap, and pending can last a minute or more, as every Bifrost in a workspace shares Slack's
-// budget.
-export type { SlackChannel, SlackMessage, SlackPage } from './generated/slack.ts'
+// budget. A user is who wrote a message, by name.
+export type { SlackChannel, SlackMessage, SlackPage, SlackUser } from './generated/slack.ts'
 
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-// The codes a call can be refused with, which stay the same so a module can branch on them, and
-// the caps Bifrost keeps on what a call sends, both from the specs. The first four codes come from
-// the host, the rest from Bifrost. no-sample-data only comes while Use sample data is on and
-// sample-data.json has no answer for the call. slack-not-connected comes while Slack isn't
-// connected, and channel-not-chosen for a channel the user hasn't chosen for the module.
+// The codes a call can be refused with, which stay the same so a module can branch on them, and the
+// caps on what a call sends and a module draws, as the Bifrost the module runs on gives them
+// (readLimits), so a cap that's raised later is there for a module that's already built. The first
+// four codes come from the host, the rest from Bifrost. no-sample-data only comes while Use sample
+// data is on and sample-data.json has no answer for the call. slack-not-connected comes while Slack
+// isn't connected, and channel-not-chosen for a channel the user hasn't chosen for the module.
 // job-cap-reached means the module has used its own jobs for the day, and bifrost-job-cap-reached
 // that every module together has used the day's cap for all of them. The caps are there for a
 // module to size what it sends; a call past one is refused with bad-input, or storage-full for

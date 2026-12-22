@@ -14,10 +14,12 @@ import type { PermissionId } from '../build/manifest.ts'
 import { checkSampleData } from '../build/sample-data.ts'
 import type { Json } from '../client/calls.ts'
 import { BifrostCallError } from '../client/calls.ts'
-import { channelOf, parseCall } from './call-args.ts'
+import { limits as ownLimits } from '../client/generated/index.ts'
+import { channelOf, readCall } from './call-args.ts'
 import { fittedSessions } from './fit.ts'
 import { bifrostDataSampleAnswers } from './generated/bifrost-data.ts'
 import { callPermissions, refusalTexts } from './generated/index.ts'
+import type { AnswerHost } from './inventory.ts'
 import { discussSampleAnswers } from './samples/discuss.ts'
 import { jobsSampleAnswers } from './samples/jobs.ts'
 import { notifySampleAnswers } from './samples/notify.ts'
@@ -25,10 +27,12 @@ import { slackSampleAnswers } from './samples/slack.ts'
 import { storageSampleAnswers } from './samples/storage.ts'
 
 // Somewhere for an answer to write a line to the run's log, as Bifrost writes one to its Event
-// log, and the Slack channels the run says the user chose for the module, when it names any
-// (RunOptions.slackChannels).
+// log, the Slack channels the run says the user chose for the module, when it names any
+// (RunOptions.slackChannels), and the Bifrost the run plays, which an answer called outside a run
+// has none of.
 export interface AnswerContext {
   log(text: string): void
+  readonly host?: AnswerHost
   readonly slackChannels?: readonly string[]
 }
 
@@ -65,23 +69,35 @@ export { discussWait } from './samples/discuss.ts'
 
 type JsonObject = { [key: string]: Json }
 
+// The data calls' answers as the capability's revision given has them, or the newest's with none.
+// The generated answers don't read the revision until an answer has a field that came later.
+type DataAnswers = (
+  call: Parameters<ReturnType<typeof bifrostDataSampleAnswers>>[0],
+  revision?: number,
+) => Json
+
 // Answers calls from the sample, which is sample-data.json as JSON.parse gives it. It keeps its
 // storage and the time of the last Discuss request between calls, so a run needs one of its own.
 // A sample Bifrost wouldn't take throws a SampleDataError with Bifrost's text, as the build does,
 // such as a null answer for sessions.list, where only usage.get can answer null.
+//
+// The run's Bifrost says what an answer holds: its storage cap, how many messages a read gets when
+// it doesn't ask for a number, and only the fields its revision of the capability had. Outside a
+// run it's all this SDK's own.
 export function sampleAnswers(sample: unknown): Answer {
   checkSampleData(sample)
   const copy = structuredClone(sample) as JsonObject
   const calls = (copy.calls ?? {}) as JsonObject
   const storage = storageSampleAnswers((copy.storage ?? {}) as JsonObject)
   const notify = notifySampleAnswers()
-  const bifrostData = bifrostDataSampleAnswers(calls)
+  const bifrostData: DataAnswers = bifrostDataSampleAnswers(calls)
   const jobs = jobsSampleAnswers(calls)
   const discuss = discussSampleAnswers()
   const slack = slackSampleAnswers(calls)
 
   return (name, args, context) => {
-    const call = parseCall(name, args)
+    const host = context?.host
+    const call = readCall(name, args, host?.limits ?? ownLimits)
     if (call === 'unknown-call' || call === 'bad-input') refuse(call)
     // The channels the user chose: the run's, when it names them, or the sample's own.
     const chosen = context?.slackChannels ?? slack.channels ?? []
@@ -90,16 +106,16 @@ export function sampleAnswers(sample: unknown): Answer {
     switch (call.name) {
       case 'storage.get':
       case 'storage.set':
-        return storage(call)
+        return storage(call, host?.limits.storageBytes)
       case 'notify':
         return notify(call, context)
       // The data calls answer the file's value as Bifrost reads it, from their generated sample,
       // and a session list is cut as Bifrost cuts one.
       case 'sessions.list':
-        return fittedSessions(bifrostData(call) as readonly Json[])
+        return fittedSessions(bifrostData(call, host?.revision('bifrost-data')) as readonly Json[])
       case 'usage.get':
       case 'serviceStatus.get':
-        return bifrostData(call)
+        return bifrostData(call, host?.revision('bifrost-data'))
       // A text job and a JSON job each want their own answer, and a null JSON answer is one.
       case 'llm.job':
         return jobs(call) ?? refuse('no-sample-data')
@@ -112,7 +128,7 @@ export function sampleAnswers(sample: unknown): Answer {
       case 'slack.history':
       case 'slack.thread':
       case 'slack.user': {
-        const answer = slack.answer(call, chosen)
+        const answer = slack.answer(call, chosen, host?.revision('slack'))
         return answer === undefined ? refuse('no-sample-data') : answer
       }
     }

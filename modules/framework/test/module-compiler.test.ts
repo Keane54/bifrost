@@ -67,6 +67,7 @@ const search = (minimum: number): ModuleDiagnostic => ({
   introduced: 3,
   source: minimum === 1 ? 'baseline' : 'requires',
   manifest: 'bifrost-module.json',
+  call: 'bifrost.slack.search',
   fixes: ['guard', 'raise-minimum'],
 })
 const unrelated: ModuleDiagnostic = {
@@ -351,6 +352,30 @@ const minimumCases: {
     requires: null,
     minimum: 2,
     source: 'permission',
+  },
+  {
+    name: 'an optional permission above the baseline',
+    catalogue: { slackRead: 2 },
+    permissions: ['slack-read?'],
+    requires: null,
+    minimum: 1,
+    source: 'baseline',
+  },
+  {
+    name: 'an optional permission above requires',
+    catalogue: { slackRead: 3 },
+    permissions: ['slack-read?'],
+    requires: 2,
+    minimum: 2,
+    source: 'requires',
+  },
+  {
+    name: 'an optional permission tied with requires',
+    catalogue: { slackRead: 2 },
+    permissions: ['slack-read?'],
+    requires: 2,
+    minimum: 2,
+    source: 'requires',
   },
   {
     name: 'requires above both',
@@ -1773,6 +1798,7 @@ test('aFileTypeScriptDoesntCheckIsReportedAsUnchecked', async t => {
     introduced: 3,
     source: 'requires',
     manifest: 'bifrost-module.json',
+    call: 'bifrost.slack.search',
     fixes: ['guard', 'raise-minimum'],
   })
   const cases: [string, Record<string, string>, ModuleDiagnostic[]][] = [

@@ -36,14 +36,16 @@ interface Waiting {
 }
 
 // A check that never came back, as its worker stopped first, which a crash in the compiler would
-// do. It carries the worker's own error's message when it had one, and none otherwise, as what to
-// say about it is still to be approved, and the worker's exit code. It's the tools' failure, and
-// the next check gets a new worker.
+// do. It carries the worker's own error's message when it had one, and says it stopped otherwise,
+// with the worker's exit code. It's the tools' failure, and the next check gets a new worker.
 export class CheckWorkerStopped extends Error {
   readonly exitCode: number
 
   constructor(exitCode: number, cause: unknown) {
-    super(cause instanceof Error ? cause.message : '', { cause })
+    const reason = cause instanceof Error ? cause.message : ''
+    super(reason || `The type check stopped before it finished, with exit code ${exitCode}.`, {
+      cause,
+    })
     this.name = 'CheckWorkerStopped'
     this.exitCode = exitCode
   }
