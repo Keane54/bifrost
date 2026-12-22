@@ -84,6 +84,8 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         let unknown: Set<String>
         let channels: Set<String>
         let hosts: Set<String>
+        // The daily cap its jobs run with, or nil while it isn't allowed any.
+        let dailyCap: Int?
 
         // The permissions this has less of than the other did, and whether there's less of
         // anything at all, as an id only a later Bifrost knows can go too.
@@ -91,6 +93,7 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
             var permissions = other.allowed.subtracting(allowed)
             if !other.channels.isSubset(of: channels) { permissions.insert(.slackRead) }
             if !other.hosts.isSubset(of: hosts) { permissions.insert(.openLinks) }
+            if let dailyCap, let was = other.dailyCap, dailyCap < was { permissions.insert(.jobs) }
             return (permissions, !permissions.isEmpty || !other.unknown.isSubset(of: unknown))
         }
     }
@@ -98,7 +101,11 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
     var reach: Reach {
         Reach(
             allowed: grants.allowed, unknown: grants.unknownAllowed, channels: Set(channels),
-            hosts: Set(hosts ?? []))
+            hosts: Set(hosts ?? []), dailyCap: grants.allowed.contains(.jobs) ? cap : nil)
+    }
+
+    private var cap: Int {
+        dailyCap ?? suggests?.dailyCap ?? CallLimits.standard.dailyCap
     }
 
     // Takes back what was allowed when nothing vouches for the record, so the module asks again.
@@ -218,6 +225,20 @@ extension ModuleRecord {
         let number = try? container.decode(Double.self, forKey: key)
         return number.map { $0 > Double(range.upperBound) } == true
             ? range.upperBound : range.lowerBound
+    }
+
+    // True when the record holds a count or a day for it that can't be read.
+    static func hasUnreadableCount(_ decoder: any Decoder) -> Bool {
+        guard let container = try? decoder.container(keyedBy: CodingKeys.self) else { return false }
+        return count(in: container) == nil
+    }
+
+    // The JSON of a record with this one's count in it, and everything else as it was.
+    func countWritten(into json: JSONValue) -> JSONValue {
+        guard case .object(var fields) = json else { return json }
+        fields[CodingKeys.jobDay.rawValue] = jobDay.map(JSONValue.string) ?? .null
+        fields[CodingKeys.jobsToday.rawValue] = .int(jobsToday)
+        return .object(fields)
     }
 
     // The day and its count, or nil when either can't be read.

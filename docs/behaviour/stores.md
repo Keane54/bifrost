@@ -366,9 +366,10 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   its own: a cap Settings wouldn't take goes and reads as the standard cap, and a `jobsInAll`
   without a `yyyy-MM-dd` `day` and a whole `count` from 0 to 1,000,000 goes and reads as 1,000,000
   jobs today, so a count that can't be read holds every module's jobs back until tomorrow rather
-  than starting again from nothing. The log names either as `dailyCapInAll` or `jobsInAll`. A file
-  from before the cap has neither key and reads as the standard cap with no jobs, with nothing
-  logged.
+  than starting again from nothing. The open writes that down straight away, so it never holds them
+  back for longer than the day it was found. The log names either as `dailyCapInAll` or `jobsInAll`.
+  A file from before the cap has neither key and reads as the standard cap with no jobs, with
+  nothing logged.
 - `channels` holds the ids of the Slack channels you chose for `slack-read`, up to 20, and never a
   channel's name. `hosts` is `null` until you allow `open-links`, and then the hosts you allowed
   with it, up to 10, or `[]` for one whose every link asks. A host only counts while the manifest
@@ -387,7 +388,9 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   it, and one under it or of the wrong type as the bottom, in `suggests` too. A `jobsToday` or
   `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and
   `channels` or `hosts` that can't be read are none. The file keeps the record as it was until
-  something in it changes, so a later Bifrost with a wider range finds its own number again.
+  something in it changes, so a later Bifrost with a wider range finds its own number again. Only
+  the count is put right straight away: the open saves it as the cap reached that day, as with no
+  job able to start nothing else might, and every launch would hold the module's jobs back again.
 - A permission id this version doesn't know gives the module nothing here and stays in its list,
   after the known ones, so what you answered on a later Bifrost still stands once you're back on
   it. An Allow keeps only the ones the manifest still asks for. An id in both lists counts as
@@ -423,10 +426,11 @@ record only counts for what it allows while its stamp is there (`GrantStamps`).
 - A module with everything turned off has no stamp and doesn't need one, so it keeps its channels
   and picks for when you turn something back on.
 - Taking anything away deletes the stamp first and saves the record after, in that order. That
-  covers a permission's switch, a Slack channel you untick, a host, a Remove and a permission an
-  update or a Reload no longer asks for, as `HeimdallStore` works out for itself that the module
-  may do less than before. The stamp only comes back once a write that has the change in it has
-  landed, and an older write that lands meanwhile doesn't count.
+  covers a permission's switch, a Slack channel you untick, a host, a lower daily cap while
+  `llm-jobs` is on, a Remove and a permission an update or a Reload no longer asks for, as
+  `HeimdallStore` works out for itself that the module may do less than before. The stamp only comes
+  back once a write that has the change in it has landed, and an older write that lands meanwhile
+  doesn't count.
 - When the stamps can't be read at the open they may all still be there, so the first answer about a
   module that was withdrawn for it counts as taking something away too. Its stamp goes first and its
   row says so until the answer's saved.

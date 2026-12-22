@@ -52,10 +52,12 @@ private struct HeimdallFile: ModuleStoreFile {
     var stamped: Set<String> = []
     // Only set by the decode: the entries it dropped, for the log, the version of a file a later
     // app wrote (a number above 1), which the store copies before the first save over it, and
-    // whether jobsInAll was there but couldn't be read, which the store reads as the cap reached.
+    // whether jobsInAll, or the count of any record, was there but couldn't be read, which the
+    // store reads as the cap reached and writes down as that straight away.
     var dropped: [String] = []
     var laterVersion: Double?
     var countUnread = false
+    var recordCountUnread = false
 
     init(
         records: [String: ModuleRecord] = [:], asRead: [String: ReadRecord] = [:],
@@ -74,14 +76,19 @@ private struct HeimdallFile: ModuleStoreFile {
 }
 
 // A record as the file gave it: the record, or nil when it doesn't decode, and its JSON, or nil
-// when a value in it has no JSON form.
+// when a value in it has no JSON form. A count of its jobs that can't be read is the one thing
+// that's already put right in the JSON, as the record would read as full again on every day it's
+// still there.
 private struct ReadRecord: Decodable, Sendable {
     let record: ModuleRecord?
     let raw: JSONValue?
+    let countUnread: Bool
 
     init(from decoder: any Decoder) throws {
         record = try? ModuleRecord(from: decoder)
-        raw = try? JSONValue(from: decoder)
+        countUnread = record != nil && ModuleRecord.hasUnreadableCount(decoder)
+        let read = try? JSONValue(from: decoder)
+        raw = countUnread ? read.flatMap { [record] in record?.countWritten(into: $0) } : read
     }
 }
 
@@ -115,6 +122,7 @@ extension HeimdallFile {
                     if let record = entry.record, ModuleManifest.isValidID(id) {
                         records[id] = record
                         asRead[id] = entry
+                        if entry.countUnread { recordCountUnread = true }
                     } else {
                         dropped.append("modules.\(ModuleManifest.printableID(id))")
                         if ModuleManifest.isValidID(id) { unread[id] = entry.raw }
@@ -197,13 +205,13 @@ extension HeimdallFile {
 // off the main actor.
 //
 // Every change to a record goes through update or forget, and either sees for itself when the
-// module may do less than before, whether that's a switch, a channel, a host, a Remove or a
-// permission a new version dropped. It then deletes the module's stamp (GrantStamps) in the same
-// turn, ahead of the save, and the stamp only comes back once a write with that change in it has
-// landed. A record with no stamp allows nothing at the next open, so a full disk, a failed write
-// or a crash between the two leaves the module asking again rather than holding what was taken. An
-// Allow is saved first and stamped after. A save that fails is tried again for as long as Bifrost
-// runs, and taken says how it's going.
+// module may do less than before, whether that's a switch, a channel, a host, a lower daily cap, a
+// Remove or a permission a new version dropped. It then deletes the module's stamp (GrantStamps) in
+// the same turn, ahead of the save, and the stamp only comes back once a write with that change in
+// it has landed. A record with no stamp allows nothing at the next open, so a full disk, a failed
+// write or a crash between the two leaves the module asking again rather than holding what was
+// taken. An Allow is saved first and stamped after. A save that fails is tried again for as long as
+// Bifrost runs, and taken says how it's going.
 @MainActor
 package final class HeimdallStore {
     // How saving what was taken from a module is going, and the permissions it was about.
@@ -251,6 +259,9 @@ package final class HeimdallStore {
     // What the file still allows the modules whose record was withdrawn at the open, until an
     // answer about one or a write that lands. Their stamps may only have been unreadable then.
     private var withdrawn: [String: ModuleRecord.Reach] = [:]
+    // The modules withdrawn at the open whose grants the user hasn't answered since. A write that
+    // lands doesn't answer for them, so this outlives withdrawn.
+    private var unanswered: Set<String> = []
     // Hears of a module whose taken has changed, with what it was before.
     var takenChanged: (String, Taken?) -> Void = { _, _ in }
 
@@ -271,6 +282,7 @@ package final class HeimdallStore {
             withdrawn[id] = record.reach
             records[id]?.withdraw()
         }
+        unanswered = Set(withdrawn.keys)
         asRead = file.asRead
         unread = file.unread
         discussSessions = file.discussSessions
@@ -296,15 +308,19 @@ package final class HeimdallStore {
     // dev-modules.json: a missing file opens empty, a bad entry goes on its own and is logged, a
     // file that doesn't parse is copied to <file>.unreadable and one of a later version to
     // heimdall.v<version>.backup.json, each before the first save over it. The retries of a save
-    // that failed wait on the clock. A test gives its own log, and the steps of the safe write.
+    // that failed wait on the clock. A job count that couldn't be read is saved at once as the cap
+    // reached today, as no job can start to save it, so it only holds jobs back for that day. A
+    // test gives its own log, and the steps of the safe write.
     package static func open(
         folder: URL, clock: any Clock<Duration> = ContinuousClock(),
         log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
     ) async -> HeimdallStore {
         let stamps = GrantStamps(support: folder)
         let opened = await openFile(file(in: folder), stamps: stamps, log: log, steps: steps)
-        return HeimdallStore(
+        let store = HeimdallStore(
             opened.value, saver: opened.saver, stamps: stamps, clock: clock, log: log)
+        if opened.value.countUnread || opened.value.recordCountUnread { _ = store.save() }
+        return store
     }
 
     // The module's record, or an empty one (nothing allowed, no choices, no jobs) for a module
@@ -321,7 +337,7 @@ package final class HeimdallStore {
     // True when the user's answer about the module is on record, even one that turned everything
     // off, and it isn't one that was withdrawn as nothing vouched for it.
     func hasAnswer(_ id: String) -> Bool {
-        withdrawn[id] == nil && record(id).grants.holdsAnswer
+        !unanswered.contains(id) && record(id).grants.holdsAnswer
     }
 
     // Changes the module's record at once and saves it. The task ends after the write of the
@@ -334,7 +350,9 @@ package final class HeimdallStore {
         var record = record(id)
         let inFile = withdrawn.removeValue(forKey: id)
         let before = inFile ?? record.reach
+        let grants = record.grants
         change(&record)
+        if record.grants != grants { unanswered.remove(id) }
         records[id] = record
         unread[id] = nil
         told()
@@ -346,6 +364,7 @@ package final class HeimdallStore {
     package func forget(_ id: String) -> Task<Void, Never> {
         let before = withdrawn.removeValue(forKey: id) ?? record(id).reach
         records[id] = nil
+        unanswered.remove(id)
         asRead[id] = nil
         unread[id] = nil
         return save(id, before: before, after: ModuleRecord().reach, stampGoes: true)

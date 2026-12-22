@@ -308,7 +308,8 @@ struct ShellHeimdallTests {
 
     // When neither the save nor the delete of the stamp works, the permission's row says from then
     // on that it may be on again after a restart, and once the delete works, that it's off but
-    // still not saved. The other rows say nothing, and nor does this one once it's saved.
+    // still not saved. The other rows say nothing, and nor does this one once it's saved. A lowered
+    // cap that isn't saved shows the same way on the llm-jobs row, which is still on.
     @Test func whenNothingWorksTheRowSaysSo() async throws {
         let folder = try TemporaryFolder()
         let support = folder.url.appending(path: "support", directoryHint: .isDirectory)
@@ -333,12 +334,13 @@ struct ShellHeimdallTests {
             permissions: [
                 PermissionRequest(permission: .notify, reason: "Says when it's done."),
                 PermissionRequest(permission: .readUsage, reason: "Shows your usage."),
+                PermissionRequest(permission: .jobs, reason: "Sums it up."),
             ])
         let module = DevModule(manifest: manifest, folder: folder.appending("demo"), sha256: "")
             .entry
         core.listed = { $0 == "demo" ? module : nil }
         await core.waitForOpen()
-        for permission in [ModulePermission.notify, .readUsage] {
+        for permission in [ModulePermission.notify, .readUsage, .jobs] {
             let asking = core.setPermission(permission, on: true, module: "demo")
             await waitUntil { core.desk.current != nil }
             core.desk.answer(true, item: try #require(core.desk.current?.id))
@@ -360,23 +362,39 @@ struct ShellHeimdallTests {
             await waitUntil {
                 warnings() == [
                     "Off for now, but Bifrost couldn't save it, so it may be on again after a "
-                        + "restart. Bifrost is still trying.", nil,
+                        + "restart. Bifrost is still trying.", nil, nil,
                 ]
             })
-        #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true])
+        #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true, true])
         try mode(0o700)
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(5))
         #expect(
             await waitUntil {
-                warnings() == ["Off. Bifrost couldn't save this yet and is trying again.", nil]
+                warnings() == [
+                    "Off. Bifrost couldn't save this yet and is trying again.", nil, nil,
+                ]
             })
         #expect(!FileManager.default.fileExists(atPath: "\(stamps)/demo"))
         failing.withLock { $0 = false }
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(30))
-        #expect(await waitUntil { warnings() == [nil, nil] })
+        #expect(await waitUntil { warnings() == [nil, nil, nil] })
         #expect(FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+
+        failing.withLock { $0 = true }
+        core.setDailyCap(1, module: "demo")
+        #expect(
+            await waitUntil {
+                warnings() == [
+                    nil, nil, "Bifrost couldn't save this change yet and is trying again.",
+                ]
+            })
+        #expect(!FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+        failing.withLock { $0 = false }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        #expect(await waitUntil { warnings() == [nil, nil, nil] })
     }
 
     // A module's slack-read row in Settings lists the channels chosen for it, and has Choose
