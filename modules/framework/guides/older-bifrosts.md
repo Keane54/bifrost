@@ -61,8 +61,11 @@ would only show the newest page twice.
 
 You can listen for a later signal with no guard and nothing in `requires`, as an older Bifrost just
 never sends it, and the check has nothing to say about it. Bifrost can also drop one when a module
-is busy, so have something true to do without it: `update` only saves the Slack hooks a wait, as
-they ask again anyway. `inspect` with a signal's name says which revision brought it.
+is busy, so have something true to do without it. While its page is pending, `useSlack` asks again
+every 10 seconds, six times at most, and then waits for `update` or Refresh. `useSlackChannels` only
+does that after `too-fast` or `too-many-calls`, so if the `update` for a newly ticked channel is
+lost, the list stays as it was until Refresh or `reload()`. `inspect` with a signal's name says
+which revision brought it.
 
 If the module can't be right without hearing something, use the call it goes with, and guard or
 require that. In a signal's value, read the keys you know and leave the rest, as a later Bifrost can

@@ -69,7 +69,9 @@ export function lastPanels(): readonly string[] | null {
  * `useEffect(() => onSignal('update', value => { ... }), [])`. In a component, `useRefresh`,
  * `usePanels` and `useFocus` are easier, and the Slack hooks already follow `update`.
  *
- * A signal isn't kept, so a listener only hears the ones that come after it. Needs no permission.
+ * A signal isn't kept, so a listener only hears the ones that come after it. Bifrost can drop one
+ * while the module's busy, so don't make it the only way to find something out. Needs no
+ * permission.
  */
 // Taking a listener away twice does no harm. The dispatcher is already on __bifrostOnSignal from
 // when this file loaded, and it goes back on here if something else has replaced it since.

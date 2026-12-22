@@ -405,8 +405,9 @@ gives the state it's about, which an author then guards or requires like any oth
 A few things the generator can't see are for whoever writes the spec:
 
 - A signal goes in the spec of the capability it's about, and a key on a signal has to be about the
-  same thing. Every Slack hook asks again when an `update` comes, whatever it says, so one about
-  something else would cost each module a call for each hook, for as long as it's installed.
+  same thing. Everything that listens for an `update` hears it, whatever it says. The Slack hooks
+  leave one alone that names no channels and doesn't say `chosen` or `connection`, but a module's
+  own listener may well ask again for it, for as long as the module's installed.
 - Sending a signal more often costs the same way, so anything frequent gets a signal of its own and
   a call that turns it on.
 - A list of known values has no form yet. When it gets one it has to be open, as an answer's can be.

@@ -998,8 +998,9 @@ test('limitsSaysHowMuchOneSetTakes', async () => {
 })
 
 // The guide's thread, word for word, against what Bifrost does: a thread waits its turn, an update
-// says its read has ended, and nothing's asked again once it's there.
-test('theGuidesThreadFillsInOnItsUpdate', async () => {
+// says its read has ended, and nothing's asked again once it's there. Bifrost can drop that update
+// and never sends it again, so the thread has to fill in without one too.
+test('theGuidesThreadFillsInWithItsUpdateOrWithoutIt', async () => {
   const path = join(import.meta.dirname, '..', 'guides', 'slack.md')
   const sample = /```tsx\n(function Thread\b[\s\S]*?)\n```/.exec(readFileSync(path, 'utf8'))?.[1]
   assert.ok(sample)
@@ -1028,7 +1029,6 @@ test('theGuidesThreadFillsInOnItsUpdate', async () => {
     })
     await run.settle()
     run.find('Loading', 'Waiting for Slack')
-    await run.advance(600_000)
     assert.equal(run.calls.length, 1)
     return run
   }
@@ -1043,14 +1043,32 @@ test('theGuidesThreadFillsInOnItsUpdate', async () => {
   await updated(run)
   run.find('Text', 'The reply')
   await updated(run)
+  await run.advance(600_000)
   assert.equal(run.calls.length, 3)
 
-  // A read that failed ends in an update as well, and the next ask says why.
+  // With every update lost it asks once a minute, and stops once the thread's there.
+  pending = true
+  const unheard = await start()
+  await unheard.advance(59_000)
+  assert.equal(unheard.calls.length, 1)
+  await unheard.advance(121_000)
+  assert.equal(unheard.calls.length, 4)
+  unheard.find('Loading', 'Waiting for Slack')
+  pending = false
+  await unheard.advance(60_000)
+  unheard.find('Text', 'The reply')
+  await unheard.advance(600_000)
+  assert.equal(unheard.calls.length, 5)
+
+  // A read that failed ends in an update as well, and the next ask says why. After that it's the
+  // user's Refresh, as asking again would keep a failing Slack busy.
   pending = true
   const failed = await start()
   failing = true
   await updated(failed)
   failed.find('ErrorLine', "Couldn't read this thread (call-failed).")
+  await failed.advance(600_000)
+  assert.equal(failed.calls.length, 2)
 })
 
 // The guide's own sample, word for word, as the last one kept showing a refusal that had passed.
@@ -1831,14 +1849,19 @@ describe('aLaterBifrostsSignalsDoNoHarm', () => {
   })
 
   // The calls each one costs, as slack.history, slack.channels and slack.user, whose name is still
-  // to come, as one that's known is never asked for again. An update about something that isn't
-  // Slack still costs two, which is why update is Slack's own and nothing else goes on it.
+  // to come, as one that's known is never asked for again. Today's Bifrost always names a channel,
+  // so an update that names none and doesn't say what the module can read has changed is about a
+  // key these hooks don't know, and costs nothing.
   const cases: [string, string, Json, [number, number, number]][] = [
     ['a signal it has never heard of', 'slackPosted', { channel }, [0, 0, 0]],
+    ["today's update", 'update', { slack: [channel] }, [1, 1, 1]],
+    ["today's update for another channel", 'update', { slack: [otherChannel] }, [0, 1, 1]],
+    ['a change of channels', 'update', { slack: [], chosen: true }, [0, 1, 1]],
+    ['a change of connection', 'update', { slack: [], connection: true }, [0, 1, 1]],
     ['an update with a key more', 'update', { slack: [channel], users: [] }, [1, 1, 1]],
-    ['an update with another chosen', 'update', { slack: [], chosen: 'later' }, [0, 1, 1]],
-    ['an update about something else', 'update', { slack: [], github: ['a/b'] }, [0, 1, 1]],
-    ['an update with no slack', 'update', { github: ['a/b'] }, [0, 1, 1]],
+    ['an update with another chosen', 'update', { slack: [], chosen: 'later' }, [0, 0, 0]],
+    ['an update about something else', 'update', { slack: [], github: ['a/b'] }, [0, 0, 0]],
+    ['an update with no slack', 'update', { github: ['a/b'] }, [0, 0, 0]],
     ['a refresh with a value', 'refresh', { why: 'later' }, [1, 1, 1]],
     ['panels of another type', 'panels', { open: ['main'] }, [0, 0, 0]],
     ['a focus of another type', 'focus', { panel: 'main' }, [0, 0, 0]],

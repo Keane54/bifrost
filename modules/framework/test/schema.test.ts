@@ -44,8 +44,8 @@ test('theSignalsMatchTheSpecs', () => {
   assert.deepEqual(sent.sort(), signals)
   const heard: Record<SignalName, true> = { refresh: true, panels: true, focus: true, update: true }
   assert.deepEqual(Object.keys(heard).sort(), signals)
-  // update is about what Slack has read, and nothing else can be added to it later: every Slack
-  // hook asks again when one comes, whatever it says.
+  // update is about what Slack has read, and nothing else goes on it later, as every module that
+  // listens for it would hear that too.
   const owner = specs.find(spec => Object.hasOwn(spec.signals, 'update'))
   assert.equal(owner?.capability, 'slack')
 })
