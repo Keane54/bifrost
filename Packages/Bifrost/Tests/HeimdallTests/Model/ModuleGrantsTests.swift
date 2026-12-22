@@ -143,8 +143,8 @@ struct ModuleGrantsTests {
 
     // R10: a hand-edited heimdall.json can't widen what a module reaches. A channel that isn't a
     // channel id, a repeat and any past 20 are dropped, and so are a host Load wouldn't take, a
-    // repeat and any past 10. A list of the wrong type drops the record, as any other bad value
-    // does.
+    // repeat and any past 10. A list of the wrong type reads as none, and never as hosts the user
+    // hasn't been asked about, while what they allowed and turned off stays.
     @Test func aHandEditedRecordCantWidenItsTargets() throws {
         let valid = (0..<25).map { String(format: "C%08d", $0) }
         let channels = ["D0123ABCD", "G0123ABCD", "C0123abcd", "#general", "C01", valid[0]]
@@ -159,10 +159,16 @@ struct ModuleGrantsTests {
         let record = try JSONDecoder().decode(ModuleRecord.self, from: json)
         #expect(record.channels == Array(valid.prefix(20)))
         #expect(record.hosts == Array(goodHosts.prefix(10)))
-        for bad in [#"{"channels":"C0123ABCD"}"#, #"{"hosts":"example.com"}"#, #"{"hosts":[1]}"#] {
-            #expect(throws: DecodingError.self, "\(bad)") {
-                try JSONDecoder().decode(ModuleRecord.self, from: Data(bad.utf8))
-            }
+        let grants = #""grants":{"allowed":["open-links","slack-read"],"removed":["notify"]}"#
+        let lists = [
+            #""channels":"C0123ABCD","hosts":"example.com""#, #""channels":[1],"hosts":[1]"#,
+        ]
+        for bad in lists {
+            let read = try JSONDecoder().decode(
+                ModuleRecord.self, from: Data("{\(grants),\(bad)}".utf8))
+            #expect(read.channels == [] && read.hosts == [], "\(bad)")
+            #expect(read.grants.allowed == [.openLinks, .slackRead], "\(bad)")
+            #expect(read.grants.removed == [.notify], "\(bad)")
         }
     }
 
