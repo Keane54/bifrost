@@ -70,8 +70,9 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
 
 1. **Check** runs on a cheap Linux runner. It checks the summary, checks that CI passed for the
    commit at the top of `main`, checks the module release table has a row for every release that
-   bundles the module host (`node modules/protocol/generate.ts --check-release`, which prints the
-   command that adds each missing row, and only warns in a dry run), and asks semantic-release for
+   bundles the module host and that the specs keep what every release has shipped
+   (`node modules/protocol/generate.ts --check-release`, which prints the command that adds each
+   missing row, and only warns in a dry run; see "After a release"), and asks semantic-release for
    the next version in a dry run. The dry run also writes the full release notes, the summary
    followed by the notes of the commits, to `.release-notes.md` (`scripts/release/save-notes.sh`).
    When no commit since the last release needs a new version, the run stops there and no macOS
@@ -339,6 +340,29 @@ change, and not something the workflow does today.
   out doesn't move npm's `latest` tag back: npm-publish reads each package's `latest` first and
   stops with nothing published when it's newer than the run's version, or when npm can't say what
   it is.
+
+## After a release
+
+A release that bundles the module host promises modules everything its specs list, so what it
+shipped has to be written down before the next one goes out. Once its tag is on GitHub, fetch the
+tags and open a small PR with what this makes:
+
+```sh
+git fetch --tags
+node modules/protocol/generate.ts --record-release v1.8.0
+```
+
+It reads the contract from the tag, never from your checkout, and adds the release's row to
+`modules/protocol/releases.json` and a file to `modules/protocol/released/` for each revision of the
+core and of a capability that no release had shipped before, along with the table in
+`docs/behaviour/modules.md` and the SDK's catalogue, which are made from them. From then on a change
+that takes away or narrows any of it is refused rather than put up for review. Nothing else writes
+those files, and nobody edits them by hand. There's no `released/` folder until the first release
+with the module host is recorded, and v1.7.0 and every release before it needs no row.
+
+Do it straight after each release, dry runs aside. The next release's check job stops until every
+release has its row, and says which command to run for one that was missed. The protocol README
+(`modules/protocol/README.md`, "What a release promised" and "The release table") has the rest.
 
 ## Pulling a release back
 
