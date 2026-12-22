@@ -170,6 +170,9 @@ test('everyFileItNamesIsThere', () => {
 describe('somethingNewToDrawWithEndsTheRunWithWhatDrawsIt', () => {
   const views = `  ${heimdall}/UI/Blocks (what draws it)`
   const icons = '  Packages/Bifrost/Sources/BifrostLook/UI/Icons.swift'
+  const guide =
+    '  modules/framework/guides/older-bifrosts.md (pnpm build in modules, then ' +
+    'node modules/framework/tools/tables.ts)'
   const more = '"How `ui` grows" in modules/protocol/README.md says what each one needs.'
   const rows: [string, UIChange, string, string[]][] = [
     [
@@ -194,7 +197,7 @@ describe('somethingNewToDrawWithEndsTheRunWithWhatDrawsIt', () => {
     const { lock, entries } = planLock(laterUI([]).lock, laterUI([change]).specs, nothingReleased)
     const lines = handEdits(laterUI([change]).specs, lock, entries)
     const start = `Still to change by hand for ${what}, where it isn't done yet:`
-    assert.deepEqual(lines, [start, ...files, sameBundle, more])
+    assert.deepEqual(lines, [start, ...files, guide, sameBundle, more])
     const repo = join(import.meta.dirname, '..', '..', '..')
     for (const file of files) assert.ok(existsSync(join(repo, file.trim().split(' (')[0])), file)
   })

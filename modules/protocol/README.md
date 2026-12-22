@@ -425,7 +425,8 @@ A few things the generator can't see are for whoever writes the spec:
 ### How `ui` grows
 
 Add it to `ui.json` and run the generator. Something new takes the next revision of `ui`, and the
-lock's history says when each thing came, so you never write a revision yourself. `ModuleCompiler`
+lock's history says when each thing came, so you never write a revision yourself, apart from `ui` in
+the baseline in `releases.json`, which has to match until the first release. `ModuleCompiler`
 holds a module to the revision of `ui` its manifest guarantees, so one that draws something later
 without testing for it gets BF-CAP-001 with the revision that brought it, as a call does.
 `modules/test/later-blocks.test.ts` takes a made-up block all the way, from the spec to a module
@@ -439,6 +440,8 @@ What Bifrost draws for it is still yours to write, and the run ends with the fil
   Swift side minds when it doesn't, so `modules/framework/test/drawn-props.test.ts` reads the views
   for each name. It can't tell whether what they draw is any good, so look at it in Bifrost Dev.
 - An icon needs a drawing in `Icons.swift`.
+- The guide to older Bifrosts says in two lines that nothing is later yet. Once something is,
+  `tables.ts` puts in how to ask for it, from `modules/framework/tools/later-blocks.md`.
 
 Nothing can be later until a release with the module host is out and has its row, as the baseline
 goes up with `ui` until then and the generator refuses one that hasn't. Every release with the host

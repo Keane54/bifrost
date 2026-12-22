@@ -1,5 +1,5 @@
 // The guides the framework ships, for an author who has only the package: that inspect lists them,
-// finds them and prints them whole, that the two tables written from the registry and the specs are
+// finds them and prints them whole, that what's written in them from the registry and the specs is
 // what tools/tables.ts would write now, and that each name and command a guide gives is a real one.
 // It reads the reference the build wrote, so pnpm build has to have run. Vitest runs this file as
 // it is: pnpm exec vitest run framework/test/guides.test.ts, from modules/.
@@ -16,7 +16,7 @@ import { commands, parse } from '../src/commands.ts'
 import { readGuides } from '../src/reference/guides.ts'
 import { answer } from '../src/reference/inspect.ts'
 import { shippedKnowledge } from '../src/reference/knowledge.ts'
-import { outOfDate, withTables } from '../tools/tables.ts'
+import { blocksSection, outOfDate, withTables } from '../tools/tables.ts'
 
 const folder = join(import.meta.dirname, '..', 'guides')
 const files = readdirSync(folder).sort()
@@ -166,6 +166,20 @@ describe('theTables', () => {
       ].map(([, first]) => first)
     assert.deepEqual(rows('build.md'), Object.keys(diagnostics))
     assert.deepEqual(rows('permissions.md'), [...permissionIds])
+  })
+
+  // The first thing to come later turns the guide's few words on blocks into how to ask for one,
+  // and that has to be a guide like the rest on the day.
+  test('sayHowToAskForABlockOnceOneIsLater', () => {
+    const now = blocksSection({})
+    assert.match(now, /every block, prop, choice and icon so far is on every\sBifrost/)
+    assert.doesNotMatch(now, /ifSupported|Divider/)
+
+    const guide = readFileSync(join(folder, 'older-bifrosts.md'), 'utf8')
+    const page = withTables(guide, { blocks: blocksSection({ later: { Ribbon: 2 } }) })
+    assert.match(page, /\.\.\.ifSupported\(Badge, \{ tone/)
+    assert.doesNotMatch(page, /so far is on every\sBifrost|[^\n -~]/)
+    assert.ok(page.split('\n').length <= 140, `${page.split('\n').length} lines`)
   })
 
   test('replaceOnlyWhatsBetweenTheirMarkers', () => {

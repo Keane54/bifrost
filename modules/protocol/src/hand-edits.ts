@@ -12,10 +12,9 @@ const services = `${heimdall}/Services`
 const shell = 'Packages/Bifrost/Sources/BifrostApp/UI/ShellHeimdall.swift'
 const icons = 'Packages/Bifrost/Sources/BifrostLook/UI/Icons.swift'
 const framework = 'modules/framework'
-// The two files a command writes, each with the command.
-const guide =
-  `${framework}/guides/permissions.md (pnpm build in modules, then ` +
-  `node ${framework}/tools/tables.ts)`
+// What a command writes, each with the command.
+const guide = (name: string) =>
+  `${framework}/guides/${name}.md (pnpm build in modules, then node ${framework}/tools/tables.ts)`
 const sameBundle =
   'Packages/Bifrost/Tests/HeimdallTests/Fixtures/SameBundle/built ' +
   `(node ${framework}/test/same-bundle.ts, last)`
@@ -63,7 +62,7 @@ export function handEdits(specs: Specs, lock: Lock, entries: readonly EntryPlan[
       edited.push('client/calls.ts', 'client/index.ts')
       files.push(...edited.map(file => `${framework}/src/${file}`))
     }
-    if (asksMore) files.push(guide)
+    if (asksMore) files.push(guide('permissions'))
     files.push(sameBundle)
     const names = calls.map(([wire]) => wire).join(', ')
     const added = isNew ? [`the ${capability} capability`, names] : [names]
@@ -89,6 +88,7 @@ function drawnEdits(lock: Lock, entries: readonly EntryPlan[]): string[] {
     `Still to change by hand for ${added.join(', ')}, where it isn't done yet:`,
     ...(added.every(isIcon) ? [] : [`  ${heimdall}/UI/Blocks (what draws it)`]),
     ...(added.some(isIcon) ? [`  ${icons}`] : []),
+    `  ${guide('older-bifrosts')}`,
     `  ${sameBundle}`,
     '"How `ui` grows" in modules/protocol/README.md says what each one needs.',
   ]

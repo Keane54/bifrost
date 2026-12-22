@@ -1,11 +1,13 @@
-// Writes the two tables in the guides that would otherwise be a second copy of something the SDK
-// holds: the codes a build gives, from src/build/diagnostics.ts, and the permissions, from the
-// reference. Each goes between two markers in its guide and the rest is left alone. Run node
+// Writes the parts of the guides that follow from something the SDK holds: the codes a build gives,
+// from src/build/diagnostics.ts, the permissions, from the reference, and what there is to say of
+// blocks, which is later-blocks.md once one has come later, and until then that none has. Each goes
+// between two markers in its guide and the rest is left alone. Run node
 // modules/framework/tools/tables.ts after pnpm build, or with --check to only say what's out of
-// date. guides.test.ts checks the same, so a change to either can't leave a guide behind.
+// date. guides.test.ts checks the same, so a change to any of them can't leave a guide behind.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { frameworkCatalogue } from '../src/build/compiler/sdk.ts'
 import type { DiagnosticInfo } from '../src/build/diagnostics.ts'
 import { diagnostics } from '../src/build/diagnostics.ts'
 import { permissionIds } from '../src/build/manifest.ts'
@@ -39,6 +41,13 @@ function permissions(): string {
   return tableOf(['Permission', 'Kind', 'What the user is asked to allow'], rows)
 }
 
+// What the guide to older Bifrosts says of blocks.
+export const blocksSection = ({ later }: { readonly later?: object }): string =>
+  later === undefined
+    ? 'Blocks work the same way, and every block, prop, choice and icon so far is on every\n' +
+      'Bifrost with modules. When one comes later, the build says so and what to write.'
+    : readFileSync(join(import.meta.dirname, 'later-blocks.md'), 'utf8').trim()
+
 // The page with each table between its markers.
 export function withTables(page: string, tables: Readonly<Record<string, string>>): string {
   return Object.entries(tables).reduce((text, [name, made]) => {
@@ -54,6 +63,7 @@ const pages = () =>
   [
     { name: 'build.md', tables: { codes: codes() } as Record<string, string> },
     { name: 'permissions.md', tables: { permissions: permissions() } },
+    { name: 'older-bifrosts.md', tables: { blocks: blocksSection(frameworkCatalogue) } },
   ].map(({ name, tables }) => {
     const path = join(guides, name)
     const now = readFileSync(path, 'utf8')
@@ -70,6 +80,6 @@ if (import.meta.main) {
     process.exitCode = old.length === 0 ? 0 : 1
   } else {
     for (const { path, now, made } of pages()) if (now !== made) writeFileSync(path, made)
-    console.log(old.length === 0 ? 'The tables are up to date.' : `Wrote ${old.join(' and ')}.`)
+    console.log(old.length === 0 ? 'The guides are up to date.' : `Wrote ${old.join(' and ')}.`)
   }
 }
