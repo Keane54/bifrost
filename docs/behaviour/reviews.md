@@ -2554,6 +2554,21 @@ round's clone, never from what the session says it changed (`CIFixRule`):
   details. Tell Claude what to try next, or fix it yourself.", and the Event log has git's reason,
   or "The held change is too large for Bifrost to read." for a patch past the limit.
 
+**Whether the fix is still needed.** The session can take a while, and CI can pass on a re-run or
+the branch can move in the meantime. So once the fix is committed, Bifrost reads the head again and
+asks whether one of the jobs the round took still fails (`CIRule.need`):
+
+| GitHub says | What happens to the fix |
+| --- | --- |
+| One of those jobs still fails, whatever the others do | It goes, or waits, by the rule above |
+| The head passed, even with the old failure still listed, or the PR has a newer commit | Nothing is pushed. The fix is kept as a held change that's out of date from the start, with one line in the Event log and no notification |
+| CI is running again, only another job fails, a job of the same name failed again in a new attempt, there are no checks, or Bifrost can't read them or gets no answer | It waits as a held change you can still apply, and its card says which of these it was |
+| The PR isn't open or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
+
+A kept fix counts as one of the chain's two, the same as a pushed one. When only the push finds the
+newer commit on the branch, the fix is kept in the same way. CI can still pass in the moment between
+that read and the push, since GitHub has no way to make a push depend on a check.
+
 A held fix is a question of the PR under the fixed item `bifrost-ci-fix`, with the held change as
 its ask and its commit under a held ref, so the row says "1 proposal pending" and the panel shows a
 "Code change" card. Its place is "Failed checks on 4f2a91c", its summary is the session's reason,
@@ -2565,6 +2580,13 @@ and the line under it adds why Bifrost held it to "Changes ready - 1 file, +5 âˆ
 | The session's flag | "Pending review - marked as a behaviour change" |
 | A patch Bifrost can't read | "Pending review - Bifrost couldn't read the whole change" |
 | A weakened test | "Pending review - removes or skips tests in tests/limit.test.ts" (a renamed test file shows its new path) |
+| CI is running again | "Pending review - CI is running again" |
+| Only another job fails | "Pending review - a different check is failing now" |
+| The same job failed again in a new attempt | "Pending review - the checks ran again while this was being made" |
+| Bifrost can't tell | "Pending review - Bifrost couldn't tell whether this is still needed" |
+
+When the rule holds a fix and CI doesn't say it's still needed either, the line gives both, as in
+"Pending review - marked as a behaviour change, and CI is running again".
 
 A long path shows its last 100 characters after an ellipsis. The round that holds a fix sends one
 notification, "CI fix pending review" with "A CI fix on <pr> is pending review.". The card's Apply
@@ -2599,9 +2621,10 @@ session ended partway through, so Bifrost didn't push anything. Give Claude a hi
 again, or handle it yourself." The other stops say what happened in the same flowing way and end in
 the same offer, such as "Claude spent over 30 minutes on the failed checks, so Bifrost stopped it
 before anything was pushed." or "GitHub didn't accept Claude's fix, so the branch may be protected -
-the Event log has GitHub's reason." A head that moved or a branch someone rewrote ends quietly,
-since the new head is a new chain. When git or GitHub gave a line, the Event log keeps it, such as
-"Bifrost couldn't push Claude's CI fix to acme/app#12: hook declined".
+the Event log has GitHub's reason." A head that moved or a branch someone rewrote asks nothing,
+since the new head is a new chain, and a finished fix is kept (see above). When git or GitHub gave a
+line, the Event log keeps it, such as "Bifrost couldn't push Claude's CI fix to acme/app#12: hook
+declined".
 
 **The safety net.** Changes in the worktree that no round made, found before the turn or just
 before the commit, stop the round and push nothing. The row shows "Unpushed changes" in amber with

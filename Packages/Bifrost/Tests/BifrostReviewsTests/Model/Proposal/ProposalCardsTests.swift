@@ -361,6 +361,9 @@ struct ProposalCardsTests {
             ProposalTexts.ciHeld(.changesBehaviour)
                 == "Pending review - marked as a behaviour change")
         #expect(
+            ProposalTexts.ciHeld(.changesBehaviour, and: .running)
+                == "Pending review - marked as a behaviour change, and CI is running again")
+        #expect(
             ProposalTexts.ciHeld(.unchecked)
                 == "Pending review - Bifrost couldn't read the whole change")
         #expect(
@@ -434,9 +437,9 @@ struct ProposalCardsTests {
         let reasons: [CIHoldReason] = [
             .notTestsOnly(first: "src/a.ts", others: 0), .notTestsOnly(first: "a", others: 1),
             .notTestsOnly(first: "a", others: 3), .changesBehaviour, .unchecked,
-            .weakensTests("tests/a.test.ts"),
+            .weakensTests("tests/a.test.ts"), .ranAgain, .otherFailure, .running, .cantTell,
         ]
-        texts += reasons.map(ProposalTexts.ciHeld)
+        texts += reasons.map { ProposalTexts.ciHeld($0) }
         for text in texts {
             #expect(!text.localizedCaseInsensitiveContains("claude"), "\(text)")
         }

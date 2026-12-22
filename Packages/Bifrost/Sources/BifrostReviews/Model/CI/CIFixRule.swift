@@ -17,6 +17,14 @@ package enum CIHoldReason: Sendable, Equatable {
     case unchecked
     // The first test file the fix weakens (CIFixRule.weakened).
     case weakensTests(String)
+    // The fix would go out by itself, but a fresh read doesn't say it's still needed
+    // (CIRule.need). A job of the same name failed again in a new attempt.
+    case ranAgain
+    // Only other jobs fail now.
+    case otherFailure
+    case running
+    // No checks, a result Bifrost can't read, or no answer at all.
+    case cantTell
 }
 
 package enum CIFixRoute: Sendable, Equatable {

@@ -249,8 +249,13 @@ package enum ProposalTexts {
     // MARK: - A held CI fix
 
     // The line of a CI fix that waits for the user rather than going out at once, after
-    // "Changes ready - ...": why Bifrost held it (CIFixRule). A path shows as ciPath does.
-    package static func ciHeld(_ why: CIHoldReason) -> String {
+    // "Changes ready - ...": why Bifrost held it (CIFixRule), and what CI does now when that's a
+    // reason too. A path shows as ciPath does.
+    package static func ciHeld(_ why: CIHoldReason, and ci: CIHoldReason? = nil) -> String {
+        "Pending review - " + ciWhy(why) + (ci.map { ", and " + ciWhy($0) } ?? "")
+    }
+
+    private static func ciWhy(_ why: CIHoldReason) -> String {
         switch why {
         case .notTestsOnly(let first, let others):
             let more =
@@ -259,13 +264,14 @@ package enum ProposalTexts {
                 case 1: " and 1 more file"
                 default: " and \(others) more files"
                 }
-            return "Pending review - changes \(ciPath(first))\(more)"
-        case .changesBehaviour:
-            return "Pending review - marked as a behaviour change"
-        case .unchecked:
-            return "Pending review - Bifrost couldn't read the whole change"
-        case .weakensTests(let path):
-            return "Pending review - removes or skips tests in \(ciPath(path))"
+            return "changes \(ciPath(first))\(more)"
+        case .changesBehaviour: return "marked as a behaviour change"
+        case .unchecked: return "Bifrost couldn't read the whole change"
+        case .weakensTests(let path): return "removes or skips tests in \(ciPath(path))"
+        case .ranAgain: return "the checks ran again while this was being made"
+        case .otherFailure: return "a different check is failing now"
+        case .running: return "CI is running again"
+        case .cantTell: return "Bifrost couldn't tell whether this is still needed"
         }
     }
 

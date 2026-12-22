@@ -231,23 +231,25 @@ private final class CIFixture {
 
     // The fresh read of the head of PR 7 as GitHub gives it, with a check run of GitHub Actions
     // for each job: failed when the checks are done, else in progress. others: more check nodes.
-    // rollup: GitHub's combined result, by default the one those jobs give.
+    // rollup: GitHub's combined result, by default the one those jobs give. checked: false gives a
+    // commit with no checks at all.
     static func headRead(
         head: CommitID, base: CommitID, jobs: [CIJob], state: String = "OPEN",
         mergeable: String = "MERGEABLE", done: Bool = true, others: [JSONValue] = [],
-        rollup: String? = nil
+        rollup: String? = nil, checked: Bool = true
     ) -> Data {
         let nodes = jobs.map { node($0, conclusion: done ? "FAILURE" : nil) }
         let rollup = rollup ?? (jobs.isEmpty ? "SUCCESS" : done ? "FAILURE" : "PENDING")
         let commit: JSONValue = [
             "commit": [
                 "oid": .string(head.hex),
-                "statusCheckRollup": [
-                    "state": .string(rollup),
-                    "contexts": [
-                        "pageInfo": ["hasNextPage": false], "nodes": .array(nodes + others),
-                    ],
-                ],
+                "statusCheckRollup": checked
+                    ? [
+                        "state": .string(rollup),
+                        "contexts": [
+                            "pageInfo": ["hasNextPage": false], "nodes": .array(nodes + others),
+                        ],
+                    ] : .null,
             ]
         ]
         return ReviewData.json([
@@ -669,6 +671,46 @@ private func job(_ id: Int) throws -> JobID {
 
 private func run(_ id: Int) throws -> RunID {
     try #require(RunID(id))
+}
+
+// An answer to the head read that doesn't say whether a finished fix is still needed.
+enum CIUnclearCase: CaseIterable {
+    case running, noChecks, newWord, listMissing, anotherJob, newAttempt, timedOut
+
+    @MainActor
+    func answer(head: CommitID, base: CommitID) -> Result<Data, GitHubError> {
+        func read(
+            _ jobs: [CIJob], others: [JSONValue] = [], rollup: String? = nil, checked: Bool = true
+        ) -> Result<Data, GitHubError> {
+            .success(
+                CIFixture.headRead(
+                    head: head, base: base, jobs: jobs, others: others, rollup: rollup,
+                    checked: checked))
+        }
+        let again = CIJob(id: 201, run: 9001, name: "test")
+        return switch self {
+        case .running:
+            read(
+                [CIFixture.test], others: [CIFixture.node(again, conclusion: nil)],
+                rollup: "PENDING")
+        case .noChecks: read([], checked: false)
+        case .newWord: read([CIFixture.test], rollup: "NEWWORD")
+        case .listMissing: read([], others: [.null], rollup: "FAILURE")
+        case .anotherJob: read([CIJob(id: 103, run: 9003, name: "e2e")])
+        case .newAttempt: read([again])
+        case .timedOut: .failure(.timedOut)
+        }
+    }
+
+    var why: String {
+        switch self {
+        case .running: "CI is running again"
+        case .anotherJob: "a different check is failing now"
+        case .newAttempt: "the checks ran again while this was being made"
+        case .noChecks, .newWord, .listMissing, .timedOut:
+            "Bifrost couldn't tell whether this is still needed"
+        }
+    }
 }
 
 // The tests run real git, a second or two of process starts each, so they sit in lanes: a
@@ -2016,6 +2058,123 @@ extension CIRoundTests.Held {
         try await f.endTurn(result: f.result("needs-you"))
         await ended(round)
         #expect(f.mark?.chain == [next] && f.mark?.question?.head == next)
+        await f.end()
+    }
+
+    // CI passes on somebody's re-run while the session works, with the old failure still listed:
+    // the branch stays as it is, and the fix is kept as out of date, whether it's a test's or the
+    // app's. It counts once, and there's one line in the Event log and no notification.
+    @Test(arguments: [false, true])
+    func aPassWhileTheAgentWorksPushesNothing(_ app: Bool) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.passes()
+        try f.fix()
+        if app { try f.changeApp() }
+        let paths = app ? [CIFixture.app, CIFixture.file] : [CIFixture.file]
+        try await f.endTurn(result: f.result(paths: paths))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        let change = try #require(f.heldChange)
+        #expect(change.base == f.head && change.paths == paths && f.held?.outOfDate == true)
+        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(f.mark?.fixes == 1 && f.mark?.chain == [f.head] && f.mark?.question == nil)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
+        #expect(f.events.values == [CIUnused.passed.eventLine(for: f.pr)])
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // Whatever else GitHub says about the head, the fix waits on a current card that says why, and
+    // nothing is pushed or asked. A read that fails is one of them, and it never loses the fix.
+    @Test(arguments: CIUnclearCase.allCases)
+    func aFixWaitsWhenItCantTell(_ unclear: CIUnclearCase) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        f.github.answers[HeadQueries.name] = unclear.answer(head: f.head, base: f.base)
+        try f.fix()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        let question = try #require(f.held)
+        #expect(!question.outOfDate && question.line == "Pending review - " + unclear.why)
+        #expect(f.mark?.fixes == 1 && f.mark?.question == nil)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values == [.ciFixHeld(f.pr)])
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // The job the round took still fails, by itself, with another one or while another one runs:
+    // the fix goes, once.
+    @Test(arguments: ["", "FAILURE", "RUNNING"])
+    func theSameFailureStillGetsItsFix(_ other: String) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        if !other.isEmpty {
+            let job = CIJob(id: 103, run: 9003, name: "e2e")
+            f.github.answers[HeadQueries.name] = .success(
+                CIFixture.headRead(
+                    head: f.head, base: f.base, jobs: [CIFixture.test],
+                    others: [CIFixture.node(job, conclusion: other == "RUNNING" ? nil : other)]))
+        }
+        try f.fix()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let pushed = try await f.branch()
+        #expect(try await f.object(pushed).parents == [f.head])
+        #expect(f.mark?.chain == [f.head, pushed] && f.mark?.fixes == 1 && f.held == nil)
+        await f.end()
+    }
+
+    // The head moved while the session worked, whether the fresh read shows it or only the push
+    // finds it: the fix is kept as out of date and counted once, and the new commit stays the
+    // newest on the branch.
+    @Test(arguments: [false, true])
+    func aFixForAnOldHeadIsKept(_ readShowsIt: Bool) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        let moved = try await f.userPush()
+        if readShowsIt { try f.github(head: moved) }
+        try f.fix()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == moved)
+        let change = try #require(f.heldChange)
+        #expect(change.base == f.head && f.held?.outOfDate == true)
+        #expect(change.message == "fix: correct line eleven")
+        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(f.mark?.fixes == 1 && f.mark?.question == nil && f.notices.values.isEmpty)
+        #expect(f.events.values == [CIUnused.moved.eventLine(for: f.pr)])
+        #expect(f.store.state.prs[f.pr]?.round == nil)
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // A PR that closed, or a setting you turned off, drops the fix as it always has, and now one
+    // line in the Event log says so.
+    @Test(arguments: [CIDropped.closed, .turnedOff])
+    func aDroppedFixLeavesALine(_ why: CIDropped) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        if why == .closed {
+            f.github.answers[HeadQueries.name] = .success(
+                CIFixture.headRead(
+                    head: f.head, base: f.base, jobs: [CIFixture.test], state: "CLOSED"))
+        } else {
+            f.rounds.apply(ReviewsConfig(fixCI: false))
+        }
+        try f.fix()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(f.held == nil && f.mark?.fixes == 0 && f.mark?.question == nil)
+        #expect(f.events.values == [why.eventLine(for: f.pr)])
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
         await f.end()
     }
 

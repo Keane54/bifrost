@@ -17,9 +17,10 @@
 //   head, so a round that does not try the failure leaves the answer for the next poll; "I'll
 //   handle it" marks the head as the head of the user, so no CI round starts on it. A poll that
 //   shows the head passed takes an unanswered question away.
-// - A fix that CIFixRule holds waits as a held change (CIHold). A poll sends it out of date once
-//   the head moves or its checks pass, and Ask for changes turns it into an answered CI question,
-//   as an answer to the CI card does.
+// - A fix that CIFixRule holds waits as a held change (CIHold), and so does one that may not be
+//   needed any more (CIRule.need), out of date from the start once its head passed or moved. A poll
+//   sends a current one out of date in the same way, and Ask for changes turns it into an answered
+//   CI question, as an answer to the CI card does.
 import BifrostFoundation
 import Foundation
 
@@ -290,7 +291,8 @@ extension ReviewRounds {
     }
 
     // Run the steps of the CI round, then end it by how they stopped: a pushed fix and a re-run
-    // poll at once; a question of Claude, a held fix and the limits question notify once; a
+    // poll at once, and so does a fix kept because its head passed or moved, with no
+    // notification; a question of Claude, a held fix and the limits question notify once; a
     // failure gives the CI question its text, and a push or a re-run that GitHub can hold polls at
     // once; an end where Claude did not try the failure puts the old key back; an own request of
     // the user goes first, then the round starts again.
@@ -392,6 +394,12 @@ extension ReviewRounds {
             // The round saved the held fix and ended itself in one save.
             await endCI(pr) { _ in }
             notify(.ciFixHeld(pr))
+        case .unused(let why):
+            // The round saved the fix and ended itself in one save. The last poll is behind
+            // GitHub, so a new one goes at once.
+            eventLine(why.eventLine(for: pr))
+            await endCI(pr) { _ in }
+            ended()
         case .limits:
             // The round had no session: the mark of its chain keeps the failure, so it asks one
             // time.

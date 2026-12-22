@@ -17,15 +17,31 @@ package enum CIHold {
     }
 
     // The question of a fix held on the round's head: the session's reason as the summary, why
-    // Bifrost held it as the card's line, and the failed checks of the head as its place. Each
-    // text is cut to its limit, so the question always reads back.
+    // Bifrost held it as the card's line (and, with ci, what the checks do now), and the failed
+    // checks of the head as its place. Each text is cut to its limit, so the question always reads
+    // back.
     package static func question(
-        _ change: HeldChange, why: CIHoldReason, summary: String, at time: Date
+        _ change: HeldChange, why: CIHoldReason, and ci: CIHoldReason? = nil, summary: String,
+        at time: Date
+    ) -> Question {
+        question(change, line: ProposalTexts.ciHeld(why, and: ci), summary: summary, at: time)
+    }
+
+    // The question of a fix whose failure was over before it could go (CIUnused): it's out of date
+    // from the start, so nothing pushes it, and the card can still show it.
+    package static func unused(_ change: HeldChange, summary: String, at time: Date) -> Question {
+        var question = question(change, line: nil, summary: summary, at: time)
+        question.outOfDate = true
+        return question
+    }
+
+    private static func question(
+        _ change: HeldChange, line: String?, summary: String, at time: Date
     ) -> Question {
         Question(
             text: summary.cut(utf16: Question.maxText), ask: .change(change),
-            line: ProposalTexts.ciHeld(why).cut(utf16: Question.maxLine),
-            place: ProposalTexts.ciPlace(change.base), at: time, seenUntil: time)
+            line: line?.cut(utf16: Question.maxLine), place: ProposalTexts.ciPlace(change.base),
+            at: time, seenUntil: time)
     }
 
     // True while a held fix that's still current waits on this head: no CI round starts on it
