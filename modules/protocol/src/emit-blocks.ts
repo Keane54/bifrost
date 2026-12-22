@@ -296,7 +296,7 @@ function blockLines(name: string, block: Block, later: Later): string[] {
   const props = `${name}Props${refused ? ` & NotYet<'${name}', ${name}Later>` : ''}`
   const at = gate(later, name)
   const lead = `export const ${name}: `
-  const type = [`'${name}'`, props]
+  const type = [props, `'${name}'`]
   return at === undefined
     ? generic(lead, 'Block', type, '', ` = block('${name}')`)
     : generic(

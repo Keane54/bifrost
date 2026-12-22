@@ -47,11 +47,13 @@ export type NotYet<B extends string, L> = {
     : never
 }
 
-// A block by its name, which the module compiler reads to say what a mistake is about. Nothing in
-// the type uses the name, so any component still goes where a block does. It isn't exported from
-// the SDK, as a module that added a signature to it would hide its own mistakes.
+// A block and its name, which the module compiler reads to say what a mistake is about. Nothing in
+// the type uses the name, so any component still goes where a block does. The props come first, as
+// TypeScript puts the two sides of `flag ? Card : Toolbar` in order by them, and createElement takes
+// more of the pairs it always has that way than with the name first. It isn't exported from the
+// SDK, as a module that added a signature to it would hide its own mistakes.
 // biome-ignore lint/correctness/noUnusedVariables: the name is only there to be read
-export interface Block<N extends string, Props> {
+export interface Block<Props, N extends string> {
   // biome-ignore lint/style/useShorthandFunctionType: only an interface keeps the name
   (props: Props): ReactNode
 }
@@ -68,7 +70,7 @@ export interface NothingCameLater<B> {
 // The props ifSupported can be asked about on a block, from what came later to each. Any component
 // is a Block of some name, so one of the author's own has no name in particular.
 export type Asking<L, B> =
-  B extends Block<infer N, never>
+  B extends Block<never, infer N>
     ? string extends N
       ? NothingCameLater<'a component of your own'>
       : N extends keyof L

@@ -4,7 +4,7 @@ import { Badge, Card, ifSupported, Ribbon, Stack } from '@bifrost-modules/module
 const Mine = ({ motto }: { motto?: string }) => <Card title={motto ?? ''} />
 
 // A signature added to Block would hide a mistake from the build, so nobody can reach it.
-export type Hidden = import('@bifrost-modules/module-framework').Block<'Card', object> // always: TS2694
+export type Hidden = import('@bifrost-modules/module-framework').Block<object, 'Card'> // always: TS2694
 export const misspelt = ifSupported(Card, { moto: 'today' }) // always: TS2561
 export const always = ifSupported(Card, { title: 'Build' }) // always: TS2353
 export const wrongType = ifSupported(Card, { motto: 3 }) // always: TS2322
