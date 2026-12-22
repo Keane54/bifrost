@@ -29,6 +29,7 @@ import {
   historyOf,
   itemText,
   lockVersion,
+  manifestCapsRaised,
   openedEnums,
   policy,
   policyChanges,
@@ -57,8 +58,8 @@ export interface EntryPlan {
   // Each way the change narrows what a release shipped, any of which stops the whole plan.
   refused: string[]
   // Each way it narrows only what the base has, which starts "unreleased:", each change to policy
-  // that was already there, or a unit only the docs read, and each new arg that skips its target,
-  // which a person reviews.
+  // that was already there, or a unit only the docs read, each cap a manifest is held to that went
+  // up, and each new arg that skips its target, which a person reviews.
   review: string[]
   // Whether it does anything to the base that a release would refuse once it had shipped it, so
   // it's only all right while nothing that shipped is missing from the release table: it takes
@@ -163,7 +164,7 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
     added: added(coreList, base.core.introduced, coreRevision),
     changes: coreChanges(base.core.surface, coreNow),
     refused: [],
-    review: [],
+    review: manifestCapsRaised(base.core.surface, specs.core),
     narrows: false,
   })
 
@@ -193,7 +194,10 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
       review: [
         ...(old === undefined
           ? []
-          : policyChanges(old.surface, old.policy, now.surface, now.policy)),
+          : [
+              ...policyChanges(old.surface, old.policy, now.surface, now.policy),
+              ...manifestCapsRaised(old.policy, spec),
+            ]),
         ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],
       narrows:

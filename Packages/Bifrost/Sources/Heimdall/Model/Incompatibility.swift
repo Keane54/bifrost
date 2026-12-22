@@ -34,8 +34,13 @@ package struct Incompatibility: Sendable, Equatable {
     // What a Go back says.
     package var goBackText: String { "Previous version incompatible with Bifrost." }
 
+    // The most requirements, and the most permissions, the Event log's line names one by one.
+    private static let named = 32
+
     // The Event log's line, with every unmet requirement as capability@revision in name order,
-    // each saying what this build has of it (user decision, 2026-12-17), then each permission.
+    // each saying what this build has of it (user decision, 2026-12-17), then each permission. A
+    // later Bifrost's manifest can have any number of either, so past 32 it only says how many
+    // more.
     package var logLine: String {
         let each = unmet.map { requirement in
             let has = requirement.has.map { "available: \($0)" } ?? "unavailable"
@@ -43,8 +48,13 @@ package struct Incompatibility: Sendable, Equatable {
         }
         let asked = permissions.map { "\($0) (unavailable)" }
         var line = "\(id) \(version.text) incompatible."
-        if !each.isEmpty { line += " Requires \(each.joined(separator: ", "))." }
-        if !asked.isEmpty { line += " Asks for \(asked.joined(separator: ", "))." }
+        if !each.isEmpty { line += " Requires \(Self.list(each))." }
+        if !asked.isEmpty { line += " Asks for \(Self.list(asked))." }
         return line
+    }
+
+    private static func list(_ items: [String]) -> String {
+        let shown = items.prefix(named).joined(separator: ", ")
+        return items.count > named ? "\(shown) and \(items.count - named) more" : shown
     }
 }

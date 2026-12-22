@@ -97,6 +97,9 @@ export const permissionIds = [
 export const callLimits = Object.freeze({
   callBurst: 100,
   callsPerSecond: 100,
+  manifestPanels: { min: 1, max: 8 },
+  manifestPermissions: 32,
+  manifestRequires: 32,
   storageBytes: 1_048_576,
   storageKey: { min: 1, max: 64 },
   storageWriteEvery: 1_000,

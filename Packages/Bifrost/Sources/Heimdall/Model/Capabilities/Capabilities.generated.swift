@@ -28,6 +28,13 @@ package struct CallLimits: Sendable, Equatable {
     // From core.json.
     package var callBurst: Int
     package var callsPerSecond: Int
+    // The panels a manifest can have.
+    package var manifestPanels: ClosedRange<Int>
+    // The most permissions a manifest can ask for, comfortably more than there are.
+    package var manifestPermissions: Int
+    // The most entries a manifest's requires can have, comfortably more than there are
+    // capabilities.
+    package var manifestRequires: Int
 
     // From storage.json.
     package var storageBytes: Int
@@ -73,7 +80,8 @@ package struct CallLimits: Sendable, Equatable {
     package var slackHistoryDefault: Int
 
     package static let standard = CallLimits(
-        callBurst: 100, callsPerSecond: 100, storageBytes: 1_048_576, storageKey: 1...64,
+        callBurst: 100, callsPerSecond: 100, manifestPanels: 1...8, manifestPermissions: 32,
+        manifestRequires: 32, storageBytes: 1_048_576, storageKey: 1...64,
         storageWriteEvery: .seconds(1), storageWriteStep: 65_536, storageWriteMost: .seconds(16),
         setBurst: 10, setsPerSecond: 10, notifyTitle: 80, notifyBody: 300, notifyBurst: 10,
         notifyRefill: .seconds(6), jobPrompt: 8_000, jobInput: 24_000, dailyCap: 50,

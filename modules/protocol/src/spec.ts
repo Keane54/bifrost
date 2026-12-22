@@ -114,6 +114,8 @@ interface LimitOptions {
   client?: boolean
   doc?: string[]
   reviewOnly?: true
+  // A cap a manifest is held to, whose raise is listed for review (manifestCapsRaised).
+  manifest?: true
 }
 
 export interface ValueLimit extends LimitOptions {

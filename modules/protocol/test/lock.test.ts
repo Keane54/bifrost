@@ -1140,6 +1140,68 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
   )
 })
 
+// A manifest over a cap is a later Bifrost's to one that has the old cap, so raising any of them is
+// listed, as a person has to see that a module over the old one says so in requires. These are the
+// real specs, as the caps are only worth anything if the ones a manifest is held to are marked.
+describe('aRaisedManifestCapNeedsReview', () => {
+  const real = loadSpecs(join(import.meta.dirname, '..'))
+  const base = planLock(locked, real).lock
+  const raise = (change: (specs: Specs) => void) => {
+    const specs = structuredClone(real)
+    change(specs)
+    const plan = planLock(base, specs)
+    assert.deepEqual(plan.breaches, [])
+    return plan.entries.flatMap(each => each.review.map(line => `${each.name}: ${line}`))
+  }
+  const limitOf = (specs: Specs, name: string): Loose =>
+    [specs.core, ...specs.specs].flatMap(each => (each.limits as Loose)[name] ?? [])[0]
+  const already = raise(() => {})
+  const rows: [string, (specs: Specs) => void, string][] = [
+    [
+      'panels',
+      specs => {
+        limitOf(specs, 'manifestPanels').range[1] = 12
+      },
+      'core: a manifest can hold more: manifestPanels went from 1\u20138 to 1\u201312',
+    ],
+    [
+      'permissions',
+      specs => {
+        limitOf(specs, 'manifestPermissions').value = 40
+      },
+      'core: a manifest can hold more: manifestPermissions went from 32 to 40',
+    ],
+    [
+      'requires',
+      specs => {
+        limitOf(specs, 'manifestRequires').value = 33
+      },
+      'core: a manifest can hold more: manifestRequires went from 32 to 33',
+    ],
+    [
+      'hosts',
+      specs => {
+        const links = specs.specs.find(each => each.capability === 'links') as Loose
+        links.permissions['open-links'].target.most = 12
+      },
+      "links: a manifest can hold more: open-links's hosts went from 10 to 12",
+    ],
+    [
+      'dailyCap',
+      specs => {
+        limitOf(specs, 'dailyCapRange').range[1] = 1000
+      },
+      'jobs: a manifest can hold more: dailyCapRange went from 1\u2013500 to 1\u20131000',
+    ],
+  ]
+  test.each(rows)('%s', (_name, change, line) => {
+    assert.deepEqual(
+      raise(change).filter(each => !already.includes(each)),
+      [line],
+    )
+  })
+})
+
 // A target is what a saved grant holds, so anything about it but a higher limit changes what the
 // grants already saved mean, and needs a migration of its own first.
 test('aTargetThatChangesOtherThanByAHigherLimitIsRefused', () => {
@@ -1444,17 +1506,22 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
     'the limit storageBytes is gone',
   )
 
-  // The other way each allows more, which takes the next revision with nothing to review.
-  const widens = (name: string, change: (spec: Loose) => void) => {
+  // The other way each allows more, which takes the next revision with nothing to review, unless
+  // it's a cap a manifest is held to.
+  const widens = (name: string, change: (spec: Loose) => void, review: string[] = []) => {
     const result = plan(name, change)
     assert.deepEqual(result.breaches, [])
     const entry = result.entries.find(each => each.name === name)
     assert.equal(entry?.to, (entry?.from ?? 0) + 1)
-    assert.deepEqual(entry?.review, [])
+    assert.deepEqual(entry?.review, review)
   }
-  widens('jobs', spec => {
-    spec.limits.dailyCapRange.range = [1, 600]
-  })
+  widens(
+    'jobs',
+    spec => {
+      spec.limits.dailyCapRange.range = [1, 600]
+    },
+    ['a manifest can hold more: dailyCapRange went from 1\u2013500 to 1\u2013600'],
+  )
   widens('storage', spec => {
     spec.limits.storageBytes.value = 2097152
   })

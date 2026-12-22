@@ -15,7 +15,7 @@
     "jobPrompt": { "value": 8000, "client": true },
     "jobInput": { "value": 24000, "client": true },
     "dailyCap": { "value": 50, "reviewOnly": true },
-    "dailyCapRange": { "range": [1, 500] },
+    "dailyCapRange": { "range": [1, 500], "manifest": true },
     "dailyCapInAll": { "value": 200, "reviewOnly": true },
     "dailyCapInAllRange": { "range": [1, 1000] },
     "jobsPerModule": { "value": 1 },

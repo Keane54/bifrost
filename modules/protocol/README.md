@@ -119,7 +119,7 @@ is the smallest that still has a bit of everything.
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
 | `enums` | Named lists of strings, such as a service's levels. One that can gain values is `{"values": [...], "open": true}`, such as a session's states: its TypeScript type takes any string beside the known ones, so a module has to handle one it doesn't know, and only an answer can hold it, never an arg |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough. `"manifest": true` marks a cap a manifest is held to, whose raise is listed for review |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each with its `fields`, a map of names to values, and a `sample` with a value for each field that came later (see "Samples and examples") |
@@ -352,7 +352,27 @@ measures in its own way, whatever the unit says, so no module can tell, but the 
 docs say the limit counts. Such a limit can't change its kind on its own, as the checker holds each
 form to a value or a range limit, so it only changes with the forms that name it, which are compared
 like any other. A rate or limit that only allows more, such as a bigger burst, a call moved to a
-more generous bucket of its own or a wider range, needs no review.
+more generous bucket of its own or a wider range, needs no review, unless it's a cap a manifest is
+held to: a limit marked `manifest`, or the target of a permission whose manifest names it, such as
+the hosts `open-links` can have.
+
+### A manifest and an older Bifrost
+
+An older Bifrost holds a manifest to what it knew. A key, icon or model it doesn't know, or more
+panels, permissions, hosts, `requires` entries or daily jobs than it has room for, reads as a later
+Bifrost's when the manifest also has something in `requires` that it can't meet, and then the user
+hears that the module is incompatible. With everything in `requires` met it's taken for a mistake,
+and the user hears that the module is broken. So a new manifest key, icon or model, or anything over
+a cap that went up, always comes with a revision in `requires` that the older Bifrost hasn't got.
+There's no key an older one just ignores. What only describes a module has a home already: its
+description and home page come from its GitHub release, and what built it can go in `module.js`,
+which Bifrost doesn't read into.
+
+`requires` names capabilities, never `core`, so a change that raises one of the core's three
+(`manifestPanels`, `manifestPermissions` and `manifestRequires`) has to go out in a Bifrost that
+gives some capability a new revision too, or there's nothing for such a module to require. Only the
+most can go up this way. A lower minimum, a longer id, name or reason, or a `requires` revision
+over 9999 is malformed to every Bifrost from before it, whatever the manifest requires.
 
 The base is the lock at a base commit, the one `--base` names, or `origin/main` where your branch
 left it, or the main you're merging in while a merge has stopped on a conflict, rather than the
@@ -432,11 +452,12 @@ moved the core's fingerprint too. Each time the fingerprints changed while every
 every item's history stayed as they were.
 
 On 22 December 2026, with the lock still not on main, the reviewed lock moved on to the one step 2
-ended with. It's lock version 3, and it adds `ui` at 1 and takes `bifrost-data` to 2, which opened
-two of its enums, while every other revision stayed as it was. This is its SHA-256, which
+ended with. It's lock version 3, and it adds `ui` at 1, takes `bifrost-data` to 2, which opened two
+of its enums, and takes the core to 2, which gave it the most panels, permissions and `requires`
+entries a manifest can have, while every other revision stayed as it was. This is its SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`75faf8b0d512755e482023b0ebcc00b941d6a1f2cc3e5feff23bc62a42855406`
+`75c8dffbe3ac6ae465c7b8a19580912c14ada7d62eff2a63a2057abac8075baf`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the

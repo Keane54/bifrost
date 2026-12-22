@@ -608,7 +608,7 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
     const options =
       kind === 'seconds'
         ? ['time', 'client', 'doc', 'reviewOnly']
-        : ['client', 'unit', 'doc', 'reviewOnly']
+        : ['client', 'unit', 'doc', 'reviewOnly', 'manifest']
     const limit = check.object(
       path,
       raw,
@@ -630,6 +630,9 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
         [...path, 'reviewOnly'],
         "can't go with client, as a module that can read a limit counts on it",
       )
+    }
+    if (has(limit, 'manifest') && limit.manifest !== true) {
+      check.fail([...path, 'manifest'], 'can only be true, or left out')
     }
     if (kind === 'seconds' && has(limit, 'time')) {
       if (limit.time === 'allowed' || limit.time === 'wait') info.time = limit.time

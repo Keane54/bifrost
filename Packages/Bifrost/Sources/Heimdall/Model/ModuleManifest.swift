@@ -73,17 +73,15 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
 
     private static let idLength = 2...40
     private static let nameLength = 1...40
-    private static let panelCount = 1...8
+    private static let panelCount = CallLimits.standard.manifestPanels
     private static let panelIDLength = 1...30
     private static let reasonLength = 1...200
-    // The most permissions a manifest can ask for, comfortably more than there are.
-    private static let permissionsMost = 32
+    private static let permissionsMost = CallLimits.standard.manifestPermissions
     private static let dailyCaps = CallLimits.standard.dailyCapRange
     private static let hashLength = 64
-    // The revisions a requires entry can name, and the most entries it can have, comfortably more
-    // than every capability there is, so the Event log line that names each unmet one stays short.
+    // The revisions a requires entry can name, and the most entries it can have.
     private static let requiresRevisions = 1...9999
-    private static let requiresMost = 32
+    private static let requiresMost = CallLimits.standard.manifestRequires
     // The longest an unknown key's path gets in the refusal, in scalars.
     private static let pathLength = 60
     // The keys each level can hold.
@@ -220,11 +218,14 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // decoder recurses once for each level.
     //
     // A key, an icon or a model this Bifrost doesn't know doesn't end the read, as only a later
-    // SDK may know it, and nor does a permission. The rest is still held to every rule, so a
-    // manifest that's malformed is refused as that whatever else it holds, naming the first thing
+    // SDK may know it, and nor does a permission, or more panels, permissions, hosts, requires
+    // entries or daily jobs than this Bifrost has room for. The rest is still held to every rule,
+    // each entry of a list that's too long included, which the manifest's cap in bytes
+    // (ModuleFolder.manifestBytes) bounds, so what's done for each entry can't grow with the list.
+    // A manifest that's malformed is refused as that whatever else it holds, naming the first thing
     // found in it, and one that isn't comes back as .later or with its unknown permissions. The
-    // caller then finishes its own checks, such as the hashes, before it asks the inventory
-    // whether the module is incompatible or the manifest just has a typo.
+    // caller then finishes its own checks, such as the hashes, before it asks the inventory whether
+    // the module is incompatible or the manifest just has a typo.
     //
     // A stored manifest is one Bifrost already keeps, in a store's entry or the installed copy a
     // start reads again. It gets every check but the side bar names, so a module that took one
@@ -248,12 +249,10 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
                 throw ManifestRefusal.reservedName(builtIn)
             }
             let panels = try Self.panels(fields["panels"], strange: &strange)
-            let (permissions, unknown) = try Self.permissions(fields["permissions"])
-            if let id = unknown.first(where: { !$0.optional })?.id {
-                strange.note(.unknownPermission(id), later: false)
-            }
+            let (permissions, unknown) = try Self.permissions(
+                fields["permissions"], strange: &strange)
             let suggests = try Self.suggests(fields["suggests"], strange: &strange)
-            let requires = try Self.requires(fields["requires"])
+            let requires = try Self.requires(fields["requires"], strange: &strange)
             let version = try Self.version(fields["version"])
             let codeSha256 = try Self.codeHash(fields["codeSha256"])
             if strange.isLater, let first = strange.first {
@@ -414,14 +413,16 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     private static func panels(_ value: WireValue?, strange: inout Strange)
         throws(ManifestRefusal) -> [ModulePanel]
     {
-        guard case .array(let items)? = value, panelCount.contains(items.count) else {
+        guard case .array(let items)? = value, items.count >= panelCount.lowerBound else {
             throw .badPanels
         }
+        if items.count > panelCount.upperBound { strange.note(.badPanels) }
         var found: [ModulePanel] = []
+        var ids: Set<String> = []
         for item in items {
             guard case .object(let fields) = item, case .string(let id)? = fields["id"],
                 panelIDLength.contains(id.utf8.count), id.utf8.allSatisfy(isIDByte),
-                !found.contains(where: { $0.id == id })
+                ids.insert(id).inserted
             else { throw .badPanels }
             let title = try label(fields["title"], refusal: .badPanels)
             let icon = try icon(fields["icon"], strange: &strange)
@@ -444,20 +445,20 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     }
 
     // A missing list asks for nothing. The list holds each permission once at most and 32 in all,
-    // which goes before any entry, and optional is only ever true. A well-formed entry with an id
-    // this version doesn't know comes back beside the ones it does, and an id that isn't well
-    // formed is refused by name, cleaned. llm-jobs-auto can't come without
-    // llm-jobs, and a module that can't run without llm-jobs-auto can't run without llm-jobs
-    // either. Only open-links can name hosts.
-    private static func permissions(_ value: WireValue?) throws(ManifestRefusal)
-        -> ([PermissionRequest], [UnknownPermission])
+    // where more is only noted, before any entry, and optional is only ever true. A well-formed
+    // entry with an id this version doesn't know comes back beside the ones it does, and an id that
+    // isn't well formed is refused by name, cleaned. llm-jobs-auto can't come without llm-jobs, and
+    // a module that can't run without llm-jobs-auto can't run without llm-jobs either. Only
+    // open-links can name hosts.
+    private static func permissions(_ value: WireValue?, strange: inout Strange)
+        throws(ManifestRefusal) -> ([PermissionRequest], [UnknownPermission])
     {
         guard let value else { return ([], []) }
-        guard case .array(let items) = value, items.count <= permissionsMost else {
-            throw .badPermissions
-        }
+        guard case .array(let items) = value else { throw .badPermissions }
+        if items.count > permissionsMost { strange.note(.badPermissions) }
         var found: [PermissionRequest] = []
         var unknown: [UnknownPermission] = []
+        var ids: Set<String> = []
         for item in items {
             guard case .object(let fields) = item, case .string(let id)? = fields["id"] else {
                 throw .badPermissions
@@ -466,17 +467,17 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
             if permission == nil, !UnknownPermission.isWellFormed(id) {
                 throw .unknownPermission(printableID(id))
             }
-            guard !found.contains(where: { $0.permission == permission }),
-                !unknown.contains(where: { $0.id == id }), isReason(fields["reason"]),
+            guard ids.insert(id).inserted, isReason(fields["reason"]),
                 case .string(let reason)? = fields["reason"],
                 fields["optional"] == nil || fields["optional"] == .bool(true)
             else { throw .badPermissions }
             guard let permission else {
                 guard let later = UnknownPermission(item) else { throw .badPermissions }
                 unknown.append(later)
+                if !later.optional { strange.note(.unknownPermission(id), later: false) }
                 continue
             }
-            let hosts = try Self.hosts(fields["hosts"], on: permission)
+            let hosts = try Self.hosts(fields["hosts"], on: permission, strange: &strange)
             found.append(
                 PermissionRequest(
                     permission: permission, reason: reason, hosts: hosts,
@@ -501,17 +502,20 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
 
     // Left out, open-links names no host and every link asks. Given, it's 1 to 10 patterns that
     // LinkHost takes as written, each once, so the approval shows exactly what the module named.
-    private static func hosts(_ value: WireValue?, on permission: ModulePermission)
-        throws(ManifestRefusal) -> [String]
-    {
+    // More than 10 is only noted.
+    private static func hosts(
+        _ value: WireValue?, on permission: ModulePermission, strange: inout Strange
+    ) throws(ManifestRefusal) -> [String] {
         guard let value else { return [] }
-        guard permission == .openLinks, case .array(let items) = value,
-            (1...LinkHost.most).contains(items.count)
-        else { throw .badHosts }
+        guard permission == .openLinks, case .array(let items) = value, !items.isEmpty else {
+            throw .badHosts
+        }
+        if items.count > LinkHost.most { strange.note(.badHosts) }
         var found: [String] = []
+        var seen: Set<String> = []
         for item in items {
             guard case .string(let text) = item, let host = LinkHost.parse(text),
-                !found.contains(host)
+                seen.insert(host).inserted
             else { throw .badHosts }
             found.append(host)
         }
@@ -519,8 +523,9 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     }
 
     // Either key can be left out. The model has to be one --model takes, so the empty default
-    // choice is refused, while another name may be a later Bifrost's and is only noted, and the
-    // cap is a whole number Settings would take.
+    // choice is refused, while another name may be a later Bifrost's and is only noted. The cap is
+    // a whole number Settings would take, and one over the most it takes is only noted too, and
+    // never made an Int, as it can be past any Int there is.
     private static func suggests(_ value: WireValue?, strange: inout Strange)
         throws(ManifestRefusal) -> JobSuggestion?
     {
@@ -537,9 +542,13 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         var dailyCap: Int?
         if let given = fields["dailyCap"] {
             guard case .number(let number) = given, number == number.rounded(.towardZero),
-                number >= Double(dailyCaps.lowerBound), number <= Double(dailyCaps.upperBound)
+                number >= Double(dailyCaps.lowerBound)
             else { throw .badSuggests }
-            dailyCap = Int(number)
+            if number > Double(dailyCaps.upperBound) {
+                strange.note(.badSuggests)
+            } else {
+                dailyCap = Int(number)
+            }
         }
         return JobSuggestion(model: model, dailyCap: dailyCap)
     }
@@ -547,13 +556,15 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // Left out, the module runs on every host of its framework. Given, it's an object with 1 to 32
     // entries, each a capability named in the id shape with a whole number from 1 to 9999. A name
     // this build doesn't know isn't wrong, as a newer module can need a capability an older Bifrost
-    // has never heard of, and the host's own check refuses that once the module is read. The count
-    // goes before any entry, and then the first bad entry in sorted order is named, so the refusal
-    // doesn't change from one read to the next.
-    private static func requires(_ value: WireValue?) throws(ManifestRefusal) -> [String: Int]? {
+    // has never heard of, and the host's own check refuses that once the module is read. More than
+    // 32 is only noted, before any entry, and then the first bad entry in sorted order is named, so
+    // the refusal doesn't change from one read to the next.
+    private static func requires(_ value: WireValue?, strange: inout Strange)
+        throws(ManifestRefusal) -> [String: Int]?
+    {
         guard let value else { return nil }
         guard case .object(let fields) = value, !fields.isEmpty else { throw .badRequires }
-        guard fields.count <= requiresMost else { throw .tooManyRequires }
+        if fields.count > requiresMost { strange.note(.tooManyRequires) }
         var found: [String: Int] = [:]
         for name in fields.keys.sorted() {
             guard isValidID(name) else { throw .badRequiresName(requiresPath(name)) }

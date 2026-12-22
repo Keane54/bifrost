@@ -59,7 +59,14 @@
   "hostRefusals": ["too-many-calls", "call-too-large", "bad-call", "bad-answer"],
   "limits": {
     "callBurst": { "value": 100 },
-    "callsPerSecond": { "value": 100 }
+    "callsPerSecond": { "value": 100 },
+    "manifestPanels": { "range": [1, 8], "manifest": true,
+      "doc": ["The panels a manifest can have."] },
+    "manifestPermissions": { "value": 32, "manifest": true,
+      "doc": ["The most permissions a manifest can ask for, comfortably more than there are."] },
+    "manifestRequires": { "value": 32, "manifest": true,
+      "doc": ["The most entries a manifest's requires can have, comfortably more than there are",
+        "capabilities."] }
   },
   "buckets": {
     "calls": { "burst": "callBurst", "perSecond": "callsPerSecond" }

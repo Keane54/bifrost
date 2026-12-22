@@ -2,8 +2,8 @@
   "generatedBy": "node modules/protocol/generate.ts",
   "lockVersion": 3,
   "core": {
-    "revision": 1,
-    "sha256": "bbd0c6ee225fa40a1bbeb50ee3efd2d9b27352681abd72397667f376eea5280d",
+    "revision": 2,
+    "sha256": "d788e1457e7853fe75c0e39873b70851bec2564574a8de59661d76806805b798",
     "surface": {
       "refusals": [
         "module-off",
@@ -27,6 +27,18 @@
         },
         "callsPerSecond": {
           "value": 100
+        },
+        "manifestPanels": {
+          "range": [
+            1,
+            8
+          ]
+        },
+        "manifestPermissions": {
+          "value": 32
+        },
+        "manifestRequires": {
+          "value": 32
         }
       },
       "buckets": {
@@ -55,7 +67,10 @@
       },
       "limits": {
         "callBurst": 1,
-        "callsPerSecond": 1
+        "callsPerSecond": 1,
+        "manifestPanels": 2,
+        "manifestPermissions": 2,
+        "manifestRequires": 2
       },
       "buckets": {
         "calls": 1

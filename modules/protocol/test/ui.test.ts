@@ -1,7 +1,7 @@
 // Tests what ui.json adds to the specs: the checks on its blocks, icons and signals, what a change
 // to them does to its revision and what's refused, the enums that can gain values, and how the
-// lock holds them. The good fixture has none of them, so each case gives it the spec it needs. Vitest runs this file as it is: pnpm exec vitest run
-// protocol/test/ui.test.ts, from modules/.
+// lock holds them. The good fixture has none of them, so each case gives it the spec it needs.
+// Vitest runs this file as it is: pnpm exec vitest run protocol/test/ui.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

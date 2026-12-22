@@ -39,7 +39,7 @@ import { pathText, SpecError } from './check.ts'
 import { size } from './emit-docs.ts'
 import type { ArgModel, CapabilityModel, Form } from './model.ts'
 import { capabilityModel, clientValue, isOptional, limitsIn } from './model.ts'
-import type { Core, Json, Limit, Spec } from './spec.ts'
+import type { Core, Json, Limit, Permission, Spec } from './spec.ts'
 import { heldTarget } from './targets.ts'
 import type { UISurface } from './ui.ts'
 import {
@@ -1405,6 +1405,31 @@ export function policyChanges(
     }
   }
   return lines
+}
+
+// Each cap a manifest is held to that's higher than it was: the limits marked manifest and the
+// targets a manifest names. A Bifrost with the old cap takes a module over it for malformed unless
+// its requires names a revision that Bifrost hasn't got, so a person checks the module's build says
+// so.
+export function manifestCapsRaised(
+  old: { limits: Record<string, CoreLimit>; permissions?: Policy['permissions'] },
+  now: { limits: Record<string, Limit>; permissions?: Record<string, Permission> },
+): string[] {
+  const top = (limit: CoreLimit) =>
+    'range' in limit ? limit.range[1] : 'value' in limit ? limit.value : limit.seconds
+  const higher = Object.entries(now.limits).flatMap(([name, is]) => {
+    const was = old.limits[name]
+    return is.manifest === true && was !== undefined && top(is) > top(was)
+      ? [`${name} went from ${limitText(was)} to ${limitText(is)}`]
+      : []
+  })
+  for (const [id, { target }] of Object.entries(now.permissions ?? {})) {
+    const was = targetOf(old.permissions?.[id]?.target ?? null)
+    if (target?.chosenBy === 'manifest' && was !== undefined && target.most > was.most) {
+      higher.push(`${id}'s ${target.kind} went from ${was.most} to ${target.most}`)
+    }
+  }
+  return higher.map(line => `a manifest can hold more: ${line}`)
 }
 
 // Each arg that skips a permission's target, with the reason the spec gives, where the base

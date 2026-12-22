@@ -105,6 +105,31 @@ struct HeldEntriesTests {
         }
     }
 
+    // A manifest with more panels than this Bifrost has room for never comes out of the stores as a
+    // module, whether what it requires is met or not, so nothing that draws eight of them sees it.
+    @Test func anEntryWithTwentyPanelsIsHeld() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let panels = JSONValue.array(
+            (1...20).map { ["id": .string("p\($0)"), "title": "Panel"] })
+        let maps = try StoreText.json(try installed("maps"))
+            .setting(["manifest", "panels"], to: panels)
+        let notes = try StoreText.json(try installed("notes"))
+            .setting(["manifest", "panels"], to: panels)
+            .setting(["manifest", "requires"], to: ["slack": 2])
+        try StoreText.write(
+            ["version": 1, "modules": [maps, notes]], as: StoreText.installed, in: folder.url)
+        let store = await InstalledModuleStore.open(
+            folder: folder.url, log: Recorder<StoreEvent>())
+        #expect(store.modules.isEmpty && store.held.map(\.id) == ["maps", "notes"])
+        #expect(store.held.first?.why == .unreadable)
+        guard case .incompatible(let found)? = store.held.last?.why else {
+            Issue.record("The entry with an unmet requirement isn't incompatible")
+            return
+        }
+        #expect(found.logLine == "notes 1.2.0 incompatible. Requires slack@2 (available: 1).")
+    }
+
     // Three launches of this build, each saving something of its own, leave a later Bifrost
     // everything it had.
     @Test func downSavesAndUpAgainRestoresEverything() async throws {

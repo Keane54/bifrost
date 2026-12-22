@@ -66,4 +66,65 @@ struct ManifestReadingTests {
         #expect(later.requiredUnknown == ["calendar-read"])
         #expect(later.first == .unknownKey("theme"))
     }
+
+    // A list over its cap is walked to its end, so what bounds the work is the file's own cap. Each
+    // of these is a manifest of exactly that size whose one list fills it, and it reads as a later
+    // Bifrost's well within the limit, which reading each entry against all the others wouldn't.
+    @Test(.timeLimit(.minutes(1)), arguments: LongList.allCases)
+    func theLargestManifestReadsInTime(_ list: LongList) throws {
+        let data = list.manifest(bytes: ModuleFolder.manifestBytes)
+        #expect(data.count == ModuleFolder.manifestBytes)
+        let clock = ContinuousClock()
+        let start = clock.now
+        let read = ModuleManifest.read(data)
+        guard case .success(let reading) = read,
+            case .needsNewerBifrost(let found)? = refusal(reading)
+        else {
+            Issue.record("It wasn't incompatible")
+            return
+        }
+        #expect(clock.now - start < .seconds(30))
+        #expect(found.logLine.utf8.count < 4_000)
+    }
+}
+
+// The lists in a manifest with a cap on their count, and a manifest filled with one of them.
+enum LongList: String, CaseIterable, Sendable {
+    case panels, permissions, hosts, requires
+
+    private func entry(_ index: Int) -> String {
+        switch self {
+        case .panels: #"{"id":"p\#(index)","title":"P"}"#
+        case .permissions: #"{"id":"p\#(index)","reason":"R"}"#
+        case .hosts: #""h\#(index).example.com""#
+        case .requires: #""c\#(index)":1"#
+        }
+    }
+
+    func manifest(bytes: Int) -> Data {
+        let start = #"{"id":"notes","name":"Notes","framework":1,"version":"2.0.0","#
+        let panels = #""panels":[{"id":"main","title":"Notes"}],"#
+        let later = #""requires":{"later-capability":1},"#
+        let (open, close) =
+            switch self {
+            case .panels: (start + later + #""panels":["#, "]}")
+            case .permissions: (start + panels + later + #""permissions":["#, "]}")
+            case .hosts:
+                (
+                    start + panels + later
+                        + #""permissions":[{"id":"open-links","reason":"R","hosts":["#, "]}]}"
+                )
+            case .requires: (start + panels + #""requires":{"#, "}}")
+            }
+        var text = open + entry(0)
+        var index = 1
+        while true {
+            let next = "," + entry(index)
+            guard text.utf8.count + next.utf8.count + close.utf8.count <= bytes else { break }
+            text += next
+            index += 1
+        }
+        text += close
+        return Data((text + String(repeating: " ", count: bytes - text.utf8.count)).utf8)
+    }
 }

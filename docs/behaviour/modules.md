@@ -129,11 +129,10 @@ Four more keys are optional:
   `{"slack": 3}`. It's an object with 1 to 32 entries, each named like an id (2 to 40 lower-case
   letters, digits and hyphens, starting with a letter) with a whole number from 1 to 9999, so `{}`
   is refused rather than read as nothing, and a module that runs on every Bifrost of its framework
-  leaves the key out. 32 is well past every capability there is, and it keeps the Event log line
-  that names each unmet one short. A name this Bifrost doesn't know isn't a mistake in the file, as
-  a newer module can need a capability an older Bifrost has never heard of. Too many entries is
-  said before any one entry is checked, and of two bad entries the first in sorted order is named,
-  with its key shown as an unknown key's is.
+  leaves the key out. 32 is well past every capability there is. A name this Bifrost doesn't know
+  isn't a mistake in the file, as a newer module can need a capability an older Bifrost has never
+  heard of. Too many entries is said before any one entry is checked, and of two bad entries the
+  first in sorted order is named, with its key shown as an unknown key's is.
 - `codeSha256`: the SHA-256 of `module.js` as 64 lower-case hex characters. When it's there,
   `module.js` has to hash to it. An install needs it, so every start can check Bifrost's copy, and a
   dev module can leave it out.
@@ -146,11 +145,12 @@ Of two unknown keys at one level the first in sorted order is named, and a top-l
 before one inside a panel, so the answer never changes from one read to the next.
 
 A module can come from a later Bifrost than this one, so a key, an icon or a model this Bifrost
-doesn't know is only a mistake once everything else has been looked at. The whole manifest is read
-first, and anything malformed in it is refused by name. If the only odd things are ones a later
-Bifrost could have added, and the module asks for something this build doesn't have, the module is
-incompatible rather than broken (see "What a module requires"), and otherwise the first odd thing
-is named as the table below says.
+doesn't know is only a mistake once everything else has been looked at, and so are more panels,
+permissions, hosts or `requires` entries, or a higher daily cap, than the most given above. The
+whole manifest is read first, and anything malformed in it is refused by name. If the only odd
+things are ones a later Bifrost could have added, and the module asks for something this build
+doesn't have, the module is incompatible rather than broken (see "What a module requires"), and
+otherwise the first odd thing is named as the table below says.
 
 The framework goes first, so a module built for another version hears that rather than something
 about a key it doesn't know yet. Then come the keys at every level, then the values in the order
@@ -229,8 +229,9 @@ release or tells you to update, as a build only knows the releases before it, wh
 more than it does. The Event log gets one line with the detail each time, every unmet requirement
 in name order as capability@revision with what this build has of it, such as "finder 1.5.0
 incompatible. Requires github@1 (unavailable), slack@3 (available: 2)." or "notes 2.0.0
-incompatible. Asks for calendar-read (unavailable)." The stores never check `requires` when they
-open, so a record a later Bifrost saved stays through a downgrade.
+incompatible. Asks for calendar-read (unavailable)." It names 32 of each at most and then says how
+many more there are. The stores never check `requires` when they open, so a record a later Bifrost
+saved stays through a downgrade.
 
 ### Going back to an older Bifrost
 

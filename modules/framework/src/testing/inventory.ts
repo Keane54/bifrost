@@ -162,9 +162,17 @@ export function unknownTo(
   return permissions.filter(each => each.optional !== true && !knows(each.id)).map(({ id }) => id)
 }
 
+// The most requirements, and the most permissions, the line names (Incompatibility.named).
+const named = 32
+
+const listed = (items: readonly string[]): string => {
+  const shown = items.slice(0, named).join(', ')
+  return items.length > named ? `${shown} and ${items.length - named} more` : shown
+}
+
 // The Event log line for a module the host can't run, with every unmet requirement as
 // capability@revision and what the host has of it, then every permission it needs that the host
-// doesn't know (Incompatibility.logLine).
+// doesn't know (Incompatibility.logLine). Past 32 of either it only says how many more.
 export function incompatibleLine(
   id: string,
   version: string,
@@ -178,7 +186,7 @@ export function incompatibleLine(
   const asked = unknown.map(permission => `${permission} (unavailable)`)
   return [
     `${id} ${version} incompatible.`,
-    ...(each.length === 0 ? [] : [`Requires ${each.join(', ')}.`]),
-    ...(asked.length === 0 ? [] : [`Asks for ${asked.join(', ')}.`]),
+    ...(each.length === 0 ? [] : [`Requires ${listed(each)}.`]),
+    ...(asked.length === 0 ? [] : [`Asks for ${listed(asked)}.`]),
   ].join(' ')
 }
