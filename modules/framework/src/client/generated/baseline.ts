@@ -32,7 +32,7 @@ export const baseline: {
     revision: 2,
     calls: { 'sessions.list': [], 'usage.get': [], 'serviceStatus.get': [] },
   },
-  jobs: { revision: 2, calls: { 'llm.job': ['input', 'json', 'prompt'] } },
+  jobs: { revision: 3, calls: { 'llm.job': ['input', 'json', 'prompt'] } },
   discuss: { revision: 1, calls: { 'discuss.request': ['cards', 'title'] } },
   slack: {
     revision: 2,

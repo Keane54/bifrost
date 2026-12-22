@@ -161,6 +161,23 @@ struct ManifestTests {
         #expect(plain?.suggests == nil)
     }
 
+    // Each name jobs.json has for a model reads back from a manifest and from the store, and runs
+    // as the model of that name.
+    @Test func eachModelAManifestCanNameRuns() throws {
+        let rows: [(String, ModelChoice)] = [
+            ("opus", .opus), ("sonnet", .sonnet), ("haiku", .haiku),
+        ]
+        #expect(JobModel.allCases.map(\.rawValue) == rows.map(\.0))
+        for (name, choice) in rows {
+            let suggests = #"{"model":"\#(name)"}"#
+            let parsed = try parse(manifest(["suggests": suggests])).get()
+            #expect(JobTerms(parsed.suggests, standardCap: 50).model == choice, "\(name)")
+            let stored = try JSONDecoder().decode(
+                ModuleRecord.self, from: Data(#"{"grants":{},"suggests":\#(suggests)}"#.utf8))
+            #expect(stored.suggests == parsed.suggests, "\(name)")
+        }
+    }
+
     // The list of 33 names nothing this Bifrost knows, so only the count check, which comes
     // first, gives badPermissions for that row.
     @Test func eachBadPermissionsListIsRefused() {

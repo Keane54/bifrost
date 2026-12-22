@@ -640,6 +640,7 @@ class CapabilitySwift {
         .filter(call => call.answer.kind === 'oneOf')
         .map(call => this.oneOf(call)),
       this.formats(),
+      this.manifestEnums(),
       this.enums(),
       this.sampleData(),
       this.samples(),
@@ -1424,9 +1425,30 @@ class CapabilitySwift {
     return lines.join('\n')
   }
 
+  // Each enum a manifest's keys take, as a Swift enum of its own, so what Heimdall does with each
+  // value is a switch the compiler holds to the spec.
+  private manifestEnums(): string {
+    const { spec } = this.model
+    return spec.manifestEnums
+      .map(name =>
+        [
+          ...comment(
+            [`The names a manifest can give for ${name}, from ${spec.capability}.json.`],
+            '',
+          ),
+          `package enum ${name}: String, CaseIterable, Codable, Sendable {`,
+          ...spec.enums[name].map(value => `    case ${ident(value)}`),
+          '}',
+        ].join('\n'),
+      )
+      .join('\n\n')
+  }
+
   private enums(): string {
     const { spec } = this.model
-    const entries = Object.entries(spec.enums)
+    const entries = Object.entries(spec.enums).filter(
+      ([name]) => !spec.manifestEnums.includes(name),
+    )
     if (entries.length === 0) return ''
     const lines = [
       ...comment(

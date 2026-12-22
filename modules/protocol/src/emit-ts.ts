@@ -368,6 +368,8 @@ export function tsClient(
     lines.push('', ...interfaceLines(model, type, new Map(optional)))
   }
   for (const [name, values] of Object.entries(spec.enums)) {
+    // A manifest's isn't something a module's code can meet, so the build's side has it instead.
+    if (spec.manifestEnums.includes(name)) continue
     const open = spec.openEnums.includes(name)
     // string & {} takes any string and still leaves an editor the known values to offer.
     const each = [...values.map(tsString), ...(open ? ['(string & {})'] : [])]
@@ -1017,6 +1019,23 @@ class TestingTS {
       if (permission.target?.chosenBy === 'manifest') {
         body.push('', ...targetLines(id, permission.target))
       }
+    }
+
+    for (const name of spec.manifestEnums) {
+      const values = spec.enums[name].map(tsString)
+      body.push(
+        '',
+        ...comment(
+          [`The names a manifest can give for ${name}, from ${spec.capability}.json.`],
+          '',
+        ),
+        ...fit(
+          `export const ${name.charAt(0).toLowerCase()}${name.slice(1)}s = ` +
+            `Object.freeze([${values.join(', ')}] as const)`,
+          '',
+          'ts',
+        ),
+      )
     }
 
     const refusals = this.model.refusals

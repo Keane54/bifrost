@@ -209,12 +209,15 @@ test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
   )
 })
 
-// Every type and enum a spec names, which are what its calls answer with and take, can be imported
+// Every type and enum a spec names for its calls to answer with and take can be imported
 // from the framework, so an author can name what a call gave them. client/calls.ts and
 // client/index.ts export each by hand, and leaving one out breaks nothing else.
 test('everyTypeASpecNamesIsExportedToAuthors', async t => {
   const specs = loadSpecs(join(framework, '..', 'protocol')).specs
-  const names = specs.flatMap(spec => Object.keys({ ...spec.enums, ...spec.types })).sort()
+  const names = specs
+    .flatMap(spec => Object.keys({ ...spec.enums, ...spec.types }))
+    .filter(name => !specs.some(spec => spec.manifestEnums.includes(name)))
+    .sort()
   assert.ok(names.includes('SlackPage') && names.includes('SessionState'))
   const from = `from '${frameworkSdk.specifier}'`
   const code = names.map(name => `export type { ${name} } ${from}\n`).join('')

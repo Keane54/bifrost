@@ -165,12 +165,25 @@ package enum PermissionNotes {
 // What the manifest suggests for its module jobs, used until the user picks their own in
 // Settings. Either key can be left out, and the encode leaves out a nil one too.
 package struct JobSuggestion: Codable, Sendable, Equatable {
-    package let model: ModelChoice?
+    package let model: JobModel?
     package let dailyCap: Int?
 
-    package init(model: ModelChoice? = nil, dailyCap: Int? = nil) {
+    package init(model: JobModel? = nil, dailyCap: Int? = nil) {
         self.model = model
         self.dailyCap = dailyCap
+    }
+}
+
+extension JobModel {
+    // What --model a job runs with when a manifest names this model. The names are jobs.json's,
+    // and a release keeps every one it shipped, so when Bifrost retires a model this is where its
+    // name gets the one to run instead.
+    package var choice: ModelChoice {
+        switch self {
+        case .opus: .opus
+        case .sonnet: .sonnet
+        case .haiku: .haiku
+        }
     }
 }
 
@@ -183,7 +196,7 @@ package struct JobTerms: Sendable, Equatable {
 
     package init(_ suggestion: JobSuggestion?, standardCap: Int) {
         cap = suggestion?.dailyCap ?? standardCap
-        model = suggestion?.model ?? .standard
+        model = suggestion?.model?.choice ?? .standard
     }
 
     // True when these terms spend more than the ones allowed: a higher cap, or another model,

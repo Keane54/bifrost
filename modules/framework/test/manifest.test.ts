@@ -55,21 +55,15 @@ test('theManifestRulesMatchHeimdall', () => {
   for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
-  const choices = readCases(readSwift('BifrostSessions/Model/ModelChoice.swift'), 'ModelChoice')
-  // The empty choice is the default, which gives no --model, so a manifest can't suggest it.
+  // Heimdall reads a model as jobs.json's JobModel, which is what models comes from too.
+  const named = readCases(readSwift('Heimdall/Model/Capabilities/Jobs.generated.swift'), 'JobModel')
   assert.deepEqual(
     [...models],
-    choices.map(each => each.value).filter(value => value !== ''),
+    named.map(each => each.value),
   )
+  assert.ok(manifestSwift.text.includes('model = JobModel(rawValue: name)'))
 
-  for (const name of [
-    'frameworks',
-    'idLength',
-    'nameLength',
-    'panelIDLength',
-    'reasonLength',
-    'requiresRevisions',
-  ] as const) {
+  for (const name of ['frameworks', 'requiresRevisions'] as const) {
     assert.deepEqual(manifestRules[name], range(name), name)
   }
   assert.equal(manifestRules.hashLength, findLet(manifestSwift, 'hashLength'))
@@ -82,8 +76,13 @@ test('theManifestRulesMatchHeimdall', () => {
     'how much of an id printableID shows',
   )
   assert.equal(manifestRules.idShown, Number(shown?.[1]))
-  // Heimdall takes the counts from CallLimits.standard, which comes from the same specs.
+  // Heimdall takes the counts and lengths from CallLimits.standard, which comes from the same
+  // specs.
   for (const [name, limit] of [
+    ['idLength', 'manifestID'],
+    ['nameLength', 'manifestName'],
+    ['panelIDLength', 'manifestPanelID'],
+    ['reasonLength', 'manifestReason'],
     ['panelCount', 'manifestPanels'],
     ['permissionsMost', 'manifestPermissions'],
     ['dailyCaps', 'dailyCapRange'],

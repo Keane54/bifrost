@@ -17,6 +17,9 @@ export const jobsCallPermissions = Object.freeze({
   'llm.job': 'llm-jobs',
 })
 
+// The names a manifest can give for JobModel, from jobs.json.
+export const jobModels = Object.freeze(['opus', 'sonnet', 'haiku'] as const)
+
 // The texts jobs.json's own refusals give (CallRefusal.message).
 export const jobsRefusalTexts = Object.freeze({
   'job-cap-reached': 'This module has used all its module jobs for today.',

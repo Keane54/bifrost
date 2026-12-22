@@ -494,7 +494,7 @@ package final class HeimdallCore {
         return JobPolicy(
             allowed: kept.grants.has(.jobs, in: manifest),
             auto: kept.grants.has(.jobsAuto, in: manifest),
-            model: kept.model ?? kept.suggests?.model ?? .standard,
+            model: kept.model ?? kept.suggests?.model?.choice ?? .standard,
             cap: kept.dailyCap ?? kept.suggests?.dailyCap ?? limits.dailyCap,
             usedToday: kept.usedToday(today), capInAll: inAll.cap, usedTodayInAll: inAll.used)
     }

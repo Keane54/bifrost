@@ -110,12 +110,16 @@ export type Field = string | ObjectForm
 // about how Bifrost works or a default a user can change, which a person reviews instead.
 export type Limit = ValueLimit | RangeLimit | SecondsLimit
 
+export type ManifestMark = true | 'length'
+
 interface LimitOptions {
   client?: boolean
   doc?: string[]
   reviewOnly?: true
-  // A cap a manifest is held to, whose moves are listed for review (manifestCapsMoved).
-  manifest?: true
+  // A cap a manifest is held to, whose moves are listed for review (manifestCapsMoved). true is one
+  // an older Bifrost takes a manifest over for a later one's, given an unmet requires, and length
+  // is one it calls malformed whatever the manifest requires.
+  manifest?: ManifestMark
 }
 
 export interface ValueLimit extends LimitOptions {
@@ -296,6 +300,10 @@ export interface Spec {
   // The enums that can gain values, which the spec writes as {"values": [...], "open": true}. A
   // module is told to expect one it doesn't know, so only what Bifrost answers can hold one.
   openEnums: string[]
+  // The enums a manifest's keys take, which the spec writes as {"values": [...], "manifest": true},
+  // such as the models suggests can name. No call sends or answers one, so the build's checks and
+  // Heimdall's manifest reader have it and a module's client doesn't.
+  manifestEnums: string[]
   limits: Record<string, Limit>
   buckets: Record<string, Bucket>
   refusals: Record<string, Refusal>

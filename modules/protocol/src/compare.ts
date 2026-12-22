@@ -38,7 +38,7 @@ import {
 } from './lock.ts'
 import type { CapabilityModel } from './model.ts'
 import { clientValue } from './model.ts'
-import type { Json, Limit, Permission, Spec } from './spec.ts'
+import type { Json, Limit, ManifestMark, Permission, Spec } from './spec.ts'
 import { heldTarget } from './targets.ts'
 import { uiChanges, uiNarrowing, uiWider } from './ui.ts'
 
@@ -581,26 +581,42 @@ export function widerCalls(old: Surface, now: Surface, policy: Policy): string[]
 }
 
 // Each cap a manifest is held to that's higher than it was, and each minimum that's lower: the
-// limits marked manifest and the targets a manifest names. A Bifrost with the old cap takes a
-// module over it for malformed unless its requires names a revision that Bifrost hasn't got, so a
-// person checks the module's build says so, and that there is one, as requires can't name the core.
-// One with the old minimum takes a module under it for malformed whatever it requires.
+// limits marked manifest, in the base or now, so taking the mark away doesn't hide a move, and the
+// targets a manifest names. A value that's new to one of a manifest's enums is more too. A Bifrost
+// with the old cap takes a module over it for malformed unless its requires names a revision that
+// Bifrost hasn't got, so a person checks the module's build says so, and that there is one, as
+// requires can't name the core. One with the old minimum takes a module under it for malformed
+// whatever it requires, and so it does one over an old length.
 export function manifestCapsMoved(
   name: string,
-  old: { limits: Record<string, CoreLimit>; permissions?: Policy['permissions'] },
-  now: { limits: Record<string, Limit>; permissions?: Record<string, Permission> },
+  old: {
+    limits: Record<string, CoreLimit>
+    enums?: Surface['enums']
+    permissions?: Policy['permissions']
+  },
+  now: {
+    limits: Record<string, Limit>
+    enums?: Surface['enums']
+    manifestEnums?: readonly string[]
+    permissions?: Record<string, Permission>
+  },
 ): string[] {
   const top = (limit: CoreLimit) =>
     'range' in limit ? limit.range[1] : 'value' in limit ? limit.value : limit.seconds
   const least = (limit: CoreLimit) => ('range' in limit ? limit.range[0] : 0)
-  const moved = (when: (was: CoreLimit, is: CoreLimit) => boolean) =>
+  const moved = (
+    when: (was: CoreLimit, is: CoreLimit) => boolean,
+    marks: readonly ManifestMark[] = [true, 'length'],
+  ) =>
     Object.entries(now.limits).flatMap(([limit, is]) => {
       const was = old.limits[limit]
-      return is.manifest === true && was !== undefined && when(was, is)
+      const mark = is.manifest ?? was?.manifest
+      return mark !== undefined && marks.includes(mark) && was !== undefined && when(was, is)
         ? [`${limit} went from ${limitText(was)} to ${limitText(is)}`]
         : []
     })
-  const higher = moved((was, is) => top(is) > top(was))
+  const higher = moved((was, is) => top(is) > top(was), [true])
+  const longer = moved((was, is) => top(is) > top(was), ['length'])
   const lower = moved((was, is) => least(is) < least(was))
   for (const [id, { target }] of Object.entries(now.permissions ?? {})) {
     const was = targetOf(old.permissions?.[id]?.target ?? null)
@@ -608,17 +624,21 @@ export function manifestCapsMoved(
       higher.push(`${id}'s ${target.kind} went from ${was.most} to ${target.most}`)
     }
   }
+  for (const name of now.manifestEnums ?? []) {
+    const { [name]: was } = old.enums ?? {}
+    for (const value of (now.enums?.[name] ?? []).filter(each => was?.includes(each) === false)) {
+      higher.push(`${name} gained the value ${value}`)
+    }
+  }
   const needs =
     name === 'core'
       ? ", and some capability has to take a new revision with it, as requires can't name core"
       : ''
+  const malformed = ', and every older Bifrost calls that malformed, whatever the module requires'
   return [
     ...higher.map(line => `a manifest can hold more: ${line}${needs}`),
-    ...lower.map(
-      line =>
-        `a manifest can go lower: ${line}, and every older Bifrost calls that malformed, ` +
-        'whatever the module requires',
-    ),
+    ...longer.map(line => `a manifest can hold longer text: ${line}${malformed}`),
+    ...lower.map(line => `a manifest can go lower: ${line}${malformed}`),
   ]
 }
 

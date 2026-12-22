@@ -16,6 +16,7 @@ import type { IconName } from '../blocks/schema.ts'
 import { icons } from '../blocks/schema.ts'
 import { hasStackedMarks } from '../testing/call-args.ts'
 import { callLimits, permissionIds as ids } from '../testing/generated/index.ts'
+import { jobModels } from '../testing/generated/jobs.ts'
 import { openLinksTarget } from '../testing/generated/links.ts'
 import { isHidden } from '../text.ts'
 import { buildDefaults, readModuleFile } from './files.ts'
@@ -44,9 +45,8 @@ export interface RequestedPermission {
   readonly hosts?: readonly string[]
 }
 
-// The models a manifest can suggest for its jobs, which are the ones --model takes (ModelChoice
-// without its empty default).
-export const models = ['opus', 'sonnet', 'haiku'] as const
+// The models a manifest can suggest for its jobs, which are jobs.json's (JobModel in Swift).
+export const models = jobModels
 
 /** Each capability a module can't do without, with the lowest revision it works with. */
 export type Requires = Record<string, number>
@@ -77,12 +77,12 @@ export interface Manifest {
 // ids counted in bytes, which is characters as an id is all ASCII, and texts in UTF-16 units.
 export const manifestRules = Object.freeze({
   frameworks: { min: 1, max: 1 },
-  idLength: { min: 2, max: 40 },
-  nameLength: { min: 1, max: 40 },
+  idLength: callLimits.manifestID,
+  nameLength: callLimits.manifestName,
   // From core.json, as the two counts below are (CallLimits.manifestPanels).
   panelCount: callLimits.manifestPanels,
-  panelIDLength: { min: 1, max: 30 },
-  reasonLength: { min: 1, max: 200 },
+  panelIDLength: callLimits.manifestPanelID,
+  reasonLength: callLimits.manifestReason,
   permissionsMost: callLimits.manifestPermissions,
   // The daily caps a manifest can suggest, from jobs.json (CallLimits.dailyCapRange).
   dailyCaps: callLimits.dailyCapRange,

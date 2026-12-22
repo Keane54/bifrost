@@ -2,8 +2,8 @@
   "generatedBy": "node modules/protocol/generate.ts",
   "lockVersion": 3,
   "core": {
-    "revision": 2,
-    "sha256": "d788e1457e7853fe75c0e39873b70851bec2564574a8de59661d76806805b798",
+    "revision": 3,
+    "sha256": "9864e60abd5bf0e6e73b63bf9134d96c06609214c05e9aa261f649a4f6ce352e",
     "surface": {
       "refusals": [
         "module-off",
@@ -28,17 +28,48 @@
         "callsPerSecond": {
           "value": 100
         },
+        "manifestID": {
+          "range": [
+            2,
+            40
+          ],
+          "manifest": "length"
+        },
+        "manifestName": {
+          "range": [
+            1,
+            40
+          ],
+          "manifest": "length"
+        },
+        "manifestPanelID": {
+          "range": [
+            1,
+            30
+          ],
+          "manifest": "length"
+        },
+        "manifestReason": {
+          "range": [
+            1,
+            200
+          ],
+          "manifest": "length"
+        },
         "manifestPanels": {
           "range": [
             1,
             8
-          ]
+          ],
+          "manifest": true
         },
         "manifestPermissions": {
-          "value": 32
+          "value": 32,
+          "manifest": true
         },
         "manifestRequires": {
-          "value": 32
+          "value": 32,
+          "manifest": true
         }
       },
       "buckets": {
@@ -68,6 +99,10 @@
       "limits": {
         "callBurst": 1,
         "callsPerSecond": 1,
+        "manifestID": 3,
+        "manifestName": 3,
+        "manifestPanelID": 3,
+        "manifestReason": 3,
         "manifestPanels": 2,
         "manifestPermissions": 2,
         "manifestRequires": 2
@@ -569,8 +604,8 @@
       }
     },
     "jobs": {
-      "revision": 2,
-      "sha256": "1d09014b82db9535912127fcefef8586544d3e6973d4fb3782fc85d2720f4654",
+      "revision": 3,
+      "sha256": "7b08739ac2ea9bd9ec839d5564cc2158a3dd90a8fda732ff787e8e4c99af2dcb",
       "surface": {
         "calls": {
           "llm.job": {
@@ -615,7 +650,13 @@
             "json": "json"
           }
         },
-        "enums": {},
+        "enums": {
+          "JobModel": [
+            "opus",
+            "sonnet",
+            "haiku"
+          ]
+        },
         "formats": {},
         "refusals": [
           "job-cap-reached",
@@ -673,7 +714,8 @@
             "range": [
               1,
               500
-            ]
+            ],
+            "manifest": true
           },
           "dailyCapInAll": {
             "value": 200,
@@ -725,7 +767,13 @@
           "job-failed": 1,
           "job-not-json": 1
         },
-        "enums": {},
+        "enums": {
+          "JobModel": {
+            "opus": 3,
+            "sonnet": 3,
+            "haiku": 3
+          }
+        },
         "fields": {
           "JobText": {
             "text": 1

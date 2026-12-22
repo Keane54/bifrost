@@ -201,7 +201,7 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
           : [
               ...policyChanges(old.surface, old.policy, now.surface, now.policy),
               ...widerCalls(old.surface, now.surface, now.policy),
-              ...manifestCapsMoved(name, old.policy, spec),
+              ...manifestCapsMoved(name, { ...old.policy, enums: old.surface.enums }, spec),
             ]),
         ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],

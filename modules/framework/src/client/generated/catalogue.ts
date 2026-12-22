@@ -102,7 +102,7 @@ export const catalogue = {
     },
     jobs: {
       title: 'Jobs',
-      revision: 2,
+      revision: 3,
       permissions: { 'llm-jobs': { since: 1 }, 'llm-jobs-auto': { since: 1 } },
       calls: ['bifrost.job'],
       limits: { jobPrompt: [{ since: 1, value: 8000 }], jobInput: [{ since: 1, value: 24000 }] },
@@ -282,7 +282,7 @@ export const catalogue = {
         limits: {},
       },
       jobs: {
-        revision: 2,
+        revision: 3,
         calls: { 'llm.job': ['input', 'json', 'prompt'] },
         limits: { jobPrompt: 8000, jobInput: 24000 },
       },
@@ -323,7 +323,7 @@ export const catalogue = {
       storage: 1,
       notify: 1,
       'bifrost-data': 2,
-      jobs: 2,
+      jobs: 3,
       discuss: 1,
       slack: 2,
       links: 1,

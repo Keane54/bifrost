@@ -209,10 +209,10 @@ extension ModuleRecord {
         return JobSuggestion(model: model(in: fields, .model), dailyCap: cap(in: fields, .dailyCap))
     }
 
-    private static func model<Key>(in container: KeyedDecodingContainer<Key>, _ key: Key)
-        -> ModelChoice?
-    {
-        (try? container.decode(String.self, forKey: key)).flatMap(ModelChoice.init(rawValue:))
+    private static func model<Key, Model: RawRepresentable<String>>(
+        in container: KeyedDecodingContainer<Key>, _ key: Key
+    ) -> Model? {
+        (try? container.decode(String.self, forKey: key)).flatMap(Model.init(rawValue:))
     }
 
     private static func cap<Key>(in container: KeyedDecodingContainer<Key>, _ key: Key) -> Int? {

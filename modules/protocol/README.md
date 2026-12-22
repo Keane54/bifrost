@@ -120,8 +120,8 @@ is the smallest that still has a bit of everything.
 | `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way. In the client a call's, a type's and a `client` limit's go into a `/** */` comment, the only kind that reaches the package's declarations and so an author's editor, so a doc can't hold `*/` or a word that starts with `@`. A type without one says which call answers it, and an enum which fields hold it |
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
-| `enums` | Named lists of strings, such as a service's levels. One that can gain values is `{"values": [...], "open": true}`, such as a session's states: its TypeScript type takes any string beside the known ones, so a module has to handle one it doesn't know, and only an answer can hold it, never an arg |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough. `"manifest": true` marks a cap a manifest is held to, whose raise is listed for review |
+| `enums` | Named lists of strings, such as a service's levels. One that can gain values is `{"values": [...], "open": true}`, such as a session's states: its TypeScript type takes any string beside the known ones, so a module has to handle one it doesn't know, and only an answer can hold it, never an arg. One a manifest names, such as the models `suggests` can, is `{"values": [...], "manifest": true}`: no call can hold it, Heimdall gets a Swift enum of its own and the build gets the list |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough. `"manifest": true` marks a cap a manifest is held to, whose raise is listed for review, and `"manifest": "length"` marks how long one of its texts can be, as an older Bifrost calls a longer one malformed whatever the manifest requires |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each with its `fields`, a map of names to values, and a `sample` with a value for each field that came later (see "Samples and examples") |
@@ -380,8 +380,10 @@ gets a line:
 - A cap a manifest is held to that went up: a limit marked `manifest`, or the target of a permission
   whose manifest names it, such as the hosts `open-links` can have. For one of the core's, the line
   says some capability has to take a new revision too, as the next section explains.
-- A minimum a manifest is held to that went down, such as `manifestPanels` from 1 to 0, as every
-  older Bifrost calls a manifest under the old one malformed.
+- A minimum a manifest is held to that went down, such as `manifestPanels` from 1 to 0, or a length
+  that went up, as every older Bifrost calls a manifest past the old one malformed.
+- A new value in an enum a manifest names, such as a model, as a module that names it needs the new
+  revision in its `requires`.
 
 ### What `ui` needs before it can grow
 
@@ -413,6 +415,14 @@ which Bifrost doesn't read into.
 gives some capability a new revision too, or there's nothing for such a module to require. Only the
 most can go up this way. A lower minimum, a longer id, name or reason, or a `requires` revision
 over 9999 is malformed to every Bifrost from before it, whatever the manifest requires.
+
+What a manifest could hold when a release went out, it always can. The lengths of an id, a name, a
+panel's id and a reason are in `core.json`, and the models `suggests` can name are `JobModel` in
+`jobs.json`, so once a release has them, shortening a length or taking a model away is refused, and
+a new model takes a revision of `jobs` for a module that names it to require. The app's own list of
+models, `ModelChoice`, can still change as it likes: `JobModel.choice` in `Permissions.swift` says
+what each name runs as, so when Bifrost retires a model it doesn't compile until someone picks what
+the old name gets instead.
 
 The base is the lock at a base commit, the one `--base` names, or `origin/main` where your branch
 left it, or the main you're merging in while a merge has stopped on a conflict, rather than the
@@ -494,10 +504,14 @@ every item's history stayed as they were.
 On 22 December 2026, with the lock still not on main, the reviewed lock moved on to the one step 2
 ended with. It's lock version 3, and it adds `ui` at 1, takes `bifrost-data` to 2, which opened two
 of its enums, and takes the core to 2, which gave it the most panels, permissions and `requires`
-entries a manifest can have, while every other revision stayed as it was. This is its SHA-256, which
+entries a manifest can have, while every other revision stayed as it was. Later that day, still
+before it reached main, it took the core to 3, which gave it the lengths a manifest is held to and
+the `manifest` mark on each of its caps, `jobs` to 3, which gave it the models a manifest can name,
+and `slack` to 2, where a channel's and a user's id can run to 31 characters rather than 13. The
+framework 1 baseline moved with them. This is its SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`0ca6a959cbcb14f4bc3956e4d4af50e5376edd6f20af4f85cf772061545e2b43`
+`6261e2f1405f5e8f513ad96ef9ead8eb3bf50dff84de976004488f0c3e02b7f4`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the

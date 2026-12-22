@@ -71,11 +71,11 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // The framework versions this Bifrost can run.
     package static let frameworks: ClosedRange<Int> = 1...1
 
-    private static let idLength = 2...40
-    private static let nameLength = 1...40
+    private static let idLength = CallLimits.standard.manifestID
+    private static let nameLength = CallLimits.standard.manifestName
     private static let panelCount = CallLimits.standard.manifestPanels
-    private static let panelIDLength = 1...30
-    private static let reasonLength = 1...200
+    private static let panelIDLength = CallLimits.standard.manifestPanelID
+    private static let reasonLength = CallLimits.standard.manifestReason
     private static let permissionsMost = CallLimits.standard.manifestPermissions
     private static let dailyCaps = CallLimits.standard.dailyCapRange
     private static let hashLength = 64
@@ -524,21 +524,21 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         return found
     }
 
-    // Either key can be left out. The model has to be one --model takes, so the empty default
-    // choice is refused, while another name may be a later Bifrost's and is only noted. The cap is
-    // a whole number Settings would take, and one over the most it takes is only noted too, and
-    // never made an Int, as it can be past any Int there is.
+    // Either key can be left out. The model has to be one jobs.json lists, so an empty name, which
+    // is ModelChoice's default, is refused, while another may be a later Bifrost's and is only
+    // noted. The cap is a whole number Settings would take, and one over the most it takes is only
+    // noted too, and never made an Int, as it can be past any Int there is.
     private static func suggests(_ value: WireValue?, strange: inout Strange)
         throws(ManifestRefusal) -> JobSuggestion?
     {
         guard let value else { return nil }
         guard case .object(let fields) = value else { throw .badSuggests }
-        var model: ModelChoice?
+        var model: JobModel?
         if let given = fields["model"] {
             guard case .string(let name) = given, name != ModelChoice.standard.rawValue else {
                 throw .badSuggests
             }
-            model = ModelChoice(rawValue: name)
+            model = JobModel(rawValue: name)
             if model == nil { strange.note(.badSuggests) }
         }
         var dailyCap: Int?

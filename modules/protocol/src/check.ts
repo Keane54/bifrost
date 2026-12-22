@@ -248,6 +248,7 @@ interface Scope {
   formats: Set<string>
   enums: Map<string, string[]>
   openEnums: Set<string>
+  manifestEnums: Set<string>
   types: Map<string, string[]>
   buckets: Set<string>
   // What the value checks read once everything above has passed.
@@ -419,6 +420,9 @@ function fillSpec(raw: Obj, limits: ReadonlyMap<string, number>): Spec {
     openEnums: Object.entries((raw.enums ?? {}) as Obj)
       .filter(([, each]) => enumParts(each).open)
       .map(([name]) => name),
+    manifestEnums: Object.entries((raw.enums ?? {}) as Obj)
+      .filter(([, each]) => enumParts(each).manifest)
+      .map(([name]) => name),
     limits: raw.limits ?? {},
     buckets: raw.buckets ?? {},
     refusals: raw.refusals ?? {},
@@ -439,11 +443,12 @@ function fillSpec(raw: Obj, limits: ReadonlyMap<string, number>): Spec {
   } as Spec
 }
 
-// An enum's values, from a plain list or from {"values": [...], "open": true}.
-function enumParts(raw: unknown): { values: unknown; open: boolean } {
+// An enum's values and its mark, from a plain list or from {"values": [...], "open": true} or
+// {"values": [...], "manifest": true}.
+function enumParts(raw: unknown): { values: unknown; open: boolean; manifest: boolean } {
   return isObject(raw)
-    ? { values: raw.values, open: raw.open === true }
-    : { values: raw, open: false }
+    ? { values: raw.values, open: raw.open === true, manifest: raw.manifest === true }
+    : { values: raw, open: false, manifest: false }
 }
 
 // A file's JSON object, with its raw text held to plain ASCII: any other character has to be a
@@ -597,6 +602,7 @@ function emptyScope(check: FileCheck): Scope {
     formats: new Set(),
     enums: new Map(),
     openEnums: new Set(),
+    manifestEnums: new Set(),
     types: new Map(),
     buckets: new Set(),
     atoms: new Map(),
@@ -646,8 +652,8 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
         "can't go with client, as a module that can read a limit counts on it",
       )
     }
-    if (has(limit, 'manifest') && limit.manifest !== true) {
-      check.fail([...path, 'manifest'], 'can only be true, or left out')
+    if (has(limit, 'manifest') && limit.manifest !== true && limit.manifest !== 'length') {
+      check.fail([...path, 'manifest'], 'can only be true or "length", or left out')
     }
     if (kind === 'seconds' && has(limit, 'time')) {
       if (limit.time === 'allowed' || limit.time === 'wait') info.time = limit.time
@@ -1135,23 +1141,31 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
     define(check, 'form', 'enum', enumName, path)
     let values = raw
     if (isObject(raw)) {
-      check.object(path, raw, 'an open enum', ['values', 'open'], ['values', 'open'])
-      if (has(raw, 'open') && raw.open !== true) {
-        check.fail([...path, 'open'], 'can only be true, as a plain list is a closed enum')
+      const mark = has(raw, 'manifest') ? 'manifest' : 'open'
+      const what = mark === 'open' ? 'an open enum' : "a manifest's enum"
+      check.object(path, raw, what, ['values', mark], ['values', mark])
+      if (has(raw, mark) && raw[mark] !== true) {
+        check.fail([...path, mark], 'can only be true, as a plain list is a closed enum')
       }
       values = raw.values
-      scope.openEnums.add(enumName)
+      if (mark === 'open') scope.openEnums.add(enumName)
+      else scope.manifestEnums.add(enumName)
     }
     const list: unknown[] = Array.isArray(values) ? values : []
     scope.enums.set(
       enumName,
       list.filter(value => typeof value === 'string'),
     )
-    const good = (value: unknown) => typeof value === 'string' && names.enumValue.test(value)
+    // A manifest's enum is a Swift enum of its own, so each value has to be able to name a case.
+    const caseNames = scope.manifestEnums.has(enumName)
+    const pattern = caseNames ? names.lower : names.enumValue
+    const good = (value: unknown) => typeof value === 'string' && pattern.test(value)
     if (list.length === 0 || !list.every(good) || new Set(list).size !== list.length) {
       check.fail(
         path,
-        'needs to be a list of different values, each of letters, digits, ., _ ' + 'and -',
+        caseNames
+          ? 'needs to be a list of different values, each a name in lower camel case'
+          : 'needs to be a list of different values, each of letters, digits, ., _ and -',
       )
     }
   }
@@ -1677,6 +1691,10 @@ function named(scope: Scope, path: Path, name: string, canBeNull: boolean): Reso
   if (isPrimitive(name)) return { kind: name as 'bool' | 'string' | 'json' | 'time' }
   if (scope.formats.has(name)) return { kind: 'format', name }
   const values = scope.enums.get(name)
+  if (scope.manifestEnums.has(name)) {
+    scope.check.fail(path, `"${name}" is a manifest's, so no call can send or answer it`)
+    return undefined
+  }
   if (values !== undefined) return { kind: 'enum', values }
   const fields = scope.types.get(name)
   if (fields !== undefined) return { kind: 'type', fields }

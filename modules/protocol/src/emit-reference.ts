@@ -298,6 +298,7 @@ function typeEntries(
     }
   }
   for (const name of Object.keys(model.spec.enums)) {
+    if (model.spec.manifestEnums.includes(name)) continue
     entries[name] = {
       capability,
       doc: text(enumDoc(model, name)),

@@ -220,6 +220,39 @@ test('aTypeOrEnumWithNoDocSaysWhereItComesFrom', () => {
   assert.ok(text?.includes(`${kind}\nexport type Kind =`))
 })
 
+// The names a manifest can give go to the two sides that read one: Heimdall gets a Swift enum of
+// its own to switch over, and the build gets the list. A module's client has nothing to say of
+// them.
+test('aManifestsEnumIsForTheBuildAndHeimdall', () => {
+  const specs = loadSpecs(good)
+  const slack = specs.specs.find(spec => spec.capability === 'slack') as Spec
+  slack.enums.Reader = ['quick', 'slow']
+  slack.manifestEnums.push('Reader')
+  const made = outputs(specs, goodLock, goodReleases, nothingReleased)
+  const text = (end: string) => [...made].find(([path]) => path.endsWith(end))?.[1] ?? ''
+  const swift = text('/Slack.generated.swift')
+  assert.ok(
+    swift.includes(
+      [
+        '// The names a manifest can give for Reader, from slack.json.',
+        'package enum Reader: String, CaseIterable, Codable, Sendable {',
+        '    case quick',
+        '    case slow',
+        '}',
+      ].join('\n'),
+    ),
+  )
+  assert.doesNotMatch(swift, /SlackEnums/)
+  assert.ok(
+    text('/testing/generated/slack.ts').includes(
+      "export const readers = Object.freeze(['quick', 'slow'] as const)",
+    ),
+  )
+  for (const end of ['/client/generated/slack.ts', '/reference/generated/protocol.json']) {
+    assert.doesNotMatch(text(end), /Reader/, end)
+  }
+})
+
 test('aFixtureSpecGivesTheCommittedExamples', () => {
   assert.deepEqual(
     matchGolden(path => path.endsWith('/CapabilityExamples.generated.swift')),
@@ -959,6 +992,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     formats: {},
     enums: {},
     openEnums: [],
+    manifestEnums: [],
     limits: {},
     buckets: {},
     refusals: {},

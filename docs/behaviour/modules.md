@@ -258,7 +258,7 @@ host has no row, or while a release after the first of them has no lock to read 
 
 | Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 2 | 2 | 1 | 2 | 1 | 1 |
+| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 2 | 1 | 1 |
 
 <!-- /generated:releases -->
 

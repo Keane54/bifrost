@@ -163,3 +163,10 @@ package enum JobAnswer: Sendable, Equatable {
         }
     }
 }
+
+// The names a manifest can give for JobModel, from jobs.json.
+package enum JobModel: String, CaseIterable, Codable, Sendable {
+    case opus
+    case sonnet
+    case haiku
+}

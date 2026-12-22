@@ -11,6 +11,9 @@
     "llm-jobs-auto": { "tier": "standard", "approved": "2026-12-01", "swift": "jobsAuto",
       "title": "Run module jobs without waiting for you to press Refresh" }
   },
+  "enums": {
+    "JobModel": { "values": ["opus", "sonnet", "haiku"], "manifest": true }
+  },
   "limits": {
     "jobPrompt": { "value": 8000, "client": true },
     "jobInput": { "value": 24000, "client": true },

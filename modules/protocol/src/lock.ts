@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { pathText, SpecError } from './check.ts'
 import type { ArgModel, Form } from './model.ts'
 import { capabilityModel, isOptional, limitsIn } from './model.ts'
-import type { Core, Json, Limit, Spec } from './spec.ts'
+import type { Core, Json, Limit, ManifestMark, Spec } from './spec.ts'
 import type { UISurface } from './ui.ts'
 import { isBlock, isSignal, uiItems, uiLimits, uiSurface, unorderedUI } from './ui.ts'
 
@@ -92,10 +92,13 @@ export interface CoreIntroduced {
 }
 
 // A limit as core.json gives it, without what only the docs and the emitters read.
-export type CoreLimit = { value: number } | { range: [number, number] } | { seconds: number }
+export type CoreLimit = ({ value: number } | { range: [number, number] } | { seconds: number }) & {
+  manifest?: ManifestMark
+}
 
 // What a change to core.json is compared on: the core's own refusal codes, the host's codes, each
-// limit, and each bucket by the limits it takes from.
+// limit, with whether it's a cap a manifest is held to, and each bucket by the limits it takes
+// from.
 export interface CoreSurface {
   refusals: string[]
   hostRefusals: string[]
@@ -198,16 +201,22 @@ function surfaceLimit(limit: Limit): SurfaceLimit {
   return { value: limit.value, ...unit }
 }
 
-// A spec's own limit as policy keeps it: as the surface keeps a limit, whether it's only for review
-// and whether the host hands it to a module, which sizes what it sends by it, so a change of any of
-// them shows, and a change of value is read the way the limit means it.
-export type PolicyLimit = SurfaceLimit & { reviewOnly?: true; client?: true }
+// A spec's own limit as policy keeps it: as the surface keeps a limit, whether it's only for
+// review, whether the host hands it to a module, which sizes what it sends by it, and whether it's
+// a cap a manifest is held to, so a change of any of them shows, and a change of value is read the
+// way the limit means it.
+export type PolicyLimit = SurfaceLimit & {
+  reviewOnly?: true
+  client?: true
+  manifest?: ManifestMark
+}
 
 function policyLimit(limit: Limit): PolicyLimit {
   return {
     ...surfaceLimit(limit),
     ...(limit.reviewOnly === true ? { reviewOnly: true } : {}),
     ...(limit.client === true ? { client: true } : {}),
+    ...(limit.manifest === undefined ? {} : { manifest: limit.manifest }),
   }
 }
 
@@ -373,12 +382,14 @@ export function unorderedForm(form: Json): Json {
   return sorted
 }
 
-const coreLimit = (limit: Limit): CoreLimit =>
-  'range' in limit
-    ? { range: [...limit.range] }
+const coreLimit = (limit: Limit): CoreLimit => ({
+  ...('range' in limit
+    ? { range: [...limit.range] as [number, number] }
     : 'value' in limit
       ? { value: limit.value }
-      : { seconds: limit.seconds }
+      : { seconds: limit.seconds }),
+  ...(limit.manifest === undefined ? {} : { manifest: limit.manifest }),
+})
 
 const entries = <T, U>(record: Record<string, T>, each: (item: T) => U): Record<string, U> =>
   Object.fromEntries(Object.entries(record).map(([name, item]) => [name, each(item)]))
@@ -611,10 +622,18 @@ const surfaceMembers: Members<Required<Surface>> = {
   ],
 }
 
-// One of {"value": n}, {"range": [a, b]} or {"seconds": n}, with nothing else in it.
+// A limit's manifest mark, or none.
+const isManifestMark = (mark: Json | undefined): boolean =>
+  mark === undefined || mark === true || mark === 'length'
+
+// One of {"value": n}, {"range": [a, b]} or {"seconds": n}, with its manifest mark when it has one
+// and nothing else in it.
 const isCoreLimit = (value: Json): boolean => {
-  if (!isObjectJson(value) || Object.keys(value).length !== 1) return false
-  const [kind, number] = Object.entries(value)[0]
+  if (!isObjectJson(value)) return false
+  const { manifest, ...limit } = value
+  if (!isManifestMark(manifest)) return false
+  if (Object.keys(limit).length !== 1) return false
+  const [kind, number] = Object.entries(limit)[0]
   return kind === 'range'
     ? Array.isArray(number) && isLimitValue(number)
     : (kind === 'value' || kind === 'seconds') && typeof number === 'number'
@@ -655,7 +674,7 @@ const policyMembers: Members<Policy> = {
   ],
   limits: [
     value => recordOf(value, isPolicyLimit),
-    `an object of limits, ${limitKinds}, reviewOnly and client`,
+    `an object of limits, ${limitKinds}, reviewOnly, client and manifest`,
   ],
   buckets: [
     value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
@@ -663,13 +682,14 @@ const policyMembers: Members<Policy> = {
   ],
 }
 
-// A limit as surfaceLimit keeps it, or policyLimit when it can say reviewOnly and client, with
-// nothing else in it.
+// A limit as surfaceLimit keeps it, or policyLimit when it can say reviewOnly, client and manifest,
+// with nothing else in it.
 function isLimit(value: Json, canReview: boolean): boolean {
   if (!isObjectJson(value)) return false
-  const { unit, reviewOnly, client, time } = value
+  const { unit, reviewOnly, client, manifest, time } = value
   if ([reviewOnly, client].some(mark => mark !== undefined && mark !== true)) return false
-  const review = canReview ? ['reviewOnly', 'client'] : []
+  if (!isManifestMark(manifest)) return false
+  const review = canReview ? ['reviewOnly', 'client', 'manifest'] : []
   if (Object.hasOwn(value, 'seconds')) {
     return (
       typeof value.seconds === 'number' &&

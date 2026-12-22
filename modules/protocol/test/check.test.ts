@@ -589,7 +589,45 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/storage.json',
     path: 'limits.storageWriteStep.manifest',
-    message: 'can only be true, or left out',
+    message: 'can only be true or "length", or left out',
+  },
+  {
+    name: "a manifest's enum whose mark isn't true",
+    change: files => {
+      storage(files).enums = { Model: { values: ['big'], manifest: false } }
+    },
+    file: 'capabilities/storage.json',
+    path: 'enums.Model.manifest',
+    message: 'can only be true, as a plain list is a closed enum',
+  },
+  {
+    name: "a manifest's enum that's open too",
+    change: files => {
+      storage(files).enums = { Model: { values: ['big'], manifest: true, open: true } }
+    },
+    file: 'capabilities/storage.json',
+    path: 'enums.Model.open',
+    message: "isn't a key a manifest's enum takes",
+  },
+  {
+    name: "a manifest's enum with a value Swift can't name a case after",
+    change: files => {
+      storage(files).enums = { Model: { values: ['big-2'], manifest: true } }
+    },
+    file: 'capabilities/storage.json',
+    path: 'enums.Model',
+    message: 'needs to be a list of different values, each a name in lower camel case',
+  },
+  {
+    name: "an answer that gives a manifest's enum",
+    change: files => {
+      notes(files).enums.Model = { values: ['big'], manifest: true }
+      notes(files).types.Note.fields.model = 'Model'
+      notes(files).types.Note.sample = { model: 'big' }
+    },
+    file: 'capabilities/notes.json',
+    path: 'types.Note.fields.model',
+    message: '"Model" is a manifest\'s, so no call can send or answer it',
   },
   {
     name: "a sample value for a field the type hasn't got",

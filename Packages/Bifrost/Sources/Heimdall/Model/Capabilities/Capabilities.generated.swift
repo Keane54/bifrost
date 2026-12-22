@@ -28,6 +28,14 @@ package struct CallLimits: Sendable, Equatable {
     // From core.json.
     package var callBurst: Int
     package var callsPerSecond: Int
+    // How long a manifest's id can be.
+    package var manifestID: ClosedRange<Int>
+    // How long a module's name and a panel's title can be.
+    package var manifestName: ClosedRange<Int>
+    // How long a panel's id can be.
+    package var manifestPanelID: ClosedRange<Int>
+    // How long the reason for a permission can be.
+    package var manifestReason: ClosedRange<Int>
     // The panels a manifest can have.
     package var manifestPanels: ClosedRange<Int>
     // The most permissions a manifest can ask for, comfortably more than there are.
@@ -80,8 +88,9 @@ package struct CallLimits: Sendable, Equatable {
     package var slackHistoryDefault: Int
 
     package static let standard = CallLimits(
-        callBurst: 100, callsPerSecond: 100, manifestPanels: 1...8, manifestPermissions: 32,
-        manifestRequires: 32, storageBytes: 1_048_576, storageKey: 1...64,
+        callBurst: 100, callsPerSecond: 100, manifestID: 2...40, manifestName: 1...40,
+        manifestPanelID: 1...30, manifestReason: 1...200, manifestPanels: 1...8,
+        manifestPermissions: 32, manifestRequires: 32, storageBytes: 1_048_576, storageKey: 1...64,
         storageWriteEvery: .seconds(1), storageWriteStep: 65_536, storageWriteMost: .seconds(16),
         setBurst: 10, setsPerSecond: 10, notifyTitle: 80, notifyBody: 300, notifyBurst: 10,
         notifyRefill: .seconds(6), jobPrompt: 8_000, jobInput: 24_000, dailyCap: 50,
@@ -394,7 +403,7 @@ extension HostInventory {
         "bifrost-data": Capability(
             revision: 2, calls: ["sessions.list": [], "usage.get": [], "serviceStatus.get": []]),
         "jobs": Capability(
-            revision: 2,
+            revision: 3,
             calls: ["llm.job": ["input", "json", "prompt"]],
             limits: ["jobPrompt": 8_000, "jobInput": 24_000]),
         "discuss": Capability(

@@ -80,7 +80,7 @@
     },
     "jobs": {
       "title": "Jobs",
-      "revision": 2,
+      "revision": 3,
       "doc": [
         "Short jobs a module hands an AI model through Bifrost, which can't use the web,",
         "files or tools. A job waits for the user's Refresh unless the module also has",

@@ -1257,6 +1257,30 @@ describe('aManifestCapThatMovedNeedsReview', () => {
       `core: a manifest can hold more: manifestPanels went from 1\u20138 to 1\u201312${revision}`,
     ],
     [
+      'panelsWithTheMarkTakenAway',
+      specs => {
+        limitOf(specs, 'manifestPanels').range[1] = 12
+        delete limitOf(specs, 'manifestPanels').manifest
+      },
+      `core: a manifest can hold more: manifestPanels went from 1\u20138 to 1\u201312${revision}`,
+    ],
+    [
+      'name',
+      specs => {
+        limitOf(specs, 'manifestName').range[1] = 60
+      },
+      'core: a manifest can hold longer text: manifestName went from 1\u201340 to ' +
+        `1\u201360${malformed}`,
+    ],
+    [
+      'model',
+      specs => {
+        const jobs = specs.specs.find(each => each.capability === 'jobs') as Spec
+        jobs.enums.JobModel.push('fable')
+      },
+      'jobs: a manifest can hold more: JobModel gained the value fable',
+    ],
+    [
       'permissions',
       specs => {
         limitOf(specs, 'manifestPermissions').value = 40
@@ -1291,6 +1315,43 @@ describe('aManifestCapThatMovedNeedsReview', () => {
       raise(change).filter(each => !already.includes(each)),
       [line],
     )
+  })
+})
+
+// What a manifest can hold is remembered once a release has shipped it, so an installed module
+// whose manifest was right then never stops being right: each length and each model stays, and a
+// new model takes a revision of jobs for the module that names it to require.
+describe('whatAManifestCouldHoldAtAReleaseItStillCan', () => {
+  const real = loadSpecs(join(import.meta.dirname, '..'))
+  const base = planLock(locked, real, nothingReleased).lock
+  const after = (change: (core: Loose, jobs: Spec) => void) => {
+    const specs = structuredClone(real)
+    change(specs.core, specs.specs.find(each => each.capability === 'jobs') as Spec)
+    return planShipped(base, specs)
+  }
+  test.each([
+    ['manifestID', 39],
+    ['manifestName', 30],
+    ['manifestPanelID', 20],
+    ['manifestReason', 150],
+  ])('%s', (name, most) => {
+    const { breaches } = after(core => {
+      core.limits[name].range[1] = most
+    })
+    assert.deepEqual(breaches, [`core.json: the limit ${name} allows less than it did`])
+  })
+  test('aModelThatGoes', () => {
+    const { breaches } = after((_, jobs) => {
+      jobs.enums.JobModel = jobs.enums.JobModel.filter(model => model !== 'sonnet')
+    })
+    assert.deepEqual(breaches, ['capabilities/jobs.json: the enum JobModel lost the value sonnet'])
+  })
+  test('aModelThatComes', () => {
+    const plan = after((_, jobs) => jobs.enums.JobModel.push('fable'))
+    assert.deepEqual(plan.breaches, [])
+    const from = base.capabilities.jobs.revision
+    assert.equal(plan.lock.capabilities.jobs.revision, from + 1)
+    assert.equal(plan.lock.capabilities.jobs.introduced.enums.JobModel.fable, from + 1)
   })
 })
 
