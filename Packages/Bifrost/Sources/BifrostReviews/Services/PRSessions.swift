@@ -586,12 +586,13 @@ package final class PRSessions {
         ref(pr, .request).map { inUse(id: $0.sessionID.text) } ?? false
     }
 
-    // requestInUse after a fresh poll of the active list, for a step that deletes the worktree.
+    // inUse after a fresh poll of the active list, for a step that moves the worktree away.
     // The registry polls only each few seconds, so a turn that a person just started can be
     // missing in its rows. A poll that fails counts as in use.
-    package func requestInUseNow(_ pr: PRKey) async -> Bool {
+    package func inUseNow(_ pr: PRKey, _ kind: PRSessionKind) async -> Bool {
+        guard let ref = ref(pr, kind) else { return false }
         guard case .applied = await registry.checkActive() else { return true }
-        return requestInUse(pr)
+        return inUse(id: ref.sessionID.text)
     }
 
     // True when the row is the session of the ref in the worktree: the same session ID, an owned
@@ -945,6 +946,28 @@ package final class PRSessions {
             Self.logger.error(
                 "Bifrost couldn't stop a PR session. \(error.message, privacy: .private)")
         }
+    }
+
+    // Stop the session of the PR and prove that its process went. False when the stop failed or
+    // took too long: the agent may still write in the copy then. With no row, or a stopped one, a
+    // fresh poll of the active list has to show that no session runs.
+    package func end(_ pr: PRKey, _ kind: PRSessionKind) async -> Bool {
+        guard ref(pr, kind) != nil else { return true }
+        if row(pr, kind).map(Self.isStopped) ?? true {
+            guard case .applied = await registry.checkActive() else { return false }
+        }
+        guard let row = row(pr, kind), !Self.isStopped(row) else { return true }
+        do throws(ActionRefusal) {
+            _ = try await actions.run(.end(row.sessionId))
+        } catch {
+            Self.logger.error(
+                """
+                Bifrost couldn't prove that the PR session of \(pr.text, privacy: .private) \
+                stopped. \(error.message, privacy: .private)
+                """)
+            return false
+        }
+        return true
     }
 
     // Stop and delete the session of the PR and kind, then the registry forgets its name and

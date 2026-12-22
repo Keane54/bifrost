@@ -205,7 +205,7 @@ package final class SessionActions {
                 && rows.contains { $0.sessionId == sessionId && $0.listing == .unconfirmed }
         case .resumeAll:
             return !resumingAll && rows.contains { $0.resumable && $0.listing == .unconfirmed }
-        case .create, .stop, .remove, .takeControl:
+        case .create, .stop, .end, .remove, .takeControl:
             return false
         }
     }
@@ -224,6 +224,7 @@ package final class SessionActions {
     private enum Job {
         case create(NewSessionSpec, steps: @MainActor (StartStep) -> Void)
         case stop(String)
+        case end(String)
         case resume(String)
         case remove(String, seen: SeenCounts?)
         case takeControl(String)
@@ -245,6 +246,9 @@ package final class SessionActions {
         case .stop(let sessionId):
             try lock(sessionId)
             return .stop(sessionId)
+        case .end(let sessionId):
+            try lock(sessionId)
+            return .end(sessionId)
         case .resume(let sessionId):
             try lock(sessionId)
             return .resume(sessionId)
@@ -319,8 +323,8 @@ package final class SessionActions {
     private func release(_ job: Job) {
         switch job {
         case .create: creating = false
-        case .stop(let sessionId), .resume(let sessionId), .remove(let sessionId, _),
-            .takeControl(let sessionId):
+        case .stop(let sessionId), .end(let sessionId), .resume(let sessionId),
+            .remove(let sessionId, _), .takeControl(let sessionId):
             locked.remove(sessionId)
         case .resumeAll(let held, _):
             for row in held { locked.remove(row.sessionId) }
@@ -335,6 +339,9 @@ package final class SessionActions {
             return .created(sessionId: try await create(spec, steps: steps))
         case .stop(let sessionId):
             try await stop(sessionId)
+            return .done
+        case .end(let sessionId):
+            try await end(sessionId)
             return .done
         case .resume(let sessionId):
             try await resume(sessionId)
@@ -406,6 +413,17 @@ package final class SessionActions {
         } catch {
             // The limit, or the stop of the registry: the stop worked.
         }
+    }
+
+    // Stop a session and wait until its process has gone (stopForDelete). A row with no PID gives
+    // no proof of that, so it fails. The rows can still show the session until their next poll.
+    private func end(_ sessionId: String) async throws(ActionRefusal) {
+        let row = try row(sessionId)
+        guard row.kind == .owned, row.state != .parked else { throw .onlyRunning }
+        guard let shortId = row.shortId else { throw .badSessionId }
+        guard row.pid != nil else { throw .notStopped }
+        try await stopForDelete(try runner(), row, shortId)
+        registry.markStopped(row.sessionId)
     }
 
     // Resume a parked session and wait until its row runs again.
@@ -926,7 +944,7 @@ package final class SessionActions {
         let (action, session): (ActionID, String?) =
             switch command {
             case .create: (.newSession, nil)
-            case .stop(let sessionId): (.stop, sessionId)
+            case .stop(let sessionId), .end(let sessionId): (.stop, sessionId)
             case .resume(let sessionId): (.resume, sessionId)
             case .resumeAll: (.resumeAll, nil)
             case .remove(let sessionId, _, _): (.delete, sessionId)

@@ -618,7 +618,7 @@ final class ConflictRound {
     // with the markers, which GitHub does not have.
     private func moveToMerge(_ merge: CommitID) async {
         if await resetWorktree(to: merge) { return }
-        await repos.uncommit(pr, to: merge)
+        if await repos.uncommit(pr, to: merge) { await repos.markPushed(pr, merge) }
     }
 
     // True when the merge is on the head branch of the PR on GitHub (a fetch of the branch).

@@ -119,7 +119,7 @@ package struct RepoGit: Sendable {
         guard place.allows(command) else {
             return Self.notRun("Bifrost won't run this git command in this folder.")
         }
-        if case .worktree(let pr) = place, !belongsToClone(pr) {
+        if let pair = Self.pair(place, layout), !Self.names(pair.record, pair.copy) {
             return Self.notRun("Bifrost won't run git in a worktree that isn't part of its clone.")
         }
         switch (command, place) {
@@ -210,7 +210,21 @@ package struct RepoGit: Sendable {
     // gitdir file holds the path of <worktree>/.git (absolute, or relative to the admin folder).
     // The admin folder is in the git folder of the clone, which a session cannot write.
     func belongsToClone(_ pr: PRKey) -> Bool {
-        let admin = GitPlace.adminFolder(pr, layout)
+        Self.names(GitPlace.adminFolder(pr, layout), GitPlace.worktree(pr, layout))
+    }
+
+    // The admin folder and the worktree of a place that has them.
+    private static func pair(_ place: GitPlace, _ layout: ReviewsLayout)
+        -> (record: String, copy: String)?
+    {
+        switch place {
+        case .newClone, .clone: nil
+        case .worktree(let pr): (GitPlace.adminFolder(pr, layout), GitPlace.worktree(pr, layout))
+        case .moved(let pr, let name): CopyMove.paths(pr, name, layout)
+        }
+    }
+
+    private static func names(_ admin: String, _ worktree: String) -> Bool {
         let file = admin + "/gitdir"
         var info = stat()
         guard lstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size < 4096,
@@ -223,7 +237,7 @@ package struct RepoGit: Sendable {
         ).standardizedFileURL
         guard named.lastPathComponent == ".git",
             let named = RealPath.of(named.deletingLastPathComponent().path(percentEncoded: false)),
-            let expected = RealPath.of(GitPlace.worktree(pr, layout))
+            let expected = RealPath.of(worktree)
         else { return false }
         return named == expected
     }

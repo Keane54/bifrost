@@ -1,12 +1,12 @@
 // Each git command of Reviews, and nothing else (docs/behaviour/reviews.md, "Safety"). RepoGit
 // runs only these cases, with the safe config items before them. The push has one form: a fast
 // forward of one commit to one branch, with no force, no delete and no other ref. No command
-// signs, and no command has the word "force": a worktree goes with worktreePrune after its folder
-// goes. Each list of paths comes after "--", and each other text that is not an ID, or a ref name
-// that Bifrost builds from a PR number, comes after --end-of-options, so a text can never read as
-// an option. No command looks into a submodule folder, which a session can write: status and diff
-// ignore the submodules, and reset does not go into them (RepoGit also refuses add and commit in
-// a worktree with a submodule).
+// signs, and no command has the word "force" or removes a worktree: a copy moves away with git's
+// record of it (CopyMove). Each list of paths comes after "--", and each other text that is not an
+// ID, or a ref name that Bifrost builds from a PR number, comes after --end-of-options, so a text
+// can never read as an option. No command looks into a submodule folder, which a session can write:
+// status and diff ignore the submodules, and reset does not go into them (RepoGit also refuses add
+// and commit in a worktree with a submodule).
 import Foundation
 
 // The local ref of a held commit of PR <number>: refs/bifrost/held/<number>/<commit>. The commit
@@ -46,7 +46,6 @@ package enum GitCommand: Sendable, Equatable {
     case fetch(refspec: String)
     // A detached worktree at the commit.
     case worktreeAdd(URL, CommitID)
-    case worktreePrune
     case resetHard(CommitID)
     // HEAD and the index go to the commit, and the files of the work tree stay as they are: the
     // files of a commit that did not reach GitHub become changes again (RepoStore.uncommit).
@@ -121,10 +120,21 @@ package enum GitCommand: Sendable, Equatable {
     // The commits after the first that lead to the second, each with its parents, for the lookup
     // of the commit that GitHub made for a signed fix.
     case commitsBetween(CommitID, CommitID)
-    // One commit of HEAD that is not on GitHub: a commit that neither a remote ref nor the head of
-    // the PR that Bifrost fetched (refs/bifrost/pr/<number>) holds. No output means that GitHub
-    // has every commit of HEAD. A missing ref makes the command fail.
+    // One commit of HEAD that only the user can have made. The remote refs, the head of the PR that
+    // Bifrost fetched (refs/bifrost/pr/<number>) and the commit where Bifrost last put the worktree
+    // (place) don't hold it. No output means that there's none. A missing ref of the fetch makes
+    // the command fail, and a missing placed ref doesn't.
     case unpublished(number: Int)
+    // The tree and the parents of each commit after the given one that Bifrost has from GitHub, one
+    // line each, after a line with the commit. A missing ref gives nothing.
+    case published(after: CommitID, number: Int)
+    // The files of the worktree that git ignores, a folder with only such files as one entry.
+    case ignored
+    // Keep every commit that a HEAD of the clone was at for good. Without it, git forgets one that
+    // nothing names any more after 30 or 90 days.
+    case keepReflogs(unreachable: Bool)
+    // Point the placed ref of PR <number> at the commit where Bifrost put its worktree.
+    case place(number: Int, CommitID)
     // Point a held ref at its commit. --no-deref writes the ref itself, never a ref that a
     // symbolic ref names.
     case updateRef(HeldRef)
@@ -145,7 +155,6 @@ package enum GitCommand: Sendable, Equatable {
             ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", "origin", refspec]
         case .worktreeAdd(let folder, let commit):
             ["worktree", "add", "--quiet", "--detach", "--", folder.plainPath, commit.hex]
-        case .worktreePrune: ["worktree", "prune"]
         // "--" ends the revisions, so a file named as the commit never makes it ambiguous.
         case .resetHard(let commit):
             ["reset", "--hard", "--quiet", "--no-recurse-submodules", commit.hex, "--"]
@@ -226,7 +235,24 @@ package enum GitCommand: Sendable, Equatable {
         case .unpublished(let number):
             [
                 "rev-list", "--max-count=1", "HEAD", "--not", "--remotes",
-                "refs/bifrost/pr/\(number)", "--",
+                "refs/bifrost/pr/\(number)", "--glob=refs/bifrost/placed/\(number)/*", "--",
+            ]
+        case .published(let commit, let number):
+            [
+                "rev-list", "--ignore-missing", "--max-count=1000", "--format=%T %P", "--remotes",
+                "refs/bifrost/pr/\(number)", "refs/bifrost/remote/\(number)", "--not", commit.hex,
+                "--",
+            ]
+        case .ignored:
+            [
+                "ls-files", "--others", "--ignored", "--exclude-standard", "--directory",
+                "--no-empty-directory", "-z",
+            ]
+        case .keepReflogs(let unreachable):
+            ["config", unreachable ? "gc.reflogExpireUnreachable" : "gc.reflogExpire", "never"]
+        case .place(let number, let commit):
+            [
+                "update-ref", "--no-deref", "refs/bifrost/placed/\(number)/head", commit.hex,
             ]
         case .updateRef(let ref): ["update-ref", "--no-deref", ref.name, ref.commit.hex]
         case .deleteRef(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]
@@ -240,7 +266,8 @@ package enum GitCommand: Sendable, Equatable {
     package var needsWorkTree: Bool {
         switch self {
         case .resetHard, .resetIndex, .clean, .checkoutPaths, .status, .add, .addHeld, .commit,
-            .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject:
+            .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject,
+            .ignored:
             true
         default: false
         }

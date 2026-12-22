@@ -677,7 +677,8 @@ public final class AppServices {
                 remotes.appendingPathComponent($0.key + ".git", isDirectory: true)
             }
             return RepoStore(
-                layout: layout, git: git, cloneAddress: address, clock: clock, log: log)
+                layout: layout, git: git, cloneAddress: address, clock: clock, log: log,
+                trash: .folder(layout.folder.appending(path: "trash", directoryHint: .isDirectory)))
         }
         #endif
         let git = RepoGit(path: "git", environment: environment, layout: layout, runner: runner)
@@ -688,7 +689,7 @@ public final class AppServices {
             cloneAddress: { repo in
                 URL(string: "https://github.com/\(repo.key).git")
                     ?? URL(filePath: "/dev/null", directoryHint: .notDirectory)
-            }, clock: clock, log: log)
+            }, clock: clock, log: log, trash: .system)
     }
 
     // <shared home>/.claude/projects: the projects folder of Claude Code, with the transcripts.

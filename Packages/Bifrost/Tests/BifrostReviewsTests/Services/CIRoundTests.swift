@@ -909,6 +909,28 @@ extension CIRoundTests.Rounds {
         await f.end()
     }
 
+    // GitHub makes its own commit of a signed fix, so the copy stays on the one Bifrost made. A
+    // merge still deletes that copy, also when an earlier version left it there with no ref.
+    @Test(arguments: [true, false])
+    func aMergeAfterASignedFixDeletesTheCopy(_ named: Bool) async throws {
+        let f = try await CIFixture(config: ReviewsConfig(fixCI: true, signedCommits: true))
+        f.playSignedCommits()
+        let made = try await f.fixedRound()
+        #expect(await f.worktreeHead() != made)
+        if !named {
+            try await f.repos.setup(
+                ["update-ref", "-d", "refs/bifrost/placed/7/head"], in: f.repos.clone(f.pr.repo))
+        }
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
+        f.rounds.afterPoll(Rows.answer(mine: []))
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(f.store.state.prs[f.pr]?.requestSession == nil)
+        #expect(f.events.values.count == 1)
+        #expect(f.events.values.first?.contains("moved its copy to the Trash") == true)
+        await f.end()
+    }
+
     // With "Add an AI co-author line to commits" on, the fix carries one trailer for the model of
     // request sessions after its message (docs/behaviour/reviews.md, "AI credit").
     @Test func theFixNamesTheCoAuthorWithTheSettingOn() async throws {

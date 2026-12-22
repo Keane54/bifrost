@@ -14,12 +14,15 @@
 //   failure. Reviews calls it at a turn-off and at a quit, so no git outlives Reviews.
 // - A failed clone logs one line, and the repository counts as failed for retryAfter on the
 //   clock (failedRecently). The set-up skips it until then; a click on Review tries at once.
-// - Bifrost owns these folders, so it removes, resets and cleans them. Each removal first checks
-//   that the path is below the repos folder, also after each link above it resolves. The last
-//   part of a path does not resolve: a removal deletes a link, never the folder that it names.
+// - Bifrost owns these folders, so it resets and cleans them. It never deletes the worktree of a
+//   PR: trashCopy and clearWorktreePlace move it away whole (CopyMove). Each file call first checks
+//   that the path is below the repos folder, also after each link above it resolves.
+//   The last part of a path does not resolve: a removal deletes a link, never the folder that it
+//   names.
 // - Each git command runs through RepoGit at a GitPlace, so git never reads the .git file of a
-//   worktree, which a session can write. The worktree command prunes first, so git gives the
-//   admin folder of the new worktree the name that GitPlace.adminFolder pins.
+//   worktree, which a session can write. An old worktree moves away with its admin folder first,
+//   so git gives the admin folder of the new one the name that GitPlace.adminFolder pins. git
+//   never prunes there: an admin folder can hold the last name of a commit of the user.
 // - The file work runs on the blocking executor, because a slow disk can hold it.
 // - The one session of a PR keeps its working folders from round to round
 //   (docs/behaviour/reviews.md, "PR sessions"): roundFolder keeps the input folder and removes
@@ -143,16 +146,25 @@ package final class RepoStore {
     // The changes of the worktree of each PR that Bifrost knows: what a round left at the end of
     // its turn, or what stayed after a reset. Each path has the stamp of its file.
     private var known: [PRKey: [String: PathStamp]] = [:]
+    private let trash: CopyTrash
+    // The PRs whose copy moves now, so no second move starts.
+    private var moving: Set<PRKey> = []
+    // The clones that keep each commit a HEAD was at (GitCommand.keepReflogs).
+    private var reflogs: [RepoName: Task<Bool, Never>] = [:]
+    // A line for the Event log. The default does nothing.
+    package var eventLine: @MainActor (String) -> Void = { _ in }
 
     private static let logger = Logger(bifrost: "reviews")
 
     // cloneAddress gives the source of a clone: in the app, https://github.com/<owner>/<repo>.git.
-    // A test gives a local bare repository. clock runs the wait after a failed clone.
+    // A test gives a local bare repository. clock runs the wait after a failed clone. trash takes
+    // the copies that Bifrost cleans up.
     package init(
         layout: ReviewsLayout, git: RepoGit, cloneAddress: @escaping @Sendable (RepoName) -> URL,
-        clock: any Clock<Duration>, log: any ReviewsLog
+        clock: any Clock<Duration>, log: any ReviewsLog, trash: CopyTrash
     ) {
         self.layout = layout
+        self.trash = trash
         self.git = git
         self.cloneAddress = cloneAddress
         timeline = Timeline(clock)
@@ -224,6 +236,7 @@ package final class RepoStore {
         let folders = folders
         heads = [:]
         failures = [:]
+        reflogs = [:]
         let removal = await work.run {
             await BlockingExecutor.run { () -> Result<Void, FileError> in
                 Result { () throws(FileError) in try folders.removeAll() }
@@ -234,9 +247,10 @@ package final class RepoStore {
 
     // MARK: - The folders of a PR
 
-    // Make the worktree of the PR again, detached at the head, with mode 0700. An old worktree
-    // of the PR goes first, then git forgets it (worktree prune), so the new admin folder gets
-    // the name that RepoGit pins. A worktree whose admin folder does not name it goes again.
+    // Make the worktree of the PR again, detached at the head, with mode 0700. An old worktree of
+    // the PR moves away first with its admin folder (clearWorktreePlace), so the new admin folder
+    // gets the name that RepoGit pins. A worktree whose admin folder does not name it moves away
+    // again.
     package func prepareWorktree(_ pr: PRKey, head: CommitID) async throws(RepoError) -> URL {
         let worktree = layout.worktree(pr.repo, number: pr.number)
         let path = worktree.plainPath
@@ -245,16 +259,31 @@ package final class RepoStore {
         try await files { () throws(FileError) in
             try folders.makeFolder((path as NSString).deletingLastPathComponent)
         }
-        try await mustRun(.worktreePrune, pr.repo)
         try await mustRun(.worktreeAdd(worktree, head), pr.repo)
         guard await BlockingExecutor.run({ git.belongsToClone(pr) }) else {
-            await dropWorktree(pr)
+            try await clearWorktreePlace(pr)
             throw .git(Self.prepareFailed + "git didn't link the worktree to its admin folder.")
         }
         try await files { () throws(FileError) in try folders.setPrivate(path) }
         heads[pr] = head
         known[pr] = [:]
+        await markPlaced(pr, head)
         return worktree
+    }
+
+    // The worktree of a review of the PR at the head. One that is at this commit with no work in it
+    // is used as it is, so nothing in it changes. Any other one moves away whole, and
+    // prepareWorktree makes a new one: a reset or a checkout could write over a file that a person
+    // saves at that moment.
+    package func reviewWorktree(_ pr: PRKey, head: CommitID) async throws(RepoError) -> URL {
+        await finishMove(pr)
+        if await hasWorktree(pr), await worktreeHead(pr) == head,
+            await work(pr, in: .worktree(pr)) == nil
+        {
+            heads[pr] = head
+            return layout.worktree(pr.repo, number: pr.number)
+        }
+        return try await prepareWorktree(pr, head: head)
     }
 
     // The worktree of the PR at the head. The worktree of the last round stays when its folder
@@ -267,6 +296,7 @@ package final class RepoStore {
     {
         let worktree = layout.worktree(pr.repo, number: pr.number)
         let (path, folders, git) = (worktree.plainPath, folders, git)
+        await finishMove(pr)
         let found = await BlockingExecutor.run { () -> (there: Bool, inPlace: Bool) in
             (folders.exists(path), folders.isFolder(path) && git.belongsToClone(pr))
         }
@@ -274,6 +304,7 @@ package final class RepoStore {
             await isClean(pr, at: head)
         {
             try await files { () throws(FileError) in try folders.setPrivate(path) }
+            await markPlaced(pr, head)
             return .kept(worktree)
         }
         if found.there { log.record(.worktreeMadeAgain(pr)) }
@@ -324,7 +355,9 @@ package final class RepoStore {
     // worktree, so the files that the commit does not hold go.
     @discardableResult
     package func resetWorktree(_ pr: PRKey, to newHead: CommitID? = nil) async -> Int {
-        await reset(pr, to: newHead, status: nil).changes
+        let result = await reset(pr, to: newHead, status: nil)
+        if let newHead, result.didReset { await markReset(pr, newHead) }
+        return result.changes
     }
 
     // The steps of resetWorktree. didReset is true when git reset the worktree to a head with no
@@ -401,7 +434,8 @@ package final class RepoStore {
                 """)
             return false
         }
-        _ = await reset(pr, to: newHead, status: read.status)
+        let didReset = await reset(pr, to: newHead, status: read.status).didReset
+        if let newHead, didReset { await markReset(pr, newHead) }
         return true
     }
 
@@ -421,6 +455,10 @@ package final class RepoStore {
         }
         known[pr] = record
     }
+
+    // A turn that something else stopped has no record: nobody can tell what the agent left from
+    // what a person saved in the meantime, so each change counts as a change of a person.
+    package func forgetLeftovers(_ pr: PRKey) { known[pr] = [:] }
 
     // The changes in the worktree of the PR that no round made, sorted: each changed path that
     // Bifrost does not know (markLeftovers, a reset), or whose file changed since then. None when
@@ -495,16 +533,59 @@ package final class RepoStore {
         return await BlockingExecutor.run { folders.isFolder(path) && git.belongsToClone(pr) }
     }
 
-    // True when the worktree of the PR is at a commit that GitHub may not have (GitCommand.
-    // unpublished). A failed read counts as true, so a doubt keeps the copy.
-    package func hasUnpublishedCommit(_ pr: PRKey) async -> Bool {
-        let result = await git.run(.unpublished(number: pr.number), in: .worktree(pr))
-        return !result.succeeded || !result.stdout.trimmed().isEmpty
+    // True when the worktree of the PR is at a commit of a person that GitHub may not have
+    // (GitCommand.unpublished). Bifrost's own commits don't count: the one it last put the worktree
+    // at, and a fix that GitHub has as a commit of its own. A failed read counts as true.
+    package func hasOwnCommit(_ pr: PRKey, in place: GitPlace? = nil) async -> Bool {
+        let place = place ?? .worktree(pr)
+        let result = await git.run(.unpublished(number: pr.number), in: place)
+        guard result.succeeded else { return true }
+        guard !result.stdout.trimmed().isEmpty else { return false }
+        return await !hasTwin(pr, in: place)
+    }
+
+    // True when GitHub has a commit with the tree and the parents of the worktree's commit. GitHub
+    // makes one like that when it signs a fix, and the worktree stays on the commit Bifrost made.
+    private func hasTwin(_ pr: PRKey, in place: GitPlace) async -> Bool {
+        guard let head = await worktreeHead(pr, in: place) else { return false }
+        let read = await git.run(.catFile(head.hex), in: .clone(pr.repo))
+        guard read.succeeded, let object = CommitObject(read.stdout),
+            let parent = object.parents.first
+        else { return false }
+        let listed = await git.run(
+            .published(after: parent, number: pr.number), in: .clone(pr.repo))
+        let twin = object.tree + " " + object.parents.map(\.hex).joined(separator: " ")
+        return listed.succeeded
+            && listed.stdout.split(whereSeparator: \.isNewline).contains { $0 == twin }
+    }
+
+    // Bifrost pushed the commit. When the worktree is at it, it's one of Bifrost's own from now on,
+    // also when a rebase takes it off the branch later.
+    package func markPushed(_ pr: PRKey, _ commit: CommitID) async {
+        if await worktreeHead(pr) == commit { await markPlaced(pr, commit) }
+    }
+
+    // A reset gave the worktree a new head. The head of an own request can be a commit of a person,
+    // so only a commit that GitHub has, or one of Bifrost's own, is noted.
+    private func markReset(_ pr: PRKey, _ commit: CommitID) async {
+        if await !hasOwnCommit(pr) { await markPlaced(pr, commit) }
+    }
+
+    // Keep the commit where Bifrost put the worktree. With no ref the commit only looks like one of
+    // a person, so the copy stays.
+    private func markPlaced(_ pr: PRKey, _ commit: CommitID) async {
+        let result = await git.run(.place(number: pr.number, commit), in: .clone(pr.repo))
+        guard !result.succeeded else { return }
+        Self.logger.error(
+            """
+            Bifrost couldn't note where it put the copy of \(pr.text, privacy: .private). \
+            \(Self.reason(result), privacy: .private)
+            """)
     }
 
     // The commit that the worktree of the PR is at, or nil when git fails.
-    package func worktreeHead(_ pr: PRKey) async -> CommitID? {
-        let parsed = await git.run(.revParse("HEAD^{commit}"), in: .worktree(pr))
+    package func worktreeHead(_ pr: PRKey, in place: GitPlace? = nil) async -> CommitID? {
+        let parsed = await git.run(.revParse("HEAD^{commit}"), in: place ?? .worktree(pr))
         return parsed.succeeded ? CommitID(parsed.stdout.trimmed()) : nil
     }
 
@@ -716,14 +797,170 @@ package final class RepoStore {
         return await BlockingExecutor.run { RepoFolders.readRegular(path, limit: limit) }
     }
 
-    // The request of the PR went: its worktree and its input folder go, and git forgets the
-    // worktree. The clone stays. A missing folder is no failure.
-    package func removePR(_ pr: PRKey) async {
+    // MARK: - The copy that goes
+
+    // What a move of a copy gave.
+    package enum MovedCopy: Sendable, Equatable {
+        case noCopy
+        // It's in the Trash with this name. ignored: the files in it that git status doesn't show.
+        case trashed(name: String, ignored: [String])
+        // It has work, so it's at this path beside its place, or it's still in its place (nil).
+        case kept(CopyWork?, path: String?)
+        // The caller, or a program that stands in the copy, needs it.
+        case inUse
+        // The Trash or a file call refused. The copy is in its place.
+        case refused(String)
+    }
+
+    // The work in the copy of the PR that is nowhere else, or nil. The files come first and the
+    // commit last, so a commit made in between counts as one or the other.
+    package func copyWork(_ pr: PRKey) async -> CopyWork? {
+        guard await hasWorktree(pr) else { return nil }
+        if await hasOwnRequest(pr) { return .ownRequest }
+        return await work(pr, in: .worktree(pr))
+    }
+
+    private func work(_ pr: PRKey, in place: GitPlace) async -> CopyWork? {
+        let status = await git.run(.status, in: place)
+        guard status.succeeded else { return .unreadable }
+        let files = Self.statusPaths(status.stdout).sorted()
+        if !files.isEmpty { return .files(files) }
+        return await hasOwnCommit(pr, in: place) ? .commit : nil
+    }
+
+    // End a move that a stop of Bifrost cut off (CopyMove.finish), before anything else looks at
+    // the copy.
+    package func finishMove(_ pr: PRKey) async {
+        guard !moving.contains(pr) else { return }
+        let move = CopyMove(pr, layout: layout, folders: folders)
+        let result = await BlockingExecutor.run { () -> Result<[CopyMove.Finished], FileError> in
+            Result { () throws(FileError) in try move.finish() }
+        }
+        switch result {
+        case .success(let finished):
+            for found in finished { eventLine(CopyTexts.finished(pr, found)) }
+        case .failure(let failure): Self.logger.error("\(failure.message, privacy: .private)")
+        }
+    }
+
+    // The clean-up of a PR: its copy goes to the Trash, whole. The caller saw no work in it and
+    // stopped its session. The copy is at another name before the last look, so nothing can start
+    // in its place any more, and confirm is asked after that look. With work by then, or a no of
+    // confirm, the copy goes back. Work that arrives after the last look goes to the Trash with
+    // the copy, and a commit stays in git's record of it.
+    package func trashCopy(_ pr: PRKey, confirm: () async -> Bool) async -> MovedCopy {
+        guard moving.insert(pr).inserted else { return .inUse }
+        defer { moving.remove(pr) }
+        guard await hasWorktree(pr) else { return .noCopy }
+        let place = layout.worktree(pr.repo, number: pr.number).plainPath
+        if await BlockingExecutor.run({ StandingPrograms.any(in: place) }) { return .inUse }
+        guard await keepsReflogs(pr.repo) else { return .kept(.unreadable, path: nil) }
+        let move = CopyMove(pr, layout: layout, folders: folders)
+        let name = CopyMove.trashName(pr, at: Date())
+        do throws(RepoError) {
+            try await files { () throws(FileError) in try move.out(to: name) }
+        } catch {
+            _ = await back(move, name)
+            return .refused(error.message)
+        }
+        let found = await work(pr, in: .moved(pr, name: name))
+        guard found == nil else { return .kept(found, path: await back(move, name)) }
+        guard await confirm() else {
+            let path = await back(move, name)
+            return path == nil ? .inUse : .kept(nil, path: path)
+        }
+        do throws(FileError) {
+            return try await takeToTrash(pr, move, name)
+        } catch {
+            let path = await back(move, name)
+            return path == nil ? .refused(error.message) : .kept(nil, path: path)
+        }
+    }
+
+    // The input folder of a PR whose copy went. Bifrost's own files go by name, and the folder goes
+    // when nothing else is in it. The result is the folder when it stays.
+    package func clearInput(_ pr: PRKey) async -> String? {
+        let path = layout.inputFolder(pr.repo, number: pr.number).plainPath
+        let folders = folders
+        return await BlockingExecutor.run { () -> String? in
+            guard folders.isFolder(path) else { return nil }
+            for name in folders.names(in: path)
+            where RoundFiles.isOwn(name) && !folders.isFolder(path + "/" + name) {
+                try? folders.remove(path + "/" + name)
+            }
+            // rmdir refuses a folder with anything in it.
+            return rmdir(path) == 0 ? nil : path
+        }
+    }
+
+    // Move the copy at the name to the Trash.
+    private func takeToTrash(_ pr: PRKey, _ move: CopyMove, _ name: String)
+        async throws(FileError) -> MovedCopy
+    {
+        let listed = await git.run(.ignored, in: .moved(pr, name: name))
+        let (trash, folder) = (trash, URL(filePath: move.copy(name), directoryHint: .isDirectory))
+        let placed = try await BlockingExecutor.run { () throws(FileError) -> String in
+            do {
+                return try trash.take(folder)
+            } catch {
+                throw FileError(error, call: .remove, path: folder.plainPath)
+            }
+        }
         heads[pr] = nil
         known[pr] = nil
-        await dropWorktree(pr)
-        let (input, folders) = (layout.inputFolder(pr.repo, number: pr.number).plainPath, folders)
-        _ = try? await files { () throws(FileError) in try folders.remove(input) }
+        await settle(move, name)
+        return .trashed(
+            name: placed, ignored: listed.stdout.split(separator: "\0").map(String.init))
+    }
+
+    // Put the copy back. The result is where it is when something else took its place.
+    private func back(_ move: CopyMove, _ name: String) async -> String? {
+        let result = await BlockingExecutor.run { () -> Result<Bool, FileError> in
+            Result { () throws(FileError) in
+                // A move that never got the folder out has only its lock to undo.
+                if !move.folders.isFolder(move.copy(name)) {
+                    _ = try move.finish()
+                    return true
+                }
+                return try move.back(from: name)
+            }
+        }
+        switch result {
+        case .success(true): return nil
+        case .success(false): return move.copy(name)
+        case .failure(let failure):
+            // The lock still says how far it is, and the next look goes on from there.
+            Self.logger.error("\(failure.message, privacy: .private)")
+            let folders = folders
+            let at = move.copy(name)
+            return await BlockingExecutor.run { folders.isFolder(at) } ? at : nil
+        }
+    }
+
+    private func settle(_ move: CopyMove, _ name: String) async {
+        do throws(RepoError) {
+            try await files { () throws(FileError) in try move.settle(name) }
+        } catch {
+            Self.logger.error("\(error.message, privacy: .private)")
+        }
+    }
+
+    // True when the clone keeps the commits that a HEAD was at. Each clone gets the two settings
+    // once in each run of Bifrost, as a clone of an earlier version has none.
+    private func keepsReflogs(_ repo: RepoName) async -> Bool {
+        if let task = reflogs[repo] { return await task.value }
+        let git = git
+        let task = Task {
+            for unreachable in [false, true] {
+                let result = await git.run(.keepReflogs(unreachable: unreachable), in: .clone(repo))
+                if !result.succeeded { return false }
+            }
+            return true
+        }
+        reflogs[repo] = task
+        let keeps = await task.value
+        if !keeps { reflogs[repo] = nil }
+        return keeps
     }
 
     // MARK: - The steps
@@ -731,27 +968,72 @@ package final class RepoStore {
     nonisolated private static let prepareFailed =
         "Bifrost couldn't prepare its copy of the pull request: "
 
-    // Clear the place of the worktree of the PR. A folder that git does not know as the worktree
-    // of the PR may hold work of the person, and Bifrost cannot read its changes. It moves aside
-    // to <worktree>~kept-<time> with all its files, and the log gives the path. A link, a file or
-    // a worktree of the clone goes. A failed move deletes nothing and throws.
+    // Clear the place of the worktree of the PR for a new one. Nothing in it is deleted. A
+    // worktree of the clone goes to the Trash, or stays beside its place when it has work or a
+    // program stands in it. A folder that git does not know as the worktree of the PR can't be
+    // read, so it stays beside its place too. Its record goes with it (CopyMove). Only a link
+    // goes, never what it names. A failed move throws, and leaves the copy where it was.
     private func clearWorktreePlace(_ pr: PRKey) async throws(RepoError) {
+        await finishMove(pr)
+        guard moving.insert(pr).inserted else {
+            throw .git(Self.prepareFailed + "Bifrost is moving the old copy away.")
+        }
+        defer { moving.remove(pr) }
+        // Without a clone there's nothing to keep, and the add fails with the reason.
+        guard await hasClone(pr.repo) else { return }
+        guard await keepsReflogs(pr.repo) else {
+            throw .git(Self.prepareFailed + "git couldn't save a setting.")
+        }
         let path = layout.worktree(pr.repo, number: pr.number).plainPath
         let (folders, git) = (folders, git)
-        let aside = await BlockingExecutor.run { () -> String? in
-            guard folders.isFolder(path), !git.belongsToClone(pr) else { return nil }
-            return path + "~kept-" + String(Int(Date().timeIntervalSince1970 * 1000))
+        let found = await BlockingExecutor.run {
+            (
+                there: folders.exists(path), folder: folders.isFolder(path),
+                known: folders.isFolder(path) && git.belongsToClone(pr),
+                stands: StandingPrograms.any(in: path)
+            )
         }
-        try await files { () throws(FileError) in
-            if let aside { try folders.rename(path, to: aside) } else { try folders.remove(path) }
+        let move = CopyMove(pr, layout: layout, folders: folders)
+        let kept = CopyMove.keptName(pr, at: Date())
+        guard found.folder else {
+            try await files { () throws(FileError) in
+                if folders.isLink(path) {
+                    try folders.remove(path)
+                } else if found.there {
+                    try folders.rename(path, to: move.copy(kept))
+                }
+                try move.retireRecords(to: kept)
+            }
+            return
         }
-        if let aside { log.record(.worktreeKeptAside(pr, path: aside)) }
-    }
-
-    // Remove the worktree folder of the PR, then let git forget it, when the clone is there.
-    private func dropWorktree(_ pr: PRKey) async {
-        _ = try? await clearWorktreePlace(pr)
-        if await hasClone(pr.repo) { _ = await git.run(.worktreePrune, in: .clone(pr.repo)) }
+        guard found.known else {
+            try await files { () throws(FileError) in
+                try move.out(to: kept)
+                try move.settle(kept)
+                try move.retireRecords(to: kept + "-old")
+            }
+            log.record(.worktreeKeptAside(pr, path: move.copy(kept)))
+            eventLine(CopyTexts.foreign(pr, move.copy(kept)))
+            return
+        }
+        let before = await work(pr, in: .worktree(pr))
+        let trashes = before == nil && !found.stands
+        let name = trashes ? CopyMove.trashName(pr, at: Date()) : kept
+        do throws(RepoError) {
+            try await files { () throws(FileError) in try move.out(to: name) }
+        } catch {
+            _ = await back(move, name)
+            throw error
+        }
+        let work = trashes ? await self.work(pr, in: .moved(pr, name: name)) : before
+        if trashes, work == nil,
+            case .trashed(let placed, let ignored)? = try? await takeToTrash(pr, move, name)
+        {
+            eventLine(CopyTexts.replaced(pr, trash: placed, ignored: ignored))
+            return
+        }
+        await settle(move, name)
+        eventLine(CopyTexts.replaced(pr, kept: move.copy(name), work))
     }
 
     // The commit of the revision in the clone.
@@ -868,7 +1150,7 @@ struct RepoFolders: Sendable {
     // The repos folder, with no "/" at the end.
     let root: String
 
-    private static let notOwned = FileError.other(
+    static let notOwned = FileError.other(
         "That folder isn't in Bifrost's reviews folder, so Bifrost left it alone.")
     private static let deleting = "~deleting"
     // The start of the end of the name of a temporary folder of a clone: <clone>~cloning-<hex>.
@@ -885,6 +1167,12 @@ struct RepoFolders: Sendable {
     static func isAbsent(_ path: String) -> Bool {
         var info = stat()
         return lstat(path, &info) != 0 && errno == ENOENT
+    }
+
+    // True when a link is at the path.
+    func isLink(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
     }
 
     // True when an item is at the path. A link counts as an item, also when its target is gone.

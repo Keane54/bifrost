@@ -201,11 +201,11 @@ struct RepoGitTests {
         let local = RepoGit(
             path: "git", environment: [:], layout: layout, localRemotesForTestHome: true,
             runner: runner)
-        let args = local.arguments(for: .worktreePrune, in: .clone(try pr().repo))
+        let args = local.arguments(for: .heldRefs(number: 7), in: .clone(try pr().repo))
         #expect(args.prefix(2) == ["-c", "protocol.file.allow=always"])
         #expect(Array(args.dropFirst(2).prefix(RepoGit.config.count)) == RepoGit.config)
         let app = RepoGit(path: "git", environment: [:], layout: layout, runner: runner)
-        let appArgs = app.arguments(for: .worktreePrune, in: .clone(try pr().repo))
+        let appArgs = app.arguments(for: .heldRefs(number: 7), in: .clone(try pr().repo))
         #expect(!appArgs.contains { $0.hasPrefix("protocol.file") })
         #expect(appArgs.prefix(RepoGit.config.count) == RepoGit.config[...])
         // An identity is one closed value: no control or hidden character, no "<" or ">", no

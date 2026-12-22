@@ -25,7 +25,7 @@ private func samples() throws -> [GitCommand] {
     return [
         .clone(try #require(URL(string: "https://github.com/owner-a/repo-a.git"))),
         .fetch(refspec: "+refs/pull/7/head:refs/bifrost/pr/7"),
-        .worktreeAdd(folder, try commit()), .worktreePrune, .resetHard(try commit()),
+        .worktreeAdd(folder, try commit()), .resetHard(try commit()),
         .resetIndex(try commit()), .clean, .checkoutPaths(try commit(), ["src/a.swift"]),
         .status, .add(["src/a.swift"]), .commit(message: "Fix the thing"),
         .mergeTree(base: try commit(), ours: try commit(other), theirs: try commit()),
@@ -42,6 +42,8 @@ private func samples() throws -> [GitCommand] {
         .isAncestor(try commit(), of: try commit(other)),
         .commitsBetween(try commit(), try commit(other)),
         .mergeBase(try commit(), try commit(other)), .unpublished(number: 7),
+        .published(after: try commit(), number: 7), .place(number: 7, try commit()),
+        .ignored, .keepReflogs(unreachable: true),
         .addHeld([".github/workflows/ci.yml"]), .heldRefs(number: 7),
         .updateRef(HeldRef(number: 7, commit: try commit())),
         .deleteRef(HeldRef(number: 7, commit: try commit())),
@@ -55,7 +57,6 @@ private func caseName(_ command: GitCommand) -> String {
     case .clone: "clone"
     case .fetch: "fetch"
     case .worktreeAdd: "worktreeAdd"
-    case .worktreePrune: "worktreePrune"
     case .resetHard: "resetHard"
     case .resetIndex: "resetIndex"
     case .clean: "clean"
@@ -85,6 +86,10 @@ private func caseName(_ command: GitCommand) -> String {
     case .isAncestor: "isAncestor"
     case .commitsBetween: "commitsBetween"
     case .unpublished: "unpublished"
+    case .published: "published"
+    case .place: "place"
+    case .ignored: "ignored"
+    case .keepReflogs: "keepReflogs"
     case .mergeBase: "mergeBase"
     case .addHeld: "addHeld"
     case .updateRef: "updateRef"
@@ -96,7 +101,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 38)
+        #expect(Set(try samples().map(caseName)).count == 41)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -173,6 +178,7 @@ struct GitCommandTests {
         let workTree: Set = [
             "resetHard", "resetIndex", "clean", "checkoutPaths", "status", "add", "addHeld",
             "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter", "hashObject",
+            "ignored",
         ]
         for command in try samples() {
             let name = caseName(command)
@@ -320,7 +326,16 @@ struct GitCommandTests {
         #expect(
             GitCommand.unpublished(number: 7).arguments == [
                 "rev-list", "--max-count=1", "HEAD", "--not", "--remotes", "refs/bifrost/pr/7",
-                "--",
+                "--glob=refs/bifrost/placed/7/*", "--",
+            ])
+        #expect(
+            GitCommand.published(after: try commit(), number: 7).arguments == [
+                "rev-list", "--ignore-missing", "--max-count=1000", "--format=%T %P", "--remotes",
+                "refs/bifrost/pr/7", "refs/bifrost/remote/7", "--not", head, "--",
+            ])
+        #expect(
+            GitCommand.place(number: 7, try commit()).arguments == [
+                "update-ref", "--no-deref", "refs/bifrost/placed/7/head", head,
             ])
     }
 
@@ -369,7 +384,10 @@ struct GitCommandTests {
                 "clone", "--quiet", "--no-checkout", "--filter=blob:none", "--origin", "origin",
                 "--template=", "--", "https://github.com/o/r.git", ".",
             ])
-        #expect(GitCommand.worktreePrune.arguments == ["worktree", "prune"])
+        #expect(
+            GitCommand.keepReflogs(unreachable: true).arguments == [
+                "config", "gc.reflogExpireUnreachable", "never",
+            ])
         #expect(
             GitCommand.resetHard(try commit()).arguments == [
                 "reset", "--hard", "--quiet", "--no-recurse-submodules", head, "--",
