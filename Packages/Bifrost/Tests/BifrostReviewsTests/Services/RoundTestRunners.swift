@@ -28,20 +28,24 @@ final class EditBeforeAddRunner: CommandRunner {
     private let real = ProcessRunner()
     private let edit = Mutex<(file: String, text: String, adds: Int)?>(nil)
     private let failsReset = Mutex(false)
+    private let committed = Mutex(false)
 
     // adds: which add from now on the edit comes before.
     func arm(file: String, text: String, before adds: Int = 1) {
         edit.withLock { $0 = (file, text, adds) }
     }
 
-    // From now on git fails each reset that moves the index back (the move of a commit back to
-    // changes).
+    // From now on git fails each reset that moves the index back once the fix's commit exists (the
+    // move of that commit back to changes). The check on what goes out resets before it.
     func failMixedReset() {
         failsReset.withLock { $0 = true }
     }
 
     func run(_ command: Command) async -> ExecResult {
-        if command.arguments.contains("--mixed"), failsReset.withLock({ $0 }) {
+        if command.arguments.contains("commit") { committed.withLock { $0 = true } }
+        if command.arguments.contains("--mixed"), failsReset.withLock({ $0 }),
+            committed.withLock({ $0 })
+        {
             return ExecResult(.exited(1), stderr: "fatal: the reset failed")
         }
         let job = edit.withLock { edit -> (file: String, text: String, adds: Int)? in
@@ -51,6 +55,23 @@ final class EditBeforeAddRunner: CommandRunner {
         }
         if let job {
             try? job.text.write(toFile: job.file, atomically: false, encoding: .utf8)
+        }
+        return await real.run(command)
+    }
+}
+
+// The runner of git of the round tests whose patches are too long to read after arm, as git's
+// output has a limit. The lists of names stay short, so they still work.
+final class LongDiffRunner: CommandRunner {
+    private let real = ProcessRunner()
+    private let armed = Mutex(false)
+
+    func arm() { armed.withLock { $0 = true } }
+
+    func run(_ command: Command) async -> ExecResult {
+        let isPatch = command.arguments.contains { $0 == "--src-prefix=a/" || $0 == "--cc" }
+        if isPatch, armed.withLock({ $0 }) {
+            return ExecResult(.overflow, stderr: "The output is over the limit.")
         }
         return await real.run(command)
     }

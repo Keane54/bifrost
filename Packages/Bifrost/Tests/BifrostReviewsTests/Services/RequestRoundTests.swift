@@ -926,6 +926,27 @@ extension RequestRoundTests.Rounds {
         await f.end()
     }
 
+    // A fix whose lines Bifrost can't read isn't sent, as nobody can say what's in it.
+    @Test func aFixThatCannotBeReadIsNotPushed() async throws {
+        let runner = LongDiffRunner()
+        let f = try await RequestFixture(runner: runner)
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        runner.arm()
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]],
+                commit: ["message": "fix: use the new name", "paths": ["src/a.swift"]],
+                checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.lastError == ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails))
+        #expect(state.held.contains(try f.node("PRRT_1")))
+        await f.end()
+    }
+
     // Two questions of one round give one notification. Each question has the place of its item
     // and the quote of the request, and the row needs the user. A later poll notifies nothing
     // more and starts no round while the questions wait.

@@ -466,9 +466,9 @@ final class RequestRound {
     }
 
     // What the outgoing check finds in the fix: its message, or the lines it adds, from a commit of
-    // the listed paths that goes nowhere (pruneHeld drops its ref). A patch Bifrost can't read is
-    // a hit too. A commit that git or the rules refuse goes on, as the fix's own commit then fails
-    // with the reason.
+    // the listed paths that goes nowhere (pruneHeld drops its ref). When git can't make that commit
+    // or hand over its patch, nobody has read the lines, so that's a hit too. A commit that the
+    // rules refuse goes on, as the fix's own commit then fails with the reason.
     private func commitHit(_ plan: CommitPlan?, _ check: OutgoingCheck, head: CommitID) async
         -> OutgoingCheck.Hit?
     {
@@ -477,7 +477,12 @@ final class RequestRound {
         let owner = NodeID.outgoingCheck
         let trial = HeldPlan(owner: owner, message: plan.message, paths: plan.paths)
         let made = await HeldChanges(git: repos.git).snapshot([trial], head: head, pr: pr)
-        guard case .success(let change)? = made[owner] else { return nil }
+        let change: HeldChange
+        switch made[owner] {
+        case .success(let kept)?: change = kept
+        case .failure(.refused)?: return nil
+        case .failure(.git)?, nil: return .unread
+        }
         guard
             let patch = try? await repos.diff(
                 pr.repo, from: head, to: change.commit, paths: plan.paths)

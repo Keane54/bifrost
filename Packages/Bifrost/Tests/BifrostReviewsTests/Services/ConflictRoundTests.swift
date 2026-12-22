@@ -690,6 +690,25 @@ extension ConflictRoundTests.Rounds {
         await f.end()
     }
 
+    // A merge whose lines Bifrost can't read isn't pushed either.
+    @Test func aMergeThatCannotBeReadIsNotPushed() async throws {
+        let runner = LongDiffRunner()
+        let f = try await ConflictFixture(runner: runner)
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.resolve()
+        runner.arm()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(
+            f.mark?.outcome
+                == .failed(
+                    "Nothing was pushed, as the merge may contain something Bifrost couldn't "
+                        + "check. Resolve it yourself, or choose Resolve now to try again."))
+        #expect(try await f.branch() == f.head)
+        await f.end()
+    }
+
     // Claude also adds a file that has no conflict: Bifrost pushes nothing and keeps the file.
     @Test func aChangeOutsideTheConflictsPushesNothing() async throws {
         let f = try await ConflictFixture()

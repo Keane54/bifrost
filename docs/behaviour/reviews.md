@@ -1800,8 +1800,9 @@ for a path in your home folder (`OutgoingCheck`). A hit makes it wait for you:
 | Conflicts | The lines of the merge that neither side had | Nothing is pushed, and the row names the file. Bifrost can't hold a merge yet |
 
 The card says why, such as "Check this before it's posted, as it may contain a token." Lines that
-Bifrost can't read count as a hit. Apply sends the text as it is, since you've seen it by then, and
-Apply all does too.
+Bifrost can't read count as a hit. A comment fix that's too large to read can't be held either, so
+nothing is sent, its files go back to how they were, and the row says that Bifrost was unable to
+save it. Apply sends the text as it is, since you've seen it by then, and Apply all does too.
 
 It's one more layer and not a guarantee. Text that's reworded, encoded or split up gets past it, and
 so does anything private that isn't a token, such as a name or a sentence from a file. It doesn't
