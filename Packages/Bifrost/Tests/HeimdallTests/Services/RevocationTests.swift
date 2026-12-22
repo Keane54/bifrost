@@ -3,6 +3,7 @@ import BifrostModuleHostCore
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import Observation
 import Testing
 
 @testable import Heimdall
@@ -24,8 +25,10 @@ private func setMode(_ mode: Int, _ folder: URL) throws {
 @Suite("Revocations", .testTimeLimit, .waitsForCleanup)
 struct RevocationTests {
     private static let allowing =
-        #"{"grants":{"allowed":["notify","read-usage"],"removed":["discuss"]},"#
-        + #""channels":["C0123ABCD"],"hosts":["example.com"],"dailyCap":50,"model":"opus"}"#
+        #"{"grants":{"allowed":["notify","read-usage"],"#
+        + #""removed":["discuss","llm-jobs","slack-read","open-links"]},"settings":{"#
+        + #""llm-jobs":{"dailyCap":50,"model":"opus"},"open-links":{"hosts":["example.com"]},"#
+        + #""slack-read":{"channels":["C0123ABCD"]}}}"#
 
     private func stamps(_ support: URL) -> [String] {
         let folder = GrantStamps(support: support).folder.path(percentEncoded: false)
@@ -39,8 +42,8 @@ struct RevocationTests {
     // MARK: The stamp
 
     // A record with no stamp keeps what the user turned off, but allows nothing and has none of
-    // the channels chosen before, as the ask doesn't show those. Its hosts stay, as the ask lists
-    // the ones an Allow gives. Only a plain file under the module's own id is a stamp.
+    // the settings from before, apart from a daily cap, which can only make the next Allow give
+    // less. Only a plain file under the module's own id is a stamp.
     @Test func aRecordWithNoStampAllowsNothing() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -60,9 +63,10 @@ struct RevocationTests {
         for id in ids where id != "stamped" {
             let record = store.record(id)
             #expect(record.grants.allowed.isEmpty, "\(id)")
-            #expect(record.grants.removed == [.discuss], "\(id)")
-            #expect(record.channels.isEmpty && record.hosts == ["example.com"], "\(id)")
-            #expect(record.dailyCap == 50 && record.model == .opus, "\(id)")
+            #expect(
+                record.grants.removed == [.discuss, .jobs, .slackRead, .openLinks], "\(id)")
+            #expect(record.channels.isEmpty && record.hosts == nil, "\(id)")
+            #expect(record.dailyCap == 50 && record.model == nil, "\(id)")
         }
         // The next save writes down that it allows nothing, so a stamp made later can't bring
         // the old answer back.
@@ -272,7 +276,7 @@ struct RevocationTests {
             store.taken["demo"]
                 == .init(
                     state: deletable ? .unsaved : .stuck,
-                    permissions: [.notify, .readUsage, .slackRead]))
+                    permissions: [.notify, .readUsage, .slackRead, .openLinks]))
         #expect(stamps(folder.url) == (deletable ? ["notes"] : ["demo", "notes"]))
         if deletable {
             #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
@@ -438,6 +442,45 @@ struct RevocationTests {
         #expect(next.grants.allowed == [.jobs] && next.dailyCap == 10)
     }
 
+    // The cap for all modules has no stamp, so while it can't be saved its row in Settings has to
+    // say so, from the first write that fails until one that has the cap in it lands. A save of
+    // something else that fails doesn't say it of a cap that's already on disk.
+    @Test func aCapForAllModulesThatCantBeSavedSaysSo() async throws {
+        let folder = try TemporaryFolder()
+        let (saves, log) = (FailingSaves(), Recorder<String>())
+        let (core, clock) = core(folder, saves, log)
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        await core.waitForOpen()
+        core.setDailyCap(5, module: "demo")
+        await core.waitForWrites()
+        #expect(!core.capInAllUnsaved())
+        core.setDailyCapInAll(3)
+        let changed = Recorder<Bool>()
+        withObservationTracking {
+            #expect(!core.capInAllUnsaved())
+        } onChange: {
+            changed.record(true)
+        }
+        #expect(await waitUntil { core.capInAllUnsaved() })
+        #expect(changed.values == [true] && core.jobsInAll().cap == 3)
+        #expect(await reopened(folder.url).dailyCapInAll == nil)
+
+        // The third failure in a row, as waitForWrites tries again itself, so the next try is a
+        // minute away.
+        saves.letThrough()
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(60))
+        #expect(await waitUntil { !core.capInAllUnsaved() })
+        #expect(await reopened(folder.url).dailyCapInAll == 3)
+        saves.failAgain()
+        core.setDailyCap(6, module: "demo")
+        await core.waitForWrites()
+        #expect(!core.capInAllUnsaved())
+    }
+
     // An unticked channel, a permission an update drops and a Remove go the same way, and each
     // service hears of a permission that's gone.
     @Test func everyWayOfTakingAwayGoesThroughTheStamp() async throws {
@@ -499,7 +542,10 @@ struct RevocationTests {
         #expect(log.values.last == "demo: The permission that was taken away is saved now.")
         let grants = await reopened(folder.url).record("demo").grants
         #expect(grants.allowed.isEmpty)
-        #expect(grants.removed == [.notify, .readUsage, .discuss])
+        #expect(
+            grants.removed == [
+                .notify, .readUsage, .discuss, .jobs, .slackRead, .openLinks,
+            ])
     }
 
     // MARK: Health

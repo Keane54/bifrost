@@ -900,13 +900,9 @@ struct HeimdallCoreTests {
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
         let modules = (object as? [String: Any])?["modules"] as? [String: Any]
         let record = try #require(modules?["demo"] as? [String: Any])
-        #expect(record["channels"] as? [String] == ["C0TEST0001", "C0TEST0002"])
-        #expect(
-            Set(record.keys)
-                == [
-                    "grants", "suggests", "model", "dailyCap", "jobDay", "jobsToday", "channels",
-                    "hosts",
-                ])
+        let settings = try #require(record["settings"] as? [String: [String: [String]]])
+        #expect(settings == ["slack-read": ["channels": ["C0TEST0001", "C0TEST0002"]]])
+        #expect(Set(record.keys) == ["grants", "settings", "jobDay", "jobsToday"])
         let next = rig.anotherCore()
         defer { next.stopAll() }
         await next.waitForOpen()

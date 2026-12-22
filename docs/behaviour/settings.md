@@ -503,6 +503,10 @@ you change it, and it counts on top of each module's own daily cap, so a job nee
 module doesn't take its jobs off it. Both are kept in `heimdall.json`
 (`docs/behaviour/stores.md`).
 
+A new cap counts straight away, but while Bifrost can't save it a second line under the row says
+"Bifrost couldn't save this change, so it may be undone after a restart. Bifrost is still trying.",
+as a module's own row does. It goes once the cap has saved.
+
 ### Developer mode
 
 Developer mode comes after the cap for all modules:

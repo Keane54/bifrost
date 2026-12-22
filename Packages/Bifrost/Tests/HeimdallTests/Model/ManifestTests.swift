@@ -173,7 +173,12 @@ struct ManifestTests {
             let parsed = try parse(manifest(["suggests": suggests])).get()
             #expect(JobTerms(parsed.suggests, standardCap: 50).model == choice, "\(name)")
             let stored = try JSONDecoder().decode(
-                ModuleRecord.self, from: Data(#"{"grants":{},"suggests":\#(suggests)}"#.utf8))
+                ModuleRecord.self,
+                from: Data(
+                    #"""
+                    {"grants":{"allowed":["llm-jobs"],"removed":[]},
+                    "settings":{"llm-jobs":{"suggests":\#(suggests)}}}
+                    """#.utf8))
             #expect(stored.suggests == parsed.suggests, "\(name)")
         }
     }

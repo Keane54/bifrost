@@ -148,7 +148,7 @@ extension HeimdallFile {
                 dropped.append("discussSessions")
             }
         }
-        if Self.holdsValue(container, .dailyCapInAll) {
+        if container.holdsValue(.dailyCapInAll) {
             if let cap = try? container.decode(Int.self, forKey: .dailyCapInAll),
                 CallLimits.standard.dailyCapInAllRange.contains(cap)
             {
@@ -157,7 +157,7 @@ extension HeimdallFile {
                 dropped.append("dailyCapInAll")
             }
         }
-        if Self.holdsValue(container, .jobsInAll) {
+        if container.holdsValue(.jobsInAll) {
             if let counted = try? container.decode(JobsInAll.self, forKey: .jobsInAll),
                 JobsInAll.isDay(counted.day), (0...JobsInAll.most).contains(counted.count)
             {
@@ -189,11 +189,6 @@ extension HeimdallFile {
         try container.encode(dailyCapInAll, forKey: .dailyCapInAll)
         try container.encode(jobsInAll, forKey: .jobsInAll)
         try unknown.encode(to: encoder)
-    }
-
-    // True when the key is there with something other than null.
-    private static func holdsValue(_ container: KeyedDecodingContainer<Key>, _ key: Key) -> Bool {
-        container.contains(key) && (try? container.decodeNil(forKey: key)) == false
     }
 }
 
@@ -264,6 +259,14 @@ package final class HeimdallStore {
     private var unanswered: Set<String> = []
     // Hears of a module whose taken has changed, with what it was before.
     var takenChanged: (String, Taken?) -> Void = { _, _ in }
+    // True while the file doesn't have the cap for all modules that was last set, and the write
+    // that should have saved it has failed. No stamp vouches for that cap, so a restart brings
+    // back the one the file has.
+    private(set) var capInAllUnsaved = false
+    // The generation that has the cap last set, until it lands.
+    private var capInAllDue: Int?
+    // Hears each time capInAllUnsaved changes.
+    var capInAllUnsavedChanged: () -> Void = {}
 
     // A count for all modules the file held but couldn't be read reads as the cap reached today,
     // past any cap Settings takes, rather than as no jobs, so a bad file holds every module's jobs
@@ -407,6 +410,7 @@ package final class HeimdallStore {
     private func ended(_ generation: Int, saved: Bool) {
         if saved { return land(generation) }
         deleteStuck()
+        if capInAllDue != nil { setCapInAllUnsaved(true) }
         for (id, taken) in taken {
             setTaken(id, Taken(state: failedState(id), permissions: taken.permissions))
         }
@@ -418,6 +422,10 @@ package final class HeimdallStore {
     // then the module would only ask again after a restart.
     private func land(_ generation: Int) {
         withdrawn = [:]
+        if let needed = capInAllDue, needed <= generation {
+            capInAllDue = nil
+            setCapInAllUnsaved(false)
+        }
         for (id, needed) in due where needed <= generation {
             stuck.remove(id)
             setTaken(id, nil)
@@ -477,7 +485,16 @@ package final class HeimdallStore {
     @discardableResult
     package func setDailyCapInAll(_ cap: Int?) -> Task<Void, Never> {
         dailyCapInAll = cap
-        return save()
+        let write = save()
+        capInAllDue = queue?.generation
+        if queue == nil { setCapInAllUnsaved(true) }
+        return write
+    }
+
+    private func setCapInAllUnsaved(_ now: Bool) {
+        guard capInAllUnsaved != now else { return }
+        capInAllUnsaved = now
+        capInAllUnsavedChanged()
     }
 
     // The jobs every module together started on the day, a yyyy-MM-dd date.

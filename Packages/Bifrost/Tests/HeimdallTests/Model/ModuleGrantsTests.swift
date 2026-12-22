@@ -125,9 +125,11 @@ struct ModuleGrantsTests {
     @Test func hostsKeepNeverAllowedApartFromNone() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let never = ModuleRecord()
-        let none = ModuleRecord(hosts: [])
-        let named = ModuleRecord(channels: ["C0123ABCD"], hosts: ["example.com"])
+        let both = granted([.openLinks, .slackRead])
+        let never = ModuleRecord(grants: both)
+        let none = ModuleRecord(grants: both, hosts: [])
+        let named = ModuleRecord(
+            grants: both, channels: ["C0123ABCD"], hosts: ["example.com"])
         let text = String(decoding: try encoder.encode(never), as: UTF8.self)
         #expect(text.contains(#""channels":[]"#) && text.contains(#""hosts":null"#))
         let noneText = String(decoding: try encoder.encode(none), as: UTF8.self)
