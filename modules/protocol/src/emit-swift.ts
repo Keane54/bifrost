@@ -1766,71 +1766,85 @@ export function envelope(spec: Spec, sample: string): Json {
   return file
 }
 
-// UI.generated.swift in the tests: ui.json's blocks, icons and limits as BlockSchema, ModuleIcons
-// and ModuleLimits should have them, which BlocksTests compares with the ones written by hand.
-export function swiftUI(spec: Spec): string {
-  const range = ([low, high]: readonly [number, number]) => `${grouped(low)}...${grouped(high)}`
-  const most = (name: string) => {
-    const limit = spec.limits[name]
-    if (limit === undefined || !('value' in limit)) throw new SwiftError(`no value limit ${name}`)
-    return grouped(limit.value)
-  }
+// Blocks.generated.swift: the blocks by their wire names, what each one takes, the icons they can
+// name and the caps on what a module draws. A rule reads a cap of the spec's own from the limits
+// it's given, and another spec's from the call caps every module gets.
+export function swiftBlocks(spec: Spec): string {
+  const most = (name: string) =>
+    Object.hasOwn(spec.limits, name) ? `limits.${name}` : `CallLimits.standard.${name}`
+  const range = ([low, high]: readonly [number, number], end?: string) =>
+    `${grouped(low)}...${end === undefined ? grouped(high) : most(end)}`
+  const strings = (list: string[]) => `[${list.map(swiftString).join(', ')}]`
   const prop = (form: PropForm): string => {
     if (typeof form === 'string') return `.${form}`
     if ('text' in form) return `.text(max: ${most(form.text)}, lines: ${form.lines === true})`
-    if ('choice' in form) return `.choice([${form.choice.map(swiftString).join(', ')}])`
-    if ('line' in form) return `.line(${range(form.line)})`
-    return 'int' in form ? `.int(${range(form.int)})` : `.options(${range(form.options)})`
+    if ('choice' in form) return `.choice(${strings(form.choice)})`
+    if ('line' in form) return `.line(${range(form.line, form.end)})`
+    if ('int' in form) return `.int(${range(form.int, form.end)})`
+    return `.options(${range(form.options)})`
   }
-  const set = (list: string[]) =>
-    packed(list.map(swiftString), '        ').map((line, place, all) =>
-      place === all.length - 1 ? `${line},` : line,
-    )
-  const strings = (list: string[]) => `[${list.map(swiftString).join(', ')}]`
-  const blocks = Object.entries(spec.blocks).flatMap(([name, block]) => {
+  const caseOf = (name: string) => ident(camel(name))
+  const schemas = Object.entries(spec.blocks).flatMap(([name, block]) => {
+    const rest = [
+      ...(block.required.length > 0 ? [`required: ${strings(block.required)}`] : []),
+      ...(block.exactlyOne === undefined ? [] : [`exactlyOne: ${strings(block.exactlyOne)}`]),
+      `children: .${block.children})`,
+    ].join(', ')
     const props = Object.entries(block.props).flatMap(([key, { form }]) =>
-      fit(`${swiftString(key)}: ${prop(form)},`, '                ', 'swift'),
+      fit(`${swiftString(key)}: ${prop(form)},`, ' '.repeat(20), 'swift'),
     )
     return [
-      `        ${swiftString(name)}: Block(`,
+      `        case .${caseOf(name)}:`,
       ...(props.length === 0
-        ? ['            props: [:],']
-        : ['            props: [', ...props, '            ],']),
-      `            required: ${strings(block.required)},`,
-      `            exactlyOne: ${strings(block.exactlyOne ?? [])}, children: .${block.children}),`,
+        ? [`            BlockSchema([:], ${rest}`]
+        : [
+            '            BlockSchema(',
+            '                [',
+            ...props,
+            '                ],',
+            `                ${rest}`,
+          ]),
     ]
   })
-  const limits = Object.keys(spec.limits).map(
-    name => `        ${swiftString(name)}: ${most(name)},`,
-  )
+  const caps = Object.entries(spec.limits).flatMap(([name, limit]) => {
+    if (!('value' in limit)) throw new SwiftError(`no value limit ${name}`)
+    return [
+      ...comment(limit.doc ?? [], '    '),
+      `    package static let ${name} = ${grouped(limit.value)}`,
+    ]
+  })
   const lines = [
     ...header(`capabilities/${spec.capability}.json`),
     '',
-    '@testable import Heimdall',
+    '// The building blocks a module can use, by their wire names.',
+    'package enum BlockKind: String, Sendable, CaseIterable {',
+    ...Object.keys(spec.blocks).map(name => `    case ${caseOf(name)} = ${swiftString(name)}`),
+    '}',
+    '',
+    'extension BlockSchema {',
+    '    package static func of(_ kind: BlockKind, limits: ModuleLimits) -> BlockSchema {',
+    '        switch kind {',
+    ...schemas,
+    '        }',
+    '    }',
+    '}',
     '',
     ...comment(
-      ["ui.json's blocks, icons and limits, for the tests to compare with what's written by hand."],
+      [
+        "The icons a module can name. Each is the raw value of one of Bifrost's own icons " +
+          '(IconName in BifrostLook).',
+      ],
       '',
     ),
-    'enum UISpec {',
-    '    struct Block {',
-    '        let props: [String: PropType]',
-    '        let required: Set<String>',
-    '        let exactlyOne: Set<String>',
-    '        let children: ChildRule',
-    '    }',
-    '',
-    '    static let blocks: [String: Block] = [',
-    ...blocks,
+    'package enum ModuleIcons {',
+    '    package static let names: Set<String> = [',
+    ...packed(spec.icons.map(swiftString), '        ').map(line => line.replace(/"$/, '",')),
     '    ]',
+    '}',
     '',
-    '    static let icons: Set<String> = [',
-    ...set(spec.icons),
-    '    ]',
-    '',
-    '    static let limits: [String: Int] = [',
-    ...limits,
-    '    ]',
+    '// The caps on what a module draws, which ModuleLimits.standard takes.',
+    'package enum UILimits {',
+    ...caps,
     '}',
   ]
   return `${lines.join('\n')}\n`

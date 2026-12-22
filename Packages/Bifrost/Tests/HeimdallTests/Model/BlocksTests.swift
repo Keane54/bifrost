@@ -6,13 +6,8 @@ import Testing
 // The building blocks and what each one takes.
 @Suite("Building blocks")
 struct BlocksTests {
+    // What some blocks take, written out so a slip in ui.json shows here.
     @Test func everyKindHasASchema() {
-        let names: Set<String> = [
-            "Panel", "Stack", "Row", "Card", "Toolbar", "Text", "Heading", "Badge", "Stat",
-            "Button", "Segmented", "Select", "TextField", "List", "Loading", "EmptyState",
-            "ErrorLine", "DiscussButton", "SourceLink",
-        ]
-        #expect(Set(BlockKind.allCases.map(\.rawValue)) == names)
         for kind in BlockKind.allCases {
             let schema = BlockSchema.of(kind, limits: .standard)
             #expect(schema.required.isSubset(of: Set(schema.props.keys)), "\(kind)")
@@ -24,6 +19,8 @@ struct BlocksTests {
         #expect(BlockSchema.of(.select, limits: .standard).props["options"] == .options(1...50))
         let field = BlockSchema.of(.textField, limits: .standard)
         #expect(field.props["maxLength"] == .int(1...10_000))
+        // ui.json can only write the top as a number, and it's the most a wire id can be.
+        #expect(field.props["valueSeq"] == .int(0...wireIDs.upperBound))
         #expect(field.props["value"] == .text(max: 10_000, lines: true))
         #expect(field.props["defaultValue"] == .text(max: 10_000, lines: true))
         #expect(field.props["onChange"] == .handler)
@@ -50,28 +47,6 @@ struct BlocksTests {
         #expect(!link.props.values.contains(.handler))
         for kind in BlockKind.allCases where kind != .sourceLink {
             #expect(BlockSchema.of(kind, limits: .standard).exactlyOne.isEmpty, "\(kind)")
-        }
-    }
-
-    // The blocks, icons and limits written by hand are the ones ui.json lists, which is where their
-    // revision comes from. schema.test.ts holds the TypeScript and both sides' signals to it.
-    @Test func swiftAndTypeScriptMatchTheUISpec() {
-        #expect(Set(BlockKind.allCases.map(\.rawValue)) == Set(UISpec.blocks.keys))
-        for kind in BlockKind.allCases {
-            let schema = BlockSchema.of(kind, limits: .standard)
-            guard let spec = UISpec.blocks[kind.rawValue] else { continue }
-            #expect(schema.props == spec.props, "\(kind)")
-            #expect(schema.required == spec.required, "\(kind)")
-            #expect(schema.exactlyOne == spec.exactlyOne, "\(kind)")
-            #expect(schema.children == spec.children, "\(kind)")
-        }
-        #expect(ModuleIcons.names == UISpec.icons)
-        let limits = Dictionary(
-            uniqueKeysWithValues: Mirror(reflecting: ModuleLimits.standard).children.compactMap {
-                child in child.label.map { ($0, child.value as? Int) }
-            })
-        for (name, value) in UISpec.limits {
-            #expect(limits[name] == .some(.some(value)), "\(name)")
         }
     }
 

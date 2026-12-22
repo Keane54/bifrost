@@ -21,7 +21,14 @@ import { checkSampleData, sampleRefusals, sampleRules } from '../src/build/sampl
 import { checkSyntax } from '../src/build/syntax.ts'
 import { parser } from '../src/build/vite.ts'
 import { runModule } from '../src/testing/index.ts'
-import { findLet, readCaseTexts, readFields, readSwift, SwiftFields } from './swift-source.ts'
+import {
+  findLet,
+  readCaseTexts,
+  readFields,
+  readModuleLimits,
+  readSwift,
+  SwiftFields,
+} from './swift-source.ts'
 import { manifest, code as moduleCode, tempModule, usageLine } from './temp-module.ts'
 
 const listing = (folder: string) => readdirSync(folder).sort()
@@ -309,8 +316,7 @@ function installLimits() {
   const ModuleFolder = new SwiftFields(
     new Map([['manifestBytes', findLet(folderSwift, 'manifestBytes')]]),
   )
-  const moduleLimits = readFields(readSwift('Heimdall/Model/ModuleLimits.swift'), 'standard')
-  const ModuleLimits = new SwiftFields(new Map([['standard', moduleLimits]]))
+  const ModuleLimits = new SwiftFields(new Map([['standard', readModuleLimits()]]))
   return readFields(readSwift('Heimdall/Model/InstallLimits.swift'), 'standard', {
     ModuleFolder,
     ModuleLimits,

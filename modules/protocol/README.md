@@ -78,8 +78,8 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | --- | --- |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that checks the module is on and has the call's permission, hands it to that capability's service and drops the answer if either went while it waited; `CapabilityServices`, which holds a service for every capability with calls or permissions, with `all` to walk them in order; and `HostInventory.current`, what this build implements, with each capability at the lock's revision, each call's arg keys and each `client` limit, the value the catalogue holds as its inventory |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Blocks.generated.swift` | `ui.json`'s blocks as `BlockKind` and `BlockSchema.of`, its icons, and its caps as `UILimits`, which `ModuleLimits.standard` takes |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
-| `Packages/Bifrost/Tests/HeimdallTests/Model/UI.generated.swift` | `ui.json`'s blocks, icons and caps, which `BlocksTests` holds the handwritten `Blocks.swift` and `ModuleLimits.swift` to |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it, and an option that came after its call and the baseline only through `withOptions` (see "The baseline and the client") |
 | `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's title, revision, permissions and `client` limits, each with the values it has had, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
 | `modules/framework/src/blocks/generated/rules.ts` and `blocks.ts` | `ui.json`'s icons and each block's rules, which the renderer's clean and the harness go by, and the props and the component an author draws each block with, with the spec's docs on them |
@@ -131,8 +131,9 @@ is the smallest that still has a bit of everything.
 | `caps` | The rows in the docs' call caps table, a capability's in its spec and the router's own in `core.json`, each the cap's name and its value as text, where `{limitName}` stands for that limit as the docs write it, such as "1 MiB" or "10 min" |
 
 `ui.json` is the one spec with these three keys and with no calls or permissions, so it has no
-service. The Swift and the TypeScript that check and draw blocks are written by hand, and tests on
-both sides hold them to it.
+service. Both sides' rules for a block and the components an author draws with are generated from
+it. What each kind of prop means stays written by hand, in `Heimdall/Model/Blocks.swift` and in
+`src/blocks` in the framework, and so does the view Bifrost draws.
 
 | Key | What it holds |
 | --- | --- |

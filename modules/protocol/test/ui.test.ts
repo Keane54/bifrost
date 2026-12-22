@@ -638,7 +638,8 @@ describe('whatTheFrameworkGetsForABlock', () => {
   test('itsRules', () => {
     holds(
       'rules',
-      "const line1ToTitleTextCut = { kind: 'line', min: 1, limit: 'titleText', cut: true } as const",
+      "const line1ToTitleTextCut = { kind: 'line', min: 1, limit: 'titleText', " +
+        'cut: true } as const',
     )
     holds(
       'rules',
@@ -650,6 +651,39 @@ describe('whatTheFrameworkGetsForABlock', () => {
       '  },',
     )
   })
+})
+
+// The Swift takes a named cap from where Heimdall keeps it, so a test that lowers one there lowers
+// it in the block's rule too.
+describe('whatHeimdallGetsForABlock', () => {
+  const specs = specsWith((spec, slack) => {
+    slack.limits.reach = { value: 12, client: true }
+    spec.blocks.Field.props.width.int = [1, 'reach']
+    spec.blocks.Field.props.title.line = [1, 'titleText']
+    spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
+  })
+  const folder = 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities'
+  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] })
+  const text = made.get(`${folder}/Blocks.generated.swift`) ?? ''
+  const rows: [string, string[]][] = [
+    ['itsKind', ['    case badge = "Badge"']],
+    ['aBlockWithNothing', ['        case .rule:', '            BlockSchema([:], children: .none)']],
+    ['aCapOfItsOwn', ['"title": .line(1...limits.titleText),']],
+    ['aCapOfAnotherSpec', ['"width": .int(1...CallLimits.standard.reach),']],
+    [
+      'exactlyOneOfTwoProps',
+      [
+        '                [',
+        '                    "href": .link,',
+        '                    "slack": .slackRef,',
+        '                ],',
+        '                exactlyOne: ["href", "slack"], children: .blocks)',
+      ],
+    ],
+    ['theCaps', ['package enum UILimits {']],
+    ['theIcons', ['    package static let names: Set<String> = [']],
+  ]
+  test.each(rows)('%s', (_, lines) => assert.ok(text.includes(lines.join('\n')), text))
 })
 
 // The client has a type of what each signal hands a module, with its doc, and rewording one is no
@@ -747,12 +781,14 @@ describe('onlyTodaysFormOfTheLockReads', () => {
   })
 })
 
-test('aSpecWithNoServiceHasOnlyWhatTheClientAndTheTestsRead', () => {
+test('aSpecWithNoServiceHasOnlyItsBlocksAndTheClient', () => {
   const specs = specsWith()
   const made = outputs(specs, locked, { baselines: {}, releases: [] })
-  const named = [...made.keys()].filter(path => /\/ui\.ts$|\/UI\.|\/Ui\.|\/blocks\//.test(path))
+  const named = [...made.keys()].filter(path =>
+    /\/ui\.ts$|\/U[Ii]\.|\/Blocks\.|\/blocks\//.test(path),
+  )
   assert.deepEqual(named.sort(), [
-    'Packages/Bifrost/Tests/HeimdallTests/Model/UI.generated.swift',
+    'Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Blocks.generated.swift',
     'modules/framework/src/blocks/generated/blocks.ts',
     'modules/framework/src/blocks/generated/rules.ts',
     'modules/framework/src/client/generated/ui.ts',

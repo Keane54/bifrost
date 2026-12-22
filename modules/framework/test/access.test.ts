@@ -166,10 +166,9 @@ describe('eachBlockNeedsWhatBifrostReads', () => {
     })
     const drawn = readSwift(`${ui}/BlockView.swift`).text
     const kinds = new Map(
-      readCases(readSwift('Heimdall/Model/Blocks.swift'), 'BlockKind').map(each => [
-        each.name,
-        each.value,
-      ]),
+      readCases(readSwift('Heimdall/Model/Capabilities/Blocks.generated.swift'), 'BlockKind').map(
+        each => [each.name, each.value],
+      ),
     )
     const reaching = views.map(view => {
       const kind = new RegExp(`case \\.(\\w+): ${view}\\(`).exec(drawn)?.[1]

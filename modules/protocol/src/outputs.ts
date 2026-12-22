@@ -9,7 +9,7 @@ import { tsBlockRules, tsBlocks } from './emit-blocks.ts'
 import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
 import { protocolReferenceText } from './emit-reference.ts'
-import { swiftCapabilities, swiftCapability, swiftExamples, swiftUI } from './emit-swift.ts'
+import { swiftBlocks, swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
@@ -89,7 +89,7 @@ export function outputs(
       files.set(`${testing}/${name}.ts`, tsTesting(capability, fields))
     }
     if (Object.keys(capability.spec.blocks).length > 0) {
-      files.set(`${tests}/UI.generated.swift`, swiftUI(capability.spec))
+      files.set(`${model}/Blocks.generated.swift`, swiftBlocks(capability.spec))
       files.set(`${blocks}/rules.ts`, tsBlockRules(capability.spec))
       files.set(`${blocks}/blocks.ts`, tsBlocks(capability.spec))
     }
