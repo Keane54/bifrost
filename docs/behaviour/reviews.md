@@ -1641,6 +1641,11 @@ The mark is saved because the poll only lists the newest 20 conversations and a 
 yet, so without it a quiet proposal would come back as pending. Your own reply is no mark:
 `ThreadNeed` reads that from the conversation itself whenever it matters.
 
+The poll only lists the newest 20 conversations of a PR. When that list is cut and leaves out one
+that a question or a failed round still waits on, Bifrost asks GitHub for just those by their IDs,
+in one small read after the poll (`ThreadQueries`). It asks for nothing else and only while
+something waits, the poll itself stays the same size, and a read that fails changes nothing.
+
 A quiet question leaves the row's count, so it doesn't sort the row, colour it, light the dot or
 hide Merge, and it never notifies. The board isn't asked for a quiet ticket edit's texts. A reopened
 one counts again, with no notification either. Apply all leaves out anything with a mark, as you

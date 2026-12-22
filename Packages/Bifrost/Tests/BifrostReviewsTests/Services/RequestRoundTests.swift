@@ -3933,6 +3933,45 @@ extension RequestRoundTests.Proposals {
         await f.end()
     }
 
+    // A conversation that fell off the poll's newest ones is asked for by its ID, in one small
+    // read, and only while something waits on it: not when the poll lists it, not with a whole list
+    // and not once it's resolved. A read that fails changes nothing.
+    @Test func aConversationThePollLeavesOutIsAskedForByItsID() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        await f.store.update { $0.autoFixConsent = false }
+        let other = PollData.Thread(id: "PRRT_9", resolved: true)
+        func asked() -> Int { f.github.calls.count { $0 == .read(ThreadQueries.name) } }
+        func answer(_ resolved: Bool) -> Data {
+            ReviewData.json([
+                "data": ["nodes": [["id": "PRRT_1", "isResolved": .bool(resolved)], .null]]
+            ])
+        }
+        let whole = try PollData.mine(head: f.head, threads: [other])
+        let listed = try PollData.mine(
+            head: f.head, threads: [other, PollData.Thread(id: "PRRT_1", resolved: false)],
+            cut: true)
+        f.github.queued["poll"] = [.success(whole), .success(listed)]
+        f.github.answers["poll"] = .success(
+            try PollData.mine(head: f.head, threads: [other], cut: true))
+        let watcher = await f.watch()
+        await f.poll(watcher)
+        #expect(asked() == 0)
+        await f.poll(watcher)
+        #expect(asked() == 1 && f.store.state.prs[pr]?.questions[item]?.thread == nil)
+        f.github.answers[ThreadQueries.name] = .success(answer(false))
+        await f.poll(watcher)
+        #expect(asked() == 2 && f.store.state.prs[pr]?.questions[item]?.thread == nil)
+        f.github.answers[ThreadQueries.name] = .success(answer(true))
+        await f.poll(watcher)
+        #expect(asked() == 3 && f.store.state.prs[pr]?.questions[item]?.isQuiet == true)
+        await f.poll(watcher)
+        #expect(asked() == 3 && f.store.state.prs[pr]?.questions[item]?.isQuiet == true)
+        watcher.stop()
+        await f.end()
+    }
+
     // I'll handle it keeps the question's sentFrom mark aside, so when a trusted reviewer comments
     // again and the round proposes a reply once more, its Apply still looks on GitHub first.
     @Test func illHandleItKeepsTheSentFromForTheItemsNextQuestion() async throws {

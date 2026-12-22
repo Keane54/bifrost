@@ -315,10 +315,38 @@ package final class ReviewsWatcher {
 
     private func fetch() async -> Result<PollAnswer, GitHubError> {
         do throws(GitHubError) {
-            return .success(try await github.poll())
+            return .success(await completed(try await github.poll()))
         } catch {
             return .failure(error)
         }
+    }
+
+    // The answer with the conversations that something waits on (PRState.unresolvedItems) and that
+    // a cut list left out, asked for by their IDs in one small call for all the PRs. Without such a
+    // conversation there's no call, and one that fails leaves the answer as it is, so nothing
+    // changes until the next poll.
+    private func completed(_ answer: PollAnswer) async -> PollAnswer {
+        guard let store else { return answer }
+        var missing: [PRKey: Set<NodeID>] = [:]
+        for pr in answer.mine where pr.truncatedThreads {
+            let listed = pr.threads.map(\.id) + pr.comments.map(\.id) + pr.reviews.map(\.id)
+            missing[pr.key] = store.state.prs[pr.key]?.unresolvedItems.subtracting(listed)
+        }
+        let ids = missing.values.flatMap(\.self)
+        guard !ids.isEmpty, let read = try? await ThreadQueries.resolved(ids, client: github)
+        else { return answer }
+        var answer = answer
+        for index in answer.mine.indices {
+            for id in missing[answer.mine[index].key] ?? [] {
+                guard let resolved = read[id] else { continue }
+                // It has no comments, so it's never an open item of its own.
+                answer.mine[index].threads.append(
+                    PRThread(
+                        id: id, resolved: resolved, path: "", line: nil, reviewID: nil,
+                        comments: [], commentsCut: true))
+            }
+        }
+        return answer
     }
 
     // A good answer. The marks go into the state first, the requests and the reviewed PRs in one

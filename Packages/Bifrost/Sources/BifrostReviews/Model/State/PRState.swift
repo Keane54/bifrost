@@ -414,6 +414,14 @@ package struct PRState: Sendable, Equatable, StoredValue {
         dropStaleScopeReason()
     }
 
+    // The items that wait on what GitHub says about their conversations: the questions that aren't
+    // resolved as far as Bifrost knows, and what a failed round held while its reason shows.
+    // Nothing waits for a quiet question or one the user brought back.
+    package var unresolvedItems: Set<NodeID> {
+        let open = questions.filter { $0.value.thread == nil || $0.value.thread == .reopened }.keys
+        return Set(open).union(lastError == nil ? [] : held).subtracting([CIHold.item])
+    }
+
     // A round spends the rework click (reworkOnly) only when it took every item the user has
     // answered. A rework the user asked for while another round ran or posted keeps the click, so
     // its own round still takes only the answered items after a restart.
