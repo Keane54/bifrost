@@ -492,6 +492,14 @@ export function coreItems(surface: CoreSurface): Item[] {
   ]
 }
 
+// What a block holds, for each block that came to hold something it hadn't: a prop called children,
+// which is what an author gives it. came says which those are. A block that always held something,
+// or nothing, has no item for it, as its children came with it.
+export const childrenItems = (surface: Surface, came: (block: string) => boolean): Item[] =>
+  Object.entries(surface.blocks ?? {})
+    .filter(([name, { children }]) => children !== 'none' && came(name))
+    .map(([owner]) => ({ member: 'props', owner, name: 'children' }))
+
 type History = Introduced | CoreIntroduced
 type HistoryJson = Record<string, Record<string, number | Record<string, number>>>
 
@@ -814,8 +822,11 @@ function entryOf(raw: unknown, path: Path, file: string): LockEntry {
     Object.keys(emptyIntroduced()),
     optionalHistory,
     entry => {
-      const { surface, policy } = entry as unknown as LockEntry
-      return capabilityItems(surface, Object.keys(policy.limits))
+      const { surface, policy, introduced } = entry as unknown as LockEntry
+      return [
+        ...capabilityItems(surface, Object.keys(policy.limits)),
+        ...childrenItems(surface, name => introduced.props?.[name]?.children !== undefined),
+      ]
     },
   )
   return raw as LockEntry

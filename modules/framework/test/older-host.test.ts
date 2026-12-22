@@ -172,6 +172,30 @@ describe('anOlderHostsLimitsApplyInTheHarness', () => {
     assert.deepEqual(new BatchChecker(['main']).check(ops), [])
   })
 
+  // A panel, a Text in it and the words in that. The text is 7 units, as Bifrost counts the panel's
+  // id too.
+  test.each([
+    ['nodes', 3, "over Heimdall's cap of 2 nodes"],
+    ['depth', 3, "deeper than Heimdall's cap of 2 levels"],
+    ['opsPerBatch', 6, "over Heimdall's cap of 5"],
+    ['textBudget', 7, "over Heimdall's budget of 6"],
+  ] as const)('aTreeTakesItsCaps %s', (name, most, line) => {
+    const ops = [
+      ['create', 1, 'Panel', { id: 'main' }],
+      ['create', 2, 'Text', {}],
+      ['text', 3, 'one'],
+      ['append', 2, 3],
+      ['append', 1, 2],
+      ['append', 0, 1],
+    ] as Op[]
+    const code = `__bifrostSend(${JSON.stringify(ops)})`
+    const refusals = (value: number) =>
+      runModule(code, { manifest, inventory: inventoryWith(name, value) }).refusals
+    assert.deepEqual(refusals(most), [])
+    assert.equal(refusals(most - 1).length, 1)
+    assert.ok(refusals(most - 1)[0]?.includes(line), refusals(most - 1)[0])
+  })
+
   // An answer of the test's own hears what that Bifrost has, so it can answer as it would.
   test('anAnswerIsToldWhatThatBifrostHas', async () => {
     const seen: unknown[] = []

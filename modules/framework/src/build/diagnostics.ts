@@ -24,11 +24,15 @@ const cantRunForm = "macOS 26.0 can't run {form} in module.js."
 
 export const diagnostics = {
   'BF-CAP-001': {
-    about: 'An optional call, one an older Bifrost may not have, made without testing for it.',
+    about:
+      'An optional call or block, which an older Bifrost may not have, used without testing for ' +
+      'it.',
     blocks: 'always',
     says: {
       unguarded:
         '{operation} requires {title} {introduced}. This module guarantees {title} {minimum}.',
+      unnamed:
+        'This only builds with {title} {introduced}. This module guarantees {title} {minimum}.',
     },
     remedies: {
       guard: 'Store {call} in a local constant and check it before calling it.',
@@ -38,8 +42,9 @@ export const diagnostics = {
     },
     instead:
       'Put the call in a constant, check the constant before you call it, and have a fallback ' +
-      "for when it's missing. If the module makes no sense without the call, bifrost-module " +
-      'fix raises the minimum instead, which leaves older Bifrosts out.',
+      "for when it's missing. A block is checked before you draw it in the same way. If the " +
+      'module makes no sense without it, bifrost-module fix raises the minimum instead, which ' +
+      'leaves older Bifrosts out.',
   },
   'BF-CAP-002': {
     about: "Something in the manifest's requires that this version of the framework can't meet.",
@@ -125,6 +130,18 @@ export const diagnostics = {
       'React takes a lower-case tag for part of a web page, and TypeScript has types for those, ' +
       'so only Bifrost refuses it. bifrost-module inspect list block has every block. A ' +
       'component of your own needs a name that starts with a capital letter.',
+  },
+  'BF-CAP-009': {
+    about: "A global Bifrost doesn't have, in a module that imports something that could set it.",
+    blocks: 'never',
+    says: {
+      conditional: "Bifrost doesn't have {api}, so this only works if importing {imports} sets it.",
+    },
+    instead:
+      "The build can't tell what an import such as import 'some-package' sets, so it doesn't " +
+      'refuse the use. If the package really does set it, say so with a declare var of that ' +
+      "name in a .d.ts file of the module's own, one with no imports or exports, and the warning " +
+      "goes. If it doesn't, the use stops the module as it runs, so do it another way.",
   },
   'BF-INP-001': {
     about: "A file outside the module's folder and the packages it declares.",
@@ -322,6 +339,37 @@ export function remedy<Code extends Remedied, Which extends keyof Remedies<Code>
 ): string {
   return fill(diagnostics[code].remedies[which as never], values)
 }
+
+// What BF-CAP-001 says to do about a block, a prop, a choice or an icon. They're apart from its own
+// remedies because inspect lists those, and the SDK only has ifSupported once one of these can be
+// reported.
+const drawing = {
+  block:
+    'Check {block} before you draw it, as in {block} ? <{block} /> : null. Inside a callback, ' +
+    'check it there or put it in a constant first.',
+  prop:
+    'Write {...ifSupported({block}, { {prop} })} on the {block} instead, which gives nothing on ' +
+    'an older Bifrost.',
+  value:
+    'Keep one every Bifrost has on the {block}, and after it write ' +
+    '{...ifSupported({block}, { {prop} })}.',
+  held:
+    'Ask for it on the {block} that draws it, with {...ifSupported({block}, { {prop} })}, and ' +
+    "hold it until then with `as const` rather than the block's own type.",
+  icon:
+    'Use an icon every Bifrost has, or ask for this one on the block that draws it, as in ' +
+    '{...ifSupported(Button, { icon })}, and hold it until then with `as const` rather than as ' +
+    'an IconName.',
+  something:
+    'Check the block before you draw it, or ask for the prop with ifSupported. If it picks one ' +
+    'of two blocks, pick between two elements instead, as in wide ? <Card /> : <Toolbar />.',
+  panel: "Pick another icon, as a module can't ask about a panel's.",
+} as const
+
+export const drawingRemedy = (
+  which: keyof typeof drawing,
+  values: { readonly block?: string; readonly prop?: string } = {},
+): string => fill(drawing[which], { ...values })
 
 export const isDiagnosticCode = (code: unknown): code is DiagnosticCode =>
   typeof code === 'string' && Object.hasOwn(diagnostics, code)

@@ -31,7 +31,7 @@ code is right.
 <!-- codes -->
 | Code | What it's about |
 | --- | --- |
-| BF-CAP-001 | An optional call, one an older Bifrost may not have, made without testing for it. |
+| BF-CAP-001 | An optional call or block, which an older Bifrost may not have, used without testing for it. |
 | BF-CAP-002 | Something in the manifest's requires that this version of the framework can't meet. |
 | BF-CAP-003 | A setting the capability checks can't do without, turned off in the tsconfig. |
 | BF-CAP-004 | A file the type check couldn't look at, so nothing in it has been checked. It builds with `--allow-unchecked`. |
@@ -39,6 +39,7 @@ code is right.
 | BF-CAP-006 | A use of an API the module runtime hasn't got, even if a declaration says it's there. |
 | BF-CAP-007 | Something the module uses that needs a permission its manifest doesn't ask for. Only a warning. |
 | BF-CAP-008 | A lower-case JSX tag, such as a div, which Bifrost has no way to draw. |
+| BF-CAP-009 | A global Bifrost doesn't have, in a module that imports something that could set it. Only a warning. |
 | BF-INP-001 | A file outside the module's folder and the packages it declares. |
 | BF-INP-002 | A package that whatever imports it doesn't declare. |
 | BF-INP-003 | A second copy of a package, reached some other way than the module's own. |
@@ -83,6 +84,15 @@ The type check covers your own code, and any other source the module imports fro
   as `const host = bifrost as any`. Bifrost still refuses the call if it isn't there.
 - A global that a package with code of its own declares, as the package may well set it. BF-CAP-005
   warns about its types, so try that part in Bifrost Dev.
+- What a bare import such as `import 'some-package'` sets. One could be a polyfill, so a global
+  Bifrost hasn't got is only warned about, with BF-CAP-009, in a module that has one, or that brings
+  in JavaScript of its own the same way. JSON, a package with `"sideEffects": false` and the SDK
+  don't count, and what `inspect list runtime` has is refused whatever you import.
+- A global set in a way the check can't follow, so BF-CAP-006 refuses it though it works: through a
+  constant that holds `globalThis`, by `Object.assign` with a variable, or by a package you import
+  by name, with `await import`, or only through another package. A use inside a `try` is refused
+  too. Put `declare var <name>: <type>` in a `.d.ts` file of the module's own, one with no imports
+  or exports, and it builds.
 - What's wrong inside a `.d.ts` file. A misspelt type in one turns into `any` without a word, so
   keep your types in `.ts` files.
 - A dependency's code. BF-SYN-005 warns about what it can see there, so test the part that needs the

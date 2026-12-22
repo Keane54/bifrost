@@ -1289,7 +1289,7 @@
     },
     "ui": {
       "revision": 1,
-      "sha256": "6e2f826b728a32d83fdb5b91c246a282b453ac748abb84fe4d9e0873ef72f04f",
+      "sha256": "ebe4186b8790a91fda3f8728159df94bdb3a49dba791192a379d055ebe45a3d1",
       "surface": {
         "calls": {},
         "types": {},
@@ -1313,7 +1313,8 @@
             "props": {
               "id": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": false
               }
             },
             "required": [
@@ -1366,7 +1367,8 @@
             "props": {
               "title": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               }
             },
             "required": [],
@@ -1432,11 +1434,13 @@
             "props": {
               "label": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
               "value": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               }
             },
             "required": [
@@ -1450,7 +1454,8 @@
             "props": {
               "label": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
               "icon": "icon",
               "style": {
@@ -1476,13 +1481,17 @@
               },
               "value": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": false
               },
               "label": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
-              "onChange": "handler"
+              "onChange": {
+                "handler": "string"
+              }
             },
             "required": [
               "options"
@@ -1500,13 +1509,17 @@
               },
               "value": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": false
               },
               "label": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
-              "onChange": "handler"
+              "onChange": {
+                "handler": "string"
+              }
             },
             "required": [
               "options"
@@ -1518,19 +1531,23 @@
             "props": {
               "label": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
               "placeholder": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
               "defaultValue": {
                 "text": "fieldMax",
-                "lines": true
+                "lines": true,
+                "cut": false
               },
               "value": {
                 "text": "fieldMax",
-                "lines": true
+                "lines": true,
+                "cut": false
               },
               "valueSeq": {
                 "int": [
@@ -1545,8 +1562,12 @@
                 ]
               },
               "disabled": "bool",
-              "onChange": "handler",
-              "onSubmit": "handler"
+              "onChange": {
+                "handler": "string"
+              },
+              "onSubmit": {
+                "handler": "string"
+              }
             },
             "required": [],
             "exactlyOne": [],
@@ -1569,7 +1590,8 @@
             "props": {
               "label": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               }
             },
             "required": [],
@@ -1580,11 +1602,13 @@
             "props": {
               "title": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
               "detail": {
                 "text": "longText",
-                "lines": true
+                "lines": true,
+                "cut": true
               },
               "icon": "icon"
             },
@@ -1604,13 +1628,15 @@
             "props": {
               "label": {
                 "text": "shortText",
-                "lines": false
+                "lines": false,
+                "cut": true
               },
               "title": {
                 "line": [
                   1,
                   80
-                ]
+                ],
+                "cut": true
               },
               "cards": "cards",
               "disabled": "bool"
@@ -1627,7 +1653,8 @@
                 "line": [
                   1,
                   200
-                ]
+                ],
+                "cut": true
               },
               "href": "link",
               "slack": "slackRef",

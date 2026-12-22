@@ -50,8 +50,32 @@ export interface Catalogue {
   readonly capabilities: readonly CatalogueCapability[]
   readonly operations: readonly CatalogueOperation[]
   readonly permissions: readonly CataloguePermission[]
+  // What a module draws with that came after ui's first revision, by a path that laterThing reads,
+  // with the revision that brought it, and left out while nothing has.
+  readonly later?: { readonly [path: string]: number }
   // Each release with the module host, oldest first. The compiler itself never reads them.
   readonly releases: readonly CatalogueRelease[]
+}
+
+// What a path of the catalogue's later names: a block such as Card, a prop such as Card.title, a
+// choice such as Badge.tone.accent, each with the names before it, or an icon such as icons.check.
+export interface LaterThing {
+  readonly block?: string
+  readonly prop?: string
+  readonly choice?: string
+  readonly icon?: string
+}
+
+const icons = 'icons.'
+
+export function laterThing(path: string): LaterThing {
+  if (path.startsWith(icons)) return { icon: path.slice(icons.length) }
+  const [block, prop, ...choice] = path.split('.')
+  return {
+    block,
+    ...(prop === undefined ? {} : { prop }),
+    ...(choice.length === 0 ? {} : { choice: choice.join('.') }),
+  }
 }
 
 // Where the SDK keeps the client's declarations, which the compiler replaces in memory with ones

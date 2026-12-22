@@ -242,7 +242,8 @@ export type PropForm =
 // A prop as the loader gives it. form is all the wire has of it, with each range's ends as numbers
 // and end the name of the limit the upper one is, when the spec names one. The rest is for the
 // module's side alone: what the prop is for, whether the renderer cuts the text to its limit, and
-// what a handler is given, under the name its argument has.
+// what a handler is given, under the name its argument has. The lock keeps whether a text is cut
+// and whether a handler is given anything, as a module relies on both.
 export interface Prop {
   form: PropForm
   doc?: string[]

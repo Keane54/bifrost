@@ -160,115 +160,35 @@ test('aPropThatTakesMoreTakesTheNextRevision', () => {
   assert.match(text, /Field's prop label takes more than it did/)
 })
 
-// A module's build can't tell yet which Bifrosts have a block, so once a release has them nothing
-// can be added to the blocks or widened, whatever a module could make of it.
-describe('uiCantGrowUntilTheCompilerKnows', () => {
-  const why =
-    ", but ui can't grow once it's shipped until ModuleCompiler checks a module against the " +
-    'revision each block, prop and value came in, and a module can ask for a block at a ' +
-    'revision. modules/protocol/README.md says what that takes, under "What ui needs before it ' +
-    'can grow"'
-  const cases: [string, (spec: Loose) => void, string[]][] = [
-    [
-      'a block',
-      spec => {
-        spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
-      },
-      ['the block Rule is new'],
-    ],
-    [
-      'a prop and a choice',
-      spec => {
-        spec.blocks.Field.props.hint = { text: 'shortText' }
-        spec.blocks.Badge.props.tone.choice.push('success')
-      },
-      ["Field's prop hint is new", "Badge.tone's choice success is new"],
-    ],
-    ['an icon', spec => spec.icons.push('plus'), ['the icon plus is new']],
-    [
-      'a prop that takes more',
-      spec => {
-        spec.blocks.Field.props.width.int = [0, 20]
-      },
-      ["Field's prop width takes more than it did"],
-    ],
-    [
-      'a limit that went up',
-      spec => {
-        spec.limits.nodes.value = 51
-      },
-      ['nodes increased from 50 to 51'],
-    ],
-    [
-      'a prop that can be left out now',
-      spec => {
-        spec.blocks.Field.required = []
-      },
-      ['Field allows more than it did'],
-    ],
-    [
-      'children it had none of',
-      spec => {
-        spec.blocks.Field.children = 'text'
-      },
-      ['Field allows more than it did'],
-    ],
-    [
-      'neither of two needed now',
-      spec => {
-        delete spec.blocks.Source.exactlyOne
-      },
-      ['Source allows more than it did'],
-    ],
-  ]
-  test.each(cases)('%s', (_name, change, lines) => {
-    assert.deepEqual(
-      planned(change).plan.breaches.sort(),
-      lines.map(line => `capabilities/ui.json: ${line}${why}`).sort(),
-    )
-    assert.deepEqual(grown(change).plan.breaches, [])
-  })
+// What ui can gain once a release has it is ui-growth.test.ts's, on the real blocks.
+test('aLimitThatGoesDownIsRefused', () => {
+  assert.deepEqual(planned(spec => (spec.limits.nodes.value = 49)).plan.breaches, [
+    'capabilities/ui.json: the limit nodes went down from 50 to 49',
+  ])
+})
 
-  // What goes is only refused for going.
-  test('aLimitThatGoesDownIsntGrowth', () => {
-    assert.deepEqual(planned(spec => (spec.limits.nodes.value = 49)).plan.breaches, [
-      'capabilities/ui.json: the limit nodes went down from 50 to 49',
-    ])
-  })
+test('whatOnlyTheNewestReleaseHasCantGoEither', () => {
+  const first = specsWith()
+  const second = specsWith(spec => spec.icons.push('plus'))
+  const newer = planLock(locked, second, nothingReleased).lock
+  const released = releasedByTags([
+    ['2.0.0', locked],
+    ['2.1.0', newer],
+  ])
+  assert.deepEqual(planLock(newer, second, released).breaches, [])
+  assert.deepEqual(planLock(newer, first, released).breaches, [
+    'capabilities/ui.json: the icon plus is gone (2.1.0 shipped ui 2)',
+  ])
+})
 
-  test('onlyWhatTheNewestReleaseHasntGotIsNew', () => {
-    const first = specsWith()
-    const second = specsWith(spec => spec.icons.push('plus'))
-    const newer = planLock(locked, second, nothingReleased).lock
-    const released = releasedByTags([
-      ['2.0.0', locked],
-      ['2.1.0', newer],
-    ])
-    assert.deepEqual(planLock(newer, second, released).breaches, [])
-    assert.deepEqual(planLock(newer, first, released).breaches, [
-      'capabilities/ui.json: the icon plus is gone (2.1.0 shipped ui 2)',
-    ])
+// Nothing breaks on a signal it's never heard of, so one can come in at any time.
+test('aSignalOrAKeyCanComeAfterARelease', () => {
+  const { plan } = planned(spec => {
+    spec.signals.theme = 'string'
+    spec.signals.update.connection = { only: true, optional: true }
   })
-
-  // Nothing breaks on a signal it's never heard of, so they needn't wait for the blocks.
-  test('aSignalIsntHeldBack', () => {
-    const { plan, breaches } = planned(spec => {
-      spec.signals.theme = 'string'
-      spec.signals.update.connection = { only: true, optional: true }
-    })
-    assert.equal(breaches, '')
-    assert.equal(plan.lock.capabilities.ui.revision, 2)
-  })
-
-  test('nothingElseIsHeldBack', () => {
-    const { plan } = planned(() => {})
-    assert.deepEqual(plan.breaches, [])
-    const specs = specsWith((_ui, slack) => {
-      slack.calls['slack.user'].args.full = { type: 'bool', optional: true }
-      slack.calls['slack.user'].client = 'user(id, { full })'
-    })
-    assert.deepEqual(planShipped(locked, specs).breaches, [])
-  })
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(plan.lock.capabilities.ui.revision, 2)
 })
 
 test('anOrderOrAWordingOfTheBlocksLeavesTheRevision', () => {
@@ -567,17 +487,14 @@ describe('aBadUISpecIsRefused', () => {
   })
 })
 
-// What a block or a prop says, which text the renderer cuts and what a handler is given are for the
-// module's side alone, and a cap is the same cap by its name or by its number, so none of them is a
-// change to the wire.
-test('docsCutsAndNamedEndsStayOutOfTheLock', () => {
+// What a block or a prop says is for the module's side alone, and a cap is the same cap by its name
+// or by its number, so neither is a change.
+test('docsAndNamedEndsStayOutOfTheLock', () => {
   const { plan, entry } = planned(spec => {
     const { Badge, Field, Source } = spec.blocks
     Badge.doc = ['Another label.', '', 'On one line.']
     Badge.props.icon = { icon: true, doc: ['Before the text.'] }
     Badge.props.tone.doc = ['What it means.']
-    Field.props.label.cut = true
-    Field.props.title.cut = true
     Field.props.width = { int: [1, 'widthMost'], doc: ['How wide.'] }
     Source.props.href = { link: true, doc: ['A page.'] }
   })
@@ -586,15 +503,18 @@ test('docsCutsAndNamedEndsStayOutOfTheLock', () => {
   assert.deepEqual(plan.lock.capabilities.ui.surface.blocks?.Field.props.width, { int: [1, 10] })
 })
 
-test('aHandlerSaysWhatItGivesAndTheLockOnlyThatItsAHandler', () => {
+// The name is only the argument's in the docs, but whether there's one is a promise.
+test('theLockKeepsThatAHandlerIsGivenAValueAndNotItsName', () => {
   const change = (form: unknown) => (spec: Loose) => {
     spec.blocks.Badge.props.onPress = form
   }
-  const made = (form: unknown) => planLock(locked, specsWith(change(form)), nothingReleased).lock
-  assert.equal(
-    made({ handler: 'value', doc: ['Gets the value.'] }).capabilities.ui.sha256,
-    made('handler').capabilities.ui.sha256,
-  )
+  const kept = (form: unknown) => {
+    const { lock } = planLock(locked, specsWith(change(form)), nothingReleased)
+    return readLock(lockText(lock)).capabilities.ui.surface.blocks?.Badge.props.onPress
+  }
+  assert.equal(kept('handler'), 'handler')
+  assert.deepEqual(kept({ handler: 'value', doc: ['Gets the value.'] }), { handler: 'string' })
+  assert.deepEqual(kept({ handler: 'text' }), { handler: 'string' })
   assert.throws(() => specsWith(change({ handler: 'a value' })), SpecError)
 })
 

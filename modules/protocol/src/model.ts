@@ -315,6 +315,44 @@ export function laterArgs(
   return later
 }
 
+// The revision of ui the first framework's baseline had, which is on every Bifrost a module was
+// ever built for, so only what came after it was ever later. A baseline without ui has its first
+// one, as no Bifrost draws a module with less.
+export const firstUI = (baselines: Readonly<Record<string, Baseline>>): number =>
+  Math.min(...Object.values(baselines).map(each => each.ui ?? 1))
+
+// Each block, prop, choice and icon that came after the revision of ui given, with the revision
+// that brought it, by a path of its own: Card, Card.title, Badge.tone.accent and icons.check. A
+// prop that came with its block is there whenever the block is, and so is a choice that came with
+// its prop, so neither counts. What a block holds, when it once held nothing, is a prop of it
+// called children, as it is to React. The signals aren't here, as a module hears those rather than
+// drawing them.
+export type LaterUI = ReadonlyMap<string, number>
+
+export function laterUI(lock: Lock, first: number): LaterUI {
+  if (!Object.hasOwn(lock.capabilities, 'ui')) return new Map()
+  const { blocks = {}, props = {}, choices = {}, icons = {} } = lock.capabilities.ui.introduced
+  const all: [string, number, number][] = [
+    ...Object.entries(blocks).map(([name, at]) => [name, at, 1] as [string, number, number]),
+    ...Object.entries(props).flatMap(([block, each]) =>
+      Object.entries(each).map(
+        ([prop, at]) => [`${block}.${prop}`, at, blocks[block]] as [string, number, number],
+      ),
+    ),
+    ...Object.entries(choices).flatMap(([owner, each]) => {
+      const [block, prop] = owner.split('.')
+      return Object.entries(each).map(
+        ([value, at]) => [`${owner}.${value}`, at, props[block][prop]] as [string, number, number],
+      )
+    }),
+    ...Object.entries(icons).map(
+      ([name, at]) => [`icons.${name}`, at, 1] as [string, number, number],
+    ),
+  ]
+  const later = all.filter(([, at, own]) => at > Math.max(own, first))
+  return new Map(later.map(([path, at]) => [path, at]))
+}
+
 // Each type's fields that came after the type did, by the type's name, with the revision that
 // brought each, so a host or a sample file that has the type may not have them. They're all of them
 // whatever the framework baseline is, as an author's sample file stays as old as it was. A type an

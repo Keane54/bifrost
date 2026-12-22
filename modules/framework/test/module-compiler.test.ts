@@ -1884,7 +1884,8 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 
 // The production files that could reach for the compiler: every package's own code and scripts,
 // leaving out tests and the private lab package, which only proves the API. Only the module
-// compiler's adapter may import TypeScript, and only the build tools and Eir may use the module
+// compiler's adapter may import TypeScript, with later.ts, which reads the programs the adapter
+// makes and is only the adapter's to use, and only the build tools and Eir may use the module
 // compiler, so neither ever reaches the runtime SDK or a module's bundle. The one exception is
 // tools/reference.ts, which the package's own build runs to read its declarations for the reference
 // and npm never gets, and it's allowed by its name so nothing else in tools/ can. The diagnostics'
@@ -1932,6 +1933,7 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
       .sort()
   assert.deepEqual(importers(typescript), [
     'framework/src/build/compiler/adapter.ts',
+    'framework/src/build/compiler/later.ts',
     'framework/tools/reference.ts',
   ])
   const bundler = new RegExp(

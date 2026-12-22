@@ -15,11 +15,10 @@ import { join, relative, sep } from 'node:path'
 
 import type { Problem } from './check.ts'
 import { SpecError } from './check.ts'
-import { coreNarrowing, entryNarrowing, openedEnums, uiGrowth } from './compare.ts'
+import { coreNarrowing, entryNarrowing, openedEnums, uiRefused } from './compare.ts'
 import type { CoreEntry, Lock, LockEntry } from './lock.ts'
 import { contractSha, coreSha, readCoreEntry, readEntry, readLock, sameEntry } from './lock.ts'
 import type { Releases } from './releases.ts'
-import { uiCanGrow } from './ui.ts'
 
 export const releasedFolder = 'released'
 
@@ -302,19 +301,24 @@ export function releasedBreaches(
       }),
     )
   }
+  const { capabilities: all } = now
+  const newest = Object.fromEntries(
+    Object.entries(released.capabilities).flatMap(([name, list]) =>
+      list.slice(-1).map(({ entry }) => [name, entry]),
+    ),
+  )
   return [
     ...against('core', released.core, was => coreNarrowing(was.surface, now.core.surface)),
     ...Object.entries(released.capabilities).flatMap(([name, list]) => {
       const is = Object.hasOwn(now.capabilities, name) ? now.capabilities[name] : undefined
       if (is !== undefined) {
-        // What's new in ui is new to the newest release, whatever the ones before it had.
-        const held = name === 'ui' && !uiCanGrow ? list.slice(-1) : []
         return [
           ...against(name, list, was => [
             ...entryNarrowing(was, is),
             ...openedEnums(was.surface, is.surface),
           ]),
-          ...against(name, held, was => uiGrowth(was, is)),
+          // What's new in ui is new to the newest release, whatever the ones before it had.
+          ...(name === 'ui' ? against(name, list.slice(-1), () => uiRefused(newest, all)) : []),
         ]
       }
       // It goes from core.json, so that's the file to edit.

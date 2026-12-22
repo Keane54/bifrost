@@ -21,12 +21,13 @@ import {
   openedEnums,
   policyChanges,
   skippedTargets,
-  uiGrowth,
+  uiRefused,
   widerCalls,
 } from './compare.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import {
   capabilityItems,
+  childrenItems,
   contractSha,
   coreFingerprint,
   coreItems,
@@ -45,7 +46,7 @@ import { capabilityModel } from './model.ts'
 import type { Released, Shipped } from './released.ts'
 import { breachKey, releasedBreaches, shippedBy } from './released.ts'
 import type { Specs } from './spec.ts'
-import { newSignalKeys, uiCanGrow } from './ui.ts'
+import { newSignalKeys } from './ui.ts'
 
 // What the plan does to the core or to one capability.
 export interface EntryPlan {
@@ -68,7 +69,7 @@ export interface EntryPlan {
   review: string[]
   // Whether it does anything to the base that a release would refuse once it had shipped it, so
   // it's only all right while nothing that shipped is missing from the release table: it takes
-  // something away, opens an enum, or gives ui something new while ui can't grow.
+  // something away, opens an enum, or gives ui something a build could never tell a module about.
   narrows: boolean
 }
 
@@ -181,7 +182,17 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
     const now = { surface: surface(spec, specs.core), policy: policy(spec, specs.core) }
     const sha256 = contractSha(now)
     const revision = revisionFor(old, shipped, entry => entry.sha256 === sha256)
-    const items = capabilityItems(now.surface, Object.keys(now.policy.limits))
+    const before = [...(old === undefined ? [] : [old]), ...shipped.map(each => each.entry)]
+    const items = [
+      ...capabilityItems(now.surface, Object.keys(now.policy.limits)),
+      ...childrenItems(now.surface, block =>
+        before.some(
+          ({ surface: had, introduced }) =>
+            had.blocks?.[block]?.children === 'none' ||
+            introduced.props?.[block]?.children !== undefined,
+        ),
+      ),
+    ]
     capabilities[name] = {
       revision,
       sha256,
@@ -207,10 +218,7 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
             ]),
         ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],
-      narrows:
-        old !== undefined &&
-        (openedEnums(old.surface, now.surface).length > 0 ||
-          (name === 'ui' && !uiCanGrow && uiGrowth(old, now).length > 0)),
+      narrows: old !== undefined && openedEnums(old.surface, now.surface).length > 0,
     })
   }
 
@@ -219,6 +227,7 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
   for (const entry of entries) {
     const taken = cuts.get(entry.name) ?? []
     entry.narrows ||= taken.length > 0
+    if (entry.name === 'ui') entry.narrows ||= uiRefused(base.capabilities, capabilities).length > 0
     entry.refused = found.filter(each => each.name === entry.name).map(each => each.line)
     const refused = new Set(entry.refused.map(breachKey))
     entry.review.unshift(

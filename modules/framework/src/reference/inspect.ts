@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Inspect } from '../commands.ts'
-import { card, fieldRow, propRow, refusalCard, summaryOf } from './cards.ts'
+import { card, fieldRow, propRow, refusalCard, summaryOf, titleOf } from './cards.ts'
 import type { CallFacts, Module, PermissionFact } from './context.ts'
 import { callFacts, moduleIn, permissionFact } from './context.ts'
 import type { Entry } from './format.ts'
@@ -178,20 +178,20 @@ function found(
   const context = module.available
     ? { available: true }
     : { available: false, reason: module.reason }
-  const facts =
-    entry.kind === 'call'
-      ? { ...calls[0] }
-      : {
-          ...(calls.length === 0 ? {} : { calls }),
-          ...(permissions.length === 0 || calls.length > 0 ? {} : { permissions }),
-        }
+  const block = entry.kind === 'block'
+  const facts = {
+    ...(entry.kind === 'call' || block ? calls[0] : calls.length === 0 ? {} : { calls }),
+    ...(permissions.length === 0 || (calls.length > 0 && !block) ? {} : { permissions }),
+  }
   const shown = card({ id, entry, full, module, calls, permissions }, knowledge)
   const fields = { entry: { id, ...entry, documented: entry.summary !== null }, ...facts, context }
   return reply(lacking ? 'permission-missing' : 'found', 0, knowledge, fields, shown)
 }
 
-function callsOf(id: string, { kind, calls }: Entry): readonly string[] {
-  if (kind === 'call') return [id]
+// The calls an entry comes to, and a block that came later, which a module may be without as it may
+// a call.
+function callsOf(id: string, { kind, calls, since }: Entry): readonly string[] {
+  if (kind === 'call' || (kind === 'block' && since !== undefined)) return [id]
   return kind === 'hook' && Array.isArray(calls) ? calls : []
 }
 
@@ -262,7 +262,7 @@ function membersCalled(asked: string, { entries }: Knowledge): readonly Member[]
 
 function aboutProp(asked: string, answered: PropAnswer, knowledge: Knowledge): Answer {
   const shown = (name: string, on: readonly PropOn[]) =>
-    ascii(table(on.map(({ id, prop }) => [id, propRow(name, prop)])))
+    ascii(table(on.map(({ id, prop }) => [id, propRow(name, prop, titleOf('ui', knowledge))])))
   const blocks = (on: readonly PropOn[]) => on.map(({ id, prop }) => ({ id, ...prop }))
   if (answered.found) {
     const { name, on } = answered

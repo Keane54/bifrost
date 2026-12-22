@@ -1,14 +1,20 @@
 // Tests the lines a run ends with when the change adds a call or a capability, which name the files
-// still to change by hand, on a copy of the good fixture. Vitest runs this file as it is:
+// still to change by hand, on a copy of the good fixture, and the same for what a module draws
+// with, on the real blocks. Vitest runs this file as it is:
 // pnpm exec vitest run protocol/test/hand-edits.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterAll, test } from 'vitest'
+import { afterAll, describe, test } from 'vitest'
 
+import { handEdits } from '../src/hand-edits.ts'
+import { planLock } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import { run } from '../src/run.ts'
+import type { UIChange } from './later-ui.ts'
+import { laterUI, steps } from './later-ui.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-hand-edits-'))
@@ -158,6 +164,48 @@ test('everyFileItNamesIsThere', () => {
   const files = lines.filter(line => line.startsWith('  ')).map(line => line.trim().split(' (')[0])
   assert.ok(files.length > 12)
   for (const file of files) assert.ok(existsSync(join(repo, file)), file)
+})
+
+// What the generator can't make of something new in ui.json is the way Bifrost draws it.
+describe('somethingNewToDrawWithEndsTheRunWithWhatDrawsIt', () => {
+  const views = `  ${heimdall}/UI/Blocks (what draws it)`
+  const icons = '  Packages/Bifrost/Sources/BifrostLook/UI/Icons.swift'
+  const guide =
+    '  modules/framework/guides/older-bifrosts.md (pnpm build in modules, then ' +
+    'node modules/framework/tools/tables.ts)'
+  const more = '"How `ui` grows" in modules/protocol/README.md says what each one needs.'
+  const rows: [string, UIChange, string, string[]][] = [
+    [
+      'a block',
+      steps[0],
+      'Ribbon, Card.motto, Card.onFold, Toolbar.motto, SourceLink.aside',
+      [views],
+    ],
+    [
+      'a choice, an icon and children',
+      ({ blocks, icons: names }) => {
+        blocks.Badge.props.tone.choice.push('festive')
+        blocks.Loading.children = 'text'
+        names.push('kite')
+      },
+      'Loading.children, Badge.tone.festive, icons.kite',
+      [views, icons],
+    ],
+    ['only an icon', ({ icons: names }) => names.push('kite'), 'icons.kite', [icons]],
+  ]
+  test.each(rows)('%s', (_name, change, what, files) => {
+    const { lock, entries } = planLock(laterUI([]).lock, laterUI([change]).specs, nothingReleased)
+    const lines = handEdits(laterUI([change]).specs, lock, entries)
+    const start = `Still to change by hand for ${what}, where it isn't done yet:`
+    assert.deepEqual(lines, [start, ...files, guide, sameBundle, more])
+    const repo = join(import.meta.dirname, '..', '..', '..')
+    for (const file of files) assert.ok(existsSync(join(repo, file.trim().split(' (')[0])), file)
+  })
+
+  test('andNothingWhenItIsAllInTheBase', () => {
+    const { specs, lock } = laterUI()
+    assert.deepEqual(handEdits(specs, lock, planLock(lock, specs, nothingReleased).entries), [])
+  })
 })
 
 test('aChangeThatAddsNoCallNamesNoFiles', () => {

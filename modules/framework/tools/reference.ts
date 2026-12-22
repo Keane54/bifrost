@@ -5,7 +5,7 @@
 // which calls each hook makes from client/access.ts. So an answer comes from what the package
 // really holds, and a new export is in it without anyone listing it.
 //
-// It's the one file besides the module compiler's adapter that may import TypeScript, and it only
+// It's the one file outside the module compiler that may import TypeScript, and it only
 // ever runs in the build: nothing in src reaches it, and npm gets what it writes and never the tool
 // (reference.test.ts, module-compiler.test.ts and test/packages.test.ts hold that).
 //
@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import { createFileSystemLayer } from 'typescript/fs'
 import type { Checker, Symbol as CompilerSymbol, Type } from 'typescript/sync'
 import {
   API,
@@ -33,7 +34,7 @@ import { blocks } from '../src/blocks/schema.ts'
 import type { BlockAccess } from '../src/client/access.ts'
 import { blockAccess, hookCalls, hooksGivenACall } from '../src/client/access.ts'
 import { limits as callLimits } from '../src/client/calls.ts'
-import { catalogue } from '../src/client/generated/catalogue.ts'
+import { type Catalogue, catalogue } from '../src/client/generated/catalogue.ts'
 import { limits } from '../src/client/generated/index.ts'
 import type { Entry, Facts, Reference } from '../src/reference/format.ts'
 import { referenceVersion } from '../src/reference/format.ts'
@@ -331,6 +332,18 @@ function addSpecs(book: Book, protocol: Protocol): void {
 
 const whole = TypeFormatFlags.NoTruncation
 
+// The revision of ui each block, prop, choice and icon came with, for the ones that came after its
+// first, by a path such as Card.motto. It's undefined while there are none.
+const { later }: Catalogue = catalogue
+
+// The choices of a prop, or the icons, that came later, each with its revision.
+function laterUnder(path: string): { readonly [value: string]: number } | undefined {
+  const under = Object.entries(later ?? {}).flatMap(([each, since]) =>
+    each.startsWith(`${path}.`) ? [[each.slice(path.length + 1), since] as const] : [],
+  )
+  return under.length === 0 ? undefined : Object.fromEntries(under)
+}
+
 // What the built declarations say of each public export.
 class Declarations {
   readonly #root: string
@@ -361,6 +374,7 @@ class Declarations {
   add(): void {
     const files = entryPoints.map(({ path }) => join(this.#root, 'lib', path, 'index.d.ts'))
     const snapshot = this.#api.createSnapshot({
+      ...(later === undefined ? {} : { fileSystem: createFileSystemLayer([this.#sureOfAll()]) }),
       createPrograms: [
         {
           rootFiles: files,
@@ -395,6 +409,18 @@ class Declarations {
     } finally {
       snapshot.dispose()
     }
+  }
+
+  // The one declaration the blocks' types go by, for a module that's sure of every revision, so a
+  // later prop reads as what it takes and not as what an editor says of it until then. It's the
+  // declaration the module compiler writes for a module's own minimum.
+  #sureOfAll(): [string, string] {
+    const path = join(this.#root, 'lib', 'client', 'module-client.d.ts')
+    const revisions = Array.from({ length: catalogue.capabilities.ui.revision }, (_, at) => at + 1)
+    const text = readFileSync(path, 'utf8')
+    const sure = text.replace(/(type GuaranteedUI = )[^;]+;/, `$1${revisions.join(' | ')};`)
+    if (sure === text) throw new Error(`${path} doesn't declare GuaranteedUI.`)
+    return [path, sure]
   }
 
   #export(
@@ -490,6 +516,8 @@ class Declarations {
       const texts = new Set(types.map(each => checker.typeToString(each, undefined, whole)))
       const doc = found.map(each => checker.getDocumentationCommentOfSymbol(each)).find(Boolean)
       const needs = access.find(each => each.prop === prop)
+      const since = later?.[`${name}.${prop}`]
+      const choices = laterUnder(`${name}.${prop}`)
       return [
         prop,
         {
@@ -499,6 +527,8 @@ class Declarations {
           rule: 'limit' in held ? { ...held, max: limits[held.limit] } : held,
           ...(doc === undefined ? {} : { doc: flat(doc) }),
           ...(needs === undefined ? {} : { permission: needs.permission }),
+          ...(since === undefined ? {} : { since }),
+          ...(choices === undefined ? {} : { choicesSince: choices }),
         },
       ]
     })
@@ -510,11 +540,23 @@ class Declarations {
       props: Object.fromEntries(props),
       ...(rule.exactlyOne === undefined ? {} : { exactlyOne: rule.exactlyOne }),
       children: rule.children,
+      ...this.#sinceOf(name),
       // The ones it needs whatever its props are. A prop that brings a need of its own says so.
       permissions: access.flatMap(each => (each.prop === undefined ? [each.permission] : [])),
     })
     this.#book.name(`${name}Props`, name)
+    if (laterUnder(name) !== undefined) this.#book.link(name, 'ifSupported')
     for (const { permission } of access) this.#book.link(name, `permission.${permission}`)
+  }
+
+  // A block that's always been there says nothing of when it came, as every Bifrost with modules
+  // has it. Children are a prop to the catalogue and a row of their own here.
+  #sinceOf(name: BlockType): object {
+    const [since, childrenSince] = [later?.[name], later?.[`${name}.children`]]
+    return {
+      ...(since === undefined ? {} : { capability: 'ui', since }),
+      ...(childrenSince === undefined ? {} : { childrenSince }),
+    }
   }
 
   // A type of the specs is there already with the revision of each field, so all it takes from its
@@ -531,7 +573,9 @@ class Declarations {
       (symbol.flags & SymbolFlags.Interface) !== 0
         ? { fields: this.#fields(checker, type) }
         : { definition: this.#definition(checker, type) }
-    this.#book.add(id, { kind: 'type', ...base, ...shape }, [name])
+    const icons = name === 'IconName' ? laterUnder('icons') : undefined
+    const since = icons === undefined ? {} : { choicesSince: icons }
+    this.#book.add(id, { kind: 'type', ...base, ...shape, ...since }, [name])
   }
 
   // What an alias stands for, with the names a keyof comes to rather than the keyof itself, as the

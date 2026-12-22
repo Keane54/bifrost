@@ -1263,7 +1263,11 @@ function checkUI(scope: Scope, spec: Obj): void {
     if (block === undefined) continue
     if (has(block, 'doc')) check.doc([...path, 'doc'], block.doc)
     const props = check.entries([...path, 'props'], block.props, 'prop', names.lower)
-    for (const [prop, form] of props) checkProp(scope, [...path, 'props', prop], form)
+    for (const [prop, form] of props) {
+      const at = [...path, 'props', prop]
+      if (prop === 'children') check.fail(at, 'children is what the block holds, so say it there')
+      checkProp(scope, at, form)
+    }
     const known = new Set(props.map(([prop]) => prop))
     for (const [key, least] of [
       ['required', 0],

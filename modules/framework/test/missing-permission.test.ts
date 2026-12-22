@@ -401,12 +401,9 @@ describe('whatItNeverDoes', () => {
     const fields = (value: object) => Object.keys(value).sort()
     assert.deepEqual(fields(frameworkSdk), ['client', 'clientDeclaration', 'imports', 'specifier'])
     const { operations, permissions: known } = frameworkCatalogue
-    assert.deepEqual(fields(frameworkCatalogue), [
-      'capabilities',
-      'operations',
-      'permissions',
-      'releases',
-    ])
+    // It has later as well, once something is.
+    const { later: _, ...catalogued } = frameworkCatalogue
+    assert.deepEqual(fields(catalogued), ['capabilities', 'operations', 'permissions', 'releases'])
     const operation = ['capability', 'group', 'introduced', 'member', 'name', 'type']
     for (const each of operations) assert.deepEqual(fields(each), operation)
     for (const each of known) assert.deepEqual(fields(each), ['capability', 'id', 'introduced'])

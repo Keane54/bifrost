@@ -53,6 +53,7 @@ export function catalogueFrom(source: Generated, framework = '1'): Catalogue {
     permissions: capabilities.flatMap(([capability, { permissions }]) =>
       Object.entries(permissions).map(([id, { since }]) => ({ id, capability, introduced: since })),
     ),
+    ...(source.later === undefined ? {} : { later: source.later }),
     releases: source.releases,
   }
 }
