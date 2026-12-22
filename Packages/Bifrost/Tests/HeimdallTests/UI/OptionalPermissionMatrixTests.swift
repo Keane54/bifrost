@@ -33,6 +33,8 @@ struct PermissionMatrixRow: Sendable, CustomTestStringConvertible {
         }
     }
 
+    static func rows(_ way: Way) -> [PermissionMatrixRow] { all.filter { $0.way == way } }
+
     var id: String { known ? "notify" : laterPermission }
     var entry: String { PermissionCase.entry(id, optional ? PermissionCase.optional : "") }
     // heimdall.json's record of the module before.
@@ -61,23 +63,50 @@ struct PermissionMatrixRow: Sendable, CustomTestStringConvertible {
     }
 }
 
-// Half the rows start a host, so they take turns rather than all start one at once.
-private let matrixRows = RunLimit(6)
-
+// Half the rows start a host, so each way in has a test that runs its rows one after another,
+// rather than all of them starting one at once (PublicationWriterTests).
 @MainActor
 @Suite(
     "Optional permissions, every way in", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct OptionalPermissionMatrixTests {
     init() throws { try TestSandbox.require() }
 
-    @Test(arguments: PermissionMatrixRow.all)
-    func eachWayInTreatsThePermissionAsItShould(_ row: PermissionMatrixRow) async throws {
-        await matrixRows.enter()
-        defer { matrixRows.leave() }
-        switch row.way {
-        case .install, .update, .goBack: try await install(row)
-        case .start, .load, .reload: try await hub(row)
-        }
+    @Test(.serialized, arguments: PermissionMatrixRow.rows(.install))
+    func anInstallTreatsThePermissionAsItShould(_ row: PermissionMatrixRow) async throws {
+        try await install(row)
+    }
+
+    @Test(.serialized, arguments: PermissionMatrixRow.rows(.update))
+    func anUpdateTreatsThePermissionAsItShould(_ row: PermissionMatrixRow) async throws {
+        try await install(row)
+    }
+
+    @Test(.serialized, arguments: PermissionMatrixRow.rows(.goBack))
+    func goingBackTreatsThePermissionAsItShould(_ row: PermissionMatrixRow) async throws {
+        try await install(row)
+    }
+
+    @Test(.serialized, arguments: PermissionMatrixRow.rows(.start))
+    func aStartTreatsThePermissionAsItShould(_ row: PermissionMatrixRow) async throws {
+        try await hub(row)
+    }
+
+    @Test(.serialized, arguments: PermissionMatrixRow.rows(.load))
+    func aLoadTreatsThePermissionAsItShould(_ row: PermissionMatrixRow) async throws {
+        try await hub(row)
+    }
+
+    @Test(.serialized, arguments: PermissionMatrixRow.rows(.reload))
+    func aReloadTreatsThePermissionAsItShould(_ row: PermissionMatrixRow) async throws {
+        try await hub(row)
+    }
+
+    // A way in with no test of its own above would take the count past these six.
+    @Test func noRowIsLeftOut() {
+        let ways: [PermissionMatrixRow.Way] = [.install, .update, .goBack, .start, .load, .reload]
+        #expect(ways.map { PermissionMatrixRow.rows($0).count } == [12, 12, 12, 12, 12, 12])
+        #expect(PermissionMatrixRow.all.count == 72)
+        #expect(Set(PermissionMatrixRow.all.map(\.testDescription)).count == 72)
     }
 
     // The answer heimdall.json holds for the permission.

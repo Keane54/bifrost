@@ -125,9 +125,8 @@ private func readPaused(
     return look
 }
 
-// Each of these starts Node at least twice, so only four run at a time (PublicationWriterTests).
-private let readCases = RunLimit(4)
-
+// Each of these starts Node at least twice, so the four tests each run their cases one after
+// another, and no more than four run at a time (PublicationWriterTests).
 @MainActor
 @Suite(
     "A dev folder read while the real writer publishes", .testTimeLimit, .tags(.realProcess),
@@ -137,11 +136,25 @@ private let readCases = RunLimit(4)
 struct PublicationReadTests {
     init() throws { try TestSandbox.require() }
 
-    @Test(arguments: pausedReadRows)
+    @Test(.serialized, arguments: pausedReadRows.filter { !$0.fromLegacy })
     func aReadPausedAfterTheManifestNeverMixesTwoBuilds(_ row: PausedReadRow) async throws {
+        try await readWhileWriting(row)
+    }
+
+    @Test(.serialized, arguments: pausedReadRows.filter(\.fromLegacy))
+    func aPausedReadOfALegacyFolderNeverMixesTwoBuilds(_ row: PausedReadRow) async throws {
+        try await readWhileWriting(row)
+    }
+
+    // Two of the tests share these rows by where the publication starts from.
+    @Test func noPausedReadIsLeftOut() {
+        #expect(pausedReadRows.count { !$0.fromLegacy } == 18)
+        #expect(pausedReadRows.count(where: \.fromLegacy) == 18)
+        #expect(Set(pausedReadRows.map(\.testDescription)).count == 36)
+    }
+
+    private func readWhileWriting(_ row: PausedReadRow) async throws {
         let node = try #require(RealWriter.node, "Node isn't on the PATH.")
-        await readCases.enter()
-        defer { readCases.leave() }
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let folder = URL(filePath: parent.appending("dist"), directoryHint: .isDirectory)
@@ -172,11 +185,9 @@ struct PublicationReadTests {
     // A first publication killed part way leaves the marker with a part of the new build, and the
     // next one recovers it. A read across each of the recovery's steps, from before it to after
     // it, gives either build whole or nothing, and the folder ends holding the new build whole.
-    @Test(arguments: recoveryRows)
+    @Test(.serialized, arguments: recoveryRows)
     func aReadAcrossEachStepOfARecoveryNeverMixesTwoBuilds(_ row: RecoveryRow) async throws {
         let node = try #require(RealWriter.node, "Node isn't on the PATH.")
-        await readCases.enter()
-        defer { readCases.leave() }
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let folder = URL(filePath: parent.appending("dist"), directoryHint: .isDirectory)
@@ -220,11 +231,9 @@ struct PublicationReadTests {
     // and cleans up between them must still never give a mix. The read stops after the manifest
     // while the writer goes up to its last file, then stops again between the second look's two
     // checks while the writer commits and takes its marker away.
-    @Test(arguments: changes)
+    @Test(.serialized, arguments: changes)
     func aWriterThatFinishesDuringTheSecondLookGivesNoMix(_ change: PublishedChange) async throws {
         let node = try #require(RealWriter.node, "Node isn't on the PATH.")
-        await readCases.enter()
-        defer { readCases.leave() }
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let folder = URL(filePath: parent.appending("dist"), directoryHint: .isDirectory)

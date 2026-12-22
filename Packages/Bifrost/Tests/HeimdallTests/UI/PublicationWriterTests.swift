@@ -62,6 +62,11 @@ let writerRows: [WriterRow] = [PublishedChange.everything, .notCode, .sampleOnly
     }
 }
 
+// The rows of one of the four tests that share them out.
+private func writerRows(fromLegacy: Bool, sampleMode: Bool) -> [WriterRow] {
+    writerRows.filter { $0.fromLegacy == fromLegacy && $0.sampleMode == sampleMode }
+}
+
 // The lines a process writes, as they come.
 private final class Lines: Sendable {
     private let state = Mutex<(partial: Data, lines: [String], ended: Bool)>((Data(), [], false))
@@ -159,9 +164,9 @@ final class RealWriter {
 
 // Each of the 72 cases starts Node and a module host. All together they'd start well over a
 // hundred processes at once, and the other real-process tests would wait behind them, one of
-// them past its wait limit on a loaded Mac, so only four run at a time.
-private let writerCases = RunLimit(4)
-
+// them past its wait limit on a loaded Mac. So four tests share the cases and each runs its own one
+// after another. A case's time limit only starts as the case does, while a case that waited its
+// turn inside its own body would spend the limit waiting.
 // CI always has Node, as check.sh runs it, so there the suite runs and fails loudly without it,
 // while a Mac with no Node on its PATH skips it and says why.
 @MainActor
@@ -173,15 +178,41 @@ private let writerCases = RunLimit(4)
 struct PublicationWriterTests {
     init() throws { try TestSandbox.require() }
 
-    @Test(arguments: writerRows)
-    func theRealWriterStoppedAndRecovered(_ row: WriterRow) async throws {
+    @Test(.serialized, arguments: writerRows(fromLegacy: false, sampleMode: false))
+    func theRealWriterStoppedAndRecoveredLive(_ row: WriterRow) async throws {
+        try await stopAndRecover(row)
+    }
+
+    @Test(.serialized, arguments: writerRows(fromLegacy: false, sampleMode: true))
+    func theRealWriterStoppedAndRecoveredInSampleMode(_ row: WriterRow) async throws {
+        try await stopAndRecover(row)
+    }
+
+    @Test(.serialized, arguments: writerRows(fromLegacy: true, sampleMode: false))
+    func theRealWriterStoppedAndRecoveredFromLegacyLive(_ row: WriterRow) async throws {
+        try await stopAndRecover(row)
+    }
+
+    @Test(.serialized, arguments: writerRows(fromLegacy: true, sampleMode: true))
+    func theRealWriterStoppedAndRecoveredFromLegacyInSampleMode(_ row: WriterRow) async throws {
+        try await stopAndRecover(row)
+    }
+
+    // The four tests take every row between them, and each of them once.
+    @Test func noRowIsLeftOut() {
+        let shares = [false, true].flatMap { fromLegacy in
+            [false, true].map { writerRows(fromLegacy: fromLegacy, sampleMode: $0) }
+        }
+        #expect(shares.map(\.count) == [18, 18, 18, 18])
+        let names = Set(shares.joined().map(\.testDescription))
+        #expect(names.count == 72 && names == Set(writerRows.map(\.testDescription)))
+    }
+
+    private func stopAndRecover(_ row: WriterRow) async throws {
         guard let node = RealWriter.node else {
             Issue.record("Node isn't on the PATH, and the real writer runs in it.")
             return
         }
-        // The place goes back once the rig's processes have gone.
-        await writerCases.enter()
-        defer { writerCases.leave() }
         let watcher = FakeFolderWatcher()
         let rig = try HubRig(afterCode: publishedUsageEachRun, watcher: watcher)
         defer { rig.remove() }
