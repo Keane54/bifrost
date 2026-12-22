@@ -18,7 +18,7 @@ function Counter() {
   return (
     <Card title="Counter">
       <Text>Presses: {count}</Text>
-      <Button label="Press" onPress={() => setCount(count + 1)} />
+      <Button onPress={() => setCount(count + 1)}>Press</Button>
     </Card>
   )
 }

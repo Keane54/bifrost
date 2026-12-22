@@ -375,7 +375,7 @@ every module fits the app around it.
 | `Heading` | A heading of `level` 1 to 3 | Text |
 | `Badge` | A small label in one of Bifrost's tones | Text |
 | `Stat` | A `label` and a `value` | Nothing |
-| `Button` | A button with a `label` or text, an optional `icon` and `style`, and `onPress` | Text |
+| `Button` | A button with its words inside it, an optional `icon` and `style`, and `onPress` | Text |
 | `Segmented` | Two to eight `options` side by side, with `onChange` | Nothing |
 | `Select` | A pop-up of one to 50 `options`, with `onChange` | Nothing |
 | `TextField` | A text field, with `onChange` after each edit and `onSubmit` on Return | Nothing |
@@ -393,6 +393,10 @@ an icon Bifrost hasn't got or a block inside a Text. The types, with a line on e
 Bifrost repo), and the rules behind them in `blocks/schema.ts` beside it. Icons come from
 Bifrost's own twelve: `check`, `x`, `copy`, `plus`, `info`, `list`, `eye`, `activity`, `gauge`,
 `puzzle`, `message-square` and `chevron-right`.
+
+The `label` of a Button, a Segmented, a Select or a TextField is only read out, by VoiceOver, and
+never shown. So put a Button's words inside it, `<Button onPress={save}>Save</Button>`, as one with
+only a `label` draws blank, and give a button that's only an icon a `label`.
 
 A TextField owns its text while it has the focus, so typing never waits on your module. Give it a
 `value` and an `onChange` as you would in React, and the framework sends what Bifrost needs to tell
@@ -455,6 +459,9 @@ const { value, loading } = useCall(() => bifrost.slack.thread(channel, ts), { de
 `deps` is compared as an effect's is. When one changes, the old `value` goes, `loading` is true and
 it asks again, and an answer to the earlier question is dropped. Without `deps`, a new `channel`
 would go on showing the old one's messages under the new one's name.
+
+A thread can come back `pending` like any Slack page, and `useCall` doesn't hear when Bifrost has
+read it, so give it an `every` too if the panel should fill in by itself.
 
 `bifrost` holds every call, `limits` the caps on what each one sends and on what a panel draws, and
 `onSignal(name, listener)` Bifrost's raw signals, for when a hook doesn't fit. `limits` holds the
