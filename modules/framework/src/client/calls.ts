@@ -11,7 +11,7 @@ import { notifyCalls } from './generated/notify.ts'
 import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
 import type { ModuleClient } from './module-client.ts'
-import type { Support } from './support.ts'
+import type { Host, Support } from './support.ts'
 import { hostFrom, limits, support } from './support.ts'
 
 // The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
@@ -143,6 +143,27 @@ function typedJob(made: (request: JobRequest) => Promise<JobAnswer>) {
   return job
 }
 
+// What each generated factory hands out.
+type BifrostData = ReturnType<typeof bifrostDataCalls>
+type Discuss = ReturnType<typeof discussCalls>
+type Jobs = ReturnType<typeof jobsCalls>
+type Notify = ReturnType<typeof notifyCalls>
+
+// bifrost's type, which module-client.ts hands authors as ModuleClient, and which the module
+// compiler's declarations take every member they don't declare from. Each member's type is named
+// here rather than left to be worked out from bifrostFor, as TypeScript drops the docs of one it
+// works out, and an author's editor would show none. Each keeps the factory's own word on whether
+// the call is always there.
+export interface BifrostClient
+  extends Readonly<Pick<Notify, 'notify'>>,
+    Readonly<Pick<BifrostData, 'sessions' | 'usage' | 'serviceStatus'>>,
+    Readonly<{ [member in keyof Pick<Jobs, 'job'>]: ReturnType<typeof typedJob> }>,
+    Readonly<Pick<Discuss, 'discuss'>> {
+  readonly storage: ReturnType<typeof storageCalls>
+  readonly slack: ReturnType<typeof slackCalls>
+  readonly host: Host
+}
+
 // Every call a module can make, as a host with the support given has it. Storage needs no
 // permission; each of the others needs the one the manifest asks for and the user allowed, or
 // it's refused with not-allowed. Each is in the framework baseline today, so each is always there.
@@ -150,7 +171,7 @@ function typedJob(made: (request: JobRequest) => Promise<JobAnswer>) {
 // a module tests for it before calling, and a member put together here is spread on in the same
 // way, through member. index.ts hands authors bifrost, made from the host they run on, and the
 // tests make it for any inventory.
-export function bifrostFor(read: Support) {
+export function bifrostFor(read: Support): BifrostClient {
   const bifrostData = bifrostDataCalls(call, read)
   return Object.freeze({
     // get gives the value stored under a key, or null, and set stores one, where null removes it.
@@ -175,10 +196,6 @@ export function bifrostFor(read: Support) {
     host: hostFrom(read),
   })
 }
-
-// bifrost's type as bifrostFor makes it, which module-client.ts hands authors as ModuleClient, and
-// which the module compiler's declarations take every member they don't declare from.
-export type BifrostClient = ReturnType<typeof bifrostFor>
 
 // Every call a module can make, on the Bifrost it runs on.
 export const bifrost: ModuleClient = bifrostFor(support)
