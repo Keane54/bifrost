@@ -360,7 +360,14 @@ that takes away or narrows any of it is refused rather than put up for review. N
 those files, and nobody edits them by hand. There's no `released/` folder until the first release
 with the module host is recorded, and v1.7.0 and every release before it needs no row.
 
-Do it straight after each release, dry runs aside. The next release's check job stops until every
+After 2.0.0, and then after any release whose SDK changed the client in a way that matters, such as
+how it makes a call, reads the inventory or draws, keep a module built with it too. Build a small
+one with the SDK that release published, as an author would, and put what it's made from and what
+the build wrote in `Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/<tag>`, as `source` and
+`built`, with a README like the ones the two there already have. Then add it to `OldClient.all` in
+`OldClientRun.swift`, and every later Bifrost has to go on running it as it was built.
+
+Do both straight after each release, dry runs aside. The next release's check job stops until every
 release has its row, and says which command to run for one that was missed. The protocol README
 (`modules/protocol/README.md`, "What a release promised" and "The release table") has the rest.
 

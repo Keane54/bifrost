@@ -812,7 +812,12 @@ A brand new capability needs a spec, its place in `core.json`'s list (and any ne
 `refusalOrder`), a service that the core makes and adds to its lifecycle, and a sample, generated
 or hand-written. `CapabilityServices` gets a field for it from the spec, so the compiler won't
 build until the core's `services` and `CapabilityServices.samples` hand it its service and its
-sample.
+sample. What the service needs from the rest of the app comes through a closure on
+`HeimdallLinks`, which never gets a default, as one with a default compiles without the shell ever
+filling it in, and the real app would answer with nothing. A service with a sign-in of its own has a
+"not connected" code of its own too, and that has to go in the list in
+`modules/framework/src/client/refusals.ts`, or a hook goes on showing what it read after the user
+disconnects.
 
 You needn't remember all that, as a run that adds a call or a capability ends with the files it
 still needs changing by hand. It can't tell which you've already done, so it names them each time
