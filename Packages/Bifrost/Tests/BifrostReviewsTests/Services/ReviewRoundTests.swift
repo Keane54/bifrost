@@ -822,7 +822,7 @@ extension ReviewRoundTests.Results {
         #expect(mark.note == ReviewData.note)
         #expect(mark.findings.map(\.kind) == [.bug, .minor, .nit])
         #expect(mark.findings.map(\.onDiff) == [true, false, true])
-        let run = try #require(f.store.files[f.pr].run(of: mark))
+        let run = try #require(f.store.files[f.pr].runs.first { $0.matches(mark) })
         #expect(run.findings.map(\.finding) == mark.findings && run.note == mark.note)
         #expect(run.findings.map(\.state) == [.included, .included, .open])
         await f.end()

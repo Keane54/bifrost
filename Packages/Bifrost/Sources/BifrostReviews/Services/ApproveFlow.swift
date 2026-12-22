@@ -16,8 +16,8 @@
 //   that the user ticked in the Review panel (ApproveGuard.write).
 // - An approval of the Review panel has its record on disk before it goes, and while it's unsettled
 //   nothing more goes for the PR (ReviewWrites). The click asks for a poll, which checks it.
-// - Nothing goes either for a PR whose saved file Bifrost has to leave alone (ReviewFiles.shut),
-//   as the file may hold a review that's on its way.
+// - Nothing goes either for a PR whose saved file Bifrost has to leave alone (ReviewFiles.shut), or
+//   whose result there it can't read, as that may hold a review that's on its way.
 // - An approval of the Review panel (PanelApproval) goes only for the mark that the panel showed.
 //   It never waits for an approval of the PR that runs, because that approval does not post what
 //   the panel showed.
@@ -69,12 +69,14 @@ package final class ApproveFlow {
         }
         guard store.isOpen, let viewer = viewer() else { throw .notReady }
         if let shut = store.files.shut(pr) { throw .shut(shut) }
+        if writes.isUnclear(pr) { throw .unclear }
         if writes.waitsForPoll(pr) {
             ended()
             throw .waitsForPoll
         }
         guard let mark = offeredMark(pr, panel: panel != nil) else { throw .notSuggested }
         if let panel, panel.mark != mark { throw .notSuggested }
+        guard store.files[pr].run(of: mark) != nil else { throw .resultUnread }
         // The result is nil while a send of a review of the PR runs. The mark of Claude's draft
         // does not let the user approve, and the Review panel sends one write at a time.
         let approval = writes.approve(pr) { () async throws(ApproveRefusal) -> SubmittedReview in
@@ -135,9 +137,7 @@ package final class ApproveFlow {
         }
         // The ref of the reviewed commit goes with what's saved of the PR (SeenCommits.tidy), so a
         // result from before the runs gets its run now.
-        if store.files[pr].run(of: mark) == nil {
-            store.files.type(pr) { $0.add(ReviewRun(mark)) }
-        }
+        if let run = store.files[pr].run(of: mark) { store.files.type(pr) { $0.add(run) } }
         // The next poll shows the true state on GitHub.
         ended()
         if let answered { throw answered }

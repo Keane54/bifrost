@@ -5,7 +5,8 @@
 // - The form offers a result that Bifrost keeps itself, not one whose draft is on GitHub or was
 //   deleted, while no round runs or waits (offeredMark).
 // - The open reads only the saved run (ReviewRun). For a mark from before the runs, it makes one
-//   from the mark. The bug and minor findings start ticked, the nits do not.
+//   from the mark, but never while the file has a run this Bifrost can't read (SavedReview.run).
+//   The bug and minor findings start ticked, the nits do not.
 // - Each change saves at once, so a close, a quit or a crash doesn't lose it. A new round saves its
 //   run beside this one.
 // - Each action sends only the summary and the ticked findings, as one write made from the run
@@ -18,9 +19,10 @@
 // - Request changes needs a summary (FindingsPlan.problem).
 // - The record of a review is on disk before it goes, and the review is read back after it went
 //   (ReviewWrites). What went doesn't go again. One that differs on GitHub, or that Bifrost
-//   couldn't compare, keeps the form shut for that head, with the text still in it.
+//   couldn't compare, keeps the form of that result shut, with the text still in it.
 // - A write that GitHub can have made is never sent again by itself: nothing goes for the PR until
-//   a read settles it (ReviewWrites.waitsForPoll), also after a new open or a restart.
+//   a read settles it (ReviewWrites.waitsForPoll), also after a new open or a restart. When GitHub
+//   has a new review that may be it, the user settles it (checked).
 // - The row shows the progress of a send (ReviewWrites.send). After a good action the mark stays,
 //   and the row shows You approved or You commented until a poll shows the review
 //   (ReviewWrites.reviewedHere).
@@ -48,8 +50,6 @@ package final class FindingsFlow {
     package private(set) var busy = false
 
     @ObservationIgnored private var mark: RecommendationMark?
-    // The run of the mark while nothing of it is saved yet: a mark from before the runs.
-    @ObservationIgnored private var unsaved: ReviewRun?
     @ObservationIgnored private let store: ReviewsStore
     @ObservationIgnored private let github: GitHubClient
     @ObservationIgnored private let approver: ApproveFlow
@@ -85,7 +85,7 @@ package final class FindingsFlow {
     // The run that the form shows, with what the user did to it, or nil before a good open.
     package var run: ReviewRun? {
         guard let pr, let mark else { return nil }
-        return store.files[pr].run(of: mark) ?? unsaved
+        return store.files[pr].run(of: mark)
     }
 
     // What a review with the verdict sends now.
@@ -164,11 +164,16 @@ package final class FindingsFlow {
         return writes.waitsForPoll(pr)
     }
 
-    // The review of this form that GitHub has on the head it shows, but that differs from what was
-    // sent or couldn't be compared yet, so nothing more goes for that head.
+    // The user looked at the review on GitHub that may be the one of the form (ReviewWrites).
+    package func checked(click: UserClick) {
+        if let pr { writes.checkedByUser(pr, click: click) }
+    }
+
+    // The review of this form that GitHub has, but that differs from what was sent or couldn't be
+    // compared yet, so nothing more goes from it.
     package var submitted: Submission? {
-        guard let pr, let mark else { return nil }
-        return writes.submitted(pr, on: mark.headSHA.hex)
+        guard let pr, let run else { return nil }
+        return writes.submitted(pr, of: run)
     }
 
     // Show the result of the round of the PR, as the user left it. It's all on this Mac, so the
@@ -177,10 +182,9 @@ package final class FindingsFlow {
         self.pr = pr
         shown = nil
         mark = nil
-        unsaved = nil
         guard store.isOpen, let mark = offeredMark(pr) else { throw .notOffered }
+        guard store.files[pr].run(of: mark) != nil else { throw .resultUnread }
         self.mark = mark
-        unsaved = ReviewRun(mark)
         shown = Shown(
             verdict: mark.value, why: mark.why, note: mark.note, findings: mark.findings)
     }
@@ -289,7 +293,7 @@ package final class FindingsFlow {
     }
 
     // The start of a write with the verdict: Reviews runs, a poll gave the viewer, the row still
-    // offers the mark that the form opened, and no review of the form is at GitHub for its head.
+    // offers the mark that the form opened, and GitHub has no review of the form.
     // While an earlier write of the PR may have gone, nothing goes.
     private func startWrite(_ verdict: ReviewEvent) throws(FindingsRefusal)
         -> (PRKey, RecommendationMark, ReviewRun, String)
@@ -298,6 +302,7 @@ package final class FindingsFlow {
             let run, submitted == nil
         else { throw .notOffered }
         if let shut = store.files.shut(pr) { throw .shut(shut) }
+        if writes.isUnclear(pr) { throw .unclear }
         if writes.waitsForPoll(pr) { throw .unknown }
         if let problem = FindingsPlan.problem(run, verdict) { throw problem }
         return (pr, mark, run, viewer)

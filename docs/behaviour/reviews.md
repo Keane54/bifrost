@@ -758,10 +758,10 @@ alone.
 | Field | What it holds |
 | --- | --- |
 | `version`, `pr` | 1, and the PR as `Owner/Repo#12` |
-| `runs` | The result of each review round, oldest first: its `id`, the `commit` it looked at, the `base` at that moment (its `branch` and all the `mergeBases`, which nothing reads yet), the time, the verdict with its reason, the private note, the summary with your version of it (`editedSummary`), the findings, and whether you've `sent` a review of it |
+| `runs` | The result of each review round, oldest first: its `id`, the `commit` it looked at, the `base` at that moment (its `branch` and all the `mergeBases`), the time, the verdict with its reason, the private note, the summary with your version of it (`editedSummary`), the findings, and whether you've `sent` a review of it |
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
-| `submission` | A review that may have reached GitHub, or that isn't there as you sent it: when you clicked, the account, the commit, and a list of `operations`, which holds one review for now, with its `state`, exactly what went, the IDs of the reviews you already had, and the ID GitHub gave it |
+| `submission` | A review that may have reached GitHub, or that isn't there as you sent it: when you clicked, the account, the commit, and a list of `operations`, which holds one review for now, with its `state`, exactly what went, the IDs of the reviews you already had, and the ID GitHub gave it. The state `differs` without that ID means only you can settle it |
 | `goneSince` | When a poll first said that the PR has closed or left every list |
 
 A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced.
@@ -786,8 +786,12 @@ anything. Update Bifrost, or review on GitHub.", or "Bifrost can't read what it 
 request, so it can't keep what you type or send anything. Reopen Bifrost to try again, or review on
 GitHub." If the folder itself can't be listed, that's true of every PR.
 
-A field this Bifrost doesn't know survives a save at every level, a run it can't read stays in the
-file as it is, and an operation of an unknown kind or state keeps the buttons of that PR off.
+A field this Bifrost doesn't know survives a save at every level, and an operation of an unknown
+kind or state keeps the buttons of that PR off. A run it can't read stays in the file as it is. It
+may be the one of the row, with what you typed and what already went, so Bifrost never puts a fresh
+one from `state.json` in its place. The panel doesn't open on it and nothing goes, from the row
+either: "Bifrost can't read this review, so it can't show or send it. Nothing you typed on it is
+deleted. Start a new review, or review on GitHub." The result of a new review works as usual.
 
 What's saved of a PR goes 30 days after it merged or closed, or after it left every list of the
 poll, unless it holds work of yours, a review that isn't settled, or something only a newer Bifrost
@@ -2935,11 +2939,12 @@ panel:
 | You've already approved the head | "You already approved this commit on GitHub." |
 | You have a pending review on GitHub | "You have a pending review on GitHub. Submit or delete it before submitting this one." |
 | A review you sent from the Review panel may have reached GitHub, and nothing has settled it yet | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
+| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Check it on GitHub before you send again." |
 | GitHub refused it | "GitHub didn't accept the approval. The Event log has the details." |
 | GitHub may have saved it | "Bifrost couldn't tell if GitHub saved your approval. Click Refresh to check." |
 
-The reasons about CI and the one about a pending review have an **Open on GitHub** link next to
-them, both here and in the Review panel, as the next step is there.
+The reasons about CI, a pending review and a review that isn't the same have an **Open on GitHub**
+link next to them, both here and in the Review panel, as the next step is there.
 
 An approval that GitHub may have saved is never sent again by itself: Bifrost polls, and a second
 click reads the PR again first, so it can't approve twice. The same goes for a review that the
@@ -2947,9 +2952,10 @@ Review panel sent and that GitHub may have saved: until a read of your own revie
 "The Review panel"), Approve, Comment and Request changes are greyed out on the row and gone from
 its menu, and the buttons of the Review panel are off for that PR. The tip of the greyed-out Approve
 says why, and so does a line above the Review panel's buttons: "Bifrost can't tell whether GitHub
-saved your review, so click Refresh to check." A click that still reaches a flow by another path
-sends nothing, says the same and asks for a poll instead. GitHub's own words for a refusal go to the
-Event log with any token hidden.
+saved your review, so click Refresh to check." When only you can settle it (see "After a send"), the
+row's buttons work and open the Review panel, which has the button for it. A click that still
+reaches a flow by another path sends nothing, says the same and asks for a poll instead. GitHub's
+own words for a refusal go to the Event log with any token hidden.
 
 `ApproveFlow` runs the click, `ApproveGuard` holds the checks and the write, and
 `DraftQueries.fresh` is the read, with `PendingChecks` for what's still to come. `ReviewWrites`
@@ -3115,6 +3121,7 @@ panel's error line, and your ticks and texts stay:
 | The read of the PR failed | "Bifrost couldn't load this pull request from GitHub, so the review wasn't sent." and gh's reason |
 | GitHub refused it | "GitHub rejected the review, check the Event log for details." |
 | GitHub may have saved it | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
+| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Check it on GitHub before you send again." |
 | GitHub saved something else than you sent | "Your review was submitted, but it differs from your draft. Check it on GitHub." |
 | gh couldn't send it | "Bifrost couldn't send this review." and gh's reason |
 
@@ -3131,6 +3138,7 @@ commits:
 | You have a pending review on GitHub | "Pending review on GitHub. Submit or delete it before submitting this one.", with Open on GitHub |
 | The PR has new commits | "This pull request has changed since this review, so you'll need a new review before sending." |
 | A review of the PR may have reached GitHub | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
+| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Check it on GitHub before you send again.", with Open on GitHub and I've checked |
 | Your review is there, but Bifrost couldn't read it back yet | "Your review was submitted, but Bifrost hasn't checked it on GitHub yet. Click Refresh to check." |
 | Your review is there, but not as you sent it | "Your review was submitted, but it differs from your draft. Check it on GitHub.", with Open on GitHub |
 | A round runs, a newer result came, or the row changed | "You can't send this review right now, its row in the Reviews panel shows why." |
@@ -3153,18 +3161,30 @@ commit, and the reviews you already had on the PR. GitHub's answer has the ID of
 Bifrost then reads your own reviews back and compares that one with the record: the verdict, the
 commit, the text and every comment. If they match, the findings that went are marked Submitted and
 the record goes. If that read fails, the next poll tries again. If they don't match, the panel says
-so, keeps everything you had, and sends nothing more for that commit.
+so, keeps everything you had, and sends nothing more from that result.
+
+A new review round doesn't touch the record, so one that fails or is stopped leaves the old result
+shut, and what went is never offered again. A round that works has a result of its own, which can
+go. When it does, the findings of the review before it count as Submitted, and what you typed on
+that one stays under "Earlier text".
 
 When no answer comes, Bifrost can't know whether the review is there, and it never sends it again by
 itself. The buttons of the form and the row's Approve, Comment and Request changes stay off,
 whichever way you get there, also after Bifrost quits or crashes in the middle. After each good poll
 (the one Bifrost asks for straight away, and each Refresh), it reads your own latest reviews on that
 PR, for the account that sent it. One that wasn't there before the send and has the same verdict,
-commit, text and comments is yours, so it counts as sent. One that's new but holds something else
-isn't taken for it. GitHub can be slow to list a new review, so one read without it doesn't prove
-that it's not there: only a second good read without it, at least 30 seconds after the first, which
-itself comes at least 30 seconds after the send, ends the wait and brings the buttons back. A read
-that fails or that doesn't get every comment counts for nothing.
+commit, text and comments is yours, so it counts as sent. GitHub can be slow to list a new review,
+so one read without it doesn't prove that it's not there: only a second good read without it, at
+least 30 seconds after the first, which itself comes at least 30 seconds after the send, ends the
+wait and brings the buttons back. A read that fails or that doesn't get every comment counts for
+nothing.
+
+One that's new on that commit but holds something else may still be yours, with a word fixed or a
+comment deleted on GitHub since. No read can tell, so the wait then never ends by itself, not even
+when that review goes again. The panel says so, with **Open on GitHub** and **I've checked**. Only
+I've checked opens the form again, with everything still in it, and it sends nothing. A later read
+that does find the review as it was sent settles it as well. An answer of yours in a thread doesn't
+count, though GitHub keeps a review for each of those too.
 
 ##### Opening it again
 

@@ -332,6 +332,20 @@ struct ReviewFilesTests {
         #expect(odd.base == nil && odd.json == .object(fields))
     }
 
+    // A result that's saved a second time, as after a crash in the middle of a round's last step or
+    // when its review goes, keeps what you did to it.
+    @Test func aResultSavedTwiceKeepsYourEdits() throws {
+        let result = try run(nil)
+        var edited = try run("Mine.")
+        edited.findings[0].edited = "My words."
+        edited.findings[1].state = .dismissed
+        var review = SavedReview()
+        review.add(result)
+        review.keep(edited)
+        review.add(result)
+        #expect(review.runs == [edited])
+    }
+
     // Before a review went, whatever you did to its run is your work: a text, a tick, a dismissal,
     // a summary you cleared. Once it went only a text you haven't sent is.
     @Test func anythingYouDidToARunOutlastsTheCleanUp() throws {

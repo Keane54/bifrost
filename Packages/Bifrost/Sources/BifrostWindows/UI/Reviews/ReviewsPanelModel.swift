@@ -29,7 +29,8 @@
 //   Comment, no Request changes and no See Claude's review. A refusal ends the progress at once.
 // - While a review write of a PR may have gone and no poll after it has shown the true state
 //   (ReviewWrites.waitsForPoll), Approve, Comment and Request changes are off and not in the
-//   menu, so nothing goes a second time. The tip of Approve then says to click Refresh.
+//   menu, so nothing goes a second time. The tip of Approve then says to click Refresh. When only
+//   the user can end that wait (ReviewWrites.isUnclear), they act and open the Review panel.
 // - A display clock ticks while the panel is in a frame. Each tick asks the watcher for new time
 //   texts of the rows, with no poll, and moves the time of "Last checked".
 // - Reviewed and Closed keep the PRs you've reviewed until you clear them, and their counts are
@@ -618,7 +619,9 @@ package final class ReviewsPanelModel {
         if item == .openSession { return links.session(row.id) != nil }
         guard Self.writeItems.contains(item) else { return true }
         guard progress(row.id) == nil else { return false }
-        if Self.sendItems.contains(item), links.writes()?.waitsForPoll(row.id) == true {
+        if Self.sendItems.contains(item), let writes = links.writes(),
+            writes.waitsForPoll(row.id), !writes.isUnclear(row.id)
+        {
             return false
         }
         return item != .approve || row.approve == .ready
@@ -636,6 +639,9 @@ package final class ReviewsPanelModel {
     package func tip(_ item: ReviewsMenuItem, _ row: ReviewRow) -> String? {
         switch item {
         case .approve:
+            if links.writes()?.isUnclear(row.id) == true {
+                return ApproveRefusal.unclear.message
+            }
             if links.writes()?.waitsForPoll(row.id) == true {
                 return ApproveRefusal.waitsForPoll.message
             }
@@ -758,11 +764,16 @@ package final class ReviewsPanelModel {
     // Approve the PR with the click of the user: the button or the item of the menu. It acts only
     // while the row of now offers Approve and the approval of the PR has no progress. When the row
     // has a check (ReviewRow.approveCheck), Approve only opens the Review panel on Claude's
-    // findings or on an old Approve draft on GitHub, and writes nothing. Else the task starts in
+    // findings or on an old Approve draft on GitHub, and writes nothing. It also opens the panel
+    // when only the user can say whether an earlier review went. Else the task starts in
     // the click, so the row shows Approving at once and a second click finds the progress. A
     // refusal shows in the error line.
     package func approve(_ pr: PRKey, click: UserClick) {
         guard let row = row(pr), isEnabled(.approve, row) else { return }
+        if links.writes()?.isUnclear(pr) == true {
+            links.openFindings(pr)
+            return
+        }
         switch row.approveCheck {
         case .findings?:
             links.openFindings(pr)

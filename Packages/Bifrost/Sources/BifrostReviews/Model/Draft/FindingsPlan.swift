@@ -64,10 +64,16 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
     // Nothing was sent.
     case shut(SavedReview.Shut)
+    // That file has a result Bifrost can't read, which may be the one of the row (SavedReview.run).
+    // The rest of the file still works, so a new review can go. Nothing was sent.
+    case resultUnread
     // GitHub refused the write; the Event log has its line.
     case refusedByGitHub
     // GitHub can have saved the review. Bifrost never sends it again by itself.
     case unknown
+    // No answer came for a review, and GitHub has a new one of the user's that isn't what was sent.
+    // It can be the same one, changed since, so only the user can end the wait. Nothing was sent.
+    case unclear
     // GitHub saved the review, but a read after it found something else than what was sent.
     case differs
     // The write didn't go, for a reason of gh (not installed, not logged in, ...).
@@ -87,7 +93,7 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     // True when the answer is on GitHub, so the error line links to the PR there.
     package var linksToGitHub: Bool {
         switch self {
-        case .pendingReview, .differs, .shut: true
+        case .pendingReview, .unclear, .differs, .shut, .resultUnread: true
         case .approveRefused(let refusal): refusal.linksToGitHub
         default: false
         }
@@ -119,9 +125,15 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
             "Bifrost couldn't save a record of this review, so it wasn't sent. Check that your "
                 + "Mac has free space, then try again."
         case .shut(let shut): shut.message
+        case .resultUnread:
+            "Bifrost can't read this review, so it can't show or send it. Nothing you typed on it "
+                + "is deleted. Start a new review, or review on GitHub."
         case .refusedByGitHub: "GitHub rejected the review, check the Event log for details."
         case .unknown:
             "Bifrost can't tell whether GitHub saved your review, so click Refresh to check."
+        case .unclear:
+            "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost "
+                + "can't tell whether yours went. Check it on GitHub before you send again."
         case .differs:
             "Your review was submitted, but it differs from your draft. Check it on GitHub."
         case .notSent(let error): "Bifrost couldn't send this review. \(error.message)"

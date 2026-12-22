@@ -61,7 +61,7 @@ package enum DraftQueries {
                   id state submittedAt body commit { oid }
                   comments(first: 100) {
                     totalCount
-                    nodes { path originalLine originalStartLine body }
+                    nodes { path originalLine originalStartLine body replyTo { id } }
                   }
                 }
               }

@@ -27,10 +27,12 @@ package struct OwnReview: Sendable, Equatable {
     package var body: String
     // nil when the read didn't get every comment.
     package var comments: [Comment]?
+    // True when it holds nothing but answers in threads. GitHub makes such a review for each reply.
+    package var isReply: Bool
 
     package init(
         id: String, state: ReviewState, commit: String?, submittedAt: Date? = nil, body: String,
-        comments: [Comment]?
+        comments: [Comment]?, isReply: Bool = false
     ) {
         self.id = id
         self.state = state
@@ -38,6 +40,7 @@ package struct OwnReview: Sendable, Equatable {
         self.submittedAt = submittedAt
         self.body = body
         self.comments = comments
+        self.isReply = isReply
     }
 
     // One review of the answer, or nil when it lacks a part.
@@ -48,7 +51,8 @@ package struct OwnReview: Sendable, Equatable {
             let total = list["totalCount"]?.wholeNumber
         else { return nil }
         // The lines on the commit of the review: line moves with the PR, originalLine doesn't.
-        let comments = node["comments"].nodes.compactMap { item -> Comment? in
+        let nodes = node["comments"].nodes
+        let comments = nodes.compactMap { item -> Comment? in
             guard let path = item["path"]?.string, let body = item["body"]?.string else {
                 return nil
             }
@@ -59,7 +63,9 @@ package struct OwnReview: Sendable, Equatable {
         self.init(
             id: id, state: state, commit: node["commit"]?.object?["oid"]?.string,
             submittedAt: node["submittedAt"]?.string.flatMap { try? Date($0, strategy: .iso8601) },
-            body: body, comments: comments.count == total ? comments : nil)
+            body: body, comments: comments.count == total ? comments : nil,
+            isReply: body.isEmpty && total > 0 && nodes.count == total
+                && nodes.allSatisfy { ($0["replyTo"] ?? .null) != .null })
     }
 
     // What the review did, or nil for one that was dismissed since.
@@ -70,6 +76,12 @@ package struct OwnReview: Sendable, Equatable {
         case .commented: .comment
         case .dismissed, .pending: nil
         }
+    }
+
+    // True when this can be a review sent on the commit that somebody changed on GitHub since.
+    // GitHub can lose the commit of a review, and a reply is never one that Bifrost sent.
+    package func mayBeSent(on commit: CommitID) -> Bool {
+        !isReply && (self.commit == nil || self.commit == commit.hex)
     }
 
     // Whether this is the sent review on the commit: its verdict, its summary, and each comment

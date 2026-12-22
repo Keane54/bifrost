@@ -24,7 +24,8 @@
 //   (checkReviews). It's the one that wasn't there just before the send and has the same content.
 //   GitHub can take a moment to list a new review, so one read without it proves nothing: the wait
 //   ends after two good ones, half a minute apart. If a read fails, or doesn't get every comment,
-//   the next poll tries again.
+//   the next poll tries again. A new review that isn't what was sent may still be the one, changed
+//   on GitHub since, and then only a click ends the wait (isUnclear).
 import BifrostFoundation
 import Foundation
 import Observation
@@ -164,11 +165,9 @@ package final class ReviewWrites {
     // request again, so the review that GitHub confirmed here no longer decides the row. The
     // round and the polls give the state again, so the draft of the new round shows at its end.
     // A poll never shows a comment, so without this a kept comment would hide that draft until
-    // the head moves.
-    package func forget(_ pr: PRKey) {
-        reviewedHeads[pr] = nil
-        if files[pr].submission?.isOpen == false { files.type(pr) { $0.submission = nil } }
-    }
+    // the head moves. The record of a review that went stays, as the round can fail, and the old
+    // result would then offer it again.
+    package func forget(_ pr: PRKey) { reviewedHeads[pr] = nil }
 
     // True while a review of the PR may have gone and no read has settled it, also after a restart.
     // The write that runs now has its record too, and its own progress says so.
@@ -176,12 +175,26 @@ package final class ReviewWrites {
         files[pr].submission?.isOpen == true && !isRunning(pr)
     }
 
-    // The review of the panel that GitHub has on this head of the PR, but that Bifrost couldn't
-    // compare yet or that differs from what was sent. Nothing more goes from the form for that
-    // head, or the same findings could go twice.
-    package func submitted(_ pr: PRKey, on head: String) -> Submission? {
+    // True while only you can end that wait: GitHub has a new review of yours that isn't what was
+    // sent, but may be it.
+    package func isUnclear(_ pr: PRKey) -> Bool {
+        waitsForPoll(pr) && files[pr].submission?.isUnclear == true
+    }
+
+    // The user looked at that review on GitHub, so the wait ends and the form opens with all that's
+    // in it. Only a click does this.
+    package func checkedByUser(_ pr: PRKey, click: UserClick) {
+        guard isUnclear(pr) else { return }
+        neverWent(pr)
+        progressEnded()
+    }
+
+    // The review of this run that GitHub has, but that Bifrost couldn't compare yet or that differs
+    // from what was sent. Nothing more goes from the form of that run, or the same findings could
+    // go twice. The result of a new round can go.
+    package func submitted(_ pr: PRKey, of run: ReviewRun) -> Submission? {
         guard let submission = files[pr].submission, !submission.isOpen,
-            submission.commit.hex == head
+            submission.review?.run == run.id
         else { return nil }
         return submission
     }
@@ -199,7 +212,7 @@ package final class ReviewWrites {
             review, account: fresh.account, commit: commit, before: fresh.ownReviews, at: now())
         let saved = await files.save(pr) {
             if let run { $0.add(run) }
-            $0.submission = submission
+            $0.send(submission)
         }
         if saved { return true }
         neverWent(pr)
@@ -254,7 +267,8 @@ package final class ReviewWrites {
 
     // What your own reviews say of the submission. With GitHub's ID, only the review with that ID
     // counts. Without it, the row shows the review that's new since the send with the same content.
-    // A failed read, or one that didn't get all the comments, leaves it for the next poll.
+    // A failed read, or one that didn't get all the comments, leaves it for the next poll, and a
+    // new review that may be it with something changed leaves it for the user.
     private func checked(_ pr: PRKey, _ submission: Submission, _ reviews: [OwnReview]?) {
         guard files[pr].submission == submission, let reviews, let sent = submission.review else {
             return
@@ -269,7 +283,18 @@ package final class ReviewWrites {
         let new = reviews.filter { !submission.before.contains($0.id) }
         let matches = new.map { $0.matches(sent, on: submission.commit) }
         guard let found = matches.firstIndex(of: true) else {
-            if matches.contains(nil) { emptyReads[pr] = nil } else { notFound(pr, submission) }
+            // One whose comments didn't all come says nothing yet, so only a real difference
+            // counts.
+            let changed = zip(new, matches).contains { review, same in
+                same == false && review.mayBeSent(on: submission.commit)
+            }
+            let unclear = submission.isUnclear || changed
+            if matches.contains(nil) || unclear {
+                emptyReads[pr] = nil
+                if unclear { files.type(pr) { $0.submission?.differs(nil) } }
+            } else {
+                notFound(pr, submission)
+            }
             return
         }
         emptyReads[pr] = nil

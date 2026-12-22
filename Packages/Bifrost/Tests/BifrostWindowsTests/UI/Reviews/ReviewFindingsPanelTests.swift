@@ -493,6 +493,44 @@ struct ReviewFindingsPanelTests {
         await f.end()
     }
 
+    // No answer came for a Comment, and GitHub has a new review of the user's that isn't the same.
+    // The strip says so, also while the error line of the click still shows, and only its button
+    // opens the form again.
+    @Test func aReviewThatMayHaveChangedAsksTheUserToCheck() async throws {
+        let f = try await opened()
+        let comment = try review(f, .comment, body: Self.minorText, threads: [Self.bugComment])
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
+        f.draft.sendFindings(.comment, click: UserClick())
+        await f.draft.task?.value
+        #expect(!f.draft.isUnclear)
+        var changed = try #require(DraftAnswers.saved(comment))
+        changed.body = "Another text."
+        f.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([changed]))
+        await f.pollAnswered()
+        await f.notFound()
+        let stop = try #require(f.draft.stopText)
+        #expect(stop.text == FindingsRefusal.unclear.message && stop.linksToGitHub)
+        #expect(f.draft.isUnclear && !f.draft.canPost)
+        f.draft.checkedOnGitHub(click: UserClick())
+        #expect(!f.draft.isUnclear && f.draft.canPost)
+        #expect(f.draft.stopText == nil && f.draft.error == nil)
+        #expect(f.draft.findings?.ticked == [0, 1, 3] && f.written == [comment])
+        await f.end()
+    }
+
+    // A saved review that Bifrost can't read doesn't open as if nothing had been done to it. The
+    // error line says so, with the way to GitHub.
+    @Test func aReviewBifrostCannotReadDoesNotOpen() async throws {
+        let saved = #"{"version": 1, "runs": [{"id": "round-1", "verdict": "praise"}]}"#
+        let f = try await DraftPanelFixture(.approve, draft: false, saved: saved)
+        await f.setFindingsMark()
+        f.draft.openFindings(f.pr)
+        #expect(f.draft.findings?.shown == nil && !f.draft.canPost)
+        #expect(f.draft.error == FindingsRefusal.resultUnread.message && f.draft.errorLinks)
+        #expect(f.github.calls.isEmpty)
+        await f.end()
+    }
+
     // A review that GitHub took but that couldn't be read back closes the panel, as the click did
     // its work. A new open says that the check is still to come.
     @Test func aReviewThatWasNotReadBackSaysSo() async throws {

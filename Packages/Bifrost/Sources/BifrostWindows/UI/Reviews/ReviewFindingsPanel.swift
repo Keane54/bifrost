@@ -310,6 +310,11 @@ struct ReviewFindingsBody: View {
                             .buttonStyle(RowButtonStyle(tone: .plain, style: style))
                             .focusable(false)
                     }
+                    if panels.isUnclear {
+                        Button("I've checked") { panels.checkedOnGitHub(click: UserClick()) }
+                            .buttonStyle(RowButtonStyle(tone: .plain, style: style))
+                            .focusable(false)
+                    }
                 }
             }
             footer

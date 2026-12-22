@@ -494,6 +494,45 @@ struct FindingsFlowTests {
         await f.end()
     }
 
+    // GitHub gets half a minute to list a review before a read without it counts at all, and then
+    // half a minute more before a second one ends the wait.
+    @Test(arguments: [([1, 30], [29, 1]), ([30, 29], [1])] as [([Double], [Double])])
+    func eachHalfMinuteCounts(_ waits: [Double], _ then: [Double]) async throws {
+        let (f, flow) = try await opened()
+        let comment = try review(f, flow, .comment)
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(await click(flow, .comment) == .unknown)
+        for wait in waits {
+            await f.pollAnswered(after: wait)
+            #expect(flow.waitsForPoll)
+        }
+        for wait in then { await f.pollAnswered(after: wait) }
+        #expect(!flow.waitsForPoll)
+        await f.end()
+    }
+
+    // A round can change the mark while the record of a review is saved. The last look at it stops
+    // the review of any verdict, and its record goes.
+    @Test(arguments: verdicts)
+    func aMarkThatChangesDuringTheSaveStopsTheReview(_ verdict: ReviewEvent) async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "Summary."
+        try f.answerReview(try review(f, flow, verdict))
+        let newer = f.findingsMark(at: Rows.at(-1))
+        let (store, pr) = (f.store, f.pr)
+        let saves = Recorder<Bool>()
+        f.wall.onRead = {
+            saves.record(true)
+            store.change { $0.prs[pr]?.recommendation = newer }
+        }
+        #expect(
+            await click(flow, verdict)
+                == (verdict == .approve ? .approveRefused(.notSuggested) : .notOffered))
+        #expect(saves.values.count == 1 && f.written.isEmpty)
+        #expect(f.store.files[f.pr].submission == nil)
+        await f.end()
+    }
+
     // An answer with no review in it is as good as none.
     @Test func anAnswerWithoutAReviewIsUnsure() async throws {
         let (f, flow) = try await opened()
@@ -564,20 +603,161 @@ struct FindingsFlowTests {
         await f.end()
     }
 
-    // A new round starts the PR again, so a review that differs no longer shuts the form. An unsure
-    // one still does.
-    @Test func aNewRoundForgetsOnlyAReviewThatIsThere() async throws {
+    // How the read back of a review that GitHub took can leave it.
+    enum ReadBack: CaseIterable { case fails, notListedYet, differs }
+
+    // A review that's on GitHub stays remembered when a new round starts, so one that fails or is
+    // stopped leaves the old result shut, however the read back went. A later read still settles
+    // it.
+    @Test(arguments: ReadBack.allCases)
+    func aFailedNewRoundNeverOffersWhatWentAgain(_ readBack: ReadBack) async throws {
         let (f, flow) = try await opened()
+        flow.summary = "Summary."
         let comment = try review(f, flow, .comment)
-        try f.answerReview(comment) { $0.body = "Changed." }
+        try f.answerReview(comment) { if readBack == .differs { $0.body = "Changed." } }
+        switch readBack {
+        case .fails: f.github.answers[DraftQueries.ownReviewsName] = .failure(.timedOut)
+        case .notListedYet: f.answerOwn([])
+        case .differs: break
+        }
+        #expect(await click(flow, .comment) == (readBack == .differs ? .differs : nil))
+        f.writes.forget(f.pr)
+        let next = try await f.restart()
+        next.answerFresh(pending: .some(nil))
+        let again = next.findingsFlow()
+        try again.open(next.pr)
+        #expect(again.submitted != nil && !again.canEdit && again.summary == "Summary.")
+        for verdict in Self.verdicts { #expect(await click(again, verdict) == .notOffered) }
+        #expect(next.written.isEmpty)
+        if readBack != .differs {
+            next.answerOwn([try #require(DraftAnswers.saved(comment))])
+            await next.pollAnswered()
+            #expect(next.store.files[next.pr].submission == nil)
+            #expect(again.run?.findings.map(\.state) == [.submitted, .submitted, .submitted, .open])
+        }
+        await next.end()
+    }
+
+    // The new round gives a result, also on the same commit: that one can go, and what you typed
+    // on the one before it is still there to read.
+    @Test func aNewResultCanGoAfterAReviewThatDiffers() async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "Summary."
+        try f.answerReview(try review(f, flow, .comment)) { $0.body = "Changed." }
         #expect(await click(flow, .comment) == .differs)
         f.writes.forget(f.pr)
-        #expect(flow.submitted == nil && flow.canEdit)
-        f.github.answers[FakeGitHub.key(comment)] = .failure(.timedOut)
-        #expect(await click(flow, .comment) == .unknown)
-        f.writes.forget(f.pr)
-        #expect(flow.waitsForPoll)
+        let mark = f.findingsMark(at: Rows.at(-1))
+        #expect(await f.store.files.save(f.pr) { $0.add(ReviewRun(mark)) })
+        await f.setMark(mark)
+        let next = f.findingsFlow()
+        try next.open(f.pr)
+        #expect(next.canEdit && next.ticked == [0, 1, 2] && next.summary.isEmpty)
+        #expect(f.store.files[f.pr].earlierTexts(besides: next.run) == ["Summary."])
+        next.summary = "The second one."
+        try f.answerReview(try review(f, next, .comment)) { $0.id = "PRR_second" }
+        #expect(await click(next, .comment) == nil)
+        #expect(f.written.count == 2)
+        // What went before counts as gone, so it can't go once more.
+        #expect(
+            f.store.files[f.pr].runs.first?.findings.map(\.state)
+                == [.submitted, .submitted, .submitted, .open])
+        #expect(f.store.files[f.pr].earlierTexts(besides: next.run) == ["Summary."])
         await f.end()
+    }
+
+    // How somebody can change a review on GitHub after it went.
+    enum Change: CaseIterable { case summary, comment, verdict, commitGone }
+
+    // A review without an answer that was changed on GitHub since doesn't look like the one that
+    // was sent. It can still be that one, so no number of reads ends the wait, not even when it's
+    // gone later, and nothing goes again.
+    @Test(arguments: Change.allCases)
+    func anUnsureReviewThatWasChangedNeverEndsTheWait(_ change: Change) async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "Summary."
+        let comment = try review(f, flow, .comment)
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(await click(flow, .comment) == .unknown)
+        let next = try await f.restart()
+        next.answerFresh(pending: .some(nil))
+        var changed = try #require(DraftAnswers.saved(comment))
+        switch change {
+        case .summary: changed.body = changed.body.replacing("Summary", with: "Summmary")
+        case .comment: changed.comments = []
+        case .verdict: changed.state = .dismissed
+        case .commitGone: changed.commit = nil
+        }
+        next.answerOwn([changed])
+        await next.notFound()
+        await next.notFound()
+        let again = next.findingsFlow()
+        try again.open(next.pr)
+        #expect(again.waitsForPoll && !again.canEdit && again.summary == "Summary.")
+        next.answerOwn([])
+        await next.notFound()
+        await next.notFound()
+        #expect(again.waitsForPoll && next.store.files[next.pr].submission != nil)
+        for verdict in Self.verdicts { #expect(await click(again, verdict) == .unclear) }
+        await #expect(throws: ApproveRefusal.unclear) {
+            try await next.approver.approve(next.pr, click: UserClick())
+        }
+        #expect(next.written.isEmpty)
+        // Only the user's own click opens the form, with everything still in it.
+        again.checked(click: UserClick())
+        #expect(!again.waitsForPoll && again.canEdit && again.summary == "Summary.")
+        #expect(again.ticked == [0, 1, 2] && next.written.isEmpty)
+        await next.end()
+    }
+
+    // A reply in a thread is a review on GitHub too, but never one that Bifrost sent, so it doesn't
+    // keep the wait. And while only a read can settle it, the click of the user does nothing.
+    @Test func aReplyOfYoursDoesNotKeepTheWait() async throws {
+        let (f, flow) = try await opened()
+        let comment = try review(f, flow, .comment)
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(await click(flow, .comment) == .unknown)
+        flow.checked(click: UserClick())
+        #expect(flow.waitsForPoll)
+        let answer = OwnReview.Comment(path: "src/a.swift", line: 3, body: "Done.")
+        f.answerOwn([
+            OwnReview(
+                id: "PRR_reply", state: .commented, commit: f.head.hex, body: "",
+                comments: [answer], isReply: true)
+        ])
+        await f.notFound()
+        #expect(!flow.waitsForPoll && flow.canEdit)
+        await f.end()
+    }
+
+    // A saved run that this Bifrost can't read may hold what you typed and what already went, so
+    // the form never opens on one made up from the row, and nothing goes. The run stays in the
+    // file as it is.
+    @Test func aRunBifrostCannotReadIsNeverReplaced() async throws {
+        let (f, flow) = try await opened()
+        try f.answerReview(try review(f, flow, .comment))
+        #expect(await click(flow, .comment) == nil)
+        flow.summary = "One more thing."
+        let steps = Recorder<String>()
+        let (next, run) = try await f.restartWithAnUnreadRun(git: AnsweringGit(steps))
+        next.answerFresh(pending: .some(nil))
+        let again = next.findingsFlow()
+        #expect(openRefusal(again, next.pr) == .resultUnread)
+        #expect(again.run == nil && !again.canEdit)
+        again.summary = "Typed over."
+        for verdict in Self.verdicts { #expect(await click(again, verdict) == .notOffered) }
+        await #expect(throws: ApproveRefusal.resultUnread) {
+            try await next.approver.approve(next.pr, click: UserClick())
+        }
+        #expect(next.github.calls.isEmpty)
+        #expect(await next.store.files.save(next.pr) { $0.earlier = ["Kept."] })
+        #expect(try next.savedFields()["runs"] == [run])
+        // A new review has a result Bifrost can read, so that one can go.
+        let mark = next.findingsMark(at: Rows.at(-1))
+        #expect(await next.store.files.save(next.pr) { $0.add(ReviewRun(mark)) })
+        await next.setMark(mark)
+        #expect(openRefusal(again, next.pr) == nil && again.canEdit && again.ticked == [0, 1, 2])
+        #expect(try next.savedFields()["runs"]?.array?.first == run)
+        await next.end()
     }
 
     // The row shows the send while it runs, then the result for the time of the hold, then You

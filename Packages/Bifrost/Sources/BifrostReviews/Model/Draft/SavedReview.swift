@@ -42,8 +42,12 @@ package struct SavedReview: Sendable, Equatable {
             && runs.allSatisfy(\.isSpent)
     }
 
-    // The run that left the mark, or nil.
-    package func run(of mark: RecommendationMark) -> ReviewRun? { runs.last { $0.matches(mark) } }
+    // The run that left the mark. A mark from before the runs has none, so this makes one from it.
+    // nil when that isn't safe, as the file has a run this Bifrost can't read: it may be this one,
+    // with what you typed and what already went.
+    package func run(of mark: RecommendationMark) -> ReviewRun? {
+        runs.last { $0.matches(mark) } ?? (unreadRuns.isEmpty ? ReviewRun(mark) : nil)
+    }
 
     // Save the run: in the place of the one with its ID, or beside the others.
     package mutating func keep(_ run: ReviewRun) {
@@ -67,6 +71,17 @@ package struct SavedReview: Sendable, Equatable {
     package mutating func deleteEarlier(besides shown: ReviewRun?) {
         earlier = []
         for index in runs.indices where runs[index].id != shown?.id { runs[index].deleteTyped() }
+    }
+
+    // A review is about to go. If there's still a record of the one before it, GitHub has that one,
+    // but not as it was sent or nobody could compare it. Its findings count as gone, and what you
+    // typed on it stays as earlier text.
+    package mutating func send(_ next: Submission) {
+        if let review = submission?.review, let run = runs.first(where: { $0.id == review.run }) {
+            earlier += run.typedTexts
+            submitted()
+        }
+        submission = next
     }
 
     // GitHub has the review of the submission as it was sent, so it's done.
@@ -207,7 +222,8 @@ package struct Submission: Sendable, Equatable {
         package enum State: Sendable, Equatable {
             // On its way, or no read has settled it.
             case sent, unsure
-            // GitHub has it, but not as it was sent.
+            // GitHub has it, but not as it was sent. Without an ID, GitHub has a review that may be
+            // it.
             case differs
             case other(String)
 
@@ -287,8 +303,12 @@ package struct Submission: Sendable, Equatable {
     // review of the PR goes then.
     package var isOpen: Bool { operation == nil || githubID == nil }
 
+    // True when no answer came, and GitHub has a new review of yours that isn't what was sent. It
+    // can be this one, changed since, so only you can end the wait.
+    package var isUnclear: Bool { isOpen && differs }
+
     // True while a read can still settle it.
-    package var isUnsettled: Bool { operation != nil && !differs }
+    package var isUnsettled: Bool { operation != nil && (githubID == nil || !differs) }
 
     // No answer came for the review.
     package mutating func unanswered() { change { $0.state = .unsure } }
@@ -296,8 +316,9 @@ package struct Submission: Sendable, Equatable {
     // GitHub answered with the ID.
     package mutating func answered(_ id: String) { change { $0.githubID = id } }
 
-    // GitHub has the review with the ID, but not as it was sent.
-    package mutating func differs(_ id: String) {
+    // GitHub has the review with the ID, but not as it was sent. With no ID, GitHub has one that
+    // may be it.
+    package mutating func differs(_ id: String?) {
         change {
             $0.githubID = id
             $0.state = .differs

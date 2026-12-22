@@ -1505,6 +1505,27 @@ struct ReviewsPanelTests {
         await f.end()
     }
 
+    // When GitHub has a new review that may be the unsure one, only the user can end the wait. The
+    // row's buttons then act and open the Review panel, which has the click for it.
+    @Test func theRowLeadsToThePanelWhenOnlyTheUserCanTell() async throws {
+        let f = try await DraftPanelFixture(.approve, draft: false)
+        f.row.findingsPanel = true
+        let findings = Recorder<PRKey>()
+        f.links.openFindings = { findings.record($0) }
+        let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
+        try await f.unsureReview()
+        let other = OwnReview(
+            id: "PRR_other", state: .commented, commit: f.head.hex, body: "Another.", comments: [])
+        f.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([other]))
+        await f.pollAnswered()
+        #expect(model.isEnabled(.approve, f.row))
+        #expect(model.tip(.approve, f.row) == ApproveRefusal.unclear.message)
+        model.approve(f.pr, click: UserClick())
+        #expect(findings.values == [f.pr] && model.approval == nil && f.written.isEmpty)
+        f.panels.releaseBody(for: .reviews)
+        await f.end()
+    }
+
     // Cmd+click opens the https address of the PR on github.com, and only that address. It opens
     // no chat, also for a session that works. The PR number and Open on GitHub open the same
     // address.

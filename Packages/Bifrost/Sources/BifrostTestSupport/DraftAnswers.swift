@@ -158,6 +158,7 @@ package enum DraftAnswers {
                     "path": .string($0.path), "body": .string($0.body),
                     "originalLine": $0.line.map(JSONValue.int) ?? .null,
                     "originalStartLine": $0.startLine.map(JSONValue.int) ?? .null,
+                    "replyTo": review.isReply ? ["id": "PRRC_first"] : .null,
                 ]
             }
             return [

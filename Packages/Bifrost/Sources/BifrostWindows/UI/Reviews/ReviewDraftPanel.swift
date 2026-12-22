@@ -22,7 +22,8 @@
 //   can't be undone and Bifrost can't tell who wrote what in it.
 // - While a review of the PR may have gone and no read has settled it (ReviewWrites.waitsForPoll),
 //   no button of the findings form acts, and a strip above the footer says why, so the panel
-//   explains itself however you got there.
+//   explains itself however you got there. When GitHub has a new review that may be that one, the
+//   strip also has the click that ends the wait (isUnclear).
 // - An action that worked closes the panel. A refusal shows in the error line, and the text stays.
 import AppKit
 import BifrostFoundation
@@ -179,6 +180,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             try findings.open(pr)
         } catch {
             self.error = error.message
+            errorLinks = error.linksToGitHub
         }
     }
 
@@ -219,6 +221,13 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         return links.writes()?.waitsForPoll(pr) == true
     }
 
+    // True while only the user can end that wait (ReviewWrites.isUnclear): the strip has the
+    // button.
+    package var isUnclear: Bool {
+        guard let pr else { return false }
+        return links.writes()?.isUnclear(pr) == true
+    }
+
     // Why nothing can be sent or kept for the PR (ReviewFiles.shut), or nil.
     private var shut: SavedReview.Shut? { pr.flatMap { files?.shut($0) } }
 
@@ -228,6 +237,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     package var stopText: (text: String, linksToGitHub: Bool)? {
         guard let findings, findings.shown != nil, !findings.busy else { return nil }
         if let shut { return error == shut.message ? nil : (shut.message, true) }
+        if isUnclear { return (FindingsRefusal.unclear.message, true) }
         if let submitted = findings.submitted {
             if error != nil && errorMayHaveChanged { return nil }
             return submitted.differs ? (Self.differsText, true) : (Self.uncheckedText, false)
@@ -443,6 +453,14 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         runFindings(findings) { () async throws(FindingsRefusal) in
             try await findings.send(event, click: click)
         }
+    }
+
+    // The user looked at the review on GitHub that may be the one from here, so the form opens
+    // again.
+    package func checkedOnGitHub(click: UserClick) {
+        guard isUnclear, let findings else { return }
+        error = nil
+        findings.checked(click: click)
     }
 
     // Keep draft: the user does not confirm the delete.
