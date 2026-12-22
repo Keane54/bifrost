@@ -1,6 +1,8 @@
 // The tree of plain nodes React keeps for one root, and the ops that tell the host what changed.
 // Each root has its own node and handler numbers, and every string goes out cleaned by its
-// block's rule (clean.ts), so what reaches the host never holds a hidden character.
+// block's rule (clean.ts), so what reaches the host never holds a hidden character, and a text
+// that's only shown is never over its cap.
+import type { OnCut } from './clean.ts'
 import { cleanNodeText, cleanProps } from './clean.ts'
 
 export type Props = Record<string, unknown>
@@ -25,6 +27,8 @@ export interface HostNode {
   readonly type: string | null
   props: Props
   text: string
+  // The type of the block it's in, once React has put it in one, for a line about its text.
+  block: string | null
   readonly children: HostNode[]
   // The handler number of each function prop, once the node has gone to the host.
   readonly handlers: Map<string, number>
@@ -54,6 +58,7 @@ function makeNode(id: number, type: string | null, props: Props, text: string): 
     type,
     props,
     text,
+    block: null,
     children: [],
     handlers: new Map(),
     sent: false,
@@ -85,6 +90,16 @@ export class Tree {
   private readonly bound = new Map<number, Bound>()
   // The ops of the commit in progress.
   private ops: Op[] = []
+  // Where a text has been cut, so each block and prop is only logged once.
+  private readonly cuts = new Set<string>()
+  private readonly onCut: OnCut = (where, from, to) => {
+    if (this.cuts.has(where)) return
+    this.cuts.add(where)
+    console.warn(
+      `Cut the ${where} from ${from} to ${to} units, the most Bifrost takes there. ` +
+        "Shorten it yourself to choose what's kept.",
+    )
+  }
 
   createNode(type: string, props: Props): HostNode {
     return makeNode(this.nextNode++, type, props, '')
@@ -108,11 +123,13 @@ export class Tree {
 
   // Before a commit attaches a node, React only builds it up, and nothing is sent.
   appendInitial(parent: HostNode, child: HostNode) {
+    child.block = parent.type
     parent.children.push(child)
   }
 
   appendChild(parent: HostNode, child: HostNode) {
     detach(parent, child)
+    child.block = parent.type
     parent.children.push(child)
     if (!parent.sent) return
     this.sendTree(child)
@@ -126,6 +143,7 @@ export class Tree {
       throw new Error(`node ${before.id} isn't a child of node ${parent.id}`)
     }
     detach(parent, child)
+    child.block = parent.type
     parent.children.splice(parent.children.indexOf(before), 0, child)
     if (!parent.sent) return
     this.sendTree(child)
@@ -150,12 +168,12 @@ export class Tree {
       changed.valueSeq = node.seq
       node.echoed = node.seq
     }
-    this.ops.push(['update', node.id, cleanProps(type, changed)])
+    this.ops.push(['update', node.id, cleanProps(type, changed, this.onCut)])
   }
 
   setText(node: HostNode, text: string) {
     node.text = text
-    this.ops.push(['setText', node.id, cleanNodeText(text)])
+    this.ops.push(['setText', node.id, cleanNodeText(text, node.block, this.onCut)])
   }
 
   // Suspense hides what it has already shown while it waits, rather than removing it. Hiding has
@@ -216,7 +234,7 @@ export class Tree {
         typeof value === 'function' ? this.handlerFor(node, key, value as Callback) : value
       return [[key, sent] as const]
     })
-    return cleanProps(type, Object.fromEntries(encoded))
+    return cleanProps(type, Object.fromEntries(encoded), this.onCut)
   }
 
   // Only what changed goes out, with null for a prop that's gone. Values compare by identity, so a
@@ -246,8 +264,9 @@ export class Tree {
   private sendTree(node: HostNode) {
     if (node.sent) return
     node.sent = true
-    if (node.type === null) this.ops.push(['text', node.id, cleanNodeText(node.text)])
-    else this.ops.push(['create', node.id, node.type, this.encodeProps(node, node.type)])
+    if (node.type === null) {
+      this.ops.push(['text', node.id, cleanNodeText(node.text, node.block, this.onCut)])
+    } else this.ops.push(['create', node.id, node.type, this.encodeProps(node, node.type)])
     for (const child of node.children) {
       this.sendTree(child)
       this.ops.push(['append', node.id, child.id])

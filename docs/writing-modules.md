@@ -654,20 +654,29 @@ character comes back cleaned in `onChange`, so compare against the cleaned value
 that differ only by a hidden character end up with the same value, which Heimdall refuses, as no two
 options can share one.
 
-Your module's text isn't cut to fit a cap for you, so keep each string within its cap. The one
-exception is what a user types into a TextField, which Bifrost cuts to `maxLength`. The caps are
-counted in UTF-16 units as a string's `length` counts them, and a module that goes over one is
-paused with "This module was paused because it sent more changes than Bifrost allows." and a line
-in the Event log that says what was wrong and where:
+A text that's only there to be read is then cut to its cap if it's over, so a long answer or name
+doesn't pause your module. The cut ends in "…", never splits an emoji or an accented letter, and
+goes by the caps of the Bifrost your module is running on. The first time it happens to a block's
+text or prop, the module's log gets a line such as "Cut the Card title from 250 to 200 units, the
+most Bifrost takes there. Shorten it yourself to choose what's kept.", which `run.logs` has in a
+test.
 
-| What | Cap |
-| --- | --- |
-| A label, title, placeholder, option, Stat or panel id | 200 units on one line, or 80 for a DiscussButton's title |
-| The text inside a block, and an EmptyState's detail | 8,000 units |
-| A TextField's value | 10,000 units, and `maxLength` is 1 to 10,000, 2,000 when you leave it out |
-| Every string in the module's tree together | 400,000 units |
-| Blocks and text nodes in the tree | 5,000, nested at most 24 deep |
-| Changes in one update of the screen | 20,000 |
+What means something to your module or to Bifrost is never cut, as part of an id, a value or a link
+isn't the same thing, so keep those within their caps yourself. The same goes for a DiscussButton's
+cards, which are what the user would be sending, and for the tree as a whole. The caps are counted
+in UTF-16 units as a string's `length` counts them, and a module that goes over one of these is
+paused with "This module was paused because it sent more changes than Bifrost allows." and a line in
+the Event log that says what was wrong and where:
+
+| What | Cap | Over it |
+| --- | --- | --- |
+| A label, title or placeholder, an option's label, and a Stat's value | 200 units on one line, or 80 for a DiscussButton's title | Cut |
+| The text inside a block, and an EmptyState's detail | 8,000 units | Cut |
+| A panel's id, and an option's value | 200 units on one line | Paused |
+| A TextField's value | 10,000 units, and `maxLength` is 1 to 10,000, 2,000 when you leave it out | Paused, though what the user types is cut to `maxLength` |
+| Every string in the module's tree together | 400,000 units | Paused |
+| Blocks and text nodes in the tree | 5,000, nested at most 24 deep | Paused |
+| Changes in one update of the screen | 20,000 | Paused |
 
 The calls work the other way round: their text is checked rather than cleaned, so Bifrost never
 shows something other than what you sent. A notification's title or body, or a Discuss request's
@@ -728,7 +737,7 @@ The hooks do most of the work:
   person's name from `names`, or `@someone`, `<#C…|name>` becomes `#name`, `<!here>` becomes
   `@here`, `<url|label>` its label, and `&amp;`, `&lt;` and `&gt;` their characters. `names` maps
   user and channel ids to names, such as the ones `useSlackUser` and `useSlackChannels` give. A
-  name can make the text longer than Bifrost sent it, so cut it to fit a `Text`'s 8,000 units.
+  name can make the text longer than Bifrost sent it, and a `Text` cuts what's over its cap.
 - `bifrost.slack.channels()`, `bifrost.slack.history(channel, { limit })`,
   `bifrost.slack.thread(channel, ts)` and `bifrost.slack.user(id)` are the calls underneath, for
   when a hook doesn't fit. A thread is read by its parent's `ts` and gives the parent, then its
