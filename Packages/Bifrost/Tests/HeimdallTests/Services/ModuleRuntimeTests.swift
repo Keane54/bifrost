@@ -1357,6 +1357,29 @@ struct ModuleRuntimeRealHostTests {
         #expect(plain["number"] == .string("1,234,567.891"))
     }
 
+    // A module can put its own function where Intl's is, and the plain calls still go to the one
+    // that was there before its code ran, as JavaScriptCore's own do, both then and once the module
+    // has put Intl's back.
+    @Test func aModulesOwnFormatNeverReachesThePlainCalls() async throws {
+        let probe = Data(
+            """
+            const plain = () => [(1234.5).toLocaleString(), 'a'.localeCompare('b')];
+            const undo = [[Intl.NumberFormat, 'format'], [Intl.Collator, 'compare']].map(
+              ([Made, name]) => {
+                const own = Object.getOwnPropertyDescriptor(Made.prototype, name);
+                Object.defineProperty(Made.prototype, name, { ...own, get: () => () => 7 });
+                return () => Object.defineProperty(Made.prototype, name, own);
+              });
+            const during = plain();
+            for (const each of undo) each();
+            console.log('patched ' + JSON.stringify({ during, after: plain() }));
+            """.utf8)
+        let seen = try await line("patched ", from: probe, locale: "de-DE")
+        let expected = WireValue.array([.string("1.234,5"), .number(-1)])
+        #expect(seen["during"] == expected)
+        #expect(seen["after"] == expected)
+    }
+
     // Everything in this macOS's JavaScriptCore that takes a locale, found by trying each function
     // a module can reach. All of it uses the user's by default, which the test above checks for the
     // methods and this one for Intl, apart from supportedLocalesOf, getCanonicalLocales and

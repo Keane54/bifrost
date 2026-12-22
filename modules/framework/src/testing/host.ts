@@ -58,7 +58,8 @@ export const prelude =
   // the built-in alone, and its handler has no prototype, so nothing a module puts on
   // Object.prototype becomes a trap. A plain number or sort goes to a formatter made on its
   // first use and kept, as JavaScriptCore keeps its own, since one for each call is many
-  // times slower.
+  // times slower. The getters that give its function are read here, before the module's
+  // code runs, so one it puts in their place doesn't change what a plain call gives.
   const { apply, construct } = Reflect;
   const { getCanonicalLocales } = Intl;
   const givesNone = (locales) => {
@@ -92,10 +93,15 @@ export const prelude =
   };
   const localiseAll = () => {
     const { NumberFormat, Collator } = Intl;
+    const get = (Made, name) => Object.getOwnPropertyDescriptor(Made.prototype, name).get;
+    const formatOf = get(NumberFormat, 'format');
+    const compareOf = get(Collator, 'compare');
     let format;
     let compare;
-    const numbers = (value) => (format ??= new NumberFormat(locale).format)(value);
-    const strings = (a, b) => (compare ??= new Collator(locale).compare)(a, b);
+    const numbers = (value) =>
+      (format ??= apply(formatOf, new NumberFormat(locale), []))(value);
+    const strings = (a, b) =>
+      (compare ??= apply(compareOf, new Collator(locale), []))(a, b);
     for (const name of Object.getOwnPropertyNames(Intl)) {
       if (typeof Intl[name].supportedLocalesOf !== 'function') continue;
       const value = localise(Intl, name);

@@ -1260,6 +1260,26 @@ test('theRunsLocaleIsTheModulesDefault', async () => {
   assert.deepEqual(now, own)
 })
 
+// A module can put its own function where Intl's is, and the plain calls still go to the one that
+// was there before its code ran, as JavaScriptCore's own do.
+test('aModulesOwnFormatNeverReachesThePlainCalls', async () => {
+  const code = `
+    for (const [Made, name] of [[Intl.NumberFormat, 'format'], [Intl.Collator, 'compare']]) {
+      const own = Object.getOwnPropertyDescriptor(Made.prototype, name)
+      Object.defineProperty(Made.prototype, name, { ...own, get: () => () => 7 })
+      globalThis['undo' + name] = () => Object.defineProperty(Made.prototype, name, own)
+    }
+    const plain = () => [(1234.5).toLocaleString(), 'a'.localeCompare('b')].join(' ')
+    const during = plain()
+    undoformat()
+    undocompare()
+    console.log(during + ' ' + plain())
+  `
+  const run = runModule(code, { manifest, locale: 'de-DE' })
+  await run.settle()
+  assert.deepEqual(run.logs, ['1.234,5 -1 1.234,5 -1'])
+})
+
 // The harness runs the prelude Bifrost's host runs, so the globals, the timers and the host's own
 // refusal texts are the host's.
 test('thePreludeIsTheHosts', () => {
