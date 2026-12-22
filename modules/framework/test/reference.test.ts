@@ -15,7 +15,7 @@ import { hookCalls, hooksGivenACall } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import * as client from '../src/index.ts'
 import type { Entry, Reference } from '../src/reference/format.ts'
-import { publicNames } from '../src/reference/knowledge.ts'
+import { exportsOf } from '../src/reference/knowledge.ts'
 import * as testing from '../src/testing/index.ts'
 import { readReference, referenceText, sourceOf } from '../tools/reference.ts'
 
@@ -33,6 +33,15 @@ const entry = (id: string): Entry => {
   const found = reference().entries[id]
   assert.ok(found !== undefined, `the reference has no ${id}`)
   return found
+}
+
+// Every name an author can import, from each entry point the package gives.
+function publicNames(): string[] {
+  const text = readFileSync(join(framework, 'package.json'), 'utf8')
+  const { exports } = JSON.parse(text) as { exports: Record<string, string | { types: string }> }
+  const typed = Object.values(exports).filter(each => typeof each !== 'string')
+  assert.equal(typed.length, 4)
+  return typed.flatMap(({ types }) => [...exportsOf(join(framework, types))])
 }
 
 test('itSaysWhichSdkItsFor', () => {

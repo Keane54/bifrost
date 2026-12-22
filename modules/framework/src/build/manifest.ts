@@ -631,17 +631,13 @@ function checkSuggests(fields: Fields) {
   }
 }
 
-/**
- * Checks only a manifest's `requires`, and gives it back as it was. It throws a `ManifestError` for
- * one Bifrost would refuse, and takes a capability this SDK doesn't know.
- */
-// What it takes is an object with 1 to 32 entries, each a capability named in the
-// id shape with a whole number from 1 to 9999. A name Bifrost doesn't know isn't wrong here, as a
-// newer module can need a capability an older Bifrost has never heard of: whether this SDK knows
-// it is a question for the compiler, and whether a host has it is the host's. The count goes
-// first, as the Event log line names every unmet entry, so a huge requires can't make it huge.
-// The first bad entry in code point order is named, with the author's key made printable, as
-// Bifrost names it.
+// Checks only a manifest's requires, for fix and the harness, and gives it back as it was. What it
+// takes is an object with 1 to 32 entries, each a capability named in the id shape with a whole
+// number from 1 to 9999. A name Bifrost doesn't know isn't wrong here, as a newer module can need
+// a capability an older Bifrost has never heard of: whether this SDK knows it is a question for
+// the compiler, and whether a host has it is the host's. The count goes first, as the Event log
+// line names every unmet entry, so a huge requires can't make it huge. The first bad entry in code
+// point order is named, with the author's key made printable, as Bifrost names it.
 export function checkRequires(value: unknown): Requires {
   if (!isObject(value) || Object.keys(value).length === 0) throw new ManifestError('badRequires')
   if (Object.keys(value).length > manifestRules.requiresMost) {

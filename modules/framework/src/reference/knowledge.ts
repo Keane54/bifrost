@@ -35,10 +35,6 @@ const root = join(import.meta.dirname, '..', '..')
 const entryPoints = ['index', 'testing/index', 'build/index', 'release/index']
 const declared = (entry: string) => exportsOf(join(root, 'lib', `${entry}.d.ts`))
 
-// Every name an author can import, for a test to hold the reference to.
-export const publicNames = (): readonly string[] =>
-  entryPoints.flatMap(entry => [...declared(entry)])
-
 // The reference is part of the SDK, so one that isn't there or can't be read is the SDK's fault.
 class ReferenceUnreadable extends Error {
   constructor(why: string) {
@@ -118,7 +114,7 @@ function exported(name: string): boolean {
 
 // The names a declaration file exports, those it passes on from another file included. It only
 // knows the forms tsc writes, which inspect.test.ts holds it to.
-function exportsOf(path: string, seen = new Set<string>()): Set<string> {
+export function exportsOf(path: string, seen = new Set<string>()): Set<string> {
   const names = new Set<string>()
   if (seen.has(path) || !existsSync(path)) return names
   seen.add(path)

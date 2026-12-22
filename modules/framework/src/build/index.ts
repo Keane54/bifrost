@@ -19,7 +19,6 @@ export type {
 } from './manifest.ts'
 export {
   checkManifest,
-  checkRequires,
   ManifestError,
   permissionIds,
   readManifest,
