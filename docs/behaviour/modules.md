@@ -896,14 +896,14 @@ one of them No and cancels a Discuss request. Turning a permission off in Settin
 at once, and turning it back on shows an approval, so the switch only reads On once you've allowed
 it.
 
-Something you take away stays away after a restart even when it can't be saved, as on a full disk,
-because Bifrost deletes the module's stamp before it saves anything (`module-grants` in
-`docs/behaviour/stores.md`). The row then says "Off. Bifrost couldn't save this yet and is trying
-again.", and if Bifrost quits before it can save, the module has nothing allowed after the restart
-until you allow it again. If not even the stamp could be deleted, it says "Off for now, but Bifrost
-couldn't save it, so it may be on again after a restart. Bifrost is still trying." A Slack channel
-you untick says the same of the change, as `slack-read` itself can still be on. The Event log says
-when it couldn't be saved, and again once it has been.
+Bifrost deletes the module's stamp before it saves anything you take away (`module-grants` in
+`docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,
+so a full disk that refuses the save doesn't bring the permission back. The row then says "Off.
+Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, you
+allow the module's other permissions again. If not even the stamp could be deleted, it says "Off for
+now, but Bifrost couldn't save it, so it may be on again after a restart. Bifrost is still trying."
+A Slack channel you untick says the same of the change, as `slack-read` itself can still be on. The
+Event log says when it couldn't be saved, and again once it has been.
 
 ## Calls
 
