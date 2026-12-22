@@ -833,7 +833,8 @@ package final class HeimdallCore {
         -> URL?
     {
         guard record(module.id).grants.has(.slackRead, in: module.manifest),
-            access(to: channel, of: module.id) == .inForce, case .connected(let connection)? = slackService.parts?.account.state
+            access(to: channel, of: module.id) == .inForce,
+            case .connected(let connection)? = slackService.parts?.account.state
         else { return nil }
         return LinkRule.slackURL(
             teamURL: connection.teamURL, channel: channel, ts: ts, thread: thread)

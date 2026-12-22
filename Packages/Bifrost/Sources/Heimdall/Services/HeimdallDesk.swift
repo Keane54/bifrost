@@ -249,7 +249,8 @@ package final class HeimdallDesk {
     @ObservationIgnored private var askers: [Int: CheckedContinuation<ApprovalOutcome, Never>] =
         [:]
     // The code waiting on each channel picker.
-    @ObservationIgnored private var pickers: [Int: CheckedContinuation<PickedChannels?, Never>] = [:]
+    @ObservationIgnored
+    private var pickers: [Int: CheckedContinuation<PickedChannels?, Never>] = [:]
     // The code waiting on each offer to clear a module's data.
     @ObservationIgnored private var clearers: [Int: CheckedContinuation<Bool, Never>] = [:]
     // What runs when the user presses Open link in each link confirm.

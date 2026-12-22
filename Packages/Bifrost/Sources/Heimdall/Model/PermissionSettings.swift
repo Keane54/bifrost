@@ -364,7 +364,8 @@ extension PermissionSettings {
         }
         // Loose channels never named their workspace, so they're none, and the narrower of none and
         // anything is none.
-        if (try? record.container(keyedBy: ChannelSettings.Keys.self))?.contains(.channels) == true {
+        let fields = try? record.container(keyedBy: ChannelSettings.Keys.self)
+        if fields?.contains(.channels) == true {
             slack.workspaces = [:]
         }
         if let loose = Self.loose(HostSettings.self, in: record) {
