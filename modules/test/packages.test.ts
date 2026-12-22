@@ -360,7 +360,7 @@ test('bothPackagesArePublicAndUnlicensed', () => {
     assert.equal(manifest.type, 'module', name)
     assert.deepEqual(manifest.engines, { node: '>=26.13' }, name)
   }
-  const files = ['lib', 'tsconfig.module.json', 'README.md']
+  const files = ['lib', 'tsconfig.module.json', 'AGENTS.md', 'README.md']
   assert.deepEqual((packed.framework as Packed).manifest.files, files)
   assert.deepEqual((packed.create as Packed).manifest.files, ['lib', 'template', 'README.md'])
 })
