@@ -396,10 +396,9 @@ struct ModuleHubSignalTests {
 
     // Right after Slack connects, and as a Disconnect or a sign-out drops what the reader held,
     // each running module that holds slack-read hears its channels in that workspace in an update
-    // that says the connection changed, so it asks again even after a read that failed. One whose
-    // channels are all in another workspace hears it with none named, and one that has chosen none
-    // anywhere hears nothing. A read's own update doesn't say so, and there's none while Slack
-    // isn't connected.
+    // that says the connection changed, so it asks again even after a read that failed. One with no
+    // channels there, or none chosen anywhere, hears it with none named, as its calls get another
+    // answer too. A read's own update doesn't say so, and there's none while Slack isn't connected.
     @Test func connectingTellsEverySlackModule() async throws {
         let rig = try HubRig(afterCode: splitNotes, slack: true)
         defer { rig.remove() }
@@ -417,21 +416,21 @@ struct ModuleHubSignalTests {
         account.onConnect()
         let connected = connectionLine([general, random])
         #expect(await waitUntil { rig.updates() == [connected] })
-        #expect(await rig.barrier("notes", file: "notes.jsonl"))
-        #expect(rig.updates("notes.jsonl").isEmpty)
+        let none = connectionLine([])
+        #expect(await waitUntil { rig.updates("notes.jsonl") == [none] })
         core.setChannels([general], in: "T0EXAMPLE2", module: "notes")
         #expect(await rig.barrier("notes", file: "notes.jsonl"))
-        #expect(rig.updates("notes.jsonl").isEmpty)
+        #expect(rig.updates("notes.jsonl") == [none])
         hub.slackUpdated([general])
         #expect(await waitUntil { rig.updates() == [connected, updateLine([general])] })
         await account.onDisconnect()
         let all = [connected, updateLine([general]), connected]
         #expect(await waitUntil { rig.updates() == all })
-        #expect(await waitUntil { rig.updates("notes.jsonl") == [connectionLine([])] })
+        #expect(await waitUntil { rig.updates("notes.jsonl") == [none, none] })
         hub.slackUpdated([general])
         #expect(await rig.barrier())
         #expect(await rig.barrier("notes", file: "notes.jsonl"))
-        #expect(rig.updates() == all && rig.updates("notes.jsonl") == [connectionLine([])])
+        #expect(rig.updates() == all && rig.updates("notes.jsonl") == [none, none])
     }
 
     // A module in sample mode answers its Slack calls from its file, with the file's channels

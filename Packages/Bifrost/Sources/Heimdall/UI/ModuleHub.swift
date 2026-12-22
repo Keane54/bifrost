@@ -659,12 +659,12 @@ package final class ModuleHub {
     }
 
     // Slack has connected to the workspace, or gone from it. Each running module that holds
-    // slack-read and has channels in any workspace hears so, with the ones it has in this one. A
-    // module whose channels are all in another hears it with none named, as its calls get another
-    // answer now, and never the ids of a workspace that isn't the one that came or went.
+    // slack-read hears so, with the channels it has in this one. A module with none there, or none
+    // anywhere, hears it with none named, as its calls get another answer now, and never the ids of
+    // a workspace that isn't the one that came or went.
     package func slackConnection(_ workspace: String?) {
         guard let core else { return }
-        for id in slackReaders where core.record(id).keepsChannels {
+        for id in slackReaders {
             tellSlack(id, core.record(id).channels(in: workspace), connection: true)
         }
     }

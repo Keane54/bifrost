@@ -1524,8 +1524,9 @@ an `update` signal that names the channels it reads among those that changed, su
 - with `"connection": true` and the channels the module has in that workspace, right after Slack
   connects and once a Disconnect or a sign-out has dropped what the reader held.
 
-It never names a channel of another workspace. A module whose channels are all in another one still
-hears that Slack connected or went, with an empty list, as what its calls get has changed.
+It never names a channel of another workspace. A module with no channels there, or none anywhere,
+still hears that Slack connected or went, with an empty list, as what its calls get has changed, and
+`useSlack` asks again for its channel then whether the update names it or not.
 
 The flags are there because the framework's hooks stop asking after `call-failed` until you press
 Refresh, and only an update that says what the module can read has changed wakes them before that
