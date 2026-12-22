@@ -147,9 +147,12 @@ export function runLater(code: string, { inventory, refuse }: LaterHost) {
     ...environment,
   })
   runInContext(code, context)
-  const { later, __bifrostOnEvent } = context as unknown as {
+  const { later, __bifrostOnEvent, __bifrostOnSignal } = context as unknown as {
     later: Reads
     __bifrostOnEvent(handler: number, value: unknown): void
+    __bifrostOnSignal(name: string, value: unknown): void
   }
+  // Every Bifrost says which panels are open straight after the code, and none is drawn before.
+  __bifrostOnSignal('panels', ['main'])
   return { calls, batches, reads: later, send: __bifrostOnEvent }
 }

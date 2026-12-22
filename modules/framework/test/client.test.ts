@@ -974,18 +974,25 @@ test('theGuidesSampleRecoversFromARefusal', async () => {
     render(<Panels panels={{ main: () => <SessionCount /> }} />)
   `)
   let refusing = true
+  let refuseNow = () => {}
+  const waiting = new Promise<void>(resolve => {
+    refuseNow = resolve
+  })
   const run = runModule(code, {
     manifest: {
       panels: [{ id: 'main' }],
       permissions: [{ id: 'read-sessions', reason: 'Counts your sessions.' }],
     },
-    answer: () => {
+    answer: async () => {
+      await waiting
       if (refusing) throw refusal('too-fast', 'Slow down')
       return []
     },
   })
   const shown = () => run.find('Text').children.join('')
+  await run.settle()
   assert.equal(shown(), 'Loading...')
+  refuseNow()
   await run.settle()
   assert.equal(shown(), "Couldn't read the sessions (too-fast).")
   refusing = false

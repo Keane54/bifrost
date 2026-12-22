@@ -41,9 +41,9 @@ The count is 0 until the saved one has loaded, so the button waits for it, or a 
 over whatever was there.
 
 `main` is a panel named in the module's `bifrost-module.json`, and `Panels` only draws a panel while
-it's open. The module itself only runs while one of its panels is open, so it can't do anything in
-the background. Every block's props are typed from Heimdall's own rules, so your editor shows what
-each block takes. The module's `tsconfig.json` extends the framework's
+it's open, so a closed one never runs. The module itself only runs while one of its panels is open,
+so it can't do anything in the background. Every block's props are typed from Heimdall's own rules,
+so your editor shows what each block takes. The module's `tsconfig.json` extends the framework's
 `@bifrost-modules/module-framework/tsconfig.module.json`, as the scaffold's does, which has the
 built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or Node, so `fetch`,
 `document` or `Math.sumPrecise` is a type error, since a module can't count on any of them. Keep

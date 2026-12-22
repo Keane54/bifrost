@@ -7,10 +7,10 @@ import React from 'react'
 import { test } from 'vitest'
 
 import { Text } from '../src/blocks/blocks.ts'
-import { usePanels } from '../src/client/index.ts'
+import { useFocus, usePanels } from '../src/client/index.ts'
 import { Panels } from '../src/client/panels.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
-import { record } from './harness.ts'
+import { record, settle } from './harness.ts'
 
 const h = React.createElement
 
@@ -43,30 +43,51 @@ test('theDispatcherIsInPlaceAtImport', async () => {
   }
 })
 
-// usePanels is null until the first list, and Panels draws every entry meanwhile, so a Bifrost
-// that never sends one still shows them all.
-test('panelsRendersEveryPanelUntilTheFirstSignal', t => {
+// Until the first list nobody can say which panels are open, so usePanels is null and Panels draws
+// nothing. The list comes straight after the code, so what's drawn first is right, and a panel that
+// isn't open never runs, its effects and the calls in them included.
+test('panelsDrawsNothingUntilTheFirstList', async t => {
   const batches = record()
   const seen: (readonly string[] | null)[] = []
+  const ran: string[] = []
   // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Watcher() {
     seen.push(usePanels())
     return null
   }
-  const entries = {
-    main: () => h(Text, null, 'Main'),
-    detail: () => h(Text, null, 'Detail'),
+  const entry = (name: string) => () => {
+    React.useEffect(() => {
+      ran.push(name)
+    })
+    useFocus(id => ran.push(`${name} heard ${id}`))
+    return h(Text, null, name)
   }
+  const entries = { main: entry('Main'), detail: entry('Detail') }
   const root = createRoot()
   root.render(h(React.Fragment, null, h(Watcher), h(Panels, { panels: entries })))
   t.onTestFinished(() => root.render(null))
+  await settle()
+  assert.deepEqual([seen, batches, ran], [[null], [], []])
 
-  assert.deepEqual(seen, [null])
+  // The host runs what a line leaves on the microtask queue before it takes the next line.
+  hook()?.('panels', ['detail'])
+  await null
+  hook()?.('focus', 'detail')
+  await settle()
   const ops = batches.flat()
-  const panels = ops.flatMap(op => (op[0] === 'create' && op[2] === 'Panel' ? [op[3].id] : []))
-  assert.deepEqual(panels, ['main', 'detail'])
+  assert.deepEqual(
+    ops.flatMap(op => (op[0] === 'create' && op[2] === 'Panel' ? [op[3].id] : [])),
+    ['detail'],
+  )
   assert.deepEqual(
     ops.flatMap(op => (op[0] === 'text' ? [op[2]] : [])),
-    ['Main', 'Detail'],
+    ['Detail'],
+  )
+  assert.deepEqual(
+    [seen, ran],
+    [
+      [null, ['detail']],
+      ['Detail', 'Detail heard detail'],
+    ],
   )
 })

@@ -40,6 +40,7 @@ render(<Panels panels={{ main: () => <Notes />, detail: () => <Detail /> }} />)
 
 Name each entry after a panel in the manifest. `Panels` draws one only while that panel is open, so
 start its timers and calls in an effect and stop them in the clean-up, and they end with the panel.
+Bifrost says which panels are open straight after your code runs, and nothing's drawn before that.
 What you put above `Panels` carries on while any panel is open.
 
 `useFocus` tells you when a panel gets the keyboard focus. It's a moment rather than a state, so a
