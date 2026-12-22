@@ -1777,10 +1777,11 @@ A poll that doesn't say whether a conversation is resolved starts no round on it
 counts as open on the row.
 
 **A push that was cut off** may have reached GitHub, so Bifrost looks for it on the branch first. If
-it's there, that's recorded and the rest goes on. If it isn't, only a click of yours since the start
-sends it again: Apply on its card, Try again, Handle now or Handle Copilot comments. A round that
-starts for any other reason, one that waited in the queue at the quit, or your answer on another
-card, sends the PR's earlier writes first and leaves such a push alone. An Apply's change goes back
+it's there, that's recorded and the rest goes on. If it isn't, only a click of yours after that
+sends it again: Apply on its card, Try again or Handle now. A round that starts for any other
+reason, one that waited in the queue at the quit or while the push stopped, Handle Copilot comments,
+which is about other conversations, or your answer on another card, sends the PR's earlier writes
+first and leaves such a push alone. An Apply's change goes back
 to its card, which says that it isn't on the branch, and the round goes on without it. A round's or
 your own request's waits for Try again. After a poll, an Apply that was cut off goes on before any
 round of the PR starts.
@@ -2222,17 +2223,17 @@ Apply looks on GitHub for the reply first and only posts it when it isn't there.
 replaces that card's proposal keeps the mark on the new one, and a mark the file can't read falls
 back to the card's own time. Second, an outbox that stays is marked as stopped, and the row keeps
 its reason in the tip of its proposals. It then goes on as it is, never planned again, at the next
-Apply of any of its cards (which can also rebuild the change once if the branch moved), at Try again
-once the row offers it again with no proposals left, or in a round you start, and it looks on GitHub
-first as above. Whichever click sends it clears the mark first. An Apply that a quit or Watch GitHub
-off cut off isn't marked, so it goes on by itself after the next poll, but a branch that moved by
-then sends its card out of date, since only a click rebuilds a change. An Apply that was cut off
-during its push and whose change isn't on the branch doesn't go on either, for the same reason as a
-round's fix (see "After a quit"). Its card comes back with "This isn't on the branch now, and
-Bifrost can't tell whether it was removed or never got there.", the Event log gets a line, and Apply
-sends it. When the outbox goes, the
-questions of the proposals that went leave the state, and so do the held refs nothing needs any
-more.
+Apply of any of its cards (which can also rebuild the change once if the branch moved), at Try
+again once the row offers it again with no proposals left, or in a round you start, and it looks on
+GitHub first as above. Whichever click sends it clears the mark first. A round that you'd already
+asked for when the Apply stopped doesn't count as such a click for its push. An Apply that a quit
+or Watch GitHub off cut off isn't marked, so it goes on by itself after the next poll, but a branch
+that moved by then sends its card out of date, since only a click rebuilds a change. An Apply that
+was cut off during its push and whose change isn't on the branch doesn't go on either, for the same
+reason as a round's fix (see "After a quit"). Its card comes back with "This isn't on the branch
+now, and Bifrost can't tell whether it was removed or never got there.", the Event log gets a line,
+and Apply sends it. When the outbox goes, the questions of the proposals that went leave the state,
+and so do the held refs nothing needs any more.
 
 Apply all applies every card that holds a change, a held reply or a ticket edit with its texts, in
 card order, one outbox at a time. Choice and question cards wait for you. A later change meets the

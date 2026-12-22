@@ -1032,6 +1032,7 @@ extension ReviewRounds {
             let ends = await body()
             applies[pr] = nil
             applyItems[pr] = nil
+            if store.state.prs[pr]?.outbox != nil { queue.forgetClick(of: pr) }
             changed()
             queue.wake()
             return ends

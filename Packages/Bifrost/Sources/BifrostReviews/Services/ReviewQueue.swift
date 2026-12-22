@@ -32,8 +32,9 @@ package struct QueuedJob: Sendable, Equatable {
     package var since: Date
     package var trigger: RoundTrigger?
     // True for Handle now and Try again since this start, which also send a push again that a quit
-    // or a lost answer cut off. A job from the file never has it, whatever its saved click was,
-    // since that click may have made the push already.
+    // or a lost answer cut off. Handle Copilot comments is about other conversations, so it isn't
+    // one. A job from the file never has it, whatever its saved click was, since that click may
+    // have made the push already.
     package var isClick: Bool
 
     package init(
@@ -120,6 +121,12 @@ package final class ReviewQueue {
             replaces(jobs[index].trigger)
         else { return }
         jobs[index].trigger = trigger
+    }
+
+    // An Apply or an own request of the PR began a push after the click of its waiting jobs, so
+    // that click says nothing about sending it again.
+    package func forgetClick(of pr: PRKey) {
+        for index in jobs.indices where jobs[index].pr == pr { jobs[index].isClick = false }
     }
 
     // The trigger of the waiting job of the PR and kind, or nil when none waits or it has none.

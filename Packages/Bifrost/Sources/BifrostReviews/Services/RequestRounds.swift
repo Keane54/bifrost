@@ -104,6 +104,7 @@ extension ReviewRounds {
             await own.run(pr)
             if let head = CommitID(polled.headSHA) { await own.endWaiting(pr, head: head) }
             ownRuns[pr] = nil
+            if store.state.prs[pr]?.outbox != nil { queue.forgetClick(of: pr) }
             queue.wake()
         }
     }
@@ -529,7 +530,9 @@ extension ReviewRounds {
         }
         changed()
         queue.add(
-            QueuedJob(pr: pr, kind: .request, since: time, trigger: trigger, isClick: true))
+            QueuedJob(
+                pr: pr, kind: .request, since: time, trigger: trigger,
+                isClick: trigger != .copilot))
     }
 
     // MARK: - The jobs

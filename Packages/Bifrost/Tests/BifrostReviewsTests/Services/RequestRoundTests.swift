@@ -2119,8 +2119,8 @@ extension RequestRoundTests.OwnPushes {
 
     // Bifrost quit during a push of a round, of Try again's own round while it still prepared, or
     // of an own request, and the change isn't on the branch. A round that's still to come sends an
-    // earlier outbox first, but nobody clicked since the start, so it pushes nothing. Try again
-    // does.
+    // earlier outbox first, but nobody clicked since the start, so it pushes nothing. Handle
+    // Copilot comments is about other conversations, so it doesn't either. Try again does.
     @Test(arguments: ["posting", "preparing", "own"])
     func aQueuedRoundDoesntRepeatACutOffPush(_ how: String) async throws {
         let f = try await RequestFixture()
@@ -2201,6 +2201,8 @@ extension RequestRoundTests.OwnPushes {
     }
 
     // The same with an Apply that was cut off, and the round of an answer on another card: queued
+        await rounds.handle(pr, copilot: true)
+        await ended(try #require(rounds.queue.task(of: pr)))
     // before the quit, or asked for now while the Apply waits for a click. The card says that its
     // change isn't on the branch, the round goes on without it, and a click on the card pushes it.
     @Test(arguments: [false, true])
@@ -2278,6 +2280,42 @@ extension RequestRoundTests.OwnPushes {
         }
         #expect(Rows.mine(f.answer, f.store.state).first?.unsentUpdates == true)
         await f.rounds.tryAgain(f.pr)
+    // Handle now waits in the queue while an Apply stops in its push. That click came before the
+    // push, so it doesn't send it again: the round puts the change back on its card and goes on.
+    @Test func aClickBeforeAnApplyStoppedDoesntRepeatItsPush() async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        let (pr, one) = (f.pr, try f.node("PRRT_1"))
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1", "PRRT_2"]))
+        let both = try f.answer(threads: ["PRRT_1", "PRRT_2"])
+        f.rounds.answer = { both }
+        let isReady = f.rounds.queue.isReady
+        f.rounds.queue.isReady = { _ in false }
+        await f.rounds.handle(pr, copilot: false)
+        let source = f.repos.root + "/sources/" + pr.repo.key + ".git"
+        try FileManager.default.moveItem(atPath: source, toPath: source + "-away")
+        _ = await f.rounds.applyProposals(pr, items: [one])
+        try FileManager.default.moveItem(atPath: source + "-away", toPath: source)
+        #expect(
+            f.store.state.prs[pr]?.outbox?.posts.prefix(2).map(\.state) == [.done, .sending])
+        f.rounds.queue.isReady = isReady
+        f.rounds.queue.wake()
+        let round = try #require(f.rounds.queue.task(of: pr))
+        await f.typedTurnWorks(sends: 1)
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        #expect(f.store.state.prs[pr]?.outbox == nil)
+        let question = try #require(f.store.state.prs[pr]?.questions[one])
+        #expect(question.ask == .change(held))
+        #expect(question.line?.hasPrefix(ProposalTexts.notOnBranch) == true)
+        let items = try f.inputItems().compactMap { $0["id"] }
+        try await f.endTurn(
+            result: f.result(items.map { ["id": $0, "outcome": "no-action"] }))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        await f.end()
+    }
+
         let queued = try #require(f.rounds.queue.task(of: f.pr))
         await ended(queued)
         let state = try #require(f.store.state.prs[f.pr])
@@ -4453,15 +4491,20 @@ extension RequestRoundTests.Proposals {
         #expect(asked() == 3 && f.store.state.prs[pr]?.questions[item]?.isQuiet == true)
         await f.poll(watcher)
         #expect(asked() == 3 && f.store.state.prs[pr]?.questions[item]?.isQuiet == true)
-        // A failed round held a PR comment. GitHub has no conversation for it, so one call is all.
+        // A failed round held a PR comment. Once GitHub says that it's no conversation, nothing
+        // asks for it again.
         let comment = try f.node("IC_9")
         await f.store.update { state in
             state.prs[pr]?.lastError = "The session ended."
             state.prs[pr]?.held = [comment]
         }
-        await f.poll(watcher)
-        await f.poll(watcher)
-        #expect(asked() == 4 && f.store.state.prs[pr]?.held == [comment])
+        // An answer that doesn't find it proves nothing, so it's asked for again.
+        for (node, count) in [(.null, 4), ([:], 5), ([:], 5)] as [(JSONValue, Int)] {
+            f.github.answers[ThreadQueries.name] = .success(
+                ReviewData.json(["data": ["nodes": [node]]]))
+            await f.poll(watcher)
+            #expect(asked() == count && f.store.state.prs[pr]?.held == [comment])
+        }
         watcher.stop()
         await f.end()
     }

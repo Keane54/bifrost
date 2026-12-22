@@ -178,4 +178,22 @@ struct ReviewQueueTests {
         #expect(queue.halt(of: second) == nil)
         await queue.waitForEnd()
     }
+
+    // An Apply of the first PR stopped in its push after the click on its waiting job, so the job
+    // runs with no click. The job of another PR keeps its own.
+    @Test func aWaitingJobForgetsItsClick() async throws {
+        let clicks = Recorder<Bool>()
+        let queue = ReviewQueue(maxSessions: 1) { clicks.record($0.isClick) }
+        queue.isReady = { _ in false }
+        for number in 1...2 {
+            var clicked = try job(number, at: Double(number))
+            clicked.isClick = true
+            queue.add(clicked)
+        }
+        queue.forgetClick(of: try pr(1))
+        queue.isReady = { _ in true }
+        queue.wake()
+        await waitUntil { clicks.values.count == 2 }
+        #expect(clicks.values == [false, true])
+    }
 }
