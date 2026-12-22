@@ -27,6 +27,18 @@ export const jobsLimits = Object.freeze({
   jobInput: 24_000,
 })
 
+/** What jobsCalls hands out, with each call's doc. */
+export type JobsCalls = {
+  /**
+   * Runs a job on prompt, with any input in a block of its own, and answers its text, or one JSON
+   * value with json. Hidden characters are taken out of both before they're measured, and a prompt
+   * with nothing left to show is bad-input.
+   */
+  readonly job: (
+    request: { readonly prompt: string; readonly input?: string; readonly json?: boolean },
+  ) => Promise<JobAnswer>
+}
+
 // jobs.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent. A call that came after the framework baseline is
 // only there when support says the host has it, and is left out otherwise, so a module can test for
@@ -34,13 +46,8 @@ export const jobsLimits = Object.freeze({
 export function jobsCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
   support: { readonly has: (wire: string) => boolean },
-) {
+): JobsCalls {
   return Object.freeze({
-    /**
-     * Runs a job on prompt, with any input in a block of its own, and answers its text, or one JSON
-     * value with json. Hidden characters are taken out of both before they're measured, and a
-     * prompt with nothing left to show is bad-input.
-     */
     job: (
       request: { readonly prompt: string; readonly input?: string; readonly json?: boolean },
     ): Promise<JobAnswer> =>

@@ -89,6 +89,27 @@ export type NotesList<P extends keyof NotesListLater = never> = NotesListCall<P>
   ): NotesList<P | Requested<keyof NotesListLater, A>> | undefined
 }
 
+/** What notesCalls hands out, with each call's doc. */
+export type NotesCalls = {
+  /** The notes, newest first, up to limit of them, or with after the ones after it. */
+  readonly list?: NotesList | undefined
+  /** Writes a note with a title on one line, a body and up to eight cards. */
+  readonly write: (
+    title: string,
+    body?: string,
+    options?: { readonly cards?: NoteCard[]; readonly parent?: string; readonly topic?: string },
+  ) => Promise<void>
+  /** Tidies the notes in a state, and answers in text or, with json, one JSON value. */
+  readonly tidy: (
+    request: {
+      readonly prompt: string
+      readonly json?: boolean
+      readonly state?: NoteState
+      readonly topic?: string
+    },
+  ) => Promise<TidyAnswer>
+}
+
 // notes.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent. A call that came after the framework baseline is
 // only there when support says the host has it, and is left out otherwise, so a module can test for
@@ -100,11 +121,10 @@ export function notesCalls(
     readonly has: (wire: string) => boolean
     readonly hasArg: (wire: string, arg: string) => boolean
   },
-) {
+): NotesCalls {
   return Object.freeze({
     ...(support.has('notes.list')
       ? {
-          /** The notes, newest first, up to limit of them, or with after the ones after it. */
           list: withOptions<NotesList>(
             (options?: NotesListOptions): Promise<Note[]> =>
               call('notes.list', { limit: options?.limit, after: options?.after }),
@@ -112,7 +132,6 @@ export function notesCalls(
           ),
         }
       : {}),
-    /** Writes a note with a title on one line, a body and up to eight cards. */
     write: (
       title: string,
       body?: string,
@@ -128,7 +147,6 @@ export function notesCalls(
           topic: options?.topic,
         },
       ).then(done),
-    /** Tidies the notes in a state, and answers in text or, with json, one JSON value. */
     tidy: (
       request: {
         readonly prompt: string

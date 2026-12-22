@@ -15,6 +15,15 @@ export const notifyLimits = Object.freeze({
 
 const done = (): void => undefined
 
+/** What notifyCalls hands out, with each call's doc. */
+export type NotifyCalls = {
+  /**
+   * Shows a notification with a title on one line and a body that can have line breaks. It answers
+   * null when Notifications are off in Settings too.
+   */
+  readonly notify: (title: string, body?: string) => Promise<void>
+}
+
 // notify.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent. A call that came after the framework baseline is
 // only there when support says the host has it, and is left out otherwise, so a module can test for
@@ -22,12 +31,8 @@ const done = (): void => undefined
 export function notifyCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
   support: { readonly has: (wire: string) => boolean },
-) {
+): NotifyCalls {
   return Object.freeze({
-    /**
-     * Shows a notification with a title on one line and a body that can have line breaks. It
-     * answers null when Notifications are off in Settings too.
-     */
     notify: (title: string, body?: string): Promise<void> =>
       call('notify', { title, body }).then(done),
   })

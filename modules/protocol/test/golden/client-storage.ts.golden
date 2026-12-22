@@ -14,6 +14,14 @@ export const storageLimits = Object.freeze({
 
 const done = (): void => undefined
 
+/** What storageCalls hands out, with each call's doc. */
+export type StorageCalls = {
+  /** The value stored under key, or null when there's none. */
+  readonly get: (key: string) => Promise<Json>
+  /** Stores value under key, and a null value removes the key. */
+  readonly set: (key: string, value: Json) => Promise<void>
+}
+
 // storage.json's calls, each made through call under its wire name with only the args Bifrost
 // takes, so a left-out one is dropped rather than sent. A call that came after the framework
 // baseline is only there when support says the host has it, and is left out otherwise, so a module
@@ -21,11 +29,9 @@ const done = (): void => undefined
 export function storageCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
   support: { readonly has: (wire: string) => boolean },
-) {
+): StorageCalls {
   return Object.freeze({
-    /** The value stored under key, or null when there's none. */
     get: (key: string): Promise<Json> => call('storage.get', { key }),
-    /** Stores value under key, and a null value removes the key. */
     set: (key: string, value: Json): Promise<void> =>
       call('storage.set', { key, value }).then(done),
   })

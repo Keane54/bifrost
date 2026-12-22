@@ -181,9 +181,17 @@ test('whatAModuleReadsIsDocumentedWhereItsDeclarationsKeepIt', () => {
     }
     for (const model of models(set === files ? loadSpecs(good) : later.specs)) {
       const text = client(set, model.spec.capability)
-      for (const call of model.calls) {
-        const doc = documented(text, `${call.client.name}: `)
-        assert.equal(doc, call.doc.join(' ').replace(/\s+/g, ' ').trim())
+      // A call's is on the type the factory names, as TypeScript drops the doc of a member it works
+      // out for itself when that's spread in, as one above the baseline is.
+      const type = `${model.pascal}Calls`
+      const members = text.split(`\nexport type ${type} = `)[1]?.split('\n}\n')[0] ?? ''
+      assert.ok(text.includes(`\n): ${type} {\n`), `${type} is what the factory hands out`)
+      for (const { client, doc } of model.calls) {
+        const line = members.includes(`readonly ${client.name}?: `) ? '?: ' : ': '
+        assert.equal(
+          documented(members, `readonly ${client.name}${line}`),
+          doc.join(' ').replace(/\s+/g, ' ').trim(),
+        )
       }
       for (const [name, limit] of clientLimits(model.spec)) {
         if (limit.doc !== undefined) documented(text, `${name}: `)

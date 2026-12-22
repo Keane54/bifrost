@@ -74,6 +74,22 @@ export type UsageSource = 'account' | 'session' | (string & {})
 // call past one is refused rather than cut.
 export const bifrostDataLimits = Object.freeze({})
 
+/** What bifrostDataCalls hands out, with each call's doc. */
+export type BifrostDataCalls = {
+  /**
+   * Your sessions, newest activity first, up to 200 of them and never one Discuss started. A list
+   * too long for one answer comes back cut short rather than refused.
+   */
+  readonly sessions: () => Promise<Session[]>
+  /** Your plan usage, or null until Bifrost has read any. */
+  readonly usage: () => Promise<Usage | null>
+  /**
+   * A row for each service Bifrost checks, with its incidents, as the Service status panel last saw
+   * them.
+   */
+  readonly serviceStatus: () => Promise<ServiceStatus[]>
+}
+
 // bifrost-data.json's calls, each made through call under its wire name with only the args Bifrost
 // takes, so a left-out one is dropped rather than sent. A call that came after the framework
 // baseline is only there when support says the host has it, and is left out otherwise, so a module
@@ -81,19 +97,10 @@ export const bifrostDataLimits = Object.freeze({})
 export function bifrostDataCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
   support: { readonly has: (wire: string) => boolean },
-) {
+): BifrostDataCalls {
   return Object.freeze({
-    /**
-     * Your sessions, newest activity first, up to 200 of them and never one Discuss started. A list
-     * too long for one answer comes back cut short rather than refused.
-     */
     sessions: (): Promise<Session[]> => call('sessions.list'),
-    /** Your plan usage, or null until Bifrost has read any. */
     usage: (): Promise<Usage | null> => call('usage.get'),
-    /**
-     * A row for each service Bifrost checks, with its incidents, as the Service status panel last
-     * saw them.
-     */
     serviceStatus: (): Promise<ServiceStatus[]> => call('serviceStatus.get'),
   })
 }

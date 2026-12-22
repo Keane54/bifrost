@@ -57,6 +57,27 @@ export const notesLimits = Object.freeze({
 
 const done = (): void => undefined
 
+/** What notesCalls hands out, with each call's doc. */
+export type NotesCalls = {
+  /** The notes, newest first, up to limit of them. */
+  readonly list?: ((options?: { readonly limit?: number }) => Promise<Note[]>) | undefined
+  /** Writes a note with a title on one line, a body and up to eight cards. */
+  readonly write: (
+    title: string,
+    body?: string,
+    options?: { readonly cards?: NoteCard[]; readonly parent?: string; readonly topic?: string },
+  ) => Promise<void>
+  /** Tidies the notes in a state, and answers in text or, with json, one JSON value. */
+  readonly tidy: (
+    request: {
+      readonly prompt: string
+      readonly json?: boolean
+      readonly state?: NoteState
+      readonly topic?: string
+    },
+  ) => Promise<TidyAnswer>
+}
+
 // notes.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent. A call that came after the framework baseline is
 // only there when support says the host has it, and is left out otherwise, so a module can test for
@@ -64,16 +85,14 @@ const done = (): void => undefined
 export function notesCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
   support: { readonly has: (wire: string) => boolean },
-) {
+): NotesCalls {
   return Object.freeze({
     ...(support.has('notes.list')
       ? {
-          /** The notes, newest first, up to limit of them. */
           list: (options?: { readonly limit?: number }): Promise<Note[]> =>
             call('notes.list', { limit: options?.limit }),
         }
       : {}),
-    /** Writes a note with a title on one line, a body and up to eight cards. */
     write: (
       title: string,
       body?: string,
@@ -89,7 +108,6 @@ export function notesCalls(
           topic: options?.topic,
         },
       ).then(done),
-    /** Tidies the notes in a state, and answers in text or, with json, one JSON value. */
     tidy: (
       request: {
         readonly prompt: string

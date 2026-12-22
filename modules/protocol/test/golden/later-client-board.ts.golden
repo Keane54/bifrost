@@ -49,6 +49,16 @@ export type BoardCards<P extends keyof BoardCardsLater = never> = BoardCardsCall
   ): BoardCards<P | Requested<keyof BoardCardsLater, A>> | undefined
 }
 
+/** What boardCalls hands out, with each call's doc. */
+export type BoardCalls = {
+  /**
+   * The cards on the board, top first, up to limit of them, which a module can pass any filter to.
+   */
+  readonly cards: BoardCards
+  /** How many cards the board holds, or null before Bifrost has read it. */
+  readonly size: () => Promise<number | null>
+}
+
 // board.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent. A call that came after the framework baseline is
 // only there when support says the host has it, and is left out otherwise, so a module can test for
@@ -60,18 +70,13 @@ export function boardCalls(
     readonly has: (wire: string) => boolean
     readonly hasArg: (wire: string, arg: string) => boolean
   },
-) {
+): BoardCalls {
   return Object.freeze({
-    /**
-     * The cards on the board, top first, up to limit of them, which a module can pass any filter
-     * to.
-     */
     cards: withOptions<BoardCards>(
       (options?: BoardCardsOptions): Promise<BoardCard[]> =>
         call('board.cards', { filter: options?.filter, limit: options?.limit }),
       option => support.hasArg('board.cards', option),
     ),
-    /** How many cards the board holds, or null before Bifrost has read it. */
     size: (): Promise<number | null> => call('board.size'),
   })
 }

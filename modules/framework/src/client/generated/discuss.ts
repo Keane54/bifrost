@@ -27,6 +27,16 @@ export const discussLimits = Object.freeze({
 
 const done = (): void => undefined
 
+/** What discussCalls hands out, with each call's doc. */
+export type DiscussCalls = {
+  /**
+   * Shows a request with a title on one line and up to eight cards the user can copy from. It
+   * answers null as soon as Bifrost has it, before the user does anything, and a module whose
+   * request the user cancelled waits a while before it can ask again.
+   */
+  readonly discuss: (title: string, cards?: DiscussCard[]) => Promise<void>
+}
+
 // discuss.json's calls, each made through call under its wire name with only the args Bifrost
 // takes, so a left-out one is dropped rather than sent. A call that came after the framework
 // baseline is only there when support says the host has it, and is left out otherwise, so a module
@@ -34,13 +44,8 @@ const done = (): void => undefined
 export function discussCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
   support: { readonly has: (wire: string) => boolean },
-) {
+): DiscussCalls {
   return Object.freeze({
-    /**
-     * Shows a request with a title on one line and up to eight cards the user can copy from. It
-     * answers null as soon as Bifrost has it, before the user does anything, and a module whose
-     * request the user cancelled waits a while before it can ask again.
-     */
     discuss: (title: string, cards?: DiscussCard[]): Promise<void> =>
       call('discuss.request', { title, cards: cards as Json | undefined }).then(done),
   })

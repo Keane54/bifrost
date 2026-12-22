@@ -430,7 +430,23 @@ export function tsClient(
         ? ''
         : ' A call with options that came after it has ' +
           'withOptions, which asks support whether the host takes them.'
+    // The factory's type is named rather than left to be worked out, as TypeScript drops the doc of
+    // a member it works out when it's one that's spread in. It's a type alias rather than an
+    // interface, so a spec type of the same name clashes with it.
+    const callsType = `${model.pascal}Calls`
     lines.push(
+      '',
+      ...docComment([`What ${camel}Calls hands out, with each call's doc.`], ''),
+      `export type ${callsType} = {`,
+      ...calls.flatMap(call => [
+        ...docComment(call.doc, '  '),
+        ...callMember(
+          call,
+          above.has(call.wire),
+          later.has(call.wire) ? laterName(model, call) : undefined,
+        ),
+      ]),
+      '}',
       '',
       ...comment(
         [
@@ -452,13 +468,13 @@ export function tsClient(
             '    readonly hasArg: (wire: string, arg: string) => boolean',
             '  },',
           ]),
-      ') {',
+      `): ${callsType} {`,
       '  return Object.freeze({',
     )
     for (const call of calls) {
       const type = later.has(call.wire) ? laterName(model, call) : undefined
       if (!above.has(call.wire)) {
-        lines.push(...docComment(call.doc, '    '), ...clientCall(call, '    ', type))
+        lines.push(...clientCall(call, '    ', type))
         continue
       }
       // Spread in only when the host has it, so the key isn't there at all otherwise, which
@@ -466,7 +482,6 @@ export function tsClient(
       lines.push(
         `    ...(support.has(${tsString(call.wire)})`,
         '      ? {',
-        ...docComment(call.doc, '          '),
         ...clientCall(call, '          ', type),
         '        }',
         '      : {}),',
@@ -645,9 +660,29 @@ function clientCall(call: CallModel, at: string, later?: string): string[] {
   ]
 }
 
-// The function that makes the call, after lead at indent at, with its { } group as the interface
-// named options when there's one, and written out otherwise.
-function callArrow(call: CallModel, at: string, lead: string, optionsType?: string): string[] {
+// A call as the factory's type has it, optional when it came after the baseline, and the type named
+// later when it has later options.
+function callMember(call: CallModel, isLater: boolean, later?: string): string[] {
+  const name = `readonly ${call.client.name}${isLater ? '?' : ''}: `
+  if (later !== undefined) return [`  ${name}${later}${isLater ? ' | undefined' : ''}`]
+  const { params, paramLines } = callParams(call, isLater ? '    ' : '  ')
+  const answer = `Promise<${tsType(call.answer, call)}>`
+  const whole = `(${params.join(', ')}) => ${answer}`
+  const line = isLater ? `  ${name}(${whole}) | undefined` : `  ${name}${whole}`
+  if (line.length <= 100) return [line]
+  if (!isLater) return [`  ${name}(`, ...paramLines, `  ) => ${answer}`]
+  return [
+    `  ${name.trimEnd()}`,
+    ...(whole.length + 8 <= 100
+      ? [`    | (${whole})`]
+      : ['    | ((', ...paramLines, `    ) => ${answer})`]),
+    '    | undefined',
+  ]
+}
+
+// The params a call's function takes, whole and as lines for when they don't fit on one, inside a
+// function at indent at, with its { } group as the type named optionsType when there's one.
+function callParams(call: CallModel, at: string, optionsType?: string) {
   const inner = `${at}  `
   const deeper = `${inner}  `
   const order = clientOrder(call)
@@ -675,6 +710,14 @@ function callArrow(call: CallModel, at: string, lead: string, optionsType?: stri
       )
     }
   }
+  return { params, paramLines, order, positional, group }
+}
+
+// The function that makes the call, after lead at indent at, with its { } group as the interface
+// named options when there's one, and written out otherwise.
+function callArrow(call: CallModel, at: string, lead: string, optionsType?: string): string[] {
+  const inner = `${at}  `
+  const { params, paramLines, order, positional, group } = callParams(call, at, optionsType)
   const sent = order.map(arg => {
     const from = positional.includes(arg)
       ? local(arg.name, clientNames)

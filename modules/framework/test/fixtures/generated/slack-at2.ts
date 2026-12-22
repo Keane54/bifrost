@@ -85,6 +85,24 @@ export type SlackHistory<P extends keyof SlackHistoryLater = never> = SlackHisto
   ): SlackHistory<P | Requested<keyof SlackHistoryLater, A>> | undefined
 }
 
+/** What slackCalls hands out, with each call's doc. */
+export type SlackCalls = {
+  /** The chosen channels Slack still has, in the order the user chose them. */
+  readonly channels: () => Promise<SlackChannel[]>
+  /**
+   * The channel's newest messages, newest first, up to limit of them, or with cursor the ones
+   * before that message, and with since none from before then.
+   */
+  readonly history: SlackHistory
+  /**
+   * A thread by its parent's ts: the parent, then its replies oldest first. A parent Bifrost hasn't
+   * seen in the channel's history is bad-input.
+   */
+  readonly thread: (channel: string, ts: string) => Promise<SlackPage>
+  /** The name of someone who wrote or was mentioned in a chosen channel, or null. */
+  readonly user: (id: string) => Promise<SlackUser | null>
+}
+
 // slack.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent. A call that came after the framework baseline is
 // only there when support says the host has it, and is left out otherwise, so a module can test for
@@ -96,14 +114,9 @@ export function slackCalls(
     readonly has: (wire: string) => boolean
     readonly hasArg: (wire: string, arg: string) => boolean
   },
-) {
+): SlackCalls {
   return Object.freeze({
-    /** The chosen channels Slack still has, in the order the user chose them. */
     channels: (): Promise<SlackChannel[]> => call('slack.channels'),
-    /**
-     * The channel's newest messages, newest first, up to limit of them, or with cursor the ones
-     * before that message, and with since none from before then.
-     */
     history: withOptions<SlackHistory>(
       (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>
         call(
@@ -112,13 +125,8 @@ export function slackCalls(
         ),
       option => support.hasArg('slack.history', option),
     ),
-    /**
-     * A thread by its parent's ts: the parent, then its replies oldest first. A parent Bifrost
-     * hasn't seen in the channel's history is bad-input.
-     */
     thread: (channel: string, ts: string): Promise<SlackPage> =>
       call('slack.thread', { channel, ts }),
-    /** The name of someone who wrote or was mentioned in a chosen channel, or null. */
     user: (id: string): Promise<SlackUser | null> => call('slack.user', { id }),
   })
 }
