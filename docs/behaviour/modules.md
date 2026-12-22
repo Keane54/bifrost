@@ -1441,8 +1441,8 @@ Slack asked Bifrost to slow down." at most once a minute for each method.
 - The same goes when `conversations.info` says a channel isn't public or that Slack doesn't have it,
   and then a read of it is `call-failed` with no request to Slack for as long as that answer is
   kept, an hour at most, or until the picker's list has the channel as public again. A list that was
-  already on its way when Slack said so doesn't count. The Event log says why the channel went quiet,
-  once until Slack says it's public again.
+  already on its way when Slack said so doesn't count. The Event log says why the channel went
+  quiet, once until Slack says it's public again.
 - A module can have at most 20 fetches waiting.
 
 What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the
