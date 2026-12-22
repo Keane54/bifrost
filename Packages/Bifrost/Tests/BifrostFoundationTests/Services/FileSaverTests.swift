@@ -193,7 +193,7 @@ struct SaveQueueTests {
         probe.number = 3
         queue.save(probe)
         #expect(await !queue.saved(1))
-        #expect(await !queue.retryNow())
+        #expect(await queue.retryNow() == nil)
         #expect(try String(contentsOf: file, encoding: .utf8) == unparsed)
         #expect(log.values.count == 1)
         try FileManager.default.removeItem(at: copy)
