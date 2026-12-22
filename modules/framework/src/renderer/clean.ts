@@ -49,9 +49,11 @@ function ruleOf(type: string, key: string): PropRule | undefined {
 
 // The text cut to the most units, with an ellipsis as the last of them, when it's over. What a
 // reader sees as one character, such as an emoji or a letter with its accent, is kept whole or left
-// out, so the cut can come out a little shorter.
-function cutText(text: string, most: number, where: string, onCut: OnCut): string {
-  if (text.length <= most) return text
+// out, so the cut can come out a little shorter. Every Bifrost on the framework baseline has these
+// caps, but a client made against a lower baseline, as the same-bundle tests make, may not know
+// one, and then the text goes as it is.
+function cutText(text: string, most: number | undefined, where: string, onCut: OnCut): string {
+  if (most === undefined || text.length <= most) return text
   const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)
   const cut = `${text.slice(0, characters.containing(most - 1)?.index)}\u{2026}`
   onCut(where, text.length, cut.length)
