@@ -869,6 +869,46 @@ struct ModuleRuntimeTests {
         #expect(await ended(run) == .stopped)
     }
 
+    // A module that stops reading its answers still has every save it sent stored, as only the
+    // router's part of a storage call waits for the one before it. The host fills the outbox by
+    // reading nothing, so no answer can go out until it reads again, and then each goes in order.
+    @Test func aSaveNeverWaitsForAnAnswerToBeSent() async throws {
+        var limits = ModuleLimits.standard
+        limits.outboxLines = 1
+        let storage = try HeldStorage()
+        defer { storage.remove() }
+        storage.gate.openAll()
+        let rig = try Rig(
+            afterCode: FakeModuleHost.waitForFile("go")
+                + FakeModuleHost.lines((1...3).map { storageLine($0, set: "\($0)") })
+                + FakeModuleHost.waitForFile("read"),
+            limits: limits, router: storage.router())
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let events = try (1...3).map(eventAtTheCap)
+        var sent = 0
+        #expect(
+            await waitUntil {
+                while sent < 2, rig.runtime.send(events[sent]) { sent += 1 }
+                return sent == 2
+            })
+        #expect(!rig.runtime.send(events[2]))
+        #expect(rig.make("go"))
+        #expect(await waitUntil { storage.asked == 3 })
+        let kept = try #require(await storage.service.storage(for: manifest.id, while: { true }))
+        #expect(await kept.get("draft") == .number(3))
+        #expect(try rig.fake.received().filter { $0.contains(#""type":"result""#) }.isEmpty)
+
+        #expect(rig.make("read"))
+        #expect(await waitUntil { rig.received(resultLine(3)) })
+        #expect(
+            try rig.fake.received().filter { $0.contains(#""type":"result""#) }
+                == (1...3).map { resultLine($0) })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
     @Test func theFocusSignalNamesThePanel() async throws {
         let rig = try Rig()
         defer { rig.folder.remove() }
