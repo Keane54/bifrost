@@ -1573,8 +1573,8 @@ export class CompilerSession {
   // later ui mends as a use of what that brought (later.ts), and the others as TypeScript gave
   // them. One that's about the type a later prop has until then is in TypeScript's words at the
   // latest ui, as the value is wrong whichever Bifrost it is and asking first wouldn't help. A
-  // directive can hide a use from the first check, and an unused // @ts-expect-error is an
-  // error only while it's there, so for a module with one it's the errors without them that count.
+  // directive can hide a use from the first check, and an unused // @ts-expect-error is an error
+  // only while it's there, so for a module with one it's the errors without them that count.
   #sorted(
     snapshot: Snapshot,
     program: Program<SyntheticProjectId>,
