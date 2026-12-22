@@ -18,8 +18,7 @@ export interface BlockSurface {
   children: string
 }
 
-// The members a surface has only when they aren't empty, so an entry without them has the same
-// canonical text, and so the same fingerprint, as before form 3 of the lock.
+// The members a surface has only when they aren't empty, so only ui's entry says anything of them.
 export interface UISurface {
   blocks?: Record<string, BlockSurface>
   icons?: string[]

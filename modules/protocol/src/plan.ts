@@ -25,7 +25,6 @@ import {
   emptyCoreIntroduced,
   emptyIntroduced,
   entryNarrowing,
-  fingerprint,
   generatedBy,
   historyOf,
   itemText,
@@ -99,20 +98,13 @@ function added(
 function revisionFor<Entry extends { revision: number }>(
   old: Entry | undefined,
   shipped: readonly Shipped<Entry>[],
-  same: (entry: Entry, form: number) => boolean,
-  baseForm: number,
+  same: (entry: Entry) => boolean,
 ): number {
   const newest = shipped.at(-1)
   const highest = Math.max(old?.revision ?? 0, newest?.revision ?? 0)
-  const taken = shipped.some(
-    each => each.revision === old?.revision && !same(each.entry, each.form),
-  )
-  if (old?.revision === highest && !taken && same(old, baseForm)) return highest
-  if (
-    newest?.revision === highest &&
-    old?.revision !== highest &&
-    same(newest.entry, newest.form)
-  ) {
+  const taken = shipped.some(each => each.revision === old?.revision && !same(each.entry))
+  if (old?.revision === highest && !taken && same(old)) return highest
+  if (newest?.revision === highest && old?.revision !== highest && same(newest.entry)) {
     return highest
   }
   return highest + 1
@@ -140,12 +132,7 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
 
   const coreNow = coreSurface(specs.core)
   const coreSha = coreFingerprint(specs.core)
-  const coreRevision = revisionFor(
-    base.core,
-    released.core,
-    entry => entry.sha256 === coreSha,
-    base.lockVersion,
-  )
+  const coreRevision = revisionFor(base.core, released.core, entry => entry.sha256 === coreSha)
   const coreList = coreItems(coreNow)
   const core = {
     revision: coreRevision,
@@ -186,16 +173,12 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
     const old = base.capabilities[name]
     const shipped = shippedBy(released, name)
     const now = { surface: surface(spec, specs.core), policy: policy(spec, specs.core) }
-    const revision = revisionFor(
-      old,
-      shipped,
-      (entry, form) => entry.sha256 === contractSha(now, form),
-      base.lockVersion,
-    )
+    const sha256 = contractSha(now)
+    const revision = revisionFor(old, shipped, entry => entry.sha256 === sha256)
     const items = capabilityItems(now.surface, Object.keys(now.policy.limits))
     capabilities[name] = {
       revision,
-      sha256: fingerprint(spec, specs.core),
+      sha256,
       ...now,
       introduced: historyOf(emptyIntroduced(), items, sinceIn(old?.introduced, shipped, revision)),
     }

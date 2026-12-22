@@ -7,8 +7,8 @@
 // releases.json says which release shipped which revision, and the tags stay the proof: a snapshot
 // only comes from --record-release, which reads the tag's lock, and it never changes after that.
 // One file for each revision rather than each release means a release that changes nothing adds
-// nothing. A snapshot keeps the form of the lock it was written in, lockVersion, and is read
-// through the same upgrades as a lock, so it's never rewritten when the lock's form changes.
+// nothing. A snapshot says which form of the lock it was written in, lockVersion, so a later form
+// can read it as it is and it's never rewritten.
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -36,8 +36,6 @@ export const releasedFolder = 'released'
 // One contract that shipped, with the releases that had it, oldest first.
 export interface Shipped<Entry> {
   readonly revision: number
-  // The form of the lock the entry was written in.
-  readonly form: number
   readonly entry: Entry
   readonly releases: readonly string[]
 }
@@ -96,7 +94,6 @@ export function snapshotsOf(text: string): Map<string, string> {
 
 interface Snapshot {
   name: string
-  form: number
   entry: CoreEntry | LockEntry
 }
 
@@ -115,20 +112,19 @@ function readSnapshot(path: string, text: string): Snapshot {
   if (typeof value !== 'object' || value === null) {
     return fail('needs to be an object with a lockVersion, a name and an entry')
   }
-  const { lockVersion: form, name, entry } = value as Record<string, unknown>
+  const { lockVersion, name, entry } = value as Record<string, unknown>
   if (typeof name !== 'string') return fail('needs the name of the contract it holds')
-  const version = form as number
+  const version = lockVersion as number
   return {
     name,
-    form: version,
     entry: name === 'core' ? readCoreEntry(entry, version, file) : readEntry(entry, version, file),
   }
 }
 
 const isCore = (entry: CoreEntry | LockEntry): entry is CoreEntry => !('policy' in entry)
 
-const shaOf = (entry: CoreEntry | LockEntry, form: number) =>
-  isCore(entry) ? coreSha(entry.surface) : contractSha(entry, form)
+const shaOf = (entry: CoreEntry | LockEntry) =>
+  isCore(entry) ? coreSha(entry.surface) : contractSha(entry)
 
 // What the release table and the snapshots say has shipped, with each way the two don't agree or a
 // snapshot doesn't agree with itself. It only needs the files, so it holds in any clone. A snapshot
@@ -178,15 +174,15 @@ export function readReleased(
       broken.push(...error.problems)
       continue
     }
-    const { entry, form } = found
+    const { entry } = found
     if (found.name !== name || entry.revision !== Number(number)) {
       problem(path, `holds ${found.name} ${entry.revision}, not ${name} ${number}, ${asWritten}`)
       continue
     }
-    if (shaOf(entry, form) !== entry.sha256) {
+    if (shaOf(entry) !== entry.sha256) {
       problem(path, `its sha256 isn't what its surface and policy give, ${asWritten}`)
     }
-    const shipped = { revision: entry.revision, form, releases: row.releases }
+    const shipped = { revision: entry.revision, releases: row.releases }
     if (isCore(entry)) core.push({ ...shipped, entry })
     else {
       capabilities[name] ??= []
@@ -222,21 +218,16 @@ function sorted({ core, capabilities }: Released): Released {
 export function releasedByTags(locks: readonly (readonly [string, Lock])[]): Released {
   const core: Shipped<CoreEntry>[] = []
   const capabilities: Record<string, Shipped<LockEntry>[]> = {}
-  const add = <T extends CoreEntry | LockEntry>(
-    list: Shipped<T>[],
-    entry: T,
-    form: number,
-    release: string,
-  ) => {
+  const add = <T extends CoreEntry | LockEntry>(list: Shipped<T>[], entry: T, release: string) => {
     const place = list.findIndex(each => sameEntry(each.entry, entry))
-    if (place === -1) list.push({ revision: entry.revision, form, entry, releases: [release] })
+    if (place === -1) list.push({ revision: entry.revision, entry, releases: [release] })
     else list[place] = { ...list[place], releases: [...list[place].releases, release] }
   }
   for (const [release, lock] of locks) {
-    add(core, lock.core, lock.lockVersion, release)
+    add(core, lock.core, release)
     for (const [name, entry] of Object.entries(lock.capabilities)) {
       capabilities[name] ??= []
-      add(capabilities[name], entry, lock.lockVersion, release)
+      add(capabilities[name], entry, release)
     }
   }
   return sorted({ core, capabilities })

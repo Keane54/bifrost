@@ -1,7 +1,6 @@
 // Tests what ui.json adds to the specs: the checks on its blocks, icons and signals, what a change
-// to them does to its revision and what's refused, the enums that can gain values, and form 3 of
-// the lock, which holds them, beside form 2, which doesn't. The good fixture has none of them, so
-// each case gives it the spec it needs. Vitest runs this file as it is: pnpm exec vitest run
+// to them does to its revision and what's refused, the enums that can gain values, and how the
+// lock holds them. The good fixture has none of them, so each case gives it the spec it needs. Vitest runs this file as it is: pnpm exec vitest run
 // protocol/test/ui.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,7 +11,7 @@ import { afterAll, describe, test } from 'vitest'
 
 import { loadSpecs, problemLine, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
-import { contractSha, lockText, readEntry, readLock } from '../src/lock.ts'
+import { lockText, readEntry, readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import { releasedByTags } from '../src/released.ts'
@@ -530,42 +529,14 @@ describe('anOpenEnumGrowsAndAClosedOneDoesnt', () => {
   })
 })
 
-describe('formTwoLocksAndSnapshotsStillRead', () => {
-  // The fixture's lock as form 2 had it, which didn't say which limits a module gets, so each entry
-  // had another fingerprint.
-  const older = JSON.parse(goodLockText)
-  older.lockVersion = 2
-  for (const entry of Object.values<Loose>(older.capabilities)) {
-    entry.sha256 = contractSha(entry, 2)
-    for (const limit of Object.values<Loose>(entry.policy.limits)) delete limit.client
-  }
-  const two = JSON.stringify(older)
-
-  test('aLock', () => {
-    const old = readLock(two)
-    // It says it's form 2, as that's what tells the plan it couldn't have the marks.
-    assert.equal(old.lockVersion, 2)
-    // An entry nothing has touched keeps its revision and history, on a base and as a snapshot, and
-    // is written as form 3 has it, marks and all.
-    const plan = planShipped(old, loadSpecs(good))
-    assert.deepEqual(plan.breaches, [])
-    assert.equal(lockText(plan.lock), goodLockText)
-    // In form 3 the marks count, so gaining the same ones there takes a revision.
-    const unmarked = planLock({ ...old, lockVersion: 3 }, loadSpecs(good)).lock.capabilities
-    assert.equal(unmarked.slack.revision, old.capabilities.slack.revision + 1)
-  })
-
-  test('anEntryOnItsOwn', () => {
-    const { slack } = JSON.parse(two).capabilities
-    assert.deepEqual(readEntry(slack, 2, 'snapshot.json'), slack)
-    assert.throws(() => readEntry(slack, 1, 'snapshot.json'), /snapshot\.json: lockVersion/)
-  })
-
-  test('formTwoHasNoBlocks', () => {
-    assert.throws(
-      () => readEntry(locked.capabilities.ui, 2, 'snapshot.json'),
-      /isn't a member form 2 has/,
-    )
+// No base and no tag has a lock of another form, so one that says so was never written by this.
+describe('onlyTodaysFormOfTheLockReads', () => {
+  const wanted = /lockVersion: needs to be 3, the form of the lock this generator reads$/
+  test.each([2, 4, '3', undefined])('%s', version => {
+    const other = { ...JSON.parse(goodLockText), lockVersion: version }
+    assert.throws(() => readLock(JSON.stringify(other)), wanted)
+    const { slack } = locked.capabilities
+    assert.throws(() => readEntry(slack, version as number, 'snapshot.json'), wanted)
   })
 
   test('anEmptyMemberIsRefused', () => {

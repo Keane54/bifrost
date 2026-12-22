@@ -25,7 +25,6 @@ import { afterAll, describe, test } from 'vitest'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
 import {
-  contractSha,
   coreFingerprint,
   fingerprint,
   limitText,
@@ -1929,16 +1928,10 @@ test('aMissingOrBrokenLockIsAnError', () => {
   const whole = JSON.parse(lockedText)
   delete whole.lockVersion
   writeFileSync(path, JSON.stringify(whole))
-  fails(
-    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
-      'reads',
-  )
+  fails('wire.lock.json: lockVersion: needs to be 3, the form of the lock this generator reads')
   whole.lockVersion = 1
   writeFileSync(path, JSON.stringify(whole))
-  fails(
-    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
-      'reads',
-  )
+  fails('wire.lock.json: lockVersion: needs to be 3, the form of the lock this generator reads')
   whole.lockVersion = 3
   delete whole.core
   writeFileSync(path, JSON.stringify(whole))
@@ -2032,9 +2025,7 @@ test('theRealLockKeepsTheSeed', () => {
   for (const [, name, revision, sha256] of rows) {
     const entry = name === 'core' ? lock.core : lock.capabilities[name]
     assert.ok(entry !== undefined, name)
-    // The seed is form 2, which didn't say which limits a module gets, so it's compared as that.
-    const now = 'policy' in entry ? contractSha(entry, 2) : entry.sha256
-    if (now === sha256) assert.equal(entry.revision, Number(revision), name)
+    if (entry.sha256 === sha256) assert.equal(entry.revision, Number(revision), name)
     else assert.ok(entry.revision > Number(revision), name)
   }
   const jobs = lock.capabilities.jobs.introduced

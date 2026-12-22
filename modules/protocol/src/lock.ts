@@ -56,19 +56,11 @@ import {
 
 export const generatedBy = 'node modules/protocol/generate.ts'
 
-// The form of wire.lock.json this generator writes. readLock reads each older form in upgrades too
-// and gives it back as this one, and a lock that says any other fails with that number rather than
-// being misread. Form 2 took the revisions and the history of each item out of the specs and into
-// the lock, with each capability's policy beside its surface. Form 3 added blocks, icons, signals
-// and open enums, each left out while it's empty, and says which limits a module gets. contractSha
-// can still work a fingerprint out the way form 2 did, without those marks, so an entry nothing has
-// touched keeps its revision. A later form has to leave a way to do the same, or every entry would
-// take the next revision.
+// The form of wire.lock.json, the only one the generator writes or reads, as no base and no tag has
+// another. A lock that says any other fails with that number rather than being misread. Once a
+// release has shipped this form, a later one has to read it too, from data to data, and work its
+// fingerprints out as they were, or every entry would take the next revision.
 export const lockVersion = 3
-
-// How an entry of each older form is turned into one of today's, from data to data, as nothing from
-// an old commit is ever run. A form 2 entry is a form 3 one without the members form 3 added.
-const upgrades: Readonly<Record<number, (entry: Json) => Json>> = { 2: entry => entry }
 
 export interface Lock {
   generatedBy?: string
@@ -234,8 +226,7 @@ function surfaceLimit(limit: Limit): SurfaceLimit {
 
 // A spec's own limit as policy keeps it: as the surface keeps a limit, whether it's only for review
 // and whether the host hands it to a module, which sizes what it sends by it, so a change of any of
-// them shows, and a change of value is read the way the limit means it. Form 2 of the lock didn't
-// say which limits a module gets.
+// them shows, and a change of value is read the way the limit means it.
 export type PolicyLimit = SurfaceLimit & { reviewOnly?: true; client?: true }
 
 function policyLimit(limit: Limit): PolicyLimit {
@@ -353,20 +344,9 @@ function canonical(value: Json): string {
 export const fingerprint = (spec: Spec, core: Core = emptyCore): string =>
   contractSha({ surface: surface(spec, core), policy: policy(spec, core) })
 
-// The same worked out from an entry's own surface and policy, as an entry of the given form of the
-// lock had it. Form 2 didn't record which limits a module gets, so the marks are left out for it,
-// and an entry that only gained them there is still the one it was.
-export function contractSha(
-  { surface, policy }: Pick<LockEntry, 'surface' | 'policy'>,
-  form: number = lockVersion,
-): string {
-  const limits = entries(policy.limits, limit => {
-    if (form > 2) return limit
-    const { client: _client, ...rest } = limit
-    return rest
-  })
-  return sha256({ surface: unordered(surface), policy: { ...policy, limits } })
-}
+// The same worked out from an entry's own surface and policy.
+export const contractSha = ({ surface, policy }: Pick<LockEntry, 'surface' | 'policy'>): string =>
+  sha256({ surface: unordered(surface), policy })
 
 const sha256 = (parts: object): string =>
   createHash('sha256')
@@ -471,9 +451,8 @@ export interface Item {
 // enum, a field under its type, a prop under its block, a choice's value under its block and prop,
 // and a signal's key under the signal.
 const ownedMembers = new Set(['args', 'enums', 'fields', 'props', 'choices', 'signalKeys'])
-// The members form 3 of the lock added, which are only there when they hold something.
-const laterSurface = ['openEnums', 'blocks', 'icons', 'signals']
-const laterHistory = ['blocks', 'props', 'choices', 'icons', 'signals', 'signalKeys']
+// The members of an entry's history that are only there when they hold something.
+const optionalHistory = ['blocks', 'props', 'choices', 'icons', 'signals', 'signalKeys']
 
 export const emptyIntroduced = (): Introduced => ({
   calls: {},
@@ -628,7 +607,7 @@ function isCallSurface(value: Json): boolean {
 type Member = [(value: Json | undefined) => boolean, string]
 type Members<T> = Record<keyof T, Member>
 
-// A member form 3 added, which can be missing but never empty, so there's one way to write a lock.
+// A member that can be missing but never empty, so there's one way to write a lock.
 const orLeftOut =
   (fits: (value: Json) => boolean) =>
   (value: Json | undefined): boolean =>
@@ -762,8 +741,7 @@ const failIn =
 
 // Reads a wire.lock.json, the checkout's or a base's as file names it, or throws a SpecError
 // saying what's wrong with it. A lock that's missing or broken is never read as empty, as that
-// would let any change to a spec through. A lock of an older form comes back with today's entries,
-// and its lockVersion stays the form it was written in, which says what it couldn't record.
+// would let any change to a spec through.
 export function readLock(text: string, file = 'wire.lock.json'): Lock {
   const fail: Fail = failIn(file)
   let value: unknown
@@ -785,20 +763,20 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     capabilities: Object.fromEntries(
       Object.entries(lock.capabilities).map(([name, raw]) => [
         name,
-        entryOf(raw, lock.lockVersion, ['capabilities', name], file),
+        entryOf(raw, ['capabilities', name], file),
       ]),
     ),
   }
 }
 
-// Reads one capability's entry on its own, as a lock of the form lockVersion holds it, and gives
-// it back as one of today's, or throws a SpecError as readLock does.
+// Reads one capability's entry on its own, from a file that says which form of the lock it's in, or
+// throws a SpecError as readLock does.
 export function readEntry(value: unknown, version: number, file: string): LockEntry {
   checkForm(version, file)
-  return entryOf(value, version, ['entry'], file)
+  return entryOf(value, ['entry'], file)
 }
 
-// The same for the core's entry, which every form so far has held alike.
+// The same for the core's entry.
 export function readCoreEntry(value: unknown, version: number, file: string): CoreEntry {
   checkForm(version, file)
   return coreEntryOf(value, ['entry'], file)
@@ -819,36 +797,29 @@ function coreEntryOf(raw: unknown, path: Path, file: string): CoreEntry {
 
 function checkForm(version: unknown, file: string): void {
   if (version === lockVersion) return
-  if (typeof version === 'number' && Object.hasOwn(upgrades, version)) return
-  const forms = [...Object.keys(upgrades), lockVersion].join(' or ')
-  failIn(file)(['lockVersion'], `needs to be ${forms}, the forms of the lock this generator reads`)
+  failIn(file)(
+    ['lockVersion'],
+    `needs to be ${lockVersion}, the form of the lock this generator reads`,
+  )
 }
 
-function entryOf(raw: unknown, version: number, path: Path, file: string): LockEntry {
-  const fail: Fail = failIn(file)
-  // Form 2 had none of the later members, so one in it was written by hand.
-  const later = version === 2 ? [] : laterHistory
-  if (version === 2 && isObjectJson(raw as Json)) {
-    const surface = (raw as { [key: string]: Json }).surface
-    const early = laterSurface.find(key => isObjectJson(surface) && Object.hasOwn(surface, key))
-    if (early !== undefined) fail([...path, 'surface', early], "isn't a member form 2 has")
-  }
+function entryOf(raw: unknown, path: Path, file: string): LockEntry {
   checkEntry(
     path,
     raw as Json,
-    fail,
+    failIn(file),
     [
       ['surface', surfaceMembers],
       ['policy', policyMembers],
     ],
     Object.keys(emptyIntroduced()),
-    later,
+    optionalHistory,
     entry => {
       const { surface, policy } = entry as unknown as LockEntry
       return capabilityItems(surface, Object.keys(policy.limits))
     },
   )
-  return (upgrades[version] ?? (entry => entry))(raw as Json) as unknown as LockEntry
+  return raw as LockEntry
 }
 
 // Checks an entry's revision and fingerprint, each of its parts with each member as the part's

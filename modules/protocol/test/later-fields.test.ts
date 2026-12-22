@@ -156,7 +156,7 @@ describe('aLaterFieldHasToGiveASample', () => {
     })
     const { slack } = planLock(later.lock, specs).lock.capabilities
     assert.equal(slack.revision, later.lock.capabilities.slack.revision)
-    assert.equal(contractSha(slack, 3), later.lock.capabilities.slack.sha256)
+    assert.equal(contractSha(slack), later.lock.capabilities.slack.sha256)
   })
 
   // Nothing a type came in with can be missing from it, so a whole new type needs no values.

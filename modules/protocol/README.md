@@ -289,11 +289,10 @@ a new one comes in at the new revision, which is where the docs' "since" notes c
 running the generator again changes nothing, taking the whole change back gives the base's lock
 back byte for byte, and a branch that's behind is planned against where it left main.
 
-The lock's own form is its `lockVersion`, 3 today. The generator still reads form 2, which had no
-blocks, icons, signals or open enums and didn't say which limits a module can read. An entry that
-hasn't changed since form 2 is compared without those marks, so it keeps its revision and gets the
-marks and a new fingerprint. An older form is turned into today's as data, and nothing from an old
-commit is ever run.
+The lock's own form is its `lockVersion`, 3 today, and the generator reads no other, as no base and
+no tag has one. A later form has to go on reading this one once a release has shipped it, as data
+and without running anything from an old commit, and an entry nobody has changed has to keep its
+revision.
 
 ### What earns a revision
 
@@ -440,17 +439,18 @@ two of its enums, while every other revision stayed as it was. This is its SHA-2
 `75faf8b0d512755e482023b0ebcc00b941d6a1f2cc3e5feff23bc62a42855406`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
-reviewed. These are the entries of the seed as 17 December left it, by revision and fingerprint:
+reviewed. These are the entries of the seed as 17 December left it, by revision and by the
+fingerprint the lock gives them in its form today:
 
 | Entry | Revision | Fingerprint |
 | --- | --- | --- |
 | core | 1 | `bbd0c6ee225fa40a1bbeb50ee3efd2d9b27352681abd72397667f376eea5280d` |
-| storage | 1 | `447d42ad6bdb3ed641de2bdaae3d6b3cbef7b089fb944e2daf740341d6d4dc86` |
-| notify | 1 | `776aa928b5e864ed4d7263138a44ddf294d16163499e73ab08c5625535213bfa` |
+| storage | 1 | `118ac4e0025f036cae10d97506d141c469dd426c10922036e94c3479a163285b` |
+| notify | 1 | `69d7b2c14a51e6a142649b4a2429d3e4ebd655ad4ad3709dbe75bf039a4a45d3` |
 | bifrost-data | 1 | `bc80815e8d7d972bce0063ca48f1b503ec344cb05266d5fa30718e582ccdfe7d` |
-| jobs | 2 | `9496f0c8aeea4167cf7baadcc6c0282e5586e04c718c4e6b19b0a946befef99c` |
-| discuss | 1 | `c3bf97b0685b1a54a79502d646ffcc2252bac8f438d6f1e77112a5dec6c5179d` |
-| slack | 1 | `87cd3f6ed50e9bb2e1c555e5218edf63184c0718e144dcb600a8a59befd51740` |
+| jobs | 2 | `1d09014b82db9535912127fcefef8586544d3e6973d4fb3782fc85d2720f4654` |
+| discuss | 1 | `7d956e961fbcdef8793d7f6606258649a038d115fc1cce644b7f2de6c7227920` |
+| slack | 1 | `b1f99028cbd76f0f3fbc8c6d89c7b4f8d7335431e7b41123971e3665971c290a` |
 | links | 1 | `a4619a1f8fd2c6fdb994a0ca748e163148cdbd3d49d7f0c1396248340148db74` |
 
 A test holds the lock to this table for good: an entry whose fingerprint is still the seed's still

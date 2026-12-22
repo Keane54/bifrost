@@ -481,8 +481,8 @@ test('aBaseGitCantReadIsAnError', () => {
     (error: unknown) =>
       error instanceof SpecError &&
       error.message ===
-        `modules/protocol/wire.lock.json at ${broken.slice(0, 12)}: lockVersion: needs to be 2 ` +
-          'or 3, the forms of the lock this generator reads',
+        `modules/protocol/wire.lock.json at ${broken.slice(0, 12)}: lockVersion: needs to be 3, ` +
+          'the form of the lock this generator reads',
   )
 })
 
