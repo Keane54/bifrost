@@ -1409,11 +1409,11 @@ Save.
   to 10 pages, and it's kept for 10 minutes. One that hasn't come within 30 s, or that Slack
   failed, says "Bifrost couldn't load your channels from Slack, so try again in a minute." with
   Try again.
-- With Slack not connected it says "Connect Slack in Settings > Modules first." with Open Settings,
 - The workspace's name comes with the list, from the sign-in the list was asked for with, so it's
   never one workspace's name over another's channels. It's the name Slack gave at that sign-in, so a
   workspace that's been renamed since shows its new one the next time you connect. With no name it
   shows the workspace's id.
+- With Slack not connected it says "Connect Slack in Settings > Modules first." with Open Settings,
   and the list loads by itself once Slack connects.
 - Your ticks belong to the workspace the list came from. A list from another one starts them again
   from what the module reads there, and a Save keeps them under the workspace you ticked them in,
@@ -1492,13 +1492,13 @@ you go back within the time. The spacing in the table stays the same across a ch
   hour at most, or until the picker's list has the channel as public again. A list that was
   already on its way when Slack said so doesn't count. The Event log says why the channel went
   quiet, once until Slack says it's public again.
-- A channel that's gone or isn't public any more is `channel-not-readable` to a module that has it
 - When Slack has said `channel_not_found`, or that a channel isn't public, that one channel also
   leaves the picker's list Bifrost is keeping for that workspace, with no request and no change to
   the rest or to how long it's kept. It's back once Slack lets Bifrost read it, or a list asked for
   after that has it. Slack being down or slow, a sign-in or a missing permission, or a code Bifrost
   doesn't know isn't Slack saying no, so the list stays as it was. A picker that's already open
   shows the change the next time it loads.
+- A channel that's gone or isn't public any more is `channel-not-readable` to a module that has it
   ticked, for its messages and its threads, rather than `call-failed`, so the framework's hooks take
   the old page off the screen instead of keeping it beside a retry that can't work. It comes when
   Slack says `channel_not_found` or a lookup didn't show the channel's public, and it doesn't say
@@ -1543,8 +1543,10 @@ still hears that Slack connected or went, with an empty list, as what its calls 
 The flags are there because the framework's hooks stop asking after `call-failed` until you press
 Refresh, and only an update that says what the module can read has changed wakes them before that
 (`modules/framework/guides/slack.md`). A module in sample mode never hears an update, and one that a
-full outbox turns away isn't sent again, which is why the framework asks again by itself while a
-page is pending.
+full outbox turns away isn't sent again, so an update can be lost. The framework asks again by
+itself while a page is pending. Anything else its hooks hold, such as a page of a channel you've
+just unticked, stays on screen until they next ask: at a Refresh, a reload or the next change. The
+module can't read anything new from that channel meanwhile, as Bifrost has already taken it away.
 
 ### The Event log
 

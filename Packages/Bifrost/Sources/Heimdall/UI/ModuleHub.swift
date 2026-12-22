@@ -682,8 +682,9 @@ package final class ModuleHub {
     // notice and isn't in sample mode, with "connection": true when Slack has connected or gone
     // and "chosen": true when the user has changed its channels or slack-read, as either changes
     // what it can read, so the framework's hooks ask again even after a read that failed. One
-    // that a full outbox turns away isn't sent again, so the framework asks again by itself while
-    // a page is pending.
+    // that a full outbox turns away isn't sent again. The framework asks again by itself while a
+    // page is pending, and anything else its hooks hold stays until they next ask, at a Refresh, a
+    // reload or the next change. What the module may read has changed by then all the same.
     private func tellSlack(
         _ id: String, _ channels: [String], connection: Bool = false, chosen: Bool = false
     ) {
