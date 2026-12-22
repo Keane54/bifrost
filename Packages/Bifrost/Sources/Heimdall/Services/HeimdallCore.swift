@@ -524,6 +524,9 @@ package final class HeimdallCore {
         return store?.capInAllUnsaved ?? false
     }
 
+    // False when heimdall.json couldn't be read, as then nothing's saved and nothing tried again.
+    package var canSave: Bool { store?.canSave ?? true }
+
     // The cap on every module's jobs together. One Settings wouldn't take is ignored, and nil is
     // the standard. Lowering it ends no job that's running, but a waiting one ends at its turn.
     package func setDailyCapInAll(_ cap: Int?) {
@@ -656,13 +659,18 @@ package final class HeimdallCore {
 
     // Waits until every forget has finished, each service has flushed, so each storage's newest
     // values are on disk, and heimdall.json holds the newest records, changes made before it
-    // opened included, so a quit keeps them. One that couldn't be saved gets one more try.
+    // opened included, so a quit keeps them. One that couldn't be saved gets one more try, and a
+    // change made while that goes on has a save of its own, which this waits for in turn.
     func waitForWrites() async {
         if !pending.isEmpty { _ = await openedStore() }
         for task in forgetting.values { await task.value }
         for service in everyService { await service.flush() }
-        await lastSave?.value
-        await store?.retryNow()
+        var saved: Task<Void, Never>?
+        repeat {
+            saved = lastSave
+            await saved?.value
+            await store?.retryNow()
+        } while lastSave != saved
     }
 
     // MARK: For the services
@@ -925,6 +933,12 @@ package final class HeimdallCore {
             saidUnsaved.insert(id)
             let text = TakenText.unsaved(on: on, afterRestart: now?.state == .stuck)
             log("\(id): \(text)")
+        case .stuckUntilQuit:
+            saidUnsaved.insert(id)
+            log("\(id): \(TakenText.unsaved(on: on, afterRestart: true, trying: false))")
+        case .untilQuit:
+            saidUnsaved.insert(id)
+            log("\(id): \(TakenText.untilQuit)")
         case .saving: break
         case nil:
             if saidUnsaved.remove(id) != nil { log("\(id): \(TakenText.saved(on: on))") }
@@ -993,26 +1007,33 @@ package final class HeimdallCore {
 // The Event log's lines about something taken from a module: a permission, or, while the
 // permission itself is still on, a channel, part of its daily cap or the model it had.
 private enum TakenText {
-    static func unsaved(on: Bool, afterRestart: Bool) -> String {
-        switch (on, afterRestart) {
+    // trying is false when there's no save to try again, which only the restart lines know of.
+    static func unsaved(on: Bool, afterRestart: Bool, trying: Bool = true) -> String {
+        let still = trying ? " Bifrost is still trying." : ""
+        return switch (on, afterRestart) {
         case (false, false):
             "Bifrost couldn't save a permission that was taken away. It stays off, and Bifrost "
                 + "is trying again."
         case (false, true):
             "Bifrost couldn't save a permission that was taken away, so it may be on again after a "
-                + "restart. Bifrost is still trying."
+                + "restart.\(still)"
         case (true, false):
             "Bifrost couldn't save a change to what this module may do. It still applies, and "
                 + "Bifrost is trying again."
         case (true, true):
-            "Bifrost couldn't save a change that lets this module do less, so it may be undone "
-                + "after a restart. Bifrost is still trying."
+            "Bifrost couldn't save a change to what this module may do, so it may be undone after "
+                + "a restart.\(still)"
         }
     }
 
+    // When nothing can be saved for as long as Bifrost runs.
+    static let untilQuit =
+        "Bifrost can't save what this module may do, so this change applies until Bifrost quits, "
+        + "and then the module asks again."
+
     static func saved(on: Bool) -> String {
         on
-            ? "The change that lets this module do less is saved now."
+            ? "The change to what this module may do is saved now."
             : "The permission that was taken away is saved now."
     }
 }

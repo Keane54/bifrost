@@ -384,8 +384,18 @@ builds through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, and the
 the one in its own `Contents/Helpers`. A Bifrost Dev whose host hasn't been built yet shows "This
 build has no module host. Run scripts/build-module-host.sh, then open Bifrost Dev again." instead,
 and a Release app whose host has gone missing "This copy of Bifrost is missing its module host, so
-download Bifrost again to use modules." Either way the search leaves the section out, and Bifrost
-never opens or creates the files described below.
+download Bifrost again to use modules."
+
+Only one copy of Bifrost at a time runs modules on a support folder (`Modules/.lock` in
+`docs/behaviour/stores.md`). A second one shows "Modules were running in another copy of Bifrost
+when this one opened. Quit that one if it's still open, then open this one again to use them here."
+When Bifrost can't take that lock at all it shows "Modules are off in this copy of Bifrost, as it
+couldn't check whether another one is running them. Put that right, then open this one again to use
+them here." and then the reason, such as "Cannot lock /path/Modules/.lock: Permission denied."
+
+In all four cases a module's panel in a saved layout gives the same reason, the search
+leaves the section out, and Bifrost never opens or creates the files described below, apart from
+the lock.
 
 ### Slack
 
@@ -505,7 +515,8 @@ module doesn't take its jobs off it. Both are kept in `heimdall.json`
 
 A new cap counts straight away, but while Bifrost can't save it a second line under the row says
 "Bifrost couldn't save this change, so it may be undone after a restart. Bifrost is still trying.",
-as a module's own row does. It goes once the cap has saved.
+as a module's own row does. It goes once the cap has saved. When Bifrost couldn't read
+`heimdall.json` there's no later try, so the line leaves out "Bifrost is still trying."
 
 ### Developer mode
 

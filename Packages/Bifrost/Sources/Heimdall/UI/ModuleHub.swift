@@ -8,6 +8,9 @@ import Observation
 package struct ModuleHubConfig: Sendable {
     // The module host, or nil in a build that has none, where no module can run.
     package var hostPath: String?
+    // Why there's no host, which a module's panel says in place of its own notices, or nil when
+    // nobody gave a reason.
+    package var hostProblem: String?
     // The support folder that holds Modules/dev-modules.json.
     package var storeFolder: URL
     package var limits: ModuleLimits
@@ -22,12 +25,14 @@ package struct ModuleHubConfig: Sendable {
     package var storeLog: any StoreLog
 
     package init(
-        hostPath: String?, storeFolder: URL, limits: ModuleLimits = .standard,
+        hostPath: String?, hostProblem: String? = nil, storeFolder: URL,
+        limits: ModuleLimits = .standard,
         environment: @escaping @Sendable () -> HostEnvironment = { .current },
         health: @escaping @Sendable (HealthEvent) -> Void = { _ in },
         inventory: HostInventory = .current, storeLog: any StoreLog = SystemStoreLog()
     ) {
         self.hostPath = hostPath
+        self.hostProblem = hostProblem
         self.storeFolder = storeFolder
         self.limits = limits
         self.environment = environment
@@ -882,9 +887,11 @@ package final class ModuleHub {
 
     // What the module's panels say across the top, or nil while it runs as it should. A panel of
     // an id on neither list says so once both lists have opened and Developer mode is known, as
-    // until then either could still bring the module.
+    // until then either could still bring the module. Without a host neither can, so the reason
+    // there isn't one shows straight away.
     package func notice(of id: String) -> ModuleNotice? {
         if entry(id) != nil { return sessions[id]?.notice }
+        if !isAvailable, let reason = config.hostProblem { return .noHost(reason) }
         guard storeOpen, installedOpen, developerOn != nil else { return nil }
         let held = (installed?.held ?? []) + heldDevModules
         if case .incompatible(let incompatibility)? = held.first(where: { $0.id == id })?.why {

@@ -55,13 +55,17 @@ private final class ShellScope {
     // never the real temporary folder, and leftJob leaves a job's folder in this home's job root
     // before the shell starts, as a quit in the middle of a job would. layoutMode: the layout
     // saved in ui-state.json before the shell is made. headless false gives a test home's normal
-    // window, whose show is a no-op here, so it shows without ever becoming key.
+    // window, whose show is a no-op here, so it shows without ever becoming key. starting changes
+    // the start before the shell is made from it, as the app does to lock the modules' files.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
         clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
         moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
         notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
-        layoutMode: LayoutMode = .panels, headless: Bool = true
+        layoutMode: LayoutMode = .panels, headless: Bool = true,
+        starting: @MainActor (Shell.Start, AppServices) async throws -> Shell.Start = { start, _ in
+            start
+        }
     ) async throws {
         UITestApp.prepare()
         fake = try FakeClaude()
@@ -98,14 +102,14 @@ private final class ShellScope {
             try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
             try Data("left".utf8).write(to: job.appending(path: "left.txt"))
         }
+        let start = Shell.Start(
+            title: "Bifrost Dev", testHome: true, headless: headless, debugBuild: false,
+            environment: environment, moduleHost: moduleHost,
+            moduleHostProblem: moduleHostProblem, temporaryFolder: temporary)
         shell = Shell(
-            start: Shell.Start(
-                title: "Bifrost Dev", testHome: true, headless: headless, debugBuild: false,
-                environment: environment, moduleHost: moduleHost,
-                moduleHostProblem: moduleHostProblem,
-                temporaryFolder: temporary),
-            services: services, uiStore: uiStore, windowStore: windowStore,
-            keys: KeyMap.defaults, moduleParts: parts.moduleParts, menu: { _ in })
+            start: try await starting(start, services), services: services, uiStore: uiStore,
+            windowStore: windowStore, keys: KeyMap.defaults, moduleParts: parts.moduleParts,
+            menu: { _ in })
         shell.window.setPresentation = { [unowned self] in presentations.append($0) }
         // A test never orders a window front.
         shell.window.present = { _, _ in }
@@ -397,12 +401,16 @@ private func withShell(
     moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
     notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
     layoutMode: LayoutMode = .panels, headless: Bool = true,
+    starting: @MainActor (Shell.Start, AppServices) async throws -> Shell.Start = { start, _ in
+        start
+    },
     _ body: (ShellScope) async throws -> Void
 ) async throws {
     let scope = try await ShellScope(
         environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
         moduleHost: moduleHost, moduleHostProblem: moduleHostProblem, notifier: notifier,
-        poller: poller, leftJob: leftJob, layoutMode: layoutMode, headless: headless)
+        poller: poller, leftJob: leftJob, layoutMode: layoutMode, headless: headless,
+        starting: starting)
     do {
         try await body(scope)
     } catch {
@@ -1839,6 +1847,96 @@ struct ShellTests {
             #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
             #expect(scope.parts.hostsMade == 0 && scope.parts.watchers.isEmpty)
             #expect(scope.parts.host.calls == 0)
+        }
+    }
+
+    // A second copy of Bifrost, with the first a real process of its own that holds the modules'
+    // lock. After 4 s it starts with no modules, says why in Settings, and opens none of their
+    // files: opening one sets the mode of its folder back, and the core empties the job folders.
+    // Once the first is killed the next start gets the lock, and its files open as usual.
+    @Test func aSecondCopyRunsNoModulesAndOpensNoneOfTheirFiles() async throws {
+        let clock = ManualClock()
+        let marks = try TemporaryFolder()
+        defer { marks.remove() }
+        let names = ["heimdall.json", "installed.json", "dev-modules.json"]
+        let kept = Data(#"{"version":1,"modules":{}}"#.utf8)
+        var (first, start): (OtherCopy?, Shell.Start?) = (nil, nil)
+        try await withShell(
+            clock: clock, moduleHost: Self.noHost, leftJob: true,
+            starting: { asked, services in
+                start = asked
+                let copy = try await OtherCopy.start(
+                    support: services.supportFolder, marks: marks.url)
+                first = copy
+                #expect(copy.pid != getpid())
+                let taking = Task { await asked.holdingModules(for: services) }
+                let end = TaskEnd(taking)
+                await waitUntil {
+                    clock.advance(by: .milliseconds(100))
+                    return end.ended
+                }
+                let folder = services.supportFolder.appending(path: "Modules")
+                for name in names { try kept.write(to: folder.appending(path: name)) }
+                #expect(chmod(folder.path(percentEncoded: false), 0) == 0)
+                return await taking.value
+            }
+        ) { scope in
+            let (shell, copy) = (scope.shell, try #require(first))
+            let support = scope.services.supportFolder
+            let folder = support.appending(path: "Modules").path(percentEncoded: false)
+            defer { chmod(folder, 0o700) }
+            var info = stat()
+            #expect(shell.modules.core == nil && shell.installed == nil && shell.heimdall == nil)
+            #expect(shell.slackAccount == nil && !shell.modules.isAvailable)
+            let links = shell.settingsLinks().modules
+            #expect(!links.available())
+            #expect(links.hostProblem() == ModulesRows.otherCopyHint)
+            #expect(
+                ModulesRows.otherCopyHint
+                    == "Modules were running in another copy of Bifrost when this one opened. Quit "
+                    + "that one if it's still open, then open this one again to use them here.")
+            // A panel from a saved layout gives the same reason rather than asking for a module
+            // that's installed to be added again.
+            #expect(shell.modules.notice(of: "ideas")?.text == ModulesRows.otherCopyHint)
+            await shell.modules.waitForOpen()
+            await shell.modules.waitForWrites()
+            #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0)
+            let stamps = support.appending(path: "module-grants").path(percentEncoded: false)
+            #expect(!FileManager.default.fileExists(atPath: stamps))
+            let left = scope.jobsRoot.appending(path: "ideas/left.txt")
+            #expect(FileManager.default.fileExists(atPath: left.path(percentEncoded: false)))
+
+            #expect(chmod(folder, 0o700) == 0)
+            await copy.kill()
+            let next = try #require(await start?.holdingModules(for: scope.services))
+            #expect(next.moduleHost == Self.noHost && next.moduleHostProblem == nil)
+            #expect(next.modulesLock != nil)
+            for name in names {
+                #expect(try Data(contentsOf: URL(filePath: "\(folder)/\(name)")) == kept)
+            }
+            #expect(chmod(folder, 0) == 0)
+            _ = await HeimdallStore.open(folder: support)
+            #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        }
+    }
+
+    // The shell keeps the lock it was started with. Nothing reads it there, and without it the app
+    // would let go as soon as the start was over.
+    @Test func theShellKeepsTheLock() async throws {
+        try await withShell(
+            moduleHost: Self.noHost, starting: { await $0.holdingModules(for: $1) }
+        ) { scope in
+            let file = ModulesLock.file(in: scope.services.supportFolder)
+            #expect(throws: FileLock.Failure.held) { try FileLock.take(file) }
+        }
+    }
+
+    // A build with no host never waits for the lock, nor makes the Modules folder to take it.
+    @Test func aBuildWithNoHostTakesNoLock() async throws {
+        try await withShell(starting: { await $0.holdingModules(for: $1) }) { scope in
+            #expect(scope.shell.settingsLinks().modules.hostProblem() == nil)
+            let modules = scope.services.supportFolder.appending(path: "Modules")
+            #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
         }
     }
 

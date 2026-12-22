@@ -150,6 +150,8 @@ package struct ModulesLinks {
     package var jobsInAll: @MainActor () -> (used: Int, cap: Int)
     // True while the last change to that cap can't be saved. It reads observed values.
     package var capInAllUnsaved: @MainActor () -> Bool
+    // False when nothing can be saved for as long as Bifrost runs, so it isn't trying again.
+    package var canSave: @MainActor () -> Bool
     // The installed modules, in the order they were installed. It reads observed values.
     package var installed: @MainActor () -> [InstalledModuleRow]
     // Asks for a folder and installs the module in it, once the user allows it in Heimdall's
@@ -190,6 +192,7 @@ package struct ModulesLinks {
         setDailyCapInAll: @escaping @MainActor (Int?) -> Void = { _ in },
         jobsInAll: @escaping @MainActor () -> (used: Int, cap: Int) = { (used: 0, cap: 0) },
         capInAllUnsaved: @escaping @MainActor () -> Bool = { false },
+        canSave: @escaping @MainActor () -> Bool = { true },
         installed: @escaping @MainActor () -> [InstalledModuleRow] = { [] },
         installFromFolder: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
         installFromGitHub: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
@@ -214,6 +217,7 @@ package struct ModulesLinks {
         self.setDailyCapInAll = setDailyCapInAll
         self.jobsInAll = jobsInAll
         self.capInAllUnsaved = capInAllUnsaved
+        self.canSave = canSave
         self.installed = installed
         self.installFromFolder = installFromFolder
         self.installFromGitHub = installFromGitHub
@@ -317,7 +321,8 @@ package struct ModulesSection: View {
     // What's under the cap for all modules while it can't be saved, in the words a module's own
     // row uses. Nothing but the file holds this cap, so a restart may always undo the change.
     package var capInAllWarning: String? {
-        links.capInAllUnsaved() ? ModulesRows.unsaved(on: true, afterRestart: true) : nil
+        links.capInAllUnsaved()
+            ? ModulesRows.unsaved(on: true, afterRestart: true, trying: links.canSave()) : nil
     }
 
     // MARK: - The actions
