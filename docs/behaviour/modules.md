@@ -913,11 +913,12 @@ The approval is the first thing in Heimdall's panel, which opens by itself (`Hei
 tier badge, the permissions it asks for each with the author's reason in quotes, and under
 `llm-jobs` the cap and model its jobs would run with, such as "Up to 20 jobs a day, with Haiku."
 (with the standard cap and "the default model" for what the manifest leaves out), then the list
-headed "What a module can never do": access secrets, use the network or read files on this Mac,
+headed "What a module can never do": access secrets, access the network or local files directly,
 start, read, type into or change a session, change Bifrost's settings, skills, hooks or repo trust,
-and give itself additional permissions. The buttons are Allow and Don't allow. An install and an
-update have their own heading and buttons ("Installing a module" and "Updates"), and a start's
-buttons are Not now and Allow. The intro line depends on why it shows:
+and give itself additional permissions. "Directly" is there because Bifrost can read Slack or open a
+link for a module you've allowed that, and the module's own code still can't. The buttons are Allow
+and Don't allow. An install and an update have their own heading and buttons ("Installing a module"
+and "Updates"), and a start's buttons are Not now and Allow. The intro line depends on why it shows:
 
 | When | Intro | Marked "New" |
 | --- | --- | --- |

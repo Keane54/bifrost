@@ -81,7 +81,7 @@ export const boundaries: readonly Boundary[] = [
     id: 'boundary.network',
     names: ['network', 'http', 'https', 'request', 'download', 'axios'],
     about: ['network', 'http', 'https', 'internet', 'online'],
-    summary: "A module can't use the network.",
+    summary: "A module can't access the network directly.",
     instead:
       'Use a capability that reads what you need, such as slack, or a SourceLink for the user to ' +
       'open the page.',
@@ -89,7 +89,7 @@ export const boundaries: readonly Boundary[] = [
     settled: {
       path: 'modules/framework/guides/permissions.md',
       heading: 'Permissions',
-      says: 'use the network or read files on the Mac',
+      says: 'access the network or local files directly',
     },
   },
   {

@@ -243,7 +243,7 @@ struct HeimdallPanelTests {
             ApprovalView.never == [
                 "Access secrets: tokens, logins, keys, .env files, session transcripts, terminal "
                     + "output or the clipboard.",
-                "Use the network, or read files on this Mac.",
+                "Access the network or local files directly.",
                 "Start, read, type into or change a session.",
                 "Change Bifrost's settings, skills, hooks or repo trust.",
                 "Give itself additional permissions.",
