@@ -261,12 +261,18 @@ struct HeadCommitWire: Decodable {
     // True when GitHub gave a rollup that Bifrost can't read. A null rollup is a commit with no
     // checks.
     var rollupUnread = false
+    // The combined result: absent only when GitHub gave null, and unread when it left the field
+    // out.
+    var rollup: Rollup
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: AnyKey.self)
         oid = fields.lenient("oid")
         statusCheckRollup = fields.lenient("statusCheckRollup")
         rollupUnread = statusCheckRollup == nil && fields.present("statusCheckRollup")
+        let key = AnyKey(stringValue: "statusCheckRollup")
+        let isNull = (try? fields.decodeNil(forKey: key)) == true
+        rollup = isNull ? .absent : Rollup(state: statusCheckRollup?.state)
     }
 }
 
@@ -560,7 +566,8 @@ extension PullRequestWire {
         }
         let head = headRefOid ?? ""
         return HeadChecks(
-            checks: list, cut: unread || (rollup?.contexts?.isCut ?? false),
+            rollup: commit?.rollup ?? .unread, checks: list,
+            cut: unread || (rollup?.contexts?.isCut ?? false),
             onHead: !head.isEmpty && commit?.oid == head)
     }
 

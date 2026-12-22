@@ -56,11 +56,53 @@ package struct HeadCheck: Sendable, Equatable {
     }
 }
 
+// GitHub's one combined result for a commit (statusCheckRollup), as the read gave it.
+package enum Rollup: Sendable, Equatable {
+    // SUCCESS. Only this word counts as passed.
+    case passed
+    // FAILURE or ERROR, also for an optional check.
+    case failing
+    // PENDING or EXPECTED.
+    case running
+    // GitHub says the commit has no checks.
+    case absent
+    // Missing, unreadable, or a word Bifrost doesn't know.
+    case unread
+
+    // The result for the state GitHub gave. A missing state is unread, never absent.
+    package init(state: String?) {
+        switch state {
+        case "SUCCESS": self = .passed
+        case "FAILURE", "ERROR": self = .failing
+        case "PENDING", "EXPECTED": self = .running
+        default: self = .unread
+        }
+    }
+}
+
+// How the checks of the head are, as one answer (HeadChecks.verdict). A round, an Apply, an
+// approval and the rows all ask this rather than reading the list their own way. Only passed means
+// passed, and noChecks and unread are never taken for it.
+package enum HeadVerdict: Sendable, Equatable {
+    case passed
+    // Every check is done and the read has them all. The jobs a CI round can act on, which is none
+    // when only another service failed or a job was cancelled.
+    case failing([HeadCheck])
+    case running
+    // GitHub says the head has no checks.
+    case noChecks
+    // The result is of another commit, or Bifrost can't read all of it.
+    case unread
+}
+
 // The checks of the head commit as one read gives them.
 package struct HeadChecks: Sendable, Equatable {
     // The conclusions of a job of GitHub Actions that a CI round can act on.
     package static let jobFailures: Set<String> = ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE"]
 
+    // GitHub's combined result for the commit of the checks. A value made without one is unread, so
+    // nothing passes by default.
+    package var rollup: Rollup
     package var checks: [HeadCheck]
     // True when GitHub has more checks than the read takes, or when Bifrost can't read a check or
     // the list of checks.
@@ -68,10 +110,30 @@ package struct HeadChecks: Sendable, Equatable {
     // True when the checks are of the head commit of the PR.
     package var onHead: Bool
 
-    package init(checks: [HeadCheck] = [], cut: Bool = false, onHead: Bool = false) {
+    package init(
+        rollup: Rollup = .unread, checks: [HeadCheck] = [], cut: Bool = false, onHead: Bool = false
+    ) {
+        self.rollup = rollup
         self.checks = checks
         self.cut = cut
         self.onHead = onHead
+    }
+
+    // The one answer to how the checks of the head are. The combined result decides it, as GitHub
+    // can still list an old failure next to a pass, and the list then adds what it knows: a check
+    // that's still going makes a pass or a failure running, and a failure needs the whole list, so
+    // nothing acts on a part of it.
+    package var verdict: HeadVerdict {
+        guard onHead else { return .unread }
+        let goesOn = checks.contains { $0.outcome == .running }
+        switch rollup {
+        case .passed: return goesOn ? .running : .passed
+        case .running: return .running
+        case .failing where cut: return .unread
+        case .failing: return goesOn ? .running : .failing(failedJobs)
+        case .absent: return .noChecks
+        case .unread: return .unread
+        }
     }
 
     // True when each check of the head is done and the read has all of them.

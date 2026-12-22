@@ -169,6 +169,30 @@ struct HeadQueriesTests {
         #expect(client.loggedFaults == [.contextsNodes])
     }
 
+    // The read tells a head with no checks from a result it can't read, and neither is a pass.
+    @Test func theReadKeepsTheCombinedResultApartFromTheList() async throws {
+        func verdict(_ rollup: Any?) async throws -> HeadVerdict {
+            var pull = pullRequest()
+            var commit: [String: Any] = ["oid": head]
+            commit["statusCheckRollup"] = rollup
+            pull["commits"] = ["nodes": [["commit": commit]]]
+            return try await read(answer(pull)).checks.verdict
+        }
+        func rollup(_ state: Any) -> [String: Any] {
+            ["state": state, "contexts": ["nodes": [Any](), "pageInfo": ["hasNextPage": false]]]
+        }
+        #expect(try await verdict(rollup("SUCCESS")) == .passed)
+        #expect(try await verdict(rollup("PENDING")) == .running)
+        #expect(try await verdict(rollup("FAILURE")) == .failing([]))
+        #expect(try await verdict(NSNull()) == .noChecks)
+        for unread in [rollup("NEWWORD"), rollup(NSNull()), rollup(5), "FAILURE", nil] as [Any?] {
+            #expect(try await verdict(unread) == .unread)
+        }
+        let full = try await read(answer())
+        #expect(full.checks.verdict == .failing(full.checks.failedJobs))
+        #expect(full.checks.failedJobs.count == 1)
+    }
+
     @Test func aHeadReadWithNoBranchNamesLogsThem() async throws {
         var pull = pullRequest()
         pull["headRefName"] = nil

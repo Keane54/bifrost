@@ -550,6 +550,20 @@ failed checks on the row counts a cancelled or action-required job, but a check 
 result only through GitHub's combined result. Either way, "no failed jobs" never means the head
 passed.
 
+One answer says how the checks of a head are (`HeadChecks.verdict`), made from GitHub's combined
+result first and then the list, since GitHub can still list an old failure next to a pass:
+
+| Verdict | When |
+| --- | --- |
+| Passed | GitHub's combined result for the head is `SUCCESS`, and nothing on the list is still running |
+| Failing, with the jobs a round can act on | The combined result is `FAILURE` or `ERROR`, every check is done and Bifrost read all of them. The jobs can be none, when another service failed or a job was cancelled |
+| Running | The combined result is `PENDING` or `EXPECTED`, or a check on the list is still going |
+| No checks | GitHub says the head has none |
+| Unread | The result belongs to another commit, is missing or is a word Bifrost doesn't know, or the head failed and part of the list is missing |
+
+Only the first one is ever a pass. `CIRule.need` answers the narrower question, whether the jobs a
+round took still fail, by their job IDs, so a new attempt of a job is never taken for the old one.
+
 A conflict or CI round doesn't trust a poll that may be a minute old, so it reads the head of the PR
 again first (`HeadQueries`, the read `pr-head`). That read asks for the state, the author, the
 branches and their commits, the default branch, the merge state and the same 50 checks, with the

@@ -25,6 +25,20 @@ package enum CIStep: Sendable, Equatable {
     case limits
 }
 
+// Whether the failure that a round took still stands (CIRule.need).
+package enum CINeed: Sendable, Equatable {
+    // One of these jobs still failed.
+    case needed
+    // The commit passed.
+    case over
+    // Everything's done and it failed, but not in these jobs.
+    case otherFailure
+    // Something's still running.
+    case unsettled
+    // No checks, or Bifrost can't read all of them. It's never a pass.
+    case unknown
+}
+
 // The CI question that the row of a PR counts (ReviewRounds.ciQuestion): the question, and the
 // names of the failed Actions jobs of the poll (the names of the question when the poll has none).
 package struct OpenCIQuestion: Sendable, Equatable {
@@ -90,6 +104,22 @@ package enum CIRule {
         if mark.fixes < maxFixes || answered { actions.insert(.fix) }
         if mark.retries < maxRetries { actions.insert(.retry) }
         return actions
+    }
+
+    // Whether the failure of these jobs still stands on the head of the read. It goes by the job
+    // IDs and not the names, so a new attempt is never quietly taken for the old failure. One of
+    // the jobs still failed is enough, even while others run or part of the list is missing.
+    package static func need(_ checks: HeadChecks, for failure: [JobID]) -> CINeed {
+        if checks.onHead, checks.rollup == .failing, checks.jobKey.contains(where: failure.contains)
+        {
+            return .needed
+        }
+        return switch checks.verdict {
+        case .passed: .over
+        case .failing: .otherFailure
+        case .running: .unsettled
+        case .noChecks, .unread: .unknown
+        }
     }
 
     // The step for the fresh read of the head and the mark of its chain (chainMark). A head with
