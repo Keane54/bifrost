@@ -1694,6 +1694,11 @@ it goes on by itself after a start. If it's there, that's recorded and nothing m
 isn't, it never goes: an Apply's card goes quiet with its change, and a round's fix is dropped with
 a line in the Event log.
 
+Clear is final. A quiet card can still have an Apply that stopped or was cut off, and Clear drops
+that with the card, so neither Try again nor a start sends it. Another card that shared the change
+keeps its proposal, and only a new click there sends it. While an Apply or a round of the PR runs,
+such a card has no Clear.
+
 The reason of a failed round goes with its cause too. Once a poll says that every conversation the
 round held is resolved, and no write or question waits, the row stops saying Error and offers Merge
 again. A held item that the poll doesn't list keeps the reason, and so does a PR comment, which

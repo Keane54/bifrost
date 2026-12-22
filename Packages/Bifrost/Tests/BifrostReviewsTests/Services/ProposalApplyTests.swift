@@ -696,6 +696,39 @@ struct ProposalApplyTests {
         await f.end()
     }
 
+    // Clear on a quiet card also ends its Apply that stopped or was cut off, before its push or in
+    // it. Try again, a poll and a restart send nothing afterwards, also when the conversation opens
+    // again. The other card of the change keeps its proposal, and a click there is a new Apply.
+    @Test(arguments: [PostState.todo, .sending])
+    func clearEndsTheCardsApplyForGood(_ push: PostState) async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.ask("PRRT_2", .change(held))
+        try await f.keep(held, for: "PRRT_1", stopped: true, push: Posts.push(push))
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        await f.store.update { $0.prs[pr]?.questions[item]?.thread = .resolved }
+        #expect(await f.rounds.answerQuestions(pr, [item: .handleMyself]))
+        #expect(try f.question("PRRT_1") == nil && f.question("PRRT_2") != nil)
+        #expect(f.state?.outbox == nil && f.state?.lastError == nil)
+        #expect(!f.rounds.tryApplyAgain(pr))
+        await f.restart()
+        f.rounds.afterPoll(f.answer)
+        #expect(f.rounds.applies[pr] == nil)
+        #expect(f.git.pushes.isEmpty && f.written.isEmpty)
+        #expect(try await f.branch() == f.repo.head)
+        #expect(try await f.refs().count == 1)
+
+        let other = try ReviewData.node("PRRT_2")
+        #expect(try await f.apply(["PRRT_2"]) == [other: .done(pushed: held.commit)])
+        #expect(
+            f.written == [
+                .replyToThread(thread: other, body: "Fixed by \(held.commit.short)"),
+                .resolveThread(other),
+            ])
+        await f.end()
+    }
+
     // GitHub's answer doesn't say whether the conversation is resolved, leaves a part out, or
     // doesn't come. A click on what may be old isn't enough: nothing is pushed or sent and the card
     // keeps what it had. Once a whole answer comes, the next click goes.

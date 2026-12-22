@@ -130,6 +130,9 @@ package struct ProposalCard: Identifiable, Equatable {
     // because an Apply or the running round holds it. Only Apply stays, since that's how a kept
     // Apply of the card goes on. The flow sets it.
     package var takesAnswer = true
+    // False while something that runs holds a quiet card (ProposalRules.canClear). The flow sets
+    // it.
+    package var canClear = true
     // True while a click of the panel on the card is on its way, so it takes no other click. The
     // flow sets it.
     package var busy = false
@@ -149,7 +152,9 @@ package struct ProposalCard: Identifiable, Equatable {
     package var actions: [CardAction] {
         if busy { return [] }
         let all: [CardAction]
-        if isQuiet && !phase.isSettled { return canBringBack ? [.bringBack, .clear] : [.clear] }
+        if isQuiet && !phase.isSettled {
+            return (canBringBack && takesAnswer ? [.bringBack] : []) + (canClear ? [.clear] : [])
+        }
         switch phase {
         case .applying, .done, .reworking, .working, .gone, .lost: return []
         // A held CI fix goes out of date when its head moves or its checks pass, which leaves a

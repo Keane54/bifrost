@@ -1010,6 +1010,23 @@ extension ProposalsFlowTests {
             ProposalCards.intro(flow.cards)
                 == ProposalTexts.intro(comments: 2, allProposals: true))
         #expect(flow.applyAllCount == 2)
+        // With a kept Apply only Clear is left, and nothing while that runs or a round sends it.
+        let kept = Outbox(
+            headSHA: try ReviewData.commit(), mergeBase: try ReviewData.commit(),
+            startedAt: Rows.now, seen: [one: Rows.now],
+            posts: [try Posts.reply("PRRT_1", "No."), try Posts.resolve("PRRT_1")],
+            applying: true, stopped: true)
+        await f.store.update { $0.prs[pr]?.outbox = kept }
+        #expect(flow.card(.item(one))?.actions == [.clear])
+        let round = ActiveRound(
+            phase: .running, startedAt: Rows.now, at: Rows.now, headSHA: kept.headSHA,
+            baseSHA: kept.headSHA, kind: .request, items: [:])
+        await f.store.update { $0.prs[pr]?.round = round }
+        #expect(flow.card(.item(one))?.actions == [])
+        await f.store.update {
+            $0.prs[pr]?.round = nil
+            $0.prs[pr]?.outbox = nil
+        }
         await flow.bringBack(.item(one))
         #expect(try f.question("PRRT_1")?.thread == .broughtBack)
         f.resolved = [one]

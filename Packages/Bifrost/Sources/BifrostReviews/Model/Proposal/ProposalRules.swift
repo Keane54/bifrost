@@ -42,6 +42,25 @@ package enum ProposalRules {
         return true
     }
 
+    // True when Clear can take the item's quiet card away now. A kept Apply doesn't stop it, since
+    // Clear drops that too, but one that runs does, and so does a round while one is kept: the
+    // round sends it first.
+    package static func canClear(
+        _ item: NodeID, in prState: PRState, applying: Set<NodeID>
+    ) -> Bool {
+        var rest = prState
+        if isKept(item, in: prState) {
+            if prState.round != nil { return false }
+            rest.outbox = nil
+        }
+        return takesAnswer(item, in: rest, applying: applying)
+    }
+
+    // True when an Apply that stopped or was cut off still holds the item.
+    package static func isKept(_ item: NodeID, in prState: PRState) -> Bool {
+        prState.outbox?.applying == true && prState.outbox?.seen[item] != nil
+    }
+
     // The ask the round stores for a proposal. A change takes the held change the round made for
     // it, or for the item its sameAs names. A ticket edit only stays one when its key is one of
     // the PR's own (TicketKeys), and otherwise, or when the PR names no key at all, it's a plain

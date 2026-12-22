@@ -169,6 +169,7 @@ package final class ProposalsFlow {
                 }
                 card.busy = busy.contains(.item(id))
                 card.takesAnswer = ProposalRules.takesAnswer(id, in: prState, applying: applying)
+                card.canClear = ProposalRules.canClear(id, in: prState, applying: applying)
                 card.resolved = resolved.contains(id)
                 if card.note == nil, answered.contains(id) { card.note = ProposalTexts.youReplied }
                 if card.note == card.phase.text { card.note = nil }

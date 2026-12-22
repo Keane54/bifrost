@@ -295,7 +295,8 @@ extension ReviewRounds {
         for (id, answer) in answers {
             // Clear also takes a quiet question that the user had answered.
             guard let question = prState.questions[id],
-                question.answer == nil || (question.isQuiet && answer == .handleMyself)
+                question.answer == nil || (question.isQuiet && answer == .handleMyself),
+                !question.isQuiet || canClear(id, prState, pr)
             else { return false }
             if case .text(let raw) = answer {
                 // A held CI fix only goes back through Ask for changes or Redo it (reworkCI).
@@ -310,11 +311,16 @@ extension ReviewRounds {
         let time = now()
         let queued = store.state.queue.contains { $0.pr == pr && $0.kind == .request }
         let applying = applyItems[pr] ?? []
+        let writing = isWriting(pr)
         var (dropped, refused): (Set<CommitID>, Bool) = ([], false)
         await store.update { state in
             guard var prState = state.prs[pr],
-                texts.keys.allSatisfy({
-                    ProposalRules.takesAnswer($0, in: prState, applying: applying)
+                answers.keys.allSatisfy({
+                    if texts[$0] != nil {
+                        return ProposalRules.takesAnswer($0, in: prState, applying: applying)
+                    }
+                    return prState.questions[$0]?.isQuiet != true
+                        || ProposalRules.canClear($0, in: prState, applying: applying)
                 })
             else {
                 refused = true
@@ -322,6 +328,14 @@ extension ReviewRounds {
             }
             for (id, answer) in answers {
                 guard let question = prState.questions[id] else { continue }
+                // Clear on a quiet card ends its kept Apply for good, so neither Try again nor a
+                // start sends it. Another card it was for keeps its proposal.
+                if answer == .handleMyself, question.isQuiet, !writing,
+                    ProposalRules.isKept(id, in: prState)
+                {
+                    prState.dropOutbox(now: time, hold: false)
+                    prState.lastError = nil
+                }
                 switch answer {
                 case .text:
                     prState.questions[id]?.answer = texts[id]
@@ -451,6 +465,17 @@ extension ReviewRounds {
     // running Apply.
     private func takesAnswer(_ item: NodeID, _ prState: PRState, _ pr: PRKey) -> Bool {
         ProposalRules.takesAnswer(item, in: prState, applying: applyItems[pr] ?? [])
+    }
+
+    // The same for Clear, which also waits for whatever could be sending a kept Apply.
+    private func canClear(_ item: NodeID, _ prState: PRState, _ pr: PRKey) -> Bool {
+        if ProposalRules.isKept(item, in: prState), isWriting(pr) { return false }
+        return ProposalRules.canClear(item, in: prState, applying: applyItems[pr] ?? [])
+    }
+
+    private func isWriting(_ pr: PRKey) -> Bool {
+        store.state.prs[pr]?.round != nil || queue.runningJob(of: pr) != nil
+            || ownRuns[pr] != nil || applies[pr] != nil
     }
 
     // The threads of the PR that are resolved on GitHub: the ones the last poll shows, and the ones
