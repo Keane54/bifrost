@@ -42,8 +42,9 @@
 //    move, but its question is out of date from the start.
 // From step 5 on, each failure resets the worktree to the head while nobody uses the session, and
 // only when the worktree has no change that no round made (RepoStore.resetIfKnown). A round whose
-// session ran when Bifrost started goes on at step 6 (resume), and a posting fix pushes again
-// (resumePosting): the push checks the branch first, so a fix on GitHub goes no second time.
+// session ran when Bifrost started goes on at step 6 (resume). One that was posting its fix looks
+// for the fix on the branch before anything else (resumePosting), so a fix on GitHub is recorded
+// and goes no second time, and only one that isn't there goes through step 9's checks again.
 import BifrostFoundation
 import BifrostSessions
 import Foundation
@@ -133,6 +134,20 @@ final class CIRound {
         case waiting(CIHoldReason, and: CIHoldReason? = nil)
         // It's out of date from the start.
         case unused(CIUnused)
+        // It may be on the branch already, so it joins the chain too. question: the text of the CI
+        // question when the read of the PR failed.
+        case maybePushed(question: String?)
+    }
+
+    // Where the fix of a round that was posting when Bifrost quit is now (look).
+    private enum Landed {
+        // On the branch, as this commit.
+        case yes(CommitID)
+        case no
+        // Bifrost can't look.
+        case unknown
+        // The PR isn't open and its branch is gone.
+        case branchGone
     }
 
     // A finished fix, with what its card shows. counted: the save before the push counted it in
@@ -338,33 +353,74 @@ final class CIRound {
         return try await finish(turn)
     }
 
-    // A round that was posting its fix when Bifrost quit: push the fix again. The push checks the
-    // branch first, so a fix that reached GitHub goes no second time. A closed PR, a PR of another
-    // author and a closed gate end with no text, and the fix then does not join the chain. Each
-    // stop puts the worktree back at the head. As for resume, the round has the key of its head
-    // and no key before it, so an end with no text clears the key, and the fix stays counted.
+    // A round that was posting its fix when Bifrost quit. The push may have landed, so the branch
+    // comes first, before CI, the gate or a closed PR can end the round:
+    // - The fix is on the branch: the round ends as pushed, and nothing goes.
+    // - It isn't: it's a finished fix like any other (need), which is pushed, held, kept as unused
+    //   or dropped. The save before the push counted it, so nothing counts it again.
+    // - Bifrost can't read the PR or can't fetch the branch: the fix is held and joins the chain,
+    //   as it may be there. Its Apply looks on the branch first too.
+    // As for resume, the round has the key of its head and no key before it, so an end with no text
+    // clears the key.
     func resumePosting(_ round: ActiveRound) async throws(Stop) -> Ended {
         head = round.headSHA ?? head
-        guard let head = round.headSHA, let fix = round.fixSHA, let viewer = hooks.viewer() else {
+        guard let head = round.headSHA, let fix = round.fixSHA else {
             throw .failed(.session(.endFailed))
         }
         if let mark = store.state.prs[pr]?.ci, mark.handledHead == head {
             saved = (head, mark.handled, (nil, []))
+            key = mark.handled
         }
         let read: HeadRead
         do throws(Stop) {
             read = try await readHead()
         } catch {
-            await resetWorktree(to: head)
-            throw error
+            guard case .failed(let stop) = error else { throw error }
+            let posted = try await postedFix(fix, head: head)
+            return try await hold(posted, as: .maybePushed(question: stop.question))
         }
-        guard read.state == .open, read.author.lowercased() == viewer.lowercased(),
-            consent() != nil
-        else {
-            await resetWorktree(to: head)
-            throw .quiet
+        switch try await look(for: fix, head: head, read: read) {
+        case .yes(let commit): return .pushed(commit)
+        case .branchGone: throw await drop(.branchGone, head: head)
+        case .unknown:
+            let posted = try await postedFix(fix, head: head)
+            return try await hold(posted, as: .maybePushed(question: nil))
+        case .no: break
         }
-        return try await push(try await postedFix(fix, head: head), read: read)
+        let need = try await need(read, head: head)
+        let posted = try await postedFix(fix, head: head)
+        switch need {
+        case .needed: return try await push(posted, read: read)
+        case .unclear(let why): return try await hold(posted, as: .waiting(why))
+        case .over(let why): return try await hold(posted, as: .unused(why))
+        }
+    }
+
+    // Look for the fix on the branch as GitHub has it now: the commit Bifrost made, or GitHub's
+    // signed commit of the same files, whatever the signing setting says today. It never goes by
+    // the head of the read, which can be behind the branch.
+    private func look(for fix: CommitID, head: CommitID, read: HeadRead) async throws(Stop)
+        -> Landed
+    {
+        guard let target = PushTarget(read), !target.isFork else { return .unknown }
+        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        do throws(PushRefusal) {
+            let remote = try await pusher.fetchBranch(target.branch, pr: pr)
+            if try await pusher.isAncestor(fix, of: remote, pr: pr) { return .yes(fix) }
+            let tree = try await pusher.object(fix, pr: pr).tree
+            let signed = try await pusher.signedCommit(
+                of: tree, on: head, remote: remote, pr: pr)
+            return signed.map(Landed.yes) ?? .no
+        } catch {
+            try checkHalt()
+            if case .deleted = error, read.state != .open { return .branchGone }
+            Self.logger.error(
+                """
+                Bifrost couldn't look for the CI fix of \
+                \(self.pr.text, privacy: .private). \(error.detail ?? "", privacy: .private)
+                """)
+            return .unknown
+        }
     }
 
     // Step 5: the turn in the one session of the PR. A failure after the preparation moved the
@@ -680,6 +736,10 @@ final class CIRound {
             await resetWorktree(to: head)
             throw .halted
         } catch {}
+        return try await self.need(read, head: head)
+    }
+
+    private func need(_ read: HeadRead?, head: CommitID) async throws(Stop) -> FixNeed {
         guard consent() != nil else { throw await drop(.turnedOff, head: head) }
         guard let read, let viewer = hooks.viewer() else { return .unclear(.cantTell) }
         guard read.state == .open else { throw await drop(.closed, head: head) }
@@ -735,7 +795,8 @@ final class CIRound {
     // question to the PR, counts it as a fix of the chain unless the save before its push did,
     // drops a CI question the round answered, clears an old reason to wait (the round proved the
     // copy clean) and ends the round, so a quit after the save never holds or counts the fix twice,
-    // and a quit before it finds the commit again. Then the worktree goes back to the head, and the
+    // and a quit before it finds the commit again. A fix that may be on the branch joins the chain
+    // in that save. Then the worktree goes back to the head, and the
     // ref of a held fix it replaced goes. A fix Bifrost couldn't hold stops as a commit that didn't
     // go.
     private func hold(_ fix: MadeFix, as kept: Kept) async throws(Stop) -> Ended {
@@ -763,7 +824,13 @@ final class CIRound {
                 )
             case .unused(let why):
                 (CIHold.unused(held, summary: fix.summary, at: parts.now()), .unused(why))
+            case .maybePushed:
+                (
+                    CIHold.question(
+                        held, why: .maybePushed, summary: fix.summary, at: parts.now()), .held
+                )
             }
+        let (names, time) = (jobNames, parts.now())
         var replaced: CommitID?
         var done = false
         await store.update { state in
@@ -774,6 +841,13 @@ final class CIRound {
             }
             if !fix.counted { ci.fixes += 1 }
             if ci.question?.answer != nil { ci.question = nil }
+            if case .maybePushed(let text) = kept {
+                if !ci.chain.contains(fix.commit) { ci.chain.append(fix.commit) }
+                if let text {
+                    ci.question = CIQuestion(
+                        text: text, head: head, jobs: names, at: time, byClaude: false)
+                }
+            }
             prState.ci = ci
             prState.questions[CIHold.item] = question
             prState.waiting = nil

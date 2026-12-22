@@ -568,6 +568,33 @@ private final class CIFixture {
         return fix
     }
 
+    // GitHub's own commit of the fix on the branch, with the same files on the same parent, as a
+    // signed push that landed leaves it. The result is that commit.
+    func landSigned() async throws -> CommitID {
+        try await repos.setup(["checkout", "-q", "feat"], in: work)
+        try Self.lines([11: "line eleven fixed"]).write(
+            toFile: work + "/" + Self.file, atomically: false, encoding: .utf8)
+        try await repos.setup(["add", "-A"], in: work)
+        try await repos.setup(
+            [
+                "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", "commit", "-q",
+                "-m", "fix: correct line eleven",
+            ], in: work)
+        try await repos.setup(["push", "-q", bare, "HEAD:refs/heads/feat"], in: work)
+        try await repos.setup(["checkout", "-q", "main"], in: work)
+        return try await branch()
+    }
+
+    // The held refs of the PR in the clone.
+    func heldRefs() async throws -> Int {
+        let result = await ProcessRunner().run(
+            Command(
+                testGit, ["-C", repos.clone(pr.repo), "for-each-ref", "refs/bifrost/held"],
+                environment: repos.env, timeout: .seconds(30)))
+        try #require(result.succeeded)
+        return result.stdout.split(separator: "\n").count
+    }
+
     // A round of the failure of the poll in which Claude asks "Is the network down?".
     func askedRound() async throws {
         let round = try pollNow()
@@ -1462,6 +1489,159 @@ extension CIRoundTests.Writes {
         #expect(try await f.branch() == f.head)
         #expect(f.mark?.question?.text == CIStop.session(.readFailed(.timedOut)).question)
         #expect(f.store.state.prs[f.pr]?.round == nil)
+        await f.end()
+    }
+
+    // CI passed while Bifrost was shut, and the fix never reached the branch: it's kept as out of
+    // date rather than pushed. The save before the push counted it, so it still counts once.
+    @Test func aPostingFixAfterAPassIsSetAside() async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: false)
+        try f.passes()
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == f.head)
+        #expect(f.heldChange?.commit == fix && f.held?.outOfDate == true)
+        #expect(f.mark?.fixes == 1 && f.mark?.chain == [f.head] && f.mark?.question == nil)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
+        #expect(f.events.values == [CIUnused.passed.eventLine(for: f.pr)])
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // CI runs again at the next start, so the fix that never went waits on a current card. It
+    // counts once.
+    @Test func aPostingFixWaitsWhileCIRunsAgain() async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: false)
+        let running = CIUnclearCase.running.answer(head: f.head, base: f.base)
+        f.github.answers[HeadQueries.name] = running
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == f.head)
+        #expect(f.heldChange?.commit == fix && f.held?.outOfDate == false)
+        #expect(f.held?.line == "Pending review - CI is running again")
+        #expect(f.mark?.fixes == 1 && f.mark?.chain == [f.head] && f.mark?.question == nil)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values == [.ciFixHeld(f.pr)])
+        await f.end()
+    }
+
+    // A fix that reached the branch before the quit is recorded as pushed, whatever CI, the
+    // setting or the PR say now: nothing goes again and nothing is asked or held.
+    @Test(arguments: ["passed", "closed", "off"])
+    func aPostingFixThatLandedIsRecordedWhateverGitHubSays(_ now: String) async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: true)
+        switch now {
+        case "passed": try f.passes()
+        case "closed":
+            f.github.answers[HeadQueries.name] = .success(
+                CIFixture.headRead(
+                    head: f.head, base: f.base, jobs: [CIFixture.test], state: "MERGED"))
+        default: await f.store.update { $0.ciConsent = nil }
+        }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == fix)
+        #expect(f.mark?.chain == [f.head, fix] && f.mark?.fixes == 1)
+        #expect(f.mark?.question == nil && f.held == nil && f.events.values.isEmpty)
+        #expect(f.store.state.prs[f.pr]?.round == nil)
+        await f.end()
+    }
+
+    // Bifrost can't read the PR, or can't fetch the branch, so it can't tell whether the fix went:
+    // nothing goes, the fix waits on a card that says so, and it joins the chain, so a failure on
+    // it keeps the budget. The card's Apply looks on the branch first, and sends nothing for a fix
+    // that's there.
+    @Test(arguments: [false, true])
+    func aPostingFixBifrostCantLookForIsHeldAndInTheChain(_ canRead: Bool) async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: true)
+        let away = f.bare + ".away"
+        if canRead {
+            try FileManager.default.moveItem(atPath: f.bare, toPath: away)
+        } else {
+            f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        if canRead { try FileManager.default.moveItem(atPath: away, toPath: f.bare) }
+        #expect(try await f.branch() == fix)
+        #expect(f.heldChange?.commit == fix && f.held?.outOfDate == false)
+        #expect(
+            f.held?.line
+                == "Pending review - Bifrost couldn't tell whether this reached GitHub")
+        #expect(f.mark?.chain == [f.head, fix] && f.mark?.fixes == 1)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values == [.ciFixHeld(f.pr)])
+        #expect(await f.worktreeHead() == f.head)
+        try f.github(head: f.head)
+        f.givesFullRead(head: f.head)
+        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(ends == [CIHold.item: .done(pushed: fix)])
+        #expect(try await f.branch() == fix && f.held == nil)
+        #expect(f.mark?.chain == [f.head, fix] && f.mark?.fixes == 1)
+        await f.end()
+    }
+
+    // A quit after the fix got its held ref and before the save that ends the round: the next
+    // start finds the same commit, so there's one card and one ref, and the fix counts once. A
+    // start after that changes nothing.
+    @Test func aSecondRestartHoldsOnceAndCountsOnce() async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: false)
+        try f.passes()
+        let git = f.repos.store.git
+        let plan = HeldPlan(
+            owner: CIHold.item, message: "fix: correct line eleven", paths: [CIFixture.file])
+        _ = try await HeldChanges(git: git).hold(fix, plan, head: f.head, pr: f.pr)
+        for _ in 1...2 {
+            await f.restart()
+            await ended(f.rounds.queue.task(of: f.pr))
+            let state = try #require(f.store.state.prs[f.pr])
+            #expect(state.round == nil && state.ci?.fixes == 1 && state.heldCommits == [fix])
+            #expect(f.held?.outOfDate == true)
+            #expect(try await f.heldRefs() == 1)
+            #expect(try await f.branch() == f.head)
+        }
+        #expect(f.events.values.count == 1)
+        await f.end()
+    }
+
+    // GitHub signed the fix before the quit, and "Sign commits through GitHub" is off now: its
+    // commit is found all the same and joins the chain, and nothing goes.
+    @Test func aSignedFixThatLandedIsFoundWithSigningOff() async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: false)
+        let made = try await f.landSigned()
+        try #require(made != fix)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == made && f.signedWrites == 0)
+        #expect(f.mark?.chain == [f.head, made] && f.mark?.fixes == 1)
+        #expect(f.mark?.question == nil && f.held == nil && f.events.values.isEmpty)
+        #expect(f.store.state.prs[f.pr]?.round == nil)
+        await f.end()
+    }
+
+    // The PR closed and the fix never reached its branch: the fix is dropped, with one line in the
+    // Event log. A branch that's gone from GitHub by then ends it the same way.
+    @Test(arguments: [false, true])
+    func aPostingFixOfAClosedPRIsDropped(_ branchGone: Bool) async throws {
+        let f = try await CIFixture()
+        _ = try await f.postingFix(pushed: false)
+        f.github.answers[HeadQueries.name] = .success(
+            CIFixture.headRead(
+                head: f.head, base: f.base, jobs: [CIFixture.test], state: "CLOSED"))
+        if branchGone {
+            try await f.repos.setup(["update-ref", "-d", "refs/heads/feat"], in: f.bare)
+        }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        let why: CIDropped = branchGone ? .branchGone : .closed
+        #expect(f.events.values == [why.eventLine(for: f.pr)])
+        #expect(f.held == nil && f.mark?.fixes == 1 && f.mark?.question == nil)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
+        #expect(await f.worktreeHead() == f.head)
         await f.end()
     }
 

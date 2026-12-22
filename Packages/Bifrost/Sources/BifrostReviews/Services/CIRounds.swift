@@ -238,7 +238,8 @@ extension ReviewRounds {
     // MARK: - The jobs
 
     // The round of a CI job. saved: the round of the state, of a job that goes on after a
-    // restart: a running round waits for its session, and a posting round pushes its fix again.
+    // restart: a running round waits for its session, and a posting round looks for its fix on the
+    // branch.
     // yields: the times that the job let an own request go first.
     func runCI(_ job: QueuedJob, saved: ActiveRound?, yields: Int = 0) async {
         let pr = job.pr

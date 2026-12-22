@@ -2634,12 +2634,23 @@ poll tries again. An own request of yours goes first or right after the round, a
 rounds (see "Your own requests").
 
 **A restart.** A round that was getting ready goes back to the queue. One whose session was running
-waits for it. A round that was posting a fix pushes it again, which is safe because the push checks
-the branch first, and if that push can't go, the worktree goes back to the head. If the setting is
-off by then, nothing is pushed, and the failure gets a round again once the setting is back on, with
-the fix still counted. A round that was posting a re-run never sends it again, since GitHub may
-already have started it. It asks "Bifrost can't tell whether GitHub re-ran the failed jobs, so check
-the pull request there." instead, and the row doesn't show "Retrying CI".
+waits for it. A round that was posting a fix looks for that fix on the branch first, before anything
+else can end it, and either finds the commit Bifrost made or GitHub's signed commit of the same
+files, whatever "Sign commits through GitHub" says by then:
+
+| The fix | What the start does |
+| --- | --- |
+| Is on the branch | Records the push and sends nothing, even if CI has passed, the PR has closed or the setting is off by now |
+| Isn't on the branch | Treats it as a fix that's just been finished (see "Whether the fix is still needed"), so it's pushed, waits on a card, is kept as out of date or is dropped |
+| May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
+| Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Drops it, with one line in the Event log |
+
+The fix was counted just before its push, so none of these count it again, and the worktree goes
+back to the head unless the fix is on the branch. If the setting is off by then and the fix never
+went, the failure gets a round again once it's back on, with the fix still counted. A round that was
+posting a re-run never sends it again, since GitHub may already have started it. It asks "Bifrost
+can't tell whether GitHub re-ran the failed jobs, so check the pull request there." instead, and the
+row doesn't show "Retrying CI".
 
 `ReviewRounds` runs the rounds, with the poll, the question and the ends in
 `BifrostReviews/Services/CIRounds.swift`, and the steps of one round in `CIRound.swift`. The rules,

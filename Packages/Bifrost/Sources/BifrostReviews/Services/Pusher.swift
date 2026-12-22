@@ -175,6 +175,18 @@ package struct Pusher: Sendable {
         return object
     }
 
+    // GitHub's signed commit of a fix, or nil: a child of the head of the round, among the newest
+    // commits of the branch, with the tree of the fix. Only the files count, not the message.
+    func signedCommit(of tree: String, on head: CommitID, remote: CommitID, pr: PRKey)
+        async throws(PushRefusal) -> CommitID?
+    {
+        for ids in try await newest(remote, pr: pr) {
+            guard ids.count == 2, ids[1] == head else { continue }
+            if try await object(ids[0], pr: pr).tree == tree { return ids[0] }
+        }
+        return nil
+    }
+
     // The newest commits from the commit, each with its parents.
     func newest(_ commit: CommitID, pr: PRKey) async throws(PushRefusal) -> [[CommitID]] {
         let result = await git.run(

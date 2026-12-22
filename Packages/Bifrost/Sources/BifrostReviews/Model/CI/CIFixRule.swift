@@ -25,6 +25,9 @@ package enum CIHoldReason: Sendable, Equatable {
     case running
     // No checks, a result Bifrost can't read, or no answer at all.
     case cantTell
+    // Bifrost quit during the push and couldn't look for the fix on the branch after the start, so
+    // the fix may be there already.
+    case maybePushed
 }
 
 package enum CIFixRoute: Sendable, Equatable {

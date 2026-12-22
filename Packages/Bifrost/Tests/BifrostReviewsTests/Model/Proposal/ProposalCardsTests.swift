@@ -438,6 +438,7 @@ struct ProposalCardsTests {
             .notTestsOnly(first: "src/a.ts", others: 0), .notTestsOnly(first: "a", others: 1),
             .notTestsOnly(first: "a", others: 3), .changesBehaviour, .unchecked,
             .weakensTests("tests/a.test.ts"), .ranAgain, .otherFailure, .running, .cantTell,
+            .maybePushed,
         ]
         texts += reasons.map { ProposalTexts.ciHeld($0) }
         for text in texts {

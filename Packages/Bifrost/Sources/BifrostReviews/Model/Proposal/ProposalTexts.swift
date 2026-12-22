@@ -272,6 +272,7 @@ package enum ProposalTexts {
         case .otherFailure: return "a different check is failing now"
         case .running: return "CI is running again"
         case .cantTell: return "Bifrost couldn't tell whether this is still needed"
+        case .maybePushed: return "Bifrost couldn't tell whether this reached GitHub"
         }
     }
 

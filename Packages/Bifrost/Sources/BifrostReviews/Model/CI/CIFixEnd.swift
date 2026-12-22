@@ -27,6 +27,9 @@ package enum CIDropped: Sendable, Equatable {
     case turnedOff
     // The PR isn't the user's any more, or comes from a fork.
     case notYours
+    // The PR isn't open and its branch is gone from GitHub, so nobody can say whether the fix of a
+    // round that was pushing when Bifrost quit was on it.
+    case branchGone
 
     package func eventLine(for pr: PRKey) -> String {
         let why =
@@ -34,6 +37,7 @@ package enum CIDropped: Sendable, Equatable {
             case .closed: "the pull request isn't open"
             case .turnedOff: "\"Fix failing CI automatically\" is off"
             case .notYours: "Bifrost can't push to its branch"
+            case .branchGone: "its branch isn't on GitHub any more"
             }
         return "Reviews: Bifrost dropped the CI fix for \(pr.text) because \(why)."
     }
