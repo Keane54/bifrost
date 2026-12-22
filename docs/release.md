@@ -78,7 +78,7 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    When no commit since the last release needs a new version, the run stops there and no macOS
    runner starts. The dry run stays in this job because semantic-release checks that it could push a
    tag even in a dry run, and the build job's token can only read.
-2. **Build** runs on a `macos-26` runner with no environment, no secrets and a read-only token. It
+2. **Build** runs on an `xcode-27` runner with no environment, no secrets and a read-only token. It
    checks that `main` hasn't moved, builds the Release app with its module host and the version
    from the check job, checks its Sparkle settings, and uploads the unsigned app and its version as
    a workflow artifact. The app goes into a `ditto` ZIP first, because an artifact doesn't keep the
@@ -87,7 +87,7 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    from scratch. It fetches every package afresh at the revision `Package.resolved` pins, as long as
    the project and `Package.resolved` are in step, as Xcode resolves again rather than failing when
    they disagree.
-3. **Sign** runs on a fresh `macos-26` runner in the `release` environment, which holds the signing
+3. **Sign** runs on a fresh `xcode-27` runner in the `release` environment, which holds the signing
    secrets and only allows `main`. Its token can only read, and it runs nothing but GitHub's own
    actions, Apple's tools and the repo's scripts. It checks that `main` hasn't moved, downloads the
    artifact and checks its version, and treats the app as data: nothing inside it ever runs, and
@@ -106,7 +106,7 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    Then it removes the key files and the profile before it deletes the keychain, so a failed delete
    can't leave them behind, and uploads the files as the `bifrost-files` artifact, which stays on
    the run for seven days in both modes.
-4. **Check-app** runs in both modes on another `macos-26` runner, with no environment, no secrets
+4. **Check-app** runs in both modes on a `macos-26` runner, with no environment, no secrets
    and a read-only token, and the publish job waits for it. It checks out the commit the check job
    read, only for the repo's scripts, downloads `bifrost-files`, runs `check-zip.sh` on the update
    ZIP, unpacks it and runs `check-unpack.sh`, and checks the signature and the stapled ticket. Then
@@ -603,12 +603,17 @@ environment next to the other signing secrets, and the last deletes the file.
 
 ### The pinned Xcode
 
-CI, the Release workflow and the module host check all pin Xcode 26.6 with `DEVELOPER_DIR`. If
-the `macos-26` runner image doesn't have that version, the step "Check the Xcode version" fails and
-lists the versions it does have. Change `DEVELOPER_DIR` in `ci.yml`, in the build and sign jobs of
-`release.yml` and in the three jobs of `module-host-check.yml` that pin it, all together, as
-`modules/test/host-check-workflow.test.ts` fails when they differ. A change to `ci.yml` or
-`release.yml` also starts the module host check's contract run, so a new Xcode always gets one.
+CI, the Release workflow and the module host check all pin Xcode 27.3 with `DEVELOPER_DIR`, on
+GitHub's `xcode-27` image, which runs macOS 27. If the image doesn't have that version, the step
+"Check the Xcode version" fails and lists the versions it does have. Change `DEVELOPER_DIR` in
+`ci.yml`, in the build and sign jobs of `release.yml` and in the three jobs of
+`module-host-check.yml` that pin it, all together, as `modules/test/host-check-workflow.test.ts`
+fails when they differ. A change to `ci.yml` or `release.yml` also starts the module host check's
+contract run, so a new Xcode always gets one.
+
+The jobs that only run the finished app, release's check-app and the module host check's signed
+check, stay on `macos-26` or include it, as macOS 26 is the oldest Bifrost runs on. The Swift tests
+themselves now run only on macOS 27, as GitHub's `macos-26` image has no Xcode 27.
 
 ### Node
 
