@@ -96,8 +96,8 @@ struct HeimdallStoreTests {
 
     // A record of the wrong shape, with a count below 0 or under an id Load wouldn't take goes
     // on its own, as does a session id that isn't text, so the next save doesn't lose the
-    // others. A model or a permission from a later version isn't bad: it reads as nil, or is
-    // left out.
+    // others. A model or a permission from a later version isn't bad: it reads as nil, or gives
+    // nothing.
     @Test func aBadEntryGoesAlone() async throws {
         let support = try TemporaryFolder()
         defer { support.remove() }
@@ -110,12 +110,11 @@ struct HeimdallStoreTests {
         let file = try writeStore(support, text)
         let log = Recorder<StoreEvent>()
         let store = await openStore(support, log: log)
-        #expect(
-            store.records == [
-                "good": ModuleRecord(grants: grants([.notify]), jobsToday: 2),
-                "later": ModuleRecord(
-                    grants: grants([.notify]), suggests: JobSuggestion(dailyCap: 5)),
-            ])
+        #expect(store.records.keys.sorted() == ["good", "later"])
+        #expect(store.record("good") == ModuleRecord(grants: grants([.notify]), jobsToday: 2))
+        let read = store.record("later")
+        #expect(read.grants.allowed == [.notify] && read.grants.removed.isEmpty)
+        #expect(read.model == nil && read.suggests == JobSuggestion(dailyCap: 5))
         #expect(store.discussSessions == ["s1", "s2"])
         let dropped = [
             "modules...?up", "modules.?deas", "modules.bad", "modules.worse", "discussSessions[1]",

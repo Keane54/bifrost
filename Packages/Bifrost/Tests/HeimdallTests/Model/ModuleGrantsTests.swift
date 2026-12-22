@@ -96,8 +96,8 @@ struct ModuleGrantsTests {
     }
 
     // heimdall.json gets each list in the same order every save, and an id from a later Bifrost
-    // is dropped rather than losing the module's other grants.
-    @Test func grantsSaveInOrderAndSkipUnknownIDs() throws {
+    // gives the module nothing and stays out of the way of its other grants.
+    @Test func grantsSaveInOrderAndUnknownIDsGiveNothing() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let grants = granted([.discuss, .notify, .readUsage], removed: [.jobs])
@@ -105,7 +105,9 @@ struct ModuleGrantsTests {
         #expect(text == #"{"allowed":["notify","read-usage","discuss"],"removed":["llm-jobs"]}"#)
         let later = Data(
             #"{"allowed":["notify","calendar-read"],"removed":["calendar-read"]}"#.utf8)
-        #expect(try JSONDecoder().decode(ModuleGrants.self, from: later) == granted([.notify]))
+        let read = try JSONDecoder().decode(ModuleGrants.self, from: later)
+        #expect(read.allowed == [.notify] && read.removed.isEmpty)
+        #expect(read.unknownAllowed.isEmpty && read.unknownRemoved == ["calendar-read"])
     }
 
     // A hand-edited heimdall.json can put one permission in both lists, and it counts as removed.

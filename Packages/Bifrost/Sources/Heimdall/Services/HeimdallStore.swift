@@ -38,8 +38,12 @@ package struct JobsInAll: Codable, Sendable, Equatable {
 // heimdall.json: Heimdall's record of each module by id, the sessions Discuss started (oldest
 // first), the cap on every module's jobs together that the user set (nil is the standard) with
 // the day's count of them, and the top-level fields a later app wrote, which a save writes back.
+// A record nothing has changed goes back as it came, down to what only a later app knows of it,
+// and so does one this build can't read, in unread, until the module gets a new one.
 private struct HeimdallFile: ModuleStoreFile {
     var records: [String: ModuleRecord] = [:]
+    var asRead: [String: ReadRecord] = [:]
+    var unread: [String: JSONValue] = [:]
     var discussSessions: [String] = []
     var dailyCapInAll: Int?
     var jobsInAll: JobsInAll?
@@ -52,15 +56,30 @@ private struct HeimdallFile: ModuleStoreFile {
     var countUnread = false
 
     init(
-        records: [String: ModuleRecord] = [:], discussSessions: [String] = [],
+        records: [String: ModuleRecord] = [:], asRead: [String: ReadRecord] = [:],
+        unread: [String: JSONValue] = [:], discussSessions: [String] = [],
         dailyCapInAll: Int? = nil, jobsInAll: JobsInAll? = nil,
         unknown: UnknownFields = UnknownFields()
     ) {
         self.records = records
+        self.asRead = asRead
+        self.unread = unread
         self.discussSessions = discussSessions
         self.dailyCapInAll = dailyCapInAll
         self.jobsInAll = jobsInAll
         self.unknown = unknown
+    }
+}
+
+// A record as the file gave it: the record, or nil when it doesn't decode, and its JSON, or nil
+// when a value in it has no JSON form.
+private struct ReadRecord: Decodable, Sendable {
+    let record: ModuleRecord?
+    let raw: JSONValue?
+
+    init(from decoder: any Decoder) throws {
+        record = try? ModuleRecord(from: decoder)
+        raw = try? JSONValue(from: decoder)
     }
 }
 
@@ -70,8 +89,9 @@ extension HeimdallFile {
     }
 
     // A version other than 1 opens empty but keeps its unknown fields. In a version 1 file each
-    // record and each session is read on its own, so one that doesn't decode, or a record under
-    // an id Load wouldn't take, goes alone, and dropped names it as modules.<id> or
+    // record and each session is read on its own. A record that doesn't decode reads as nothing
+    // allowed and stays in the file, and one under an id Load wouldn't take goes, as does a
+    // session that isn't text, and dropped names each as modules.<id> or
     // discussSessions[<index>]. The cap for all modules and its count are read the same way: a
     // cap Settings wouldn't take goes and reads as the standard, and a count that isn't a
     // yyyy-MM-dd day with a whole number from 0 to JobsInAll.most goes and sets countUnread, as
@@ -87,13 +107,15 @@ extension HeimdallFile {
         }
         if container.contains(.modules) {
             if let entries = try? container.decode(
-                [String: Lenient<ModuleRecord>].self, forKey: .modules)
+                [String: ReadRecord].self, forKey: .modules)
             {
                 for (id, entry) in entries.sorted(by: { $0.key < $1.key }) {
-                    if let record = entry.decoded, ModuleManifest.isValidID(id) {
+                    if let record = entry.record, ModuleManifest.isValidID(id) {
                         records[id] = record
+                        asRead[id] = entry
                     } else {
                         dropped.append("modules.\(ModuleManifest.printableID(id))")
+                        if ModuleManifest.isValidID(id) { unread[id] = entry.raw }
                     }
                 }
             } else {
@@ -141,7 +163,18 @@ extension HeimdallFile {
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
         try container.encode(1, forKey: .version)
-        try container.encode(records, forKey: .modules)
+        var modules = container.nestedContainer(keyedBy: DynamicKey.self, forKey: .modules)
+        for (id, record) in records {
+            let key = DynamicKey(stringValue: id)
+            if let read = asRead[id], read.record == record, let raw = read.raw {
+                try modules.encode(raw, forKey: key)
+            } else {
+                try modules.encode(record, forKey: key)
+            }
+        }
+        for (id, raw) in unread where records[id] == nil {
+            try modules.encode(raw, forKey: DynamicKey(stringValue: id))
+        }
         try container.encode(discussSessions, forKey: .discussSessions)
         try container.encode(dailyCapInAll, forKey: .dailyCapInAll)
         try container.encode(jobsInAll, forKey: .jobsInAll)
@@ -167,6 +200,9 @@ package final class HeimdallStore {
     nonisolated static let sessionsKept = CallLimits.standard.discussSessions
 
     package private(set) var records: [String: ModuleRecord]
+    // The records as the file gave them, and the ones this build can't read, which allow nothing.
+    private var asRead: [String: ReadRecord]
+    private var unread: [String: JSONValue]
     package private(set) var discussSessions: [String]
     // The cap on every module's jobs together that the user set, or nil for the standard.
     package private(set) var dailyCapInAll: Int?
@@ -183,6 +219,8 @@ package final class HeimdallStore {
     // back until tomorrow rather than starting the count again.
     private init(_ file: HeimdallFile, saver: FileSaver?) {
         records = file.records
+        asRead = file.asRead
+        unread = file.unread
         discussSessions = file.discussSessions
         dailyCapInAll = file.dailyCapInAll
         jobsInAll =
@@ -216,6 +254,11 @@ package final class HeimdallStore {
         records[id] ?? ModuleRecord()
     }
 
+    // True while the file has a record for the module, one this build can't read included.
+    func knows(_ id: String) -> Bool {
+        records[id] != nil || unread[id] != nil
+    }
+
     // Changes the module's record at once and saves it. The task ends after the write of the
     // newest state, or at once when the store doesn't save.
     @discardableResult
@@ -223,6 +266,7 @@ package final class HeimdallStore {
         var record = record(id)
         change(&record)
         records[id] = record
+        unread[id] = nil
         return save()
     }
 
@@ -230,6 +274,8 @@ package final class HeimdallStore {
     @discardableResult
     package func forget(_ id: String) -> Task<Void, Never> {
         records[id] = nil
+        asRead[id] = nil
+        unread[id] = nil
         return save()
     }
 
@@ -266,7 +312,8 @@ package final class HeimdallStore {
     private func save() -> Task<Void, Never> {
         queue?.save(
             HeimdallFile(
-                records: records, discussSessions: discussSessions, dailyCapInAll: dailyCapInAll,
+                records: records, asRead: asRead, unread: unread,
+                discussSessions: discussSessions, dailyCapInAll: dailyCapInAll,
                 jobsInAll: jobsInAll, unknown: unknown))
             ?? Task {}
     }

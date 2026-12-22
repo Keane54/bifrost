@@ -815,7 +815,7 @@ package final class HeimdallCore {
 
     // Drops the record, and only saves when there was one, as every Load forgets its id first.
     private func forgetRecord(_ id: String, in store: HeimdallStore) {
-        guard store.records[id] != nil else { return }
+        guard store.knows(id) else { return }
         lastSave = store.forget(id)
         changes += 1
     }
