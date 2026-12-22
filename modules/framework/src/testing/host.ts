@@ -171,6 +171,15 @@ export const prelude =
   };
 })`
 
+// Whether the prelude can use a locale, by the same test as its own.
+export function isUsableLocale(locale: string): boolean {
+  try {
+    return Intl.DateTimeFormat.supportedLocalesOf(locale).length > 0
+  } catch {
+    return false
+  }
+}
+
 // The caps the host keeps on a module's calls.
 export const hostLimits = Object.freeze({
   // The calls a module can have waiting on a result at once.
