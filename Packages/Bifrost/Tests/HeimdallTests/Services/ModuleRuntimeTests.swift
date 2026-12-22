@@ -1290,9 +1290,9 @@ struct ModuleRuntimeRealHostTests {
     // logged it. The module gets the locale and the inventory given.
     private func line(
         _ prefix: String, from probe: Data, locale: String = "en-GB",
-        inventory: HostInventory? = .current
+        inventory: HostInventory? = .current, router: any CallRouter = UnavailableCalls()
     ) async throws -> [String: WireValue] {
-        let module = try start(probe, locale: locale, inventory: inventory)
+        let module = try start(probe, locale: locale, inventory: inventory, router: router)
         let log = module.log
         #expect(await waitUntil { log.values.contains { $0.hasPrefix(prefix) } })
         await module.stop()
@@ -1458,6 +1458,53 @@ struct ModuleRuntimeRealHostTests {
         #expect(fields.map { $0["value"] } == [.string("ALI")])
         #expect(fields.map { $0["valueSeq"] } == [.number(8)])
         await module.stop()
+    }
+
+    // A body longer than this Bifrost takes, from a module that goes by the limit it's told, is
+    // refused here and goes all the way to the notification on a Bifrost that has raised it. The
+    // host and the runtime between them know nothing of the old cap.
+    @Test func aBodyPastTheOldCapIsSentWhereTheLimitIsRaised() async throws {
+        let probe = Data(
+            """
+            const { notifyBody } = __bifrostEnvironment.inventory.capabilities.notify.limits;
+            const send = (length) => __bifrostCall(
+              'notify', { title: `${length}`, body: 'a'.repeat(length) },
+            ).then(() => 'sent', (error) => error.code);
+            Promise.all([send(400), send(notifyBody), send(notifyBody + 1)]).then((answers) =>
+              console.log('bodies ' + JSON.stringify({ notifyBody, answers })));
+            """.utf8)
+        let now = CallLimits.standard.notifyBody
+        #expect(now < 400)
+        for (most, answers) in [
+            (now, ["bad-input", "sent", "bad-input"]), (500, ["sent", "sent", "bad-input"]),
+        ] {
+            var limits = CallLimits.standard
+            limits.notifyBody = most
+            var capabilities = HostInventory.current.capabilities
+            let notify = try #require(capabilities["notify"])
+            var told = notify.limits
+            told["notifyBody"] = most
+            capabilities["notify"] = HostInventory.Capability(
+                revision: notify.revision, calls: notify.calls, limits: told)
+            let asking = ModuleManifest(
+                id: "test-module", name: "Test", framework: 1,
+                panels: [ModulePanel(id: "main", title: "Main")],
+                permissions: [PermissionRequest(permission: .notify, reason: "To try it.")])
+            let data = try SampleData.parse(Data(#"{"version":1}"#.utf8), limits: limits).get()
+            let clock = ManualClock()
+            let shown = Recorder<String>()
+            let router = HeimdallRouter(
+                policy: .sample(manifest: asking, data: data, isOn: { true }),
+                services: .samples(
+                    data: data, limits: limits, clock: clock, log: { shown.record($0) }),
+                limits: limits, clock: clock)
+            let seen = try await line(
+                "bodies ", from: probe, inventory: HostInventory(capabilities: capabilities),
+                router: router)
+            #expect(seen["notifyBody"] == .number(Double(most)))
+            #expect(seen["answers"] == .array(answers.map(WireValue.string)), "\(most)")
+            #expect(shown.values.count == answers.filter { $0 == "sent" }.count, "\(shown.values)")
+        }
     }
 
     // A module can have 32 calls waiting at once. The host turns the 33rd down itself with

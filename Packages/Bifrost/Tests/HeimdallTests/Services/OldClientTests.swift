@@ -131,6 +131,26 @@ struct OldClientTests {
         #expect(run.texts.contains("1 sessions need you: alpha"), "\(run.texts)")
     }
 
+    // A sample file made for a later Bifrost, with a call and a field this one doesn't have, gives
+    // a module built before either just the answers this one gives.
+    @Test func aLaterSampleFileGivesAnOldModuleWhatThisBifrostHas() async throws {
+        let sample = try SampleData.parse(
+            Data(
+                #"""
+                {"version":1,"calls":{"calendar.upcoming":[],"sessions.list":[
+                {"branch":"main","folder":"/work/alpha","name":"alpha","pins":2,
+                "state":"needs-you"}]}}
+                """#.utf8), limits: .standard
+        ).get()
+        #expect(sample.unused == ["calendar.upcoming", "pins in sessions.list"])
+        let run = try await OldClientRun.run(
+            .devClient, host: RealModuleHost.require(), sample: sample)
+        run.checkRan()
+        let row = #"{"branch":"main","folder":"/work/alpha","name":"alpha","state":"needs-you"}"#
+        run.check("sessions", is: #"{"ok":true,"value":[\#(row)]}"#)
+        #expect(run.texts.contains("1 sessions need you: alpha"), "\(run.texts)")
+    }
+
     // The unreleased Slack and links client from eb0222a9: Slack reads through the router, the
     // policy's channel check, and both kinds of SourceLink through the block checks.
     @Test func theUnreleasedSlackClientStillWorks() async throws {

@@ -153,6 +153,78 @@ struct StartAskTests {
         await quit(next.hub)
     }
 
+    // One permission from the manifest to the ask, a Not now, a restart on an older Bifrost that
+    // doesn't know it and saves something else for the same module, and a restart on this one
+    // again. It's asked about once, stays off all the way, and its call is refused every time.
+    @Test func aNotNowOutlastsADowngrade() async throws {
+        let rig = try await rig(
+            [PermissionCase.entry("notify"), optionalUsage], record: record([.notify]),
+            afterCode: HubRig.recordPid
+                + FakeModuleHost.lines([#"{"args":{},"id":1,"name":"usage.get","type":"call"}"#]))
+        defer { rig.remove() }
+        let refusals = {
+            ((try? rig.fake.received()) ?? []).filter { $0.contains(#""code":"not-allowed""#) }
+                .count
+        }
+        let (hub, core) = try await launch(rig)
+        #expect(await waitUntil { shown(core) != nil && refusals() == 1 })
+        core.desk.answer(false, item: try #require(shown(core)).id)
+        #expect(await waitUntil { core.record("demo").grants.removed == [.readUsage] })
+        await quit(hub)
+
+        try rename("read-usage", to: laterPermission, in: rig)
+        let older = try await launch(rig)
+        #expect(await waitUntil { refusals() == 2 })
+        #expect(older.hub.entry("demo")?.manifest.unknownPermissions.map(\.id) == [laterPermission])
+        #expect(older.core.desk.current == nil)
+        #expect(older.core.record("demo").grants.removed.isEmpty)
+        await ended(older.core.setPermission(.notify, on: false, module: "demo"))
+        await quit(older.hub)
+        #expect(
+            try saved(#"{"allowed":[],"removed":["notify","\#(laterPermission)"]}"#, in: rig))
+
+        try rename(laterPermission, to: "read-usage", in: rig)
+        let next = try await launch(rig)
+        #expect(await waitUntil { refusals() == 3 })
+        #expect(next.core.desk.current == nil)
+        #expect(next.core.record("demo").grants.removed == [.notify, .readUsage])
+        #expect(rig.pids.count == 3 && rig.links.seen.values.filter { $0 == "usage" }.isEmpty)
+        await quit(next.hub)
+    }
+
+    // Gives a permission another id in demo's files and in heimdall.json, which is how these
+    // tests play a Bifrost that doesn't know one this Bifrost does. The manifest's hash and the
+    // folder named after it change with it, so the record is still one Bifrost trusts.
+    private func rename(_ id: String, to other: String, in rig: HubRig) throws {
+        let support = HubRig.support(of: rig.folder)
+        let version = try #require(
+            StoreText.entries(StoreText.installed, in: support).first?.object?["current"]?.object)
+        let folder = try #require(version["folder"]?.string)
+        let old = try #require(version["manifestSha256"]?.string)
+        let swap = { (file: URL, pairs: [(String, String)]) -> Data in
+            var text = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+            for (from, to) in pairs {
+                #expect(text.contains(from))
+                text = text.replacingOccurrences(of: from, with: to)
+            }
+            let data = Data(text.utf8)
+            try data.write(to: file)
+            return data
+        }
+        let ids = (#""\#(id)""#, #""\#(other)""#)
+        let versions = InstallFolders.root(in: support).appending(path: "demo")
+        let manifest = try swap(
+            versions.appending(path: "\(folder)/\(ModuleFolder.manifestName)"), [ids])
+        let hash = ModuleCode.sha256(of: manifest)
+        let renamed = InstallFolders.folderName(manifestSha256: hash)
+        try FileManager.default.moveItem(
+            at: versions.appending(path: folder), to: versions.appending(path: renamed))
+        _ = try swap(
+            StoreText.url(StoreText.installed, in: support),
+            [ids, (old, hash), (folder, renamed)])
+        _ = try swap(StoreText.url(StoreText.grants, in: support), [ids])
+    }
+
     // A quit with the question still up answers nothing, so the next launch asks it again.
     @Test func aQuitLeavesTheAskUnanswered() async throws {
         let rig = try await rig([optionalUsage], record: record([]))

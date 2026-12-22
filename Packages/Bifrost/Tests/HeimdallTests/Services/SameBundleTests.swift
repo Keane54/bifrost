@@ -147,9 +147,14 @@ struct SameBundleFixtureTests {
 final class CountedSlack: SlackCalls {
     private let samples: any SlackCalls
     let reached = Recorder<String>()
+    // Whether slack-read is allowed, and whether it still is once a history has got this far.
+    var allowed: Bool
+    private let staysAllowed: Bool
 
-    init(_ samples: any SlackCalls) {
+    init(_ samples: any SlackCalls, grant: SameBundleRun.Grant) {
         self.samples = samples
+        allowed = grant != .refused
+        staysAllowed = grant == .allowed
     }
 
     func channels(for module: CallingModule) async -> Result<[SlackChannel], CallRefusal> {
@@ -161,6 +166,7 @@ final class CountedSlack: SlackCalls {
         -> Result<SlackPage, CallRefusal>
     {
         reached.record("slack.history \(channel) \(limit)")
+        allowed = staysAllowed
         return await samples.history(channel: channel, limit: limit, for: module)
     }
 
@@ -196,14 +202,18 @@ struct PlayedBifrost: CallRouter {
 }
 
 extension CallPolicy {
-    // The policy with one permission the user hasn't allowed, though the manifest asks for it, so
-    // the router turns its calls down with not-allowed before any service hears them.
-    func without(_ permission: ModulePermission) -> CallPolicy {
+    // The policy with one permission the user only allows while allowed says so, though the
+    // manifest asks for it, so the router turns its calls down with not-allowed the rest of the
+    // time.
+    func without(
+        _ permission: ModulePermission,
+        unless allowed: @escaping @MainActor @Sendable () -> Bool
+    ) -> CallPolicy {
         let (has, calling) = (self.has, self.calling)
         return CallPolicy(
             isOn: isOn,
             has: { asked in
-                guard asked != permission else { return false }
+                if asked == permission, await !allowed() { return false }
                 return await has(asked)
             },
             hasTarget: hasTarget, secrets: secrets,
@@ -211,7 +221,7 @@ extension CallPolicy {
                 let module = calling()
                 return CallingModule(
                     entry: module.entry, isOn: module.isOn,
-                    allows: { $0 != permission && module.allows($0) })
+                    allows: { ($0 != permission || allowed()) && module.allows($0) })
             })
     }
 }
@@ -220,6 +230,9 @@ extension CallPolicy {
 // crossed the pipe as Bifrost's end got it, every call that reached the sample Slack service, the
 // panel's texts, the SHA-256 of the code that ran, and how the run ended once the test stopped it.
 struct SameBundleRun: Sendable {
+    // Whether the user allows slack-read, or turns it off while a history is on its way.
+    enum Grant { case allowed, refused, lostMeanwhile }
+
     static let prefix = "same-bundle "
 
     let reports: [String: [String: WireValue]]
@@ -236,11 +249,12 @@ struct SameBundleRun: Sendable {
 
     // The bundle loaded as Bifrost loads a dev module and run in sample mode, as OldClientRun runs
     // an old client, with the inventory given on its code line and the router playing that
-    // Bifrost, and without slack-read allowed when allowed is false. The run goes until the module
-    // reports done or ends by itself, then the test reads the panel and stops it.
+    // Bifrost, with slack-read allowed, not allowed, or turned off while a history is read. The
+    // run goes until the module reports done or ends by itself, then the test reads the panel and
+    // stops it.
     @MainActor
-    static func run(on inventory: HostInventory, allowed: Bool = true, host: String) async throws
-        -> SameBundleRun
+    static func run(on inventory: HostInventory, grant: Grant = .allowed, host: String)
+        async throws -> SameBundleRun
     {
         var dev = try await DevFolder.load(
             SameBundle.built(), limits: .standard, inventory: inventory
@@ -252,15 +266,15 @@ struct SameBundleRun: Sendable {
         let clock = ManualClock()
         let samples = CapabilityServices.samples(
             data: data, limits: .standard, clock: clock, log: { _ in })
-        let slack = CountedSlack(samples.slack)
+        let slack = CountedSlack(samples.slack, grant: grant)
         let services = CapabilityServices(
             storage: samples.storage, notify: samples.notify, bifrostData: samples.bifrostData,
             jobs: samples.jobs, discuss: samples.discuss, slack: slack, links: samples.links)
-        let sample = CallPolicy.sample(
-            manifest: dev.manifest, data: data, entry: entry, isOn: { true })
+        let policy = CallPolicy.sample(
+            manifest: dev.manifest, data: data, entry: entry, isOn: { true }
+        ).without(.slackRead, unless: { slack.allowed })
         let router = HeimdallRouter(
-            policy: allowed ? sample : sample.without(.slackRead), services: services,
-            limits: .standard, clock: clock)
+            policy: policy, services: services, limits: .standard, clock: clock)
         let played = PlayedBifrost(inventory: inventory, router: router)
         let log = Recorder<String>()
         let runtime = ModuleRuntime(
@@ -384,13 +398,25 @@ struct SameBundleRealHostTests {
     // service hears it, the module shows the refusal, and nothing falls back.
     @Test func withoutSlackReadTheCallIsRefusedAndNothingFallsBack() async throws {
         let run = try await SameBundleRun.run(
-            on: .current, allowed: false, host: RealModuleHost.require())
+            on: .current, grant: .refused, host: RealModuleHost.require())
         run.checkRan("read")
         run.check("client", is: #"{"history":true,"listed":true,"revision":1}"#)
         run.check("read", is: #"{"ok":false,"code":"not-allowed","callError":true}"#)
         #expect(run.crossed == [Self.history])
         #expect(run.slack.isEmpty)
         #expect(run.reports["fallback"] == nil)
+        #expect(run.texts == ["Couldn't read the channel: not-allowed."])
+    }
+
+    // With slack-read turned off while the read is on its way, the service has the messages, but
+    // the module gets the same refusal as if it had never been allowed, so it has nothing to keep.
+    @Test func slackReadTurnedOffDuringTheReadLosesItsAnswer() async throws {
+        let run = try await SameBundleRun.run(
+            on: .current, grant: .lostMeanwhile, host: RealModuleHost.require())
+        run.checkRan("read")
+        run.check("read", is: #"{"ok":false,"code":"not-allowed","callError":true}"#)
+        #expect(run.crossed == [Self.history])
+        #expect(run.slack == ["slack.history C0123ABCD 10"])
         #expect(run.texts == ["Couldn't read the channel: not-allowed."])
     }
 }
