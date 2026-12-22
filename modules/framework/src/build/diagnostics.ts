@@ -243,7 +243,16 @@ export const diagnostics = {
         "Couldn't update {folder}: another build or bifrost-module dev is using it (process " +
         '{pid}).',
     },
-    instead: 'Let the other build finish, or stop dev with Ctrl-C, and build again.',
+    remedies: {
+      ask:
+        "If it's bifrost-module dev, ask whoever is running it to stop it with Ctrl-C, then " +
+        "build again. Don't end the process yourself.",
+    },
+    instead:
+      'If another build is running, let it finish and build again. If dev is, it may still be ' +
+      'building the last save, so try once more, then ask whoever is running it to stop it with ' +
+      "Ctrl-C. Don't end the process yourself. Beside dev, a build goes through when dist " +
+      'already holds the same build.',
   },
   'BF-PUB-002': {
     about: "A dist that couldn't be written.",

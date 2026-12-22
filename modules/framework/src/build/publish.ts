@@ -6,7 +6,9 @@
 // order its files arrived in.
 //
 // A publication takes the folder's writer lock, so a second build waits for it, or uses the one the
-// dev command holds for its whole session, removes what an interrupted one left in .staging, and
+// dev command holds for its whole session. While it waits it only reads: once the folder holds
+// exactly its own build, finished, there's nothing left to do, so it's done without the lock and
+// without writing a byte. With the lock, it removes what an interrupted one left in .staging, and
 // writes nothing at all when the folder already holds the build and its record. Otherwise it
 // writes .bifrost-publishing, the in-progress marker, before it touches anything else, stages each
 // file whose bytes differ and the new record, renames them over their names in the order
@@ -39,7 +41,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { say } from './diagnostics.ts'
+import { remedy, say } from './diagnostics.ts'
 
 import { sha256 } from './files.ts'
 
@@ -102,12 +104,20 @@ export interface Published {
 export class PublishError extends Error {
   readonly code: string
   readonly details: Readonly<Record<string, unknown>>
+  // What to do about it, a line each.
+  readonly remedies: readonly string[]
 
-  constructor(code: string, message: string, details: Readonly<Record<string, unknown>>) {
+  constructor(
+    code: string,
+    message: string,
+    details: Readonly<Record<string, unknown>>,
+    remedies: readonly string[] = [],
+  ) {
     super(message)
     this.name = 'PublishError'
     this.code = code
     this.details = details
+    this.remedies = remedies
   }
 }
 
@@ -145,25 +155,26 @@ export async function publish(
   }
   const wait = options.lockWait ?? 10_000
   const held = options.lock
+  const record = Buffer.from(publicationRecord(files))
+  const wanted: [string, Buffer | null][] = [
+    [publicationNames.code, files.code],
+    [publicationNames.sample, files.sample],
+    [publicationNames.manifest, files.manifest],
+  ]
   const lock = await writing(folder, async () => {
     mkdirSync(out, { recursive: true })
-    if (held === undefined) return takeLock(out, wait, folder)
+    if (held === undefined) return takeLock(out, wait, folder, () => isIn(out, wanted, record))
     await held.confirm(wait, folder)
     // The lock stays with its holder once this publication's done.
     return { release: () => {} }
   })
+  if (lock === null) return { changed: [] }
   try {
     await step('locked')
     const staging = join(out, publicationNames.staging)
     await writing(folder, () => rmSync(staging, { recursive: true, force: true }))
     await step('recovered')
 
-    const record = Buffer.from(publicationRecord(files))
-    const wanted: [string, Buffer | null][] = [
-      [publicationNames.code, files.code],
-      [publicationNames.sample, files.sample],
-      [publicationNames.manifest, files.manifest],
-    ]
     const changed = wanted.filter(([name, bytes]) => !holds(out, name, bytes)).map(([name]) => name)
     if (changed.length > 0 || !holds(out, publicationNames.record, record)) {
       // The marker stays in from here until the record's in, with no moment without it, so a
@@ -231,6 +242,26 @@ function holds(out: string, name: string, bytes: Buffer | null): boolean {
   if (bytes === null) return found === null
   if (found === null || !found.isFile() || found.size !== bytes.length) return false
   return readFileSync(path).equals(bytes)
+}
+
+// Whether the folder holds exactly this build, finished, for a writer without the lock. It looks at
+// the record first and for the marker last. The marker goes in before the holder changes any file
+// and stays until its record is in, so a folder that's partly another build never passes. A file
+// that goes while it's being read is one the holder is changing.
+function isIn(
+  out: string,
+  wanted: readonly (readonly [string, Buffer | null])[],
+  record: Buffer,
+): boolean {
+  try {
+    return (
+      holds(out, publicationNames.record, record) &&
+      wanted.every(([name, bytes]) => holds(out, name, bytes)) &&
+      lookAt(join(out, publicationNames.marker)) === null
+    )
+  } catch {
+    return false
+  }
 }
 
 function lookAt(path: string) {
@@ -318,20 +349,37 @@ export async function holdLock(
 
 // Takes the folder's lock, an exclusive file made with an atomic link, so it appears with its whole
 // content or not at all. A lock whose process has gone is taken over, and one a live writer holds
-// is waited for, polling, until wait runs out, when the publication refuses.
-async function takeLock(out: string, wait: number, folder: string): Promise<Lock> {
+// is waited for, polling, until wait runs out, when the publication refuses. It looks before it
+// makes its own, so waiting writes nothing. Given done, it gives null as soon as that says there's
+// nothing left to take the lock for.
+async function takeLock(out: string, wait: number, folder: string): Promise<Lock>
+async function takeLock(
+  out: string,
+  wait: number,
+  folder: string,
+  done: () => boolean,
+): Promise<Lock | null>
+async function takeLock(
+  out: string,
+  wait: number,
+  folder: string,
+  done = () => false,
+): Promise<Lock | null> {
   const path = join(out, publicationNames.lock)
   const text = `${JSON.stringify(self)}\n`
   const until = Date.now() + wait
   for (;;) {
-    const made = linked(path, text)
-    if (made !== null) return made
     const found = readLock(path)
-    if (found === null) continue
+    if (found === null) {
+      const made = linked(path, text)
+      if (made !== null) return made
+      continue
+    }
     if (found.holder === null || !isAlive(found.holder)) {
       takeOver(path, found.ino)
       continue
     }
+    if (done()) return null
     if (Date.now() >= until) {
       const { pid } = found.holder
       throw new PublishError(
@@ -343,6 +391,7 @@ async function takeLock(out: string, wait: number, folder: string): Promise<Lock
           pid,
           startedAt: found.holder.startedAt,
         },
+        [remedy(publishCodes.locked, 'ask', {})],
       )
     }
     await new Promise(resolve => setTimeout(resolve, 100))

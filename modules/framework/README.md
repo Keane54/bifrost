@@ -98,13 +98,14 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   `dist`. A local import that isn't there yet is watched for too, so making its file is enough to
   build again. Each watched file holds a file watch open and is looked at once a second, which
   costs a few milliseconds of CPU a second for a scaffolded module's 35 files and about 30 for a
-  module whose build reads 2,000. It holds `dist`'s lock while it runs, so a `bifrost-module build`
-  beside it waits up to ten seconds, then says what's using `dist` and exits with 1, which is
-  BF-PUB-001 in `--json`. Without `--json` it shows what each build found, as
-  `build` does, and with it, each build is one line of JSON on stdout, with what it built and how
-  long the type check, the bundle and the publication took, or why it stopped. It takes
-  `--allow-unchecked` too. dev keeps the SDK it started with, so after you update the framework,
-  TypeScript or Vite, stop it and start it again.
+  module whose build reads 2,000. It holds `dist`'s lock while it runs. A `bifrost-module build`
+  beside it, such as the one in `pnpm test`, writes nothing and is done as soon as `dist` holds the
+  same build, which dev has usually put there already. If it doesn't within ten seconds, `build`
+  says what's using `dist` and exits with 1, which is BF-PUB-001 in `--json`. Without `--json` dev
+  shows what each build found, as `build` does, and with it, each build is one line of JSON on
+  stdout, with what it built and how long the type check, the bundle and the publication took, or
+  why it stopped. It takes `--allow-unchecked` too. dev keeps the SDK it started with, so after you
+  update the framework, TypeScript or Vite, stop it and start it again.
 - `bifrost-module test` runs the module's tests with Vitest, through Vitest's own `vitest run` and
   a config the framework ships, so the module needs no `vitest.config.ts`, and the command doesn't
   read one it has. That config is the build's own base, with each test file run in Node, `test`,

@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import type { TestContext } from 'vitest'
-import { onTestFinished, test } from 'vitest'
+import { describe, onTestFinished, test } from 'vitest'
 
 import { sha256 } from '../src/build/files.ts'
 import type { PublicationFiles, PublishStep } from '../src/build/publish.ts'
@@ -768,4 +768,79 @@ test('holdingALockWaitsForTheWriterThatHasIt', async t => {
   const lock = await taking
   t.onTestFinished(() => lock.release())
   assert.deepEqual(lockIn(out), thisProcess)
+})
+
+// dev holds the lock for as long as it's open and builds the same source to the same bytes, so a
+// build beside it, such as the one in pnpm test, usually finds its own build in the folder already.
+describe('aWriterThatFindsItsOwnBuildBesideAHeldLock', () => {
+  // The folder's files with their times, and the folder's own, which a file made in it and taken
+  // away again would change.
+  const touched = (out: string) =>
+    [out, ...listing(out).map(name => join(out, name))].map(path => {
+      const { ino, mtimeMs, ctimeMs } = lstatSync(path)
+      return [path, ino, mtimeMs, ctimeMs]
+    })
+
+  test.each([
+    ['with sample data', buildB],
+    ['without sample data', build('draw(3)', '1.0.2', null)],
+  ])('finishesWithoutWaitingOrWriting %s', async (_, files) => {
+    const t = { onTestFinished }
+    const out = folder(t)
+    const lock = await holdLock(out)
+    t.onTestFinished(() => lock.release())
+    await publish(out, files, { lock })
+    const before = touched(out)
+    const seen: PublishStep[] = []
+    const beside = await publish(out, files, {
+      lockWait: 300,
+      afterStep: step => void seen.push(step),
+    })
+    assert.deepEqual(beside, { changed: [] })
+    assert.deepEqual(seen, [], 'it went on to a step that writes')
+    assert.deepEqual(touched(out), before)
+    assert.deepEqual(lockIn(out), thisProcess)
+  })
+
+  test('finishesOnceTheHolderHasPublishedIt', async t => {
+    const out = folder(t)
+    const lock = await holdLock(out)
+    t.onTestFinished(() => lock.release())
+    await publish(out, buildA, { lock })
+    const beside = publish(out, buildB, { lockWait: 20_000 })
+    await new Promise(resolve => setTimeout(resolve, 150))
+    await publish(out, buildB, { lock })
+    assert.deepEqual(await beside, { changed: [] })
+    assert.equal(holding(out, buildA, buildB), buildB)
+  })
+
+  // Whatever makes the folder anything but this build, finished, is the holder's to put right, so
+  // the writer waits, refuses and leaves the folder as it found it.
+  test.each<[string, (out: string) => void]>([
+    ['another build', out => legacy(out, buildB)],
+    ['a file of another build', out => writeFileSync(join(out, names.code), 'draw(9)')],
+    ['no record', out => rmSync(join(out, names.record))],
+    ['a record of another build', out => writeFileSync(join(out, names.record), '{}\n')],
+    ['the marker', out => writeFileSync(join(out, names.marker), '')],
+    ['a missing file', out => rmSync(join(out, names.manifest))],
+    [
+      'a link to the right bytes',
+      out => {
+        const elsewhere = join(out, '..', 'module.js')
+        writeFileSync(elsewhere, buildA.code)
+        rmSync(join(out, names.code))
+        symlinkSync(elsewhere, join(out, names.code))
+      },
+    ],
+  ])('refuses beside %s', async (_, change) => {
+    const t = { onTestFinished }
+    const out = folder(t)
+    const lock = await holdLock(out)
+    t.onTestFinished(() => lock.release())
+    await publish(out, buildA, { lock })
+    change(out)
+    const before = touched(out)
+    await assert.rejects(publish(out, buildA, { lockWait: 200 }), { code: publishCodes.locked })
+    assert.deepEqual(touched(out), before)
+  })
 })

@@ -364,7 +364,7 @@ function finding(error: unknown): Finding {
   const refusal = 'refusal' in error && typeof error.refusal === 'string' ? error.refusal : null
   const code = 'code' in error && typeof error.code === 'string' ? error.code : null
   const sample = error.name === 'SampleDataError'
-  const remedies = sample && 'remedies' in error ? error.remedies : []
+  const remedies = 'remedies' in error ? error.remedies : []
   const place = sample && 'place' in error && isRecord(error.place) ? error.place : {}
   const details = 'details' in error && isRecord(error.details) ? error.details : {}
   const files: Record<string, string> = {
