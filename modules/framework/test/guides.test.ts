@@ -107,7 +107,9 @@ describe.each(guides)('$name', ({ name, title, summary }) => {
       if (line.includes('"')) continue
       assert.ok(parse(args) !== undefined || parse([...args, '--dry-run']) !== undefined, line)
       const [command, first, second] = args
-      if (command !== 'inspect' || first === undefined || first === 'recipe') continue
+      if (command !== 'inspect' || first === undefined) continue
+      // test/examples.test.ts runs these two in a real module.
+      if (['recipe', 'project'].includes(first)) continue
       if (first === 'list') assert.equal(ask('list', second ?? '').code, 0, line)
       else if (!['find', 'guide'].includes(first)) assert.equal(ask(first).code, 0, line)
     }

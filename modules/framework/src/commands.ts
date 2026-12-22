@@ -250,9 +250,9 @@ function parseTest(args: readonly string[]): Command | undefined {
   return options.some(swaps) ? undefined : { name: 'test', json: false, args }
 }
 
-// inspect takes a name, or project, or find, list, guide or recipe with what goes after it, or nothing. search
-// is find, as are words with none of those in front, since that's what people type. --full only
-// goes with a name, --all only with a search and --check only with project.
+// inspect takes a name, or project, or find, list, guide or recipe with what goes after it, or
+// nothing. search is find, as are words with none of those in front, since that's what people type.
+// --full only goes with a name, --all only with a search and --check only with project.
 function inspectOf(
   given: readonly string[],
   flags: ReadonlyMap<string, string>,
