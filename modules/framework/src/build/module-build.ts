@@ -542,6 +542,9 @@ async function prepare(options: BuildModuleOptions, session: BuildSession) {
     throw error
   }
   files.push(...checked.value.files)
+  // Nothing above reads the sample data, and one that's new since is as much a save.
+  const sampleFile = resolve(root, options.sampleData ?? buildDefaults.sampleData)
+  if (sample !== null || existsSync(sampleFile)) files.push(sampleFile)
   const code = Buffer.from(bundled.value.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
     const message = sizeAgainstLimit(code.length)
