@@ -16,7 +16,8 @@ and that can happen with no module open.
 
 Message text, channel names and people's names stay in memory only. Messages go a minute after the
 module that read them stops, or after 30 minutes with nothing asking for them, names go after an
-hour, and all of it goes when Bifrost quits or you disconnect. On disk Bifrost keeps the workspace's
+hour, and Bifrost's own copy of all of it goes when Bifrost quits or you disconnect. A module that's
+open can still hold what it's already read until its panels close. On disk Bifrost keeps the workspace's
 name, ID and address, your own Slack user ID and, if you use one, your own Slack app's client ID,
 and for each module the IDs of the channels you picked. Bifrost itself never writes a message, or
 anyone else's name, to disk. A module could copy what it reads into its own notes, so only give
