@@ -3052,7 +3052,7 @@ extension RequestRoundTests.Gone {
         #expect(!FileManager.default.fileExists(atPath: f.worktree + "/half.txt"))
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
         #expect(f.writes.isEmpty && f.store.state.queue.isEmpty)
-        goes(f, "OPEN")
+        WritesData.follow(f.github)
         f.rounds.afterPoll(try f.answer(threads: ["PRRT_1", "PRRT_2"]))
         #expect(f.store.state.queue.map(\.kind) == [.request])
         await f.end()
