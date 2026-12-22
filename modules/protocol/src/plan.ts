@@ -21,7 +21,7 @@ import {
   openedEnums,
   policyChanges,
   skippedTargets,
-  uiGrowth,
+  uiRefused,
   widerCalls,
 } from './compare.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
@@ -46,7 +46,6 @@ import { capabilityModel } from './model.ts'
 import type { Released, Shipped } from './released.ts'
 import { breachKey, releasedBreaches, shippedBy } from './released.ts'
 import type { Specs } from './spec.ts'
-import { uiCanGrow } from './ui.ts'
 
 // What the plan does to the core or to one capability.
 export interface EntryPlan {
@@ -216,10 +215,7 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
             ]),
         ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],
-      narrows:
-        old !== undefined &&
-        (openedEnums(old.surface, now.surface).length > 0 ||
-          (name === 'ui' && !uiCanGrow && uiGrowth(old, now).length > 0)),
+      narrows: old !== undefined && openedEnums(old.surface, now.surface).length > 0,
     })
   }
 
@@ -228,6 +224,7 @@ export function planLock(base: Lock, specs: Specs, released: Released): Plan {
   for (const entry of entries) {
     const taken = cuts.get(entry.name) ?? []
     entry.narrows ||= taken.length > 0
+    if (entry.name === 'ui') entry.narrows ||= uiRefused(base.capabilities, capabilities).length > 0
     entry.refused = found.filter(each => each.name === entry.name).map(each => each.line)
     const refused = new Set(entry.refused.map(breachKey))
     entry.review.unshift(
