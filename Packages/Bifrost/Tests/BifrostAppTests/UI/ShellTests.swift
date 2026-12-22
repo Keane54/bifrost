@@ -980,6 +980,38 @@ struct ShellTests {
         }
     }
 
+    // Claude Code comes while Bifrost runs. Try again does the rest of the start: the session list
+    // loads, the action runner is there and Reviews starts, with no restart. Two presses at once
+    // look one time and start one set of services.
+    @Test func tryAgainFinishesTheStartOnceClaudeIsThere() async throws {
+        try await withShell(noClaude: true) { scope in
+            let (services, live) = (scope.services, scope.shell.live)
+            await services.start()
+            await waitUntil { live.skillsStatus?.skills.isEmpty == false }
+            await live.press(.retry, .live, confirm: nil)
+            #expect(live.status?.error == LiveTexts.claudeStillNotFound)
+            #expect(live.skillsStatus?.error == LiveTexts.claudeStillNotFound)
+            #expect(live.skillsStatus?.skills.count == 8)
+            #expect(services.sessions.status == .claudeNotFound)
+
+            try FileManager.default.createSymbolicLink(
+                atPath: scope.fake.folder.appending("home/claude"),
+                withDestinationPath: scope.fake.claude)
+            async let first: Void = live.press(.retry, .live, confirm: nil)
+            async let second: Void = live.press(.retry, .skills, confirm: nil)
+            _ = await (first, second)
+            #expect(services.liveSources != nil)
+            #expect(live.status?.error != LiveTexts.claudeStillNotFound)
+            #expect(await waitUntil { services.sessions.loaded })
+            #expect(services.sessions.rows.count == 2)
+            #expect(await waitUntil { scope.shell.runner != nil })
+            #expect(services.reviews != nil)
+            let registry = try #require(services.registry)
+            _ = await services.findClaudeAgain()
+            #expect(services.registry === registry)
+        }
+    }
+
     // The quit stops the live model: no action runs after it. The test port gives the text of
     // the failure.
     @Test func theQuitStopsTheLiveModel() async throws {

@@ -511,8 +511,16 @@ started in the meantime, because that one brings a newer status. If you open Set
 controls exist, the section's read waits for them and takes the place of that first read.
 
 With no claude there's no control at all, and the section says `claude was not found.` with Try
-again, which can't change anything until the app starts again with claude. The version notice
-then says that Bifrost can't find Claude Code.
+again. The version notice then says that Bifrost can't find Claude Code. Try again, here, in Skills
+or in the Setup dialog, looks for claude again the way the start does, and the buttons wait while it
+looks:
+
+- If claude is there by now, Bifrost does the rest of its start (`AppServices.findClaudeAgain`), so
+  both sections show what you can do next, your sessions load and nothing needs a restart.
+- If it still isn't, both sections say `Bifrost looked again, but claude still wasn't found.`, so
+  you can see the press did something.
+
+Bifrost never looks by itself in between, as each look runs a login shell.
 
 The search finds the section by its title, the word "plugin", the state line, the button labels
 and the Claude Code line.

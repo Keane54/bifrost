@@ -5,9 +5,10 @@
 // Skills, the side bar and the Setup dialog read it.
 //
 // - The model starts with no status: each section says that it checks. The shell gives the
-//   controls when they exist (attach(_:skillsFolder:)). With no claude there is no control, and
-//   the two sections show "claude was not found.". Skills then still lists the skills of the
-//   bundled skills folder of the app, which the shell gives.
+//   controls when they exist (attach(_:skillsFolder:lookAgain:)). With no claude there is no
+//   control, and the two sections show "claude was not found.". Skills then still lists the
+//   skills of the bundled skills folder of the app, which the shell gives. Try again looks for
+//   claude again, and the model goes on as after a normal attach when it finds one.
 // - After the attach, the model reads the Live details status, the version and the skills status
 //   one time, with no busy state. A read with no busy state drops its answer when an action or a
 //   read with the busy state of its section started during it.
@@ -69,10 +70,17 @@ package final class LiveModel {
         package var showsSteps = false
     }
 
+    // What the model needs while there is no claude: the bundled skills folder, and the search that
+    // gives the controls when it finds claude.
+    private struct Missing {
+        let skillsFolder: URL?
+        let lookAgain: @MainActor () async -> Sources?
+    }
+
     private enum Phase {
         case waiting
         case ready(Sources)
-        case noClaude
+        case noClaude(Missing)
         case stopped
     }
 
@@ -153,14 +161,17 @@ package final class LiveModel {
     // MARK: - The life of the model
 
     // The controls exist, or nil when the app found no claude. Only the first call counts. With
-    // no claude, the two sections show "claude was not found." with Try again, which reads
-    // nothing. skillsFolder is the bundled skills folder of the app: with no claude, the model
-    // reads its skills one time, so Settings > Skills still lists them. A failed read adds its
-    // text after "claude was not found.", as the status of the skills control does.
-    package func attach(_ sources: Sources?, skillsFolder: URL? = nil) {
+    // no claude, the two sections show "claude was not found." with Try again, which calls
+    // lookAgain. skillsFolder is the bundled skills folder of the app: with no claude, the model
+    // reads its skills, so Settings > Skills still lists them. A failed read adds its text after
+    // "claude was not found.", as the status of the skills control does.
+    package func attach(
+        _ sources: Sources?, skillsFolder: URL? = nil,
+        lookAgain: @escaping @MainActor () async -> Sources? = { nil }
+    ) {
         guard case .waiting = phase else { return }
         guard let sources else {
-            phase = .noClaude
+            phase = .noClaude(Missing(skillsFolder: skillsFolder, lookAgain: lookAgain))
             owedReads = []
             let missing = PluginFailure.claudeNotFound.message
             status = LiveRules.unknownStatus(missing)
@@ -238,7 +249,7 @@ package final class LiveModel {
 
     // A click on a button of the section. Install shows the steps of Install first. Remove asks
     // first with confirm, and does nothing with no confirm dialog. Try again reads the status
-    // again. The task of the caller ends with the call.
+    // again, or looks for claude when there is none. The task of the caller ends with the call.
     package func press(
         _ id: LiveActionID, _ part: Part, confirm: (@MainActor (ConfirmText) async -> Bool)?
     ) async {
@@ -250,7 +261,11 @@ package final class LiveModel {
             }
         case .retry:
             update(part) { $0.error = nil }
-            await refresh(part)
+            if case .noClaude(let missing) = phase {
+                await lookAgain(part, missing)
+            } else {
+                await refresh(part)
+            }
         case .remove:
             let text = part == .live ? LiveTexts.removeConfirm : SkillsNotice.removeConfirm
             guard let confirm, await confirm(text) else { return }
@@ -307,6 +322,38 @@ package final class LiveModel {
         let error = [missing, failure].compactMap { $0 }.joined(separator: " ")
         skillsStatus = SkillsStatus(
             plugin: .unknown, folderCurrent: false, skills: skills, error: error)
+    }
+
+    // Look for claude again, with the busy state of the section of the press. With a claude, the
+    // model reads everything as after the attach, so the two sections show what they can do now.
+    // Else both say that Bifrost looked. Two searches can run, one for each section, and the first
+    // that ends gives the controls.
+    private func lookAgain(_ part: Part, _ missing: Missing) async {
+        guard !state(part).busy else { return }
+        await whileBusy(part) {
+            let found = await missing.lookAgain()
+            guard case .noClaude = self.phase else { return }
+            guard let found else {
+                await self.stillMissing(missing)
+                return
+            }
+            self.phase = .ready(found)
+            self.status = nil
+            self.skillsStatus = nil
+            self.version = nil
+            await self.readFirst(found, owed: [])
+        }
+    }
+
+    private func stillMissing(_ missing: Missing) async {
+        let text = LiveTexts.claudeStillNotFound
+        status = LiveRules.unknownStatus(text)
+        if let folder = missing.skillsFolder {
+            await readBundledSkills(folder, text)
+        } else {
+            skillsStatus = SkillsStatus(
+                plugin: .unknown, folderCurrent: false, skills: [], error: text)
+        }
     }
 
     private func readLiveQuietly(_ sources: Sources) async {
