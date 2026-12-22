@@ -100,6 +100,11 @@ extension ModuleGrants {
     // True once the user has allowed or turned off anything, here or on a later Bifrost.
     var holdsAnswer: Bool { allowsAnything || !removed.isEmpty || !unknownRemoved.isEmpty }
 
+    // The id of every permission the user has allowed or turned off, here or on a later Bifrost.
+    var answered: Set<String> {
+        Set(allowed.union(removed).map(\.rawValue)).union(unknownAllowed).union(unknownRemoved)
+    }
+
     // Takes back everything that was allowed, with no answer in its place, so the module asks
     // again. What the user turned off stays off.
     mutating func withdraw() {

@@ -69,9 +69,10 @@ struct HeimdallStoreTests {
         #expect(object?["version"] as? Int == 1)
         #expect(object?["discussSessions"] as? [String] == ["session-1"])
         let notes = (object?["modules"] as? [String: Any])?["notes"] as? [String: Any]
-        #expect(notes?["suggests"] is NSNull)
-        #expect(notes?["model"] is NSNull)
-        #expect(notes?["dailyCap"] is NSNull)
+        #expect((notes?["settings"] as? [String: Any])?.isEmpty == true)
+        let settings = (object?["modules"] as? [String: Any])?["ideas"] as? [String: Any]
+        let jobs = (settings?["settings"] as? [String: Any])?["llm-jobs"] as? [String: Any]
+        #expect(jobs?["model"] as? String == "haiku" && jobs?["dailyCap"] as? Int == 20)
         #expect(notes?["jobDay"] is NSNull)
         #expect(notes?["jobsToday"] as? Int == 0)
         let reopened = await openStore(support)
@@ -99,8 +100,13 @@ struct HeimdallStoreTests {
     // wrong type the bottom, a count or its day that can't be read is a cap that's reached, and
     // channels or hosts that can't be read are none. The record goes back as it came until
     // something in it changes, apart from a count that can't be read, which goes out as the cap
-    // reached today.
-    @Test func aFieldThatCantBeReadTakesTheStrictEnd() async throws {
+    // reached today. It's the same for a setting under its permission and for one that a Bifrost
+    // Dev build wrote loose on the record.
+    @Test(arguments: [true, false])
+    func aFieldThatCantBeReadTakesTheStrictEnd(loose: Bool) async throws {
+        let field = { (permission: ModulePermission, text: String) in
+            loose ? text : "\"settings\":{\"\(permission.rawValue)\":{\(text)}}"
+        }
         let range = CallLimits.standard.dailyCapRange
         let (top, bottom) = (range.upperBound, range.lowerBound)
         let caps: [(String, Int)] = [
@@ -112,29 +118,30 @@ struct HeimdallStoreTests {
         }
         var cases: [(String, (ModuleRecord) -> Bool)] = []
         for (cap, read) in caps {
-            cases.append((#""dailyCap":\#(cap)"#, { $0.dailyCap == read }))
+            cases.append((field(.jobs, #""dailyCap":\#(cap)"#), { $0.dailyCap == read }))
             cases.append(
                 (
-                    #""suggests":{"dailyCap":\#(cap),"model":"opus"}"#,
+                    field(.jobs, #""suggests":{"dailyCap":\#(cap),"model":"opus"}"#),
                     { $0.suggests == JobSuggestion(model: .opus, dailyCap: read) }
                 ))
         }
         cases += [
-            (#""suggests":5"#, { $0.suggests == JobSuggestion(dailyCap: bottom) }),
+            (field(.jobs, #""suggests":5"#), { $0.suggests == JobSuggestion(dailyCap: bottom) }),
             (
-                #""suggests":{"dailyCap":5,"model":7}"#,
+                field(.jobs, #""suggests":{"dailyCap":5,"model":7}"#),
                 { $0.suggests == JobSuggestion(dailyCap: 5) }
             ),
-            (#""model":7"#, { $0.model == nil }),
+            (field(.jobs, #""model":7"#), { $0.model == nil }),
             (#""jobDay":"2026-12-01","jobsToday":-1"#, full), (#""jobsToday":"3""#, full),
             (#""jobsToday":1e30"#, full), (#""jobDay":7,"jobsToday":3"#, full),
             (#""jobDay":"yesterday","jobsToday":3"#, full),
-            (#""channels":"C0123ABCD""#, { $0.channels.isEmpty }),
-            (#""channels":["C0123ABCD",7]"#, { $0.channels.isEmpty }),
-            (#""hosts":"example.com""#, { $0.hosts == [] }),
-            (#""hosts":{"example.com":true}"#, { $0.hosts == [] }),
+            (field(.slackRead, #""channels":"C0123ABCD""#), { $0.channels.isEmpty }),
+            (field(.slackRead, #""channels":["C0123ABCD",7]"#), { $0.channels.isEmpty }),
+            (field(.openLinks, #""hosts":"example.com""#), { $0.hosts == [] }),
+            (field(.openLinks, #""hosts":{"example.com":true}"#), { $0.hosts == [] }),
         ]
-        let grants = #""grants":{"allowed":["llm-jobs","notify"],"removed":["discuss"]}"#
+        let grants = #""grants":{"allowed":["llm-jobs","notify","slack-read","open-links"],"#
+            + #""removed":["discuss"]}"#
         let records = Dictionary(
             uniqueKeysWithValues: cases.enumerated().map { index, each in
                 ("case-\(index)", "{\(grants),\(each.0)}")
@@ -145,7 +152,7 @@ struct HeimdallStoreTests {
         let store = await openStore(folder)
         for (index, (text, reads)) in cases.enumerated() {
             let record = store.record("case-\(index)")
-            #expect(record.grants.allowed == [.jobs, .notify], "\(text)")
+            #expect(record.grants.allowed == [.jobs, .notify, .slackRead, .openLinks], "\(text)")
             #expect(record.grants.removed == [.discuss], "\(text)")
             #expect(reads(record), "\(text): \(record)")
         }
@@ -161,7 +168,8 @@ struct HeimdallStoreTests {
         }
         await ended(store.update("case-0") { $0.grants.set(.notify, on: false) })
         let saved = try StoreText.record("case-0", in: folder.url)
-        #expect(saved?.object?["dailyCap"] == .int(top))
+        let jobs = saved?.object?["settings"]?.object?["llm-jobs"]
+        #expect(jobs?.object?["dailyCap"] == .int(top))
     }
 
     // A count that can't be read holds the jobs back for the day it's found and no longer, so the
@@ -202,8 +210,8 @@ struct HeimdallStoreTests {
         let support = try TemporaryFolder()
         defer { support.remove() }
         let good = #"{"grants":{"allowed":["notify"],"removed":[]},"jobsToday":2}"#
-        let later = #"{"grants":{"allowed":["notify","later-thing"]},"model":"later-model","#
-            + #""suggests":{"dailyCap":5,"model":"later-model"}}"#
+        let later = #"{"grants":{"allowed":["notify","llm-jobs","later-thing"]},"#
+            + #""model":"later-model","suggests":{"dailyCap":5,"model":"later-model"}}"#
         let modules = #""../up":\#(good),"Ideas":\#(good),"bad":{"grants":[]},"#
             + #""good":\#(good),"later":\#(later),"worse":5"#
         let text = #"{"discussSessions":["s1",7,"s2"],"modules":{\#(modules)},"version":1}"#
@@ -214,7 +222,7 @@ struct HeimdallStoreTests {
         #expect(store.records.keys.sorted() == ["good", "later"])
         #expect(store.record("good") == ModuleRecord(grants: grants([.notify]), jobsToday: 2))
         let read = store.record("later")
-        #expect(read.grants.allowed == [.notify] && read.grants.removed.isEmpty)
+        #expect(read.grants.allowed == [.notify, .jobs] && read.grants.removed.isEmpty)
         #expect(read.model == nil && read.suggests == JobSuggestion(dailyCap: 5))
         #expect(store.discussSessions == ["s1", "s2"])
         let dropped = [

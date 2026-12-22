@@ -344,20 +344,52 @@ drops it has saved.
 ## Modules/heimdall.json
 
 This file is Heimdall's own record of each module, apart from the list of folders. It holds what you
-allowed each module, the job suggestion you allowed with its module jobs, the model and daily cap
-you picked for its jobs and how many jobs it's started today, the Slack channels you chose for it
-and the hosts you allowed it to open, the sessions Discuss started, and the daily cap on every
-module's jobs together with how many they've started today. Only a build with the module host opens
-it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
+allowed each module, the settings of each of those permissions, such as the Slack channels you chose
+for `slack-read`, how many jobs the module has started today, the sessions Discuss started, and the
+daily cap on every module's jobs together with how many they've started today. Only a build with the
+module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
 
 - It holds `version` 1, `modules`, a record for each module id, `discussSessions`, the ids of the
   sessions Discuss started, oldest first, which the module's session list leaves out, and
   `dailyCapInAll` and `jobsInAll`, described below. Each record has `grants` (`allowed` and
-  `removed`, each a sorted list of permission ids), `suggests` (`null`, or the manifest's `model`
-  and `dailyCap` as you last allowed them with `llm-jobs`, either left out when the manifest left it
-  out), `model` (`""` for the default, or `opus`, `sonnet` or `haiku`, and `null` when you haven't
-  picked), `dailyCap` (`null` or 1 to 500), `jobDay` (a `yyyy-MM-dd` date in the Mac's time zone,
-  or `null`), `jobsToday`, `channels` and `hosts`.
+  `removed`, each a sorted list of permission ids), `settings`, `jobDay` (a `yyyy-MM-dd` date in the
+  Mac's time zone, or `null`) and `jobsToday`, which is a count and not something you allowed, so it
+  isn't one of the settings.
+- `settings` holds what each permission may reach, under the permission's id:
+
+  ```json
+  "settings": {
+    "llm-jobs": {"dailyCap": 5, "model": null, "suggests": {"dailyCap": 20, "model": "opus"}},
+    "open-links": {"hosts": ["example.com"]},
+    "slack-read": {"channels": ["C0123ABCD"]}
+  }
+  ```
+
+  For `llm-jobs`, `suggests` is `null`, or the manifest's `model` and `dailyCap` as you last allowed
+  them, either left out when the manifest left it out, `model` is `""` for the default, or `opus`,
+  `sonnet` or `haiku`, and `null` when you haven't picked, and `dailyCap` is `null` or 1 to 500. For
+  `open-links`, `hosts` is `null` until you allow it, and then the hosts you allowed with it, up to
+  10, or `[]` for one whose every link asks. A host only counts while the manifest still names it.
+  For `slack-read`, `channels` has the ids of the channels you chose, up to 20, and never a
+  channel's name. The other permissions are only on or off, so they have no entry.
+- A permission's settings go wherever the permission goes. They're kept while it's in `allowed` or
+  `removed`, so a switch you turn off and on again finds them as they were, and they're dropped once
+  it's in neither, as after an update that no longer asks for it. That holds for a permission only a
+  later Bifrost has too: its settings are kept exactly as they came while its id is listed, and go
+  when it does, so they can't come back with an Allow that never showed them. The one thing that can
+  outlive its permission is a daily cap you picked, when the record had no stamp (below), as it only
+  ever makes the next Allow give less.
+- `ModulePermission.setting`, in `ModuleRecord.swift`, says which permission has which settings, and
+  it's the only place that does. Reading, writing, dropping, taking back and seeing that a module
+  may do less than before all go through it, so a new permission doesn't compile until somebody has
+  answered there.
+- Bifrost Dev builds from before `settings` wrote `suggests`, `model`, `dailyCap`, `channels` and
+  `hosts` loose at the top of the record. They're read from there when the record has no `settings`,
+  and the first change to the record writes only the new shape. A record that has both was last
+  changed by one of those builds, which can't see `settings`, so each setting is the narrower of the
+  two: the channels and hosts in both, the lower cap, and the model from `settings`. Going back to
+  one of those builds and changing something there can therefore cost a module its channels, which
+  you'd pick again.
 - `dailyCapInAll` is the cap on every module's jobs together that you set in Settings > Modules, 1
   to 1,000, or `null` for the standard 200. `jobsInAll` is `null` until the first job starts, then
   `{"day": "yyyy-MM-dd", "count": n}`, the jobs every module together has started on that day in the
@@ -370,16 +402,14 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   back for longer than the day it was found. The log names either as `dailyCapInAll` or `jobsInAll`.
   A file from before the cap has neither key and reads as the standard cap with no jobs, with
   nothing logged.
-- `channels` holds the ids of the Slack channels you chose for `slack-read`, up to 20, and never a
-  channel's name. `hosts` is `null` until you allow `open-links`, and then the hosts you allowed
-  with it, up to 10, or `[]` for one whose every link asks. A host only counts while the manifest
-  still names it.
 - Each record and each session id is read on its own, and the log names one that can't be used as
   `modules.<id>` or `discussSessions[<index>]`. A record nothing has changed goes back exactly as it
-  was read, and one that has changed keeps the fields this version doesn't know at its top and
-  inside `grants`, where a later Bifrost could narrow a permission. Nowhere else below the top is
-  kept, so any other new field goes at the top of a record, or of an entry in `installed.json` or
-  `dev-modules.json`, and never inside `suggests`, `source`, `current` or `previous`. Only `grants`
+  was read, and one that has changed keeps the fields this version doesn't know at its top, inside
+  `grants` and inside a permission's settings, where a later Bifrost could narrow a permission.
+  Nowhere else below the top is kept, so any other new field goes at the top of a record, or of an
+  entry in `installed.json` or `dev-modules.json`, and never inside `suggests`, `source`, `current`
+  or `previous`. A new field that says what a permission may reach goes in that permission's
+  settings, as one at the top of the record would outlive the permission. Only `grants`
   that can't be read makes a record unreadable. It then allows the module nothing and stays in the
   file until the module gets a new one or is removed, while a record under an id Load wouldn't take
   goes.
@@ -387,10 +417,13 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   one, so it can't cost you what you'd turned off. A daily cap over the range reads as the top of
   it, and one under it or of the wrong type as the bottom, in `suggests` too. A `jobsToday` or
   `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and
-  `channels` or `hosts` that can't be read are none. The file keeps the record as it was until
-  something in it changes, so a later Bifrost with a wider range finds its own number again. Only
-  the count is put right straight away: the open saves it as the cap reached that day, as with no
-  job able to start nothing else might, and every launch would hold the module's jobs back again.
+  `channels` or `hosts` that can't be read are none. An entry in `settings` that isn't an object is
+  read as the strictest there is for its permission, no channels, no hosts or a cap of 1, and when
+  `settings` itself isn't one, so is every permission you've answered about. The file keeps the
+  record as it was until something in it changes, so a later Bifrost with a wider range finds its
+  own number again. Only the count is put right straight away: the open saves it as the cap reached
+  that day, as with no job able to start nothing else might, and every launch would hold the
+  module's jobs back again.
 - A permission id this version doesn't know gives the module nothing here and stays in its list,
   after the known ones, so what you answered on a later Bifrost still stands once you're back on
   it. An Allow keeps only the ones the manifest still asks for. An id in both lists counts as
@@ -418,13 +451,13 @@ record only counts for what it allows while its stamp is there (`GrantStamps`).
 - When the store opens, a record that allows something with no stamp keeps what you turned off, but
   allows nothing until you allow it again, which the module's next start asks you ("What a module's
   start asks" in `docs/behaviour/modules.md`). That Allow never gives anything the ask didn't show,
-  so the Slack channels go as well and you pick them again, as the ones on file may include one you
-  unticked. The Allow also drops a daily cap you'd picked that's higher than the one the ask shows,
-  and a model that isn't the one it shows, but a lower cap stays. The hosts stay until then, as the
-  ask lists the ones you'd be allowing and the Allow puts those in their place. Only a plain file
+  so the settings of every permission go as well, those of a switch that's off included, as the file
+  may be older than the last thing you took away. You pick your Slack channels again, and the hosts,
+  the model and the job suggestion come from what the ask shows. Only a daily cap you'd picked
+  stays, and the Allow drops that too when it's higher than the one the ask shows. Only a plain file
   counts as a stamp, and stamps that can't be read count as none.
-- A module with everything turned off has no stamp and doesn't need one, so it keeps its channels
-  and picks for when you turn something back on.
+- A module with everything turned off has no stamp and doesn't need one, so its permissions
+  keep their settings for when you turn one back on.
 - Taking anything away deletes the stamp first and saves the record after, in that order. That
   covers a permission's switch, a Slack channel you untick, a host, a lower daily cap while
   `llm-jobs` is on, a Remove and a permission an update or a Reload no longer asks for, as

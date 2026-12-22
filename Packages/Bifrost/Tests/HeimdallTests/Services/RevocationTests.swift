@@ -24,8 +24,10 @@ private func setMode(_ mode: Int, _ folder: URL) throws {
 @Suite("Revocations", .testTimeLimit, .waitsForCleanup)
 struct RevocationTests {
     private static let allowing =
-        #"{"grants":{"allowed":["notify","read-usage"],"removed":["discuss"]},"#
-        + #""channels":["C0123ABCD"],"hosts":["example.com"],"dailyCap":50,"model":"opus"}"#
+        #"{"grants":{"allowed":["notify","read-usage"],"#
+        + #""removed":["discuss","llm-jobs","slack-read","open-links"]},"settings":{"#
+        + #""llm-jobs":{"dailyCap":50,"model":"opus"},"open-links":{"hosts":["example.com"]},"#
+        + #""slack-read":{"channels":["C0123ABCD"]}}}"#
 
     private func stamps(_ support: URL) -> [String] {
         let folder = GrantStamps(support: support).folder.path(percentEncoded: false)
@@ -39,8 +41,8 @@ struct RevocationTests {
     // MARK: The stamp
 
     // A record with no stamp keeps what the user turned off, but allows nothing and has none of
-    // the channels chosen before, as the ask doesn't show those. Its hosts stay, as the ask lists
-    // the ones an Allow gives. Only a plain file under the module's own id is a stamp.
+    // the settings from before, apart from a daily cap, which can only make the next Allow give
+    // less. Only a plain file under the module's own id is a stamp.
     @Test func aRecordWithNoStampAllowsNothing() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -60,9 +62,10 @@ struct RevocationTests {
         for id in ids where id != "stamped" {
             let record = store.record(id)
             #expect(record.grants.allowed.isEmpty, "\(id)")
-            #expect(record.grants.removed == [.discuss], "\(id)")
-            #expect(record.channels.isEmpty && record.hosts == ["example.com"], "\(id)")
-            #expect(record.dailyCap == 50 && record.model == .opus, "\(id)")
+            #expect(
+                record.grants.removed == [.discuss, .jobs, .slackRead, .openLinks], "\(id)")
+            #expect(record.channels.isEmpty && record.hosts == nil, "\(id)")
+            #expect(record.dailyCap == 50 && record.model == nil, "\(id)")
         }
         // The next save writes down that it allows nothing, so a stamp made later can't bring
         // the old answer back.
@@ -272,7 +275,7 @@ struct RevocationTests {
             store.taken["demo"]
                 == .init(
                     state: deletable ? .unsaved : .stuck,
-                    permissions: [.notify, .readUsage, .slackRead]))
+                    permissions: [.notify, .readUsage, .slackRead, .openLinks]))
         #expect(stamps(folder.url) == (deletable ? ["notes"] : ["demo", "notes"]))
         if deletable {
             #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
@@ -499,7 +502,10 @@ struct RevocationTests {
         #expect(log.values.last == "demo: The permission that was taken away is saved now.")
         let grants = await reopened(folder.url).record("demo").grants
         #expect(grants.allowed.isEmpty)
-        #expect(grants.removed == [.notify, .readUsage, .discuss])
+        #expect(
+            grants.removed == [
+                .notify, .readUsage, .discuss, .jobs, .slackRead, .openLinks,
+            ])
     }
 
     // MARK: Health

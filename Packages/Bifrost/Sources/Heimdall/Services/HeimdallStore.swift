@@ -148,7 +148,7 @@ extension HeimdallFile {
                 dropped.append("discussSessions")
             }
         }
-        if Self.holdsValue(container, .dailyCapInAll) {
+        if container.holdsValue(.dailyCapInAll) {
             if let cap = try? container.decode(Int.self, forKey: .dailyCapInAll),
                 CallLimits.standard.dailyCapInAllRange.contains(cap)
             {
@@ -157,7 +157,7 @@ extension HeimdallFile {
                 dropped.append("dailyCapInAll")
             }
         }
-        if Self.holdsValue(container, .jobsInAll) {
+        if container.holdsValue(.jobsInAll) {
             if let counted = try? container.decode(JobsInAll.self, forKey: .jobsInAll),
                 JobsInAll.isDay(counted.day), (0...JobsInAll.most).contains(counted.count)
             {
@@ -189,11 +189,6 @@ extension HeimdallFile {
         try container.encode(dailyCapInAll, forKey: .dailyCapInAll)
         try container.encode(jobsInAll, forKey: .jobsInAll)
         try unknown.encode(to: encoder)
-    }
-
-    // True when the key is there with something other than null.
-    private static func holdsValue(_ container: KeyedDecodingContainer<Key>, _ key: Key) -> Bool {
-        container.contains(key) && (try? container.decodeNil(forKey: key)) == false
     }
 }
 
