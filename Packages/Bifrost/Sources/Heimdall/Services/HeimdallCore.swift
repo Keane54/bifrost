@@ -9,8 +9,7 @@ import Observation
 // the host makes one, and it opens heimdall.json in the background as soon as it's made, after
 // the jobs service has emptied the job root, so nothing a job left behind at the last quit
 // survives. Every call waits for the store. It tells each service as a module's run ends, a
-// permission goes off, a module's removed and Bifrost quits, walking lifecycle in core.json's
-// order.
+// permission goes off, a module's removed and Bifrost quits, in core.json's order.
 //
 // A service checks the module's grant again from the in-memory record in the same main-actor
 // turn as its side effect, so a permission switched off while a call waited lets nothing
@@ -49,9 +48,9 @@ package final class HeimdallCore {
     @ObservationIgnored private var store: HeimdallStore?
     // The newest module each router was made for, which the job queue reads its policy from.
     @ObservationIgnored private var modules: [String: ModuleEntry] = [:]
-    // The services that hear of each module's run ending, its permissions going off, its Remove
-    // and the quit, in core.json's order. A test adds one of its own to hear them too.
-    @ObservationIgnored var lifecycle: [any CapabilityService]
+    // Hears of each module's run ending, its permissions going off, its Remove and the quit after
+    // the core's own services have, for a test.
+    @ObservationIgnored var listener: (any CapabilityService)?
     @ObservationIgnored private var forgetting: [String: Task<Void, Never>] = [:]
     // The save of the newest records, which waitForWrites waits for.
     @ObservationIgnored private var lastSave: Task<Void, Never>?
@@ -244,7 +243,6 @@ package final class HeimdallCore {
             },
             log: { me.core?.notePermissive($0, module: $1, target: $2) })
         self.linksService = linksService
-        lifecycle = [storage, notify, data, jobs, discuss, slackService, linksService]
         let opening = Task {
             await jobs.emptyRoot()
             return await HeimdallStore.open(
@@ -280,6 +278,11 @@ package final class HeimdallCore {
         CapabilityServices(
             storage: storageService, notify: notifyService, bifrostData: bifrostDataService,
             jobs: jobsService, discuss: discussService, slack: slackService, links: linksService)
+    }
+
+    // Every service that hears of a module's life, in core.json's order.
+    private var everyService: [any CapabilityService] {
+        services.all + (listener.map { [$0] } ?? [])
     }
 
     // What one real run of the module may do. The module is on while Bifrost isn't quitting and
@@ -406,13 +409,13 @@ package final class HeimdallCore {
     // end in this turn, which cancels the module's jobs, and the services' forgets and the files
     // follow in the task, which ends once they've gone.
     func startForget(_ id: String) -> Task<Void, Never> {
-        for service in lifecycle { service.runEnded(module: id) }
+        for service in everyService { service.runEnded(module: id) }
         desk.drop(module: id)
         desk.refuseChanges(of: id)
         modules[id] = nil
         whenOpen { [weak self] store in self?.forgetRecord(id, in: store) }
         let previous = forgetting[id]
-        let services = lifecycle
+        let services = everyService
         let work = Task {
             await previous?.value
             // The newest save holds the forget, whether it ran now or once the store opened.
@@ -589,7 +592,7 @@ package final class HeimdallCore {
     // at once.
     package func stopAll() {
         stopped = true
-        for service in lifecycle { service.stopAll() }
+        for service in everyService { service.stopAll() }
     }
 
     // Waits until heimdall.json has opened, which makes the Modules folder.
@@ -603,7 +606,7 @@ package final class HeimdallCore {
     func waitForWrites() async {
         if !pending.isEmpty { _ = await openedStore() }
         for task in forgetting.values { await task.value }
-        for service in lifecycle { await service.flush() }
+        for service in everyService { await service.flush() }
         await lastSave?.value
         await store?.retryNow()
     }
@@ -654,7 +657,7 @@ package final class HeimdallCore {
     // waiting, and has the reader drop the fetches only it was waiting for and let go of what
     // only it read. The hub calls it as each run ends.
     func runEnded(_ id: String) {
-        for service in lifecycle { service.runEnded(module: id) }
+        for service in everyService { service.runEnded(module: id) }
     }
 
     // MARK: Clearing a module's data
@@ -777,7 +780,7 @@ package final class HeimdallCore {
     // queued until heimdall.json opens, and its desk items have gone.
     private func tellRevoked(_ permission: ModulePermission, modules ids: [String]) {
         for id in ids {
-            for service in lifecycle { service.revoked(permission, module: id) }
+            for service in everyService { service.revoked(permission, module: id) }
         }
     }
 

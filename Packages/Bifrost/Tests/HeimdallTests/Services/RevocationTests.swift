@@ -314,7 +314,7 @@ struct RevocationTests {
             folder.remove { await core.waitForWrites() }
         }
         let hearing = HearingService()
-        core.lifecycle.append(hearing)
+        core.listener = hearing
         let entry = { (id: String, asks: [ModulePermission]) throws in
             let bytes = moduleBytes(id: id, asks: asks)
             let manifest = try ModuleManifest.parse(bytes.manifest).get()

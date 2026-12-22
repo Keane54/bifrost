@@ -55,6 +55,18 @@ struct OldClientFixtureTests {
         #expect(files.manifest.codeSha256 == client.codeSha256)
         _ = try SampleData.parse(sample, limits: .standard).get()
     }
+
+    // SDK 1.7.0 wrote no publication record and no requires, so its build reads as a legacy one
+    // that needs nothing past the baseline every Bifrost has.
+    @Test func aBuildOfSDK170LoadsAsALegacyOneOnTheBaseline() async throws {
+        let read = await DevFolder.read(
+            try OldClient.devClient.built(), limits: .standard, inventory: .current)
+        let snapshot = try read.get()
+        #expect(snapshot.state == .legacy)
+        let build = try #require(snapshot.build)
+        #expect(!build.verified && build.files.manifest.requires == nil)
+        #expect(HostInventory.current.incompatibility(of: build.files.manifest) == nil)
+    }
 }
 
 // Which checks a cut route has to turn red, and no others.

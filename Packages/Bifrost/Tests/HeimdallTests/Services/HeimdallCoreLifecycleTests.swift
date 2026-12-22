@@ -40,15 +40,14 @@ extension HeimdallCoreTests {
             folder.remove { await core.waitForWrites() }
         }
         let hearing = HearingService()
-        core.lifecycle.append(hearing)
+        core.listener = hearing
         #expect(
-            core.lifecycle.map { ObjectIdentifier($0) }
+            core.services.all.map { ObjectIdentifier($0) }
                 == [
                     ObjectIdentifier(core.storageService), ObjectIdentifier(core.notifyService),
                     ObjectIdentifier(core.bifrostDataService),
                     ObjectIdentifier(core.jobsService), ObjectIdentifier(core.discussService),
                     ObjectIdentifier(core.slackService), ObjectIdentifier(core.linksService),
-                    ObjectIdentifier(hearing),
                 ])
 
         core.runEnded("demo")

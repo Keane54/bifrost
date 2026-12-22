@@ -63,6 +63,16 @@ private struct DataRig {
             waitForStart: { await desk.waitForStart() })
     }
 
+    // The service beside a sample run's others, as ModuleCall takes them.
+    var services: CapabilityServices {
+        let samples = CapabilityServices.samples(
+            data: SampleData(), limits: .standard, clock: ManualClock(), log: { _ in })
+        return CapabilityServices(
+            storage: samples.storage, notify: samples.notify, bifrostData: service,
+            jobs: samples.jobs, discuss: samples.discuss, slack: samples.slack,
+            links: samples.links)
+    }
+
     func call(_ call: BifrostDataCall, for module: CallingModule) async
         -> Result<WireValue, CallRefusal>
     {
@@ -142,9 +152,9 @@ struct BifrostDataServiceTests {
     }
 
     // Calls that wait their turn, the lists behind a Discuss start and the others on the main
-    // actor, while the user turns their permission off or the module goes off, get the empty
-    // answers they always have, never not-allowed, and Bifrost's data isn't even read.
-    @Test func aSwitchTurnedOffWhileTheCallWaitedDoesNothing() async {
+    // actor, while the user turns their permission off or the module goes off, are refused by the
+    // check around every service, and what a list read meanwhile goes no further.
+    @Test func aSwitchTurnedOffWhileTheCallWaitedIsRefused() async {
         let rig = DataRig()
         let gate = TestGate()
         defer { gate.openAll() }
@@ -152,8 +162,11 @@ struct BifrostDataServiceTests {
         rig.desk.start = Task { await gate.pass() }
         #expect(await gate.waitUntilHolding(1))
         let (revoked, stopped) = (Switches(), Switches())
+        let services = rig.services
         let ask = { (call: BifrostDataCall, switches: Switches) in
-            Task { @MainActor in await rig.call(call, for: demo(switches)) }
+            Task { @MainActor in
+                await ModuleCall.bifrostData(call).serve(with: services, module: demo(switches))
+            }
         }
         let lists = [ask(.sessions, revoked), ask(.sessions, stopped)]
         #expect(await waitUntil { rig.desk.waits == 2 })
@@ -165,10 +178,14 @@ struct BifrostDataServiceTests {
         stopped.isOn = false
         gate.openAll()
 
-        for list in lists { #expect(await ended(list) == .success(.array([]))) }
-        let empty: [WireValue] = [.null, .null, .array([]), .array([])]
-        for (call, answer) in zip(others, empty) { #expect(await ended(call) == .success(answer)) }
-        #expect(rig.links.seen.values.isEmpty)
+        let refusals: [CallRefusal] = [
+            .notAllowed, .moduleOff, .notAllowed, .moduleOff, .notAllowed, .moduleOff,
+        ]
+        for (call, refusal) in zip(lists + others, refusals) {
+            #expect(await ended(call) == .failure(refusal))
+        }
+        // Only the two lists had got as far as reading.
+        #expect(rig.links.seen.values == ["sessions", "sessions"])
     }
 
     // The list is cut at 200 rows, dropping the oldest.
