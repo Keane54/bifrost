@@ -623,7 +623,7 @@ package final class ModuleHub {
     // that wait for Refresh can start.
     package func refresh(_ id: String) {
         if let session = sessions[id], session.notice == nil, let runtime = session.runtime {
-            _ = runtime.signal("refresh")
+            _ = runtime.send(.refresh)
         }
         core?.jobsService.refresh(id)
     }
@@ -657,10 +657,7 @@ package final class ModuleHub {
         guard !channels.isEmpty, let session = sessions[id], session.notice == nil,
             let runtime = session.runtime, entry(id)?.sampleData == false
         else { return }
-        var value: [String: WireValue] = ["slack": .array(channels.map(WireValue.string))]
-        if connection { value["connection"] = .bool(true) }
-        if chosen { value["chosen"] = .bool(true) }
-        _ = runtime.signal("update", value: .object(value))
+        _ = runtime.send(.update(slack: channels, connection: connection, chosen: chosen))
     }
 
     // The module's jobs that wait for Refresh, which the title bar shows.
