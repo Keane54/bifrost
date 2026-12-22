@@ -67,11 +67,10 @@ define it in your own code, or import it by name from the package that has it an
 
 Dates, numbers and sorting follow the user without you passing anything: local time is theirs, and
 plain `toLocaleString()`, `localeCompare` and `Intl` use their language and region. Leave the locale
-out or pass `undefined` for that, as in `toLocaleTimeString(undefined, { hour: '2-digit' })`. A
-locale you do pass is used as it is, and an empty list, `[]`, gives US English in Bifrost. If you
-need to know the user's locale, to pick a translation say, the host sets it on
-`__bifrostEnvironment` with the time zone. The framework doesn't type that global, so declare it in
-the file that reads it:
+out for that, or pass `undefined` or an empty list when you've options to give, as in
+`toLocaleTimeString([], { hour: '2-digit' })`. A locale you do pass is used as it is. If you need to
+know the user's locale, to pick a translation say, the host sets it on `__bifrostEnvironment` with
+the time zone. The framework doesn't type that global, so declare it in the file that reads it:
 
 ```ts
 declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }

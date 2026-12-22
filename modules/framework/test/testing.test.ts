@@ -1230,27 +1230,31 @@ test('aModulesFirstLineSeesTheInventory', async () => {
 })
 
 // The module's code runs in a realm of its own, so the run's locale is the default there, as the
-// user's is in Bifrost, and the test's own dates and numbers stay as they were.
+// user's is in Bifrost, for an empty list of locales as well as none, and the test's own dates and
+// numbers stay as they were.
 test('theRunsLocaleIsTheModulesDefault', async () => {
   const code = `
     const day = new Date(Date.UTC(2026, 11, 21, 12))
-    console.log([
-      day.toLocaleDateString(), (1234.5).toLocaleString(), day.toLocaleDateString('en-US'),
-      ['z', '\u00E4'].sort((a, b) => a.localeCompare(b)).join(''),
-      Intl.DateTimeFormat().resolvedOptions().locale,
-    ].join(' '))
+    for (const locales of [undefined, [], 'en-US', ['en-US']]) {
+      console.log([
+        day.toLocaleDateString(locales), (1234.5).toLocaleString(locales),
+        ['z', '\u00E4'].sort((a, b) => a.localeCompare(b, locales)).join(''),
+        Intl.DateTimeFormat(locales).resolvedOptions().locale,
+      ].join(' '))
+    }
   `
   const own = [(1234.5).toLocaleString(), Intl.DateTimeFormat().resolvedOptions().locale]
+  const given = '12/21/2026 1,234.5 \u00E4z en-US'
   const cases: [string | undefined, string][] = [
-    ['en-NZ', '21/12/2026 1,234.5 12/21/2026 \u00E4z en-NZ'],
-    ['de-DE', '21.12.2026 1.234,5 12/21/2026 \u00E4z de-DE'],
-    ['sv-SE', '2026-12-21 1\u00A0234,5 12/21/2026 z\u00E4 sv-SE'],
-    [undefined, '21/12/2026 1,234.5 12/21/2026 \u00E4z en-GB'],
+    ['en-NZ', '21/12/2026 1,234.5 \u00E4z en-NZ'],
+    ['de-DE', '21.12.2026 1.234,5 \u00E4z de-DE'],
+    ['sv-SE', '2026-12-21 1\u00A0234,5 z\u00E4 sv-SE'],
+    [undefined, '21/12/2026 1,234.5 \u00E4z en-GB'],
   ]
-  for (const [locale, expected] of cases) {
+  for (const [locale, left] of cases) {
     const run = runModule(code, locale === undefined ? { manifest } : { manifest, locale })
     await run.settle()
-    assert.deepEqual(run.logs, [expected])
+    assert.deepEqual(run.logs, [left, left, given, given])
   }
   const now = [(1234.5).toLocaleString(), Intl.DateTimeFormat().resolvedOptions().locale]
   assert.deepEqual(now, own)
