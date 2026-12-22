@@ -43,6 +43,9 @@ export interface Leak {
   readonly declaration:
     | { readonly file: string; readonly line: number; readonly cause: Cause }
     | undefined
+  // Set on a global that certainly isn't there as the code runs, whether or not the runtime's
+  // table has it: see the leaks in adapter.ts.
+  readonly absent?: true
 }
 
 // The names of the globals, and of the ones among them with a value, which tell a member's

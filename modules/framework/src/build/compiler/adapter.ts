@@ -68,6 +68,7 @@ import {
   isTypeAliasDeclaration,
   isTypeAssertion,
   isTypeNode,
+  isTypeOfExpression,
   isVariableDeclaration,
   isVariableStatement,
   NodeFlags,
@@ -330,6 +331,9 @@ interface Scan {
   // Whether a declaration is the SDK's stand-in for process, which is only there so that
   // process.env.NODE_ENV has a type, and gives a module nothing else.
   readonly standsIn: (handle: NodeHandle) => boolean
+  // Whether an extra declaration of a global can't come with the global itself: it's only a type,
+  // or it's in a lib file for web pages or a package that only has types.
+  readonly onlyTypes: (handle: NodeHandle) => boolean
   // The API each extra declaration is of, by handleKey, as JavaScript names it.
   readonly apis: ReadonlyMap<string, string>
   // What brought in the declaration a handle points at.
@@ -1060,6 +1064,15 @@ export class CompilerSession {
         .map(handleKey),
     )
     const standsIn = (handle: NodeHandle) => standIns.has(handleKey(handle))
+    const onlyTypes = ({ kind, path }: NodeHandle) => {
+      // An interface gives a name no value, as React's types do for HTMLElement, so whatever else
+      // declares it is what counts.
+      if (kind === SyntaxKind.InterfaceDeclaration) return true
+      const lib = libs.get(path)
+      if (lib !== undefined) return /^(?:dom|webworker|scripthost)(?:\.|$)/.test(lib)
+      const at = packageOf(byPath.get(path) ?? path)
+      return at !== undefined && packages.onlyTypes(at, root)
+    }
     const globals: Globals = {
       all: new Set(scope.map(symbol => symbol.name)),
       values: new Set(
@@ -1105,7 +1118,15 @@ export class CompilerSession {
         member(symbol.name, each)
       }
     }
-    const scan: Scan = { extras: [], globals, allowed, standsIn, apis, causeOf: () => [] }
+    const scan: Scan = {
+      extras: [],
+      globals,
+      allowed,
+      standsIn,
+      onlyTypes,
+      apis,
+      causeOf: () => [],
+    }
     if (outside.size === 0) return scan
 
     // Only now are the references read, from the top of each file on disk, which is where
@@ -1329,6 +1350,13 @@ export class CompilerSession {
   // worked out while the module runs, such as globalThis[name], can't be seen. A program with no
   // declarations beyond the config has nothing a use could reach but process, which the SDK gives a
   // type for NODE_ENV's sake, so a file that never says process is never walked then.
+  //
+  // A leak is only refused when the runtime's table has it, or when the global certainly isn't
+  // there. That takes a declaration that can't bring the global with it, so not one from a package
+  // with code, which may well set it, and a bare name that's read in code that's bundled. A module
+  // that asks whether the global's there, with typeof or as a property of globalThis, may have an
+  // answer for when it isn't, so that's left to the warning. toString and the like are there
+  // whatever declares them, as globalThis is an object.
   #leaks(program: Program, scan: Scan): FoundDiagnostic[] {
     const { files } = this.#require()
     const only = scan.extras.length === 0 ? 'process' : undefined
@@ -1399,6 +1427,8 @@ export class CompilerSession {
       resolved.push({ file, node, symbol: checker.getShorthandAssignmentValueSymbol(property) })
     }
     const found: FoundDiagnostic[] = []
+    const asked = new Set<string>()
+    const missing = new Set<FoundDiagnostic>()
     resolved.forEach(place => {
       const { symbol, file, node } = place
       if (symbol === undefined || symbol.declarations.length === 0) return
@@ -1414,7 +1444,7 @@ export class CompilerSession {
         handle === undefined || source === undefined || line === undefined
           ? undefined
           : { file: byName(program, handle), line, cause: source.cause }
-      found.push({
+      const leaked: FoundDiagnostic = {
         code: 0,
         category: 'error',
         file: file.fileName,
@@ -1422,8 +1452,28 @@ export class CompilerSession {
         message: '',
         leak: { api, declaration },
         ...(api === 'process' ? { covers: readsOf(file, node) } : {}),
-      })
+      }
+      found.push(leaked)
+      if (isAsked(node)) asked.add(api)
+      else if (
+        isIdentifier(node) &&
+        node.text === api &&
+        !(api in Object.prototype) &&
+        isValueUse(node) &&
+        handles.length > 0 &&
+        handles.every(scan.onlyTypes)
+      )
+        missing.add(leaked)
     })
+    if (missing.size > 0) {
+      const run = new Set<string>(filesRun(program, checker, files).map(({ fileName }) => fileName))
+      found.forEach((each, index) => {
+        const { leak, file = '' } = each
+        if (leak === undefined || !missing.has(each) || asked.has(leak.api) || !run.has(file))
+          return
+        found[index] = { ...each, leak: { ...leak, absent: true } }
+      })
+    }
     return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
   }
 
@@ -1883,6 +1933,16 @@ class Running {
       if (first) this.#asked = null
     }
   }
+}
+
+// Whether a name is only looked for: by typeof, or as a property of an object such as globalThis.
+function isAsked(name: Node): boolean {
+  const { parent } = name
+  if (parent === undefined) return false
+  if (isPropertyAccessExpression(parent)) return sameNode(parent.name, name)
+  if (isElementAccessExpression(parent)) return sameNode(parent.argumentExpression, name)
+  const around = outside(name)
+  return isBindingElement(parent) || (around !== undefined && isTypeOfExpression(around))
 }
 
 // Whether a name is all there is to an export default, which only passes it on, so whoever imports
@@ -2624,17 +2684,40 @@ class PackageLookup {
   // The name in a folder's package.json, when it has one.
   name(folder: string): string | undefined {
     if (this.#names.has(folder)) return this.#names.get(folder)
-    let name: string | undefined
-    try {
-      const json: unknown = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
-      if (typeof json === 'object' && json !== null && 'name' in json) {
-        name = typeof json.name === 'string' ? json.name : undefined
-      }
-    } catch {
-      name = undefined
-    }
+    const { name: given } = packageJson(folder)
+    const name = typeof given === 'string' ? given : undefined
     this.#names.set(folder, name)
     return name
+  }
+
+  // Whether a package has types and nothing that could run: one of @types whose own package isn't
+  // installed where the module can reach it, or one with no code that its package.json or Node's
+  // own rules would find. One that only might have some doesn't count.
+  onlyTypes(folder: string, root: string): boolean {
+    const typed = /^@types\/(.+)$/.exec(this.name(folder) ?? '')?.[1]
+    if (typed !== undefined) {
+      const name = typed.includes('__') ? `@${typed.replace('__', '/')}` : typed
+      for (let at = root; ; at = dirname(at)) {
+        if (existsSync(join(at, 'node_modules', name))) return false
+        if (dirname(at) === at) return true
+      }
+    }
+    const json = packageJson(folder)
+    const entries = ['main', 'module', 'browser', 'exports', 'bin'].map(key => json[key])
+    return (
+      entries.every(entry => entry === undefined || entry === '') &&
+      !existsSync(join(folder, 'index.js'))
+    )
+  }
+}
+
+// What a folder's package.json holds, nothing when there isn't one that can be read.
+function packageJson(folder: string): Readonly<Record<string, unknown>> {
+  try {
+    const json: unknown = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
+    return typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : {}
+  } catch {
+    return {}
   }
 }
 

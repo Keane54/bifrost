@@ -87,8 +87,9 @@ export const diagnostics = {
     },
     instead:
       "When it's your tsconfig, extend the framework's and take your own target, lib and " +
-      "types out. When it's a package, there's nothing to do unless you use one of those " +
-      'APIs, which is BF-CAP-006.',
+      "types out. When it's a package, there's nothing to change, but its types no longer tell " +
+      "you what's there. The build refuses what it's sure is missing with BF-CAP-006. It can't " +
+      'be sure of something a package with code of its own declares, so try that in Bifrost Dev.',
   },
   'BF-CAP-006': {
     about: "A use of an API the module runtime hasn't got, even if a declaration says it's there.",
@@ -99,8 +100,10 @@ export const diagnostics = {
     },
     remedies: { network: 'Use a supported SDK call for the data you need.' },
     instead:
-      'Do it another way, or bundle a package that does it in plain JavaScript. bifrost-module ' +
-      'inspect with its name says what there is instead.',
+      'Do it another way, or import it by name from a package that exports it, written in plain ' +
+      'JavaScript. bifrost-module inspect with its name says what there is instead, when there ' +
+      'is something. If a package you import really does put it on globalThis, say so by ' +
+      "declaring the name in a .d.ts file of the module's own.",
   },
   'BF-CAP-007': {
     about: "Something the module uses that needs a permission its manifest doesn't ask for.",
