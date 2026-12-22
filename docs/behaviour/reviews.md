@@ -919,6 +919,10 @@ with nothing posted, a pause, others' approval, a team request, and last a new r
 waits for you. So a PR you've reviewed never flashes, and a pause hides the flash of a new request
 until it ends.
 
+A failed round shows ahead of a pending review in one case, when that review is on an older commit
+than the head. Otherwise a click on Review would seem to do nothing, as the round stops at the
+draft and the row would go straight back to New commits or Draft ready.
+
 Your review of the head is your latest opinion on GitHub when it's on the head commit: an approval
 gives You approved and a change request gives You requested changes. With no such opinion, a
 comment of yours on the head gives You commented, and a comment never changes an opinion, so
@@ -938,7 +942,9 @@ turns the count red and notifies, as any new request does (see "The watcher").
 
 New commits replaces Claude's result when the head commit has moved on since Claude's review. The
 row shows no verdict and no Approve button, because Bifrost offers Approve only for the exact commit
-that Claude reviewed. The Review button starts a new review of the head, as on a new request.
+that Claude reviewed. The Review button starts a new review of the head, as on a new request. If
+Claude left a Comment or Request changes draft on the older commit, the row also opens that draft in
+the Review panel, where you can delete it, because a new review can't start while it's on GitHub.
 Failing or running CI still replaces the text, so a failing CI on the new head shows "CI failing".
 
 When Claude has a result for the row, the result replaces the text of the state, the line of the
@@ -1392,7 +1398,7 @@ it. Nothing open means no round, and no proposal or question from the PR's comme
 you, and a CI fix Bifrost held counts as one, so a held change keeps the session up until you've
 dealt with it, whichever round held it. Between rounds you can also ask it for a change yourself,
 and Bifrost commits and pushes that change for you (see "Your own requests"). It goes for good when
-the PR merges or closes, or when you use Remove all clones.
+the PR merges, a day after it closes (see "Request rounds"), or when you use Remove all clones.
 
 ### When a turn ends
 
@@ -1466,7 +1472,9 @@ A round goes like this:
    fetches its head and its base branch into the clone. A PR that has closed fails the round, and
    so does one whose head moved between the read and the fetch. If Claude's own draft review for
    this commit is still pending on GitHub, the round fails too, because a second round would add
-   every comment again.
+   every comment again. Any pending review of yours on another commit fails it as well, whether
+   Claude's or your own: you can only have one on a PR, so the result would have nowhere to go. The
+   row says why, and no session starts. Once that draft is sent or deleted, the row stops saying it.
 3. **The input folder.** The previous session of the PR is deleted first, so it can never write
    into the new round's folders. Then the worktree goes to the head, and the input folder gets
    `input.json`, `full.diff` (from the merge base to the head), `since.diff` for a re-review,
@@ -1806,38 +1814,52 @@ otherwise the fix stays there for the commit, and the reset comes after it. Whil
 session at that moment (it's working or showing a box), the reset waits for the next round instead.
 
 A failed round holds its items, spends its click, shows Error with the reason in its tip and Try
-again in the menu, and sends no notification. When a PR merges or closes (a complete poll no longer
-lists it), its round stops with nothing more posted, and its request session, worktree, input
-folder and queue entry go, along with its clicks, held items, questions, outbox and the refs of its
-held changes; the items Bifrost already handled stay. The search can leave out an open PR, so a PR
-that the poll doesn't list gets one small read of its state first (`RequestQueries.stateOrGone`). A
-merged, closed or not found PR is dropped at once. A PR whose read failed keeps its work, and the
-next poll reads again.
+again in the menu, and sends no notification.
 
-An open PR that the search never lists (an archived repository, for example) keeps its work for
-now. Bifrost reads its state once every 15 minutes while the search keeps leaving it out, and it
-saves the time of the first poll that left it out (`leftOutSince` in `state.json`, so a restart
-doesn't begin the count again). A poll that lists the PR again clears that time. Once the search
-has left the PR out for 24 hours, a clean copy goes the same way as the copy of a merged PR: the
-session, the worktree, the held items, the questions and the clicks. The Event log gets one line:
-"Reviews: GitHub's search hasn't listed owner/repo#7 for a day, so Bifrost deleted its copy." The
-line is missing when no worktree was there. A copy is clean when git shows no change that no round
-made, no commit that GitHub lacks, and no outbox. A copy that isn't clean stays, with its session,
-and the Event log says so once each time the search leaves the PR out: "Reviews: GitHub's search
-hasn't listed owner/repo#7 for a day. Bifrost kept its copy, because it has changes that aren't on
-GitHub. Remove all clones deletes it." A round that runs, or a session that you use, only puts the
-drop off. Bifrost never stops the round of an open PR for this, and it looks again at the next
-read. GitHub also answers "not found" for a private repository that the
-signed-in `gh` account can't see, so after a switch of account the work of its PRs goes.
-A PR that the poll lists needs no read. No round or own request
-of the PR starts while its drop runs, and Remove all clones waits for the drop. When the copy had
-changes that no round made (the safety net's files, the files of the row, or an own request that
-didn't go), the Event log gets one line with the PR, the count and the first three file names:
-"Reviews: Bifrost deleted its copy of owner/repo#7 with 2 changes that no round made and that
-are not on GitHub: a.swift, b.swift." At the next start, a round that was getting ready goes back
-to the queue, one whose session was running waits for it again, and one that was posting sends the
-rest of its writes. Remove all clones stops the request rounds as well, and they hold their items,
-though a round that's posting finishes its writes first.
+A complete poll that no longer lists a PR doesn't say why, as the search can leave out an open one,
+so Bifrost reads the state of that PR first (`RequestQueries.stateOrGone`). It reads again every 15
+minutes for as long as its copy is there, and a read that fails changes nothing. What happens next
+depends on the answer, and `leftOutSince` in `state.json` holds the time of the first poll that left
+the PR out, so a restart doesn't begin the count again:
+
+| GitHub says | The session and the copy | The cards and held changes |
+| --- | --- | --- |
+| Merged | Go at once | Go at once |
+| Closed, or not found | Go after 24 hours, if the copy is clean | Stay for 30 days, or until the PR is back or merged |
+| Open, but the search leaves it out | Go after 24 hours, if the copy is clean | The same 30 days |
+
+The cards are the proposals, the questions and the marks of a failed round, a conflict attempt and
+CI, so a PR that's reopened looks as it did and starts nothing twice. "Not found" is no proof that a
+PR has gone: GitHub gives the same answer for a private repository that the signed-in `gh` account
+can't see. Once only the cards are left, Bifrost reads the state once a day. A poll that lists the
+PR again ends all of this. The items Bifrost already handled always stay.
+
+A copy is clean when git shows no change that no round made, no commit that GitHub lacks, and no
+outbox. One that isn't clean stays, with its session, and the Event log says so once: "Reviews:
+owner/repo#7 has been closed for a day. Bifrost kept its copy, because it has changes that aren't on
+GitHub. Remove all clones deletes it." After a merge the work is in, so there only a commit of yours
+that GitHub lacks keeps the copy, or a copy git can't read. Files nobody committed go with it, and
+the Event log names them.
+
+Nothing goes while a session is in use, whatever GitHub says, and Bifrost looks again at the next
+read. A merge or a close does stop the PR's running or queued round, with nothing more posted. A PR
+that's open or not found keeps its round. If you made a commit in the copy while that round ran, the
+copy stays as it is.
+
+Each deletion gets one line in the Event log, with the proposals that went: "Reviews: owner/repo#7
+was merged, so Bifrost deleted its copy and 2 proposals." There's no line when there was neither a
+copy nor a proposal.
+
+No round or own request of the PR starts while its drop runs, and Remove all clones waits for the
+drop. When the copy of a merged PR had changes that no round made (the safety net's files, the files
+of the row, or an own request that didn't go), the line names the PR, the count and the first three
+files instead: "Reviews: Bifrost deleted its copy of owner/repo#7 with 2 changes that no round made
+and that are not on GitHub: a.swift, b.swift."
+
+At the next start, a round that was getting ready goes back to the queue, one whose session was
+running waits for it again, and one that was posting sends the rest of its writes. Remove all clones
+stops the request rounds as well, and they hold their items, though a round that's posting finishes
+its writes first.
 
 `ReviewRounds` owns the queue for both kinds of round, and its extension in `RequestRounds.swift`
 holds the request side (the clicks, the jobs and how they end). `RequestRound`
@@ -2097,8 +2119,8 @@ PR's worktree, but it can't commit, push or reach GitHub from there, and no roun
 it changed. So your request ends the way a round does: Claude describes the change in a small file,
 and Bifrost checks that file, then commits and pushes the change itself.
 
-When the PR merges or closes, an own request that didn't go is deleted with the copy, and the
-Event log names its files (see "Request rounds").
+When the PR merges, an own request that didn't go is deleted with the copy, and the Event log names
+its files. When it closes, the request stays, and so does the copy (see "Request rounds").
 
 **The file.** When the change touched files, Claude ends its turn by writing the own request file,
 `own-request.json` in the PR's input folder (every round's input file names it as
@@ -2425,9 +2447,10 @@ holds a change that no round made. The Event log gets git's line when the merge 
 in git. A failure never goes to the row's error, and no conflict round sends a notification.
 
 Stop session during a round records "You stopped Claude, so Bifrost pushed nothing. Choose Resolve
-now to try again." on the attempt. When the PR merges or closes, the round stops and its session,
-worktree, attempt and click go, along with the rest of the PR's work. Remove all clones stops the
-round and drops its attempt. At the next start, a round that was getting ready goes back to the
+now to try again." on the attempt. When the PR merges, the round stops and its session, worktree,
+attempt and click go, along with the rest of the PR's work. When it closes, the round stops and the
+attempt counts as never tried, so a reopen starts it again. Remove all clones stops the round and
+drops its attempt. At the next start, a round that was getting ready goes back to the
 queue, one whose session was running waits for it and goes on with the merge it saved, one that
 was posting pushes again (the push checks the branch first, so a merge that already landed isn't
 pushed twice), and one you stopped before the quit fails with the stop text.

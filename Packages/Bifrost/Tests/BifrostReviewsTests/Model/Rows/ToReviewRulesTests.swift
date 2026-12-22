@@ -579,6 +579,48 @@ struct ToReviewRulesTests {
         #expect(moved?.toReviewState == .newCommits && moved?.findingsPanel == false)
     }
 
+    // Claude's draft on an older commit than the head: New commits, and the row opens the draft. A
+    // failed round shows ahead of New commits with its reason, and still opens the draft. Without
+    // the draft on GitHub, neither row offers it.
+    @Test func aDraftOnAnOlderCommitCanBeOpened() throws {
+        let key = try R.key("owner-a/repo-a#1")
+        var state = seen(key)
+        func row(pending: String?) throws -> ReviewRow {
+            let pr = try R.pull(key.text, pending: pending)
+            return try #require(R.toReview(R.answer(toReview: [pr]), state).first)
+        }
+        for (value, event) in [
+            (Recommendation.comment, DraftEvent.comment), (.requestChanges, .requestChanges),
+        ] {
+            state.prs[key, default: PRState()].recommendation = RecommendationMark(
+                value: value, why: "", headSHA: try R.commit("b"), reviewID: try R.node("PRR_c"),
+                at: R.at(-5))
+            state.prs[key]?.lastError = nil
+            let moved = try row(pending: "PRR_c")
+            #expect(moved.toReviewState == .newCommits)
+            #expect(moved.draft == event && moved.reviewable && moved.approve == nil)
+            state.prs[key]?.lastError = "Claude didn't finish the review."
+            let failed = try row(pending: "PRR_c")
+            #expect(failed.toReviewState == .failed("Claude didn't finish the review."))
+            #expect(failed.draft == event && failed.reviewable)
+            #expect(try row(pending: nil).draft == nil)
+            #expect(try row(pending: "PRR_other").draft == nil)
+        }
+    }
+
+    // The reason that a draft on an older commit stopped the review ends with that draft: once
+    // it's sent or deleted, here or on GitHub, the row no longer says Review failed.
+    @Test func theDraftReasonEndsWithTheDraft() throws {
+        let key = try R.key("owner-a/repo-a#1")
+        let reason = RoundFailure.otherCommit.message
+        var state = seen(key, baseline: true)
+        state.prs[key, default: PRState()].lastError = reason
+        #expect(stateOf(try R.pull(key.text, pending: "PRR_mine"), state) == .failed(reason))
+        #expect(stateOf(try R.pull(key.text), state) == .waitingForYou)
+        state.prs[key]?.lastError = "Claude didn't finish the review."
+        #expect(stateOf(try R.pull(key.text, pending: "PRR_mine"), state) == .draftReady)
+    }
+
     // The second line of a Looks good row counts Claude's findings, and the row knows its nits.
     @Test func theLineCountsTheFindings() throws {
         let key = try R.key("owner-a/repo-a#1")
