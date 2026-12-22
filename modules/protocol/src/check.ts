@@ -197,6 +197,13 @@ class FileCheck {
       value.every(line => line.trim() === '')
     ) {
       this.fail(path, 'needs to be a list of lines with some text in it')
+      return
+    }
+    if (/\*\/|(?:^|\s)@/.test(value.join(' '))) {
+      this.fail(
+        path,
+        "can't have */ in it, or a word that starts with @, as it goes in a doc comment",
+      )
     }
   }
 
@@ -318,7 +325,7 @@ const specKeys = [
 ]
 // The keys only the spec named uiSpec takes, as there's one set of blocks and one of signals.
 const uiSpec = 'ui'
-const uiKeys = ['blocks', 'icons', 'signals']
+const uiKeys = ['blocks', 'icons', 'signals', 'signalDocs']
 const permissionKeys = ['tier', 'approved', 'title', 'target', 'swift']
 const targetKeys = ['kind', 'format', 'most', 'chosenBy', 'refusal']
 const callKeys = [
@@ -420,6 +427,7 @@ function fillSpec(raw: Obj): Spec {
     blocks: raw.blocks ?? {},
     icons: raw.icons ?? [],
     signals: raw.signals ?? {},
+    signalDocs: raw.signalDocs ?? {},
     caps: raw.caps ?? [],
   } as Spec
 }
@@ -1207,6 +1215,13 @@ function checkUI(scope: Scope, spec: Obj): void {
   }
   for (const [name, form] of check.entries(['signals'], spec.signals, 'signal', names.lower)) {
     checkSignal(check, ['signals', name], form)
+  }
+  for (const [name, doc] of check.entries(['signalDocs'], spec.signalDocs, 'signal', names.lower)) {
+    const path = ['signalDocs', name]
+    if (!isObject(spec.signals) || !has(spec.signals, name)) {
+      check.fail(path, `"${name}" isn't one of the signals`)
+    }
+    check.doc(path, doc)
   }
 }
 

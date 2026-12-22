@@ -9,8 +9,10 @@ import { slackLimits } from './slack.ts'
 import { linksLimits } from './links.ts'
 import { uiLimits } from './ui.ts'
 
-// The codes a call can be refused with, which stay the same so a module can branch on them: the
-// host's own first, then Bifrost's in core.json's refusal order (CallRefusal).
+/**
+ * The codes a call can be refused with, which stay the same so a module can branch on them: the
+ * host's own first, then Bifrost's in core.json's refusal order (CallRefusal).
+ */
 export const refusalCodes = [
   'too-many-calls',
   'call-too-large',
@@ -37,9 +39,11 @@ export const refusalCodes = [
   'channel-not-chosen',
 ] as const
 
-// The caps this build's Bifrost keeps on what a call sends (CallLimits.standard) and on what a
-// module draws (ModuleLimits.standard), every spec's together: a range as its highest, a time in
-// milliseconds and text in UTF-16 units. A call past one is refused rather than cut.
+/**
+ * The caps this build's Bifrost keeps on what a call sends (CallLimits.standard) and on what a
+ * module draws (ModuleLimits.standard), every spec's together: a range as its highest, a time in
+ * milliseconds and text in UTF-16 units. A call past one is refused rather than cut.
+ */
 export const limits = Object.freeze({
   ...storageLimits,
   ...notifyLimits,

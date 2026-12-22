@@ -789,6 +789,26 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
 
+  // Doc text goes into a `/** */` comment, which these would end or turn into a tag.
+  {
+    name: 'a doc that would end its comment',
+    change: files => {
+      notes(files).calls['notes.write'].doc = ['Saves notes/*/text.']
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.write"].doc',
+    message: "can't have */ in it, or a word that starts with @, as it goes in a doc comment",
+  },
+  {
+    name: 'a doc with a tag',
+    change: files => {
+      slack(files).types.SlackPage.doc = ['The messages.', '@internal and pending.']
+    },
+    file: 'capabilities/slack.json',
+    path: 'types.SlackPage.doc',
+    message: "can't have */ in it, or a word that starts with @, as it goes in a doc comment",
+  },
+
   // A call with no doc, or with no example that answers or none that's refused.
   {
     name: 'a call with no doc',

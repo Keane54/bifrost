@@ -24,8 +24,10 @@ export function notifyCalls(
   support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
-    // Shows a notification with a title on one line and a body that can have line breaks. It
-    // answers null when Notifications are off in Settings too.
+    /**
+     * Shows a notification with a title on one line and a body that can have line breaks. It
+     * answers null when Notifications are off in Settings too.
+     */
     notify: (title: string, body?: string): Promise<void> =>
       call('notify', { title, body }).then(done),
   })

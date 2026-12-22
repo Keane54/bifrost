@@ -23,7 +23,7 @@ import { afterAll, test } from 'vitest'
 import { loadSpecs } from '../src/check.ts'
 import { envelope } from '../src/emit-swift.ts'
 import { readLock } from '../src/lock.ts'
-import { baselineInventory, camel, pascal } from '../src/model.ts'
+import { baselineInventory, camel, clientLimits, models, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import type { Releases } from '../src/releases.ts'
@@ -139,6 +139,78 @@ test('aFixtureSpecGivesTheCommittedTypeScript', () => {
     'testing-slack.ts.golden',
     'testing-storage.ts.golden',
   ])
+})
+
+// A `//` comment never reaches a .d.ts, so whatever a module author reads there has to be written
+// as `/** */`: each call on its factory's object, each answer type and enum, a field that came
+// later, a limit with a doc and the refusal codes. The testing half never ships a type an author
+// names from it, so its comments stay as they are.
+test('whatAModuleReadsIsDocumentedWhereItsDeclarationsKeepIt', () => {
+  const documented = (text: string, line: string) => {
+    const lines = text.split('\n')
+    const at = lines.findIndex(each => each.trimStart().startsWith(line))
+    assert.ok(at > 0, `no line starts with ${line}`)
+    const above = lines[at - 1] ?? ''
+    assert.match(above, /\*\/$/, `${line} has no doc above it`)
+    const open = lines.slice(0, at).findLastIndex(each => each.trimStart().startsWith('/**'))
+    return lines
+      .slice(open, at)
+      .map(each =>
+        each
+          .trim()
+          .replace(/^\/\*\*|\*\/$/g, '')
+          .replace(/^\* ?/, '')
+          .trim(),
+      )
+      .filter(each => each !== '')
+      .join(' ')
+  }
+  const client = (set: Map<string, string>, name: string) =>
+    set.get(`modules/framework/src/client/generated/${name}.ts`) as string
+  for (const set of [files, laterFiles]) {
+    for (const [path, text] of set) {
+      if (!/\/client\/generated\/(?!catalogue|baseline|index)[a-z-]+\.ts$/.test(path)) continue
+      for (const [line] of text.matchAll(/^export (?:interface|type) \w+/gm)) documented(text, line)
+    }
+    for (const model of models(set === files ? loadSpecs(good) : later.specs)) {
+      const text = client(set, model.spec.capability)
+      for (const call of model.calls) {
+        const doc = documented(text, `${call.client.name}: `)
+        assert.equal(doc, call.doc.join(' ').replace(/\s+/g, ' ').trim())
+      }
+      for (const [name, limit] of clientLimits(model.spec)) {
+        if (limit.doc !== undefined) documented(text, `${name}: `)
+      }
+    }
+  }
+  assert.match(documented(client(files, 'index'), 'export const refusalCodes'), /^The codes a call/)
+  assert.equal(
+    documented(client(laterFiles, 'slack'), 'readonly reactions?: '),
+    'Since slack 2, so an older Bifrost leaves it out.',
+  )
+})
+
+// A type or an enum can go without a doc in its spec, and the client then says where it's from, as
+// a declaration with nothing on it tells its reader nothing.
+test('aTypeOrEnumWithNoDocSaysWhereItComesFrom', () => {
+  const specs = loadSpecs(good)
+  const slack = specs.specs.find(spec => spec.capability === 'slack') as Spec
+  assert.equal(slack.types.SlackUser.doc, undefined)
+  slack.enums.Kind = ['person', 'app']
+  slack.openEnums.push('Kind')
+  slack.types.SlackUser.fields.kind = 'Kind'
+  const lock = structuredClone(goodLock)
+  lock.capabilities.slack.introduced.fields.SlackUser.kind = 1
+  const text = outputs(specs, lock, goodReleases).get(
+    'modules/framework/src/client/generated/slack.ts',
+  )
+  assert.match(
+    text ?? '',
+    /\/\*\* What bifrost\.slack\.user answers\. \*\/\nexport interface SlackUser/,
+  )
+  const kind =
+    "/** What SlackUser.kind can be. It can gain values, so handle one that isn't here. */"
+  assert.ok(text?.includes(`${kind}\nexport type Kind =`))
 })
 
 test('aFixtureSpecGivesTheCommittedExamples', () => {
@@ -489,7 +561,7 @@ test('onlyACallAboveTheBaselineWaitsForTheHost', () => {
       [
         "    ...(support.has('notes.list')",
         '      ? {',
-        '          // The notes, newest first, up to limit of them.',
+        '          /** The notes, newest first, up to limit of them. */',
         '          list: (options?: { readonly limit?: number }): Promise<Note[]> =>',
         "            call('notes.list', { limit: options?.limit }),",
         '        }',
@@ -876,6 +948,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     blocks: {},
     icons: [],
     signals: {},
+    signalDocs: {},
   }
   const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
   const made = outputs(specs, planLock({ ...goodLock, capabilities: {} }, specs).lock, noReleases)

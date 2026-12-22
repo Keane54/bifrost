@@ -371,6 +371,53 @@ function reachedTypes(model: CapabilityModel, forms: Form[]): Set<string> {
   return found
 }
 
+// A type's doc, or where it comes from when its spec gives it none: the calls that answer it, and
+// otherwise the types it's part of and the calls that take it.
+export function typeDoc(model: CapabilityModel, type: TypeModel): string[] {
+  if (type.doc.length > 0) return type.doc
+  const holds = (form: Form) => typesIn(form).includes(type.name)
+  const answered = model.calls.filter(call => holds(call.answer))
+  if (answered.length > 0) {
+    return [`What ${spoken(answered.map(call => sdkPath(model.spec, call)))} answers.`]
+  }
+  const parts = model.types.filter(each => each.fields.some(field => holds(field.form)))
+  const taken = model.calls.filter(call => call.args.some(arg => holds(arg.form)))
+  const names = [
+    ...parts.map(each => each.name),
+    ...taken.map(call => `what ${sdkPath(model.spec, call)} takes`),
+  ]
+  return names.length === 0 ? [] : [`Part of ${spoken(names)}.`]
+}
+
+// What an enum says about itself: the fields and args that hold it, and whether it can grow.
+export function enumDoc(model: CapabilityModel, name: string): string[] {
+  const holders = [
+    ...model.types.flatMap(type =>
+      type.fields
+        .filter(field => enumsIn(field.form).includes(name))
+        .map(field => `${type.name}.${field.name}`),
+    ),
+    ...model.calls.flatMap(call => [
+      ...call.args
+        .filter(arg => enumsIn(arg.form).includes(name))
+        .map(arg => `${sdkPath(model.spec, call)}'s ${arg.name}`),
+      ...(enumsIn(call.answer).includes(name) ? [`${sdkPath(model.spec, call)}'s answer`] : []),
+    ]),
+  ]
+  return [
+    ...(holders.length === 0 ? [] : [`What ${spoken(holders)} can be.`]),
+    ...(model.spec.openEnums.includes(name)
+      ? ["It can gain values, so handle one that isn't here."]
+      : []),
+  ]
+}
+
+// Names as a sentence has them: "a", "a and b" or "a, b and c".
+export function spoken(names: readonly string[]): string {
+  if (names.length < 2) return names.join('')
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
 // Where bifrost hands a capability's calls when its spec has no sdk: straight on bifrost.
 export const sdkRoot = 'bifrost'
 
@@ -558,6 +605,22 @@ export function typesIn(form: Form): string[] {
       return typesIn(form.inner)
     case 'map':
       return typesIn(form.value)
+    default:
+      return []
+  }
+}
+
+// The enums a form uses, the way typesIn reads its types.
+function enumsIn(form: Form): string[] {
+  switch (form.kind) {
+    case 'enum':
+      return [form.name]
+    case 'list':
+      return enumsIn(form.item)
+    case 'nullable':
+      return enumsIn(form.inner)
+    case 'map':
+      return enumsIn(form.value)
     default:
       return []
   }

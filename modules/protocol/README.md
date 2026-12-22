@@ -115,7 +115,7 @@ is the smallest that still has a bit of everything.
 | `capability` | The spec's name, the same as its file name |
 | `title` | What the capability is called where an author reads about it, such as `Slack`, which the CLI's diagnostics use. Only the catalogue reads it, and a spec without one goes by its name there |
 | `sdk` | Where `bifrost` hands a module the calls, `bifrost` and one more name, such as `bifrost.slack`, so `slack.history` is `bifrost.slack.history`. Without it they sit straight on `bifrost`, as `bifrost.sessions` does. Only the catalogue reads it, and no two calls can end up on one path |
-| `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way |
+| `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way. In the client a call's, a type's and a `client` limit's go into a `/** */` comment, the only kind that reaches the package's declarations and so an author's editor, so a doc can't hold `*/` or a word that starts with `@`. A type without one says which call answers it, and an enum which fields hold it |
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
 | `enums` | Named lists of strings, such as a service's levels. One that can gain values is `{"values": [...], "open": true}`, such as a session's states: its TypeScript type takes any string beside the known ones, so a module has to handle one it doesn't know, and only an answer can hold it, never an arg |
@@ -137,6 +137,7 @@ both sides hold them to it.
 | `blocks` | Each building block's `props`, the ones that are `required`, the two or more it needs `exactlyOne` of, and the `children` it takes: `none`, `text` or `blocks`. A prop is `"bool"`, `"icon"`, `"handler"`, `"cards"`, `"link"` or `"slackRef"`, or one of `{"text": "<limit>"}`, with `"lines": true` to let new lines in, `{"line": [a, b]}`, `{"int": [a, b]}`, `{"choice": [...]}` and `{"options": [a, b]}` |
 | `icons` | The icons a block or a panel can name |
 | `signals` | What each signal hands a module: `"null"`, `"string"`, `{"list": "string"}` or an object of keys, where one that isn't always there says `"optional": true` and one that's only ever true is `{"only": true}` |
+| `signalDocs` | What each of those says, as a `doc` by the signal's name, which goes on the `Signals` type in the client. It's apart from `signals` because the lock keeps those whole, and rewording a doc is no change to the wire |
 
 A call takes `client`, its signature in the framework as `name(arg, arg, { arg, arg })`, its `args`,
 its `answer` (a value, or `"null"` for a call that answers `null`), a `doc`, its `table` (the Answer

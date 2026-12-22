@@ -6,17 +6,17 @@ import type { Json } from '../calls.ts'
 // job waits for the user's Refresh unless the module also has llm-jobs-auto, then for its turn, and
 // counts against the module's daily cap and Bifrost's daily cap for all modules once it starts.
 
-// A text job's answer, with Bifrost's secrets masked.
+/** A text job's answer, with Bifrost's secrets masked. */
 export interface JobText {
   readonly text: string
 }
 
-// A JSON job's answer: one JSON value, which can be null, with Bifrost's secrets masked.
+/** A JSON job's answer: one JSON value, which can be null, with Bifrost's secrets masked. */
 export interface JobJSON {
   readonly json: Json
 }
 
-// llm.job's answer, told apart by its keys.
+/** llm.job's answer, told apart by its keys. */
 export type JobAnswer = JobText | JobJSON
 
 // The caps Bifrost keeps on what jobs.json's calls send (CallLimits.standard), for a module to size
@@ -36,9 +36,11 @@ export function jobsCalls(
   support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
-    // Runs a job on prompt, with any input in a block of its own, and answers its text, or one JSON
-    // value with json. Hidden characters are taken out of both before they're measured, and a
-    // prompt with nothing left to show is bad-input.
+    /**
+     * Runs a job on prompt, with any input in a block of its own, and answers its text, or one JSON
+     * value with json. Hidden characters are taken out of both before they're measured, and a
+     * prompt with nothing left to show is bad-input.
+     */
     job: (
       request: { readonly prompt: string; readonly input?: string; readonly json?: boolean },
     ): Promise<JobAnswer> =>

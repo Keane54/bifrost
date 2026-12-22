@@ -4,22 +4,41 @@
 // The building blocks a module draws with, the icons they can name, the signals Bifrost sends it
 // and the caps on what it draws. There are no calls and nothing to allow, so it has no service.
 
+/** What each signal hands a module, by its name. */
+export interface Signals {
+  /** The user pressed Refresh in the panel's title bar. */
+  readonly refresh: null
+  /**
+   * The module's open panels by id, in the manifest's order with minimised ones included. It comes
+   * straight after the module's code runs, and again whenever they change.
+   */
+  readonly panels: string[]
+  /** The id of a panel that just got the focus, and again when the window comes back to it. */
+  readonly focus: string
+  /**
+   * The module's Slack channels, by id, with something new to read. chosen is there when the user
+   * has just chosen or unticked them, or turned slack-read on or off, and connection when Slack has
+   * just connected or gone.
+   */
+  readonly update: { readonly slack: string[]; readonly connection?: true; readonly chosen?: true }
+}
+
 // The caps Bifrost keeps on what a module draws (ModuleLimits.standard), with text in UTF-16 units.
 export const uiLimits = Object.freeze({
-  // The nodes in the tree, text nodes included.
+  /** The nodes in the tree, text nodes included. */
   nodes: 5_000,
-  // How deep the tree can go, where the root is 0.
+  /** How deep the tree can go, where the root is 0. */
   depth: 24,
-  // The ops one batch can hold.
+  /** The ops one batch can hold. */
   opsPerBatch: 20_000,
-  // The most a text node or a long prop such as a detail takes.
+  /** The most a text node or a long prop such as a detail takes. */
   longText: 8_000,
-  // The most a label, a title or an option takes, on one line.
+  /** The most a label, a title or an option takes, on one line. */
   shortText: 200,
-  // The most a text field's value and maxLength can be.
+  /** The most a text field's value and maxLength can be. */
   fieldMax: 10_000,
-  // Every string in the tree together, text nodes and props alike.
+  /** Every string in the tree together, text nodes and props alike. */
   textBudget: 400_000,
-  // The most module.js can be, in bytes.
+  /** The most module.js can be, in bytes. */
   codeBytes: 4_194_304,
 })

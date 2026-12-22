@@ -7,7 +7,7 @@ import type { Gated, Requested } from '../options.ts'
 // A board of cards a module reads, which sample mode answers straight from the file. It's a test
 // spec for a capability whose every sample is the file's value as it is.
 
-// One card, with when it last moved, or null when it never has.
+/** One card, with when it last moved, or null when it never has. */
 export interface BoardCard {
   readonly title: string
   readonly movedAt: number | null
@@ -18,26 +18,30 @@ export interface BoardCard {
 // call past one is refused rather than cut.
 export const boardLimits = Object.freeze({})
 
-// board.cards's options that came after it, with the board revision that brought each.
+/** board.cards's options that came after it, with the board revision that brought each. */
 export type BoardCardsLater = {
   readonly limit: 2
 }
 
-// Every option board.cards takes, the later ones included.
+/** Every option board.cards takes, the later ones included. */
 export type BoardCardsOptions = {
   readonly filter?: Json
   readonly limit?: number
 }
 
-// board.cards taking the later options in P, and leaving out limit when P doesn't name it, as the
-// framework baseline doesn't have it.
+/**
+ * board.cards taking the later options in P, and leaving out limit when P doesn't name it, as the
+ * framework baseline doesn't have it.
+ */
 export type BoardCardsCall<P extends keyof BoardCardsLater> = (
   options?: Gated<BoardCardsOptions, 'limit', P>,
 ) => Promise<BoardCard[]>
 
-// board.cards as bifrost has it, where withOptions('limit') hands back the call typed to take limit
-// too when the host takes it, as every host does once the baseline has it, and undefined when it
-// doesn't. Asking makes no call.
+/**
+ * board.cards as bifrost has it, where withOptions('limit') hands back the call typed to take limit
+ * too when the host takes it, as every host does once the baseline has it, and undefined when it
+ * doesn't. Asking makes no call.
+ */
 export type BoardCards<P extends keyof BoardCardsLater = never> = BoardCardsCall<P> & {
   withOptions<const A extends readonly (keyof BoardCardsLater)[]>(
     ...options: A
@@ -57,14 +61,16 @@ export function boardCalls(
   },
 ) {
   return Object.freeze({
-    // The cards on the board, top first, up to limit of them, which a module can pass any filter
-    // to.
+    /**
+     * The cards on the board, top first, up to limit of them, which a module can pass any filter
+     * to.
+     */
     cards: withOptions<BoardCards>(
       (options?: BoardCardsOptions): Promise<BoardCard[]> =>
         call('board.cards', { filter: options?.filter, limit: options?.limit }),
       option => support.hasArg('board.cards', option),
     ),
-    // How many cards the board holds, or null before Bifrost has read it.
+    /** How many cards the board holds, or null before Bifrost has read it. */
     size: (): Promise<number | null> => call('board.size'),
   })
 }

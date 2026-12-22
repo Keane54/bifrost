@@ -102,7 +102,10 @@ test('theKeyAtFaultIsNamed', () => {
 })
 
 test('theClientSaysWhenALaterFieldCameIn', () => {
-  assert.match(text(client), /\n {2}\/\/ Since slack 2, so an older Bifrost leaves it out\.\n/)
+  assert.match(
+    text(client),
+    /\n {2}\/\*\* Since slack 2, so an older Bifrost leaves it out\. \*\/\n/,
+  )
   assert.match(text(client), /\n {2}readonly reactions\?: number\n/)
   assert.match(text(client), /\n {2}readonly edited: boolean\n/)
   // Every Bifrost a later baseline allows has it.

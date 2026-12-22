@@ -7,7 +7,7 @@ import type { Gated, Requested } from '../options.ts'
 // Notes a module keeps, and the jobs it runs over them. It's a test spec that uses every form the
 // checker takes that storage and slack don't.
 
-// One note, with its body cut at 4,000 units.
+/** One note, with its body cut at 4,000 units. */
 export interface Note {
   readonly id: string
   readonly state: NoteState
@@ -17,26 +17,30 @@ export interface Note {
   readonly pinned: boolean
   readonly views: number
   readonly parent: string | null
-  // Since notes 2, so an older Bifrost leaves it out.
+  /** Since notes 2, so an older Bifrost leaves it out. */
   readonly tags?: Json
 }
 
+/** Part of what bifrost.notes.write takes. */
 export interface NoteCard {
   readonly label: string
   readonly text: string
 }
 
+/** What bifrost.notes.tidy answers. */
 export interface NoteText {
   readonly text: string
 }
 
+/** What bifrost.notes.tidy answers. */
 export interface NoteJSON {
   readonly json: Json
 }
 
+/** What Note.state and bifrost.notes.tidy's state can be. */
 export type NoteState = 'draft' | 'needs-you' | 'done'
 
-// notes.tidy's answer, told apart by its keys.
+/** notes.tidy's answer, told apart by its keys. */
 export type TidyAnswer = NoteText | NoteJSON
 
 // The caps Bifrost keeps on what notes.json's calls send (CallLimits.standard), for a module to
@@ -46,7 +50,7 @@ export const notesLimits = Object.freeze({
   noteTitle: 80,
   noteBody: 300,
   notePrompt: 8_000,
-  // A card's label, in UTF-16 units.
+  /** A card's label, in UTF-16 units. */
   noteLabel: 40,
   noteList: 50,
   noteListDefault: 30,
@@ -54,26 +58,30 @@ export const notesLimits = Object.freeze({
 
 const done = (): void => undefined
 
-// notes.list's options that came after it, with the notes revision that brought each.
+/** notes.list's options that came after it, with the notes revision that brought each. */
 export type NotesListLater = {
   readonly after: 3
 }
 
-// Every option notes.list takes, the later ones included.
+/** Every option notes.list takes, the later ones included. */
 export type NotesListOptions = {
   readonly limit?: number
   readonly after?: string
 }
 
-// notes.list taking the later options in P, and leaving out after when P doesn't name it, as the
-// framework baseline doesn't have it.
+/**
+ * notes.list taking the later options in P, and leaving out after when P doesn't name it, as the
+ * framework baseline doesn't have it.
+ */
 export type NotesListCall<P extends keyof NotesListLater> = (
   options?: Gated<NotesListOptions, 'after', P>,
 ) => Promise<Note[]>
 
-// notes.list as bifrost has it, where withOptions('after') hands back the call typed to take after
-// too when the host takes it, as every host does once the baseline has it, and undefined when it
-// doesn't. Asking makes no call.
+/**
+ * notes.list as bifrost has it, where withOptions('after') hands back the call typed to take after
+ * too when the host takes it, as every host does once the baseline has it, and undefined when it
+ * doesn't. Asking makes no call.
+ */
 export type NotesList<P extends keyof NotesListLater = never> = NotesListCall<P> & {
   withOptions<const A extends readonly (keyof NotesListLater)[]>(
     ...options: A
@@ -95,7 +103,7 @@ export function notesCalls(
   return Object.freeze({
     ...(support.has('notes.list')
       ? {
-          // The notes, newest first, up to limit of them, or with after the ones after it.
+          /** The notes, newest first, up to limit of them, or with after the ones after it. */
           list: withOptions<NotesList>(
             (options?: NotesListOptions): Promise<Note[]> =>
               call('notes.list', { limit: options?.limit, after: options?.after }),
@@ -103,7 +111,7 @@ export function notesCalls(
           ),
         }
       : {}),
-    // Writes a note with a title on one line, a body and up to eight cards.
+    /** Writes a note with a title on one line, a body and up to eight cards. */
     write: (
       title: string,
       body?: string,
@@ -119,7 +127,7 @@ export function notesCalls(
           topic: options?.topic,
         },
       ).then(done),
-    // Tidies the notes in a state, and answers in text or, with json, one JSON value.
+    /** Tidies the notes in a state, and answers in text or, with json, one JSON value. */
     tidy: (
       request: {
         readonly prompt: string

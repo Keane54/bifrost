@@ -448,6 +448,13 @@ describe('aBadUISpecIsRefused', () => {
       },
       'ui.json: blocks.Badge.children',
     ],
+    [
+      'a doc for a signal there is none of',
+      spec => {
+        spec.signalDocs = { theme: ['The theme changed.'] }
+      },
+      'ui.json: signalDocs.theme',
+    ],
     ['an icon twice', spec => spec.icons.push('copy'), 'ui.json: icons'],
     [
       'a signal of another value',
@@ -483,6 +490,39 @@ describe('aBadUISpecIsRefused', () => {
       },
     )
   })
+})
+
+// The client has a type of what each signal hands a module, with its doc, and rewording one is no
+// change to the wire.
+test('eachSignalIsTypedWithItsDoc', () => {
+  const docs = { refresh: ['The user pressed Refresh.'], update: ['Slack messages were read.'] }
+  const { plan, entry } = planned(spec => {
+    spec.signalDocs = docs
+  })
+  assert.deepEqual([entry.from, entry.to, entry.changes, entry.review], [1, 1, [], []])
+  const specs = specsWith(spec => {
+    spec.signalDocs = docs
+  })
+  const releases = { baselines: { 1: {} }, releases: [] }
+  const text = outputs(specs, plan.lock, releases).get(
+    'modules/framework/src/client/generated/ui.ts',
+  )
+  assert.ok(
+    text?.includes(
+      [
+        '/** What each signal hands a module, by its name. */',
+        'export interface Signals {',
+        '  /** The user pressed Refresh. */',
+        '  readonly refresh: null',
+        '  readonly focus: string',
+        '  readonly panels: string[]',
+        '  /** Slack messages were read. */',
+        '  readonly update: { readonly slack: string[]; readonly chosen?: true }',
+        '}',
+      ].join('\n'),
+    ),
+    text,
+  )
 })
 
 // notes.json's one enum an answer gives, open or closed, with one more value or without.

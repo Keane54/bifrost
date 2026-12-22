@@ -7,14 +7,16 @@ import type { Gated, Requested } from '../options.ts'
 // Reads the public Slack channels the user chose for the module, through Bifrost's own connection,
 // so a module never holds a token.
 
-// A public channel the user chose, by its id and its name without the #.
+/** A public channel the user chose, by its id and its name without the #. */
 export interface SlackChannel {
   readonly id: string
   readonly name: string
 }
 
-// One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is null for a
-// message with no user, and threadTs is null outside a thread.
+/**
+ * One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is null for a
+ * message with no user, and threadTs is null outside a thread.
+ */
 export interface SlackMessage {
   readonly ts: string
   readonly user: string | null
@@ -22,18 +24,21 @@ export interface SlackMessage {
   readonly threadTs: string | null
   readonly replies: number
   readonly edited: boolean
-  // Since slack 2, so an older Bifrost leaves it out.
+  /** Since slack 2, so an older Bifrost leaves it out. */
   readonly reactions?: number
 }
 
-// The messages, fetchedAt for when Bifrost last read them from Slack (null before the first read
-// and in sample mode), and pending while a read waits or runs.
+/**
+ * The messages, fetchedAt for when Bifrost last read them from Slack (null before the first read
+ * and in sample mode), and pending while a read waits or runs.
+ */
 export interface SlackPage {
   readonly messages: SlackMessage[]
   readonly fetchedAt: number | null
   readonly pending: boolean
 }
 
+/** What bifrost.slack.user answers. */
 export interface SlackUser {
   readonly id: string
   readonly name: string
@@ -47,29 +52,33 @@ export const slackLimits = Object.freeze({
   slackHistoryDefault: 30,
 })
 
-// slack.history's options that came after it, with the slack revision that brought each.
+/** slack.history's options that came after it, with the slack revision that brought each. */
 export type SlackHistoryLater = {
   readonly cursor: 2
   readonly since: 3
 }
 
-// Every option slack.history takes, the later ones included.
+/** Every option slack.history takes, the later ones included. */
 export type SlackHistoryOptions = {
   readonly limit?: number
   readonly cursor?: string
   readonly since?: number
 }
 
-// slack.history taking the later options in P, and leaving out whichever of cursor and since P
-// doesn't name, as the framework baseline doesn't have them.
+/**
+ * slack.history taking the later options in P, and leaving out whichever of cursor and since P
+ * doesn't name, as the framework baseline doesn't have them.
+ */
 export type SlackHistoryCall<P extends keyof SlackHistoryLater> = (
   channel: string,
   options?: Gated<SlackHistoryOptions, 'cursor' | 'since', P>,
 ) => Promise<SlackPage>
 
-// slack.history as bifrost has it, where withOptions('cursor') hands back the call typed to take
-// cursor too when the host takes it, as every host does once the baseline has it, and undefined
-// when it doesn't. Asking makes no call.
+/**
+ * slack.history as bifrost has it, where withOptions('cursor') hands back the call typed to take
+ * cursor too when the host takes it, as every host does once the baseline has it, and undefined
+ * when it doesn't. Asking makes no call.
+ */
 export type SlackHistory<P extends keyof SlackHistoryLater = never> = SlackHistoryCall<P> & {
   withOptions<const A extends readonly (keyof SlackHistoryLater)[]>(
     ...options: A
@@ -89,10 +98,12 @@ export function slackCalls(
   },
 ) {
   return Object.freeze({
-    // The chosen channels Slack still has, in the order the user chose them.
+    /** The chosen channels Slack still has, in the order the user chose them. */
     channels: (): Promise<SlackChannel[]> => call('slack.channels'),
-    // The channel's newest messages, newest first, up to limit of them, or with cursor the ones
-    // before that message, and with since none from before then.
+    /**
+     * The channel's newest messages, newest first, up to limit of them, or with cursor the ones
+     * before that message, and with since none from before then.
+     */
     history: withOptions<SlackHistory>(
       (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>
         call(
@@ -101,11 +112,13 @@ export function slackCalls(
         ),
       option => support.hasArg('slack.history', option),
     ),
-    // A thread by its parent's ts: the parent, then its replies oldest first. A parent Bifrost
-    // hasn't seen in the channel's history is bad-input.
+    /**
+     * A thread by its parent's ts: the parent, then its replies oldest first. A parent Bifrost
+     * hasn't seen in the channel's history is bad-input.
+     */
     thread: (channel: string, ts: string): Promise<SlackPage> =>
       call('slack.thread', { channel, ts }),
-    // The name of someone who wrote or was mentioned in a chosen channel, or null.
+    /** The name of someone who wrote or was mentioned in a chosen channel, or null. */
     user: (id: string): Promise<SlackUser | null> => call('slack.user', { id }),
   })
 }

@@ -181,6 +181,34 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
   assert.deepEqual(imported, ['../build/vite.js'])
 })
 
+// The generated client's docs only reach an author's editor, and the SDK's reference, if they're in
+// the declarations npm gets: on each call where its factory hands it out, on each type and on each
+// signal.
+test('theGeneratedClientShipsWithItsDocs', () => {
+  const { lib } = packed.framework as Packed
+  const catalogue = JSON.parse(
+    readFileSync(join(workspace, 'framework/src/client/generated/catalogue.json'), 'utf8'),
+  ) as { capabilities: Record<string, { calls: string[] }> }
+  const undocumented: string[] = []
+  let seen = 0
+  for (const [name, { calls }] of Object.entries(catalogue.capabilities)) {
+    const lines = (lib[`client/generated/${name}.d.ts`] ?? '').split('\n')
+    const members = calls.map(path => path.split('.').at(-1))
+    let within = ''
+    lines.forEach((line, at) => {
+      within = /^export (?:interface|declare \w+|type) (\w+)/.exec(line)?.[1] ?? within
+      const member = /^ {4}(?:readonly )?(\w+)\??:/.exec(line)?.[1] ?? ''
+      const call = within.endsWith('Calls') && members.includes(member)
+      const signal = within === 'Signals' && member !== ''
+      if (!call && !signal && !/^export (?:interface|type) /.test(line)) return
+      seen += 1
+      if (!/\*\/$/.test(lines[at - 1] ?? '')) undocumented.push(`${name}: ${line.trim()}`)
+    })
+  }
+  assert.deepEqual(undocumented, [])
+  assert.ok(seen > 30, `only ${seen} declarations were checked`)
+})
+
 // A module's tsconfig has skipLibCheck on, so nothing an author runs would say that a declaration
 // the framework ships is broken: a name it can't find would just turn into any. So every one of
 // them is checked here with it off, from the unpacked tarball in a module's node_modules: the

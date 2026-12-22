@@ -23,9 +23,9 @@ export function storageCalls(
   support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
-    // The value stored under key, or null when there's none.
+    /** The value stored under key, or null when there's none. */
     get: (key: string): Promise<Json> => call('storage.get', { key }),
-    // Stores value under key, and a null value removes the key.
+    /** Stores value under key, and a null value removes the key. */
     set: (key: string, value: Json): Promise<void> =>
       call('storage.set', { key, value }).then(done),
   })

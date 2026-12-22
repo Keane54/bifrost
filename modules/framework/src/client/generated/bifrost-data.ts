@@ -6,7 +6,7 @@ import type { Json } from '../calls.ts'
 // list, your plan usage and the service status Bifrost checks. Times are whole milliseconds since
 // 1970, and a field with nothing in it is null rather than left out.
 
-// One row of the session list, with its git branch, or null when it has none.
+/** One row of the session list, with its git branch, or null when it has none. */
 export interface Session {
   readonly name: string
   readonly state: SessionState
@@ -14,15 +14,19 @@ export interface Session {
   readonly branch: string | null
 }
 
-// One window of plan usage: how much of it is used, as a whole percent, and when it starts again,
-// or null when Bifrost doesn't know.
+/**
+ * One window of plan usage: how much of it is used, as a whole percent, and when it starts again,
+ * or null when Bifrost doesn't know.
+ */
 export interface UsageWindow {
   readonly usedPercent: number
   readonly resetsAt: number | null
 }
 
-// Your plan usage. source says where Bifrost read it, the account or the sessions it runs, and a
-// window it has no number for is null.
+/**
+ * Your plan usage. source says where Bifrost read it, the account or the sessions it runs, and a
+ * window it has no number for is null.
+ */
 export interface Usage {
   readonly source: UsageSource
   readonly updatedAt: number
@@ -30,7 +34,7 @@ export interface Usage {
   readonly sevenDay: UsageWindow | null
 }
 
-// One incident on a service Bifrost checks, with when it started if Bifrost knows.
+/** One incident on a service Bifrost checks, with when it started if Bifrost knows. */
 export interface Incident {
   readonly name: string
   readonly impact: ServiceLevel
@@ -38,8 +42,10 @@ export interface Incident {
   readonly startedAt: number | null
 }
 
-// One service Bifrost checks. since is when its level last changed and checkedAt when Bifrost last
-// looked.
+/**
+ * One service Bifrost checks. since is when its level last changed and checkedAt when Bifrost last
+ * looked.
+ */
 export interface ServiceStatus {
   readonly id: string
   readonly name: string
@@ -49,12 +55,13 @@ export interface ServiceStatus {
   readonly incidents: Incident[]
 }
 
-// It can gain values, so handle one that isn't here.
+/** What Session.state can be. It can gain values, so handle one that isn't here. */
 export type SessionState = 'working' | 'needs-you' | 'error' | 'idle' | 'parked' | (string & {})
 
+/** What Incident.impact and ServiceStatus.level can be. */
 export type ServiceLevel = 'none' | 'minor' | 'major' | 'critical' | 'maintenance' | 'unknown'
 
-// It can gain values, so handle one that isn't here.
+/** What Usage.source can be. It can gain values, so handle one that isn't here. */
 export type UsageSource = 'account' | 'session' | (string & {})
 
 // The caps Bifrost keeps on what bifrost-data.json's calls send (CallLimits.standard), for a module
@@ -71,13 +78,17 @@ export function bifrostDataCalls(
   support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
-    // Your sessions, newest activity first, up to 200 of them and never one Discuss started. A list
-    // too long for one answer comes back cut short rather than refused.
+    /**
+     * Your sessions, newest activity first, up to 200 of them and never one Discuss started. A list
+     * too long for one answer comes back cut short rather than refused.
+     */
     sessions: (): Promise<Session[]> => call('sessions.list'),
-    // Your plan usage, or null until Bifrost has read any.
+    /** Your plan usage, or null until Bifrost has read any. */
     usage: (): Promise<Usage | null> => call('usage.get'),
-    // A row for each service Bifrost checks, with its incidents, as the Service status panel last
-    // saw them.
+    /**
+     * A row for each service Bifrost checks, with its incidents, as the Service status panel last
+     * saw them.
+     */
     serviceStatus: (): Promise<ServiceStatus[]> => call('serviceStatus.get'),
   })
 }

@@ -103,5 +103,16 @@
       "connection": { "only": true, "optional": true },
       "chosen": { "only": true, "optional": true }
     }
+  },
+  "signalDocs": {
+    "refresh": ["The user pressed Refresh in the panel's title bar."],
+    "panels": ["The module's open panels by id, in the manifest's order with minimised ones",
+               "included. It comes straight after the module's code runs, and again whenever they",
+               "change."],
+    "focus": ["The id of a panel that just got the focus, and again when the window comes back",
+              "to it."],
+    "update": ["The module's Slack channels, by id, with something new to read. chosen is there",
+               "when the user has just chosen or unticked them, or turned slack-read on or off,",
+               "and connection when Slack has just connected or gone."]
   }
 }

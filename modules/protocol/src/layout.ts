@@ -4,25 +4,42 @@
 
 export const lineMost = 100
 
-// The doc lines as one paragraph, reflowed into comment lines that fit at indent.
-export function comment(lines: readonly string[], indent: string): string[] {
+// The doc lines as one paragraph, reflowed into lines of up to room columns.
+function reflow(lines: readonly string[], room: number): string[] {
   const words = lines
     .join(' ')
     .split(/\s+/)
     .filter(word => word !== '')
-  const room = lineMost - indent.length - 3
   const out: string[] = []
   let line = ''
   for (const word of words) {
     if (line !== '' && line.length + 1 + word.length > room) {
-      out.push(`${indent}// ${line}`)
+      out.push(line)
       line = word
     } else {
       line = line === '' ? word : `${line} ${word}`
     }
   }
-  if (line !== '') out.push(`${indent}// ${line}`)
+  if (line !== '') out.push(line)
   return out
+}
+
+// The doc lines as comment lines that fit at indent.
+export const comment = (lines: readonly string[], indent: string): string[] =>
+  reflow(lines, lineMost - indent.length - 3).map(line => `${indent}// ${line}`)
+
+// The doc lines as a TypeScript doc comment at indent, on one line when they fit. Only this kind
+// reaches a package's .d.ts, and so an editor's hover and the SDK's reference. The checker keeps
+// anything that would end the comment, or read as one of its tags, out of a spec's docs.
+export function docComment(lines: readonly string[], indent: string): string[] {
+  const [first, ...more] = reflow(lines, lineMost - indent.length - 7)
+  if (first === undefined) return []
+  if (more.length === 0) return [`${indent}/** ${first} */`]
+  return [
+    `${indent}/**`,
+    ...reflow(lines, lineMost - indent.length - 3).map(line => `${indent} * ${line}`),
+    `${indent} */`,
+  ]
 }
 
 // The name with "A" or "An" in front, as a comment that starts with a type's name reads it. A name

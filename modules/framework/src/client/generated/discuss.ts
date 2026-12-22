@@ -6,8 +6,10 @@ import type { Json } from '../calls.ts'
 // request every time, and only the user's Start session starts one, with their own prompt and
 // folder, so a module can never start a session itself.
 
-// A card the user can copy from when Bifrost shows a Discuss request. It never goes with their
-// prompt.
+/**
+ * A card the user can copy from when Bifrost shows a Discuss request. It never goes with their
+ * prompt.
+ */
 export interface DiscussCard {
   readonly label: string
   readonly text: string
@@ -34,9 +36,11 @@ export function discussCalls(
   support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
-    // Shows a request with a title on one line and up to eight cards the user can copy from. It
-    // answers null as soon as Bifrost has it, before the user does anything, and a module whose
-    // request the user cancelled waits a while before it can ask again.
+    /**
+     * Shows a request with a title on one line and up to eight cards the user can copy from. It
+     * answers null as soon as Bifrost has it, before the user does anything, and a module whose
+     * request the user cancelled waits a while before it can ask again.
+     */
     discuss: (title: string, cards?: DiscussCard[]): Promise<void> =>
       call('discuss.request', { title, cards: cards as Json | undefined }).then(done),
   })

@@ -5,7 +5,7 @@ import type { Json } from '../calls.ts'
 // A board of cards a module reads, which sample mode answers straight from the file. It's a test
 // spec for a capability whose every sample is the file's value as it is.
 
-// One card, with when it last moved, or null when it never has.
+/** One card, with when it last moved, or null when it never has. */
 export interface BoardCard {
   readonly title: string
   readonly movedAt: number | null
@@ -25,10 +25,10 @@ export function boardCalls(
   support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
-    // The cards on the board, top first, which a module can pass any filter to.
+    /** The cards on the board, top first, which a module can pass any filter to. */
     cards: (options?: { readonly filter?: Json }): Promise<BoardCard[]> =>
       call('board.cards', { filter: options?.filter }),
-    // How many cards the board holds, or null before Bifrost has read it.
+    /** How many cards the board holds, or null before Bifrost has read it. */
     size: (): Promise<number | null> => call('board.size'),
   })
 }

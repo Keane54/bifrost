@@ -293,6 +293,9 @@ export interface Spec {
   blocks: Record<string, Block>
   icons: string[]
   signals: Record<string, SignalForm>
+  // What each signal says, for the module's author. It's apart from signals as the lock keeps those
+  // whole, and rewording a doc is no change to the wire.
+  signalDocs: Record<string, string[]>
   // Only the docs read caps, so a spec with none can leave it out.
   caps?: CapRow[]
 }
