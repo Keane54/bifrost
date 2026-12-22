@@ -1,20 +1,12 @@
 // Tests what a release promised: the snapshot of each contract a release shipped, which
 // --record-release takes from the tag's own lock, what a change can't take away from any of them
 // whatever the base says, and what it takes to prove nothing unrecorded shipped what a change takes
-// away. Each case makes a git repo of its own with releases-repo.ts, and its tags are only ever
+// away. Each case gets a git repo of its own from releases-repo.ts, and its tags are only ever
 // there. Vitest runs this file as it is: pnpm exec vitest run protocol/test/released.test.ts, from
 // modules/.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { describe, test } from 'vitest'
@@ -28,13 +20,17 @@ import { ReleaseError, releaseCheck } from '../src/releases.ts'
 import type { RunResult } from '../src/run.ts'
 import { run } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
+import type { Repo } from './releases-repo.ts'
 import {
   commit,
+  copies,
   edit,
   git,
   good,
   noDocs,
+  ownFolder,
   repo,
+  save,
   scratch,
   shipped,
   shippedRepo,
@@ -70,11 +66,10 @@ function land(
   change: (spec: Loose) => void,
   name = 'slack',
 ) {
-  const base = git(at.root, 'rev-parse', 'HEAD')
   edit(at.protocol, name, change)
-  const result = run(at.protocol, at.root, false, withBase(base))
+  const result = run(at.protocol, at.root, false, withBase('HEAD'))
   const allowed = result.breaches.length === 0 && result.releaseRefusals.length === 0
-  if (allowed && result.written.length > 0) commit(at.root, 'a change')
+  if (allowed && result.written.length > 0) save(at.root, 'a change')
   else if (!allowed) git(at.root, 'checkout', '-q', '--', '.')
   return result
 }
@@ -84,7 +79,7 @@ function release(at: { root: string; protocol: string }, version: string) {
   git(at.root, 'tag', `v${version}`)
   const result = run(at.protocol, at.root, false, { ...withBase('HEAD'), record: `v${version}` })
   assert.deepEqual([result.breaches, result.releaseRefusals], [[], []])
-  commit(at.root, `record ${version}`)
+  save(at.root, `record ${version}`)
 }
 
 const snapshot = (protocol: string, name: string) => join(protocol, 'released', name)
@@ -119,8 +114,8 @@ test('thirtyIsRefusedByTheReleaseThatShippedFifty', () => {
   assert.deepEqual(land(at, history(30)).breaches, refused)
 })
 
-// The table in the design to its end, in three tests as each landing takes a while. A revision
-// never goes back, and the release keeps the one it shipped and none of those between.
+// The table in the design to its end, in four tests as each landing takes a while. A revision never
+// goes back.
 test('severalRevisionsBetweenReleases', () => {
   const at = shippedRepo()
   for (const [most, revision] of [
@@ -132,18 +127,22 @@ test('severalRevisionsBetweenReleases', () => {
     assert.deepEqual(land(at, history(most)).breaches, [])
     assert.equal(slackAt(at.protocol), revision)
   }
-  release(at, '1.9.0')
-  assert.deepEqual(readdirSync(snapshot(at.protocol, 'slack')).sort(), ['1.json', '5.json'])
 })
 
 // 1.9.0 with a limit of 100 at slack 3, and a slack 2 nobody shipped, so a revision that's only
 // counted from the releases would come out wrong.
-function hundredShipped() {
+const hundredShipped = copies(() => {
   const at = shippedRepo()
   for (const most of [60, 100]) assert.deepEqual(land(at, history(most)).breaches, [])
   release(at, '1.9.0')
   return at
-}
+})
+
+test('aReleaseKeepsTheRevisionItShippedAndNoneBetween', () => {
+  const { protocol } = hundredShipped()
+  assert.equal(slackAt(protocol), 3)
+  assert.deepEqual(readdirSync(snapshot(protocol, 'slack')).sort(), ['1.json', '3.json'])
+})
 
 // Once 100 ships it's 100 that counts, named by the release that shipped it.
 test('lessThanTheNewestReleaseShippedIsRefusedByIt', () => {
@@ -428,7 +427,7 @@ test('anUnrecordedReleaseStopsANarrowing', () => {
 // both as it stops a cut, whichever way the generator runs.
 describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
   // The fixture's repo with a ui to grow and an enum only an answer gives, committed.
-  const uiRepo = () => {
+  const uiRepo = copies(() => {
     const at = repo()
     const core = join(at.protocol, 'core.json')
     writeFileSync(core, readFileSync(core, 'utf8').replace('"board"]', '"board", "ui"]'))
@@ -452,9 +451,9 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
     writeTable(at.protocol, tableOf({ ...shipped, notes: 3, ui: 1 }))
     const made = run(at.protocol, at.root, false, withBase('HEAD'))
     assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
-    commit(at.root, 'a ui')
+    save(at.root, 'a ui')
     return at
-  }
+  })
   const rows: [string, string, (spec: Loose) => void, string][] = [
     [
       'anOpenedEnum',
@@ -468,32 +467,36 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
   ]
   // What generating says, and what --check says of the same change once it's written.
   const both = (at: ReturnType<typeof uiRepo>, name: string, change: (spec: Loose) => void) => {
-    const base = git(at.root, 'rev-parse', 'HEAD')
     edit(at.protocol, name, change)
-    return [false, true].map(check => run(at.protocol, at.root, check, withBase(base)))
+    return [false, true].map(check => run(at.protocol, at.root, check, withBase('HEAD')))
   }
-  test.each(rows)('%s', (_kind, name, change, line) => {
-    const nothing = uiRepo()
-    const [made, checked] = both(nothing, name, change)
-    assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
-    assert.deepEqual([checked.breaches, checked.releaseRefusals, checked.stale], [[], [], []])
+  describe.each(rows)('%s', (_kind, name, change, line) => {
+    test('withNoRelease', () => {
+      const [made, checked] = both(uiRepo(), name, change)
+      assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
+      assert.deepEqual([checked.breaches, checked.releaseRefusals, checked.stale], [[], [], []])
+    })
 
-    const unrecorded = uiRepo()
-    git(unrecorded.root, 'tag', 'v1.8.0')
-    for (const result of both(unrecorded, name, change)) {
-      assert.deepEqual([result.breaches, result.written], [[], []])
-      assert.equal(result.releaseRefusals.length, 1)
-      assert.match(result.releaseRefusals[0], /^v1\.8\.0 has the module host and no row/)
-    }
+    test('withAnUnrecordedRelease', () => {
+      const at = uiRepo()
+      git(at.root, 'tag', 'v1.8.0')
+      for (const result of both(at, name, change)) {
+        assert.deepEqual([result.breaches, result.written], [[], []])
+        assert.equal(result.releaseRefusals.length, 1)
+        assert.match(result.releaseRefusals[0], /^v1\.8\.0 has the module host and no row/)
+      }
+    })
 
-    const recorded = uiRepo()
-    release(recorded, '1.8.0')
-    for (const result of both(recorded, name, change)) {
-      assert.equal(result.breaches.length, 1)
-      assert.ok(result.breaches[0].startsWith(`capabilities/${name}.json: ${line}`))
-      assert.match(result.breaches[0], / \(1\.8\.0 shipped [a-z]+ \d\)$/)
-      assert.deepEqual(result.written, [])
-    }
+    test('withARecordedRelease', () => {
+      const at = uiRepo()
+      release(at, '1.8.0')
+      for (const result of both(at, name, change)) {
+        assert.equal(result.breaches.length, 1)
+        assert.ok(result.breaches[0].startsWith(`capabilities/${name}.json: ${line}`))
+        assert.match(result.breaches[0], / \(1\.8\.0 shipped [a-z]+ \d\)$/)
+        assert.deepEqual(result.written, [])
+      }
+    })
   })
 })
 
@@ -517,8 +520,8 @@ test('anUnrecordedReleaseStopsABaselineThatMoves', () => {
 })
 
 // A clone with one commit and no tags, as someone in a hurry makes one and as CI's checkout is.
-function shallow(root: string): { root: string; protocol: string; base: string } {
-  const at = join(mkdtempSync(join(scratch, 'shallow-')), 'repo')
+function shallow(root: string): Repo {
+  const at = join(ownFolder('shallow-'), 'repo')
   git(scratch, 'clone', '-q', '--depth', '1', '--no-tags', `file://${root}`, at)
   return { root: at, protocol: join(at, 'modules', 'protocol'), base: git(at, 'rev-parse', 'HEAD') }
 }

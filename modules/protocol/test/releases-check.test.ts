@@ -16,6 +16,7 @@ import {
   pinNotes,
   refusals,
   repo,
+  repoWith,
   row180,
   shipped,
   tableOf,
@@ -85,7 +86,7 @@ test('aMovedProtocolFolderIsHeldToTheBasesRows', () => {
 // there's no row, has to match the first row, and is frozen once the base has one.
 test('theBaselineRisesBeforeTheFirstRowAndIsFrozenAfterIt', () => {
   const lower = { ...shipped, notes: 1 }
-  const { root, protocol, base } = repo(tableOf(lower))
+  const { root, protocol, base } = repoWith(tableOf(lower))
   writeTable(protocol, tableOf(shipped))
   assert.deepEqual(refusals(protocol, root, withBase(base)), [])
   // A first row that ships more than the baseline is refused, even in the change that records it.
@@ -137,10 +138,8 @@ test('theBaselineCanGoDownBeforeTheFirstRow', () => {
   assert.deepEqual([recorded.releaseRefusals, recorded.recorded], [[], row180])
 })
 
-// A revision above the lock is refused, in the baseline or in a row, each with what to do. The
-// cases share one repo and each writes its own table.
+// A revision above the lock is refused, in the baseline or in a row, each with what to do.
 describe('aRevisionAboveTheLockIsRefused', () => {
-  let made: ReturnType<typeof repo> | undefined
   const above = { ...shipped, slack: 2 }
   test.each([
     {
@@ -171,17 +170,14 @@ describe('aRevisionAboveTheLockIsRefused', () => {
       ],
     },
   ])('$name', ({ table, refused }) => {
-    made ??= repo()
-    const { root, protocol, base } = made
+    const { root, protocol, base } = repo()
     writeTable(protocol, table)
     assert.deepEqual(refusals(protocol, root, withBase(base)), refused)
   })
 })
 
-// Versions compare by number, so 1.10.0 comes after 1.9.0, and a release has one row. The cases
-// share one repo and each writes its own table.
+// Versions compare by number, so 1.10.0 comes after 1.9.0, and a release has one row.
 describe('rowsOutOfReleaseOrderAreRefused', () => {
-  let made: ReturnType<typeof repo> | undefined
   const rowOf = (bifrost: string): ReleaseRow => ({ ...row180, bifrost })
   test.each([
     {
@@ -196,21 +192,17 @@ describe('rowsOutOfReleaseOrderAreRefused', () => {
     },
     { name: '1.9.0 before 1.10.0', rows: [rowOf('1.9.0'), rowOf('1.10.0')], refused: [] },
   ])('$name', ({ rows, refused }) => {
-    if (made === undefined) {
-      made = repo()
-      git(made.root, 'tag', 'v1.9.0')
-      git(made.root, 'tag', 'v1.10.0')
-    }
-    const { root, protocol, base } = made
+    const { root, protocol, base } = repo()
+    git(root, 'tag', 'v1.9.0')
+    git(root, 'tag', 'v1.10.0')
     writeTable(protocol, tableOf(shipped, rows))
     assert.deepEqual(refusals(protocol, root, withBase(base)), refused)
   })
 })
 
 // Where a row's tag is here, the row has to be what that tag's lock says, and a tag from before
-// the lock needs no row at all. The cases share one repo with v1.8.0 tagged.
+// the lock needs no row at all.
 describe('aRowHasToMatchItsTagsLockWhereTheTagIsHere', () => {
-  let made: ReturnType<typeof repo> | undefined
   const lower = { ...shipped, notes: 1 }
   test.each([
     {
@@ -229,11 +221,8 @@ describe('aRowHasToMatchItsTagsLockWhereTheTagIsHere', () => {
       refused: ["releases.json: v1.7.0 has no wire.lock.json, so take out 1.7.0's row"],
     },
   ])('$name', ({ table, refused }) => {
-    if (made === undefined) {
-      made = repo()
-      git(made.root, 'tag', 'v1.8.0')
-    }
-    const { root, protocol, base } = made
+    const { root, protocol, base } = repo()
+    git(root, 'tag', 'v1.8.0')
     writeTable(protocol, table)
     assert.deepEqual(refusals(protocol, root, withBase(base)), refused)
   })
