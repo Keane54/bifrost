@@ -35,7 +35,7 @@ export const baseline: {
   jobs: { revision: 2, calls: { 'llm.job': ['input', 'json', 'prompt'] } },
   discuss: { revision: 1, calls: { 'discuss.request': ['cards', 'title'] } },
   slack: {
-    revision: 1,
+    revision: 2,
     calls: {
       'slack.channels': [],
       'slack.history': ['channel', 'limit'],

@@ -176,7 +176,7 @@ test('theTablesMatchTodaysText', () => {
     'bifrost-data': 2,
     jobs: 2,
     discuss: 1,
-    slack: 1,
+    slack: 2,
     links: 1,
     ui: 1,
   }

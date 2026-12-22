@@ -13,6 +13,15 @@ struct SlackMessageTests {
         return try SlackReads.page(data).get()
     }
 
+    // A mention's id can be as long as any other of Slack's, so its name can be read too.
+    @Test func aMentionsIDCanBeLong() {
+        let long = "U" + String(repeating: "A", count: 30)
+        let message = SlackMessage(
+            ts: SlackFixtures.ts(5), user: nil, text: "Ask <@\(long)|sam> or <@\(long)A>.",
+            threadTs: nil, replies: 0, edited: false)
+        #expect(message.users == [long])
+    }
+
     // An ordinary message keeps its ts, user, text, thread, replies and edit, and goes to a
     // module with exactly those keys.
     @Test func anOrdinaryMessageReadsWithEveryKey() throws {

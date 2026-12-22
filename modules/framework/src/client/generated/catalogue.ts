@@ -121,7 +121,7 @@ export const catalogue = {
     },
     slack: {
       title: 'Slack',
-      revision: 1,
+      revision: 2,
       permissions: { 'slack-read': { since: 1 } },
       calls: [
         'bifrost.slack.channels',
@@ -292,7 +292,7 @@ export const catalogue = {
         limits: { discussTitle: 80, discussCards: 8, discussLabel: 40, discussText: 4000 },
       },
       slack: {
-        revision: 1,
+        revision: 2,
         calls: {
           'slack.channels': [],
           'slack.history': ['channel', 'limit'],
@@ -325,7 +325,7 @@ export const catalogue = {
       'bifrost-data': 2,
       jobs: 2,
       discuss: 1,
-      slack: 1,
+      slack: 2,
       links: 1,
       ui: 1,
     },

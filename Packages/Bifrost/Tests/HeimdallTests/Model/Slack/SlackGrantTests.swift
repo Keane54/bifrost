@@ -178,6 +178,12 @@ struct SlackGrantTests {
         #expect(SlackIDs.isUser("U0EXAMPLE1") && SlackIDs.isUser("W0EXAMPLE1"))
         #expect(!SlackIDs.isUser("B0EXAMPLE1"))
         #expect(SlackIDs.isTeam("T0EXAMPLE1") && !SlackIDs.isTeam("E0EXAMPLE1"))
+        // An id can be up to 31 characters, so there's room for Slack's to get longer.
+        let longest = String(repeating: "A", count: 30)
+        #expect(SlackIDs.isChannel("C\(longest)") && !SlackIDs.isChannel("C\(longest)A"))
+        #expect(SlackIDs.isUser("U\(longest)") && !SlackIDs.isUser("U\(longest)A"))
+        #expect(SlackIDs.isTeam("T\(longest)") && !SlackIDs.isTeam("T\(longest)A"))
+        #expect(!SlackIDs.isChannel("G\(longest)") && !SlackIDs.isChannel("D\(longest)"))
         #expect(SlackIDs.isTimestamp("1800000000.123456"))
         #expect(!SlackIDs.isTimestamp("1800000000.12345") && !SlackIDs.isTimestamp("x"))
     }

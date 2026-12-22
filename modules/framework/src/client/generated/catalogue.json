@@ -141,7 +141,7 @@
     },
     "slack": {
       "title": "Slack",
-      "revision": 1,
+      "revision": 2,
       "permissions": {
         "slack-read": {
           "since": 1
@@ -491,7 +491,7 @@
         }
       },
       "slack": {
-        "revision": 1,
+        "revision": 2,
         "calls": {
           "slack.channels": [],
           "slack.history": [
@@ -539,7 +539,7 @@
       "bifrost-data": 2,
       "jobs": 2,
       "discuss": 1,
-      "slack": 1,
+      "slack": 2,
       "links": 1,
       "ui": 1
     }

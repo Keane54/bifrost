@@ -14,9 +14,9 @@ export type SlackParsedCall =
 // The formats of slack.json, each a whole match of its pattern.
 export const slackFormats = Object.freeze({
   isChannel: (value: unknown): value is string =>
-    typeof value === 'string' && /^C[A-Z0-9]{8,12}$/u.test(value),
+    typeof value === 'string' && /^C[A-Z0-9]{8,30}$/u.test(value),
   isUser: (value: unknown): value is string =>
-    typeof value === 'string' && /^[UW][A-Z0-9]{8,12}$/u.test(value),
+    typeof value === 'string' && /^[UW][A-Z0-9]{8,30}$/u.test(value),
   isTs: (value: unknown): value is string =>
     typeof value === 'string' && /^[0-9]{10}\.[0-9]{6}$/u.test(value),
 })

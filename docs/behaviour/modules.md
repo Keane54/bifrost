@@ -258,7 +258,7 @@ host has no row, or while a release after the first of them has no lock to read 
 
 | Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 2 | 2 | 1 | 1 | 1 | 1 |
+| Framework 1 baseline | - | 1 | 1 | 2 | 2 | 1 | 2 | 1 | 1 |
 
 <!-- /generated:releases -->
 
@@ -1021,7 +1021,7 @@ before any of that.
 - A notification shows as "\<module name\>: \<title\>", and a click on it opens the module's
   first panel. With Notifications off in Settings nothing shows, but the call still answers `null`.
 - The Slack calls are in "Slack" below. Every id in their args has to be in Slack's own form, or
-  the call is `bad-input`: a channel is `C` and 8 to 12 of `A-Z0-9`, a user `U` or `W` and 8 to 12,
+  the call is `bad-input`: a channel is `C` and 8 to 30 of `A-Z0-9`, a user `U` or `W` and 8 to 30,
   and a `ts` 10 digits, a dot and 6 digits. So a direct message's id never gets as far as the
   reader. `limit` is a whole number from 1 to 50, and 30 when it's left out.
 - An optional arg can be left out, but `null` doesn't count as leaving it out, so a notification's

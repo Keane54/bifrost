@@ -150,7 +150,7 @@
     },
     "slack": {
       "title": "Slack",
-      "revision": 1,
+      "revision": 2,
       "doc": [
         "Reads the public Slack channels the user chose for the module, through Bifrost's",
         "own connection, so a module never holds a token."
@@ -603,7 +603,7 @@
           "optional": false,
           "options": false,
           "format": "channel",
-          "pattern": "C[A-Z0-9]{8,12}",
+          "pattern": "C[A-Z0-9]{8,30}",
           "target": "slack-read"
         },
         {
@@ -669,7 +669,7 @@
           "optional": false,
           "options": false,
           "format": "channel",
-          "pattern": "C[A-Z0-9]{8,12}",
+          "pattern": "C[A-Z0-9]{8,30}",
           "target": "slack-read"
         },
         {
@@ -737,7 +737,7 @@
           "optional": false,
           "options": false,
           "format": "user",
-          "pattern": "[UW][A-Z0-9]{8,12}"
+          "pattern": "[UW][A-Z0-9]{8,30}"
         }
       ],
       "answer": {
@@ -1519,7 +1519,7 @@
           "since": 1,
           "later": false,
           "format": "channel",
-          "pattern": "C[A-Z0-9]{8,12}"
+          "pattern": "C[A-Z0-9]{8,30}"
         },
         {
           "name": "name",
@@ -1553,7 +1553,7 @@
           "since": 1,
           "later": false,
           "format": "user",
-          "pattern": "[UW][A-Z0-9]{8,12}"
+          "pattern": "[UW][A-Z0-9]{8,30}"
         },
         {
           "name": "text",
@@ -1627,7 +1627,7 @@
           "since": 1,
           "later": false,
           "format": "user",
-          "pattern": "[UW][A-Z0-9]{8,12}"
+          "pattern": "[UW][A-Z0-9]{8,30}"
         },
         {
           "name": "name",

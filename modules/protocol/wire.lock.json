@@ -903,8 +903,8 @@
       }
     },
     "slack": {
-      "revision": 1,
-      "sha256": "b1f99028cbd76f0f3fbc8c6d89c7b4f8d7335431e7b41123971e3665971c290a",
+      "revision": 2,
+      "sha256": "5905e9b4465d9c54fc1a4b8c35b3a5cb8248538be09598dfe1eade18cf0d5592",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -1040,8 +1040,8 @@
         },
         "enums": {},
         "formats": {
-          "channel": "C[A-Z0-9]{8,12}",
-          "user": "[UW][A-Z0-9]{8,12}",
+          "channel": "C[A-Z0-9]{8,30}",
+          "user": "[UW][A-Z0-9]{8,30}",
           "ts": "[0-9]{10}\\.[0-9]{6}"
         },
         "refusals": [

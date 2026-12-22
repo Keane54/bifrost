@@ -45,7 +45,8 @@ const json = (root: string, ...args: string[]) => {
   return { status: done.status, document: JSON.parse(done.stdout), stderr: done.stderr }
 }
 
-const already = 'Every Bifrost that runs modules has Slack 1.'
+const baseline = catalogue.baselines['1'].slack
+const already = `Every Bifrost that runs modules has Slack ${baseline}.`
 const guaranteed = {
   outcome: 'unchanged',
   message: already,
@@ -54,7 +55,7 @@ const guaranteed = {
   reason: 'guaranteed',
   capability: 'slack',
   revision: 1,
-  minimum: 1,
+  minimum: baseline,
   source: 'baseline',
 }
 

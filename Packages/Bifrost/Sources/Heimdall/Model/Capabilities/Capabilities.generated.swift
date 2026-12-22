@@ -407,7 +407,7 @@ extension HostInventory {
                 "discussText": 4_000,
             ]),
         "slack": Capability(
-            revision: 1,
+            revision: 2,
             calls: [
                 "slack.channels": [],
                 "slack.history": ["channel", "limit"],

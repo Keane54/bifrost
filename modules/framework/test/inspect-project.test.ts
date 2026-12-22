@@ -33,16 +33,18 @@ const wants = (id: string, optional?: true) => ({
 const module = (fields: Record<string, unknown> = {}) =>
   tempModule(t, { 'bifrost-module.json': JSON.stringify(manifest(fields)) })
 
-// The SDK as it will be once Slack has a third revision and slack-read came with the second.
+// The SDK as it will be once Slack has two more revisions and slack-read came with the first.
+const slackNow = knowledge.catalogue.capabilities.find(each => each.name === 'slack')?.baseline ?? 0
+const slackNext = slackNow + 1
 const later = {
   ...knowledge,
   catalogue: {
     ...knowledge.catalogue,
     capabilities: knowledge.catalogue.capabilities.map(each =>
-      each.name === 'slack' ? { ...each, latest: 3 } : each,
+      each.name === 'slack' ? { ...each, latest: slackNext + 1 } : each,
     ),
     permissions: knowledge.catalogue.permissions.map(each =>
-      each.id === 'slack-read' ? { ...each, introduced: 2 } : each,
+      each.id === 'slack-read' ? { ...each, introduced: slackNext } : each,
     ),
   },
 }
@@ -100,7 +102,7 @@ describe('theManifestAlone', () => {
     })
     const { json, text } = await ask(root, undefined, later)
     assert.deepEqual(json.minimums.slack, {
-      revision: 2,
+      revision: slackNext,
       source: 'permission',
       permission: 'slack-read',
     })
@@ -113,11 +115,20 @@ describe('theManifestAlone', () => {
         ['redundant-requires', 'storage'],
       ],
     )
-    assert.match(text, /^Runs on {6}Slack 2 or later, from slack-read$/m)
-    assert.match(text, /^Can go {7}slack in requires, as slack-read already needs Slack 2$/m)
+    assert.match(text, new RegExp(`^Runs on {6}Slack ${slackNext} or later, from slack-read$`, 'm'))
+    assert.match(
+      text,
+      new RegExp(
+        `^Can go {7}slack in requires, as slack-read already needs Slack ${slackNext}$`,
+        'm',
+      ),
+    )
     assert.match(text, /^ +storage in requires, as every Bifrost that runs modules has Storage 1$/m)
-    const required = await ask(module({ requires: { slack: 3 } }), undefined, later)
-    assert.match(required.text, /^Runs on {6}Slack 3 or later, from requires$/m)
+    const required = await ask(module({ requires: { slack: slackNext + 1 } }), undefined, later)
+    assert.match(
+      required.text,
+      new RegExp(`^Runs on {6}Slack ${slackNext + 1} or later, from requires$`, 'm'),
+    )
   })
 
   test('aRequirementTheSDKCannotMeetIsWrongAlready', async () => {

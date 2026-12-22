@@ -30,7 +30,7 @@ pnpm exec bifrost-module fix --require slack@1 --dry-run
 ```
 
 ```text
-Every Bifrost that runs modules has Slack 1.
+Every Bifrost that runs modules has Slack 2.
 ```
 
 That's the answer for everything there is so far. For a later revision it shows the change to

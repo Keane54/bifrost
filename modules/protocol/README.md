@@ -497,7 +497,7 @@ of its enums, and takes the core to 2, which gave it the most panels, permission
 entries a manifest can have, while every other revision stayed as it was. This is its SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`75c8dffbe3ac6ae465c7b8a19580912c14ada7d62eff2a63a2057abac8075baf`
+`0ca6a959cbcb14f4bc3956e4d4af50e5376edd6f20af4f85cf772061545e2b43`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the

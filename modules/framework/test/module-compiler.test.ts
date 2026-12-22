@@ -315,11 +315,11 @@ describe.each(savedOrders)('with requires saved $written', ({ requires }) => {
 // Each source of a minimum decides it on its own, and a tie goes to the most fundamental of them,
 // the baseline, then a permission, then requires, as that's the one
 // that would still guarantee the revision without the others. The catalogue's slack-read is
-// brought in at Slack 2 where a case says so, which the real catalogue can't show, as its Slack
-// baseline and slack-read are both at 1. The module calls thread, from Slack 2, and search, from
-// Slack 3, so the calls left unguarded say what the minimum is. Every case is the same from a
-// check of the saved manifest, from a preview of a project without requires that proposes the
-// case's, which raises requires to tie with a permission or past it in two of them, and from a
+// brought in at Slack 2 where a case says so, which the real catalogue can't show, as its
+// slack-read came no later than its Slack baseline. The module calls thread, from Slack 2, and
+// search, from Slack 3, so the calls left unguarded say what the minimum is. Every case is the same
+// from a check of the saved manifest, from a preview of a project without requires that proposes
+// the case's, which raises requires to tie with a permission or past it in two of them, and from a
 // preview of the saved manifest with nothing to change.
 const minimumCases: {
   readonly name: string

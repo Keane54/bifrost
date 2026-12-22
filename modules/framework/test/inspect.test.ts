@@ -51,6 +51,8 @@ const wants = (id: string, optional?: true) => ({
   ...(optional ? { optional } : {}),
 })
 const slack = manifest({ permissions: [wants('slack-read')] })
+const slackNow = knowledge.catalogue.capabilities.find(each => each.name === 'slack')?.baseline ?? 0
+const slackNext = slackNow + 1
 
 describe('aCallAnswersFourQuestionsApart', () => {
   test('withNoModuleItSaysOnlyWhatTheSDKKnows', () => {
@@ -75,7 +77,7 @@ describe('aCallAnswersFourQuestionsApart', () => {
     assert.deepEqual(json.context, { available: true })
     assert.deepEqual(json.availability, {
       guaranteedByMinimum: true,
-      minimumRevision: 1,
+      minimumRevision: slackNow,
       minimumSource: 'baseline',
     })
     assert.deepEqual(json.permission, { id: 'slack-read', declared: false, grant: 'unknown' })
@@ -132,22 +134,22 @@ describe('aCallAnswersFourQuestionsApart', () => {
   })
 })
 
-// The knowledge with history brought by Slack 2, and a permission that came with it, as no call in
-// the SDK is above the baseline today.
+// The knowledge with history brought by the next Slack, and a permission that came with it, as no
+// call in the SDK is above the baseline today.
 function later(): Knowledge {
   const history = knowledge.entries['bifrost.slack.history']
   assert.ok(history !== undefined)
   const { catalogue } = knowledge
   return {
     ...knowledge,
-    entries: { ...knowledge.entries, 'bifrost.slack.history': { ...history, since: 2 } },
+    entries: { ...knowledge.entries, 'bifrost.slack.history': { ...history, since: slackNext } },
     catalogue: {
       ...catalogue,
       capabilities: catalogue.capabilities.map(each =>
-        each.name === 'slack' ? { ...each, latest: 2 } : each,
+        each.name === 'slack' ? { ...each, latest: slackNext } : each,
       ),
       permissions: catalogue.permissions.map(each =>
-        each.id === 'slack-read' ? { ...each, introduced: 2 } : each,
+        each.id === 'slack-read' ? { ...each, introduced: slackNext } : each,
       ),
     },
   }
@@ -158,14 +160,14 @@ describe('aCallAboveTheMinimum', () => {
     const root = folder(manifest({ permissions: [wants('slack-read', true)] }))
     const { outcome, code, json, text } = ask('slack.history', root, later())
     assert.deepEqual([outcome, code], ['found', 0])
-    assert.deepEqual(json.support, { inSdk: true, since: 2 })
+    assert.deepEqual(json.support, { inSdk: true, since: slackNext })
     assert.deepEqual(json.availability, {
       guaranteedByMinimum: false,
-      minimumRevision: 1,
+      minimumRevision: slackNow,
       minimumSource: 'baseline',
     })
     assert.match(text, /const history = bifrost\.slack\.history/)
-    assert.match(text, /fix --require slack@2 --dry-run/)
+    assert.match(text, new RegExp(`fix --require slack@${slackNext} --dry-run`))
     assert.match(text, /ask the user first/)
   })
 
@@ -173,10 +175,10 @@ describe('aCallAboveTheMinimum', () => {
     const { json, text } = ask('slack.history', folder(slack), later())
     assert.deepEqual(json.availability, {
       guaranteedByMinimum: true,
-      minimumRevision: 2,
+      minimumRevision: slackNext,
       minimumSource: 'permission',
     })
-    assert.match(text, /minimum Slack 2, from slack-read/)
+    assert.match(text, new RegExp(`minimum Slack ${slackNext}, from slack-read`))
   })
 })
 

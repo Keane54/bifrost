@@ -284,11 +284,11 @@ package struct SlackUser: Sendable, Equatable {
 // would take a Kelvin sign for a K. Each atom takes as many bytes as it can, which the pattern
 // grammar makes the only way to match.
 package enum SlackFormats {
-    // C[A-Z0-9]{8,12}
+    // C[A-Z0-9]{8,30}
     package static func isChannel(_ text: String) -> Bool {
         var rest = text.utf8[...]
         guard rest.take(1...1, of: ["C"..."C"]),
-            rest.take(8...12, of: ["A"..."Z", "0"..."9"])
+            rest.take(8...30, of: ["A"..."Z", "0"..."9"])
         else { return false }
         return rest.isEmpty
     }
@@ -298,11 +298,11 @@ package enum SlackFormats {
         return text
     }
 
-    // [UW][A-Z0-9]{8,12}
+    // [UW][A-Z0-9]{8,30}
     package static func isUser(_ text: String) -> Bool {
         var rest = text.utf8[...]
         guard rest.take(1...1, of: ["U"..."U", "W"..."W"]),
-            rest.take(8...12, of: ["A"..."Z", "0"..."9"])
+            rest.take(8...30, of: ["A"..."Z", "0"..."9"])
         else { return false }
         return rest.isEmpty
     }

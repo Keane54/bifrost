@@ -49,7 +49,7 @@ extension SlackMessage {
 
     // The users a message names: its author, and everyone it mentions as <@U…> or <@U…|name>.
     var users: [String] {
-        let mentioned = text.matches(of: /<@([UW][A-Z0-9]{8,12})(?:\|[^>]*)?>/).map {
+        let mentioned = text.matches(of: /<@([UW][A-Z0-9]{8,30})(?:\|[^>]*)?>/).map {
             String($0.output.1)
         }
         return (user.map { [$0] } ?? []) + mentioned

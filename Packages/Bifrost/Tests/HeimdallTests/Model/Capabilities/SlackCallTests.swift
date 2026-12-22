@@ -62,7 +62,7 @@ struct SlackCallTests {
             ("slack.history", #"{"channel":"G0123ABCD"}"#),
             ("slack.history", #"{"channel":"c0123abcd"}"#),
             ("slack.history", #"{"channel":"C0123"}"#),
-            ("slack.history", #"{"channel":"C0123ABCDEFGHI"}"#),
+            ("slack.history", #"{"channel":"C0123456789ABCDEFGHIJKLMNOPQRSTU"}"#),
             ("slack.history", #"{"channel":"C0123ABCD\u200b"}"#),
             ("slack.history", #"{"channel":5}"#),
             ("slack.history", "{}"),
