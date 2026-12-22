@@ -3316,9 +3316,10 @@ when that review goes again. The same goes when you've written so many reviews s
 you sent can be behind them, because Bifrost reads your latest 20 and an answer in a thread is one
 too. The panel says so, with **Open on GitHub**, **It's there** and **It isn't there**, and neither
 of those two sends anything. It's there closes the panel and marks what went as Submitted, just
-like a read that finds the review, so it can't go again. It isn't there opens the form with
-everything still in it. A later read that does find the review as it was sent settles it as well.
-An answer in a thread doesn't count as a review that may be yours, though.
+like a read that finds the review, so it can't go again. The review you saw can still be another
+one, so the summary and the findings you changed stay under "Earlier text". It isn't there opens the
+form with everything still in it. A later read that does find the review as it was sent settles it
+as well. An answer in a thread doesn't count as a review that may be yours, though.
 
 When a read finds the review but Bifrost can't read the result it came from, as after going back to
 an older version, it can't mark there what went. It then keeps the record with the review's ID,
