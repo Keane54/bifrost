@@ -121,10 +121,16 @@ package enum GitCommand: Sendable, Equatable {
     // The newest commits from the commit, each with its parents, for the lookup of the commit
     // that GitHub made for a signed fix.
     case revList(CommitID, max: Int)
-    // One commit of HEAD that is not on GitHub: a commit that neither a remote ref nor the head of
-    // the PR that Bifrost fetched (refs/bifrost/pr/<number>) holds. No output means that GitHub
-    // has every commit of HEAD. A missing ref makes the command fail.
+    // One commit of HEAD that only the user can have made. The remote refs, the head of the PR that
+    // Bifrost fetched (refs/bifrost/pr/<number>) and the commit where Bifrost last put the worktree
+    // (place) don't hold it. No output means that there's none. A missing ref of the fetch makes
+    // the command fail, and a missing placed ref doesn't.
     case unpublished(number: Int)
+    // The tree and the parents of each commit after the given one that Bifrost has from GitHub, one
+    // line each, after a line with the commit. A missing ref gives nothing.
+    case published(after: CommitID, number: Int)
+    // Point the placed ref of PR <number> at the commit where Bifrost put its worktree.
+    case place(number: Int, CommitID)
     // Point a held ref at its commit. --no-deref writes the ref itself, never a ref that a
     // symbolic ref names.
     case updateRef(HeldRef)
@@ -227,7 +233,17 @@ package enum GitCommand: Sendable, Equatable {
         case .unpublished(let number):
             [
                 "rev-list", "--max-count=1", "HEAD", "--not", "--remotes",
-                "refs/bifrost/pr/\(number)", "--",
+                "refs/bifrost/pr/\(number)", "--glob=refs/bifrost/placed/\(number)/*", "--",
+            ]
+        case .published(let commit, let number):
+            [
+                "rev-list", "--ignore-missing", "--max-count=1000", "--format=%T %P", "--remotes",
+                "refs/bifrost/pr/\(number)", "refs/bifrost/remote/\(number)", "--not", commit.hex,
+                "--",
+            ]
+        case .place(let number, let commit):
+            [
+                "update-ref", "--no-deref", "refs/bifrost/placed/\(number)/head", commit.hex,
             ]
         case .updateRef(let ref): ["update-ref", "--no-deref", ref.name, ref.commit.hex]
         case .deleteRef(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]

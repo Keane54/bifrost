@@ -254,6 +254,7 @@ package final class RepoStore {
         try await files { () throws(FileError) in try folders.setPrivate(path) }
         heads[pr] = head
         known[pr] = [:]
+        await markPlaced(pr, head)
         return worktree
     }
 
@@ -274,6 +275,7 @@ package final class RepoStore {
             await isClean(pr, at: head)
         {
             try await files { () throws(FileError) in try folders.setPrivate(path) }
+            await markPlaced(pr, head)
             return .kept(worktree)
         }
         if found.there { log.record(.worktreeMadeAgain(pr)) }
@@ -324,7 +326,9 @@ package final class RepoStore {
     // worktree, so the files that the commit does not hold go.
     @discardableResult
     package func resetWorktree(_ pr: PRKey, to newHead: CommitID? = nil) async -> Int {
-        await reset(pr, to: newHead, status: nil).changes
+        let result = await reset(pr, to: newHead, status: nil)
+        if let newHead, result.didReset { await markReset(pr, newHead) }
+        return result.changes
     }
 
     // The steps of resetWorktree. didReset is true when git reset the worktree to a head with no
@@ -401,7 +405,8 @@ package final class RepoStore {
                 """)
             return false
         }
-        _ = await reset(pr, to: newHead, status: read.status)
+        let didReset = await reset(pr, to: newHead, status: read.status).didReset
+        if let newHead, didReset { await markReset(pr, newHead) }
         return true
     }
 
@@ -499,11 +504,53 @@ package final class RepoStore {
         return await BlockingExecutor.run { folders.isFolder(path) && git.belongsToClone(pr) }
     }
 
-    // True when the worktree of the PR is at a commit that GitHub may not have (GitCommand.
-    // unpublished). A failed read counts as true, so a doubt keeps the copy.
-    package func hasUnpublishedCommit(_ pr: PRKey) async -> Bool {
+    // True when the worktree of the PR is at a commit of a person that GitHub may not have
+    // (GitCommand.unpublished). Bifrost's own commits don't count: the one it last put the worktree
+    // at, and a fix that GitHub has as a commit of its own. A failed read counts as true.
+    package func hasOwnCommit(_ pr: PRKey) async -> Bool {
         let result = await git.run(.unpublished(number: pr.number), in: .worktree(pr))
-        return !result.succeeded || !result.stdout.trimmed().isEmpty
+        guard result.succeeded else { return true }
+        guard !result.stdout.trimmed().isEmpty else { return false }
+        return await !hasTwin(pr)
+    }
+
+    // True when GitHub has a commit with the tree and the parents of the worktree's commit. GitHub
+    // makes one like that when it signs a fix, and the worktree stays on the commit Bifrost made.
+    private func hasTwin(_ pr: PRKey) async -> Bool {
+        guard let head = await worktreeHead(pr) else { return false }
+        let read = await git.run(.catFile(head.hex), in: .clone(pr.repo))
+        guard read.succeeded, let object = CommitObject(read.stdout),
+            let parent = object.parents.first
+        else { return false }
+        let listed = await git.run(
+            .published(after: parent, number: pr.number), in: .clone(pr.repo))
+        let twin = object.tree + " " + object.parents.map(\.hex).joined(separator: " ")
+        return listed.succeeded
+            && listed.stdout.split(whereSeparator: \.isNewline).contains { $0 == twin }
+    }
+
+    // Bifrost pushed the commit. When the worktree is at it, it's one of Bifrost's own from now on,
+    // also when a rebase takes it off the branch later.
+    package func markPushed(_ pr: PRKey, _ commit: CommitID) async {
+        if await worktreeHead(pr) == commit { await markPlaced(pr, commit) }
+    }
+
+    // A reset gave the worktree a new head. The head of an own request can be a commit of a person,
+    // so only a commit that GitHub has, or one of Bifrost's own, is noted.
+    private func markReset(_ pr: PRKey, _ commit: CommitID) async {
+        if await !hasOwnCommit(pr) { await markPlaced(pr, commit) }
+    }
+
+    // Keep the commit where Bifrost put the worktree. With no ref the commit only looks like one of
+    // a person, so the copy stays.
+    private func markPlaced(_ pr: PRKey, _ commit: CommitID) async {
+        let result = await git.run(.place(number: pr.number, commit), in: .clone(pr.repo))
+        guard !result.succeeded else { return }
+        Self.logger.error(
+            """
+            Bifrost couldn't note where it put the copy of \(pr.text, privacy: .private). \
+            \(Self.reason(result), privacy: .private)
+            """)
     }
 
     // The commit that the worktree of the PR is at, or nil when git fails.

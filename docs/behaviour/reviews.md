@@ -192,8 +192,10 @@ PR's clone under `refs/bifrost/held/<number>/<commit>` until you apply it. Bifro
 with `update-ref --no-deref <ref> <commit>` and drops it with `update-ref --no-deref -d <ref>
 <commit>`, so git never follows a symbolic ref and a drop only deletes a ref that still points at
 its commit. `for-each-ref --format=%(objectname) %(refname) refs/bifrost/held/<number>/` lists the
-held refs of one PR. None of these reaches GitHub, and a ref name is built only from the PR number
-and a commit ID, so it can't read as an option.
+held refs of one PR. `refs/bifrost/placed/<number>/head` names the commit where Bifrost last put a
+PR's worktree, or the fix it last pushed from there. It's how Bifrost knows a commit of its own from
+one of yours after a rebase. None of these reaches GitHub, and a ref name is built only from the PR
+number and a commit ID, so it can't read as an option.
 
 Each command also runs at a place, a `GitPlace`, and the place pins the repository that git uses.
 Bifrost works out every path from the Reviews folders and never reads it from a `.git` file,
@@ -1787,12 +1789,14 @@ PR has gone: GitHub gives the same answer for a private repository that the sign
 can't see. Once only the cards are left, Bifrost reads the state once a day. A poll that lists the
 PR again ends all of this. The items Bifrost already handled always stay.
 
-A copy is clean when git shows no change that no round made, no commit that GitHub lacks, and no
-outbox. One that isn't clean stays, with its session, and the Event log says so once, with where it
-is and the first three files: "Reviews: owner/repo#7 was merged. Bifrost kept its copy in <folder>,
-with 2 changes that aren't on GitHub: a.swift, b.swift." When there are no files to name, as with a
-commit, it reads "Bifrost kept its copy in <folder>, because it has changes that aren't on GitHub.
-Remove all clones deletes it." An open PR's line doesn't name the folder or the files.
+A copy is clean when git shows no change that no round made, no commit of yours that GitHub lacks,
+and no outbox. A fix that Bifrost pushed isn't yours, also after a rebase, or when GitHub signed a
+commit of its own for it. One that isn't clean stays, with its session, and the Event log says so
+once, with where it is and the first three files: "Reviews: owner/repo#7 was merged. Bifrost kept
+its copy in <folder>, with 2 changes that aren't on GitHub: a.swift, b.swift." When there are no
+files to name, as with a commit, it reads "Bifrost kept its copy in <folder>, because it has changes
+that aren't on GitHub. Remove all clones deletes it." An open PR's line doesn't name the folder or
+the files.
 
 Bifrost looks at a kept copy again at each read, and the copy goes once it's clean. A merged PR has
 no row left to settle anything on, so there only the copy itself counts: files nobody committed, a
@@ -1803,9 +1807,9 @@ Nothing goes while a session is in use, whatever GitHub says, and Bifrost looks 
 read. A merge or a close does stop the PR's running or queued round, with nothing more posted. A PR
 that's open or not found keeps its round. The session stops first, as the agent goes on writing
 until its process has gone, and if there's no proof of that within 15 seconds nothing is deleted.
-Whatever is in the copy then stays there, because a file you saved during the round looks the same as
-one of the agent's. A merged PR's copy stays with it, with the line above, and a PR that's reopened
-shows the files as changes that aren't on GitHub, for you to push or discard.
+Whatever is in the copy then stays there, because a file you saved during the round looks the same
+as one of the agent's. A merged PR's copy stays with it, with the line above, and a PR that's
+reopened shows the files as changes that aren't on GitHub, for you to push or discard.
 
 Each deletion gets one line in the Event log, with the proposals that went: "Reviews: owner/repo#7
 was merged, so Bifrost deleted its copy and 2 proposals." There's no line when there was neither a

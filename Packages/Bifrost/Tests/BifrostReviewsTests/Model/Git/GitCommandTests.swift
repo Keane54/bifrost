@@ -41,6 +41,7 @@ private func samples() throws -> [GitCommand] {
         .changedPaths(try commit(), try commit(other)), .push(try push()),
         .isAncestor(try commit(), of: try commit(other)), .revList(try commit(), max: 20),
         .mergeBase(try commit(), try commit(other)), .unpublished(number: 7),
+        .published(after: try commit(), number: 7), .place(number: 7, try commit()),
         .addHeld([".github/workflows/ci.yml"]), .heldRefs(number: 7),
         .updateRef(HeldRef(number: 7, commit: try commit())),
         .deleteRef(HeldRef(number: 7, commit: try commit())),
@@ -84,6 +85,8 @@ private func caseName(_ command: GitCommand) -> String {
     case .isAncestor: "isAncestor"
     case .revList: "revList"
     case .unpublished: "unpublished"
+    case .published: "published"
+    case .place: "place"
     case .mergeBase: "mergeBase"
     case .addHeld: "addHeld"
     case .updateRef: "updateRef"
@@ -95,7 +98,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 38)
+        #expect(Set(try samples().map(caseName)).count == 40)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -319,7 +322,16 @@ struct GitCommandTests {
         #expect(
             GitCommand.unpublished(number: 7).arguments == [
                 "rev-list", "--max-count=1", "HEAD", "--not", "--remotes", "refs/bifrost/pr/7",
-                "--",
+                "--glob=refs/bifrost/placed/7/*", "--",
+            ])
+        #expect(
+            GitCommand.published(after: try commit(), number: 7).arguments == [
+                "rev-list", "--ignore-missing", "--max-count=1000", "--format=%T %P", "--remotes",
+                "refs/bifrost/pr/7", "refs/bifrost/remote/7", "--not", head, "--",
+            ])
+        #expect(
+            GitCommand.place(number: 7, try commit()).arguments == [
+                "update-ref", "--no-deref", "refs/bifrost/placed/7/head", head,
             ])
         // A count below 1 never lists the whole history.
         #expect(

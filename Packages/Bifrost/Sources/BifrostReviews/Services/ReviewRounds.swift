@@ -506,7 +506,7 @@ package final class ReviewRounds {
         let proposals = proposalCount(pr)
         let (files, unread) = await changesOfNoRound(pr)
         let hasCopy = await repos.hasWorktree(pr)
-        let ownCommit = hasCopy ? await hasOwnCommit(pr) : false
+        let ownCommit = hasCopy ? await repos.hasOwnCommit(pr) : false
         let changed = hasCopy && !files.isEmpty ? await repos.changedPaths(pr) : []
         if unread || ownCommit || changed.map({ !$0.isDisjoint(with: files) }) ?? true {
             await dropCards(pr)
@@ -521,14 +521,6 @@ package final class ReviewRounds {
         }
     }
 
-    // True when the copy of the PR is at a commit of a person that GitHub may not have. The merge
-    // with the markers that a conflict round starts from is Bifrost's own. A failed read counts as
-    // true.
-    private func hasOwnCommit(_ pr: PRKey) async -> Bool {
-        guard await repos.hasUnpublishedCommit(pr) else { return false }
-        return await repos.worktreeCommit(pr)?.conflictHead == nil
-    }
-
     // The PR of the user stayed away for WorkRule.leftOutLimit. A clean copy goes, and the cards
     // stay (dropCopy). A copy with changes that are not on GitHub stays, and one line of the Event
     // log says so one time. The cards of a closed or missing PR go after WorkRule.keptLimit even
@@ -541,7 +533,7 @@ package final class ReviewRounds {
         }
         let (files, unread) = await changesOfNoRound(pr)
         let hasCopy = await repos.hasWorktree(pr)
-        let unpublished = hasCopy ? await repos.hasUnpublishedCommit(pr) : false
+        let unpublished = hasCopy ? await repos.hasOwnCommit(pr) : false
         let clean =
             !unread && files.isEmpty && !unpublished && store.state.prs[pr]?.outbox == nil
         // The git reads above wait, and the rows of the registry are old: a fresh poll shows a

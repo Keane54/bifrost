@@ -727,15 +727,15 @@ extension RepoStoreTests.Checks {
         let fetched = try await f.store.fetchPR(pr, base: try #require(BranchName("main")))
         #expect(fetched.head == head)
         let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
-        #expect(await f.store.hasUnpublishedCommit(pr) == false)
+        #expect(await f.store.hasOwnCommit(pr) == false)
         try "local\n".write(toFile: path + "b.txt", atomically: false, encoding: .utf8)
         try await f.setup(["add", "-A"], in: path)
         try await f.setup(["commit", "-q", "-m", "local"], in: path)
-        #expect(await f.store.hasUnpublishedCommit(pr))
+        #expect(await f.store.hasOwnCommit(pr))
         try await f.setup(["reset", "-q", "--hard", head.hex], in: path)
-        #expect(await f.store.hasUnpublishedCommit(pr) == false)
+        #expect(await f.store.hasOwnCommit(pr) == false)
         try await f.setup(["update-ref", "-d", "refs/bifrost/pr/7"], in: f.clone(name))
-        #expect(await f.store.hasUnpublishedCommit(pr))
+        #expect(await f.store.hasOwnCommit(pr))
     }
 
     // The drop of a PR (removePR) follows the same rule: a folder that is not the clone's moves

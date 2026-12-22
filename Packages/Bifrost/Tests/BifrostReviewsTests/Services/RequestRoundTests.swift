@@ -4419,6 +4419,46 @@ extension RequestRoundTests.Looks {
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
     }
 
+    // Bifrost pushed a fix, you rebased the branch, and Bifrost fetched it, as an Apply does.
+    // Nothing on GitHub names the fix any more, but it's Bifrost's own, so the copy goes. A
+    // commit of yours on top of the fix still keeps it.
+    @Test(arguments: [false, true])
+    func aRebaseAfterAFixDoesNotKeepTheCopy(_ ownCommit: Bool) async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("src/a.swift", "fixed\n")
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]],
+                commit: ["message": "fix: use the new name", "paths": ["src/a.swift"]],
+                checks: "passed"))
+        await ended(round)
+        let fix = try await f.branch()
+        #expect(await f.worktreeHead() == fix)
+        let (work, bare) = (
+            f.repos.root + "/work/" + f.pr.repo.key,
+            f.repos.root + "/sources/" + f.pr.repo.key + ".git"
+        )
+        try await f.repos.setup(["commit", "-q", "--amend", "-m", "rebased"], in: work)
+        try await f.repos.setup(
+            ["push", "-q", "-f", bare, "HEAD:refs/heads/feat", "HEAD:refs/pull/7/head"], in: work)
+        _ = await f.cloneGit(
+            [
+                "fetch", "-q", "origin", "+refs/heads/feat:refs/remotes/origin/feat",
+                "+refs/pull/7/head:refs/bifrost/pr/7",
+            ])
+        if ownCommit {
+            try f.write("mine.txt", "mine\n")
+            try await commit(f, "mine.txt")
+        }
+        goes(f, "MERGED")
+        await leaveOut(f)
+        #expect(FileManager.default.fileExists(atPath: f.worktree) == ownCommit)
+        #expect((f.store.state.prs[f.pr]?.requestSession != nil) == ownCommit)
+        await f.end()
+    }
+
     // The PR closes in the middle of a turn, and one more file arrives before the session has
     // stopped. Nobody can tell the agent's files from yours, so both stay. After a reopen the next
     // round doesn't reset them away either: the row asks what to do with them.
