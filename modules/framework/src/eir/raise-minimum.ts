@@ -8,18 +8,28 @@
 // one this SDK can't meet goes on to the preview, whose own BF-CAP-002 refuses it, even when the
 // module already requires it. The manifest written is exactly the one the preview checks,
 // proposedManifest's. With the catalogue's history of Bifrost releases, it names the releases the
-// raised minimum leaves behind.
-import type { Catalogue, Diagnostics, JsonObjectLayout } from '../build/compiler/index.ts'
+// raised minimum leaves behind. Raising ui brings the editor's types along (editor-types.ts), and
+// when only they are behind, they're all it changes.
+import { dirname } from 'node:path/posix'
+
+import type {
+  Catalogue,
+  Diagnostics,
+  JsonObjectLayout,
+  SdkBinding,
+} from '../build/compiler/index.ts'
 import { proposedManifest } from '../build/compiler/index.ts'
+import { buildDefaults } from '../build/files.ts'
 import { byCodePoint, checkRequires, parseManifest } from '../build/manifest.ts'
+import { editorTypesEdit, editorTypesFile, sureOf } from './editor-types.ts'
 import { applyEdits, encode } from './files.ts'
-import type { Remedy, Request } from './index.ts'
+import type { Edit, Remedy, Request } from './index.ts'
 import { insertMember, memberOf, replaceValue } from './json-edits.ts'
-import { outsideModule } from './look.ts'
+import { type Look, outsideModule } from './look.ts'
 import { canonical } from './plan-id.ts'
 
 export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }> = {
-  async propose(look, request) {
+  async propose(look, request, sdk) {
     const { capability, revision } = request
     const { checked } = look
     // The build's own check of the entry asked for, which refuses a revision outside the range
@@ -29,6 +39,8 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
     const known = look.catalogue.capabilities.find(each => each.name === capability)
     const supported = known !== undefined && revision <= known.latest
     if (supported && minimum !== undefined && revision <= minimum) {
+      const edits = editorTypes(look, capability, minimum, sdk)
+      if (edits.length > 0) return { kind: 'change', changes: {}, edits, details: { excludes: [] } }
       const permission = checked.permissions?.[capability]
       return {
         kind: 'unchanged',
@@ -62,7 +74,10 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
     return {
       kind: 'change',
       changes: { requires },
-      edits: [{ file: look.manifestFile, read, after }],
+      edits: [
+        ...editorTypes(look, capability, revision, sdk),
+        { file: look.manifestFile, read, after },
+      ],
       details: { excludes: excluded(look.catalogue, checked.minimums, capability, revision) },
     }
   },
@@ -74,6 +89,18 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
     )
     return unmet ? 'unsupported' : undefined
   },
+}
+
+// The change to the editor's types that goes with a minimum of ui, if there is one. A src that's a
+// link to somewhere outside the module has none, as nothing there is the module's to write.
+function editorTypes(look: Look, capability: string, minimum: number, sdk: SdkBinding): Edit[] {
+  const sure = capability === 'ui' ? sureOf(look.catalogue, minimum) : undefined
+  if (sure === undefined) return []
+  const file = editorTypesFile(look.nameOf(look.module.entry ?? buildDefaults.entry))
+  const read = look.find(file)
+  const real = look.realNameOf(read === undefined ? dirname(file) : file)
+  const edit = outsideModule(real) ? undefined : editorTypesEdit(read?.text, sure, sdk.specifier)
+  return edit === undefined ? [] : [{ file, read, after: applyEdits(read?.text ?? '', [edit]) }]
 }
 
 // Where the revision goes: in place of the entry's value when requires has one for the capability,

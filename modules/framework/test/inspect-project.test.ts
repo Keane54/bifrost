@@ -67,6 +67,16 @@ const finds =
   }
 
 describe('theManifestAlone', () => {
+  test('saysWhenTheEditorIsOutOfStep', async () => {
+    const file = 'src/requires.d.ts'
+    const hint = { hint: 'editor-types', capability: 'ui', file, revision: 2 }
+    const given = await project(module(), knowledge, { hintsFor: () => [hint] })
+    assert.match(
+      given.text.replace(/\s+/g, ' '),
+      /Editor src\/requires\.d\.ts doesn't match bifrost-module\.json, so your editor may be wrong\. Run bifrost-module fix --require ui@2 --apply\./,
+    )
+  })
+
   test('saysWhatItDeclaresAndThatTheCodeWasNotRead', async () => {
     const permissions = [wants('slack-read'), wants('notify', true)]
     const { outcome, code, json, text } = await ask(module({ permissions }))

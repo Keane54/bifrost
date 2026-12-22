@@ -2,7 +2,7 @@
 // now, with a fingerprint of everything the check read, and the files a remedy changes, each read
 // once after the check and held to what the check read, so a plan can't rest on a file that moved
 // on in between.
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 
 import type {
@@ -107,6 +107,14 @@ export class Look {
     if (input !== undefined && input.sha256 !== read.sha256) throw new Changed(name)
     this.#files.set(name, read)
     return read
+  }
+
+  // The same for a file that may not be there, which it has to be if the check read one.
+  find(file: string): Read | undefined {
+    const name = this.nameOf(file)
+    if (existsSync(this.pathOf(name))) return this.read(name)
+    if (this.checked.fingerprint.inputs.some(each => each.name === name)) throw new Changed(name)
+    return undefined
   }
 
   // The manifest as the build reads it, from the bytes the check read.
