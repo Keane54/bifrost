@@ -117,6 +117,8 @@ import Heimdall
 // whatever Developer mode is, and a module loaded from a folder only while Developer mode is on,
 // which apply(_:) hands it on each change of the settings, and which it hears is off if the
 // services stop before the settings open.
+// The files of all of them are locked before the shell is made (Start.holdingModules), and a copy
+// of Bifrost that doesn't get the lock starts as a build with no host does.
 // A build with the host also gets Heimdall's core, which answers the modules' calls through
 // the shell's links (ShellHeimdall.swift), Heimdall's own panel, where the user allows what a
 // module asks for and starts the sessions it suggests, the installed modules with their installer
@@ -171,7 +173,7 @@ public struct UpdaterHooks {
 @MainActor
 public final class Shell {
     // The values of the start that the shell uses.
-    public struct Start {
+    public struct Start: Sendable {
         let title: String
         let testHome: Bool
         let headless: Bool
@@ -180,12 +182,13 @@ public final class Shell {
         // (SetupDialog.opensAtStart).
         let environment: [String: String]
         // The module host that runs the modules, or nil in a build with none it can run
-        // (ModuleHostPath).
-        let moduleHost: String?
-        // Why there's no host, which Settings > Modules shows in place of the section: a Bifrost
-        // Dev build whose host hasn't been built, or a Release app missing its bundled one. Nil
-        // keeps the section's later text.
-        let moduleHostProblem: HostProblem?
+        // (ModuleHostPath) and in a copy that didn't get the modules' lock.
+        private(set) var moduleHost: String?
+        // Why there's no host, which Settings > Modules shows in place of the section. Nil keeps
+        // the section's later text.
+        private(set) var moduleHostProblem: HostProblem?
+        // The lock on the modules' files, which the shell keeps for as long as it lives.
+        private(set) var modulesLock: FileLock?
         // The per-user temporary folder, which holds the module job folders, so they're outside
         // any git work tree and their path has no user name in it.
         let temporaryFolder: URL
@@ -208,6 +211,26 @@ public final class Shell {
             self.moduleHostProblem = moduleHostProblem
             self.temporaryFolder = temporaryFolder
             self.identity = identity
+        }
+
+        // This start with the lock on the modules' files in the services' support folder, or with
+        // no host and the reason when it can't have it, so the shell opens none of them. A build
+        // with no host takes no lock, as it never makes the Modules folder. A lock another copy
+        // holds is waited for, for 4 s at most (ModulesLock). That's before the window shows, as
+        // the shell makes the hub, the core and every panel's body from this start, and a shell
+        // that began without them would have to open the files and swap all of those as it runs.
+        @MainActor
+        public func holdingModules(for services: AppServices) async -> Start {
+            guard moduleHost != nil else { return self }
+            var start = self
+            do throws(FileLock.Failure) {
+                start.modulesLock = try await ModulesLock.take(
+                    in: services.supportFolder, clock: services.clock)
+            } catch {
+                start.moduleHost = nil
+                start.moduleHostProblem = HostProblem(error)
+            }
+            return start
         }
     }
 
@@ -262,6 +285,9 @@ public final class Shell {
     // Slack's account, only in a build with the module host (ShellHeimdall.swift).
     let slackAccount: SlackAccount?
     private let moduleHostProblem: HostProblem?
+    // Held from before the shell opens the modules' files, and never let go by the app, whose shell
+    // lives until the process ends, so it outlives the last save of a quit.
+    private let modulesLock: FileLock?
     // The body of the Settings panel. It gets its model when the settings store opens.
     let settingsPanels = SettingsPanels()
     // The dialogs of the window, in their layer over the canvas, or over the Fixed layout's
@@ -474,6 +500,7 @@ public final class Shell {
             slack: slackAccount)
         self.heimdallLinks = heimdallLinks
         moduleHostProblem = start.moduleHostProblem
+        modulesLock = start.modulesLock
         let slackParts = Self.slackParts(
             slackAccount, parts: moduleParts.slack, services: services,
             log: { moduleLog.yield($0) })

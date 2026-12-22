@@ -59,6 +59,10 @@ A module only runs in a build that has a module host, and every start checks tha
   in Settings > Modules.
 - A build with no host it can run never opens or creates `Modules/`, never checks for updates and
   never talks to GitHub or Slack for a module.
+- Only one copy of Bifrost at a time runs modules on a support folder, so two can't undo each
+  other's permissions. A second copy, or one that can't take the lock on `Modules/.lock`, is like a
+  build with no host until it's opened again, and Settings > Modules says why (`Modules/.lock` in
+  `docs/behaviour/stores.md`).
 - An installed module runs whenever there's a host, with Developer mode on or off (user decision,
   2026-12-07).
 - A module loaded from a folder, a dev module, also needs Developer mode, which is a check box in

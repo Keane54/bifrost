@@ -29,6 +29,15 @@ package enum ModulesRows {
     // texts the user approved on 2026-12-09.
     package static let notBundledHint =
         "This copy of Bifrost is missing its module host, so download Bifrost again to use modules."
+    // What a copy says that has a host but not the lock on the modules' files: another copy of
+    // Bifrost has it, or it couldn't be taken, with the reason at the end.
+    package static let otherCopyHint =
+        "Modules are running in another copy of Bifrost. Quit that one, then open this one again "
+        + "to use them here."
+    package static func notLockedHint(_ reason: String) -> String {
+        "Modules are off in this copy of Bifrost, as it couldn't check whether another one is "
+            + "running them. Put that right, then open this one again to use them here. \(reason)"
+    }
 
     // The installed modules, which show with the module host whether Developer mode is on or
     // off. The folder picker of Install from folder… is the system's own panel, so only its

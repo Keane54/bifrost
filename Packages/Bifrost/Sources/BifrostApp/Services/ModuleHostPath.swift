@@ -1,18 +1,31 @@
+import BifrostFoundation
 import BifrostSettings
 import Darwin
 import Foundation
 
-// Why a build has no module host it can run: a Bifrost Dev build whose host hasn't been built
-// yet, or a Release app whose bundled host has gone missing.
+// Why a copy of Bifrost runs no modules: a Bifrost Dev build whose host hasn't been built yet, a
+// Release app whose bundled host has gone missing, or one that didn't get the lock on the modules'
+// files (ModulesLock), as another copy has it or it couldn't be taken at all, for the reason given.
 public enum HostProblem: Sendable, Equatable {
     case notBuilt
     case notBundled
+    case otherCopy
+    case notLocked(String)
+
+    package init(_ failure: FileLock.Failure) {
+        switch failure {
+        case .held: self = .otherCopy
+        case .failed(let error): self = .notLocked(error.message)
+        }
+    }
 
     // What Settings > Modules says in place of the section.
     package var text: String {
         switch self {
         case .notBuilt: ModulesRows.noHostHint
         case .notBundled: ModulesRows.notBundledHint
+        case .otherCopy: ModulesRows.otherCopyHint
+        case .notLocked(let reason): ModulesRows.notLockedHint(reason)
         }
     }
 }
