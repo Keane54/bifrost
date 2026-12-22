@@ -155,6 +155,7 @@ final class ActionsHarness {
     let layout: WindowLayoutModel
     let folder: TemporaryFolder
     let store: UIStateStore
+    let unsent: UnsentTextStore
     let look = PanelLook()
     let dialogs: DialogHost
     let values = RunnerValues()
@@ -179,11 +180,13 @@ final class ActionsHarness {
     // list unconfirmed (FakeActionDeps.start). With handOver, the runner gets a hand-over on the
     // session input and the registry, with the projects folder, a rules file and a notes folder
     // in the folder of the harness, and the clock handOverClock. layout: the layout of the runner,
-    // for example the layout of a ChatFixture; nil gives a new layout.
+    // for example the layout of a ChatFixture; nil gives a new layout. unsentFile: the file of the
+    // unsent text, for example of another harness, as after a restart; nil gives a new one.
     init(
         store registryStore: RegistryStore = RegistryStore(), active: [AgentEntry] = [],
         all: [AgentEntry] = [], projects: URL? = nil, chats: ChatTerminals? = nil,
-        confirmAll: Bool = true, handOver: Bool = false, layout: WindowLayoutModel? = nil
+        confirmAll: Bool = true, handOver: Bool = false, layout: WindowLayoutModel? = nil,
+        unsentFile: URL? = nil
     ) async throws {
         UITestApp.prepare()
         self.layout =
@@ -206,6 +209,9 @@ final class ActionsHarness {
         store = await UIStateStore.open(
             file: folder.url.appending(path: "ui-state.json"), clock: ManualClock(),
             log: Recorder<StoreEvent>())
+        unsent = await UnsentTextStore.open(
+            file: unsentFile ?? folder.url.appending(path: "unsent-text.json"),
+            clock: ManualClock(), log: Recorder<StoreEvent>())
         let rows = { registry.rows }
         let (opener, clipboard, values) = (opener, clipboard, values)
         let apps = AppActions(
@@ -230,7 +236,8 @@ final class ActionsHarness {
             actions: actions, input: input, registry: registry, apps: apps,
             terminals: terminals, layout: self.layout, selection: selection, chats: chats,
             dialogs: dialogs, uiState: store, settings: { values.settings },
-            installedApps: { values.apps }, clock: deps.clock, handOver: handOverRun)
+            installedApps: { values.apps }, clock: deps.clock, handOver: handOverRun,
+            unsent: unsent)
         if chats == nil {
             runner.loader = { [weak self] session, step in
                 self?.loaderSteps.append("\(step) \(session)")

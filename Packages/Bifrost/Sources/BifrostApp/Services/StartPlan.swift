@@ -83,6 +83,7 @@ public struct StartPlan: Sendable, Equatable {
     // The UI state and the window state. The app opens them before it shows the window.
     package let uiStateFile: URL
     package let windowStateFile: URL
+    package let unsentTextFile: URL
     // The notified periods of the usage notification.
     package let usageAlertsFile: URL
     // The run folder of Open in terminal, which holds the command files of the attach: <dot
@@ -147,6 +148,7 @@ public struct StartPlan: Sendable, Equatable {
         registryFile = own.support.appendingPathComponent("registry.json")
         uiStateFile = own.support.appendingPathComponent("ui-state.json")
         windowStateFile = own.support.appendingPathComponent("window-state.json")
+        unsentTextFile = own.support.appendingPathComponent("unsent-text.json")
         usageAlertsFile = own.support.appendingPathComponent("usage-alerts.json")
         runFolder = own.dot.appendingPathComponent("run", isDirectory: true)
         sharedHome = home

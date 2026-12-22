@@ -779,16 +779,18 @@ public final class Shell {
 
     // The window closed: the session of a later click on a notification waits for the next show,
     // each chat stops its dictation and detaches, the dictation service stops, and the layout
-    // saves now.
+    // and the unsent text save now.
     private func closed() {
         windowOpen = false
         alerts.windowClosed()
         chats.detachAll()
         services.dictation.stopAll()
         Task { [uiStore] in await uiStore.saveNow() }
+        Task { [services] in await services.unsentText?.saveNow() }
     }
 
-    // A quit: the normal bounds of an open window, the layout save, the close of the Reviews
+    // A quit: the normal bounds of an open window, the saves of the layout and the unsent
+    // text, the close of the Reviews
     // store with its last saves, the close of the Daily update store with its last save, a
     // settings write in flight, the last saves of the modules (dev-modules.json, installed.json
     // with any Remove still under way, and Heimdall's records) and the save of the notified
@@ -810,11 +812,14 @@ public final class Shell {
             work: { [uiStore, windowStore, services, modules] in
                 if let bounds { await windowStore.update(bounds: bounds) }
                 await uiStore.saveNow()
+                await services.unsentText?.saveNow()
                 await reviews?.value
                 await daily.value
                 await settings?.waitForWrites()
                 await modules.waitForWrites()
                 await services.usageAlertsSave?.value
+                // Once more, for what was typed or sent during the waits.
+                await services.unsentText?.saveNow()
             }, done: done)
     }
 
@@ -927,7 +932,8 @@ public final class Shell {
             settings: { [weak services] in
                 services?.settings?.settings ?? BifrostSettings.Settings()
             },
-            installedApps: { installedApps.apps }, clock: services.clock, handOver: handOver)
+            installedApps: { installedApps.apps }, clock: services.clock, handOver: handOver,
+            unsent: services.unsentText)
         self.runner = runner
         commands.runner = runner
         sideBar.runner = runner

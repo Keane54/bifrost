@@ -263,6 +263,16 @@ shows for 5 seconds, and a new one replaces it and gets the full time again. An 
 you close it or the next error replaces it, because an error can be long and you need time to read
 it. While a Delete runs, the notice line follows the rules in "Notices during a Delete".
 
+A message that didn't go is kept apart from that one error, with one for each session, so a second
+failure never replaces the first. Each shows as "Message to <name>:" and the reason, on a line of
+its own after the error, whichever session you've selected by then, and it stays until you close the
+errors, send to that session again, change its draft or delete the session. It's the same for a
+slash command from the row menu.
+
+The errors show in the Selected Item panel, or at the bottom of the sessions column in Fixed. When
+no frame shows the Selected Item panel, because it's closed, minimised or behind another tab, they
+show in the error line of the Overviews instead, with a close button.
+
 The Electron app had no unit tests for its runner, so the runner's tests (`ActionRunnerTests`) are
 new. They cover an action that's off doing nothing, the order of the Delete check and its
 confirmation, the busy notice, the 5-second notice and a notice that waits for a Delete, the
@@ -281,15 +291,17 @@ list, the panel says "No session selected." and shows the notice line and the er
 actions at its bottom, the error with a close button. In a frame that's too low for its content,
 the panel scrolls.
 
-With a row selected, the panel has four parts, from the top:
+With a row selected, the panel has these parts, from the top:
 
 - The name line starts with the row icon from the Overview at 22 units, then the name in
   semibold, with the alias tip (the local name and the Claude Code name) as its tooltip, the state
   label in its tone, and the priority in its colour. A row with no priority shows nothing there,
-  not even a dash. A status icon comes last, but only when there's something to say: its tooltip
-  holds the error of the actions, the notice and the send box's line, one per line. It's the error
-  icon when the actions have an error or a send failed, and the info icon otherwise, and clicking
-  the error icon closes both the error and the failed send.
+  not even a dash. When there's a notice or a line of the send box, an info icon comes last, with
+  them in its tooltip.
+- When an action has an error or a send failed, the error shows in words under the name line, then
+  the notice and the send box's line, each on a line of its own and with no info icon. A failed send
+  of another session shows there too, with that session's name, and the close button closes every
+  error it shows.
 - The buttons come next: one icon button for each of the panel's actions (listed in "Which actions
   are on"), then the watch button. That's Add to watchlist for a row that isn't watched, which
   opens the colours of the row menu below it, or Remove from watchlist for one that is. A button
@@ -332,8 +344,9 @@ high, an AppKit text view (`SendBoxView.swift`) whose placeholder is the label o
 and its drafts, sends and line live in `SendBoxModel.swift`.
 
 - Each session has its own draft, which stays when you select another session and when the panel
-  closes. A send that works clears the draft. A send that fails keeps it, and the failure becomes
-  the send box's line until you change that draft or send again.
+  closes. The drafts are kept on disk, so they're there after a restart
+  ("unsent-text.json" in [stores](stores.md)). A send that works clears the draft. A send that fails
+  keeps it, and the failure becomes the send box's line until you change that draft or send again.
 - Enter sends the draft, and so do Option+Enter and Ctrl+Enter. Cmd+Enter would send too, but
   with the default keys it's Open, and the window's keys take it before the box sees it.
   Shift+Enter adds a line, and Enter during an input method composition (when you type Japanese,
@@ -346,7 +359,7 @@ and its drafts, sends and line live in `SendBoxModel.swift`.
   While a send of its session runs, it's read-only.
 - Its line is the first of these that applies: the reason Send message is off, "Sending...", the
   failure of the last send, or "This runs as a slash command." for a draft that starts with `/`.
-  The line shows in the status icon of the panel.
+  The line shows in the info icon of the panel, and a failure in words under its name line.
 - When the selected session changes, the box gives up the focus straight away. It also checks the
   selection before every key and every change of its text, so a key can never land in the draft
   of another session, for example just after Take control selects a different row.
@@ -382,8 +395,9 @@ the strong text colour.
   presses the one with the focus. No button is the default one, so Return never confirms a
   Delete or any other question.
 - Esc cancels a dialog. Clicking the dimmed canvas closes Rename and New session, but does nothing
-  for a confirmation. While a save runs, Rename stays open, and New session stays open while it
-  makes its last checks before a start.
+  for a confirmation. New session keeps its first prompt after either, and only Cancel drops it.
+  While a save runs, Rename stays open, and New session stays open while it makes its last checks
+  before a start.
 - The Setup dialog ignores both Esc and a click on the dimmed canvas: only its own Done closes it.
 
 ## Confirmations
@@ -408,6 +422,9 @@ text read backwards.
 | Unmerged commits or changed files | `This session has <work> on <branch>.`, or `in its worktree.` without a branch, then the changed-files sentence when there are changed files, then `Are you sure you want to delete this?` | Yes, with Open worktree |
 | The check failed | `Bifrost could not check this session for unmerged work. Are you sure you want to delete this?` | Yes, with Open worktree when the session has a worktree |
 | Another session uses the folder | `Another session still uses this folder, so Bifrost keeps it. Delete <name>? It goes from the list now, and Bifrost removes it from Claude Code when you delete the last session in this folder.` | No, and no check runs |
+
+A session with an unsent message in its send box adds "The message you haven't sent to it goes
+too." to any of these, as the Delete takes the message with it.
 
 The work reads like "2 commits that are not merged and 3 changed files", in the singular for one,
 and a count of zero leaves its part out. Changed files add "Claude Code keeps a worktree with
@@ -511,6 +528,12 @@ suggestion fail the name check. A path with no last part, or one made only of hi
 gives `session-a1b2`. Choosing another folder suggests a new name, unless you've typed in the name
 field, in which case your name stays. It also turns the worktree option off, because the new
 folder has to be checked first.
+
+The first prompt is kept as you type it, so a click beside the dialog or Esc doesn't lose it, and
+neither does a restart: the next New session has it again. Cancel drops it. Once a start has begun
+the prompt leaves the dialog but stays on disk until Claude Code has made the session, so if that
+fails, or you quit first, the next New session has it back, above anything you've typed since. From
+then on the session has the prompt, so it doesn't come back even if the row takes too long to show.
 
 The dialog shows the folder field with a Recent menu of the folders it offers (your recent folders,
 then the project folder of each session) and Choose..., which opens the macOS folder panel at the

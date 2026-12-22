@@ -340,6 +340,41 @@ struct ActionRunnerTests {
         #expect(h.runner.error == nil)
     }
 
+    // A slash command from the row menu fails with no Selected Item panel in front: the Overview
+    // says so in its own error line, with a close button. With the panel in front, only the panel
+    // says it.
+    @Test func theOverviewSaysAFailureThatNoPanelShows() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1, pid: nil)])
+        try h.runner.setAlias(s1, "fix-a")
+        let overviews = OverviewModel(
+            store: h.store, sessions: h.list, selection: h.selection, layout: h.layout,
+            clock: ManualClock(), now: { Date(timeIntervalSince1970: 0) })
+        let driver = MenuDriver()
+        let window = MenuDriver.window()
+        defer {
+            driver.menu.close()
+            window.close()
+        }
+        h.runner.attach(overviews, menu: driver.menu)
+        let panels = OverviewPanels(model: overviews, look: h.look, filter: { nil })
+        h.layout.apply(.open(.overview(1)))
+        let body = try #require(panels.body(for: .overview(1)) as? OverviewPanel)
+        window.contentView?.addSubview(body)
+        h.runner.run(.runSlash, s1, arg: .slash("/context"))
+        await h.drive(try #require(h.runner.lastTask))
+        await waitUntil { !body.errorLine.isHidden }
+        let text = "Message to fix-a: \(InputRefusal.noPid.message)"
+        #expect(body.errorLine.label.stringValue == text)
+        #expect(!body.errorLine.closeButton.isHidden)
+        h.layout.apply(.open(.selectedItem))
+        await waitUntil { body.errorLine.isHidden }
+        h.layout.apply(.close(.selectedItem))
+        await waitUntil { !body.errorLine.isHidden }
+        body.errorLine.closeButton.performClick(nil)
+        await waitUntil { body.errorLine.isHidden }
+        #expect(h.runner.error == nil)
+    }
+
     // Send message selects the row, opens the Selected Item panel and then focuses its send box
     // at once, each time. Run slash command asks for the "/" too.
     @Test func sendMessageFocusesTheSendBoxAfterTheOpen() async throws {
@@ -428,6 +463,40 @@ struct ActionRunnerTests {
         await h.settle()
         #expect(h.calls.claudeRuns.isEmpty)
         #expect(h.row(s1) != nil)
+    }
+
+    // A Delete says that the unsent message goes, and takes it only once the session is gone. A
+    // session that goes from the list some other way keeps its message.
+    @Test func aDeleteTakesTheUnsentMessage() async throws {
+        let h = try await ActionsHarness(
+            active: [Entry.running(s2), Entry.running(s3)], all: [Entry.stopped(s1)])
+        for id in [s1, s2, s3] { h.unsent.setMessage(id, "for \(id)") }
+        h.runner.run(.delete, s1)
+        let asked = try await h.confirmation()
+        #expect(asked.text.body.hasSuffix(ActionRunner.unsentGoes))
+        asked.cancel()
+        await h.settle()
+        #expect(h.unsent.message(s1) == "for \(s1)")
+        h.runner.run(.delete, s1)
+        try await h.confirmation().pressConfirm()
+        await h.settle()
+        #expect(h.row(s1) == nil)
+        #expect(h.unsent.message(s1) == "")
+        await h.deps.show([Entry.running(s2)]) { rows in !rows.contains { $0.sessionId == s3 } }
+        #expect(h.unsent.message(s2) == "for \(s2)")
+        #expect(h.unsent.message(s3) == "for \(s3)")
+    }
+
+    // Unsent text that couldn't be read says so in the error line.
+    @Test func unsentTextThatCouldntBeReadShowsInTheErrorLine() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "unsent-text.json")
+        try Data("{ no".utf8).write(to: file)
+        let h = try await ActionsHarness(unsentFile: file)
+        let problem = try #require(h.unsent.problem)
+        #expect(h.runner.error == problem)
+        await h.unsent.saveNow()
     }
 
     // The confirmed Delete passes the counts and the HEAD commit that the dialog showed. When
@@ -676,6 +745,19 @@ struct ActionRunnerTests {
         #expect(h.chatOpen(newId))
         #expect(h.runner.history.recentDirs.isEmpty)
         #expect(h.runner.starting.isEmpty)
+    }
+
+    // Text that can't be saved shows in the error line, until the user closes it or a save works.
+    @Test func aFailedSaveOfTheUnsentTextShows() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        let file = h.folder.url.appending(path: "unsent-text.json")
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        h.unsent.setMessage(s1, "one")
+        await h.unsent.saveNow()
+        #expect(h.runner.error != nil)
+        #expect(h.runner.error == h.unsent.saveProblem)
+        h.runner.closeError()
+        #expect(h.runner.error == nil)
     }
 
     // A startAndOpen that fails once claude --bg has ended well, after the launch or with a short
