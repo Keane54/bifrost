@@ -7,7 +7,7 @@
 // one. A user the sample doesn't name is null, as one Slack doesn't know is.
 import { Buffer } from 'node:buffer'
 
-import type { Json, SlackChannel, SlackMessage } from '../../client/calls.ts'
+import type { Json, SlackChannel, SlackMessage, SlackPage, SlackUser } from '../../client/calls.ts'
 import type { SlackParsedCall } from '../generated/slack.ts'
 import { checkSlackSample } from '../generated/slack.ts'
 
@@ -20,25 +20,21 @@ export function threadKey(channel: string, ts: string): string {
   return `${channel}/${ts}`
 }
 
-type SlackCheck = (
-  key: string,
-  value: unknown,
-  revision?: number,
-) => { readonly value: unknown } | null
-
 // The answers of one run: the channels the sample lists, as ids, and the answer to a call for the
 // channels the user chose, or undefined when the sample has none for it, which the caller turns
 // down with no-sample-data. The answer is as the revision of Slack given has it, or the newest with
-// none, and the generated check doesn't read the revision until an answer has a later field.
+// none, which the generated check sees to for everything the file holds. The page round a channel's
+// messages and a user's {id, name} are made here instead, as the file holds neither, so each has to
+// give every field its type has: a later one too, which the compiler asks for by name the day the
+// spec gains it, and which then has to be left out for a revision before it.
 export function slackSampleAnswers(calls: { readonly [key: string]: unknown }): {
   readonly channels: readonly string[] | null
   answer(call: SlackParsedCall, chosen: readonly string[], revision?: number): Json | undefined
 } {
   // The sample's answer to the call as Bifrost reads it, or null when it has none.
-  const check: SlackCheck = checkSlackSample
   const read = <T>(key: string, revision?: number): T | null =>
     Object.hasOwn(calls, key)
-      ? ((check(key, calls[key], revision)?.value as T | undefined) ?? null)
+      ? ((checkSlackSample(key, calls[key], revision)?.value as T | undefined) ?? null)
       : null
   const messages = (from: Record<string, SlackMessage[]> | null, key: string) =>
     from !== null && Object.hasOwn(from, key) ? from[key] : undefined
@@ -66,12 +62,16 @@ export function slackSampleAnswers(calls: { readonly [key: string]: unknown }): 
         case 'slack.user': {
           const users = read<Record<string, string>>(call.name, revision)
           if (users === null) return undefined
-          return Object.hasOwn(users, call.id) ? { id: call.id, name: users[call.id] ?? '' } : null
+          if (!Object.hasOwn(users, call.id)) return null
+          return { id: call.id, name: users[call.id] ?? '' } satisfies Every<SlackUser>
         }
       }
     },
   }
 }
+
+// Every field of an answer, one the client's type makes optional included.
+type Every<T> = Record<keyof T, Json>
 
 const wire = (message: SlackMessage): Json => ({ ...message })
 
@@ -79,11 +79,12 @@ const wire = (message: SlackMessage): Json => ({ ...message })
 // units can be far over the host's line. A channel's page keeps the newest messages that fit. A
 // thread's keeps its parent and then the newest replies that fit, oldest first as ever.
 function fitted(messages: readonly SlackMessage[], thread: boolean): Json {
-  const page = (kept: readonly SlackMessage[]): Json => ({
-    fetchedAt: null,
-    messages: kept.map(wire),
-    pending: false,
-  })
+  const page = (kept: readonly SlackMessage[]): Json =>
+    ({
+      fetchedAt: null,
+      messages: kept.map(wire),
+      pending: false,
+    }) satisfies Every<SlackPage>
   let size = bytes(page([]))
   const kept: SlackMessage[] = []
   const fits = (message: SlackMessage) => {
