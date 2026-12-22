@@ -1,6 +1,6 @@
 A block that came later is the same as a call: it's `undefined` on a Bifrost without it, and the
-build stops until you test for it. The `Divider`, the `footer` and the `info` tone here are made up,
-as `slack.search` is. Test the block itself, as the check can't follow a test you've kept in a
+build stops until you test for it. The `Divider`, the `footer` and the `festive` tone here are made
+up, as `slack.search` is. Test the block itself, as the check can't follow a test you've kept in a
 constant of its own.
 
 ```tsx
@@ -22,7 +22,7 @@ tones or icons with `as const` and no type of its own, as `BadgeProps['tone']` o
 module is sure of:
 
 ```tsx
-const tones = { running: 'info', failed: 'danger' } as const
+const tones = { passed: 'festive', failed: 'danger' } as const
 ```
 
 Several props in one go are all there or none are, so ask separately for ones that can do without
