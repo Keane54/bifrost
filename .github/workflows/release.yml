@@ -192,7 +192,7 @@ jobs:
     needs: check
     # A release needs a next version. A dry run always builds.
     if: needs.check.outputs.version != '' || inputs.mode == 'dry-run'
-    runs-on: macos-26
+    runs-on: xcode-27
     # The build runs the code of the Swift packages, also their build plug-ins. So this job has no
     # environment and no secret, and its token can only read. It gives the sign job only files.
     permissions:
@@ -200,7 +200,7 @@ jobs:
 
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -269,7 +269,7 @@ jobs:
   sign:
     name: Sign and notarise
     needs: [check, build]
-    runs-on: macos-26
+    runs-on: xcode-27
     # The signing secrets live only in this environment. It allows only main. This job builds
     # nothing and restores no cache. It runs no package plug-in, no npm code and no third-party
     # action: only the actions of GitHub, and the scripts and the tools of Apple.
@@ -281,7 +281,7 @@ jobs:
 
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       # The last Electron release. The bridge check reads the designated requirement of its app
       # (docs/release.md). Change it only if a new Electron release comes before the cutover.
       BRIDGE_FROM_TAG: v0.9.0

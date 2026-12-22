@@ -137,6 +137,7 @@ test('aFixtureSpecGivesTheCommittedTypeScript', () => {
     'client-catalogue.ts.golden',
     'client-index.ts.golden',
     'client-notes.ts.golden',
+    'client-signals.ts.golden',
     'client-slack.ts.golden',
     'client-storage.ts.golden',
     'reference-protocol.json.golden',
@@ -1012,6 +1013,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     icons: [],
     signals: {},
     signalDocs: {},
+    signalsWithout: {},
   }
   const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
   const made = outputs(

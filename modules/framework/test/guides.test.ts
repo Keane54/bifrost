@@ -129,6 +129,7 @@ test('whatSomebodyWantsToDoFindsItsGuide', () => {
     ['release a module', 'releasing'],
     ['how do I test my module', 'testing'],
     ['update the framework', 'releasing'],
+    ['upgrade from 1.7.0', 'upgrading'],
     ['what do the build codes mean', 'build'],
     ['getting started', 'start'],
   ] as const) {

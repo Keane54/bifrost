@@ -111,7 +111,7 @@ test('theContractRunsOnEveryChangeToTheRendererOrTheHost', () => {
   const keys = jobKeys(contract)
   // Pull requests and pushes only: a run by hand is the signed run, which checks the same host.
   assert.equal(keys.get('if'), "github.event_name != 'workflow_dispatch'")
-  assert.equal(keys.get('runs-on'), 'macos-26')
+  assert.equal(keys.get('runs-on'), 'xcode-27')
   assert.equal(keys.get('timeout-minutes'), '30')
   assert.equal(keys.has('needs'), false)
   assert.equal(keys.has('environment'), false)

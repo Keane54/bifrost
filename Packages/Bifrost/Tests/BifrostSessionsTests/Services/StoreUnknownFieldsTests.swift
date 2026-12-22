@@ -135,8 +135,9 @@ struct UnreadableRegistryTests {
         #expect(try text("\(file).unreadable") == future)
     }
 
-    // A failed copy turns the save off and logs it. So the file that does not parse stays.
-    @Test func aFailedRegistryCopyTurnsTheSaveOff() throws {
+    // While the copy fails nothing is saved, and the log hears of it once. So the file that does
+    // not parse stays until a save can copy it.
+    @Test func aFailedRegistryCopyIsTriedAgainAtTheNextSave() throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let dir = folder.path
@@ -158,5 +159,10 @@ struct UnreadableRegistryTests {
         try opened.saver.save(RegistryStore(names: ["s3": "gamma"]))
         #expect(try text(file) == stored)
         #expect(log.values.count == 1)
+        try FileManager.default.removeItem(atPath: copy)
+        try opened.saver.save(RegistryStore(names: ["s3": "gamma"]))
+        #expect(try text(copy) == stored)
+        let saved = StoreFile.open(path: file, log: Recorder<StoreEvent>()).store
+        #expect(saved == RegistryStore(names: ["s3": "gamma"]))
     }
 }

@@ -582,16 +582,17 @@ export function widerCalls(old: Surface, now: Surface, policy: Policy): string[]
 
 // Each cap a manifest is held to that's higher than it was, and each minimum that's lower: the
 // limits marked manifest, in the base or now, so taking the mark away doesn't hide a move, and the
-// targets a manifest names. A value that's new to one of a manifest's enums is more too. A Bifrost
-// with the old cap takes a module over it for malformed unless its requires names a revision that
-// Bifrost hasn't got, so a person checks the module's build says so, and that there is one, as
-// requires can't name the core. One with the old minimum takes a module under it for malformed
-// whatever it requires, and so it does one over an old length.
+// targets a manifest names. A value that's new to one of a manifest's enums, by the same mark, is
+// more too. A Bifrost with the old cap takes a module over it for malformed unless its requires
+// names a revision that Bifrost hasn't got, so a person checks the module's build says so, and that
+// there is one, as requires can't name the core. One with the old minimum takes a module under it
+// for malformed whatever it requires, and so it does one over an old length.
 export function manifestCapsMoved(
   name: string,
   old: {
     limits: Record<string, CoreLimit>
     enums?: Surface['enums']
+    manifestEnums?: readonly string[]
     permissions?: Policy['permissions']
   },
   now: {
@@ -624,7 +625,7 @@ export function manifestCapsMoved(
       higher.push(`${id}'s ${target.kind} went from ${was.most} to ${target.most}`)
     }
   }
-  for (const name of now.manifestEnums ?? []) {
+  for (const name of new Set([...(old.manifestEnums ?? []), ...(now.manifestEnums ?? [])])) {
     const { [name]: was } = old.enums ?? {}
     for (const value of (now.enums?.[name] ?? []).filter(each => was?.includes(each) === false)) {
       higher.push(`${name} gained the value ${value}`)
@@ -788,8 +789,11 @@ const answers = (surface: Surface): Json[] => Object.values(surface.calls).map(c
 const argForms = (surface: Surface): Json[] =>
   Object.values(surface.calls).flatMap(call => Object.values(call.args).map(arg => arg.form))
 
+const signalMembers = new Set(['signals', 'signalKeys'])
+
 // Each thing ui has now that the contract a release shipped hasn't, or that allows more than it
-// did, which can't come in while uiCanGrow is false. What a change takes away is entryNarrowing's.
+// did, which can't come in while uiCanGrow is false. What a change takes away is entryNarrowing's,
+// and a signal can come in at any time, as nothing breaks on one it's never heard of.
 export function uiGrowth(
   old: Pick<LockEntry, 'surface' | 'policy'>,
   now: Pick<LockEntry, 'surface' | 'policy'>,
@@ -799,7 +803,7 @@ export function uiGrowth(
   const had = new Set(itemsOf(old).map(itemKey))
   return [
     ...itemsOf(now)
-      .filter(item => !had.has(itemKey(item)))
+      .filter(item => !had.has(itemKey(item)) && !signalMembers.has(item.member))
       .map(item => `${itemText(item)} is new`),
     ...changes(old.surface, old.policy, now.surface, now.policy).filter(
       line => !/ (decreased|narrowed) from /.test(line),

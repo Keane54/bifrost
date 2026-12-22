@@ -91,10 +91,11 @@ final class ShownBlocks {
 
     func show(_ content: some View) {
         let sink = ModuleEventSink { [weak self] event in self?.events.append(event) }
+        let rows = ListRowListener { [weak self] _ in self?.rowsAppeared += 1 }
         let view =
             content
             .environment(\.moduleEvents, sink)
-            .environment(\.listRowAppeared, { [weak self] _ in self?.rowsAppeared += 1 })
+            .environment(\.listRowListener, rows)
             .environment(\.accessibilityEnabled, true)
         let host = NSHostingView(rootView: view)
         host.frame = window.contentView?.bounds ?? .zero

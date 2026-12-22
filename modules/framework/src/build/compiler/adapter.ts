@@ -6,7 +6,7 @@
 // to the disk as usual, but a write or a removal stops the compiler, so a check can never change
 // the project.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import {
   basename,
@@ -55,6 +55,9 @@ import {
   isJsxNamespacedName,
   isJsxOpeningElement,
   isJsxSelfClosingElement,
+  isMethodDeclaration,
+  isModuleBlock,
+  isModuleDeclaration,
   isNamedImports,
   isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
@@ -334,6 +337,8 @@ interface Scan {
   // Whether an extra declaration of a global can't come with the global itself: it's only a type,
   // or it's in a lib file for web pages or a package that only has types.
   readonly onlyTypes: (handle: NodeHandle) => boolean
+  // The names the module's own declaration files say are global.
+  readonly ownGlobals: () => ReadonlySet<string>
   // The API each extra declaration is of, by handleKey, as JavaScript names it.
   readonly apis: ReadonlyMap<string, string>
   // What brought in the declaration a handle points at.
@@ -1064,6 +1069,7 @@ export class CompilerSession {
         .map(handleKey),
     )
     const standsIn = (handle: NodeHandle) => standIns.has(handleKey(handle))
+    const hasOnlyTypes = remembered((folder: string) => packages.onlyTypes(folder, root))
     const onlyTypes = ({ kind, path }: NodeHandle) => {
       // An interface gives a name no value, as React's types do for HTMLElement, so whatever else
       // declares it is what counts.
@@ -1071,7 +1077,17 @@ export class CompilerSession {
       const lib = libs.get(path)
       if (lib !== undefined) return /^(?:dom|webworker|scripthost)(?:\.|$)/.test(lib)
       const at = packageOf(byPath.get(path) ?? path)
-      return at !== undefined && packages.onlyTypes(at, root)
+      return at !== undefined && hasOnlyTypes(at)
+    }
+    let ownNames: ReadonlySet<string> | undefined
+    const ownGlobals = () => {
+      ownNames ??= new Set(
+        names.flatMap(name => {
+          const file = own(name) && isDeclaration(name) ? program.getSourceFile(name) : undefined
+          return file === undefined ? [] : globalsIn(file)
+        }),
+      )
+      return ownNames
     }
     const globals: Globals = {
       all: new Set(scope.map(symbol => symbol.name)),
@@ -1124,6 +1140,7 @@ export class CompilerSession {
       allowed,
       standsIn,
       onlyTypes,
+      ownGlobals,
       apis,
       causeOf: () => [],
     }
@@ -1354,9 +1371,14 @@ export class CompilerSession {
   // A leak is only refused when the runtime's table has it, or when the global certainly isn't
   // there. That takes a declaration that can't bring the global with it, so not one from a package
   // with code, which may well set it, and a bare name that's read in code that's bundled. A module
-  // that asks whether the global's there, with typeof or as a property of globalThis, may have an
-  // answer for when it isn't, so that's left to the warning. toString and the like are there
-  // whatever declares them, as globalThis is an object.
+  // that asks whether the global's there, such as with typeof, in or a property of globalThis, may
+  // have an answer for when it isn't, and one that imports a package for nothing but what it does
+  // may be setting it, so those are left to the warning. toString and the like are there whatever
+  // declares them, as globalThis is an object.
+  //
+  // A global the module's own declaration files name is there because the module says so. That
+  // goes by the name, as TypeScript keeps the first of two declarations that don't go together,
+  // such as the DOM's var and a class of the module's, and skipLibCheck hides that it did.
   #leaks(program: Program, scan: Scan): FoundDiagnostic[] {
     const { files } = this.#require()
     const only = scan.extras.length === 0 ? 'process' : undefined
@@ -1364,6 +1386,7 @@ export class CompilerSession {
     const places: { file: SourceFile; node: Node }[] = []
     const bindings: { file: SourceFile; node: Node; pattern: Node; property: string }[] = []
     const shorthands: { file: SourceFile; node: Node; property: Node }[] = []
+    const asked = new Set<string>()
     for (const name of program.getSourceFileNames()) {
       if (!isModuleCode(files.root, name)) continue
       if (isDeclaration(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
@@ -1403,6 +1426,7 @@ export class CompilerSession {
           const written = isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)
           if (written && wanted(argument.text)) places.push({ file, node: argument })
         }
+        for (const each of namesAsked(node)) asked.add(each)
         node.forEachChild(visit)
       }
       file.forEachChild(visit)
@@ -1427,7 +1451,6 @@ export class CompilerSession {
       resolved.push({ file, node, symbol: checker.getShorthandAssignmentValueSymbol(property) })
     }
     const found: FoundDiagnostic[] = []
-    const asked = new Set<string>()
     const missing = new Set<FoundDiagnostic>()
     resolved.forEach(place => {
       const { symbol, file, node } = place
@@ -1436,7 +1459,7 @@ export class CompilerSession {
       if (handles.some(handle => scan.allowed(handle.path))) return
       const [handle] = handles
       const api = handle === undefined ? symbol.name : apiFor(symbol, scan)
-      if (api === undefined) return
+      if (api === undefined || scan.ownGlobals().has(api)) return
       const [source] = handle === undefined ? [] : scan.causeOf(handle)
       if (handle !== undefined && source === undefined) return
       const line = handle === undefined ? undefined : lineOf(handle)
@@ -1466,11 +1489,13 @@ export class CompilerSession {
         missing.add(leaked)
     })
     if (missing.size > 0) {
-      const run = new Set<string>(filesRun(program, checker, files).map(({ fileName }) => fileName))
+      const running = filesRun(program, checker, files)
+      const run = new Set<string>(running.map(({ fileName }) => fileName))
+      const sets = running.some(file => importsForEffect(program, file, files.root))
       found.forEach((each, index) => {
         const { leak, file = '' } = each
-        if (leak === undefined || !missing.has(each) || asked.has(leak.api) || !run.has(file))
-          return
+        if (leak === undefined || !missing.has(each) || asked.has(leak.api)) return
+        if (sets || !run.has(file)) return
         found[index] = { ...each, leak: { ...leak, absent: true } }
       })
     }
@@ -1943,6 +1968,75 @@ function isAsked(name: Node): boolean {
   if (isElementAccessExpression(parent)) return sameNode(parent.argumentExpression, name)
   const around = outside(name)
   return isBindingElement(parent) || (around !== undefined && isTypeOfExpression(around))
+}
+
+// The names a node looks for, or sets, by a string or a key: 'alert' in globalThis, and any call
+// that's about globalThis, such as Reflect.has(globalThis, 'alert') or Object.assign(globalThis,
+// { alert }).
+function namesAsked(node: Node): string[] {
+  const written = (each: Node) =>
+    isStringLiteral(each) || isNoSubstitutionTemplateLiteral(each) ? [each.text] : []
+  if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.InKeyword) {
+    return written(unasserted(node.left))
+  }
+  if (!isCallExpression(node)) return []
+  const isGlobal = (each: Node) => {
+    const inner = unasserted(each)
+    return isIdentifier(inner) && inner.text === 'globalThis'
+  }
+  const callee = unasserted(node.expression)
+  const args = [...node.arguments]
+  if (!args.some(isGlobal) && !(isPropertyAccessExpression(callee) && isGlobal(callee.expression)))
+    return []
+  return args.map(unasserted).flatMap(arg => {
+    if (!isObjectLiteralExpression(arg)) return written(arg)
+    return [...arg.properties].flatMap(each => {
+      if (
+        !isShorthandPropertyAssignment(each) &&
+        !isPropertyAssignment(each) &&
+        !isMethodDeclaration(each)
+      )
+        return []
+      return isIdentifier(each.name) ? [each.name.text] : written(each.name)
+    })
+  })
+}
+
+// Whether a file imports a package without taking anything from it, as import 'some-polyfill'
+// does.
+function importsForEffect(program: Program, file: SourceFile, root: string): boolean {
+  return file.imports.some(specifier => {
+    const { parent } = specifier
+    if (parent === undefined || !isImportDeclaration(parent)) return false
+    if (parent.importClause !== undefined || !isStringLiteral(specifier)) return false
+    if (/^[./]/.test(specifier.text)) return false
+    const to = program.getResolvedModuleFromModuleSpecifier(specifier, file.fileName)
+    return to === undefined || !isModuleCode(root, to.resolvedFileName)
+  })
+}
+
+// The vars, functions and classes a declaration file makes global: the ones at the top of a file
+// that isn't a module, and the ones in a declare global.
+function globalsIn(file: SourceFile): string[] {
+  const named = (statement: Node): string[] => {
+    if (isVariableStatement(statement)) {
+      return [...statement.declarationList.declarations].flatMap(({ name }) =>
+        isIdentifier(name) ? [name.text] : [],
+      )
+    }
+    const one = isFunctionDeclaration(statement) || isClassDeclaration(statement)
+    return one && statement.name !== undefined ? [statement.name.text] : []
+  }
+  return [...file.statements].flatMap(statement => {
+    if (isModuleDeclaration(statement)) {
+      const { name, body } = statement
+      const global = isIdentifier(name) && name.text === 'global'
+      return global && body !== undefined && isModuleBlock(body)
+        ? [...body.statements].flatMap(named)
+        : []
+    }
+    return file.externalModuleIndicator === undefined ? named(statement) : []
+  })
 }
 
 // Whether a name is all there is to an export default, which only passes it on, so whoever imports
@@ -2691,23 +2785,36 @@ class PackageLookup {
   }
 
   // Whether a package has types and nothing that could run: one of @types whose own package isn't
-  // installed where the module can reach it, or one with no code that its package.json or Node's
-  // own rules would find. One that only might have some doesn't count.
+  // installed where the module or the types can reach it, or one with no code in it at all,
+  // wherever its package.json says any is.
   onlyTypes(folder: string, root: string): boolean {
     const typed = /^@types\/(.+)$/.exec(this.name(folder) ?? '')?.[1]
-    if (typed !== undefined) {
-      const name = typed.includes('__') ? `@${typed.replace('__', '/')}` : typed
-      for (let at = root; ; at = dirname(at)) {
-        if (existsSync(join(at, 'node_modules', name))) return false
-        if (dirname(at) === at) return true
+    if (typed === undefined) return !hasCode(folder)
+    const name = typed.includes('__') ? `@${typed.replace('__', '/')}` : typed
+    return ![root, folder].some(from => isInstalled(name, from))
+  }
+}
+
+// Whether a package is in a node_modules folder that code in the given folder can import from.
+function isInstalled(name: string, from: string): boolean {
+  for (let at = from; ; at = dirname(at)) {
+    if (existsSync(join(at, 'node_modules', name))) return true
+    if (dirname(at) === at) return false
+  }
+}
+
+// Whether a package's folder has a file of JavaScript or TypeScript in it that isn't only types,
+// leaving out the packages inside it. A folder that can't be read might.
+function hasCode(folder: string): boolean {
+  try {
+    return readdirSync(folder, { withFileTypes: true }).some(each => {
+      if (each.isDirectory()) {
+        return each.name !== 'node_modules' && hasCode(join(folder, each.name))
       }
-    }
-    const json = packageJson(folder)
-    const entries = ['main', 'module', 'browser', 'exports', 'bin'].map(key => json[key])
-    return (
-      entries.every(entry => entry === undefined || entry === '') &&
-      !existsSync(join(folder, 'index.js'))
-    )
+      return /\.[cm]?[jt]sx?$/.test(each.name) && !isDeclaration(each.name)
+    })
+  } catch {
+    return true
   }
 }
 

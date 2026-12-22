@@ -605,7 +605,7 @@
     },
     "jobs": {
       "revision": 3,
-      "sha256": "7b08739ac2ea9bd9ec839d5564cc2158a3dd90a8fda732ff787e8e4c99af2dcb",
+      "sha256": "a436e25877fc0528ca6d4534fe2e4dabb4aad30c3eb49ac17e2e6ca1dcadf40a",
       "surface": {
         "calls": {
           "llm.job": {
@@ -746,7 +746,10 @@
             "unit": "bytes"
           }
         },
-        "buckets": {}
+        "buckets": {},
+        "manifestEnums": [
+          "JobModel"
+        ]
       },
       "introduced": {
         "calls": {
@@ -951,8 +954,8 @@
       }
     },
     "slack": {
-      "revision": 2,
-      "sha256": "5905e9b4465d9c54fc1a4b8c35b3a5cb8248538be09598dfe1eade18cf0d5592",
+      "revision": 3,
+      "sha256": "09b65504585fa51b7d221435635ae843c9f84528f86b4ad72356ec267215f274",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -1088,7 +1091,7 @@
         },
         "enums": {},
         "formats": {
-          "channel": "C[A-Z0-9]{8,30}",
+          "channel": "[A-Z][A-Z0-9]{8,30}",
           "user": "[UW][A-Z0-9]{8,30}",
           "ts": "[0-9]{10}\\.[0-9]{6}"
         },
@@ -1108,6 +1111,21 @@
           },
           "slackHistoryDefault": {
             "value": 30
+          }
+        },
+        "signals": {
+          "update": {
+            "slack": {
+              "list": "string"
+            },
+            "connection": {
+              "only": true,
+              "optional": true
+            },
+            "chosen": {
+              "only": true,
+              "optional": true
+            }
           }
         }
       },
@@ -1215,6 +1233,16 @@
         },
         "permissions": {
           "slack-read": 1
+        },
+        "signals": {
+          "update": 1
+        },
+        "signalKeys": {
+          "update": {
+            "slack": 1,
+            "connection": 1,
+            "chosen": 1
+          }
         }
       }
     },
@@ -1261,7 +1289,7 @@
     },
     "ui": {
       "revision": 1,
-      "sha256": "a76899edb51379ca8940c30dad304cdbaa1a85ae84f3fb51ff167cc90ebfd528",
+      "sha256": "6e2f826b728a32d83fdb5b91c246a282b453ac748abb84fe4d9e0873ef72f04f",
       "surface": {
         "calls": {},
         "types": {},
@@ -1634,20 +1662,7 @@
           "panels": {
             "list": "string"
           },
-          "focus": "string",
-          "update": {
-            "slack": {
-              "list": "string"
-            },
-            "connection": {
-              "only": true,
-              "optional": true
-            },
-            "chosen": {
-              "only": true,
-              "optional": true
-            }
-          }
+          "focus": "string"
         }
       },
       "policy": {
@@ -1856,15 +1871,7 @@
         "signals": {
           "refresh": 1,
           "panels": 1,
-          "focus": 1,
-          "update": 1
-        },
-        "signalKeys": {
-          "update": {
-            "slack": 1,
-            "connection": 1,
-            "chosen": 1
-          }
+          "focus": 1
         }
       }
     }

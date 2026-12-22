@@ -102,8 +102,9 @@ export const diagnostics = {
     instead:
       'Do it another way, or import it by name from a package that exports it, written in plain ' +
       'JavaScript. bifrost-module inspect with its name says what there is instead, when there ' +
-      'is something. If a package you import really does put it on globalThis, say so by ' +
-      "declaring the name in a .d.ts file of the module's own.",
+      'is something. If a package you import really does put it on globalThis, say so with a ' +
+      "declare var of that name in a .d.ts file of the module's own, one with no imports or " +
+      'exports.',
   },
   'BF-CAP-007': {
     about: "Something the module uses that needs a permission its manifest doesn't ask for.",

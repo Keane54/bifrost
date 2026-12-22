@@ -262,7 +262,7 @@ host has no row, or while a release after the first of them has no lock to read 
 
 | Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 2 | 1 | 1 |
+| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 3 | 1 | 1 |
 
 <!-- /generated:releases -->
 
@@ -1030,9 +1030,11 @@ before any of that.
 - A notification shows as "\<module name\>: \<title\>", and a click on it opens the module's
   first panel. With Notifications off in Settings nothing shows, but the call still answers `null`.
 - The Slack calls are in "Slack" below. Every id in their args has to be in Slack's own form, or
-  the call is `bad-input`: a channel is `C` and 8 to 30 of `A-Z0-9`, a user `U` or `W` and 8 to 30,
-  and a `ts` 10 digits, a dot and 6 digits. So a direct message's id never gets as far as the
-  reader. `limit` is a whole number from 1 to 50, and 30 when it's left out.
+  the call is `bad-input`: a channel is a capital letter and 8 to 30 of `A-Z0-9`, a user `U` or `W`
+  and 8 to 30, and a `ts` 10 digits, a dot and 6 digits. A direct or a group message's id has that
+  form too, but nobody can choose one, so it's `channel-not-chosen` like any channel you didn't
+  tick, and never gets as far as the reader. `limit` is a whole number from 1 to 50, and 30 when
+  it's left out.
 - An optional arg can be left out, but `null` doesn't count as leaving it out, so a notification's
   `body`, a job's `input` or `json`, a Discuss request's `cards` or Slack's `limit` sent as `null`
   is `bad-input`. Only `storage.set` takes `null`, as its `value`, to remove the key.
@@ -1136,12 +1138,15 @@ from eb0222a9. `scripts/module-host-check/old-clients.sh`, which `scripts/check.
 each one in the real module host with the router answering over the samples and checks what the
 old client saw, so a change that breaks a module built with an older SDK fails there even when the
 specs and the generated code still agree. Each fixture's README says which commit it came from, how
-it was built and the digest a test holds it to. The same script runs `Fixtures/SameBundle` too, a
-module built from today's client against a test baseline of v1.7.0's surface, so Slack sits above
-it. That one bundle runs on a Bifrost without Slack, where it falls back without a Slack call, on
-one with Slack, where its read reaches the sample service, and on one where `slack-read` isn't
-allowed, where the read comes back `not-allowed`. Its build is committed as well, and a modules test
-fails until it's rebuilt whenever the client or the generator changes it.
+it was built and the digest a test holds it to. The first release with the module host adds a third,
+built with the packages it published, and `kept-releases.test.ts` fails until it's there
+([release.md](../release.md#keep-a-module-from-the-first-release) has the steps). The same script
+runs `Fixtures/SameBundle` too, a module built from today's client against a test baseline of
+v1.7.0's surface, so Slack sits above it. That one bundle runs on a Bifrost without Slack, where it
+falls back without a Slack call, on one with Slack, where its read reaches the sample service, and
+on one where `slack-read` isn't allowed, where the read comes back `not-allowed`. Its build is
+committed as well, and a modules test fails until it's rebuilt whenever the client or the generator
+changes it.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,
@@ -1166,7 +1171,8 @@ a sample run, so nothing a sample run calls can reach a real service. `CallLimit
 sample-data.json takes and the host inventory, `HostInventory.current`, are generated from the
 specs too, the inventory with each capability at the revision `wire.lock.json` gives it and its
 spec's limits. What Heimdall sends a module unasked, such as a refresh or a change to Slack's
-channels, is made by `ModuleSignal` alone, and a test holds each one's name and value to `ui.json`.
+channels, is made by `ModuleSignal` alone, and a test holds each one's name and value to the spec
+that has it.
 
 ### Storage
 
@@ -1317,8 +1323,12 @@ tokens go into the keychain, and only then does `slack.json` name the workspace
 
 Bifrost never reads or sends a direct message. Its scopes don't cover them, every channel id has to
 be a `C` id before any request goes out, and the reader asks `conversations.list` for public
-channels only and drops any channel Slack marks as private, a direct message or a group, though
-the scopes are the real barrier. Bifrost never holds a client secret either.
+channels only and takes one only on Slack's word that it's public (`SlackEligibility`):
+`is_private` and `is_mpim` both there and false, `is_im` and `is_group` not true, and `is_channel`
+not false. The scopes are the real barrier. When a list has channels left out only because Slack
+didn't send `is_private` or `is_mpim`, the Event log says "Slack: left \<n\> channels out of the
+list, as Slack didn't say if they're public." with no names. Bifrost never holds a client secret
+either.
 
 The sign-in goes through Bifrost's own Slack app, which anyone can connect with one Allow, or
 through an app you've made for your workspace, once you've given its client ID under "Use your own
@@ -1435,6 +1445,14 @@ Slack asked Bifrost to slow down." at most once a minute for each method.
   is, so a module that asks again on every update can't make Bifrost read a failing Slack any
   faster than a working one. The module gets `call-failed`, and the Event log says "Slack:
   \<method\> failed (\<code\>)." at most once a minute for each method and code.
+- When Slack refuses a channel it gave Bifrost before, as when it's been made private or deleted,
+  what the reader held for it goes at once: its messages, its threads, its name and who wrote there.
+  A refusal is any code but the ones for Slack being down, slow or busy, or for a sign-in or a page
+  cursor that's run out, so a code Bifrost doesn't know counts as one. `thread_not_found` only takes
+  its own thread.
+- The same goes when `conversations.info` says a channel isn't public or that Slack doesn't have it,
+  and then a read of it is `call-failed` with no request to Slack for as long as that answer is
+  kept, an hour at most, or until the picker's list has the channel as public again.
 - A module can have at most 20 fetches waiting.
 
 What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the

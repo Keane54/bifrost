@@ -267,12 +267,15 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
 // What a capability decides about its calls beyond what they take and give: each permission's
 // tier and its target, or null, each call's bucket, secret filter and fit, with the reason for each
 // arg that skips the target of the call's permission, each of the spec's own limits, and each of
-// its buckets by the limits it takes from.
+// its buckets by the limits it takes from, with the enums a manifest's keys take.
 export interface Policy {
   permissions: Record<string, { tier: string; target: Json }>
   calls: Record<string, CallPolicy>
   limits: Record<string, PolicyLimit>
   buckets: Record<string, Record<string, string>>
+  // The enums a manifest's keys take, left out while there are none, so taking the mark away and
+  // adding a value together is still listed for review.
+  manifestEnums?: string[]
 }
 
 // whyNoTarget is only there for a call with an arg that skips its target, by the arg's name.
@@ -307,6 +310,7 @@ export function policy(spec: Spec, core: Core = emptyCore): Policy {
     ),
     limits: entries(spec.limits, policyLimit),
     buckets: entries(spec.buckets, bucket => ({ ...bucket }) as Record<string, string>),
+    ...(spec.manifestEnums.length === 0 ? {} : { manifestEnums: [...spec.manifestEnums] }),
   }
 }
 
@@ -644,7 +648,7 @@ const isTarget = (value: Json): boolean =>
   value === null ||
   (isObjectJson(value) && typeof value.kind === 'string' && Number.isSafeInteger(value.most))
 
-const policyMembers: Members<Policy> = {
+const policyMembers: Members<Required<Policy>> = {
   permissions: [
     value =>
       recordOf(
@@ -680,6 +684,7 @@ const policyMembers: Members<Policy> = {
     value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
     'an object of buckets, each naming the limits it takes from',
   ],
+  manifestEnums: [orLeftOut(isStrings), "a list of a manifest's enums, or left out"],
 }
 
 // A limit as surfaceLimit keeps it, or policyLimit when it can say reviewOnly, client and manifest,

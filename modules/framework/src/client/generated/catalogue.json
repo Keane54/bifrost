@@ -141,7 +141,7 @@
     },
     "slack": {
       "title": "Slack",
-      "revision": 2,
+      "revision": 3,
       "permissions": {
         "slack-read": {
           "since": 1
@@ -153,6 +153,16 @@
         "bifrost.slack.thread",
         "bifrost.slack.user"
       ],
+      "signals": {
+        "update": {
+          "since": 1,
+          "keys": {
+            "slack": 1,
+            "connection": 1,
+            "chosen": 1
+          }
+        }
+      },
       "limits": {
         "slackHistory": [
           {
@@ -184,6 +194,20 @@
       "revision": 1,
       "permissions": {},
       "calls": [],
+      "signals": {
+        "refresh": {
+          "since": 1,
+          "keys": {}
+        },
+        "panels": {
+          "since": 1,
+          "keys": {}
+        },
+        "focus": {
+          "since": 1,
+          "keys": {}
+        }
+      },
       "limits": {
         "nodes": [
           {
@@ -491,7 +515,7 @@
         }
       },
       "slack": {
-        "revision": 2,
+        "revision": 3,
         "calls": {
           "slack.channels": [],
           "slack.history": [
@@ -539,7 +563,7 @@
       "bifrost-data": 2,
       "jobs": 3,
       "discuss": 1,
-      "slack": 2,
+      "slack": 3,
       "links": 1,
       "ui": 1
     }

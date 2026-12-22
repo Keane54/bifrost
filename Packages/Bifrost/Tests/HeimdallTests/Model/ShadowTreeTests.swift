@@ -720,8 +720,8 @@ struct ShadowTreeTests {
             ),
             ("no ts", ["slack": .object(["channel": .string("C0123ABCD")])], .badProp(10, "slack")),
             (
-                "a direct message",
-                ["slack": .object(ref.merging(["channel": .string("D0123ABCD")]) { $1 })],
+                "a channel's name",
+                ["slack": .object(ref.merging(["channel": .string("general")]) { $1 })],
                 .badProp(10, "slack")
             ),
             (

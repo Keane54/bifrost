@@ -174,7 +174,7 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
     // a group message, each once, and the first 20 in the order given.
     package static func chosen(_ ids: [String]) -> [String] {
         var seen: Set<String> = []
-        let valid = ids.filter { SlackIDs.isChannel($0) && seen.insert($0).inserted }
+        let valid = ids.filter { SlackEligibility.mayRead($0) && seen.insert($0).inserted }
         return Array(valid.prefix(mostChannels))
     }
 

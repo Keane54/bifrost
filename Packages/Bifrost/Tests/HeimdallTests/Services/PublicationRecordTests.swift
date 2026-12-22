@@ -57,6 +57,15 @@ private func state(of folder: URL) async -> PublicationState? {
     return snapshot.state
 }
 
+// Records a later SDK could write. They're here with a type, as the compiler gives up on them inside
+// the Test macro.
+private let laterRecords: [(String, String)] = [
+    ("a key", String(record().dropLast()) + #","note":1}"#),
+    ("a file", record().replacing(#""files":{"#, with: #""files":{"styles.css":"\#(hash("a"))","#)),
+    ("8 levels", String(record().dropLast()) + #","more":[[[[[[[1]]]]]]]}"#),
+    ("16 KiB", record() + String(repeating: " ", count: 16_384 - record().utf8.count)),
+]
+
 // A folder's case: what it holds and what it reads as.
 struct FolderCase: Sendable, CustomTestStringConvertible {
     let name: String
@@ -166,18 +175,7 @@ struct PublicationRecordTests {
 
     // A later SDK can add to a record within format 1, up to 16 KiB and 8 levels, and this Bifrost
     // still holds the three files it knows to their hashes.
-    @Test(arguments: [
-        ("a key", String(record().dropLast()) + #","note":1}"#),
-        (
-            "a file",
-            record().replacing(#""files":{"#, with: #""files":{"styles.css":"\#(hash("a"))","#)
-        ),
-        ("8 levels", String(record().dropLast()) + #","more":[[[[[[[1]]]]]]]}"#),
-        (
-            "16 KiB",
-            record() + String(repeating: " ", count: 16_384 - record().utf8.count)
-        ),
-    ])
+    @Test(arguments: laterRecords)
     func aRecordWithANewKeyStillLoads(_ name: String, _ text: String) async throws {
         let parent = try TemporaryFolder()
         defer { parent.remove() }

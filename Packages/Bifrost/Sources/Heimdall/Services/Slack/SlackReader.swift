@@ -37,6 +37,10 @@ import Foundation
 // so an ask the reader's actor runs after a stop the service handed later, or a read after a later
 // leave of its channel, is refused before it queues anything, whichever reached the reader first.
 //
+// A channel Slack refuses, or that a lookup says isn't public, loses everything held for it at
+// once (dropHeld), so a module can't go on reading what a channel said before it turned private.
+// Slack being down or slow keeps it.
+//
 // forgetAll drops everything and starts a new generation, so a fetch still on its way to Slack
 // brings nothing back and tells nobody. The log names a method and Slack's error code at most,
 // and never a token or anything Slack wrote.
@@ -102,6 +106,9 @@ package actor SlackReader {
     static let failedLineEvery = Duration.seconds(60)
     static let listWait = Duration.seconds(30)
 
+    // What a read of a channel that isn't public gets, in the form of Slack's own codes.
+    static let notPublic = SlackProblem.slack("not_public")
+
     static func failedLine(_ method: SlackMethod, _ problem: SlackProblem) -> String {
         "Slack: \(method.rawValue) failed (\(problem.code))."
     }
@@ -111,6 +118,14 @@ package actor SlackReader {
         let whole = seconds + (rest > 0 ? 1 : 0)
         return
             "Slack: \(method.rawValue) is waiting \(whole) s, as Slack asked Bifrost to slow down."
+    }
+
+    // Why a channel the user expects isn't in the picker, as a count with no names or ids. The
+    // list is kept 10 minutes, so this goes out no more often than that.
+    static func unprovenLine(_ count: Int) -> String {
+        let (channels, they) = count == 1 ? ("channel", "it's") : ("channels", "they're")
+        return "Slack: left \(count) \(channels) out of the list, "
+            + "as Slack didn't say if \(they) public."
     }
 
     // What a fetch is for, which a second ask for the same thing joins.
@@ -162,6 +177,13 @@ package actor SlackReader {
         var waiting: Set<String> = []
         // The newest read's failure, which an ask gets until the read is due again.
         var failure: Known<SlackProblem>?
+
+        // Nothing is held and nothing has been read, as before the first read.
+        mutating func empty() {
+            cache = ChannelCache()
+            fetchedAt = nil
+            readAt = nil
+        }
 
         mutating func asked(by module: String, at time: Duration) {
             askedAt = time
@@ -259,7 +281,7 @@ package actor SlackReader {
     func history(
         _ channel: String, limit: Int, for module: String, seen: ReaderMark
     ) async -> Result<SlackPage, SlackProblem> {
-        guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
+        guard SlackEligibility.mayRead(channel) else { return .failure(.slack("bad_channel")) }
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
         sweep()
@@ -267,6 +289,7 @@ package actor SlackReader {
         let budget = await tokens.budget()
         guard started == generation, !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
+        if isFoundPrivate(channel) { return .failure(Self.notPublic) }
         let at = elapsed()
         channels[channel, default: Entry(askedAt: at, askers: [])].asked(by: module, at: at)
         seenUsers[module] = nil
@@ -281,6 +304,11 @@ package actor SlackReader {
             return .success(told(module, key, page(channel, limit, pending: true)))
         }
         if let problem = await waitIfItCanStart(fetch, started) { return .failure(problem) }
+        // The channel can have gone while this waited, through a lookup or a thread's read.
+        if isFoundPrivate(channel) { return .failure(Self.notPublic) }
+        if let failure = channels[channel]?.failure, failure.at >= at {
+            return .failure(failure.value)
+        }
         return .success(told(module, key, page(channel, limit)))
     }
 
@@ -290,16 +318,17 @@ package actor SlackReader {
     func thread(
         _ channel: String, ts: String, for module: String, seen: ReaderMark
     ) async -> Result<SlackPage, SlackProblem> {
-        guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
+        guard SlackEligibility.mayRead(channel) else { return .failure(.slack("bad_channel")) }
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
         sweep()
-        let isParent = channels[channel]?.cache.messages.contains { $0.ts == ts && $0.replies > 0 }
-        guard SlackIDs.isTimestamp(ts), isParent == true else { return .failure(.notSeen) }
+        guard SlackIDs.isTimestamp(ts), holdsParent(channel, ts) else { return .failure(.notSeen) }
         let started = generation
         let budget = await tokens.budget()
         guard started == generation, !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
+        // The channel's messages can have gone while this waited for the budget.
+        guard holdsParent(channel, ts) else { return .failure(.notSeen) }
         let key = Key.thread(channel, ts)
         let at = elapsed()
         if threads[key] == nil { makeRoomForAThread() }
@@ -316,6 +345,8 @@ package actor SlackReader {
             return .success(told(module, key, threadPage(key, pending: true)))
         }
         if let problem = await waitIfItCanStart(fetch, started) { return .failure(problem) }
+        // The channel's messages went while this waited, and the thread with them.
+        if threads[key] == nil, !holdsParent(channel, ts) { return .failure(.notSeen) }
         // A thread that made room for another while this waited has nothing to give yet, so the
         // module hears to ask again rather than that it has no replies.
         return .success(told(module, key, threadPage(key, pending: threads[key] == nil)))
@@ -356,7 +387,9 @@ package actor SlackReader {
     func names(_ ids: [String], for module: String, seen: ReaderMark) async
         -> Result<[SlackChannel], SlackProblem>
     {
-        guard ids.allSatisfy(SlackIDs.isChannel) else { return .failure(.slack("bad_channel")) }
+        guard ids.allSatisfy(SlackEligibility.mayRead) else {
+            return .failure(.slack("bad_channel"))
+        }
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, nil) { return .failure(why) }
         sweep()
@@ -563,6 +596,18 @@ package actor SlackReader {
         return nil
     }
 
+    // True while a lookup that said the channel isn't public stands: for the hour a name is kept,
+    // or until the picker's list has the channel as public again.
+    private func isFoundPrivate(_ channel: String) -> Bool {
+        if case .some(.none) = knownName(channel) { return true }
+        return false
+    }
+
+    // True when the reader holds the message in the channel, and it has replies.
+    private func holdsParent(_ channel: String, _ ts: String) -> Bool {
+        channels[channel]?.cache.messages.contains { $0.ts == ts && $0.replies > 0 } == true
+    }
+
     // The users the messages held for the module's own asks name, so a module can only look up
     // someone in a channel or a thread it has read itself.
     private func seen(by module: String) -> Set<String> {
@@ -687,9 +732,11 @@ package actor SlackReader {
             readReplies(data, fetch, askers, first: cursor == nil, left: left)
         case (.info(let id), _):
             switch SlackReads.channel(data) {
-            case .success(let channel):
-                names[id] = Known(value: channel?.id == id ? channel : nil, at: elapsed())
+            case .success(let channel) where channel?.id == id:
+                names[id] = Known(value: channel, at: elapsed())
                 land(fetch.id, .landed)
+            case .success:
+                foundPrivate(id, fetch)
             case .failure(let problem):
                 failed(fetch, problem)
             }
@@ -710,15 +757,15 @@ package actor SlackReader {
     private func failed(_ fetch: Fetch, _ problem: SlackProblem) {
         switch (problem, fetch.key) {
         case (.slack("channel_not_found"), .info(let id)):
-            names[id] = Known(value: nil, at: elapsed())
-            land(fetch.id, .landed)
+            foundPrivate(id, fetch)
         case (.slack("user_not_found"), .user(let id)):
             keepUser(id, nil, fetch)
         default:
             noteFailure(fetch.method, problem)
             if Self.isSlacks(problem) {
+                let went = SlackCodes.refuses(problem) && dropRefused(problem, by: fetch)
                 hold(problem, after: fetch)
-                ended(fetch, changed: false, read: false)
+                ended(fetch, changed: went, read: false)
             }
             land(fetch.id, .failed(problem))
         }
@@ -731,6 +778,54 @@ package actor SlackReader {
         case .notConnected, .needsConnect: false
         default: true
         }
+    }
+
+    // A lookup has said the channel isn't public, or that Slack doesn't have it, so it has no
+    // name and nothing of it is kept.
+    private func foundPrivate(_ channel: String, _ fetch: Fetch) {
+        names[channel] = Known(value: nil, at: elapsed())
+        if dropHeld(channel, because: nil) { onUpdate?([channel]) }
+        land(fetch.id, .landed)
+    }
+
+    // Slack has refused a read of a channel or a thread, so everything held for the channel goes,
+    // its name too, and its asks get the refusal until it's due again. A thread that Slack no
+    // longer has only takes its own messages. True when a module has something to hear about.
+    private func dropRefused(_ problem: SlackProblem, by fetch: Fetch) -> Bool {
+        switch fetch.key {
+        case .thread where problem == .slack("thread_not_found"):
+            let held = threads[fetch.key]?.cache.isEmpty == false
+            threads[fetch.key]?.empty()
+            seenUsers = [:]
+            return held
+        case .channel(let channel), .thread(let channel, _):
+            names[channel] = nil
+            return dropHeld(channel, because: problem)
+        case .info, .user, .list:
+            return false
+        }
+    }
+
+    // Drops the messages held for the channel, its threads, and every read of it still waiting or
+    // on its way to Slack, which then keeps nothing. The channel's entry stays, with the problem
+    // its asks get until it's due again. True when there were messages, or a module was answered
+    // pending, so that module has something to hear about.
+    private func dropHeld(_ channel: String, because problem: SlackProblem?) -> Bool {
+        let gone = threads.keys.filter {
+            if case .thread(channel, _) = $0 { true } else { false }
+        }
+        let held = gone.compactMap { threads[$0] } + [channels[channel]].compactMap(\.self)
+        for key in gone { threads[key] = nil }
+        channels[channel]?.empty()
+        channels[channel]?.waiting = []
+        channels[channel]?.failure = problem.map { Known(value: $0, at: elapsed()) }
+        let keys = Set(gone + [.channel(channel)])
+        drop(keys)
+        for method in running.keys where running[method].map({ keys.contains($0.key) }) == true {
+            running[method]?.askers = []
+        }
+        seenUsers = [:]
+        return held.contains { !$0.cache.isEmpty || !$0.waiting.isEmpty }
     }
 
     // A channel's newest page or a thread's first failed, so an ask gets the failure until the
@@ -849,6 +944,7 @@ package actor SlackReader {
     private func readList(_ fetch: Fetch, _ budget: SlackBudget) async {
         var found: [SlackChannel] = []
         var ids = Set<String>()
+        var unproven = 0
         var cursor: String?
         var pages = 0
         while pages < Self.listPages {
@@ -878,10 +974,12 @@ package actor SlackReader {
                 pages += 1
                 let new = read.channels.filter { ids.insert($0.id).inserted }
                 found += new
+                unproven += read.unproven
                 cursor = read.cursor
             }
             if cursor == nil { break }
         }
+        if unproven > 0 { log(Self.unprovenLine(unproven)) }
         let at = elapsed()
         list = Known(value: found, at: at)
         for channel in found { names[channel.id] = Known(value: channel, at: at) }

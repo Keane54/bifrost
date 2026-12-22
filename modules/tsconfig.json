@@ -3,5 +3,6 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["vitest.config.ts", "vitest.setup.ts", "scripts", "test"]
+  "include": ["vitest.config.ts", "vitest.setup.ts", "scripts", "test"],
+  "exclude": ["test/fixtures"]
 }

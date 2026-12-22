@@ -551,10 +551,10 @@ test('aSourceLinkWithABadHrefIsRefused', () => {
   assert.deepEqual(refused(7), ["SourceLink node 2: href 7 isn't text"])
 
   // A slack ref is exactly channel and ts, and thread for a reply, each one of Slack's ids, so a
-  // direct message's id, an extra key or a thread that isn't a ts is refused.
+  // channel's name, an extra key or a thread that isn't a ts is refused.
   const message = 'must be {channel, ts} with Slack ids, plus thread for a reply.'
   for (const slack of [
-    { ...slackRef, channel: 'D0123ABCD' },
+    { ...slackRef, channel: 'general' },
     { ...slackRef, ts: '1765101800' },
     { ...slackRef, thread: 'yes' },
     { ...slackRef, team: 'T0123ABCD' },
@@ -911,10 +911,10 @@ test('aSampleBifrostWouldRefuseIsRefused', () => {
         { id: channel, name: 'b' },
       ],
     ],
-    ['slack.channels', [{ id: 'D0123ABCD', name: 'direct' }]],
+    ['slack.channels', [{ id: 'general', name: 'general' }]],
     ['slack.channels', [{ id: channel, name: ' \u{200B} ' }]],
     ['slack.channels', [{ id: channel }], 'name'],
-    ['slack.history', { D0123ABCD: [fine] }],
+    ['slack.history', { general: [fine] }],
     ['slack.history', { [channel]: [{ ...fine, ts: '1765101800' }] }],
     ['slack.history', { [channel]: [{ ...fine, extra: 1 }] }, 'extra'],
     ['slack.history', { [channel]: [{ ...fine, replies: 1.5 }] }],
@@ -992,7 +992,7 @@ test('slackSampleAnswers', async () => {
   // Bifrost reads every Slack call's args before the sample answers it.
   const turnedDown: [string, Json][] = [
     ['slack.channels', { all: true }],
-    ['slack.history', { channel: 'D0123ABCD' }],
+    ['slack.history', { channel: 'general' }],
     ['slack.history', { channel, limit: 0 }],
     ['slack.history', { channel, limit: 51 }],
     ['slack.history', { channel, limit: 2.5 }],

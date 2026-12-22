@@ -1281,6 +1281,15 @@ describe('aManifestCapThatMovedNeedsReview', () => {
       'jobs: a manifest can hold more: JobModel gained the value fable',
     ],
     [
+      'modelWithTheMarkTakenAway',
+      specs => {
+        const jobs = specs.specs.find(each => each.capability === 'jobs') as Spec
+        jobs.enums.JobModel.push('fable')
+        jobs.manifestEnums = []
+      },
+      'jobs: a manifest can hold more: JobModel gained the value fable',
+    ],
+    [
       'permissions',
       specs => {
         limitOf(specs, 'manifestPermissions').value = 40
@@ -1310,6 +1319,17 @@ describe('aManifestCapThatMovedNeedsReview', () => {
       'jobs: a manifest can hold more: dailyCapRange went from 1\u2013500 to 1\u20131000',
     ],
   ]
+  // The lock has an enum's mark as it has a limit's, so taking it away is a change like any other.
+  test('takingAnEnumsMarkAwayTakesARevision', () => {
+    const specs = structuredClone(real)
+    const jobs = specs.specs.find(each => each.capability === 'jobs') as Spec
+    jobs.manifestEnums = []
+    const { jobs: marked } = base.capabilities
+    const { jobs: plain } = planLock(base, specs, nothingReleased).lock.capabilities
+    assert.deepEqual(marked.policy.manifestEnums, ['JobModel'])
+    assert.equal(plain.policy.manifestEnums, undefined)
+    assert.equal(plain.revision, marked.revision + 1)
+  })
   test.each(rows)('%s', (_name, change, line) => {
     assert.deepEqual(
       raise(change).filter(each => !already.includes(each)),

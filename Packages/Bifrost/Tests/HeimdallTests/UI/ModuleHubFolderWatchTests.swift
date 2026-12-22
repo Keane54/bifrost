@@ -1,9 +1,9 @@
-import BifrostFoundation
 import BifrostLayout
 import BifrostTestSupport
 import Foundation
 import Testing
 
+@testable import BifrostFoundation
 @testable import Heimdall
 
 // The hub with the real FolderWatcher, rather than ModuleHubWatchTests' fake: polling follows
@@ -39,6 +39,14 @@ private final class ReportingWatcher: FolderWatching {
 
     func count(_ name: String) -> Int {
         names.count { $0 == name }
+    }
+
+    // Looks at the folders once more and waits until every report so far is in. After the writer
+    // has ended that's all there is to report, however many times it was seen.
+    func catchUp() async -> Bool {
+        inner.hint()
+        inner.drain()
+        return await waitUntil { inner.deliveries == inner.counts.sent }
     }
 }
 
@@ -113,9 +121,12 @@ struct ModuleHubFolderWatchTests {
         for (number, build) in builds.dropFirst().enumerated() {
             let records = watcher.count(record)
             try await publish(build)
-            // The record's rename is the build's last change to a watched name, so once it's
-            // reported every other change has been.
-            #expect(await waitUntil { watcher.count(record) == records + 1 })
+            // The watcher finds the build by itself, the record being the last name to change. A
+            // look that runs as a file is renamed over another can catch the old one with its last
+            // link just gone, and then the next look reports the same name again for the new one.
+            // So the count can go past one, and the reloads are only counted once both are in.
+            #expect(await waitUntil { watcher.count(record) > records })
+            #expect(await watcher.catchUp())
             await watch.settle()
             #expect(watch.reloads == number + 1)
             #expect(watch.lastCode == FakeModuleHost.codeLine(build.code))

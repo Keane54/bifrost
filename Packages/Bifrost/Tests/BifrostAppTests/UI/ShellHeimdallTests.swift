@@ -86,7 +86,8 @@ private final class ListingSlack: SlackWeb {
     {
         guard method == .conversationsList else { return .failed(404) }
         let list =
-            #"{"ok":true,"channels":[{"id":"C0TEST0001","name":"general","is_private":false}],"#
+            #"{"ok":true,"channels":[{"id":"C0TEST0001","name":"general","is_private":false,"#
+            + #""is_mpim":false}],"#
             + #""response_metadata":{"next_cursor":""}}"#
         return .body(Data(list.utf8))
     }

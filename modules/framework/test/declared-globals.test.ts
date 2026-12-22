@@ -131,12 +131,94 @@ describe('whatStaysAWarning', () => {
     assert.deepEqual(await refused('export const a = 1', files), [])
   })
 
-  // The way through for a package that really sets it, which BF-CAP-006's advice names.
-  test('oneTheModuleDeclaresItself', async () => {
+  test.each([
+    ['in', "if ('requestAnimationFrame' in globalThis) requestAnimationFrame(() => {})"],
+    [
+      'Reflect.has',
+      "if (Reflect.has(globalThis, 'requestAnimationFrame')) requestAnimationFrame(() => {})",
+    ],
+    [
+      'hasOwnProperty',
+      "if (globalThis.hasOwnProperty('requestAnimationFrame')) requestAnimationFrame(() => {})",
+    ],
+    [
+      'an Object.assign of its own',
+      "Object.assign(globalThis, { alert: (text: string) => text })\nalert('Hi')",
+    ],
+  ])('aGlobalTheCodeLooksForOrSetsWith %s', async (_, code) => {
+    assert.deepEqual(await refused(code), [])
+  })
+
+  // A package's code is found by the files in it, as a package.json needn't say where any is.
+  test.each(['polyfill.js', 'index.mjs', 'lib/set.cjs', 'src/set.ts'])(
+    'aGlobalFromAPackageWithOnly %s',
+    async file => {
+      const setter = {
+        ...library('raf-poly', 'declare global {\n  var raf: () => void\n}', {}),
+        [`node_modules/raf-poly/${file}`]: 'globalThis.raf = () => {}\n',
+      }
+      const code = "import type {} from 'raf-poly'\nraf()"
+      assert.deepEqual(await refused(code, setter), [])
+    },
+  )
+
+  test('aGlobalWhosePackageIsInsideTheOneThatNeedsIt', async () => {
+    const inside = 'node_modules/needs-it'
+    const files = Object.fromEntries(
+      Object.entries({
+        ...library('@types/legacy', 'declare global {\n  var legacy: string\n}', { main: '' }),
+        'node_modules/legacy/package.json': '{ "name": "legacy", "main": "index.js" }',
+        'node_modules/legacy/index.js': "globalThis.legacy = 'yes'\n",
+      }).map(([name, text]) => [`${inside}/${name}`, text]),
+    )
+    const needs = library('needs-it', '/// <reference types="legacy" />')
+    const code = "import { version } from 'needs-it'\nexport const name = legacy + version"
+    assert.deepEqual(await refused(code, { ...needs, ...files }), [])
+  })
+
+  // A package imported for nothing but what it does is most likely there to set something, and the
+  // name can come from the DOM's types as well as its own.
+  test('anyGlobalOnceAPackageIsImportedForWhatItDoes', async () => {
     const files = {
       ...web,
-      'src/globals.d.ts': 'declare function requestAnimationFrame(go: () => void): number\n',
+      'node_modules/raf-poly/package.json': '{ "name": "raf-poly", "main": "index.js" }',
+      'node_modules/raf-poly/index.js': 'globalThis.requestAnimationFrame = () => 0\n',
     }
-    assert.deepEqual(await refused(`${usesWeb}requestAnimationFrame(() => {})`, files), [])
+    const code = `${usesWeb}import 'raf-poly'\nrequestAnimationFrame(() => {})`
+    assert.deepEqual(await refused(code, files), [])
+  })
+
+  // The way through for a package that really sets it, which BF-CAP-006's advice names.
+  // Any kind of declaration will do, whichever the DOM's own is, as TypeScript doesn't say when the
+  // two don't go together. AbortController is one the runtime's own table has.
+  describe('oneTheModuleDeclaresItself', () => {
+    const names = [
+      ['requestAnimationFrame', 'requestAnimationFrame(() => {})'],
+      ['MessageChannel', 'new MessageChannel()'],
+      ['AbortController', 'new AbortController()'],
+    ] as const
+    const kinds = [
+      (name: string) => `declare var ${name}: any`,
+      (name: string) => `declare const ${name}: any`,
+      (name: string) => `declare function ${name}(go: () => void): number`,
+      (name: string) => `declare class ${name} {}`,
+      (name: string) => `export {}\ndeclare global {\n  var ${name}: any\n}`,
+    ]
+    test.each(names.flatMap(([name, use]) => kinds.map(kind => [kind(name), use] as const)))(
+      '%s',
+      async (declared, use) => {
+        const files = { ...web, 'src/globals.d.ts': `${declared}\n` }
+        assert.deepEqual(await refused(`${usesWeb}${use}`, files), [])
+      },
+    )
+
+    // One in a file that's a module is only that file's, and says nothing about globalThis.
+    test('butNotOneThatOnlyItsOwnFileHas', async () => {
+      const own = 'export {}\ndeclare var requestAnimationFrame: any\n'
+      const files = { ...web, 'src/globals.d.ts': own }
+      assert.deepEqual(await refused(`${usesWeb}requestAnimationFrame(() => {})`, files), [
+        'src/module.tsx:3:1 requestAnimationFrame',
+      ])
+    })
   })
 })

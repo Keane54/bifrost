@@ -172,8 +172,8 @@ struct SlackMessageTests {
         #expect(SlackMessage(wire: message.wire) == message)
         let channel = SlackChannel(id: SlackFixtures.channel, name: "general")
         #expect(SlackChannel(wire: channel.wire) == channel)
-        let direct = WireValue.object(["id": .string("D0123ABCD"), "name": .string("a")])
-        #expect(SlackChannel(wire: direct) == nil)
+        let named = WireValue.object(["id": .string("general"), "name": .string("a")])
+        #expect(SlackChannel(wire: named) == nil)
     }
 
     // R3: a page is cut to fit the host's line. A channel's keeps its newest messages, and a
