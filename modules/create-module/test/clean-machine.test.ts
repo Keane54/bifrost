@@ -34,126 +34,26 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import type { TestContext } from 'vitest'
 import { afterAll, beforeAll, describe, inject, onTestFinished, test } from 'vitest'
-
-import type { Tarballs } from '../../test/pack-first.ts'
 
 import { scaffold } from '../src/scaffold.ts'
 import { FRAMEWORK, packageManager, versions } from '../src/versions.ts'
+import {
+  attempt,
+  couldntReachTheRegistry,
+  environment,
+  lacksOfflineMetadata,
+  run,
+  scaffoldFrom,
+  tarballs,
+  tempRoot,
+} from './packed-module.ts'
 
 const workspace = join(import.meta.dirname, '..', '..')
-const closed = 'http://127.0.0.1:9'
-
-// The test's own environment, less anything that would change how pnpm or the module's test
-// runs: the settings pnpm hands its scripts, a proxy bypass, node:test's marker, and Vitest's own
-// variables, which would have the module's own Vitest run as part of this one. Then the closed
-// proxy, and a user config of nothing for pnpm (its .npmrc and its own config folder) and for
-// npm.
-function environment(root: string): NodeJS.ProcessEnv {
-  const config = join(root, 'config')
-  mkdirSync(config, { recursive: true })
-  writeFileSync(join(config, 'npmrc'), '')
-  const env: NodeJS.ProcessEnv = Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([key]) =>
-        !/^(npm_|pnpm_config_|no_proxy$|node_test_context$|vitest|xdg_config_home$)/i.test(key),
-    ),
-  )
-  return Object.assign(env, {
-    pnpm_config_proxy: closed,
-    pnpm_config_https_proxy: closed,
-    pnpm_config_fetch_retries: '0',
-    npm_config_userconfig: join(config, 'npmrc'),
-    npm_config_globalconfig: join(config, 'npmrc'),
-    XDG_CONFIG_HOME: config,
-  })
-}
-
-function tempRoot(t: TestContext): string {
-  const root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
-  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-  return root
-}
-
-const missingMetadata =
-  '\npnpm has no metadata for a package the module needs. Run pnpm --dir modules seed-offline ' +
-  'once with the network, as check.sh does, and try again.'
-
-// pnpm 12 says an offline install has no metadata in one of two ways: with the NO_OFFLINE_META
-// code, or as "Failed to resolve <package> in package mirror <cache file>", which is what a GitHub
-// runner got. It wraps long lines, so the spaces are evened out before the match.
-function lacksOfflineMetadata(output: string): boolean {
-  const flat = output.replace(/\s+/g, ' ')
-  return /NO_OFFLINE_META|Failed to resolve \S+ in package mirror/.test(flat)
-}
-
-// The same goes for a fetch through the closed proxy: here pnpm names the refused connection, but
-// on a GitHub runner it only says it couldn't send the request for the registry's URL.
-function couldntReachTheRegistry(output: string): boolean {
-  const flat = output.replace(/\s+/g, ' ')
-  const refused = /Connection refused|ECONNREFUSED/
-  const unsent = /error sending request for url \(https:\/\/registry\./
-  return refused.test(flat) || unsent.test(flat)
-}
-
-// Runs a command and gives back how it went, rather than failing the test.
-async function attempt(
-  command: string,
-  args: string[],
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-): Promise<{ ok: boolean; stdout: string; output: string }> {
-  try {
-    const { stdout, stderr } = await promisify(execFile)(command, args, {
-      cwd,
-      env,
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return { ok: true, stdout, output: `${stdout}${stderr}` }
-  } catch (error) {
-    const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string }
-    return { ok: false, stdout, output: `${stdout}${stderr}` }
-  }
-}
-
-async function run(
-  command: string,
-  args: string[],
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-): Promise<string> {
-  const done = await attempt(command, args, cwd, env)
-  if (!done.ok) {
-    const hint = lacksOfflineMetadata(done.output) ? missingMetadata : ''
-    assert.fail(`${command} ${args.join(' ')} failed in ${cwd}:\n${done.output}${hint}`)
-  }
-  return done.stdout
-}
 
 // The framework and the scaffold as npm would get them, which test/pack-first.ts packs once for
 // the run, before any test starts.
-function packedPackages(): Pick<Tarballs, 'framework' | 'create'> {
-  const { framework, create, printed } = inject('packed')
-  const more = printed.trim().split('\n').slice(2)
-  assert.ok(framework.endsWith('module-framework-0.0.0.tgz') && more.length === 0, printed)
-  assert.ok(create.endsWith('create-module-0.0.0.tgz'), printed)
-  return { framework, create }
-}
-
-// A module made in the folder given from the packed scaffold, pinning the packed framework. dlx
-// needs nothing from the cache for a tarball with no dependencies, so it gets one of its own here,
-// which goes with the root rather than leaving an entry behind on each run.
-async function scaffoldFrom(
-  packed: { framework: string; create: string },
-  root: string,
-  folder: string,
-  env: NodeJS.ProcessEnv,
-): Promise<void> {
-  const dlx = ['dlx', `file:${packed.create}`, folder, '--framework', `file:${packed.framework}`]
-  await run('pnpm', dlx, root, { ...env, pnpm_config_cache_dir: join(root, 'dlx-cache') })
-}
+const packedPackages = () => tarballs(inject('packed'))
 
 test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000 }, async t => {
   const root = tempRoot(t)
@@ -249,7 +149,7 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   // (module-compiler-sdk.test.ts), so the probe runs them against the older one only.
   const saved = JSON.parse(readFileSync(join(folder, 'bifrost-module.json'), 'utf8'))
   const reason = 'Reads the channels you choose.'
-  const permissions = [...saved.permissions, { id: 'slack-read', reason }]
+  const permissions = [{ id: 'slack-read', reason }]
   const permitted = join(folder, 'permitted.json')
   writeFileSync(permitted, JSON.stringify({ ...saved, permissions }))
   const probe = join(root, 'compiler-check.ts')
@@ -405,11 +305,7 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
     .update(readFileSync(join(dist, 'module.js')))
     .digest('hex')
   assert.equal(built.codeSha256, hash)
-  // The compiler stays in the build tools: nothing of it reaches the bundle the host runs.
-  const code = readFileSync(join(dist, 'module.js'), 'utf8')
-  for (const marker of ['typescript', 'useCaseSensitiveFileNames']) {
-    assert.equal(code.toLowerCase().includes(marker.toLowerCase()), false, marker)
-  }
+  holdsNoTools(folder)
 
   // analyze gives module.js's real size, the one the build wrote, and estimates for React, the
   // framework and the module's own code that add up to it.
@@ -435,6 +331,26 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   // inotify. Either finds the edit, and if both missed it, dev's one-second poll of every watched
   // file's lstat, which is the same on every system, would find it a second later.
   await devBuildsAndRebuilds(folder, env)
+})
+
+// The compiler, inspect's reference and the recipes stay in the build tools: nothing of them
+// reaches the bundle the host runs.
+function holdsNoTools(folder: string): void {
+  const code = readFileSync(join(folder, 'dist', 'module.js'), 'utf8').toLowerCase()
+  const markers = ['typescript', 'useCaseSensitiveFileNames', 'referenceVersion', 'covers:']
+  for (const marker of markers) assert.equal(code.includes(marker.toLowerCase()), false, marker)
+}
+
+// The other starter, which the scaffold only gives when it's asked for by name.
+test('theNotesStarterTestsAndBuildsOutsideTheRepo', { timeout: 120_000 }, async t => {
+  const root = tempRoot(t)
+  const env = environment(root)
+  const folder = join(root, 'my-notes')
+  await scaffoldFrom(packedPackages(), root, folder, env, ['--starter', 'notes'])
+  await run('pnpm', ['install', '--offline'], folder, env)
+  await run('pnpm', ['lint'], folder, env)
+  assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}1 passed \(1\)/)
+  holdsNoTools(folder)
 })
 
 // Runs the module's bifrost-module dev with --json until it has built twice, the second time after

@@ -1,9 +1,10 @@
 # {{name}}
 
-A Bifrost module, made with `pnpm create @bifrost-modules/module`. It has one panel with a note you
-can save, and a Summarise button that asks an AI model for a one-line summary of it as a module
-job. The code is in `src/module.tsx`, its test in `test/module.test.ts`, and `bifrost-module.json`
-says what it is and which permissions it asks for.
+{{about}}
+
+It's a Bifrost module, made with `pnpm create @bifrost-modules/module`. The code is in
+`src/module.tsx`, its test in `test/module.test.ts`, and `bifrost-module.json` says what it is and
+which permissions it asks for.
 
 Bifrost only runs the module while one of its panels is open, minimised ones and back tabs
 included. When the last one closes the module stops, timers and all, so it can't do anything in the
@@ -40,10 +41,7 @@ background, and it starts again from the top when a panel opens.
 In Bifrost Dev, tick Developer mode in Settings > Modules, then use Load from folder… and pick the
 `dist` folder. A module loaded from its folder like this reloads whenever you build, as Bifrost
 watches its built files. With Use sample data on, Bifrost answers the module's calls from
-`sample-data.json`, so you can try it without real storage or module jobs.
-
-The module asks only for `llm-jobs`, so a Summarise waits until you press Refresh in the panel's
-title bar.
+`sample-data.json`, so you can try it without touching anything real.
 
 ## Installing it
 

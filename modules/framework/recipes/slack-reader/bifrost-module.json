@@ -1,0 +1,10 @@
+{
+  "id": "slack-reader",
+  "name": "Slack reader",
+  "version": "0.1.0",
+  "framework": 1,
+  "panels": [{ "id": "main", "title": "Slack reader", "icon": "message-square" }],
+  "permissions": [
+    { "id": "slack-read", "reason": "To show the newest messages in the channel you pick." }
+  ]
+}

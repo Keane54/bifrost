@@ -33,11 +33,14 @@ function Notes() {
       <Stack gap={8}>
         <TextField label="Note" placeholder="Write a note" value={note} onChange={setDraft} />
         <Row gap={8}>
-          <Button label="Save" style="primary" onPress={() => save(note)} />
+          <Button style="primary" onPress={() => save(note)}>
+            Save
+          </Button>
           <Button
-            label="Summarise"
             onPress={() => job.run({ prompt: 'Summarise this note in one sentence.', input: note })}
-          />
+          >
+            Summarise
+          </Button>
         </Row>
         <Text tone="dim">
           Summarise sends your note to an AI model as a short job, and it waits until you press

@@ -61,8 +61,8 @@ function pack(out: string): Tarballs {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 16 * 1024 * 1024,
-      // It builds and packs both packages in about 3 s on a quiet machine, so a minute only stops
-      // a hang, as it did in the packages test's own hook before.
+      // It builds both packages, checks the recipes and packs in about 7 s on a quiet machine, so a
+      // minute only stops a hang, as it did in the packages test's own hook before.
       timeout: 60_000,
     },
   )

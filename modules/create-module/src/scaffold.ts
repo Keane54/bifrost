@@ -1,12 +1,17 @@
-// Makes a new module's folder: the template's files, and a package.json and bifrost-module.json
-// with the module's id and name in. Everything is checked before anything is written, so a
-// refusal leaves the disk as it was, and a write that fails part way takes out the folder the
-// scaffold made. It doesn't run pnpm install or git init, as those are the author's to run.
+// Makes a new module's folder: the template's files, a starter's code, test and sample data, and a
+// package.json and bifrost-module.json with the module's id and name in. Everything is checked
+// before anything is written, so a refusal leaves the disk as it was, and a write that fails part
+// way takes out the folder the scaffold made. It doesn't run pnpm install or git init, as those
+// are the author's to run.
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 import { FRAMEWORK, packageManager, versions } from './versions.ts'
+
+// What a module can start from, the default first. Each is one of the framework's recipes, which
+// tools/starters.ts copies into template/starters/ when this package is built.
+export const starters = ['minimal', 'notes'] as const
 
 export interface ScaffoldOptions {
   // Where the module goes, as the author typed it, which has to be a new or an empty folder.
@@ -15,6 +20,8 @@ export interface ScaffoldOptions {
   id?: string
   // The module's name, made from the id when it's left out, so hello-module is "Hello module".
   name?: string
+  // The starter to copy, minimal when it's left out.
+  starter?: string
   // The framework's version in the module's package.json: this package's own version for a
   // release, or a file: spec when trying a framework that hasn't been released.
   framework: string
@@ -267,6 +274,15 @@ function destination(path: string): string {
   return join(renamed, ...rest)
 }
 
+// Every file under a folder, by its path from there, less Finder's .DS_Store, which can turn up in
+// a checkout's template and is no part of a module.
+async function filesIn(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+  return entries
+    .filter(entry => entry.isFile() && entry.name !== '.DS_Store')
+    .map(entry => relative(folder, join(entry.parentPath, entry.name)))
+}
+
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 
 // An error from the disk, which carries the code Node gives it, such as ENOTDIR.
@@ -297,26 +313,36 @@ export async function scaffold(options: ScaffoldOptions): Promise<Scaffolded> {
   const folder = resolve(options.folder)
   const { id, name } = check(options, folder)
   const template = resolve(options.template ?? ownTemplate)
+  const starter = join(template, 'starters', options.starter ?? starters[0])
   // The top folder mkdir made, if it made any, which is the one thing a failed write may remove.
   let made: string | undefined
   try {
     made = await mkdir(folder, { recursive: true })
-    const entries = await readdir(template, { recursive: true, withFileTypes: true })
-    for (const entry of entries) {
-      // Finder's .DS_Store can turn up in a checkout's template, and it's no part of a module.
-      if (!entry.isFile() || entry.name === '.DS_Store') continue
-      const from = join(entry.parentPath, entry.name)
-      const path = from.slice(template.length + 1)
-      const to = join(folder, destination(path))
-      // Only the README names the module, as its code reads the name from the manifest. The
-      // function keeps a $ in the name as it is, where a replacement string would read it.
-      const text = await readFile(from, 'utf8')
+    const shared = (await filesIn(template)).filter(path => path.split(sep)[0] !== 'starters')
+    // The starter's README and manifest go into the module's own below.
+    const own = (await filesIn(starter)).filter(
+      path => path !== 'README.md' && path !== 'bifrost-module.json',
+    )
+    for (const from of [
+      ...shared.map(path => ({ root: template, path })),
+      ...own.map(path => ({ root: starter, path })),
+    ]) {
+      const to = join(folder, destination(from.path))
       await mkdir(dirname(to), { recursive: true })
-      await writeFile(to, path === 'README.md' ? text.replaceAll('{{name}}', () => name) : text)
+      await writeFile(to, await readFile(join(from.root, from.path), 'utf8'))
     }
+    // Only the README names the module, as its code reads the name from the manifest. The functions
+    // keep a $ in the text as it is, where a replacement string would read it.
+    const about = (await readFile(join(starter, 'README.md'), 'utf8')).trim()
+    const readme = await readFile(join(folder, 'README.md'), 'utf8')
+    const written = readme.replace('{{about}}', () => about).replace('{{name}}', () => name)
+    await writeFile(join(folder, 'README.md'), written)
+    const manifest: StarterManifest = JSON.parse(
+      await readFile(join(starter, 'bifrost-module.json'), 'utf8'),
+    )
     await writeFile(join(folder, 'package.json'), json(packageJSON(id, options.framework)))
     await writeFile(join(folder, 'biome.json'), json(biomeJSON()))
-    await writeFile(join(folder, 'bifrost-module.json'), json(moduleManifest(id, name)))
+    await writeFile(join(folder, 'bifrost-module.json'), json(moduleManifest(manifest, id, name)))
   } catch (error) {
     if (!isDiskError(error)) throw error
     const failed = `Couldn't write the module to ${options.folder}: ${reasonFor(error)}.`
@@ -370,6 +396,12 @@ function check(options: ScaffoldOptions, folder: string): { id: string; name: st
   } catch (error) {
     if (!isDiskError(error)) throw error
     throw new ScaffoldError(`Couldn't read ${options.folder}: ${reasonFor(error)}.`)
+  }
+  const { starter } = options
+  if (starter !== undefined && !starters.some(each => each === starter)) {
+    throw new ScaffoldError(
+      `There's no starter called "${starter}", so pick ${starters.join(' or ')}.`,
+    )
   }
   const id = options.id ?? basename(folder)
   if (!isModuleID(id)) throw new ScaffoldError(badIDText(id, options.id === undefined))
@@ -450,15 +482,15 @@ function biomeJSON() {
   }
 }
 
-// The manifest of a new module, which the tests also check with the framework's checkManifest.
-export function moduleManifest(id: string, name: string) {
-  return {
-    id,
-    name,
-    version: '0.1.0',
-    framework: 1,
-    panels: [{ id: 'main', title: name, icon: 'list' }],
-    permissions: [{ id: 'llm-jobs', reason: 'Summarises your note when you press Summarise.' }],
-    suggests: { model: 'haiku', dailyCap: 20 },
-  }
+export interface StarterManifest {
+  id: string
+  name: string
+  panels: { id: string; title: string }[]
+}
+
+// The manifest of a new module, which the tests also check with the framework's checkManifest: its
+// starter's, under the module's own id and name, with the name as the title of its one panel.
+export function moduleManifest(starter: StarterManifest, id: string, name: string) {
+  const panels = starter.panels.map(panel => ({ ...panel, title: name }))
+  return { ...starter, id, name, panels }
 }

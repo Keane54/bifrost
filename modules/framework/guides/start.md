@@ -19,6 +19,12 @@ module", and `--id` and `--name` set either one yourself. It doesn't run `git in
 you're ready, and commit `pnpm-lock.yaml` with the rest, as the release workflow installs exactly
 what's in it.
 
+It starts from one panel with a count that's still there next time, which is about as small as a
+module gets. `--starter notes` starts from a bigger one, a note you can save and a Summarise button
+that asks an AI model for a one-line summary. Both are recipes, whole modules that come with the
+framework, tests and all, and there's one that reads Slack and one that watches your plan's usage
+too.
+
 ## What's in it
 
 | File | What it is |
@@ -86,5 +92,6 @@ Refresh to wait for.
 
 ## Next
 
-`pnpm exec bifrost-module inspect recipe` has small modules to copy from, and `inspect guide` has
+`pnpm exec bifrost-module inspect recipe` lists the recipes, and a recipe and a file after it, as in
+`inspect recipe slack-reader src/module.tsx`, prints one to copy from. Then `inspect guide` has
 the rest of these guides.

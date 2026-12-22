@@ -3,13 +3,16 @@
 // job, pnpm pack-all and the tests run it. --out picks the folder, which is .build/npm at the top
 // of the repo when it's left out, worked out from this file rather than the current folder. Each
 // package's lib/ goes before the build, as tsc never removes a file, and a package ships all of
-// lib/, so a file left from an older build or a deleted source can't end up on npm.
+// lib/, so a file left from an older build or a deleted source can't end up on npm. Every recipe
+// has to build and pass its tests first, or nothing's packed.
 //
 // Usage: node scripts/pack.ts [--out <folder>]
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+
+import { checkRecipes } from './recipes.ts'
 
 const workspace = resolve(import.meta.dirname, '..')
 const packages = ['framework', 'create-module']
@@ -26,6 +29,7 @@ for (const folder of packages) {
   rmSync(join(workspace, folder, 'lib'), { recursive: true, force: true })
 }
 run(['build'], workspace)
+await checkRecipes()
 for (const folder of packages) {
   const root = join(workspace, folder)
   run(['pack', '--pack-destination', out], root)

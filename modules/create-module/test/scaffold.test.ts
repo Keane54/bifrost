@@ -36,6 +36,7 @@ import {
   reservedNameText,
   ScaffoldError,
   scaffold,
+  starters,
 } from '../src/scaffold.ts'
 import { FRAMEWORK, isTooOld, packageManager, versions } from '../src/versions.ts'
 
@@ -43,7 +44,10 @@ const createModule = join(import.meta.dirname, '..')
 const workspace = join(createModule, '..')
 const main = join(createModule, 'src', 'main.ts')
 
+const recipes = join(workspace, 'framework', 'recipes')
+
 const readJSON = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
+const minimal = readJSON(join(recipes, 'minimal', 'bifrost-module.json'))
 
 function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), 'create-module-'))
@@ -99,11 +103,8 @@ test('theIdComesFromTheFolderName', async t => {
     name: 'Hello module',
     version: '0.1.0',
     framework: 1,
-    panels: [{ id: 'main', title: 'Hello module', icon: 'list' }],
-    permissions: [{ id: 'llm-jobs', reason: 'Summarises your note when you press Summarise.' }],
-    suggests: { model: 'haiku', dailyCap: 20 },
+    panels: [{ id: 'main', title: 'Hello module', icon: 'puzzle' }],
   })
-  checkManifest(manifest)
   assert.equal(readJSON(join(made.folder, 'package.json')).name, 'bifrost-module-hello-module')
   const readme = readFileSync(join(made.folder, 'README.md'), 'utf8')
   assert.equal(readme.split('\n')[0], '# Hello module')
@@ -114,13 +115,49 @@ test('theIdComesFromTheFolderName', async t => {
   for (const [from, to] of [
     ['gitignore', '.gitignore'],
     ['github/workflows/release.yml', '.github/workflows/release.yml'],
-    ['src/module.tsx', 'src/module.tsx'],
-    ['test/module.test.ts', 'test/module.test.ts'],
-    ['sample-data.json', 'sample-data.json'],
+    ['pnpm-workspace.yaml', 'pnpm-workspace.yaml'],
+    ['tsconfig.json', 'tsconfig.json'],
   ] as const) {
     const copied = readFileSync(join(made.folder, to), 'utf8')
     assert.equal(copied, readFileSync(join(template, from), 'utf8'), to)
   }
+})
+
+// Each starter is a recipe, so a module made from one has that recipe's code, test and sample data
+// as they are, its manifest under the module's own id and name, and what it does in the README,
+// without the front matter only inspect reads. Everything else is the same whichever it is.
+test('aStarterIsItsRecipeUnderTheModulesOwnName', async t => {
+  assert.deepEqual(starters, ['minimal', 'notes'])
+  const root = tempFolder(t)
+  const files: string[][] = []
+  for (const starter of starters) {
+    const folder = join(root, starter)
+    await scaffold({ folder, id: 'my-module', name: 'My module', framework: '1.4.0', starter })
+    files.push(filesIn(folder))
+    const recipe = join(recipes, starter)
+    for (const file of ['src/module.tsx', 'test/module.test.ts', 'sample-data.json']) {
+      const copied = readFileSync(join(folder, file), 'utf8')
+      assert.equal(copied, readFileSync(join(recipe, file), 'utf8'), `${starter}: ${file}`)
+    }
+    const theirs = readJSON(join(recipe, 'bifrost-module.json'))
+    const manifest = readJSON(join(folder, 'bifrost-module.json'))
+    const panels = [{ ...theirs.panels[0], title: 'My module' }]
+    assert.deepEqual(manifest, { ...theirs, id: 'my-module', name: 'My module', panels })
+    checkManifest(manifest)
+
+    const readme = readFileSync(join(folder, 'README.md'), 'utf8')
+    const [, about = ''] = readFileSync(join(recipe, 'README.md'), 'utf8').split(/^# .+\n\n/m)
+    assert.ok(about !== '' && readme.startsWith(`# My module\n\n${about}`), readme)
+    assert.doesNotMatch(readme, /\{\{|^summary:/m)
+  }
+  assert.deepEqual(files[0], files[1])
+
+  const folder = join(root, 'other')
+  await assert.rejects(
+    scaffold({ folder, framework: '1.4.0', starter: 'slack-reader' }),
+    refusal('There\'s no starter called "slack-reader", so pick minimal or notes.'),
+  )
+  assert.equal(existsSync(folder), false)
 })
 
 test('aFolderThatCantBeAnIdAsksForOne', async t => {
@@ -247,7 +284,7 @@ test('aWriteThatFailsPartWayTakesOutOnlyTheFolderItMade', async t => {
   // their own modes don't stop that.
   const template = join(root, 'template')
   cpSync(join(createModule, 'template'), template, { recursive: true })
-  const locked = join(template, 'src', 'module.tsx')
+  const locked = join(template, 'starters', 'minimal', 'src', 'module.tsx')
   chmodSync(locked, 0o000)
   const folder = join(root, 'new', 'hello-module')
   await assert.rejects(
@@ -359,12 +396,15 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
       if (error instanceof ScaffoldError) return false
       throw error
     }
-    assert.deepEqual(readJSON(join(folder, 'bifrost-module.json')), moduleManifest(id, name))
+    assert.deepEqual(
+      readJSON(join(folder, 'bifrost-module.json')),
+      moduleManifest(minimal, id, name),
+    )
     return true
   }
   const frameworkTakes = (id: string, name: string) => {
     try {
-      checkManifest(moduleManifest(id, name))
+      checkManifest(moduleManifest(minimal, id, name))
       return true
     } catch (error) {
       if (error instanceof ManifestError) return false
@@ -579,6 +619,9 @@ test('theCommandMakesTheModuleAndSaysWhatsNext', t => {
     [readJSON(join(out, 'other', 'bifrost-module.json')).id, named.stdout.split('.')[0]],
     ['notes', 'Made My notes in other'],
   )
+  const notes = runMain(['jotter', '--starter', 'notes', '--framework', 'x'], out)
+  assert.equal(notes.status, 0, notes.stderr)
+  assert.equal(readJSON(join(out, 'jotter', 'bifrost-module.json')).permissions[0].id, 'llm-jobs')
   const refused = runMain(['hello-module', '--framework', 'x'], out)
   assert.equal(refused.status, 1)
   assert.equal(
@@ -589,7 +632,9 @@ test('theCommandMakesTheModuleAndSaysWhatsNext', t => {
 
 test('theCommandPrintsItsUsageForAnythingElse', t => {
   const out = tempFolder(t)
-  const usage = 'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]\n'
+  const usage =
+    'Usage: pnpm create @bifrost-modules/module <folder> [--starter minimal|notes] ' +
+    '[--id <id>] [--name <name>]\n'
   for (const args of [[], ['one', 'two'], ['hello-module', '--force'], ['hello-module', '--id']]) {
     const done = runMain(args, out)
     assert.deepEqual([done.status, done.stderr, done.stdout], [2, usage, ''], args.join(' '))

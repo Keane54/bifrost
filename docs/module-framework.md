@@ -16,6 +16,13 @@ formats all of it and keeps its imports sorted, except in the framework's two in
 exports set the order the SDK's modules load in, and `biome ci` checks both. The framework and the
 scaffold go to npm from Bifrost's Release workflow, as [`release.md`](release.md) explains.
 
+The recipes are in `modules/framework/recipes`, each a folder with a `README.md`, a manifest, sample
+data, `src` and `test`. Their README's front matter is what `inspect` lists and searches, so its
+`uses` has to name things `inspect` knows. `pnpm --dir modules build` copies minimal and notes into
+the scaffold's `template/starters`, so change them in `recipes` and build again. People and agents
+copy a recipe as it is, so packing builds each one and runs its tests first and stops if one fails
+or is skipped, and `node modules/scripts/recipes.ts <recipe>` does the same for one after a build.
+
 The calls themselves are described in `modules/protocol`, one JSON spec for each capability, and
 the files in the framework's `src/client/generated` and `src/testing/generated` are written from
 those specs, along with Heimdall's side in Swift. To change a call, change its spec and run

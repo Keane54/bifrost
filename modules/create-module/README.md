@@ -6,11 +6,12 @@ Makes a new Bifrost module that's ready to build, test and release:
 pnpm create @bifrost-modules/module my-module
 ```
 
-The folder has to be new or empty. You get a module with one panel, where you can save a note and
-press Summarise for a one-line summary from a module job, plus a test that runs it the way Bifrost
-does, sample data to try it with and a GitHub workflow that releases it when you push a version
-tag. The id comes from the folder's name unless you pass `--id`, and the name comes from the id
-unless you pass `--name`:
+The folder has to be new or empty. You get a module with one panel, a count that's still there
+next time, plus a test that runs it the way Bifrost does, sample data to try it with and a GitHub
+workflow that releases it when you push a version tag. `--starter notes` gives you a note you can
+save and a Summarise button that asks a module job for a one-line summary instead. The id comes
+from the folder's name unless you pass `--id`, and the name comes from the id unless you pass
+`--name`:
 
 ```sh
 pnpm create @bifrost-modules/module notes --id my-notes --name "My notes"

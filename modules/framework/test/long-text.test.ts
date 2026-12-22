@@ -40,9 +40,9 @@ async function draw(jsx: string, options: Partial<RunOptions> = {}) {
 const textIn = (node: ShownNode) => node.children.join('')
 const cutTo = (units: number) => `${'a'.repeat(units - 1)}\u{2026}`
 
-test('theScaffoldShowsALongAnswer', async () => {
-  const template = join(import.meta.dirname, '..', '..', 'create-module', 'template')
-  const code = await bundle(readFileSync(join(template, 'src', 'module.tsx'), 'utf8'))
+test('theNotesStarterShowsALongAnswer', async () => {
+  const notes = join(import.meta.dirname, '..', 'recipes', 'notes', 'src', 'module.tsx')
+  const code = await bundle(readFileSync(notes, 'utf8'))
   const text = 'Nine letters. '.repeat(700).slice(0, 9_000)
   const answer = sampleAnswers({ version: 1, calls: { 'llm.job': { text } } })
   const permissions = [{ id: 'llm-jobs', reason: 'Summarises the note.' }]
