@@ -461,6 +461,8 @@ test('aModuleWithItsLockfileInstallsFromASeededStoreAlone', { timeout: 120_000 }
 
   await run('pnpm', install, folder, scratch)
   assert.equal(readFileSync(lockfile, 'utf8'), locked)
+  // Once it's installed the module has its own files, so its test and build do without the store.
+  rmSync(store, { recursive: true })
   assert.match(await run('pnpm', ['test'], folder, scratch), /Test Files {2}1 passed \(1\)/)
   await run('pnpm', ['build'], folder, scratch)
   assert.ok(existsSync(join(folder, 'dist', 'module.js')))
