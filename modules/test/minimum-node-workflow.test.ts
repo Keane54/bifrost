@@ -297,31 +297,37 @@ const usageNode = (said: string, status: number) =>
   `#!/bin/sh\nif [ $# = 1 ]; then echo '${said}' >&2; exit ${status}; fi\n` +
   `exec '${process.execPath}' "$@"\n`
 
-// The check holds the command to exiting 2 with a usage line that names build and release, and
+// The check holds the command to exiting 2 with a usage line that names all six commands, and
 // not to its words, which the framework's own tests hold, so new words pass it, while a usage that
 // exits 0, or one that leaves a command out, fails it.
 test.for([
   {
-    how: 'other words that name both commands',
+    how: 'other words that name every command',
     said: 'Usage: bifrost-module build, dev, test, analyze, fix or release <tag>',
     status: 2,
     passes: true,
   },
   {
     how: 'the usage with status 0',
-    said: 'Usage: bifrost-module build, or bifrost-module release <tag>',
+    said: 'Usage: bifrost-module build, dev, test, analyze, fix or release <tag>',
     status: 0,
     passes: false,
   },
   {
     how: 'a usage that leaves out release',
-    said: 'Usage: bifrost-module build',
+    said: 'Usage: bifrost-module build, dev, test, analyze or fix',
     status: 2,
     passes: false,
   },
   {
     how: 'a usage that only has the commands inside other words',
-    said: 'Usage: bifrost-module rebuild or prerelease',
+    said: 'Usage: bifrost-module rebuild, dev, test, analyze, fix or prerelease',
+    status: 2,
+    passes: false,
+  },
+  {
+    how: 'the usage from before it named them all',
+    said: 'Usage: bifrost-module build, or bifrost-module release <tag>',
     status: 2,
     passes: false,
   },

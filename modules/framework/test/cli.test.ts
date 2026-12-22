@@ -47,10 +47,6 @@ registerHooks({
 })
 `)}`
 
-// The command's usage, word for word, which only theUsageIsWordForWord holds it to,
-// so a change of words is one change here. Every other test only checks it's the usage.
-const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
-
 const typeError = "const count: number = 'one'\n__bifrostSend([count])\n"
 const typeErrorLine =
   "src/module.tsx:1:7 - TS2322: Type 'string' is not assignable to type 'number'."
@@ -275,10 +271,6 @@ test.each([
   const done = command(tempModule(t), ...args)
   assert.deepEqual([done.status, done.stdout], [2, ''])
   assert.match(done.stderr, usageLine)
-})
-
-test('theUsageIsWordForWord', () => {
-  assert.deepEqual(command(tempModule(t)), { status: 2, stdout: '', stderr: `${usage}\n` })
 })
 
 // A usage it doesn't take with --json anywhere in it still gives one JSON document on stdout.

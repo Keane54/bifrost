@@ -393,6 +393,21 @@ export interface FixReport {
   readonly findings?: readonly Finding[]
   // false for an apply that wrote its change but whose check after the write couldn't be shown.
   readonly verified?: boolean
+  readonly [detail: string]: unknown
+}
+
+// What a fix that's already in place says, by what gives the module that revision already: its own
+// requires, a permission it needs, or the baseline. It's undefined for any other fix.
+export function alreadyInPlace(
+  report: { readonly outcome: string; readonly [detail: string]: unknown },
+  options: FormatOptions = {},
+): string | undefined {
+  const { outcome, reason, capability, minimum, source, permission } = report
+  if (outcome !== 'unchanged' || reason !== 'guaranteed') return undefined
+  const has = `${titleOf(String(capability), options)} ${minimum}`
+  if (source === 'requires') return `This module already requires ${has}.`
+  if (source === 'permission') return `${permission} already guarantees ${has}.`
+  return `Every Bifrost that runs modules has ${has}.`
 }
 
 // The refusals the diagnostics that come with them explain: the preview's BF-CAP-002 for a
@@ -406,7 +421,8 @@ const explained = new Set(['unsupported', 'unresolved'])
 // as the cause, and such a refusal reads as nothing until its own words are approved. A file
 // outside the module's view that the check read always shows, as nothing else of it can. An apply
 // that wrote its change but couldn't verify it says so first, naming each file it wrote, as every
-// change it lists went to disk.
+// change it lists went to disk. One that's already in place says so on stdout, where the diff would
+// have been.
 export function formatFix(
   report: FixReport,
   options: FormatOptions = {},
@@ -415,13 +431,14 @@ export function formatFix(
     .map(formatDiff)
     .filter(diff => diff !== '')
     .join('\n')
+  const already = alreadyInPlace(report, options)
   const explains = report.outcome !== 'refused' || explained.has(String(report.refusal))
   const diagnostics = explains ? report.diagnostics : []
   const shown = formatText({ diagnostics, findings: report.findings ?? [] }, options)
   const written = (report.changes ?? []).map(change => change.file)
   const unverified = report.outcome === 'applied' && report.verified === false && written.length > 0
   const err = unverified ? [updatedUnverified(written), shown].filter(Boolean).join('\n') : shown
-  return { out, err }
+  return { out: already ?? out, err }
 }
 
 // A change to a file as a unified diff, with three lines of context around each run of changed

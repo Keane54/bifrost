@@ -12,6 +12,7 @@ import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { unmeetable } from '../src/build/compiler/requirements.ts'
 import type { Finding, Report } from '../src/format.ts'
 import {
+  alreadyInPlace,
   buildFailed,
   formatDiff,
   formatFix,
@@ -751,7 +752,6 @@ const unmetLine =
 test.each([
   { what: 'a plan', report: { outcome: 'planned', changes: [changed] }, out: diffOut, err: true },
   { what: 'an apply', report: { outcome: 'applied', changes: [changed] }, out: diffOut, err: true },
-  { what: 'nothing to change', report: { outcome: 'unchanged' }, out: '', err: true },
   {
     what: 'a stale plan',
     report: { outcome: 'refused', refusal: 'stale-plan' },
@@ -779,6 +779,34 @@ test.each([
 ])('fix prints for $what', ({ report, out, err }) => {
   const printed = formatFix({ ...report, diagnostics: [typeError] }, { capabilities })
   assert.deepEqual(printed, { out, err: err ? typeErrorLine : '' })
+})
+
+// A fix that's already in place says so, by what already guarantees the revision, with the module's
+// own diagnostics after it as for any other fix.
+test.each([
+  {
+    source: 'requires',
+    details: { minimum: 3 },
+    line: 'This module already requires Slack 3.',
+  },
+  {
+    source: 'baseline',
+    details: { minimum: 1 },
+    line: 'Every Bifrost that runs modules has Slack 1.',
+  },
+  {
+    source: 'permission',
+    details: { minimum: 3, permission: 'slack-read' },
+    line: 'slack-read already guarantees Slack 3.',
+  },
+])('fix says $source already has it', ({ source, details, line }) => {
+  const fields = { reason: 'guaranteed', capability: 'slack', revision: 1, source, ...details }
+  const report = { outcome: 'unchanged', ...fields }
+  assert.equal(alreadyInPlace(report, { capabilities }), line)
+  assert.deepEqual(formatFix({ ...report, diagnostics: [typeError] }, { capabilities }), {
+    out: line,
+    err: typeErrorLine,
+  })
 })
 
 test('fixPrintsTheBfCap002ThatRefusedAnUnsupportedChange', () => {

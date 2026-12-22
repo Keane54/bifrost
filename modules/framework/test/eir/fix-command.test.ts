@@ -45,8 +45,10 @@ const json = (root: string, ...args: string[]) => {
   return { status: done.status, document: JSON.parse(done.stdout), stderr: done.stderr }
 }
 
+const already = 'Every Bifrost that runs modules has Slack 1.'
 const guaranteed = {
   outcome: 'unchanged',
+  message: already,
   request: { remedy: 'raise-minimum', capability: 'slack', revision: 1 },
   hints: [],
   reason: 'guaranteed',
@@ -56,18 +58,18 @@ const guaranteed = {
   source: 'baseline',
 }
 
-// A revision the module already has changes nothing, so it prints nothing and exits 0, a dry run
-// or an apply, with a plan's id or without one.
+// A revision the module already has changes nothing, so it says so and exits 0, a dry run or an
+// apply, with a plan's id or without one.
 test.each([
   { how: 'a dry run', args: ['--dry-run'] },
   { how: 'an apply', args: ['--apply'] },
   { how: 'an apply with a plan', args: ['--apply', '--plan', planId] },
-])('$how of a revision the module has prints nothing and exits 0', ({ args }) => {
+])('$how of a revision the module has says so and exits 0', ({ args }) => {
   const root = tempModule(t)
   const manifest = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
   assert.deepEqual(command(root, 'fix', '--require', 'slack@1', ...args), {
     status: 0,
-    stdout: '',
+    stdout: `${already}\n`,
     stderr: '',
   })
   assert.deepEqual(json(root, 'fix', '--require', 'slack@1', ...args), {

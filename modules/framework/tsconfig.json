@@ -17,6 +17,7 @@
     "src/eir",
     "src/dev",
     "src/cli.ts",
+    "src/commands.ts",
     "src/format.ts"
   ]
 }

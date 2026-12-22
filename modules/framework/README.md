@@ -56,7 +56,8 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
 
 ## The command
 
-Run it in a module's folder, usually through the module's own scripts:
+Run it in a module's folder, usually through the module's own scripts. `bifrost-module help` lists
+the commands, and `bifrost-module help <command>` says what one of them takes:
 
 - `bifrost-module build` checks `bifrost-module.json` and `sample-data.json` the way Bifrost will,
   type checks the module through its `tsconfig.json`, bundles `src/module.tsx` into one script with
@@ -115,22 +116,22 @@ Run it in a module's folder, usually through the module's own scripts:
 - `bifrost-module fix --require <capability>@<revision>` raises the module's minimum of a
   capability, such as `slack@3`, in `bifrost-module.json`. With `--dry-run` it shows the change as a
   diff and what the type check would find afterwards, and writes nothing. With `--apply` it makes
-  the change, but only if the manifest is still the one it read, and checks the module again. It
-  changes nothing when the module already counts on that revision, and refuses one this SDK can't
-  meet. `--dry-run --json` gives a `planId`, and `--apply --plan <planId>` applies that plan only
-  if nothing it rests on has changed since, which is how an agent or a script applies exactly what
-  it previewed.
+  the change, but only if the manifest is still the one it read, and checks the module again. When
+  the module already counts on that revision it says so and changes nothing, and it refuses one this
+  SDK can't meet. `--dry-run --json` gives a `planId`, and `--apply --plan <planId>` applies that
+  plan only if nothing it rests on has changed since, which is how an agent or a script applies
+  exactly what it previewed.
 
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
 diff. Each finding reads `<file>:<line>:<column> - <code>: <message>`, with what to do about it
-indented underneath, and Bifrost's own checks have stable codes, such as BF-CAP-001 for a call
-the manifest doesn't guarantee or BF-INP-002 for a package the module doesn't declare, which the
-module guide lists. The command exits 0 when it built, released, analysed, planned or applied a
-fix, or found nothing to fix, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it
-doesn't take and 3 when the tools themselves went wrong rather than the module, such as
-TypeScript or Vitest missing, apart from test, which exits with Vitest's own status once Vitest is
-running. With `--json`, stdout holds one JSON document whatever happens, a usage it doesn't take
-included, apart from dev, which gives a line of it for each build.
+indented underneath, and Bifrost's own checks have stable codes, such as BF-CAP-001 for a call the
+manifest doesn't guarantee or BF-INP-002 for a package the module doesn't declare, which the module
+guide lists. The command exits 0 when it built, released, analysed, planned or applied a fix, found
+nothing to fix or gave its help, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it
+doesn't take and 3 when the tools themselves went wrong rather than the module, such as TypeScript
+or Vitest missing, apart from test, which exits with Vitest's own status once Vitest is running.
+With `--json`, stdout holds one JSON document whatever happens, a usage it doesn't take included,
+apart from dev, which gives a line of it for each build.
 
 ## Testing a module
 
