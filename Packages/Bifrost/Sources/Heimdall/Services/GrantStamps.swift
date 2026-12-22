@@ -61,8 +61,9 @@ struct GrantStamps: Sendable {
         throw .system(.remove, path: path, code: errno)
     }
 
-    // Waits until the disk has every delete so far, as until then a power cut can bring the stamp
-    // back. It takes a few milliseconds, so it's never called on the main actor.
+    // Asks the disk to keep every delete so far, and waits for its answer, as until then a power
+    // cut can bring the stamp back. It takes a few milliseconds, so it's never called on the main
+    // actor.
     func sync() throws {
         try syncFolder(folder.path(percentEncoded: false))
     }

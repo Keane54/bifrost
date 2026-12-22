@@ -171,13 +171,13 @@ struct SaveQueueTests {
         }
         #expect(await waitUntil { ends.count == 5 })
         #expect(queue.lastWriteFailed && log.values.count == 1)
-        #expect(await !queue.retryNow())
+        #expect(await queue.retryNow() == nil)
         fails.withLock { $0 = false }
-        #expect(await queue.retryNow())
+        #expect(await queue.retryNow() == 1)
         #expect(ends == Array(repeating: "1 false", count: 6) + ["1 true"])
         #expect(try readSaved(file) == ["number": 3])
         await clock.waitUntilNoSleepers()
-        #expect(await queue.retryNow() && ends.count == 7)
+        #expect(await queue.retryNow() == 1 && ends.count == 7)
     }
 
     // A queue with retries tries the copy before the first save again too, and saves once there is
@@ -231,7 +231,7 @@ struct SaveQueueTests {
         #expect(await queue.saved(2))
         await clock.waitUntilNoSleepers()
         clock.advance(by: .seconds(120))
-        #expect(await queue.retryNow())
+        #expect(await queue.retryNow() == 2)
         #expect(try readSaved(file) == ["number": 2])
     }
 }

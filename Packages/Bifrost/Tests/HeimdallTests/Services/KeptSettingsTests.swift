@@ -2,6 +2,7 @@ import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import Heimdall
@@ -21,6 +22,8 @@ private struct Launches {
     let folder: TemporaryFolder
     let demo: ModuleEntry
     let links = LinkCalls()
+    // The Event log of every launch.
+    let log = Recorder<String>()
     private let made = Recorder<HeimdallCore>()
 
     init(asks: [String], fields: String? = nil) throws {
@@ -39,7 +42,7 @@ private struct Launches {
             supportFolder: support,
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: links.links, clock: ManualClock(), storeLog: Recorder<StoreEvent>(),
-            steps: saves?.steps ?? .system, log: { _ in })
+            steps: saves?.steps ?? .system, log: { [log] in log.record($0) })
         made.record(core)
         let demo = demo
         core.listed = { $0 == demo.id ? demo : nil }
@@ -72,6 +75,34 @@ private struct Launches {
     }
 
     struct NoApproval: Error {}
+}
+
+// A disk that refuses every save until it's let through, and that each sync of the stamps' folder
+// asks at the gate. A sync fails when the disk was failing them as it came to the gate.
+private final class StampDisk: Sendable {
+    let saves = FailingSaves()
+    let gate = TestGate()
+    private let syncs = Mutex((tries: 0, fail: true))
+
+    var tries: Int { syncs.withLock { $0.tries } }
+
+    func failSyncs(_ fail: Bool) { syncs.withLock { $0.fail = fail } }
+
+    var steps: WriteSteps {
+        var steps = saves.steps
+        steps.syncFolder = { [self] path in
+            if URL(filePath: path).lastPathComponent == "module-grants" {
+                let fails = syncs.withLock { syncs in
+                    syncs.tries += 1
+                    return syncs.fail
+                }
+                gate.passBlocking()
+                if fails { throw POSIXError(.EIO) }
+            }
+            try WriteSteps.system.syncFolder(path)
+        }
+        return steps
+    }
 }
 
 @MainActor
@@ -330,6 +361,48 @@ struct KeptSettingsTests {
         #expect(third.channels(of: "demo").isEmpty)
     }
 
+    // The same with a stamp that can't be deleted either. This launch can't tell what the file has,
+    // so it knows of nothing that was taken, but the old answer would be back after a restart, and
+    // the row and the Event log say so from the answer on. The quit tries the delete once more.
+    @Test func anAnswerWhoseOldStampWontGoSaysSo() async throws {
+        let launches = try Launches(asks: [PermissionCase.entry("slack-read")])
+        defer { launches.remove() }
+        let first = await launches.launch()
+        first.allow(launches.demo)
+        first.setChannels(both, module: "demo")
+        await launches.quit(first)
+
+        let file = StoreText.url(StoreText.grants, in: launches.support)
+        let stamps = GrantStamps(support: launches.support).folder
+        let setMode = { (mode: Int, url: URL) in
+            try FileManager.default.setAttributes(
+                [.posixPermissions: mode], ofItemAtPath: path(url))
+        }
+        try setMode(0, file)
+        try setMode(0o500, stamps)
+        defer {
+            try? setMode(0o600, file)
+            try? setMode(0o700, stamps)
+        }
+        let second = await launches.launch()
+        second.allow(launches.demo)
+        second.setChannels(generalOnly, module: "demo")
+        #expect(second.taken("demo") == .init(state: .stuck, permissions: [.slackRead]))
+        #expect(
+            launches.log.values.filter { $0.contains("couldn't save") } == [
+                "demo: Bifrost couldn't save a change that lets this module do less, so it may be "
+                    + "undone after a restart. Bifrost is still trying."
+            ])
+        try setMode(0o700, stamps)
+        await launches.quit(second)
+        #expect(second.taken("demo")?.state == .unsaved)
+
+        try setMode(0o600, file)
+        let third = await launches.launch()
+        #expect(third.record("demo").grants.allowed.isEmpty)
+        #expect(third.channels(of: "demo").isEmpty)
+    }
+
     // MARK: A power cut
 
     // Nobody can cut the power in a test, so this holds the order Bifrost has the disk keep things
@@ -405,11 +478,129 @@ struct KeptSettingsTests {
                     try system.syncFolder(path)
                 }))
         await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
-        #expect(store.taken["demo"] == .init(state: .unsaved, permissions: [.notify]))
+        // The delete of the stamp isn't kept either, so a power cut could undo both.
+        #expect(
+            await waitUntil {
+                store.taken["demo"] == .init(state: .stuck, permissions: [.notify])
+            })
         #expect(try !isStamped(folder.url))
         failing.record(false)
         await store.retryNow()
         #expect(try store.taken.isEmpty && isStamped(folder.url))
         #expect(await reopened(folder.url).record("demo") == store.record("demo"))
+    }
+
+    // Until the disk says it keeps a stamp's delete a power cut can undo it, and beside a file that
+    // isn't saved either that gives back what was taken. So the delete is synced again with each
+    // try of the save, and no more often, the row says it may be undone until the disk has it, and
+    // the log hears of it once.
+    @Test func aDeleteTheDiskWontKeepIsTriedAgain() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        await allowBoth(folder.url)
+        let (disk, clock, log) = (StampDisk(), ManualClock(), Recorder<StoreEvent>())
+        disk.gate.openAll()
+        let store = await HeimdallStore.open(
+            folder: folder.url, clock: clock, log: log, steps: disk.steps)
+        store.update("demo") { $0.channels = generalOnly }
+        let stuck = HeimdallStore.Taken(state: .stuck, permissions: [.slackRead])
+        try #require(await waitUntil { store.taken["demo"] == stuck })
+        #expect(try !isStamped(folder.url))
+        await clock.waitForSleepers(1)
+        let first = disk.tries
+        clock.advance(by: .seconds(5))
+        #expect(await waitUntil { disk.tries == first + 1 })
+        await clock.waitForSleepers(1)
+        #expect(store.taken["demo"] == stuck && log.values.count == 2)
+
+        disk.failSyncs(false)
+        #expect(
+            await waitUntil {
+                if clock.sleeperCount > 0 { clock.advance(by: .seconds(60)) }
+                return store.taken["demo"]?.state == .unsaved
+            })
+        let kept = disk.tries
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(60))
+        await clock.waitForSleepers(1)
+        #expect(disk.tries == kept && log.values.count == 2)
+        #expect(store.taken["demo"]?.state == .unsaved)
+        disk.saves.letThrough()
+        await store.retryNow()
+        #expect(try store.taken.isEmpty && isStamped(folder.url))
+        #expect(await reopened(folder.url).record("demo") == store.record("demo"))
+    }
+
+    // A quit has the disk asked once more and waits for the answer, whether it's the save that
+    // fails or heimdall.json couldn't be read, when nothing is saved and there's no retry.
+    @Test(arguments: [true, false])
+    func aQuitWaitsForTheDiskToKeepADelete(readable: Bool) async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        await allowBoth(folder.url)
+        let file = path(StoreText.url(StoreText.grants, in: folder.url))
+        let setMode = { (mode: Int) in
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file)
+        }
+        if !readable { try setMode(0) }
+        defer { try? setMode(0o600) }
+        let disk = StampDisk()
+        defer { disk.gate.openAll() }
+        let store = await reopened(folder.url, steps: disk.steps)
+        store.update("demo") { record in
+            record.grants.allowed = [.slackRead]
+            record.channels = generalOnly
+        }
+        await disk.gate.waitUntilHolding()
+        if readable { #expect(await waitUntil { store.taken["demo"]?.state == .unsaved }) }
+        disk.gate.open()
+        try #require(
+            await waitUntil {
+                store.taken["demo"] == .init(state: .stuck, permissions: [.slackRead])
+            })
+        disk.failSyncs(false)
+        let quit = Task { await store.retryNow() }
+        let end = TaskEnd(quit)
+        await disk.gate.waitUntilHolding()
+        #expect(!end.ended)
+        disk.gate.open()
+        await ended(quit)
+        #expect(disk.tries == 2)
+        #expect(store.taken["demo"]?.state == .unsaved)
+        #expect(try !isStamped(folder.url))
+    }
+
+    // A sync answers for the deletes made before it started and for no later one. A stamp deleted
+    // while one runs gets its own straight after, and what comes of that is only about it.
+    @Test func aSyncOnlyAnswersForTheDeletesBeforeIt() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let first = await reopened(folder.url)
+        for id in ["demo", "notes"] {
+            await ended(first.update(id) { $0.grants.allowed = [.notify] })
+        }
+        let disk = StampDisk()
+        defer { disk.gate.openAll() }
+        disk.failSyncs(false)
+        let store = await reopened(folder.url, steps: disk.steps)
+        store.update("demo") { $0.grants.set(.notify, on: false) }
+        await disk.gate.waitUntilHolding()
+        disk.failSyncs(true)
+        store.update("notes") { $0.grants.set(.notify, on: false) }
+        #expect(await waitUntil { store.taken["notes"]?.state == .unsaved })
+        disk.gate.openAll()
+        #expect(await waitUntil { store.taken["notes"]?.state == .stuck })
+        #expect(store.taken["demo"]?.state == .unsaved)
+        #expect(disk.tries == 2)
+    }
+
+    // demo with slack-read allowed and both channels, saved and stamped.
+    private func allowBoth(_ support: URL) async {
+        let store = await reopened(support)
+        await ended(
+            store.update("demo") { record in
+                record.grants.allowed = [.slackRead]
+                record.channels = both
+            })
     }
 }
