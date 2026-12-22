@@ -1,20 +1,21 @@
 // The findings form of the Review panel (docs/behaviour/reviews.md, "The Review panel"), and the
 // views that both forms of the panel share. ReviewDraftPanels holds the state of the form.
 //
-// - The form shows Claude's suggestion, Claude's private note with the line that Bifrost never
-//   posts it, the findings above a nit with a check box each (bugs first, then minor findings,
-//   each in the order of the result), the closed Nits row with the nits under it, and the
-//   optional summary.
-// - Each finding shows its kind tag, its text and its place. A finding with a place that the diff
-//   does not show says that it goes in the review text.
-// - While the PR waits for a poll after a review that might have reached GitHub, a strip above
-//   the footer says so and the three buttons are off.
+// - The form shows the suggestion, the private note with the line that Bifrost never posts it, the
+//   findings above a nit (bugs first, then minor findings, each in the order of the result), the
+//   closed Nits row with the nits under it, and the summary.
+// - Each finding has a check box, its kind tag, its text, its place, and whether it's private or in
+//   the review. Edit opens its text, and Dismiss takes it out until Undo. A finding that went with
+//   a review only says so. One with a place that the diff does not show says that it goes in the
+//   review text.
+// - While nothing can go, a strip above the footer says why, and the three buttons are off
+//   (ReviewDraftPanels.stopText).
 // - The footer has the line of what a button posts (it follows each tick and each edit), then
 //   Comment, Request changes and Approve. Each button makes the click of the user in its action.
 //   While a review write of the PR runs, its progress takes the place of the three buttons, in a
 //   place of one width (SendSlot), so nothing moves.
-// - All text from Claude's result (the note, each text, each path) shows as plain text only: a
-//   Text of a String, never a string interpolation into Text, which SwiftUI reads as Markdown.
+// - All text from the result (the note, each text, each path) shows as plain text only: a Text of a
+//   String, never a string interpolation into Text, which SwiftUI reads as Markdown.
 // - No control takes the focus, as in the other Reviews panels.
 import BifrostFoundation
 import BifrostLook
@@ -28,7 +29,25 @@ enum FindingsText {
     static let summaryPlaceholder =
         "Add a summary if you want, you'll need one if requesting changes."
 
-    static let olderSummary = "You typed this summary for an earlier suggestion."
+    static let findingsHint =
+        "Only the findings you tick go into your review. The rest stay private."
+    static let inReview = "In your review"
+    static let isPrivate = "Private"
+    static let edited = "Edited"
+    static let dismissed = "Dismissed"
+    static let submitted = "Submitted"
+
+    // Where a finding is: on this Mac only, in the review, or gone with one.
+    static func state(_ finding: SavedFinding) -> String {
+        let state =
+            switch finding.state {
+            case .included: inReview
+            case .submitted: submitted
+            case .dismissed: dismissed
+            case .open, .other: isPrivate
+            }
+        return finding.edited == nil ? state : "\(state), \(edited.lowercased())"
+    }
 
     static func findings(_ count: Int) -> String { "Findings (\(count))" }
     static func nits(_ count: Int) -> String { "Nits (\(count))" }
@@ -141,45 +160,90 @@ struct NoteBox: View {
     }
 }
 
-// One finding: the check box, then the kind tag with the text, the place under it in the dim
-// colour, and the line of a finding off the diff in amber. A line of the panel edge colour is
-// under it. The check box is off while an action runs.
+// One finding: the check box, then the kind tag with the text (or the text to edit), the place and
+// where it is under it in the dim colour with Edit and Dismiss, and the line of a finding off the
+// diff in amber. A line of the panel edge colour is under it. A dismissed or submitted finding has
+// no check box. The controls are off while the form can't change.
 struct FindingBox: View {
-    let finding: Finding
-    @Binding var ticked: Bool
-    let busy: Bool
+    let panels: ReviewDraftPanels
+    let index: Int
+    let saved: SavedFinding
+    let live: Bool
     let style: PanelStyle
 
     var body: some View {
+        let isOpen = saved.state == .open || saved.state == .included
         HStack(alignment: .top, spacing: style.points(8)) {
-            Toggle("", isOn: $ticked)
+            Toggle("", isOn: panels.ticked(index))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
                 .tint(ThemeTokens.accent.color)
-                .disabled(busy)
+                .disabled(!live)
                 .focusable(false)
+                .opacity(isOpen ? 1 : 0)
+                .allowsHitTesting(isOpen)
+                .accessibilityHidden(!isOpen)
             VStack(alignment: .leading, spacing: style.points(2)) {
                 HStack(alignment: .firstTextBaseline, spacing: style.points(6)) {
-                    KindTag(finding: finding, style: style)
-                    Text(verbatim: finding.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    KindTag(finding: saved.finding, style: style)
+                    if isOpen && panels.editing.contains(saved.id) {
+                        ReviewTextArea(
+                            text: panels.findingText(index), placeholder: "", lines: 3, style: style
+                        )
+                        .disabled(!live)
+                    } else {
+                        Text(verbatim: saved.current.body)
+                            .foregroundStyle(isOpen ? ThemeTokens.text.color : style.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                Text(verbatim: finding.placeText)
+                Text(verbatim: saved.finding.placeText)
                     .font(style.font(11))
                     .foregroundStyle(style.dim)
                     .fixedSize(horizontal: false, vertical: true)
-                if let offDiff = FindingsText.offDiff(finding) {
+                if isOpen, let offDiff = FindingsText.offDiff(saved.finding) {
                     Text(offDiff)
                         .font(style.font(11))
                         .foregroundStyle(RowTone.amber.colour)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                actions(isOpen: isOpen)
             }
         }
         .padding(.vertical, style.points(6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) { EdgeLineView(metrics: style.metrics) }
+    }
+
+    private func actions(isOpen: Bool) -> some View {
+        HStack(spacing: style.points(8)) {
+            Text(FindingsText.state(saved))
+                .foregroundStyle(saved.state == .included ? ThemeTokens.accent.color : style.dim)
+            if isOpen {
+                button(panels.editing.contains(saved.id) ? "Done" : "Edit") {
+                    panels.toggleEdit(index)
+                }
+                if saved.edited != nil {
+                    button("Use original") {
+                        panels.findingText(index).wrappedValue = saved.finding.body
+                    }
+                }
+                button("Dismiss") { panels.dismiss(index, true) }
+            } else if saved.state == .dismissed {
+                button("Undo") { panels.dismiss(index, false) }
+            }
+        }
+        .font(style.font(11))
+    }
+
+    private func button(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .underline()
+            .foregroundStyle(style.dim)
+            .disabled(!live)
+            .focusable(false)
     }
 }
 
@@ -223,7 +287,7 @@ struct NitsHeader: View {
 }
 
 // The body of the findings form: the scroll view with the suggestion, the note, the findings, the
-// Nits row and the summary, then the locked strip while the form is locked, then the footer.
+// Nits row and the summary, then the strip that says why nothing can go, then the footer.
 struct ReviewFindingsBody: View {
     let panels: ReviewDraftPanels
     let findings: FindingsFlow
@@ -235,14 +299,19 @@ struct ReviewFindingsBody: View {
         let nits = panels.nitRows
         VStack(alignment: .leading, spacing: 0) {
             form(rows: rows, nits: nits)
-            if panels.findingsLocked {
+            if let stop = panels.stopText {
                 ReviewDraftPanel.strip(style) {
-                    Text(ReviewDraftPanels.lockedFindingsText)
+                    Text(stop.text)
                         .foregroundStyle(style.dim)
                         .fixedSize(horizontal: false, vertical: true)
+                    if stop.linksToGitHub {
+                        Spacer(minLength: style.points(8))
+                        Button("Open on GitHub") { panels.openOnGitHub() }
+                            .buttonStyle(RowButtonStyle(tone: .plain, style: style))
+                            .focusable(false)
+                    }
                 }
             }
-            if let wait = panels.waitText { ReviewDraftPanel.waitStrip(wait, style) }
             footer
         }
     }
@@ -251,12 +320,17 @@ struct ReviewFindingsBody: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: style.points(4)) {
                 EarlierText(panels: panels, style: style)
-                SuggestionLine(recommendation: .approve, why: shown.why)
+                SuggestionLine(recommendation: shown.verdict, why: shown.why)
                 NoteBox(note: shown.note, style: style)
                 ReviewDraftPanel.label(FindingsText.findings(rows.count), style)
                 if rows.isEmpty {
                     Text(FindingsText.nothingFound(nits: !nits.isEmpty))
                         .foregroundStyle(style.dim)
+                } else {
+                    Text(FindingsText.findingsHint)
+                        .font(style.font(11))
+                        .foregroundStyle(style.dim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(rows, id: \.self) { index in box(index) }
                 if !nits.isEmpty {
@@ -272,22 +346,19 @@ struct ReviewFindingsBody: View {
                     text: panels.findingSummary, placeholder: FindingsText.summaryPlaceholder,
                     lines: 3, style: style
                 )
-                .disabled(findings.busy)
-                if findings.summaryIsOlder {
-                    Text(FindingsText.olderSummary)
-                        .font(style.font(11))
-                        .foregroundStyle(style.dim)
-                }
+                .disabled(!findings.canEdit)
             }
             .padding(.horizontal, style.points(12))
             .padding(.vertical, style.points(8))
         }
     }
 
+    @ViewBuilder
     private func box(_ index: Int) -> some View {
-        FindingBox(
-            finding: shown.findings[index], ticked: panels.ticked(index), busy: findings.busy,
-            style: style)
+        if let saved = panels.saved(index) {
+            FindingBox(
+                panels: panels, index: index, saved: saved, live: findings.canEdit, style: style)
+        }
     }
 
     // The line of what a button posts, then the three buttons at the right.

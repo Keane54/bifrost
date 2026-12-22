@@ -1,7 +1,6 @@
 // The progress and the result of the review writes of the To review rows
-// (docs/behaviour/reviews.md, "Approve" and "The Review panel"): an approval of the Approve button
-// (ApproveFlow), a send of Claude's draft review in the Review panel (DraftFlow) and a send of
-// Claude's findings in the Review panel (FindingsFlow). One object serves the open store, so the
+// (docs/behaviour/reviews.md, "Approve" and "The Review panel"): an approval (ApproveFlow) and a
+// send of a review from the Review panel (FindingsFlow). One object serves the open store, so the
 // flows, the rows and the Review panel read one model of a write on a row.
 // - A PR has at most one write that runs. A second Approve waits for the result of the approval
 //   that runs. Another write of the PR while one runs sends nothing.
@@ -17,17 +16,15 @@
 //   Each review that GitHub confirmed also goes to confirmedReview with the To review PR from the
 //   start of its write and GitHub's time for it, so the PR gets its Reviewed mark at once
 //   (ReviewsWatcher.noteReview), even when a poll has dropped the request by then.
-// - A review write of the findings form that GitHub may have made is never sent again by itself.
-//   The PR then waits for a good answer of a poll that started after the result (waitsForPoll),
-//   and the form sends nothing for it in that time.
-// - A poll can't see a plain comment, so an unsure Comment waits for a check of the user's own
-//   reviews on the PR instead, which runs after each good poll. If GitHub has it, the row says
-//   You commented and nothing goes again for that head. GitHub can take a moment to list a new
-//   review, so one read without it proves nothing: the wait ends after two good ones, half a
-//   minute apart. If a read fails, the next poll tries again.
-// - The record of a Comment is on disk before it goes (willSend), so a quit or a crash in the
-//   middle leaves it unsure, and the next start waits and checks as above. It never goes again by
-//   itself.
+// - A review of the panel has its record on disk before it goes (willSend), with all that's in it.
+//   GitHub's answer has its ID, and a read of your own reviews then checks that it's there as it
+//   was sent (readBack).
+// - One without an answer is never sent again by itself. Its record keeps it over a quit or a
+//   crash, nothing more goes for the PR (waitsForPoll), and each good poll reads your own reviews
+//   (checkReviews). It's the one that wasn't there just before the send and has the same content.
+//   GitHub can take a moment to list a new review, so one read without it proves nothing: the wait
+//   ends after two good ones, half a minute apart. If a read fails, or doesn't get every comment,
+//   the next poll tries again.
 import BifrostFoundation
 import Foundation
 import Observation
@@ -80,53 +77,43 @@ package final class ReviewWrites {
     // The To review PR of each write as it was when the write started. A poll can drop the
     // request before GitHub confirms the write, or before a check finds an unsure Comment, and
     // the mark still needs the PR's title and author. Only in memory, and the entry goes when the
-    // write ends, however it ends, unless an unsure Comment takes it along (commentMayHaveGone).
+    // write ends, however it ends, unless an unsure Comment takes it along (mayHaveGone).
     @ObservationIgnored private var requests: [PRKey: PullRequest] = [:]
 
-    // The PRs whose last review write of the findings form may have gone, each with the number of
-    // the last poll that started before its result. Only in memory.
-    private var unsure: [PRKey: Int] = [:]
-
-    // How long GitHub gets to list a Comment before a read without it counts, and how far apart
-    // the two reads that end the wait are.
+    // How long GitHub gets to list a review before a read without it counts, and how far apart the
+    // two reads that end the wait are.
     nonisolated package static let settleTime: TimeInterval = 30
 
-    // The record of each Comment that may have reached GitHub, or that a check found there
-    // (SavedReview.submission).
+    // The record of each review that may have reached GitHub, or that differs there from what was
+    // sent (SavedReview.submission).
     @ObservationIgnored package let files: ReviewFiles
-    // The To review PR of each unsure Comment. Only in memory: after a start, the last good answer
-    // gives it.
+    // The To review PR of each unsettled review. Only in memory: after a start, the last good
+    // answer gives it.
     @ObservationIgnored private var unsureRequests: [PRKey: PullRequest] = [:]
-    // When a good read first didn't find the unsure Comment of the PR. Only in memory, so a start
-    // counts again.
+    // When a good read first didn't find the unsettled review of the PR. Only in memory, so a
+    // start counts again.
     @ObservationIgnored private var emptyReads: [PRKey: Date] = [:]
     // The check of each PR while it runs. A test waits for it.
     @ObservationIgnored private var checks: [PRKey: Task<Void, Never>] = [:]
 
     @ObservationIgnored private let clock: any Clock<Duration>
-    @ObservationIgnored private let polls: @MainActor () -> PollCount
     @ObservationIgnored private let progressEnded: @MainActor () -> Void
     @ObservationIgnored private let ownReviews:
-        @MainActor (PRKey, String) async -> [ViewerOpinion]?
+        @MainActor (PRKey, String) async -> [OwnReview]?
     @ObservationIgnored private let now: () -> Date
 
-    // files keeps the record of a Comment. The clock runs the time of hold. polls gives the polls
-    // of the watcher (ReviewsWatcher.polls). With the default, no poll starts, so a wait for a poll
-    // never ends. progressEnded builds the rows again, with no poll. ownReviews reads the reviews
-    // of a login on a PR for the check of an unsure Comment, and gives nil when the read fails;
-    // with the default every check fails, so such a wait never ends. now gives the wall time.
+    // files keeps the record of each review. The clock runs the time of hold. progressEnded builds
+    // the rows again, with no poll. ownReviews reads the reviews of a login on a PR, and gives nil
+    // when the read fails; with the default every read fails, so an unsettled review stays so. now
+    // gives the wall time.
     package init(
         files: ReviewFiles, clock: any Clock<Duration>,
-        polls: @escaping @MainActor () -> PollCount = { PollCount() },
         progressEnded: @escaping @MainActor () -> Void = {},
-        ownReviews: @escaping @MainActor (PRKey, String) async -> [ViewerOpinion]? = { _, _ in
-            nil
-        },
+        ownReviews: @escaping @MainActor (PRKey, String) async -> [OwnReview]? = { _, _ in nil },
         now: @escaping () -> Date = Date.init
     ) {
         self.files = files
         self.clock = clock
-        self.polls = polls
         self.progressEnded = progressEnded
         self.ownReviews = ownReviews
         self.now = now
@@ -177,62 +164,84 @@ package final class ReviewWrites {
     // the head moves.
     package func forget(_ pr: PRKey) {
         reviewedHeads[pr] = nil
-        if files[pr].submission?.isConfirmed == true { files.type(pr) { $0.submission = nil } }
+        if files[pr].submission?.isOpen == false { files.type(pr) { $0.submission = nil } }
     }
 
-    // True while a review write of the findings form of the PR may have gone and we don't know
-    // yet: until a poll that started after the result gave a good answer, or for an unsure
-    // Comment until a check settles it, also after a restart. The write that runs now has its
-    // record too, and its own progress says so.
+    // True while a review of the PR may have gone and no read has settled it, also after a restart.
+    // The write that runs now has its record too, and its own progress says so.
     package func waitsForPoll(_ pr: PRKey) -> Bool {
-        if files[pr].submission?.isOpen == true, !isRunning(pr) { return true }
-        guard let started = unsure[pr] else { return false }
-        return polls().answered <= started
+        files[pr].submission?.isOpen == true && !isRunning(pr)
     }
 
-    // True when a check found the unsure Comment of the findings form on this head of the PR, so
-    // nothing of the form may go again for it.
-    package func commented(_ pr: PRKey, on head: String) -> Bool {
-        guard let submission = files[pr].submission else { return false }
-        return submission.isConfirmed && submission.commit.hex == head
+    // The review of the panel that GitHub has on this head of the PR, but that Bifrost couldn't
+    // compare yet or that differs from what was sent. Nothing more goes from the form for that
+    // head, or the same findings could go twice.
+    package func submitted(_ pr: PRKey, on head: String) -> Submission? {
+        guard let submission = files[pr].submission, !submission.isOpen,
+            submission.commit.hex == head
+        else { return nil }
+        return submission
     }
 
-    // A Comment of the findings form is about to go to GitHub as the account, on the commit. False
-    // when its record isn't on disk, and then nothing may go: a crash would forget it.
-    package func willSend(_ pr: PRKey, account: String, commit: CommitID) async -> Bool {
+    // The review is about to go to GitHub as the account of the fresh read, on the commit. False
+    // when its record isn't on disk, and then nothing may go: a crash would forget it. run is the
+    // result it's made of. One from before the runs isn't saved until now, and without it nothing
+    // could remember which findings went.
+    package func willSend(
+        _ review: SentReview, of run: ReviewRun?, _ pr: PRKey, _ fresh: FreshPR,
+        on commit: CommitID
+    ) async -> Bool {
         emptyReads[pr] = nil
-        let submission = Submission(.comment, account: account, commit: commit, at: now())
-        if await files.save(pr, { $0.submission = submission }) { return true }
-        settled(pr)
+        let submission = Submission(
+            review, account: fresh.account, commit: commit, before: fresh.ownReviews, at: now())
+        let saved = await files.save(pr) {
+            if let run { $0.add(run) }
+            $0.submission = submission
+        }
+        if saved { return true }
+        neverWent(pr)
         return false
     }
 
-    // GitHub answered for the Comment of the PR, or it never went, so its record goes.
-    package func settled(_ pr: PRKey) {
+    // The review that willSend recorded never reached GitHub, so its record goes.
+    package func neverWent(_ pr: PRKey) {
         emptyReads[pr] = nil
         unsureRequests[pr] = nil
         files.type(pr) { $0.submission = nil }
     }
 
-    // The Comment that willSend recorded may have reached GitHub. A poll can't show it, so the PR
-    // waits until a check of your own reviews settles it (checkComments). It keeps the To review PR
-    // from the start of the send, or from the last good answer when no send of the PR started here.
-    package func commentMayHaveGone(_ pr: PRKey) {
-        unsureRequests[pr] = requests.removeValue(forKey: pr) ?? requested(pr)
-        files.type(pr) { $0.submission?.operations[0].state = .unsure }
+    // GitHub answered with the ID of the review.
+    package func answered(_ pr: PRKey, id: String) {
+        files.type(pr) { $0.submission?.answered(id) }
     }
 
-    // Check each unsure Comment against your own reviews on GitHub. The shell calls this after
+    // The review that willSend recorded may have reached GitHub, so the PR waits until a read of
+    // your own reviews settles it (checkReviews). It keeps the To review PR from the start of the
+    // send, or from the last good answer when no send of the PR started here.
+    package func mayHaveGone(_ pr: PRKey) {
+        unsureRequests[pr] = requests.removeValue(forKey: pr) ?? requested(pr)
+        files.type(pr) { $0.submission?.unanswered() }
+    }
+
+    // Read the review that just went back from GitHub. True when it's there but differs from what
+    // was sent. One that the read doesn't list yet is checked again after the next poll.
+    package func readBack(_ pr: PRKey) async -> Bool {
+        guard let submission = files[pr].submission else { return false }
+        checked(pr, submission, await ownReviews(pr, submission.account))
+        return files[pr].submission?.differs == true
+    }
+
+    // Check each unsettled review against your own reviews on GitHub. The shell calls this after
     // each good poll, so the poll that a send asks for and a click on Refresh both check. A check
     // that still runs isn't started twice.
-    package func checkComments() {
+    package func checkReviews() {
         for pr in files.prs where checks[pr] == nil && !isRunning(pr) {
-            guard let comment = files[pr].submission, let sent = comment.unsettled?.sentAt else {
-                continue
-            }
+            guard let submission = files[pr].submission, submission.isUnsettled else { continue }
             checks[pr] = Task { [weak self, ownReviews] in
-                let reviews = await ownReviews(pr, comment.account)
-                self?.checked(pr, comment, sent: sent, reviews)
+                let reviews = await ownReviews(pr, submission.account)
+                guard let self else { return }
+                checks[pr] = nil
+                checked(pr, submission, reviews)
             }
         }
     }
@@ -240,52 +249,50 @@ package final class ReviewWrites {
     // The check of the PR while it runs, or nil. A test waits for it.
     package func checkTask(_ pr: PRKey) -> Task<Void, Never>? { checks[pr] }
 
-    // A review of yours on that head from the time of the send on is the comment (or what GitHub
-    // made of it): the row shows it with the usual You commented, and nothing goes again for that
-    // head. Its mark takes GitHub's time for it. What you typed was in it, so it's set aside to
-    // read and never fills another form. A second good read without one, settleTime after the
-    // first, means it didn't go, so the wait ends. A failed read keeps the wait for the next poll.
-    private func checked(
-        _ pr: PRKey, _ comment: Submission, sent: Date, _ reviews: [ViewerOpinion]?
-    ) {
-        checks[pr] = nil
-        guard files[pr].submission == comment, let reviews else { return }
-        let slack = Double(FindingsPlan.savedSlack.components.seconds)
-        let since = sent.addingTimeInterval(-slack)
-        guard
-            let review = FindingsPlan.savedReview(reviews, head: comment.commit.hex, since: since)
-        else {
-            notFound(pr, sent: sent)
+    // What your own reviews say of the submission. With GitHub's ID, only the review with that ID
+    // counts. Without it, the row shows the review that's new since the send with the same content.
+    // A failed read, or one that didn't get all the comments, leaves it for the next poll.
+    private func checked(_ pr: PRKey, _ submission: Submission, _ reviews: [OwnReview]?) {
+        guard files[pr].submission == submission, let reviews, let sent = submission.review else {
+            return
+        }
+        if let id = submission.githubID {
+            guard let review = reviews.first(where: { $0.id == id }),
+                let same = review.matches(sent, on: submission.commit)
+            else { return }
+            files.type(pr) { if same { $0.submitted() } else { $0.submission?.differs(id) } }
+            return
+        }
+        let new = reviews.filter { !submission.before.contains($0.id) }
+        let matches = new.map { $0.matches(sent, on: submission.commit) }
+        guard let found = matches.firstIndex(of: true) else {
+            if matches.contains(nil) { emptyReads[pr] = nil } else { notFound(pr, submission) }
             return
         }
         emptyReads[pr] = nil
-        reviewedHeads[pr] = review
-        files.type(pr) {
-            $0.submission?.operations[0].state = .confirmed
-            $0.setAside()
-        }
+        files.type(pr) { $0.submitted() }
+        let review = new[found]
         let request = unsureRequests.removeValue(forKey: pr) ?? requested(pr)
-        if let request { confirmedReview(request, review) }
+        if let verdict = review.verdict {
+            let confirmed = ConfirmedReview(
+                verdict, head: submission.commit.hex, at: review.submittedAt)
+            reviewedHeads[pr] = confirmed
+            if let request { confirmedReview(request, confirmed) }
+        }
         progressEnded()
     }
 
-    // A good read didn't find the Comment. GitHub may only not list it yet.
-    private func notFound(_ pr: PRKey, sent: Date) {
+    // A good read didn't find the review. GitHub may only not list it yet.
+    private func notFound(_ pr: PRKey, _ submission: Submission) {
         let now = now()
-        guard now.timeIntervalSince(sent) >= Self.settleTime else { return }
+        guard let sent = submission.sentAt, now.timeIntervalSince(sent) >= Self.settleTime else {
+            return
+        }
         guard let first = emptyReads[pr] else {
             emptyReads[pr] = now
             return
         }
-        if now.timeIntervalSince(first) >= Self.settleTime { settled(pr) }
-    }
-
-    // A review write of the findings form of the PR may have gone: the PR waits for a good answer
-    // of a poll that starts after now. A wait that a poll ended goes.
-    package func mayHaveGone(_ pr: PRKey) {
-        let count = polls()
-        unsure = unsure.filter { count.answered <= $0.value }
-        unsure[pr] = count.started
+        if now.timeIntervalSince(first) >= Self.settleTime { neverWent(pr) }
     }
 
     // MARK: - The writes

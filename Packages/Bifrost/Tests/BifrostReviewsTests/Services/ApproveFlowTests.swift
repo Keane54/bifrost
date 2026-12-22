@@ -91,7 +91,7 @@ struct ApproveFlowTests {
             value: .comment, why: "", headSHA: f.head, reviewID: nil, at: Rows.at(-9),
             deleted: true)
         let panel = PanelApproval(
-            mark: suggestion, post: ReviewPost(body: "Looks good.", threads: []))
+            mark: suggestion, run: FlowFixture.run(suggestion, ticked: [], summary: "Looks good."))
         f.github.answers[DraftQueries.freshName] = .success(try ci.fresh(f))
         for (mark, panel) in [(suggestion, nil), (deleted, nil), (suggestion, panel)] {
             await f.setMark(mark)
@@ -110,7 +110,7 @@ struct ApproveFlowTests {
         f.github.answers[DraftQueries.freshName] = .success(kind.fresh(f))
         let suggestion = f.findingsMark()
         let panel = PanelApproval(
-            mark: suggestion, post: ReviewPost(body: "Looks good.", threads: []))
+            mark: suggestion, run: FlowFixture.run(suggestion, ticked: [], summary: "Looks good."))
         await f.setMark(suggestion)
         for panel in [nil, panel] { #expect(await approve(f, panel: panel) == kind.refusal) }
         #expect(f.written.isEmpty)
@@ -167,6 +167,7 @@ struct ApproveFlowTests {
                 + "when they have passed.")
         #expect(ApproveRefusal.checksMissing(["deploy"]).linksToGitHub)
         for ci in CIAnswer.allCases { #expect(ci.refusal.linksToGitHub) }
+        #expect(ApproveRefusal.pendingReview.linksToGitHub)
         #expect(!ApproveRefusal.headMoved.linksToGitHub)
     }
 
@@ -250,16 +251,15 @@ struct ApproveFlowTests {
         await f.setMark(mark)
         f.answerFresh()
         #expect(await approve(f) == .notSuggested)
-        let panel = PanelApproval(mark: mark, post: ReviewPost(body: "", threads: []))
+        let panel = PanelApproval(mark: mark, run: ReviewRun(mark))
         #expect(await approve(f, panel: panel) == .notSuggested)
         #expect(f.github.calls.isEmpty && f.polls.values.isEmpty)
         #expect(f.writes.progress(f.pr) == nil)
         await f.end()
     }
 
-    // While a review write of the findings form of the PR may have gone, Approve sends nothing
-    // until a poll that started after that result gives a good answer. A click asks for a poll
-    // and says so. Then Approve works again.
+    // While a review of the Review panel may have gone, Approve sends nothing until a read settles
+    // it. A click asks for a poll and says so. Then Approve works again.
     @Test func approveWaitsForThePollOfAnUnsureReview() async throws {
         let f = try await FlowFixture()
         await f.setMark(try f.mark(.approve, draft: false))
@@ -267,6 +267,7 @@ struct ApproveFlowTests {
         let write = GitHubWrite.approveCommit(
             pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
         f.answerWrite(write, state: "APPROVED")
+        #expect(await f.recordSend())
         f.writes.mayHaveGone(f.pr)
         #expect(await approve(f) == .waitsForPoll)
         #expect(f.github.calls.isEmpty && f.polls.values.count == 1)
@@ -276,14 +277,14 @@ struct ApproveFlowTests {
                 == "Bifrost can't tell whether GitHub saved your review, so click Refresh to "
                 + "check.")
         #expect(!ApproveRefusal.waitsForPoll.mayHaveApproved)
-        await f.pollAnswered()
+        await f.notFound()
         #expect(await approve(f) == nil)
         #expect(f.written == [write])
         await f.end()
     }
 
     // A mark with no draft approves the reviewed commit with no text; a mark whose draft the user
-    // deleted (Approve instead) does the same. A mark that doesn't suggest Approve, or a round
+    // deleted (in an older Bifrost) does the same. A mark that doesn't suggest Approve, or a round
     // that waits, reads nothing and writes nothing.
     @Test func withNoDraftTheReviewedCommitIsApproved() async throws {
         let f = try await FlowFixture()
@@ -439,28 +440,28 @@ struct ApproveFlowTests {
     }
 
     // A write that fails keeps nothing of its PR, whether it's an approval or a send. So a later
-    // unsure Comment with no send of its own takes the PR from the last good answer, which has
+    // unsure review with no send of its own takes the PR from the last good answer, which has
     // dropped the request here, and its mark doesn't go out with the failed write's PR.
     @Test func aWriteThatFailsKeepsNoPR() async throws {
         let f = try await FlowFixture()
-        let (head, writes) = (f.head, f.writes)
-        f.github.answers[DraftQueries.ownReviewsName] = .success(
-            DraftAnswers.ownReviews([
-                DraftAnswers.Opinion(state: "COMMENTED", commit: head, at: Rows.now)
-            ]))
-        let request = try Rows.pull("owner-a/repo-a#7")
-        let pr = request.key
+        let (pr, writes) = (f.pr, f.writes)
+        f.answerOwn([
+            OwnReview(
+                id: "PRR_1", state: .commented, commit: f.head.hex, submittedAt: Rows.now,
+                body: "Summary.", comments: [])
+        ])
+        let request = try Rows.pull(pr.text)
         var listed: PullRequest?
         writes.requested = { listed?.key == $0 ? listed : nil }
         var sent: [PullRequest] = []
         writes.confirmedReview = { marked, _ in sent.append(marked) }
-        // A poll drops the request, then the check of a Comment that may have gone finds it.
-        func commentFound() async {
+        // A poll drops the request, then the check of a review that may have gone finds it.
+        func reviewFound() async {
             listed = nil
-            #expect(await writes.willSend(pr, account: Rows.viewer, commit: head))
-            writes.commentMayHaveGone(pr)
-            writes.checkComments()
-            await writes.checkTask(pr)?.value
+            #expect(await f.recordSend())
+            writes.mayHaveGone(pr)
+            await f.pollAnswered()
+            #expect(!writes.waitsForPoll(pr) && sent.isEmpty)
         }
         listed = request
         let approval = try #require(
@@ -471,16 +472,14 @@ struct ApproveFlowTests {
             Issue.record("The approval didn't fail with headMoved.")
             return
         }
-        await commentFound()
-        #expect(writes.commented(pr, on: head.hex) && sent.isEmpty)
+        await reviewFound()
         listed = request
         await #expect(throws: DraftRefusal.gone) {
             try await writes.send(pr, .requestChanges, busy: DraftRefusal.busy) {
                 () async throws(DraftRefusal) -> SubmittedReview in throw .gone
             }
         }
-        await commentFound()
-        #expect(sent.isEmpty)
+        await reviewFound()
         await f.end()
     }
 
@@ -536,7 +535,8 @@ struct ApproveFlowTests {
         let write = GitHubWrite.reviewCommit(
             pr: try ReviewData.node("PR_node7"), commit: f.head, event: .approve, body: post.body,
             threads: post.threads, click: UserClick())
-        f.answerWrite(write, state: "APPROVED")
+        try f.answerReview(write)
+        let run = FlowFixture.run(mark, ticked: [0, 1], summary: "Looks good.")
         let gate = TestGate()
         defer { gate.openAll() }
         f.github.onWrite = { _ in await gate.pass() }
@@ -544,7 +544,7 @@ struct ApproveFlowTests {
         let click = Task { () async -> ApproveRefusal? in
             do throws(ApproveRefusal) {
                 try await approver.approve(
-                    pr, panel: PanelApproval(mark: mark, post: post), click: UserClick())
+                    pr, panel: PanelApproval(mark: mark, run: run), click: UserClick())
                 return nil
             } catch {
                 return error
@@ -569,15 +569,17 @@ struct ApproveFlowTests {
         let mark = f.findingsMark()
         await f.setMark(mark)
         f.answerFresh(pending: .some(nil))
-        let post = FindingsPlan.post(old.findings, ticked: [0], summary: "")
-        #expect(await approve(f, panel: PanelApproval(mark: old, post: post)) == .notSuggested)
+        func panel(_ mark: RecommendationMark) -> PanelApproval {
+            PanelApproval(mark: mark, run: FlowFixture.run(mark, ticked: [0]))
+        }
+        #expect(await approve(f, panel: panel(old)) == .notSuggested)
         #expect(f.github.calls.isEmpty)
         let (store, pr) = (f.store, f.pr)
         let newer = f.findingsMark(at: Rows.at(-1))
         f.github.onRead = { _ in
             await store.update { $0.prs[pr]?.recommendation = newer }
         }
-        #expect(await approve(f, panel: PanelApproval(mark: mark, post: post)) == .notSuggested)
+        #expect(await approve(f, panel: panel(mark)) == .notSuggested)
         #expect(f.reads == [DraftQueries.freshName] && f.written.isEmpty)
         await f.end()
     }
@@ -605,8 +607,7 @@ struct ApproveFlowTests {
             }
         }
         #expect(await gate.waitUntilHolding(1))
-        let panel = PanelApproval(
-            mark: mark, post: FindingsPlan.post(mark.findings, ticked: [0], summary: ""))
+        let panel = PanelApproval(mark: mark, run: FlowFixture.run(mark, ticked: [0]))
         #expect(await approve(f, panel: panel) == .busy)
         gate.open()
         #expect(await ended(first) == nil)

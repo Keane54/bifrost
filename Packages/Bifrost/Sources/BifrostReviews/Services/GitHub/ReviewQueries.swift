@@ -10,7 +10,6 @@ package enum ReviewQueries {
     package static let maxPages = 10
     package static let contextName = "reviewContext"
     package static let threadsName = "reviewThreads"
-    package static let reviewName = "pendingReview"
 
     // The PR, its pending reviews, and the reviews of the viewer. Page 1 reads the PR fields;
     // the later pages read only the reviews.
@@ -64,14 +63,6 @@ package enum ReviewQueries {
         }
         """
 
-    static let reviewText = """
-        query PendingReview($id: ID!) {
-          node(id: $id) {
-            ... on PullRequestReview { state viewerDidAuthor commit { oid } }
-          }
-        }
-        """
-
     // The context of a review of the PR for the viewer. The threads of the viewer are read only
     // when the viewer has a submitted review.
     package static func context(
@@ -107,15 +98,6 @@ package enum ReviewQueries {
         }
         context.truncated = truncated
         return context
-    }
-
-    // The state of a review now: still pending, and by the viewer.
-    package static func review(
-        _ id: NodeID, on github: GitHubClient
-    ) async throws(GitHubError) -> ReviewAnswer.ReviewNow {
-        let query = GitHubQuery(
-            name: reviewName, text: reviewText, variables: ["id": .string(id.text)])
-        return try ReviewAnswer.reviewNow(await github.read(query)).get()
     }
 
     private static func threadsOfViewer(

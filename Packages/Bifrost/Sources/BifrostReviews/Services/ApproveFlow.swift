@@ -9,22 +9,19 @@
 //   changed or that read has no pass of CI on the reviewed commit (ApproveGuard.refusal). The
 //   mark must still be the mark of the click. A refused approval is never kept for later: once CI
 //   passes, it takes another click.
-// - The one write approves the reviewed commit with no text, or posts the findings that the user
-//   ticked in the Review panel with the approval (ApproveGuard.write).
-// - While a review write of the findings form of the PR may have gone and no poll after it has
-//   shown the true state (ReviewWrites.waitsForPoll), nothing goes. The click asks for a poll.
+// - The one write approves the reviewed commit with no text, or with the summary and the findings
+//   that the user ticked in the Review panel (ApproveGuard.write).
+// - An approval of the Review panel has its record on disk before it goes, and while it's unsettled
+//   nothing more goes for the PR (ReviewWrites). The click asks for a poll, which checks it.
 // - Nothing goes either for a PR whose saved file Bifrost has to leave alone (ReviewFiles.shut),
 //   as the file may hold a review that's on its way.
-// - An approval of the Review panel that GitHub can have saved starts that wait before it asks
-//   for its poll (ReviewWrites.mayHaveGone), so the answer of that poll ends the wait.
 // - An approval of the Review panel (PanelApproval) goes only for the mark that the panel showed.
 //   It never waits for an approval of the PR that runs, because that approval does not post what
 //   the panel showed.
 // - A write that GitHub can have made is never sent again by itself. A poll follows an approval
 //   and an unknown result, so the row shows the true state on GitHub.
 // - A call with no panel while an approval of the PR runs sends nothing: it waits for that
-//   approval and gives its result, so Approve instead of the Review panel never reports an
-//   approval that didn't go.
+//   approval and gives its result.
 // - ReviewWrites runs each approval in its own task and keeps the progress that the row shows,
 //   the hold after GitHub confirmed it, and You approved until a poll shows the approval.
 // - The reason of GitHub goes to the Event log; the refusal gives the friendly text.
@@ -73,12 +70,12 @@ package final class ApproveFlow {
             ended()
             throw .waitsForPoll
         }
-        guard let mark = offeredMark(pr) else { throw .notSuggested }
+        guard let mark = offeredMark(pr, panel: panel != nil) else { throw .notSuggested }
         if let panel, panel.mark != mark { throw .notSuggested }
         // The result is nil while a send of a review of the PR runs. The mark of Claude's draft
         // does not let the user approve, and the Review panel sends one write at a time.
         let approval = writes.approve(pr) { () async throws(ApproveRefusal) -> SubmittedReview in
-            try await self.send(pr, viewer: viewer, mark: mark, post: panel?.post, click: click)
+            try await self.send(pr, viewer: viewer, mark: mark, panel: panel, click: click)
         }
         guard let approval else { throw panel == nil ? .notSuggested : .busy }
         try await approval.value.get()
@@ -88,7 +85,7 @@ package final class ApproveFlow {
     // commit that the write approved, as the guard refuses a head that is not the reviewed one,
     // with GitHub's time for the approval.
     private func send(
-        _ pr: PRKey, viewer: String, mark: RecommendationMark, post: ReviewPost?,
+        _ pr: PRKey, viewer: String, mark: RecommendationMark, panel: PanelApproval?,
         click: UserClick
     ) async throws(ApproveRefusal) -> SubmittedReview {
         let fresh: FreshPR
@@ -99,39 +96,58 @@ package final class ApproveFlow {
             throw .readFailed(error)
         }
         // A round can start or end during the read and change the mark.
-        guard offeredMark(pr) == mark else { throw .notSuggested }
-        if let refusal = ApproveGuard.refusal(fresh, viewer: viewer, mark: mark) { throw refusal }
+        guard offeredMark(pr, panel: panel != nil) == mark else { throw .notSuggested }
+        let refusal = ApproveGuard.refusal(fresh, viewer: viewer, mark: mark, panel: panel != nil)
+        if let refusal { throw refusal }
         guard
-            let write = ApproveGuard.write(fresh, pr: pr, mark: mark, post: post, click: click)
+            let write = ApproveGuard.write(fresh, pr: pr, mark: mark, panel: panel, click: click)
         else { throw .guardRefused }
+        if let panel {
+            let review = FindingsPlan.review(panel.run, .approve)
+            guard await writes.willSend(review, of: panel.run, pr, fresh, on: mark.headSHA)
+            else { throw .notSaved }
+            // A round can change the mark during the save too.
+            guard offeredMark(pr, panel: true) == mark else {
+                writes.neverWent(pr)
+                throw .notSuggested
+            }
+        }
         guard store.isOpen else { throw .notReady }
         let answer: Data
         do throws(GitHubError) {
             answer = try await github.write(write)
         } catch {
-            throw failure(error, pr: pr, panel: post != nil)
+            throw failure(error, pr: pr, panel: panel != nil)
         }
-        let refusal = ApproveGuard.outcome(answer, of: write)
-        if refusal?.mayHaveApproved == true, post != nil { writes.mayHaveGone(pr) }
+        let answered = ApproveGuard.outcome(answer, of: write)
+        if panel != nil {
+            if let id = FindingsPlan.reviewID(answer, of: write) {
+                writes.answered(pr, id: id)
+            } else {
+                writes.mayHaveGone(pr)
+            }
+        }
         // The next poll shows the true state on GitHub.
         ended()
-        if let refusal { throw refusal }
+        if let answered { throw answered }
         return SubmittedReview(head: fresh.headSHA.hex, at: write.submittedAt(answer))
     }
 
-    // The mark of the PR while Approve approves: a mark with no draft that lets the user approve,
-    // and no round of the PR that runs or waits. Else nil.
-    private func offeredMark(_ pr: PRKey) -> RecommendationMark? {
+    // The mark of the PR while Approve approves: a mark with no draft, and no round of the PR that
+    // runs or waits. The row only approves what the mark suggests. In the panel the user sees the
+    // findings and can approve against the suggestion. Else nil.
+    private func offeredMark(_ pr: PRKey, panel: Bool) -> RecommendationMark? {
         let state = store.state
         guard let prState = state.prs[pr], let mark = prState.recommendation,
-            ApproveGuard.isApprovable(mark), mark.reviewID == nil, prState.round == nil,
+            panel ? FindingsPlan.offers(mark) : ApproveGuard.isApprovable(mark),
+            mark.reviewID == nil, prState.round == nil,
             !state.queue.contains(where: { $0.pr == pr })
         else { return nil }
         return mark
     }
 
-    // The refusal of a write that failed. A write that GitHub can have made asks for a poll. For
-    // an approval of the Review panel, the PR waits for that poll first.
+    // The refusal of a write that failed. A write that GitHub can have made asks for a poll. The
+    // record of an approval of the Review panel then stays until a read settles it.
     private func failure(_ error: GitHubError, pr: PRKey, panel: Bool) -> ApproveRefusal {
         if error.writeMayHaveHappened {
             event(
@@ -141,6 +157,7 @@ package final class ApproveFlow {
             ended()
             return .unknown
         }
+        if panel { writes.neverWent(pr) }
         if case .refused(let line) = error, !line.isEmpty {
             event("Reviews: GitHub didn't take the approval of \(pr.text). It said: \(line)")
             return .refusedByGitHub

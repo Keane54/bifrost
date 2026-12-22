@@ -155,6 +155,8 @@ package final class ReviewsPanelLinks {
     package var openDraft: @MainActor (PRKey) -> Void = { _ in }
     // Open the Review panel on Claude's findings of the PR.
     package var openFindings: @MainActor (PRKey) -> Void = { _ in }
+    // Open the Review panel on what the user typed on an earlier review of the PR.
+    package var openKept: @MainActor (PRKey) -> Void = { _ in }
     // Open the PR on GitHub in the browser.
     package var openOnGitHub: @MainActor (PRKey) async throws(ActionRefusal) -> Void = { _ in }
     // The Approve button (ApproveFlow) while Reviews runs, or nil.
@@ -258,7 +260,8 @@ package final class ReviewsPanelModel {
     package private(set) var error: String? {
         didSet { errorPR = nil }
     }
-    // The PR that the error line links to on GitHub, for an approval that CI stopped.
+    // The PR that the error line links to on GitHub, for an approval that CI or a pending review
+    // stopped.
     package private(set) var errorPR: PRKey?
     // The folded groups of Reviewed. The model keeps its own copy, seeded from the links, so the
     // list follows each fold, and it writes each change back through them.
@@ -547,11 +550,42 @@ package final class ReviewsPanelModel {
     // progress or waits for a poll.
     package func menuItems(_ pr: PRKey) -> [ReviewsMenuItem]? {
         row(pr).map { row in
-            ReviewsMenu.items(row, hasSession: links.session(pr) != nil).filter {
+            ReviewsMenu.items(
+                row, hasSession: links.session(pr) != nil, hasText: hasText(row)
+            ).filter {
                 !Self.writeItems.contains($0) || isEnabled($0, row)
             }
         }
     }
+
+    // True while there's text the user typed for the PR and the row offers no review to show it.
+    private func hasText(_ row: ReviewRow) -> Bool {
+        guard !row.findingsPanel, !row.offersDraft, let files = links.writes()?.files else {
+            return false
+        }
+        return !files[row.id].earlierTexts(besides: nil).isEmpty
+    }
+
+    // The PRs you typed text for that have no row to reach it from, as after a merge or when the
+    // repository was renamed. To review ends with a line for each, only while there are any.
+    package var keptPRs: [PRKey] {
+        let snapshot = snapshot
+        guard tab == .toReview, body == .rows || body == .empty,
+            let files = links.writes()?.files
+        else { return [] }
+        let listed = Set((snapshot.toReview + snapshot.reviewed + snapshot.closed).map(\.id))
+        return files.prs.filter {
+            !listed.contains($0) && !files[$0].earlierTexts(besides: nil).isEmpty
+        }
+        .sorted { $0.text < $1.text }
+    }
+
+    nonisolated package static func keptText(_ pr: PRKey) -> String {
+        "Unsent review of \(pr.text), no longer listed"
+    }
+
+    // Open the text of a PR with no row, to read, copy or delete.
+    package func openKept(_ pr: PRKey) { links.openKept(pr) }
 
     // The items of a review write: Approve, and the Review panel of Claude's draft or findings.
     private static let writeItems: Set<ReviewsMenuItem> = [
@@ -594,7 +628,8 @@ package final class ReviewsPanelModel {
         "Hide this pull request in Bifrost. Nothing changes on GitHub. It comes back if someone "
         + "asks for your review again."
     nonisolated package static let draftTip =
-        "Check Claude's draft, change it if you like, and send it."
+        "Check the review, change it if you like, and send it."
+    nonisolated package static let pendingTip = "Check your pending review on GitHub."
 
     // The tip of a button of the row, or nil. While a review write of the PR waits for a poll,
     // the tip of Approve says why it is off.
@@ -607,13 +642,13 @@ package final class ReviewsPanelModel {
             if let refusal = row.approve?.refusal { return refusal.message }
             switch row.approveCheck {
             case .findings?: return "Check Claude's findings before you approve."
-            case .draft?: return "Check Claude's draft before you approve or send it."
+            case .draft?: return Self.pendingTip
             case nil:
                 return row.nits > 0
                     ? "Approve this pull request on GitHub without posting nits."
                     : "Approve this pull request on GitHub."
             }
-        case .comment, .requestChanges: return Self.draftTip
+        case .comment, .requestChanges: return row.offersDraft ? Self.pendingTip : Self.draftTip
         case .remove: return Self.removeTip
         case .clear: return Self.clearTip
         default: return nil
@@ -650,8 +685,10 @@ package final class ReviewsPanelModel {
             if let session = links.session(pr) { links.openChat(session.sessionId) }
         // Approve needs the click of the user (approve(_:click:)).
         case .approve: break
-        case .comment, .requestChanges: links.openDraft(pr)
+        case .comment, .requestChanges:
+            if row(pr)?.offersDraft == true { links.openDraft(pr) } else { links.openFindings(pr) }
         case .seeReview: links.openFindings(pr)
+        case .seeText: links.openKept(pr)
         case .review: links.run(.review(pr))
         case .tryAgain:
             links.run(row(pr)?.tab == .mine ? .tryAgain(pr) : .review(pr))
@@ -718,11 +755,11 @@ package final class ReviewsPanelModel {
         ReviewsMenu.show(pr, model: self, at: .point(point), in: window, menu: menu)
     }
 
-    // Approve the PR with the click of the user: the button or the item of the menu. It acts
-    // only while the row of now offers Approve and the approval of the PR has no progress. When
-    // the row has a check (ReviewRow.approveCheck), Approve only opens the Review panel on
-    // Claude's findings or on Claude's old Approve draft, and writes nothing. Else the task starts
-    // in the click, so the row shows Approving at once and a second click finds the progress. A
+    // Approve the PR with the click of the user: the button or the item of the menu. It acts only
+    // while the row of now offers Approve and the approval of the PR has no progress. When the row
+    // has a check (ReviewRow.approveCheck), Approve only opens the Review panel on Claude's
+    // findings or on an old Approve draft on GitHub, and writes nothing. Else the task starts in
+    // the click, so the row shows Approving at once and a second click finds the progress. A
     // refusal shows in the error line.
     package func approve(_ pr: PRKey, click: UserClick) {
         guard let row = row(pr), isEnabled(.approve, row) else { return }

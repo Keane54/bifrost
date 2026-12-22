@@ -310,7 +310,7 @@ struct GitCommandTests {
             ])
         #expect(
             GitCommand.mergeBase(try commit(), try commit(other)).arguments == [
-                "merge-base", head, other,
+                "merge-base", "--all", head, other,
             ])
         #expect(
             GitCommand.revList(try commit(), max: 20).arguments == [

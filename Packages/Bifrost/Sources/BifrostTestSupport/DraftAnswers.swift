@@ -4,8 +4,8 @@ import Foundation
 
 // The answers of GitHub for the tests of the Approve button, the Review panel and the Answer
 // panel, for FakeGitHub: the fresh read of a PR (DraftQueries.fresh), the read of a draft review
-// (DraftQueries.draft), your own reviews on a PR (DraftQueries.ownReviews), the state of a review
-// now (ReviewQueries.review) and the answer of a write. The answer of a write takes the field of
+// (DraftQueries.draft), your own reviews on a PR (DraftQueries.ownReviews) and the answer of a
+// write. The answer of a write takes the field of
 // its GraphQL write from GitHubWrite.mutation, so this file names no mutation.
 package enum DraftAnswers {
     // A pending review in the fresh read.
@@ -53,14 +53,15 @@ package enum DraftAnswers {
     // The fresh read of the PR: open, by user-a, with CI passed on the head, no pending review and
     // no opinion. viewer is the account gh is signed in to. ci is GitHub's combined result, nil for
     // a commit with no checks. checks are the checks it lists, and checked is the commit they're
-    // of, the head unless a test says so. suites are the check suites of the commit, a finished one
-    // of GitHub Actions unless a test says so, and required the checks the base branch asks for, by
-    // its branch protection and by its rulesets.
+    // of, the head unless a test says so. own are the IDs of the viewer's reviews on the PR. suites
+    // are the check suites of the commit, a finished one of GitHub Actions unless a test says so,
+    // and required the checks the base branch asks for, by its branch protection and by its
+    // rulesets.
     package static func fresh(
         _ pr: PRKey, viewer: String = "viewer-a", id: String = "PR_node7", url: String? = nil,
         state: String = "OPEN", author: String = "user-a", head: CommitID,
         ci: String? = "SUCCESS", checks: [JSONValue] = [], checked: CommitID? = nil,
-        pending: Pending? = nil, opinions: [Opinion] = [],
+        pending: Pending? = nil, opinions: [Opinion] = [], own: [String] = [],
         suites: JSONValue = suites([suite("github-actions", "COMPLETED")]),
         required: JSONValue = required()
     ) -> Data {
@@ -97,6 +98,7 @@ package enum DraftAnswers {
                         "commits": ["nodes": [["commit": commit]]],
                         "pending": ["nodes": .array(pendings)],
                         "opinions": ["nodes": .array(opinionList)],
+                        "own": ["nodes": .array(own.map { ["id": .string($0)] })],
                         "suites": [
                             "nodes": [
                                 [
@@ -145,15 +147,55 @@ package enum DraftAnswers {
         ]
     }
 
-    // The read of your own finished reviews on a PR: each with its state, commit and time.
-    package static func ownReviews(_ reviews: [Opinion]) -> Data {
-        let list: [JSONValue] = reviews.map {
-            [
-                "state": .string($0.state), "submittedAt": .string($0.at.formatted(.iso8601)),
-                "commit": ["oid": .string($0.commit.hex)],
+    // The read of your own finished reviews on a PR. One with no comments (nil) says that it has
+    // one more than the read gives.
+    package static func ownReviews(_ reviews: [OwnReview]) -> Data {
+        let list: [JSONValue] = reviews.map { review in
+            let comments: [JSONValue] = (review.comments ?? []).map {
+                [
+                    "path": .string($0.path), "body": .string($0.body),
+                    "originalLine": $0.line.map(JSONValue.int) ?? .null,
+                    "originalStartLine": $0.startLine.map(JSONValue.int) ?? .null,
+                ]
+            }
+            return [
+                "id": .string(review.id), "state": .string(review.state.rawValue),
+                "submittedAt": review.submittedAt.map { .string($0.formatted(.iso8601)) } ?? .null,
+                "body": .string(review.body),
+                "commit": review.commit.map { ["oid": .string($0)] } ?? .null,
+                "comments": [
+                    "totalCount": .int(review.comments?.count ?? 1), "nodes": .array(comments),
+                ],
             ]
         }
         return json(["data": ["repository": ["pullRequest": ["reviews": ["nodes": .array(list)]]]]])
+    }
+
+    // The review that GitHub has once it took the write, or nil for a write that's no review.
+    package static func saved(_ write: GitHubWrite, id: String = "PRR_done", at: Date? = nil)
+        -> OwnReview?
+    {
+        switch write {
+        case .approveCommit(_, let commit, _):
+            return OwnReview(
+                id: id, state: .approved, commit: commit.hex, submittedAt: at, body: "",
+                comments: [])
+        case .reviewCommit(_, let commit, let event, let body, let threads, _):
+            let state: ReviewState =
+                switch event {
+                case .approve: .approved
+                case .comment: .commented
+                case .requestChanges: .changesRequested
+                }
+            return OwnReview(
+                id: id, state: state, commit: commit.hex, submittedAt: at, body: body,
+                comments: threads.map {
+                    OwnReview.Comment(
+                        path: $0.path, line: $0.line, startLine: $0.startLine, body: $0.body)
+                })
+        default:
+            return nil
+        }
     }
 
     // One page of the read of a draft review: pending, by the viewer, on the commit.
@@ -184,22 +226,8 @@ package enum DraftAnswers {
         ])
     }
 
-    // The state of a review now.
-    package static func reviewNow(
-        state: String = "PENDING", mine: Bool = true, commit: CommitID?
-    ) -> Data {
-        json([
-            "data": [
-                "node": [
-                    "state": .string(state), "viewerDidAuthor": .bool(mine),
-                    "commit": commit.map { ["oid": .string($0.hex)] } ?? .null,
-                ]
-            ]
-        ])
-    }
-
     // The answer of a write that GitHub made: its review with the state (or no state) and the
-    // time GitHub gives a submitted review (or none), or the comment of an edit of a comment.
+    // time GitHub gives a submitted review (or none).
     package static func written(
         _ write: GitHubWrite, id: String = "PRR_done", state: String? = nil,
         submittedAt: String? = nil
@@ -208,11 +236,7 @@ package enum DraftAnswers {
         if let state { object["state"] = .string(state) }
         if let submittedAt { object["submittedAt"] = .string(submittedAt) }
         let field = write.mutation ?? ""
-        let key: String =
-            if case .editDraftComment = write { "pullRequestReviewComment" } else {
-                "pullRequestReview"
-            }
-        return json(["data": .object([field: .object([key: .object(object)])])])
+        return json(["data": .object([field: .object(["pullRequestReview": .object(object)])])])
     }
 
     package static func json(_ value: JSONValue) -> Data {

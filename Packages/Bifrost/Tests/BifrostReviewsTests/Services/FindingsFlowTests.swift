@@ -1,6 +1,6 @@
 // The findings form of the Review panel (docs/behaviour/reviews.md, "The Review panel") on
-// FakeGitHub: the open with its ticks, Approve, Comment and Request changes with their checks,
-// the one write of each and its progress on the row. No test reaches GitHub.
+// FakeGitHub: what it opens, what the user can change, the one write of each verdict with its
+// checks and its read back, and what's left when no answer comes. No test reaches GitHub.
 import BifrostFoundation
 import BifrostTestSupport
 import Foundation
@@ -11,11 +11,16 @@ import Testing
 @MainActor
 @Suite("the findings form flow", .testTimeLimit)
 struct FindingsFlowTests {
-    // Claude's Approve mark on the head with the note and the findings, the fresh read of an open
+    nonisolated static let verdicts: [ReviewEvent] = [.approve, .comment, .requestChanges]
+    nonisolated static let suggestions: [Recommendation] = [.approve, .comment, .requestChanges]
+
+    // The mark of a result on the head with the note and the findings, the fresh read of an open
     // PR with no pending review, and a flow that opened the mark.
-    private func opened() async throws -> (FlowFixture, FindingsFlow) {
+    private func opened(_ value: Recommendation = .approve) async throws -> (
+        FlowFixture, FindingsFlow
+    ) {
         let f = try await FlowFixture()
-        await f.setMark(f.findingsMark())
+        await f.setMark(f.findingsMark(value))
         f.answerFresh(pending: .some(nil))
         let flow = f.findingsFlow()
         try flow.open(f.pr)
@@ -33,6 +38,17 @@ struct FindingsFlowTests {
         }
     }
 
+    // The click on the button of the verdict, with its refusal.
+    private func click(_ flow: FindingsFlow, _ verdict: ReviewEvent) async -> FindingsRefusal? {
+        await refusal { () async throws(FindingsRefusal) in
+            switch verdict {
+            case .approve: try await flow.approve(click: UserClick())
+            case .comment: try await flow.send(.comment, click: UserClick())
+            case .requestChanges: try await flow.send(.requestChanges, click: UserClick())
+            }
+        }
+    }
+
     private func openRefusal(_ flow: FindingsFlow, _ pr: PRKey) -> FindingsRefusal? {
         do throws(FindingsRefusal) {
             try flow.open(pr)
@@ -42,40 +58,43 @@ struct FindingsFlowTests {
         }
     }
 
-    // The one review write of the post with the event.
-    private func review(_ f: FlowFixture, _ event: ReviewEvent, _ post: ReviewPost) throws
+    // The one review write of what the form holds now, with the event.
+    private func review(_ f: FlowFixture, _ flow: FindingsFlow, _ event: ReviewEvent) throws
         -> GitHubWrite
     {
-        .reviewCommit(
-            pr: try ReviewData.node("PR_node7"), commit: f.head, event: event, body: post.body,
-            threads: post.threads, click: UserClick())
+        let review = try #require(flow.review(event))
+        return .reviewCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, event: event, body: review.body,
+            threads: review.comments, click: UserClick())
     }
 
-    // The open shows Claude's reason, the note and every finding from the mark, and reads and
-    // writes nothing. The bug and the minor findings start ticked, the nit does not. A new open
-    // brings back what you typed and ticked.
-    @Test func openTicksTheBugAndMinorFindingsAndNoNit() async throws {
-        let (f, flow) = try await opened()
-        #expect(flow.pr == f.pr)
+    // The open shows the suggestion, the note and every finding, and reads and writes nothing. The
+    // bug and the minor findings start ticked, the nit does not. A new open brings back what you
+    // typed and ticked. Every suggestion opens the same form.
+    @Test(arguments: suggestions)
+    func openTicksTheBugAndMinorFindingsAndNoNit(_ value: Recommendation) async throws {
+        let (f, flow) = try await opened(value)
         #expect(
             flow.shown
                 == FindingsFlow.Shown(
-                    why: "the retry change is correct", note: FlowFixture.note,
+                    verdict: value, why: "the retry change is correct", note: FlowFixture.note,
                     findings: FlowFixture.findings))
-        #expect(flow.ticked == [0, 1, 2])
-        #expect(flow.summary.isEmpty && flow.isCurrent && !flow.busy)
-        #expect(
-            flow.post == FindingsPlan.post(FlowFixture.findings, ticked: [0, 1, 2], summary: ""))
-        #expect(f.github.calls.isEmpty)
+        #expect(flow.pr == f.pr && flow.ticked == [0, 1, 2])
+        #expect(flow.summary.isEmpty && flow.isCurrent && !flow.busy && flow.canEdit)
         flow.ticked = [3]
         flow.summary = "Typed."
         try flow.open(f.pr)
-        #expect(flow.ticked == [3] && flow.summary == "Typed." && !flow.summaryIsOlder)
-        // A mark with a draft, a Comment mark, a deleted draft or a round that waits: the form has
-        // nothing to show.
+        #expect(flow.ticked == [3] && flow.summary == "Typed.")
+        #expect(f.github.calls.isEmpty)
+        await f.end()
+    }
+
+    // A mark with a draft on GitHub, a deleted draft or a round that waits: the form has nothing to
+    // show.
+    @Test func openRefusesAMarkWithNoResultHere() async throws {
+        let (f, flow) = try await opened()
         let marks = [
-            try f.mark(.approve),
-            try f.mark(.comment),
+            try f.mark(.approve), try f.mark(.comment),
             RecommendationMark(
                 value: .comment, why: "", headSHA: f.head, reviewID: nil, at: Rows.at(-9),
                 deleted: true),
@@ -83,7 +102,7 @@ struct FindingsFlowTests {
         for mark in marks {
             await f.setMark(mark)
             #expect(openRefusal(flow, f.pr) == .notOffered)
-            #expect(flow.shown == nil && flow.ticked.isEmpty && !flow.isCurrent)
+            #expect(flow.shown == nil && flow.ticked.isEmpty && !flow.isCurrent && !flow.canEdit)
         }
         await f.setMark(f.findingsMark())
         let pr = f.pr
@@ -95,6 +114,51 @@ struct FindingsFlowTests {
         await f.end()
     }
 
+    // An edited finding goes with your text, a dismissed or an unticked one stays here, and putting
+    // the agent's text back is no edit. It's all there after a restart, and a poll sends none of
+    // it.
+    @Test func editsDismissalsAndTicksAreKeptAndDecideWhatGoes() async throws {
+        let (f, flow) = try await opened(.requestChanges)
+        flow.edit(0, "This loop needs a guard.")
+        flow.dismiss(1, true)
+        flow.edit(2, "Typed over.")
+        flow.edit(2, FlowFixture.findings[2].body)
+        flow.ticked.remove(2)
+        flow.edit(3, "My nit.")
+        flow.summary = "Please fix the loop."
+        let next = try await f.restart()
+        await next.pollAnswered()
+        #expect(f.github.calls.isEmpty && next.github.calls.isEmpty)
+        let again = next.findingsFlow()
+        try again.open(next.pr)
+        let run = try #require(again.run)
+        #expect(run.findings.map(\.state) == [.included, .dismissed, .open, .open])
+        #expect(run.findings.map(\.edited) == ["This loop needs a guard.", nil, nil, "My nit."])
+        next.answerFresh(pending: .some(nil))
+        var loop = try #require(FlowFixture.findings[0].comment)
+        loop.body = "This loop needs a guard."
+        let write = GitHubWrite.reviewCommit(
+            pr: try ReviewData.node("PR_node7"), commit: next.head, event: .requestChanges,
+            body: "Please fix the loop.", threads: [loop], click: UserClick())
+        try next.answerReview(write)
+        #expect(await click(again, .requestChanges) == nil)
+        #expect(next.written == [write])
+        await next.end()
+    }
+
+    // Undo brings a dismissed finding back with no tick, so it's never in the review by accident.
+    @Test func undoOfADismissalLeavesTheFindingPrivate() async throws {
+        let (f, flow) = try await opened()
+        flow.dismiss(0, true)
+        #expect(flow.ticked == [1, 2])
+        // A tick of a dismissed finding does nothing.
+        flow.ticked = [0, 1]
+        #expect(flow.ticked == [1])
+        flow.dismiss(0, false)
+        #expect(flow.ticked == [1] && flow.run?.findings[0].state == .open)
+        await f.end()
+    }
+
     // With nothing ticked and no summary, Approve approves the reviewed commit with no text. The
     // mark stays, and the row shows the approval.
     @Test func approveWithNothingTickedApprovesWithNoText() async throws {
@@ -102,106 +166,131 @@ struct FindingsFlowTests {
         let mark = f.savedMark
         let write = GitHubWrite.approveCommit(
             pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
-        f.answerWrite(write, state: "APPROVED")
+        try f.answerReview(write)
         flow.ticked = []
         flow.summary = " \n"
-        try await flow.approve(click: UserClick())
+        #expect(await click(flow, .approve) == nil)
         #expect(f.written == [write])
-        #expect(f.reads == [DraftQueries.freshName])
+        #expect(f.reads == [DraftQueries.freshName, DraftQueries.ownReviewsName])
         #expect(f.savedMark == mark && flow.isCurrent && !flow.busy)
         #expect(f.writes.progress(f.pr) == .confirmed(.approve))
-        #expect(f.polls.values.count == 1)
+        #expect(f.polls.values.count == 1 && f.store.files[f.pr].submission == nil)
         await f.end()
     }
 
-    // Approve with ticks sends one review write with the event Approve: the summary and each
-    // ticked finding off the diff in the review text, and each ticked finding on the diff as a
-    // line comment.
-    @Test func approveWithTicksPostsThemWithTheApproval() async throws {
-        let (f, flow) = try await opened()
-        flow.summary = "Looks good, two small points."
-        let post = flow.post
-        #expect(post.threads == [try #require(FlowFixture.findings[0].comment)])
-        #expect(
-            post.body
-                == "Looks good, two small points.\n\n"
-                + "`src/b.swift` line 40: This log line names the wrong file.\n\n"
-                + "No test covers the retry.")
-        let write = try review(f, .approve, post)
-        f.answerWrite(write, state: "APPROVED")
-        try await flow.approve(click: UserClick())
-        #expect(f.written == [write])
-        #expect(f.writes.progress(f.pr) == .confirmed(.approve))
-        await f.end()
-    }
-
-    // Comment and Request changes each send one review write of the ticked findings with their
-    // event. Request changes with no summary sends nothing, also when ticked findings off the
-    // diff give a review text. A Comment with nothing ticked and no summary sends nothing.
-    @Test func commentAndRequestChangesPostTheTickedFindings() async throws {
-        let (f, flow) = try await opened()
+    // Each verdict is one review write with its event, on the reviewed commit, whatever the agent
+    // suggested: the summary and each ticked finding off the diff in the review text, and each
+    // ticked finding on the diff as a line comment. A read then finds it as it was sent, so the
+    // findings that went don't go again.
+    @Test(arguments: suggestions, verdicts)
+    func eachVerdictIsOneWriteOfWhatYouPicked(_ value: Recommendation, _ verdict: ReviewEvent)
+        async throws
+    {
+        let (f, flow) = try await opened(value)
         let request = try Rows.pull(f.pr.text)
         f.writes.requested = { _ in request }
         var confirmed: [ConfirmedReview] = []
         f.writes.confirmedReview = { _, review in confirmed.append(review) }
-        let comment = try review(f, .comment, flow.post)
-        f.answerWrite(comment, state: "COMMENTED", submittedAt: "2026-12-14T10:00:05Z")
-        try await flow.send(.comment, click: UserClick())
-        #expect(f.written == [comment])
+        flow.summary = "Two small points."
+        let write = GitHubWrite.reviewCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, event: verdict,
+            body: "Two small points.\n\n"
+                + "`src/b.swift` line 40: This log line names the wrong file.\n\n"
+                + "No test covers the retry.",
+            threads: [try #require(FlowFixture.findings[0].comment)], click: UserClick())
+        try f.answerReview(write, submittedAt: "2026-12-14T10:00:05Z")
+        #expect(await click(flow, verdict) == nil)
+        #expect(f.written == [write])
         // GitHub's time for the review goes with it to its Reviewed mark.
         #expect(confirmed.map(\.at) == [Date(timeIntervalSince1970: 1_797_242_405)])
-        #expect(flow.ticked == [0, 1, 2] && !flow.post.body.isEmpty)
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.requestChanges, click: UserClick())
-        } == .needsSummary)
+        #expect(f.store.files[f.pr].submission == nil && f.polls.values.count == 1)
+        let run = try #require(flow.run)
+        #expect(run.findings.map(\.state) == [.submitted, .submitted, .submitted, .open])
+        #expect(flow.ticked.isEmpty && flow.summary.isEmpty)
+        // What went can't be ticked, changed or sent again.
         flow.ticked = [0]
-        flow.summary = " \n"
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.requestChanges, click: UserClick())
-        } == .needsSummary)
-        #expect(f.written == [comment] && f.reads.count == 1)
-        flow.summary = "Please fix the loop first."
-        let changes = try review(f, .requestChanges, flow.post)
-        #expect(
-            changes
-                == .reviewCommit(
-                    pr: try ReviewData.node("PR_node7"), commit: f.head, event: .requestChanges,
-                    body: "Please fix the loop first.",
-                    threads: [try #require(FlowFixture.findings[0].comment)], click: UserClick()))
-        f.answerWrite(changes, state: "CHANGES_REQUESTED")
-        try await flow.send(.requestChanges, click: UserClick())
-        #expect(f.written == [comment, changes])
-        #expect(f.savedMark != nil && flow.isCurrent)
-        flow.ticked = []
-        flow.summary = ""
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .empty)
-        #expect(f.written.count == 2)
+        flow.edit(0, "Again.")
+        flow.dismiss(0, true)
+        #expect(flow.run == run)
+        #expect(await click(flow, .comment) == .empty)
+        #expect(f.written.count == 1)
         await f.end()
     }
 
-    // With every finding ticked and a summary, no write of Approve, Comment or Request changes
-    // holds Claude's private note.
-    @Test func noWriteOfThePanelHoldsTheNote() async throws {
-        let (f, flow) = try await opened()
+    // Request changes needs a summary that the user typed, also when ticked findings off the diff
+    // give a review text. A Comment needs a summary or a tick, and a ticked finding needs a text.
+    // Nothing is read or sent before that.
+    @Test func whatIsMissingStopsBeforeTheRead() async throws {
+        let (f, flow) = try await opened(.requestChanges)
+        for ticked: Set<Int> in [[0, 1, 2], [0], []] {
+            flow.ticked = ticked
+            flow.summary = " \n"
+            #expect(await click(flow, .requestChanges) == .needsSummary)
+        }
+        #expect(await click(flow, .comment) == .empty)
+        flow.ticked = [0]
+        flow.edit(0, "  ")
+        flow.summary = "Summary."
+        for verdict in Self.verdicts { #expect(await click(flow, verdict) == .blankFinding) }
+        #expect(f.github.calls.isEmpty)
+        await f.end()
+    }
+
+    // With every finding ticked and a summary, no write holds the private note.
+    @Test(arguments: verdicts)
+    func noWriteOfThePanelHoldsTheNote(_ verdict: ReviewEvent) async throws {
+        let (f, flow) = try await opened(.comment)
         flow.ticked = Set(FlowFixture.findings.indices)
         flow.summary = "Summary."
-        f.answerWrite(try review(f, .approve, flow.post), state: "APPROVED")
-        try await flow.approve(click: UserClick())
-        f.answerWrite(try review(f, .comment, flow.post), state: "COMMENTED")
-        try await flow.send(.comment, click: UserClick())
-        f.answerWrite(try review(f, .requestChanges, flow.post), state: "CHANGES_REQUESTED")
-        try await flow.send(.requestChanges, click: UserClick())
-        #expect(f.written.count == 3)
-        for write in f.written {
-            #expect(!String(decoding: write.input, as: UTF8.self).contains(FlowFixture.note))
-            guard case .reviewCommit(_, _, _, let body, let threads, _) = write else {
-                Issue.record("A write that is not a review: \(write)")
-                continue
-            }
-            #expect(body.hasPrefix("Summary.") && threads.count == 2)
+        try f.answerReview(try review(f, flow, verdict))
+        #expect(await click(flow, verdict) == nil)
+        guard case .reviewCommit(_, _, _, let body, let threads, _)? = f.written.first else {
+            Issue.record("No review went.")
+            return
         }
+        #expect(body.hasPrefix("Summary.") && threads.count == 2)
+        #expect(
+            !String(decoding: f.written[0].input, as: UTF8.self).contains(FlowFixture.note))
+        await f.end()
+    }
+
+    // A pending review of the user on GitHub, whoever made it and on whichever commit, stops every
+    // verdict. Nothing touches it, and the reason links to it.
+    @Test(arguments: verdicts, ["PRR_mine", FlowFixture.claudeReview])
+    func aPendingReviewOnGitHubStopsEveryVerdict(_ verdict: ReviewEvent, _ id: String)
+        async throws
+    {
+        let (f, flow) = try await opened(.requestChanges)
+        flow.summary = "Summary."
+        for commit in [f.head, try ReviewData.commit(ReviewData.oldHex)] {
+            f.answerFresh(pending: DraftAnswers.Pending(id: id, body: "Mine.", commit: commit))
+            let refusal = try #require(await click(flow, verdict))
+            #expect(
+                refusal == (verdict == .approve ? .approveRefused(.pendingReview) : .pendingReview))
+            #expect(refusal.linksToGitHub)
+        }
+        #expect(f.written.isEmpty && f.store.files[f.pr].submission == nil)
+        #expect(flow.canEdit && flow.summary == "Summary.")
+        await f.end()
+    }
+
+    // The findings' lines are lines of the reviewed commit, so a push stops every verdict on the
+    // fresh read just before the write, and the text stays. Only an approval needs a pass of CI.
+    @Test(arguments: verdicts)
+    func aPushStopsEveryVerdictAndCIOnlyAnApproval(_ verdict: ReviewEvent) async throws {
+        let (f, flow) = try await opened(.requestChanges)
+        flow.summary = "Summary."
+        f.answerFresh(head: try ReviewData.commit(ReviewData.oldHex), pending: .some(nil))
+        #expect(
+            await click(flow, verdict)
+                == (verdict == .approve ? .approveRefused(.headMoved) : .headMoved))
+        #expect(f.written.isEmpty && flow.summary == "Summary.")
+        f.answerFresh(ci: "FAILURE", pending: .some(nil))
+        let write = try review(f, flow, verdict)
+        try f.answerReview(write)
+        let refusal = await click(flow, verdict)
+        #expect(refusal == (verdict == .approve ? .approveRefused(.ciFailing) : nil))
+        #expect(f.written == (verdict == .approve ? [] : [write]))
         await f.end()
     }
 
@@ -211,12 +300,8 @@ struct FindingsFlowTests {
         let (f, flow) = try await opened()
         await f.setMark(f.findingsMark(at: Rows.at(-5)))
         #expect(!flow.isCurrent)
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .notOffered)
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .notOffered)
+        #expect(await click(flow, .approve) == .notOffered)
+        #expect(await click(flow, .comment) == .notOffered)
         #expect(f.github.calls.isEmpty)
         try flow.open(f.pr)
         let (store, pr) = (f.store, f.pr)
@@ -224,17 +309,13 @@ struct FindingsFlowTests {
         f.github.onRead = { _ in
             await store.update { $0.prs[pr]?.recommendation = newer }
         }
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .notOffered)
+        #expect(await click(flow, .comment) == .notOffered)
         try flow.open(f.pr)
         let newest = f.findingsMark(at: Rows.at(0))
         f.github.onRead = { _ in
             await store.update { $0.prs[pr]?.recommendation = newest }
         }
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .approveRefused(.notSuggested))
+        #expect(await click(flow, .approve) == .approveRefused(.notSuggested))
         #expect(f.reads.count == 2 && f.written.isEmpty)
         await f.end()
     }
@@ -244,24 +325,16 @@ struct FindingsFlowTests {
     // the PR is still being approved.
     @Test func aSecondActionWhileOneRunsSendsNothing() async throws {
         let (f, flow) = try await opened()
-        let comment = try review(f, .comment, flow.post)
-        f.answerWrite(comment, state: "COMMENTED")
-        let second = Recorder<FindingsRefusal>()
+        let comment = try review(f, flow, .comment)
+        try f.answerReview(comment)
+        let second = Recorder<FindingsRefusal?>()
         let busy = Recorder<Bool>()
         f.github.onWrite = { _ in
-            busy.record(flow.busy)
-            do throws(FindingsRefusal) {
-                try await flow.approve(click: UserClick())
-            } catch {
-                second.record(error)
-            }
-            do throws(FindingsRefusal) {
-                try await flow.send(.requestChanges, click: UserClick())
-            } catch {
-                second.record(error)
-            }
+            busy.record(flow.busy && !flow.canEdit)
+            second.record(await self.click(flow, .approve))
+            second.record(await self.click(flow, .requestChanges))
         }
-        try await flow.send(.comment, click: UserClick())
+        #expect(await click(flow, .comment) == nil)
         #expect(second.values == [.busy, .busy] && busy.values == [true] && !flow.busy)
         #expect(f.written == [comment])
         let plain = GitHubWrite.approveCommit(
@@ -280,308 +353,199 @@ struct FindingsFlowTests {
             }
         }
         #expect(await gate.waitUntilHolding(1))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .approveRefused(.busy))
-        #expect(
-            FindingsRefusal.approveRefused(.busy).message
-                == "This pull request is still being approved, so try again once it's done.")
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .busy)
+        flow.summary = "More."
+        #expect(await click(flow, .approve) == .approveRefused(.busy))
+        #expect(await click(flow, .comment) == .busy)
         gate.open()
         #expect(await ended(row) == nil)
         #expect(f.written == [comment, plain])
         await f.end()
     }
 
-    // A write that GitHub can have made is never sent again by itself: the form says so, asks
-    // for one poll and leaves the line of gh in the Event log. An Approve asks for its one poll
-    // through the Approve button flow. A refusal of GitHub has its line there too. A poll after
-    // each result lets the next action of the test go.
-    @Test func aWriteThatMayHaveGoneAsksForAPoll() async throws {
-        let (f, flow) = try await opened()
-        let comment = try review(f, .comment, flow.post)
-        let key = FakeGitHub.key(comment)
-        f.github.answers[key] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .approveRefused(.unknown))
-        #expect(f.written.count == 1 && f.polls.values.count == 1)
-        // The approval may have gone with the ticked findings, so the form waits for a poll.
-        #expect(flow.waitsForPoll)
-        await f.pollAnswered()
-        f.answerWrite(comment, state: "COMMENTED")
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .approveRefused(.notApproved))
-        #expect(f.written.count == 2 && f.polls.values.count == 2)
-        #expect(flow.waitsForPoll)
-        await f.pollAnswered()
-        f.github.answers[key] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
-        #expect(f.written.last == comment && f.polls.values.count == 3)
+    // GitHub refused the write, or the read before it failed: the Event log has the line, nothing
+    // waits, and the form can send again.
+    @Test(arguments: verdicts)
+    func aRefusalOfGitHubLeavesTheFormReady(_ verdict: ReviewEvent) async throws {
+        let (f, flow) = try await opened(.comment)
+        flow.summary = "Summary."
+        let write = try review(f, flow, verdict)
+        f.github.answers[FakeGitHub.key(write)] = .failure(.refused("Can not review"))
         #expect(
-            f.lines.values.last
-                == "Reviews: Bifrost can't tell whether GitHub saved the review of \(f.pr.text): "
-                + GitHubError.unknownOutcome("HTTP 502").message)
-        #expect(f.writes.progress(f.pr) == nil)
-        // An answer with no review, or a review in another state, asks for one poll each.
-        await f.notFound()
-        f.github.answers[key] = .success(Data("{}".utf8))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
-        await f.notFound()
-        f.answerWrite(comment, state: "APPROVED")
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .notAsSent)
-        #expect(f.written.count == 5 && f.polls.values.count == 5)
-        // A refusal of GitHub asks for no poll.
-        await f.pollAnswered()
-        let lines = f.lines.values.count
-        f.github.answers[key] = .failure(.refused("Can not comment"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .refusedByGitHub)
-        #expect(f.polls.values.count == 5 && !flow.waitsForPoll)
-        #expect(
-            f.lines.values.last
-                == "Reviews: GitHub rejected the review of \(f.pr.text): Can not comment")
-        // A read that fails sends nothing.
+            await click(flow, verdict)
+                == (verdict == .approve ? .approveRefused(.refusedByGitHub) : .refusedByGitHub))
+        #expect(f.lines.values.count == 1 && f.lines.values[0].hasSuffix("Can not review"))
+        #expect(!flow.waitsForPoll && flow.canEdit && f.store.files[f.pr].submission == nil)
         f.github.answers[DraftQueries.freshName] = .failure(.refused("Not Found"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .readFailed(.refused("Not Found")))
-        #expect(f.written.count == 6 && f.lines.values.count == lines + 2)
         #expect(
-            f.lines.values.last
-                == "Reviews: GitHub couldn't load \(f.pr.text). It said: "
-                + GitHubError.refused("Not Found").message)
+            await click(flow, verdict)
+                == (verdict == .approve
+                    ? .approveRefused(.readFailed(.refused("Not Found")))
+                    : .readFailed(.refused("Not Found"))))
+        #expect(f.written.count == 1 && f.polls.values.isEmpty && !flow.waitsForPoll)
         await f.end()
     }
 
-    // An Approve of the form that GitHub may have saved asks for one poll, and the answer of that
-    // poll ends the wait, so the row's Approve and draft buttons come back at once
-    // (ReviewWrites.waitsForPoll). This holds for an unknown result and for a review in another
-    // state. A poll that runs while the approval goes is behind GitHub, so only the poll after it
-    // ends the wait.
-    @Test func theFirstPollAfterAnUnsureApprovalUnlocksTheRow() async throws {
-        let (f, flow) = try await opened()
-        let approval = try review(f, .approve, flow.post)
-        f.github.answers[FakeGitHub.key(approval)] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .approveRefused(.unknown))
-        #expect(f.writes.waitsForPoll(f.pr) && f.watcherPolls.running)
-        f.watcherPolls.answer()
-        #expect(!f.writes.waitsForPoll(f.pr) && !flow.waitsForPoll)
-        f.answerWrite(approval, state: "COMMENTED")
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .approveRefused(.notApproved))
-        #expect(f.writes.waitsForPoll(f.pr) && f.watcherPolls.running)
-        f.watcherPolls.answer()
-        #expect(!f.writes.waitsForPoll(f.pr))
-        // A timer poll runs while the approval goes.
-        let watcherPolls = f.watcherPolls
-        f.github.onWrite = { _ in watcherPolls.start() }
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .approveRefused(.notApproved))
-        #expect(f.writes.waitsForPoll(f.pr))
-        f.watcherPolls.answer()
-        #expect(f.writes.waitsForPoll(f.pr) && f.watcherPolls.running)
-        f.watcherPolls.answer()
-        #expect(!f.writes.waitsForPoll(f.pr) && f.written == [approval, approval, approval])
-        await f.end()
-    }
-
-    // A Comment or Request changes that GitHub may have saved is never sent again by itself.
-    // Until a poll settles it, each button of the form for the PR sends nothing and says so, also
-    // after a new open. A poll that ran during the send is behind GitHub, so it doesn't end the
-    // wait, and an unsure Comment needs two checks that don't find it. Then the form sends again.
-    @Test func aSendThatMayHaveGoneWaitsForTheNextPoll() async throws {
-        let (f, flow) = try await opened()
-        let comment = try review(f, .comment, flow.post)
-        let key = FakeGitHub.key(comment)
-        f.watcherPolls.start()
-        f.github.answers[key] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
-        #expect(flow.waitsForPoll && f.written == [comment])
-        f.watcherPolls.answer()
-        f.answerWrite(comment, state: "COMMENTED")
-        flow.summary = "Please fix the loop first."
-        #expect(flow.waitsForPoll)
-        for event in [DraftEvent.comment, .requestChanges] {
-            #expect(await refusal { () async throws(FindingsRefusal) in
-                try await flow.send(event, click: UserClick())
-            } == .unknown)
-        }
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .unknown)
-        let again = f.findingsFlow()
-        try again.open(f.pr)
+    // A review of any verdict that got no answer is never sent again by itself, also not after a
+    // restart: every button says so. The read after a poll finds it by what it holds, so it's
+    // settled as sent, and the row says what you did.
+    @Test(arguments: verdicts)
+    func anUnsureReviewIsSettledByReadingAfterARestart(_ verdict: ReviewEvent) async throws {
+        let (f, flow) = try await opened(.requestChanges)
+        flow.summary = "Summary."
+        let write = try review(f, flow, verdict)
+        f.answerFresh(pending: .some(nil), own: ["PRR_old"])
+        f.github.answers[FakeGitHub.key(write)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(
+            await click(flow, verdict)
+                == (verdict == .approve ? .approveRefused(.unknown) : .unknown)
+        )
+        #expect(flow.waitsForPoll && !flow.canEdit && f.polls.values.count == 1)
+        #expect(f.lines.values.count == 1)
+        let next = try await f.restart()
+        next.answerFresh(pending: .some(nil))
+        let again = next.findingsFlow()
+        try again.open(next.pr)
+        for other in Self.verdicts { #expect(await click(again, other) == .unknown) }
+        #expect(next.github.calls.isEmpty)
+        // One with the same content from before the send isn't it, and nor is a new one that holds
+        // something else.
+        let sent = try #require(DraftAnswers.saved(write, at: Rows.now))
+        var (old, other) = (sent, sent)
+        old.id = "PRR_old"
+        other.id = "PRR_other"
+        other.body = "Typed on GitHub."
+        next.answerOwn([old, other])
+        await next.pollAnswered()
         #expect(again.waitsForPoll)
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await again.send(.comment, click: UserClick())
-        } == .unknown)
-        #expect(f.written == [comment] && f.reads.count == 1)
+        next.answerOwn([old, other, sent])
+        let request = try Rows.pull(next.pr.text)
+        next.writes.requested = { _ in request }
+        var confirmed: [ConfirmedReview] = []
+        next.writes.confirmedReview = { _, review in confirmed.append(review) }
+        await next.pollAnswered()
+        #expect(!again.waitsForPoll && next.store.files[next.pr].submission == nil)
         #expect(
-            FindingsRefusal.unknown.message
-                == "Bifrost can't tell whether GitHub saved your review, so click Refresh to "
-                + "check.")
-        await f.notFound()
-        #expect(!flow.waitsForPoll && !again.waitsForPoll)
-        let resend = try review(f, .comment, flow.post)
-        try await flow.send(.comment, click: UserClick())
-        #expect(f.written == [comment, resend])
-        // GitHub saved a review, but not as sent: the form waits again.
-        f.answerWrite(resend, state: "APPROVED")
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .notAsSent)
-        #expect(flow.waitsForPoll)
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
-        #expect(f.written.count == 3)
-        await f.end()
+            confirmed == [
+                ConfirmedReview(try #require(sent.verdict), head: next.head.hex, at: Rows.now)
+            ])
+        #expect(again.run?.findings.map(\.state) == [.submitted, .submitted, .submitted, .open])
+        #expect(next.written.isEmpty)
+        await next.end()
     }
 
-    // A Comment that GitHub saved without telling us is never sent again. No poll can show a
-    // comment, so the poll after it checks your own reviews, finds it on the head, and from then
-    // on the row says You commented and the form sends nothing more for that head. The comment's
-    // mark goes out with the To review PR from the start of the send, though that poll has
-    // dropped the request.
-    @Test func anUnsureCommentThatGitHubSavedIsNeverSentAgain() async throws {
+    // An unsure review that GitHub didn't save unlocks once two good reads, half a minute apart,
+    // don't have it. GitHub can be slow to list a review, so a read in the first half minute and a
+    // first empty one prove nothing. A read that fails or doesn't get every comment proves nothing
+    // either.
+    @Test func anUnsureReviewThatDidNotGoUnlocksAfterTwoReads() async throws {
         let (f, flow) = try await opened()
-        let started = try Rows.pull(f.pr.text)
-        var listed: PullRequest? = started
-        f.writes.requested = { _ in listed }
-        var sent: [PullRequest] = []
-        f.writes.confirmedReview = { pr, _ in sent.append(pr) }
-        let comment = try review(f, .comment, flow.post)
+        let comment = try review(f, flow, .comment)
         f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
-        #expect(flow.waitsForPoll && !flow.commentFound)
-        listed = nil
-        f.github.answers[DraftQueries.ownReviewsName] = .success(
-            DraftAnswers.ownReviews([
-                DraftAnswers.Opinion(state: "COMMENTED", commit: f.head, at: Rows.now)
-            ]))
-        await f.pollAnswered()
-        #expect(!flow.waitsForPoll && flow.commentFound)
-        #expect(sent == [started])
-        #expect(f.reads.filter { $0 == DraftQueries.ownReviewsName }.count == 1)
-        f.answerWrite(comment, state: "COMMENTED")
-        flow.summary = "Please fix the loop first."
-        for event in [DraftEvent.comment, .requestChanges] {
-            #expect(await refusal { () async throws(FindingsRefusal) in
-                try await flow.send(event, click: UserClick())
-            } == .notOffered)
-        }
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.approve(click: UserClick())
-        } == .notOffered)
-        try flow.open(f.pr)
-        #expect(flow.commentFound)
-        #expect(f.written == [comment])
-        var request = try Rows.pull(f.pr.text)
-        request.headSHA = f.head.hex
-        let answer = Rows.answer(toReview: [request])
-        let row = ReviewRows.toReview(
-            answer, f.store.state, ReviewsConfig(), reviewedHere: f.writes.reviewedHere(answer),
-            now: Rows.now
-        ).first
-        #expect(row?.toReviewState == .youCommented)
-        await f.end()
-    }
-
-    // An unsure Comment that GitHub didn't save unlocks once two good reads of your own reviews,
-    // half a minute apart, show nothing new on the head: an older comment, or one on another
-    // commit, doesn't count. GitHub can be slow to list a review, so a read in the first half
-    // minute and a first empty one prove nothing.
-    @Test func anUnsureCommentThatGitHubDidNotSaveUnlocksAfterTheRead() async throws {
-        let (f, flow) = try await opened()
-        let comment = try review(f, .comment, flow.post)
-        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
-        let other = try #require(CommitID(String(repeating: "e", count: 40)))
-        f.github.answers[DraftQueries.ownReviewsName] = .success(
-            DraftAnswers.ownReviews([
-                DraftAnswers.Opinion(
-                    state: "COMMENTED", commit: f.head, at: Rows.now.addingTimeInterval(-3_600)),
-                DraftAnswers.Opinion(state: "COMMENTED", commit: other, at: Rows.now),
-            ]))
-        for wait in [1, 29, 29] {
+        #expect(await click(flow, .comment) == .unknown)
+        for wait in [1, 29] {
             await f.pollAnswered(after: TimeInterval(wait))
             #expect(flow.waitsForPoll)
         }
-        await f.pollAnswered(after: 1)
-        #expect(!flow.waitsForPoll && !flow.commentFound)
-        f.answerWrite(comment, state: "COMMENTED")
-        try await flow.send(.comment, click: UserClick())
-        #expect(f.written == [comment, comment])
-        #expect(f.store.files[f.pr].submission == nil && f.store.files[f.pr].typed == nil)
-        await f.end()
-    }
-
-    // The check takes a review of yours on the head from up to two minutes before the unsure
-    // send as the one we sent (FindingsPlan.savedSlack): gh gives up on a write after 30
-    // seconds, GitHub's times have whole seconds and the Mac's clock can be a little off. A
-    // review from a second before that window is an older one, so the form unlocks.
-    @Test(arguments: zip([120, 121], [true, false]))
-    func theCheckOfAnUnsureCommentLooksBackTwoMinutes(_ seconds: Int, _ found: Bool)
-        async throws
-    {
-        let (f, flow) = try await opened()
-        let comment = try review(f, .comment, flow.post)
-        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
-        let saved = Rows.now.addingTimeInterval(-Double(seconds))
-        f.github.answers[DraftQueries.ownReviewsName] = .success(
-            DraftAnswers.ownReviews([
-                DraftAnswers.Opinion(state: "COMMENTED", commit: f.head, at: saved)
-            ]))
-        await f.pollAnswered(after: ReviewWrites.settleTime)
-        #expect(flow.waitsForPoll == !found && flow.commentFound == found)
-        await f.pollAnswered(after: ReviewWrites.settleTime)
-        #expect(!flow.waitsForPoll && flow.commentFound == found)
-        await f.end()
-    }
-
-    // A failed read of your own reviews keeps the lock, so the form still sends nothing. The next
-    // poll tries the read again, and a good read then settles it.
-    @Test func aFailedReadKeepsTheLock() async throws {
-        let (f, flow) = try await opened()
-        let comment = try review(f, .comment, flow.post)
-        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
         f.github.answers[DraftQueries.ownReviewsName] = .failure(.timedOut)
-        await f.pollAnswered()
+        await f.pollAnswered(after: 60)
         #expect(flow.waitsForPoll)
-        #expect(await refusal { () async throws(FindingsRefusal) in
-            try await flow.send(.comment, click: UserClick())
-        } == .unknown)
+        var cut = try #require(DraftAnswers.saved(comment))
+        cut.comments = nil
+        f.answerOwn([cut])
+        await f.pollAnswered(after: 60)
+        #expect(flow.waitsForPoll)
+        f.answerOwn([])
+        await f.notFound()
+        #expect(!flow.waitsForPoll && flow.canEdit && flow.ticked == [0, 1, 2])
+        try f.answerReview(comment)
+        #expect(await click(flow, .comment) == nil)
+        #expect(f.written == [comment, comment])
+        await f.end()
+    }
+
+    // An answer with no review in it is as good as none.
+    @Test func anAnswerWithoutAReviewIsUnsure() async throws {
+        let (f, flow) = try await opened()
+        let comment = try review(f, flow, .comment)
+        f.github.answers[FakeGitHub.key(comment)] = .success(Data("{}".utf8))
+        #expect(await click(flow, .comment) == .unknown)
+        #expect(flow.waitsForPoll && f.polls.values.count == 1)
+        await f.end()
+    }
+
+    // The review is read back, and one that isn't there as it was sent is said so and never sent
+    // again: another verdict, summary, commit or comment. The form stays shut for that head, also
+    // after a restart, with the text still in it.
+    @Test(arguments: 0..<4)
+    func aReviewThatDiffersOnGitHubIsSaidSo(_ part: Int) async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "Summary."
+        try f.answerReview(try review(f, flow, .comment)) { saved in
+            switch part {
+            case 0: saved.state = .changesRequested
+            case 1: saved.body = "Summary."
+            case 2: saved.commit = ReviewData.oldHex
+            default: saved.comments = []
+            }
+        }
+        let refusal = await click(flow, .comment)
+        #expect(refusal == .differs && refusal?.linksToGitHub == true)
+        #expect(flow.submitted?.differs == true && !flow.waitsForPoll && !flow.canEdit)
+        let next = try await f.restart()
+        next.answerFresh(pending: .some(nil))
+        let again = next.findingsFlow()
+        try again.open(next.pr)
+        #expect(again.submitted?.differs == true && again.summary == "Summary.")
+        for verdict in Self.verdicts { #expect(await click(again, verdict) == .notOffered) }
+        #expect(next.github.calls.isEmpty)
+        await next.end()
+    }
+
+    // GitHub ends lines its own way and drops white space at the end, which is no difference.
+    @Test func anotherKindOfLineEndIsNoDifference() async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "One.\nTwo.  \n"
+        flow.ticked = [0]
+        try f.answerReview(try review(f, flow, .comment)) { $0.body = "One.\r\nTwo." }
+        #expect(await click(flow, .comment) == nil)
+        #expect(f.store.files[f.pr].submission == nil)
+        await f.end()
+    }
+
+    // GitHub gave the review an ID, but the read back doesn't list it yet: it went, so nothing goes
+    // again, and the read after the next poll settles it by that ID.
+    @Test func aReviewTheReadDoesNotListYetIsCheckedAgain() async throws {
+        let (f, flow) = try await opened()
+        let comment = try review(f, flow, .comment)
+        try f.answerReview(comment)
+        f.answerOwn([])
+        #expect(await click(flow, .comment) == nil)
+        #expect(flow.submitted != nil && flow.submitted?.differs == false && !flow.canEdit)
+        #expect(await click(flow, .comment) == .notOffered)
+        // However long GitHub takes, a review with an ID did go.
+        await f.notFound()
+        await f.notFound()
+        #expect(flow.submitted != nil)
+        f.answerOwn([try #require(DraftAnswers.saved(comment))])
+        await f.pollAnswered()
+        #expect(flow.submitted == nil && f.store.files[f.pr].submission == nil)
         #expect(f.written == [comment])
-        f.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([]))
-        for _ in 0..<2 { await f.pollAnswered(after: ReviewWrites.settleTime) }
-        #expect(!flow.waitsForPoll && !flow.commentFound)
+        await f.end()
+    }
+
+    // A new round starts the PR again, so a review that differs no longer shuts the form. An unsure
+    // one still does.
+    @Test func aNewRoundForgetsOnlyAReviewThatIsThere() async throws {
+        let (f, flow) = try await opened()
+        let comment = try review(f, flow, .comment)
+        try f.answerReview(comment) { $0.body = "Changed." }
+        #expect(await click(flow, .comment) == .differs)
+        f.writes.forget(f.pr)
+        #expect(flow.submitted == nil && flow.canEdit)
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.timedOut)
+        #expect(await click(flow, .comment) == .unknown)
+        f.writes.forget(f.pr)
+        #expect(flow.waitsForPoll)
         await f.end()
     }
 
@@ -589,29 +553,21 @@ struct FindingsFlowTests {
     // commented until a poll shows the comment.
     @Test func theRowShowsTheProgressOfASend() async throws {
         let (f, flow) = try await opened()
-        let comment = try review(f, .comment, flow.post)
-        f.answerWrite(comment, state: "COMMENTED")
+        try f.answerReview(try review(f, flow, .comment))
         var request = try Rows.pull(f.pr.text)
         request.headSHA = f.head.hex
         let answer = Rows.answer(toReview: [request])
         let gate = TestGate()
         defer { gate.openAll() }
         f.github.onWrite = { _ in await gate.pass() }
-        let send = Task { () async -> FindingsRefusal? in
-            do throws(FindingsRefusal) {
-                try await flow.send(.comment, click: UserClick())
-                return nil
-            } catch {
-                return error
-            }
-        }
+        let send = Task { await self.click(flow, .comment) }
         #expect(await gate.waitUntilHolding(1))
         #expect(f.writes.progress(f.pr) == .running(.comment) && flow.busy)
         gate.open()
         #expect(await ended(send) == nil)
         #expect(f.writes.progress(f.pr) == .confirmed(.comment))
         let reviewed = f.writes.reviewedHere(answer)
-        #expect(reviewed == [f.pr: ConfirmedReview(.comment, head: f.head.hex)])
+        #expect(reviewed.mapValues(\.verdict) == [f.pr: .comment])
         let row = ReviewRows.toReview(
             answer, f.store.state, ReviewsConfig(), reviewedHere: reviewed, now: Rows.now
         ).first

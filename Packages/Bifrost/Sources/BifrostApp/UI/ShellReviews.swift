@@ -581,7 +581,6 @@ package final class ReviewsParts {
             let client = client
             let writes = ReviewWrites(
                 files: store.files, clock: clock,
-                polls: { [weak watcher] in watcher?.polls ?? PollCount() },
                 progressEnded: { [weak watcher] in watcher?.refreshTimes() },
                 ownReviews: { pr, login in
                     try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
@@ -612,13 +611,13 @@ package final class ReviewsParts {
                         makeRounds(store, setup: $0, watcher: watcher, writes: writes)
                     },
                     approver: approver, merger: merger, writes: writes))
-            // After each good poll, also check any unsure Comment against your own reviews, as
-            // no poll can show a comment, and clear up what's saved of PRs that have been gone for
-            // long. This wraps whatever the setup and the rounds hooked up.
+            // After each good poll, also check any unsettled review against your own reviews, as no
+            // poll can show a comment, and tidy what's saved of PRs that have been gone for long.
+            // This wraps whatever the setup and the rounds hooked up.
             let answered = watcher.answered
             watcher.answered = { [weak writes, files = store.files, now] answer in
                 answered(answer)
-                writes?.checkComments()
+                writes?.checkReviews()
                 files.tidy(now: now(), isGone: answer.isGone)
             }
             settleConsents(store)
@@ -636,7 +635,7 @@ package final class ReviewsParts {
         guard let open else { return nil }
         let watcher = open.watcher
         return DraftFlow(
-            store: open.store, github: client, approver: open.approver, writes: open.writes,
+            store: open.store, github: client,
             viewer: { [weak watcher] in watcher?.answer?.viewer },
             ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
     }

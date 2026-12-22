@@ -1,13 +1,12 @@
 // What Bifrost saves of your own review of one PR (docs/behaviour/reviews.md, "What's saved of
-// your review"): the text you typed in the Review panel with the draft you typed it against, text
-// whose draft has gone, and the review that went to GitHub without an answer. ReviewFiles keeps
-// one file for each PR, apart from state.json, because an older Bifrost drops a field of a PR that
-// it doesn't know.
+// your review"): the results of its review rounds with what you did to them, text whose review has
+// gone, and the review that went to GitHub without an answer. ReviewFiles keeps one file for each
+// PR, apart from state.json, because an older Bifrost drops a field of a PR that it doesn't know.
 // - A file that lacks a part, or holds one of another form than this Bifrost knows, doesn't read,
 //   as a guess could lose your text or send a review twice. A field Bifrost doesn't know stays, in
-//   the submission and its operations too, and so does an operation of a kind or state it doesn't
-//   know, which keeps the submission open.
-// - Nothing here is ever sent by itself. Only a click in the Review panel sends the typed text.
+//   each run, finding, submission and operation too. A run that doesn't read stays as it is, and
+//   an operation of a kind or state it doesn't know keeps the submission open.
+// - Nothing here is ever sent by itself. Only a click in the Review panel sends a review.
 import BifrostFoundation
 import Foundation
 
@@ -15,14 +14,16 @@ package struct SavedReview: Sendable, Equatable {
     // The version of the file. A file of a later one is left alone.
     package static let version = 1
 
-    // The text of the Review panel that you haven't sent, or nil.
-    package var typed: TypedReview?
+    // The results of the review rounds, oldest first.
+    package private(set) var runs: [ReviewRun] = []
     // Texts you typed on a review that has gone since. They only show, until you delete them.
     package var earlier: [String] = []
-    // The review that may have reached GitHub, or that a check found there.
+    // The review that may have reached GitHub, or that differs from what you sent.
     package var submission: Submission?
     // When a poll first said that the PR has closed or left every list, or nil while it's open.
     package var goneSince: Date?
+    // The runs that this Bifrost can't read, as they are in the file.
+    private var unreadRuns: [JSONValue] = []
     package private(set) var unknown = UnknownFields()
 
     package init() {}
@@ -34,17 +35,48 @@ package struct SavedReview: Sendable, Equatable {
         return rest == SavedReview()
     }
 
-    // True when nobody would miss anything in the file: it has no text you typed, no review that
-    // may be on its way, and nothing that only a later Bifrost can read.
+    // True when nothing in the file would be missed: no text you typed, no review that may be on
+    // its way, and nothing that only a later Bifrost can read.
     package var isSpent: Bool {
-        earlier.isEmpty && unknown.values.isEmpty && submission?.isSpent != false
-            && typed?.isSpent != false
+        earlier.isEmpty && submission == nil && unreadRuns.isEmpty && unknown.values.isEmpty
+            && runs.allSatisfy(\.isSpent)
     }
 
-    // Put the typed text with the texts whose draft has gone, so nothing you wrote is lost.
-    package mutating func setAside() {
-        earlier += typed?.texts ?? []
-        typed = nil
+    // The run that left the mark, or nil.
+    package func run(of mark: RecommendationMark) -> ReviewRun? { runs.last { $0.matches(mark) } }
+
+    // Save the run: in the place of the one with its ID, or beside the others.
+    package mutating func keep(_ run: ReviewRun) {
+        if let index = runs.firstIndex(where: { $0.id == run.id }) {
+            runs[index] = run
+        } else {
+            runs.append(run)
+        }
+    }
+
+    // Save the result of a round. A result that's here already keeps what you did to it.
+    package mutating func add(_ run: ReviewRun) {
+        if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
+    }
+
+    // The texts you typed that aren't in the run the panel shows.
+    package func earlierTexts(besides shown: ReviewRun?) -> [String] {
+        earlier + runs.filter { $0.id != shown?.id }.flatMap(\.typedTexts)
+    }
+
+    package mutating func deleteEarlier(besides shown: ReviewRun?) {
+        earlier = []
+        for index in runs.indices where runs[index].id != shown?.id { runs[index].deleteTyped() }
+    }
+
+    // GitHub has the review of the submission as it was sent, so it's done.
+    package mutating func submitted() {
+        if let review = submission?.review,
+            let run = runs.firstIndex(where: { $0.id == review.run })
+        {
+            runs[run].submitted(Set(review.findings))
+        }
+        submission = nil
     }
 
     // Why Bifrost leaves the file of a PR alone. It may hold a review that's on its way, so nothing
@@ -83,32 +115,59 @@ package struct SavedReview: Sendable, Equatable {
         else { return .unreadable }
         if version > Self.version { return .later }
         var review = SavedReview()
-        if let typed = fields["typed"] {
-            guard let typed = TypedReview(typed) else { return .unreadable }
-            review.typed = typed
+        if let runs = fields["runs"] {
+            guard let runs = runs.array else { return .unreadable }
+            for value in runs {
+                if let run = ReviewRun(value) {
+                    review.runs.append(run)
+                } else {
+                    review.unreadRuns.append(value)
+                }
+            }
         }
         if let earlier = fields["earlier"] {
-            guard let texts = earlier.texts else { return .unreadable }
+            guard let texts = earlier.every(\.string) else { return .unreadable }
             review.earlier = texts
         }
+        // A build from before the runs kept the texts of the panel by themselves.
+        let typed = fields["typed"].flatMap(Self.typedTexts)
+        review.earlier += typed ?? []
         if let submission = fields["submission"] {
             guard let submission = Submission(submission) else { return .unreadable }
             review.submission = submission
         }
-        if let goneSince = fields["goneSince"] {
-            guard let time = goneSince.time else { return .unreadable }
-            review.goneSince = time
-        }
-        review.unknown = UnknownFields(
-            fields, known: ["version", "pr", "typed", "earlier", "submission", "goneSince"])
+        // It only serves the clean-up, so one that doesn't read starts the time again.
+        review.goneSince = fields["goneSince"]?.time
+        var known: Set = ["version", "pr", "runs", "earlier", "submission", "goneSince"]
+        if typed != nil { known.insert("typed") }
+        review.unknown = UnknownFields(fields, known: known)
         return .review(review)
+    }
+
+    // The summary and each comment you'd changed, with its place above it. nil when it doesn't
+    // read.
+    private static func typedTexts(_ value: JSONValue) -> [String]? {
+        guard let fields = value.object, let summary = fields["summary"]?.string else { return nil }
+        let draft = fields["draft"]?.object
+        var texts = summary == draft?["summary"]?.string ? [] : [summary]
+        for comment in draft?["comments"]?.array ?? [] {
+            guard let comment = comment.object, let path = comment["path"]?.string,
+                let text = comment["text"]?.string
+            else { return nil }
+            // One you edited and then took out counts too, as you could still bring it back.
+            if text == comment["was"]?.string { continue }
+            let line = comment["line"]?.wholeNumber.map { " line \($0)" } ?? ""
+            texts.append("\(path)\(line)\n\(text)")
+        }
+        return texts.filter { !$0.trimmed().isEmpty }
     }
 
     package func json(_ pr: PRKey) -> JSONValue {
         var fields: [String: JSONValue] = [
             "version": .int(Self.version), "pr": .string(pr.text),
         ]
-        fields["typed"] = typed?.json
+        let runs = unreadRuns + runs.map(\.json)
+        if !runs.isEmpty { fields["runs"] = .array(runs) }
         if !earlier.isEmpty { fields["earlier"] = .array(earlier.map(JSONValue.string)) }
         fields["submission"] = submission?.json
         if let goneSince { fields["goneSince"] = .time(goneSince) }
@@ -116,60 +175,28 @@ package struct SavedReview: Sendable, Equatable {
     }
 }
 
-// The text of the Review panel, with the draft it was typed against.
-package struct TypedReview: Sendable, Equatable {
-    // The suggestion the panel showed: which one it was, to tell it from a later one. The time is
-    // in milliseconds, as in state.json, so it's the same before and after a restart.
-    package struct Suggestion: Sendable, Equatable {
-        package var value: Recommendation
-        package var head: CommitID
-        package var review: NodeID?
-        package var at: Int
+// A review as it goes to GitHub, frozen at the click, so a later read can tell whether it's there.
+package struct SentReview: Sendable, Equatable {
+    package var verdict: ReviewEvent
+    // The run it came from and the findings of it that went.
+    package var run: String
+    package var findings: [String]
+    package var body: String
+    package var comments: [DraftComment]
 
-        package init(_ mark: RecommendationMark) {
-            value = mark.value
-            head = mark.headSHA
-            review = mark.reviewID
-            at = Int((mark.at.timeIntervalSince1970 * 1000).rounded())
-        }
+    package init(
+        _ verdict: ReviewEvent, run: String, findings: [String], body: String,
+        comments: [DraftComment]
+    ) {
+        self.verdict = verdict
+        self.run = run
+        self.findings = findings
+        self.body = body
+        self.comments = comments
     }
 
-    package enum Form: Sendable, Equatable {
-        // The draft form: the draft as it was when the typing began, and each of its comments.
-        case draft(OpenedDraft, [DraftCommentEdit])
-        // The findings form: the ticked findings, by their place in the suggestion.
-        case findings(Set<Int>)
-    }
-
-    package var suggestion: Suggestion
-    package var summary: String
-    package var form: Form
-    package private(set) var unknown = UnknownFields()
-
-    package init(_ mark: RecommendationMark, summary: String, form: Form) {
-        suggestion = Suggestion(mark)
-        self.summary = summary
-        self.form = form
-    }
-
-    // Ticks alone aren't worth keeping once the PR has gone.
-    fileprivate var isSpent: Bool { texts.isEmpty && unknown.values.isEmpty }
-
-    // The texts you typed: the summary, and each comment you changed with its place above it.
-    package var texts: [String] {
-        var texts: [String] = []
-        switch form {
-        case .findings:
-            texts = [summary]
-        case .draft(let opened, let comments):
-            if summary != opened.body { texts = [summary] }
-            for comment in comments
-            where !comment.removed && comment.text != opened.comments[comment.id] {
-                texts.append("\(comment.place)\n\(comment.text)")
-            }
-        }
-        return texts.filter { !$0.trimmed().isEmpty }
-    }
+    // True with no text and no comment: an approval with no text.
+    package var isEmpty: Bool { body.trimmed().isEmpty && comments.isEmpty }
 }
 
 // One click that sends a review, for as long as Bifrost can't be sure how it went. It's a list of
@@ -178,12 +205,14 @@ package struct Submission: Sendable, Equatable {
     package struct Operation: Sendable, Equatable {
         // A state this Bifrost doesn't know keeps the submission open.
         package enum State: Sendable, Equatable {
-            case waiting, sent, confirmed, failed, unsure
+            // On its way, or no read has settled it.
+            case sent, unsure
+            // GitHub has it, but not as it was sent.
+            case differs
             case other(String)
 
             private static let names: [(State, String)] = [
-                (.waiting, "waiting"), (.sent, "sent"), (.confirmed, "confirmed"),
-                (.failed, "failed"), (.unsure, "unsure"),
+                (.sent, "sent"), (.unsure, "unsure"), (.differs, "differs"),
             ]
 
             init(_ name: String) {
@@ -201,9 +230,13 @@ package struct Submission: Sendable, Equatable {
         package var id: String
         package var kind: String
         package var state: State
-        // The review that went, or nil for a kind or a verdict this Bifrost doesn't know.
-        package var verdict: ReviewEvent?
+        // The review that went, or nil for a kind or a content this Bifrost doesn't know.
+        package var review: SentReview?
         package var sentAt: Date?
+        // The IDs of your reviews on the PR just before it went, so none of them is taken for it.
+        package var before: [String] = []
+        // The ID in GitHub's answer, or nil without one. It's the only proof of which one it is.
+        package var githubID: String?
         fileprivate var unknown = UnknownFields()
         fileprivate var unknownContent = UnknownFields()
     }
@@ -217,7 +250,9 @@ package struct Submission: Sendable, Equatable {
     private var unknown = UnknownFields()
 
     // A review that is about to go to GitHub, as the account, on the commit.
-    package init(_ verdict: ReviewEvent, account: String, commit: CommitID, at now: Date) {
+    package init(
+        _ review: SentReview, account: String, commit: CommitID, before: [String], at now: Date
+    ) {
         id = UUID().uuidString.lowercased()
         clickedAt = now
         self.account = account
@@ -225,147 +260,63 @@ package struct Submission: Sendable, Equatable {
         operations = [
             Operation(
                 id: UUID().uuidString.lowercased(), kind: Operation.review, state: .sent,
-                verdict: verdict, sentAt: now)
+                review: review, sentAt: now, before: before)
         ]
     }
 
-    // True while an operation may have reached GitHub, or isn't one this Bifrost can judge. No
-    // review of the PR goes then.
-    package var isOpen: Bool {
-        operations.contains { $0.state != .confirmed && $0.state != .failed }
-    }
-
-    // The one review whose sending has to be settled by a read, or nil when this Bifrost can't
-    // settle the submission by itself.
-    package var unsettled: Operation? {
-        guard operations.count == 1, let review = operations.first,
-            review.kind == Operation.review, review.verdict != nil, review.sentAt != nil,
-            review.state == .sent || review.state == .unsure
+    // The one review of the submission, or nil when this Bifrost can't settle it by itself.
+    private var operation: Operation? {
+        guard operations.count == 1, let only = operations.first, only.kind == Operation.review,
+            only.review != nil, only.sentAt != nil
         else { return nil }
-        return review
+        if case .other = only.state { return nil }
+        return only
     }
 
-    // True when a read settled it, and it holds nothing that only a later Bifrost can read.
-    fileprivate var isSpent: Bool {
-        !isOpen && unknown.values.isEmpty
-            && operations.allSatisfy {
-                $0.kind == Operation.review && $0.verdict != nil && $0.unknown.values.isEmpty
-                    && $0.unknownContent.values.isEmpty
-            }
+    package var review: SentReview? { operation?.review }
+    package var sentAt: Date? { operation?.sentAt }
+    package var before: [String] { operation?.before ?? [] }
+
+    // The ID GitHub gave the review, or nil while Bifrost doesn't know whether it's there.
+    package var githubID: String? { operation?.githubID }
+
+    // True when GitHub has the review, but it isn't what was sent.
+    package var differs: Bool { operation?.state == .differs }
+
+    // True while the review may have reached GitHub, or isn't one this Bifrost can judge. No
+    // review of the PR goes then.
+    package var isOpen: Bool { operation == nil || githubID == nil }
+
+    // True while a read can still settle it.
+    package var isUnsettled: Bool { operation != nil && !differs }
+
+    // No answer came for the review.
+    package mutating func unanswered() { change { $0.state = .unsure } }
+
+    // GitHub answered with the ID.
+    package mutating func answered(_ id: String) { change { $0.githubID = id } }
+
+    // GitHub has the review with the ID, but not as it was sent.
+    package mutating func differs(_ id: String) {
+        change {
+            $0.githubID = id
+            $0.state = .differs
+        }
     }
 
-    // True when a read found the review on GitHub.
-    package var isConfirmed: Bool {
-        !operations.isEmpty && operations.allSatisfy { $0.state == .confirmed }
+    private mutating func change(_ change: (inout Operation) -> Void) {
+        if operation != nil { change(&operations[0]) }
     }
 }
 
 // MARK: - The JSON of each part
 
 extension JSONValue {
-    fileprivate var texts: [String]? {
-        guard let array else { return nil }
-        let texts = array.compactMap(\.string)
-        return texts.count == array.count ? texts : nil
-    }
-
     // Every item made by make, or nil when it isn't a list or one of them doesn't read.
-    fileprivate func every<Item>(_ make: (JSONValue) -> Item?) -> [Item]? {
+    func every<Item>(_ make: (JSONValue) -> Item?) -> [Item]? {
         guard let array else { return nil }
         let items = array.compactMap(make)
         return items.count == array.count ? items : nil
-    }
-}
-
-extension TypedReview {
-    fileprivate init?(_ value: JSONValue) {
-        guard let fields = value.object, let summary = fields["summary"]?.string,
-            let suggestion = fields["suggestion"].flatMap(Suggestion.init)
-        else { return nil }
-        if let draft = fields["draft"] {
-            guard let form = Self.draft(draft) else { return nil }
-            self.form = form
-        } else {
-            guard let ticked = fields["ticked"]?.every(\.wholeNumber) else { return nil }
-            form = .findings(Set(ticked))
-        }
-        self.summary = summary
-        self.suggestion = suggestion
-        unknown = UnknownFields(fields, known: ["suggestion", "summary", "draft", "ticked"])
-    }
-
-    fileprivate var json: JSONValue {
-        var fields: [String: JSONValue] = [
-            "suggestion": suggestion.json, "summary": .string(summary),
-        ]
-        switch form {
-        case .findings(let ticked):
-            fields["ticked"] = .array(ticked.sorted().map(JSONValue.int))
-        case .draft(let opened, let comments):
-            fields["draft"] = [
-                "review": .string(opened.review.text), "summary": .string(opened.body),
-                "comments": .array(
-                    comments.compactMap { comment in
-                        opened.comments[comment.id].map { comment.json(was: $0) }
-                    }),
-            ]
-        }
-        return .object(unknown.merged(with: fields))
-    }
-
-    // The draft and its comments, each with the text GitHub had (was) and yours.
-    private static func draft(_ value: JSONValue) -> Form? {
-        guard let fields = value.object, let review = fields["review"]?.nodeID,
-            let body = fields["summary"]?.string,
-            let comments = fields["comments"]?.every({ item in
-                item.object?["was"]?.string.flatMap { was in
-                    DraftCommentEdit(item).map { ($0, was) }
-                }
-            })
-        else { return nil }
-        let was = Dictionary(comments.map { ($0.id, $1) }, uniquingKeysWith: { first, _ in first })
-        return .draft(OpenedDraft(review: review, body: body, comments: was), comments.map(\.0))
-    }
-}
-
-extension TypedReview.Suggestion {
-    fileprivate init?(_ value: JSONValue) {
-        guard let fields = value.object,
-            let mark = fields["value"]?.string.flatMap(Recommendation.init(rawValue:)),
-            let head = fields["headSha"]?.commitID, let at = fields["at"]?.wholeNumber
-        else { return nil }
-        self.value = mark
-        self.head = head
-        self.at = at
-        review = fields["reviewId"]?.nodeID
-    }
-
-    fileprivate var json: JSONValue {
-        [
-            "value": .string(value.rawValue), "headSha": .string(head.hex),
-            "reviewId": .text(review?.text), "at": .int(at),
-        ]
-    }
-}
-
-extension DraftCommentEdit {
-    // The hunk isn't saved: the open reads it again with the draft.
-    fileprivate init?(_ value: JSONValue) {
-        guard let fields = value.object, let id = fields["id"]?.nodeID,
-            let path = fields["path"]?.string, let text = fields["text"]?.string
-        else { return nil }
-        self.init(
-            id: id, path: path, line: fields["line"]?.wholeNumber,
-            startLine: fields["startLine"]?.wholeNumber, yours: fields["yours"]?.flag ?? false,
-            text: text, removed: fields["removed"]?.flag ?? false)
-    }
-
-    fileprivate func json(was: String) -> JSONValue {
-        [
-            "id": .string(id.text), "path": .string(path), "line": line.map(JSONValue.int) ?? .null,
-            "startLine": startLine.map(JSONValue.int) ?? .null, "yours": .bool(yours),
-            "was": .string(was), "text": .string(text), "removed": .bool(removed),
-        ]
     }
 }
 
@@ -395,22 +346,31 @@ extension Submission {
 }
 
 extension Submission.Operation {
-    // The verdict sits in content, where the text of the review goes too. Bifrost reads what it
-    // knows there, and an operation it can't make sense of keeps all its fields.
+    // An operation that this Bifrost can't make sense of keeps all its fields.
     fileprivate init?(_ value: JSONValue) {
         guard let fields = value.object, let id = fields["id"]?.string,
             let kind = fields["kind"]?.string, let state = fields["state"]?.string
         else { return nil }
         self.init(id: id, kind: kind, state: State(state))
-        let content = fields["content"]?.object
-        verdict = content?["verdict"]?.string.flatMap(ReviewEvent.init(rawValue:))
-        sentAt = fields["sentAt"]?.time
         var known: Set<String> = ["id", "kind", "state"]
-        if let content, verdict != nil {
+        if let content = fields["content"]?.object, let review = SentReview(content) {
+            self.review = review
+            unknownContent = UnknownFields(
+                content, known: ["verdict", "run", "findings", "body", "comments"])
             known.insert("content")
-            unknownContent = UnknownFields(content, known: ["verdict"])
         }
-        if sentAt != nil { known.insert("sentAt") }
+        if let sentAt = fields["sentAt"]?.time {
+            self.sentAt = sentAt
+            known.insert("sentAt")
+        }
+        if let before = fields["before"]?.every(\.string) {
+            self.before = before
+            known.insert("before")
+        }
+        if let githubID = fields["githubId"]?.string {
+            self.githubID = githubID
+            known.insert("githubId")
+        }
         unknown = UnknownFields(fields, known: known)
     }
 
@@ -418,11 +378,54 @@ extension Submission.Operation {
         var fields: [String: JSONValue] = [
             "id": .string(id), "kind": .string(kind), "state": .string(state.name),
         ]
-        if let verdict {
-            fields["content"] = .object(
-                unknownContent.merged(with: ["verdict": .string(verdict.rawValue)]))
+        if let review { fields["content"] = .object(unknownContent.merged(with: review.fields)) }
+        if let sentAt {
+            fields["sentAt"] = .time(sentAt)
+            fields["before"] = .array(before.map(JSONValue.string))
         }
-        if let sentAt { fields["sentAt"] = .time(sentAt) }
+        if let githubID { fields["githubId"] = .string(githubID) }
         return .object(unknown.merged(with: fields))
+    }
+}
+
+extension SentReview {
+    fileprivate init?(_ fields: [String: JSONValue]) {
+        guard let verdict = fields["verdict"]?.string.flatMap(ReviewEvent.init(rawValue:)),
+            let run = fields["run"]?.string, let findings = fields["findings"]?.every(\.string),
+            let body = fields["body"]?.string,
+            let comments = fields["comments"]?.every(DraftComment.init)
+        else { return nil }
+        self.init(verdict, run: run, findings: findings, body: body, comments: comments)
+    }
+
+    fileprivate var fields: [String: JSONValue] {
+        [
+            "verdict": .string(verdict.rawValue), "run": .string(run),
+            "findings": .array(findings.map(JSONValue.string)), "body": .string(body),
+            "comments": .array(comments.map(\.json)),
+        ]
+    }
+}
+
+extension DraftComment {
+    fileprivate init?(_ value: JSONValue) {
+        guard let fields = value.object, let path = fields["path"]?.string,
+            let line = fields["line"]?.wholeNumber,
+            let side = fields["side"]?.string.flatMap(DiffSide.init(rawValue:)),
+            let body = fields["body"]?.string
+        else { return nil }
+        let start = fields["startLine"]
+        if let start, start.wholeNumber == nil { return nil }
+        self.init(
+            path: path, line: line, side: side, startLine: start?.wholeNumber, body: body)
+    }
+
+    fileprivate var json: JSONValue {
+        var fields: [String: JSONValue] = [
+            "path": .string(path), "line": .int(line), "side": .string(side.rawValue),
+            "body": .string(body),
+        ]
+        if let startLine { fields["startLine"] = .int(startLine) }
+        return .object(fields)
     }
 }

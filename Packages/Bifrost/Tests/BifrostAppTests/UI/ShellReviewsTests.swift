@@ -326,31 +326,30 @@ private final class Harness {
 private func sendRequestChanges(_ h: Harness) async throws -> PRKey {
     let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
     let head = try #require(CommitID(String(repeating: "a", count: 40)))
-    let review = try #require(NodeID("PRR_claude"))
     let store = try #require(h.parts.store)
     let at = h.wall.date
     await store.update { state in
         var prState = state.prs[pr] ?? PRState()
         prState.recommendation = RecommendationMark(
-            value: .requestChanges, why: "Two small bugs.", headSHA: head, reviewID: review, at: at)
+            value: .requestChanges, why: "Two small bugs.", headSHA: head, reviewID: nil, at: at)
         state.prs[pr] = prState
     }
-    h.github.answers["poll"] = .success(
-        try Poll.answer([Poll.pr(101, head: head.hex, pending: review.text)]))
+    h.github.answers["poll"] = .success(try Poll.answer([Poll.pr(101, head: head.hex)]))
     h.parts.run(.refresh)
     await h.settle()
     #expect(h.parts.watcher?.toReview.first?.draft == .requestChanges)
-    h.github.answers[DraftQueries.freshName] = .success(
-        DraftAnswers.fresh(
-            pr, head: head, pending: DraftAnswers.Pending(id: review.text, commit: head)))
-    h.github.answers[DraftQueries.draftName] = .success(
-        DraftAnswers.draft(review.text, body: "Fix the two bugs.", commit: head, comments: []))
-    let submit = GitHubWrite.submitDraft(review: review, event: .requestChanges, click: UserClick())
-    h.github.answers[FakeGitHub.key(submit)] = .success(
+    h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
+    let write = GitHubWrite.reviewCommit(
+        pr: try #require(NodeID("PR_node7")), commit: head, event: .requestChanges,
+        body: "Fix the two bugs.", threads: [], click: UserClick())
+    h.github.answers[FakeGitHub.key(write)] = .success(
         DraftAnswers.written(
-            submit, state: "CHANGES_REQUESTED", submittedAt: "2026-11-10T12:00:05Z"))
-    let flow = try #require(h.parts.draftFlow())
-    try await flow.open(pr)
+            write, state: "CHANGES_REQUESTED", submittedAt: "2026-11-10T12:00:05Z"))
+    let saved = try #require(DraftAnswers.saved(write, at: h.wall.date))
+    h.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([saved]))
+    let flow = try #require(h.parts.findingsFlow())
+    try flow.open(pr)
+    flow.summary = "Fix the two bugs."
     try await flow.send(.requestChanges, click: UserClick())
     await h.settle()
     let writes = try #require(h.parts.writes)
@@ -360,6 +359,28 @@ private func sendRequestChanges(_ h: Harness) async throws -> PRKey {
     await hold.value
     #expect(writes.progress(pr) == nil)
     return pr
+}
+
+// A Comment of the user on the commit that may have reached GitHub, with its record on disk.
+@MainActor
+private func unsureComment(_ h: Harness, _ pr: PRKey, on head: CommitID) async throws {
+    let writes = try #require(h.parts.writes)
+    let fresh = FreshPR(
+        account: Poll.viewer, id: try #require(NodeID("PR_node7")),
+        url: pr.webURL.absoluteString, author: "user-a", headSHA: head)
+    let review = SentReview(.comment, run: "r1", findings: [], body: "A point.", comments: [])
+    #expect(await writes.willSend(review, of: nil, pr, fresh, on: head))
+    writes.mayHaveGone(pr)
+    #expect(writes.waitsForPoll(pr))
+}
+
+// The same Comment as GitHub lists it once it's there.
+private func savedComment(on head: CommitID, at: Date) -> Data {
+    DraftAnswers.ownReviews([
+        OwnReview(
+            id: "PRR_1", state: .commented, commit: head.hex, submittedAt: at, body: "A point.",
+            comments: [])
+    ])
 }
 
 // Put a question of the ask on the PR's item, a minute old, and build the rows again with no
@@ -1163,10 +1184,9 @@ struct ShellReviewsTests {
         await h.end()
     }
 
-    // GitHub can still list the request and Claude's draft for a moment after it confirmed a send
-    // of the Review panel. After the hold of Changes requested, the row then says You requested
-    // changes and offers neither the draft nor Review: it never goes back to the state before the
-    // click.
+    // GitHub can still list the request for a moment after it confirmed a send of the Review panel.
+    // After the hold of Changes requested, the row then says You requested changes and offers
+    // neither the review nor a new one: it never goes back to the state before the click.
     @Test func aConfirmedSendShowsYouRequestedChangesWhileThePollIsBehind() async throws {
         let h = try await Harness()
         try await h.watch()
@@ -1181,7 +1201,7 @@ struct ShellReviewsTests {
         #expect(mark.reviewedAt == Date(timeIntervalSince1970: 1_794_312_005))
         #expect(h.parts.watcher?.reviewed.isEmpty == true)
         let submits = h.github.calls.filter {
-            if case .write(.submitDraft) = $0 { true } else { false }
+            if case .write(.reviewCommit) = $0 { true } else { false }
         }
         #expect(submits.count == 1)
         await h.end()
@@ -1265,19 +1285,25 @@ struct ShellReviewsTests {
         await uiState.saveNow()
     }
 
-    // The review writes of the open store read the polls of its watcher: a write that may have
-    // gone waits until a poll that starts after it gives a good answer.
-    @Test func aWriteThatMayHaveGoneWaitsForTheNextPollOfTheWatcher() async throws {
+    // The review writes of the open store read the polls of its watcher: a review that may have
+    // gone waits until two good polls, half a minute apart, didn't find it among your own.
+    @Test func aWriteThatMayHaveGoneWaitsForThePollsOfTheWatcher() async throws {
         let h = try await Harness()
         try await h.watch()
         let writes = try #require(h.parts.writes)
         let watcher = try #require(h.parts.watcher)
-        let pr = try #require(PRKey(text: "Owner-A/Repo-A#7"))
-        writes.mayHaveGone(pr)
-        #expect(writes.waitsForPoll(pr))
-        watcher.refresh()
-        await h.settle()
-        #expect(!writes.waitsForPoll(pr))
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        let head = try #require(CommitID(String(repeating: "a", count: 40)))
+        h.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([]))
+        try await unsureComment(h, pr, on: head)
+        for waits in [true, false] {
+            #expect(writes.waitsForPoll(pr))
+            h.wall.date += ReviewWrites.settleTime
+            watcher.refresh()
+            await h.settle()
+            await writes.checkTask(pr)?.value
+            #expect(writes.waitsForPoll(pr) == waits)
+        }
         await h.end()
     }
 
@@ -1300,17 +1326,13 @@ struct ShellReviewsTests {
         }
         h.github.answers["poll"] = .success(try Poll.answer([Poll.pr(101, head: head.hex)]))
         h.github.answers[DraftQueries.ownReviewsName] = .success(
-            DraftAnswers.ownReviews([
-                DraftAnswers.Opinion(state: "COMMENTED", commit: head, at: h.wall.date)
-            ]))
+            savedComment(on: head, at: h.wall.date))
         let writes = try #require(h.parts.writes)
-        #expect(await writes.willSend(pr, account: Poll.viewer, commit: head))
-        writes.commentMayHaveGone(pr)
-        #expect(writes.waitsForPoll(pr))
+        try await unsureComment(h, pr, on: head)
         h.parts.run(.refresh)
         await h.settle()
         await writes.checkTask(pr)?.value
-        #expect(!writes.waitsForPoll(pr) && writes.commented(pr, on: head.hex))
+        #expect(!writes.waitsForPoll(pr) && store.files[pr].submission == nil)
         #expect(h.github.calls.contains(.read(DraftQueries.ownReviewsName)))
         await h.settle()
         let row = try #require(h.parts.watcher?.toReview.first)
@@ -1328,21 +1350,23 @@ struct ShellReviewsTests {
         let head = try #require(CommitID(String(repeating: "a", count: 40)))
         let mark = RecommendationMark(
             value: .approve, why: "", headSHA: head, reviewID: nil, at: h.wall.date)
-        let ticks = TypedReview(mark, summary: "", form: .findings([1]))
-        let text = TypedReview(mark, summary: "Two points.", form: .findings([]))
+        let result = ReviewRun(mark)
+        var edited = result
+        edited.editedSummary = "Two points."
         func pr(_ number: Int) throws -> PRKey {
             try #require(PRKey(text: "owner-a/repo-a#\(number)"))
         }
         let (listed, gone, closed) = (try pr(101), try pr(102), try pr(103))
         let (typed, unsure) = (try pr(104), try pr(105))
         for pr in [listed, gone, closed] {
-            #expect(await files.save(pr) { $0.typed = ticks })
+            #expect(await files.save(pr) { $0.keep(result) })
         }
-        #expect(await files.save(typed) { $0.typed = text })
+        #expect(await files.save(typed) { $0.keep(edited) })
         #expect(
             await files.save(unsure) {
                 $0.submission = Submission(
-                    .comment, account: Poll.viewer, commit: head, at: h.wall.date)
+                    SentReview(.comment, run: "r1", findings: [], body: "S", comments: []),
+                    account: Poll.viewer, commit: head, before: [], at: h.wall.date)
             })
         h.github.answers[DraftQueries.ownReviewsName] = .failure(.timedOut)
         var merged = Poll.reviewed(103)
@@ -1374,7 +1398,7 @@ struct ShellReviewsTests {
         try await poll([101], after: 1)
         #expect(files[gone].isEmpty && !files[listed].isEmpty)
         try await poll([101], after: 400)
-        #expect(files[typed].typed == text && files[unsure].submission != nil)
+        #expect(files[typed].runs == [edited] && files[unsure].submission != nil)
         await h.end()
     }
 
@@ -1388,18 +1412,15 @@ struct ShellReviewsTests {
         let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
         let head = try #require(CommitID(String(repeating: "a", count: 40)))
         let at = h.wall.date.addingTimeInterval(5)
-        h.github.answers[DraftQueries.ownReviewsName] = .success(
-            DraftAnswers.ownReviews([
-                DraftAnswers.Opinion(state: "COMMENTED", commit: head, at: at)
-            ]))
+        h.github.answers[DraftQueries.ownReviewsName] = .success(savedComment(on: head, at: at))
         let writes = try #require(h.parts.writes)
-        #expect(await writes.willSend(pr, account: Poll.viewer, commit: head))
-        writes.commentMayHaveGone(pr)
+        let store = try #require(h.parts.store)
+        try await unsureComment(h, pr, on: head)
         h.github.answers["poll"] = .success(try Poll.answer([]))
         h.parts.run(.refresh)
         await h.settle()
         await writes.checkTask(pr)?.value
-        #expect(!writes.waitsForPoll(pr) && writes.commented(pr, on: head.hex))
+        #expect(!writes.waitsForPoll(pr) && store.files[pr].submission == nil)
         let mark = try #require(h.parts.store?.state.reviewed[pr])
         #expect(mark.verdict == .comment && mark.reviewedAt == at && mark.title == "Change 101")
         await h.settle()
@@ -1503,6 +1524,8 @@ struct ShellReviewsTests {
             threads: [try #require(minor.comment)], click: UserClick())
         h.github.answers[FakeGitHub.key(write)] = .success(
             DraftAnswers.written(write, state: "APPROVED"))
+        let saved = try #require(DraftAnswers.saved(write, at: at))
+        h.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([saved]))
         panels.draft.approveFindings(click: UserClick())
         await panels.draft.task?.value
         await h.settle()

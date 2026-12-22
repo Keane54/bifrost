@@ -393,9 +393,8 @@ struct ToReviewRulesTests {
     }
 
     // A review of the user that GitHub confirmed in Bifrost shows its state before a poll shows
-    // it: a send of Claude's draft gives You requested changes or You commented, also while the
-    // answer still has the draft as the pending review. The row then offers neither the draft nor
-    // Approve. Only the reviewed head counts.
+    // it: You requested changes or You commented, also while the answer still has a pending review.
+    // The row then offers neither the review nor Approve. Only the reviewed head counts.
     @Test func aSendConfirmedHereShowsItsStateBeforeAPoll() throws {
         let key = try R.key("owner-a/repo-a#1")
         var state = seen(key)
@@ -502,9 +501,12 @@ struct ToReviewRulesTests {
         state.prs[key]?.recommendation?.value = .comment
         #expect(row(pending)?.draft == .comment)
         // The user's own pending review shows no mark of Claude, so neither.
-        let own = try R.pull(key.text, pending: "PRR_mine")
+        let own = try R.pull(key.text, pending: "PRR_mine", checks: .passed)
         #expect(row(own)?.approve == nil && row(own)?.draft == nil)
-        // A draft that the user deleted with Approve instead offers Approve.
+        // A result on this Mac has no Approve beside it, as no review can go while it's there.
+        state.prs[key]?.recommendation = try findingsMark([.nit])
+        #expect(row(own)?.approve == nil && row(own)?.findingsPanel == true)
+        // A draft that the user deleted in an older Bifrost offers Approve.
         state.prs[key]?.recommendation = RecommendationMark(
             value: .comment, why: "", headSHA: try R.commit("a"), reviewID: nil, at: R.at(-5),
             deleted: true)
@@ -549,18 +551,83 @@ struct ToReviewRulesTests {
         #expect(comment?.draft == .comment && comment?.offersDraft == true)
     }
 
-    // See Claude's review needs a Looks good row whose Approve mark has Claude's note or a
-    // finding. An old mark has neither, so it has no menu item. A draft and New commits have none.
-    @Test func seeClaudesReviewNeedsANoteOrAFinding() throws {
-        #expect(ToReviewRules.findingsPanel(.reviewed, try findingsMark([], note: "A note.")))
-        #expect(ToReviewRules.findingsPanel(.reviewed, try findingsMark([.nit])))
-        #expect(!ToReviewRules.findingsPanel(.reviewed, try findingsMark([])))
+    // A Comment or Request changes result is on this Mac, so its row opens the findings form and
+    // counts the findings. It has no Approve button: that's in the form, beside what it found.
+    @Test(arguments: [
+        (Recommendation.comment, DraftEvent.comment, "Claude suggests: Comment."),
+        (.requestChanges, .requestChanges, "Claude suggests: Request changes."),
+    ])
+    func aLocalResultOpensTheFindingsForm(
+        _ value: Recommendation, _ event: DraftEvent, _ tip: String
+    ) throws {
+        let key = try R.key("owner-a/repo-a#1")
+        var state = seen(key)
+        func row(_ pr: PullRequest) throws -> ReviewRow {
+            try #require(R.toReview(R.answer(toReview: [pr]), state).first)
+        }
+        state.prs[key, default: PRState()].recommendation =
+            try findingsMark([.bug, .nit], value: value)
+        let plain = try R.pull(key.text, checks: .passed)
+        let shown = try row(plain)
+        #expect(shown.toReviewState == .draftReady && shown.draft == event)
+        #expect(shown.findingsPanel && !shown.offersDraft && !shown.pendingOnGitHub)
+        #expect(shown.approve == nil && shown.reviewable)
+        #expect(shown.notes == ["Claude found 1 bug and 1 nit."])
+        #expect(shown.status.tip?.hasPrefix(tip) == true)
+        // With no findings, only the summary is there.
+        state.prs[key]?.recommendation = try findingsMark([], value: value)
+        #expect(try row(plain).notes == ["Claude drafted a summary."])
+        #expect(try row(plain).findingsPanel)
+        // After a push, or when the next round fails, the form is still in reach.
+        state.prs[key]?.recommendation = try findingsMark([.bug], value: value, head: "b")
+        let moved = try row(plain)
+        #expect(moved.toReviewState == .newCommits && moved.findingsPanel && moved.draft == nil)
+        state.prs[key]?.lastError = "Claude didn't finish the review."
+        let failed = try row(plain)
+        #expect(failed.toReviewState == .failed("Claude didn't finish the review."))
+        #expect(failed.findingsPanel && failed.draft == nil)
+    }
+
+    // A pending review on GitHub, the user's own or one an older Bifrost made, shows on the row
+    // whatever the row says, and it stops neither a new round nor the way to a result on this Mac.
+    @Test func aPendingReviewOnGitHubShowsOnTheRow() throws {
+        let key = try R.key("owner-a/repo-a#1")
+        var state = seen(key)
+        func row() throws -> ReviewRow {
+            let pr = try R.pull(key.text, pending: "PRR_mine", checks: .passed)
+            return try #require(R.toReview(R.answer(toReview: [pr]), state).first)
+        }
+        var shown = try row()
+        #expect(shown.toReviewState == .draftReady && shown.pendingOnGitHub && shown.reviewable)
+        #expect(shown.notes.last == "Pending review on GitHub" && shown.draft == nil)
+        #expect(shown.approve == nil && !shown.offersDraft && !shown.findingsPanel)
+        // A result on this Mac shows beside it.
+        state.prs[key, default: PRState()].recommendation =
+            try findingsMark([.bug], value: .requestChanges)
+        shown = try row()
+        #expect(shown.notes == ["Claude found 1 bug.", "Pending review on GitHub"])
+        #expect(shown.findingsPanel && shown.draft == .requestChanges && !shown.offersDraft)
+        state.prs[key]?.recommendation = try findingsMark([.minor])
+        shown = try row()
+        #expect(shown.toReviewState == .reviewed && shown.pendingOnGitHub)
+        #expect(shown.approve == nil && shown.findingsPanel)
+        state.prs[key]?.recommendation = try findingsMark([.minor], head: "b")
+        shown = try row()
+        #expect(shown.toReviewState == .newCommits && shown.pendingOnGitHub)
+    }
+
+    // An Approve result opens the findings form when it has a note or a finding. An old mark has
+    // neither. A result whose draft is on GitHub, or was deleted, has nothing on this Mac.
+    @Test func theFindingsFormNeedsAResultOnThisMac() throws {
+        for state in [ToReviewState.reviewed, .newCommits, .failed("No.")] {
+            #expect(ToReviewRules.findingsPanel(state, try findingsMark([], note: "A note.")))
+            #expect(ToReviewRules.findingsPanel(state, try findingsMark([.nit])))
+            #expect(!ToReviewRules.findingsPanel(state, try findingsMark([])))
+        }
         #expect(!ToReviewRules.findingsPanel(.reviewed, nil))
+        #expect(!ToReviewRules.findingsPanel(.reviewing, try findingsMark([.bug])))
+        #expect(!ToReviewRules.findingsPanel(.youCommented, try findingsMark([.bug])))
         let changes = try findingsMark([.bug], value: .requestChanges, review: "PRR_c")
-        #expect(!ToReviewRules.findingsPanel(.draftReady, changes))
-        let deleted = try findingsMark([.bug], value: .comment, deleted: true)
-        #expect(!ToReviewRules.findingsPanel(.reviewed, deleted))
-        #expect(!ToReviewRules.findingsPanel(.newCommits, try findingsMark([.minor])))
         // On the row.
         let key = try R.key("owner-a/repo-a#1")
         var state = seen(key)
@@ -574,9 +641,9 @@ struct ToReviewRulesTests {
         state.prs[key]?.recommendation = changes
         let draft = row(try R.pull(key.text, pending: "PRR_c"))
         #expect(draft?.toReviewState == .draftReady && draft?.findingsPanel == false)
-        state.prs[key]?.recommendation = try findingsMark([.minor], head: "b")
-        let moved = row(try R.pull(key.text))
-        #expect(moved?.toReviewState == .newCommits && moved?.findingsPanel == false)
+        state.prs[key]?.recommendation = try findingsMark([.bug], value: .comment, deleted: true)
+        let deleted = row(try R.pull(key.text))
+        #expect(deleted?.toReviewState == .reviewed && deleted?.findingsPanel == false)
     }
 
     // Claude's draft on an older commit than the head: New commits, and the row opens the draft. A
@@ -608,17 +675,16 @@ struct ToReviewRulesTests {
         }
     }
 
-    // The reason that a draft on an older commit stopped the review ends with that draft: once
-    // it's sent or deleted, here or on GitHub, the row no longer says Review failed.
-    @Test func theDraftReasonEndsWithTheDraft() throws {
+    // A round that failed says why, also while the user has a pending review, or a click on Review
+    // would seem to do nothing.
+    @Test func aFailedRoundShowsBesideAPendingReview() throws {
         let key = try R.key("owner-a/repo-a#1")
-        let reason = RoundFailure.otherCommit.message
         var state = seen(key, baseline: true)
+        #expect(stateOf(try R.pull(key.text, pending: "PRR_mine"), state) == .draftReady)
+        let reason = "Claude didn't finish the review."
         state.prs[key, default: PRState()].lastError = reason
         #expect(stateOf(try R.pull(key.text, pending: "PRR_mine"), state) == .failed(reason))
-        #expect(stateOf(try R.pull(key.text), state) == .waitingForYou)
-        state.prs[key]?.lastError = "Claude didn't finish the review."
-        #expect(stateOf(try R.pull(key.text, pending: "PRR_mine"), state) == .draftReady)
+        #expect(stateOf(try R.pull(key.text), state) == .failed(reason))
     }
 
     // The second line of a Looks good row counts Claude's findings, and the row knows its nits.
@@ -660,7 +726,7 @@ struct ToReviewRulesTests {
         #expect(row.toReviewState == .draftReady)
         #expect(row.approve == .ready && row.approveCheck == .draft)
         #expect(row.draft == nil && row.offersDraft && !row.findingsPanel && row.nits == 0)
-        #expect(row.notes == ["Claude drafted a summary."])
+        #expect(row.notes == ["Claude drafted a summary.", "Pending review on GitHub"])
         #expect(
             row.status.tip
                 == "Claude suggests: Approve - the change is small. Click Approve to check "
@@ -874,7 +940,8 @@ enum StateRule: Int, CaseIterable, Sendable {
         switch self {
         case .round: .reviewing
         case .queue: .queued
-        case .pending: .draftReady
+        // With a pending review too, the reason of a failed round goes first.
+        case .pending: .failed("The review failed.")
         case .approval: .youApproved
         case .error: .failed("The review failed.")
         case .looksGood: .reviewed

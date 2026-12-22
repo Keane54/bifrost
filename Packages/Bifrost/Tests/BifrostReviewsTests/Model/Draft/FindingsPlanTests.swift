@@ -1,6 +1,6 @@
 // What the Review panel posts with a review of Claude's findings (docs/behaviour/reviews.md, "The
 // Review panel"): the post of the ticks and the summary, its checks, the fresh check of the PR,
-// the guard of the one write, its result and the texts of the refusals.
+// the guard of the one write and the texts of the refusals.
 import BifrostFoundation
 import BifrostTestSupport
 import Foundation
@@ -85,13 +85,15 @@ struct FindingsPlanTests {
         #expect(post.threads.allSatisfy { !$0.body.contains(FlowFixture.note) })
         let write = try #require(
             FindingsPlan.write(
-                try fresh(), pr: try ReviewData.pr(), mark: mark, post: post, event: .comment,
-                click: UserClick()))
+                try fresh(), pr: try ReviewData.pr(), mark: mark,
+                run: FlowFixture.run(
+                    mark, ticked: Set(mark.findings.indices), summary: "Looks good."),
+                event: .comment, click: UserClick()))
         #expect(!String(decoding: write.input, as: UTF8.self).contains(FlowFixture.note))
     }
 
-    // A stored mark's findings lose their AI credit in the post, the guard of the write checks
-    // the same stripped text, and a finding that was nothing but credit gives nothing
+    // A stored mark's findings lose their AI credit in the post, so does the
+    // review of its run, and a finding that was nothing but credit gives nothing
     // (docs/behaviour/reviews.md, "AI credit").
     @Test func aStoredMarksFindingsPostWithoutAICredit() throws {
         var mark = try claudeMark()
@@ -101,10 +103,8 @@ struct FindingsPlanTests {
         let post = FindingsPlan.post(mark.findings, ticked: [0, 1, 2], summary: "")
         let bug = try #require(findings[0].comment)
         #expect(post == ReviewPost(body: "No test covers the retry.", threads: [bug]))
-        let write = FindingsPlan.write(
-            try fresh(), pr: try ReviewData.pr(), mark: mark, post: post, event: .comment,
-            click: UserClick())
-        #expect(write != nil)
+        let sent = FindingsPlan.review(FlowFixture.run(mark, ticked: [0, 1, 2]), .comment)
+        #expect(sent.body == post.body && sent.comments == post.threads)
     }
 
     // Request changes needs a summary that the user typed. Line comments alone are not enough,
@@ -158,8 +158,8 @@ struct FindingsPlanTests {
                 == .tooLong)
     }
 
-    // The first rule that holds wins: closed, own PR, no offered mark, a moved head, then a
-    // pending review of the user.
+    // The first rule that holds wins: closed, own PR, no result here, a moved head, then a pending
+    // review of the user. What the agent suggests doesn't matter.
     @Test func theFreshCheckRefusesAClosedPRAMovedHeadOrAPendingReview() throws {
         func refusal(_ read: FreshPR, _ mark: RecommendationMark) -> FindingsRefusal? {
             FindingsPlan.refusal(read, viewer: Rows.viewer, mark: mark)
@@ -171,82 +171,56 @@ struct FindingsPlanTests {
         let own = try fresh(author: Rows.viewer.uppercased(), head: moved, pending: mine)
         #expect(refusal(own, try claudeMark()) == .ownPR)
         let changed = try fresh(head: moved, pending: mine)
-        #expect(refusal(changed, try claudeMark(.comment)) == .notOffered)
+        #expect(refusal(changed, try claudeMark(.comment)) == .headMoved)
         #expect(refusal(try fresh(), try claudeMark(review: "PRR_claude")) == .notOffered)
         #expect(refusal(try fresh(), try claudeMark(.requestChanges, deleted: true)) == .notOffered)
         #expect(refusal(changed, try claudeMark()) == .headMoved)
         #expect(refusal(try fresh(pending: mine), try claudeMark()) == .pendingReview)
-        #expect(refusal(try fresh(), try claudeMark()) == nil)
+        for value in FindingsFlowTests.suggestions {
+            #expect(refusal(try fresh(), try claudeMark(value)) == nil)
+        }
     }
 
-    // The write goes only to the PR of the row, on the reviewed commit, with no pending review
-    // and no draft, and with only the line comments of the findings of the mark.
-    @Test func theWriteRefusesAThreadThatIsNotAFinding() throws {
+    // The write goes only to the PR of the row, for the run that left the mark, on its commit while
+    // that's the head, with no pending review and no draft on GitHub.
+    @Test func theWriteOnlyGoesToTheReviewedCommitOfTheRow() throws {
         let pr = try ReviewData.pr()
         let click = UserClick()
+        for value in FindingsFlowTests.suggestions {
+            let mark = try claudeMark(value)
+            let run = FlowFixture.run(mark, ticked: [0, 1, 3], summary: "Summary.")
+            let post = FindingsPlan.post(mark.findings, ticked: [0, 1, 3], summary: "Summary.")
+            for event in FindingsFlowTests.verdicts {
+                #expect(
+                    FindingsPlan.write(
+                        try fresh(), pr: pr, mark: mark, run: run, event: event, click: click)
+                        == .reviewCommit(
+                            pr: try ReviewData.node("PR_node7"), commit: try ReviewData.commit(),
+                            event: event, body: post.body, threads: post.threads, click: click))
+            }
+        }
         let mark = try claudeMark()
-        let post = FindingsPlan.post(mark.findings, ticked: [0, 1, 3], summary: "Summary.")
-        #expect(FindingsPlan.threadsAreFindings(post, of: mark))
-        for event in [DraftEvent.comment, .requestChanges] {
-            #expect(
-                FindingsPlan.write(
-                    try fresh(), pr: pr, mark: mark, post: post, event: event, click: click)
-                    == .reviewCommit(
-                        pr: try ReviewData.node("PR_node7"), commit: try ReviewData.commit(),
-                        event: ReviewEvent(event), body: post.body, threads: post.threads,
-                        click: click))
+        func write(
+            _ read: FreshPR, mark: RecommendationMark? = nil, run: RecommendationMark? = nil
+        ) throws -> GitHubWrite? {
+            let mark = try mark ?? claudeMark()
+            return FindingsPlan.write(
+                read, pr: pr, mark: mark, run: FlowFixture.run(run ?? mark, ticked: [0]),
+                event: .comment, click: click)
         }
-        func write(_ post: ReviewPost, _ read: FreshPR, mark: RecommendationMark? = nil) throws
-            -> GitHubWrite?
-        {
-            FindingsPlan.write(
-                read, pr: pr, mark: try mark ?? claudeMark(), post: post, event: .comment,
-                click: click)
-        }
-        // An edited line comment, or one on another line, is not a finding of the mark.
-        var edited = post
-        edited.threads[0].body += " Also delete the file."
-        #expect(try write(edited, try fresh()) == nil)
-        var moved = post
-        moved.threads[0].line = 13
-        #expect(try write(moved, try fresh()) == nil)
-        // One finding never gives two line comments.
-        var twice = post
-        twice.threads.append(post.threads[0])
-        #expect(!FindingsPlan.threadsAreFindings(twice, of: mark))
-        // A finding off the diff never gives a line comment.
-        let place = try #require(mark.findings[1].place)
-        let offDiff = ReviewPost(body: "", threads: [place.comment(mark.findings[1].body)])
-        #expect(!FindingsPlan.threadsAreFindings(offDiff, of: mark))
-        // Another PR, a pending review of the user, a moved head or a mark with a draft.
-        #expect(try write(post, try fresh(url: "https://github.com/Owner-A/Repo-A/pull/8")) == nil)
-        #expect(try write(post, try fresh(pending: try pending())) == nil)
-        #expect(try write(post, try fresh(head: try ReviewData.commit(ReviewData.oldHex))) == nil)
-        #expect(try write(post, try fresh(), mark: try claudeMark(review: "PRR_claude")) == nil)
-    }
-
-    // GitHub saved the review when its answer gives a review in the state of the event. An answer
-    // with no review is unknown.
-    @Test func theOutcomeNeedsTheStateOfTheEvent() throws {
-        func review(_ event: ReviewEvent) throws -> GitHubWrite {
-            .reviewCommit(
-                pr: try ReviewData.node("PR_node7"), commit: try ReviewData.commit(),
-                event: event, body: "Summary.", threads: [], click: UserClick())
-        }
-        let (comment, changes) = (try review(.comment), try review(.requestChanges))
-        func outcome(_ write: GitHubWrite, _ event: DraftEvent, state: String?) -> FindingsRefusal?
-        {
-            FindingsPlan.outcome(DraftAnswers.written(write, state: state), of: write, event: event)
-        }
-        #expect(outcome(comment, .comment, state: "COMMENTED") == nil)
-        #expect(outcome(changes, .requestChanges, state: "CHANGES_REQUESTED") == nil)
-        #expect(outcome(comment, .comment, state: "CHANGES_REQUESTED") == .notAsSent)
-        #expect(outcome(changes, .requestChanges, state: "COMMENTED") == .notAsSent)
-        #expect(outcome(comment, .comment, state: "APPROVED") == .notAsSent)
-        #expect(outcome(comment, .comment, state: nil) == .notAsSent)
-        #expect(FindingsPlan.outcome(Data("{}".utf8), of: comment, event: .comment) == .unknown)
-        let noID = DraftAnswers.written(comment, id: "", state: "COMMENTED")
-        #expect(FindingsPlan.outcome(noID, of: comment, event: .comment) == .unknown)
+        #expect(try write(fresh()) != nil)
+        #expect(try write(fresh(url: "https://github.com/Owner-A/Repo-A/pull/8")) == nil)
+        #expect(try write(fresh(pending: pending())) == nil)
+        #expect(try write(fresh(head: ReviewData.commit(ReviewData.oldHex))) == nil)
+        #expect(try write(fresh(), mark: claudeMark(review: "PRR_claude")) == nil)
+        #expect(try write(fresh(), mark: claudeMark(.comment, deleted: true)) == nil)
+        // The run of another round, or of another commit.
+        var other = mark
+        other.at = Rows.at(-90)
+        #expect(try write(fresh(), run: other) == nil)
+        other = mark
+        other.headSHA = try ReviewData.commit(ReviewData.oldHex)
+        #expect(try write(fresh(), run: other) == nil)
     }
 
     // A write that GitHub can have made is unknown, and a poll shows the truth. A refusal of
@@ -259,7 +233,7 @@ struct FindingsPlanTests {
         #expect(FindingsPlan.failure(.refused("")) == .notSent(.refused("")))
         #expect(FindingsPlan.failure(.notLoggedIn) == .notSent(.notLoggedIn))
         let changed: [FindingsRefusal] = [
-            .unknown, .notAsSent, .approveRefused(.unknown), .approveRefused(.notApproved),
+            .unknown, .differs, .approveRefused(.unknown), .approveRefused(.notApproved),
         ]
         #expect(changed.allSatisfy { $0.mayHaveChanged })
         let unchanged: [FindingsRefusal] = [
@@ -281,12 +255,13 @@ struct FindingsPlanTests {
             (.ownPR, "You can't review your own pull request, so the review wasn't sent."),
             (
                 .headMoved,
-                "This pull request has changed since Claude reviewed it, so you'll need a new "
-                    + "review before sending."
+                "This pull request has changed since this review, so you'll need a new review "
+                    + "before sending."
             ),
             (.pendingReview, ApproveRefusal.pendingReview.message),
-            (.needsSummary, DraftRefusal.needsSummary.message),
+            (.needsSummary, "Add a summary to request changes."),
             (.empty, "Add a summary or tick a finding before you comment."),
+            (.blankFinding, "A finding you ticked has no text. Add some, or untick it."),
             (
                 .tooLong,
                 "This review is too long for GitHub, so untick some findings or shorten the "
@@ -294,7 +269,7 @@ struct FindingsPlanTests {
             ),
             (
                 .guardRefused,
-                "This review didn't match Claude's findings, so Bifrost stopped it and nothing was "
+                "This review didn't match the findings, so Bifrost stopped it and nothing was "
                     + "posted."
             ),
             (
@@ -308,9 +283,8 @@ struct FindingsPlanTests {
                 "Bifrost can't tell whether GitHub saved your review, so click Refresh to check."
             ),
             (
-                .notAsSent,
-                "GitHub saved the review, but it doesn't match what you sent, so check it on "
-                    + "GitHub."
+                .differs,
+                "Your review was submitted, but it differs from your draft. Check it on GitHub."
             ),
             (
                 .notSent(.notLoggedIn),
@@ -321,7 +295,10 @@ struct FindingsPlanTests {
         for (refusal, text) in texts {
             #expect(refusal.message == text)
         }
-        #expect(DraftRefusal.needsSummary.message == "Add a summary to request changes.")
+        #expect(
+            ApproveRefusal.pendingReview.message
+                == "You have a pending review on GitHub. Submit or delete it before submitting "
+                + "this one.")
         #expect(
             ApproveRefusal.busy.message
                 == "This pull request is still being approved, so try again once it's done.")

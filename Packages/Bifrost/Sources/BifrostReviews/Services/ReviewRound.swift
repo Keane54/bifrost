@@ -1,6 +1,6 @@
 // One review round (docs/behaviour/reviews.md, "Review rounds"): Claude reviews the PR of another
-// person in a read-only session. A Request changes or Comment result leaves a pending review that
-// only the user sees. An Approve result leaves no write, only the mark of the PR. The coordinator
+// person in a read-only session. The result stays on this Mac, and the round writes nothing to
+// GitHub: only a click in the Review panel sends it. The coordinator
 // (ReviewRounds) makes one ReviewRound for each run of a job, and ends the round by how its steps
 // stop.
 //
@@ -10,8 +10,8 @@
 //    start of a click or of the end of a trust step: claude then judges the trust itself, and
 //    Bifrost never answers a trust prompt (a background start has none: it fails).
 // 2. A read of the PR on GitHub, and the fetch of its head and its base branch. A PR that closed,
-//    or whose head moved during the read, fails. The draft review of Bifrost for this commit
-//    fails the round: a new round would add each comment again.
+//    or whose head moved during the read, fails. A pending review of the user on GitHub doesn't
+//    matter here, as the round never touches it.
 // 3. The earlier session of the PR goes first, so it can never write into the folders of this
 //    round. Then the worktree at the head, and the input folder: input.json, full.diff,
 //    since.diff for a re-review (Baseline), mode.md and humanise-rules.md. input.json holds a
@@ -20,13 +20,9 @@
 // 4. The session (PRSessions.start), then the wait for the end of its turn
 //    (PRSessions.waitForTurnEnd). Then the worktree is reset and its changes counted.
 // 5. The strict check of result.json (ReviewResult), made at the end of the turn: the round uses
-//    that checked result and never reads the file again. An Approve result writes nothing to
-//    GitHub: the mark of the PR keeps its note and its findings for the Review panel. For another
-//    result, the state saves the posting phase before the first write, so a quit during the
-//    writes never posts again (closedWhilePosting at the next start). A second read of the PR
-//    gives the pending review of the user, and the writes go through PendingReviewWrites: the
-//    summary and each bug and minor finding. A nit and the note never go to GitHub. The mark
-//    keeps the note and all the findings.
+//    that checked result and never reads the file again. The result goes in the saved review of
+//    the PR (ReviewRun), with its summary, its note and each finding, and the mark of the PR shows
+//    it on the row.
 // A round whose session ran when Bifrost started goes on at step 4 (resume).
 import BifrostFoundation
 import BifrostSessions
@@ -44,8 +40,8 @@ final class ReviewRound {
         case halted
     }
 
-    // How a good round ended: it left a pending review (drafted), or it posted nothing because
-    // Claude suggests Approve (reviewed).
+    // How a good round ended: with a review to check and send (drafted), or with a suggestion to
+    // approve (reviewed).
     enum Ended {
         case drafted, reviewed
     }
@@ -64,8 +60,6 @@ final class ReviewRound {
     private static let logger = Logger(bifrost: "reviews")
 
     let pr: PRKey
-    // True after the save of the posting phase: GitHub can hold a part of the writes.
-    private(set) var posting = false
 
     private let parts: Parts
     private let model: ModelChoice
@@ -103,6 +97,8 @@ final class ReviewRound {
     // Steps 1 to 5 of a new round, whose state is preparing.
     func start() async throws(Stop) -> Ended {
         guard let viewer = viewer() else { throw .failed(.readFailed(.notLoggedIn)) }
+        // With nowhere to keep its result, a round would be for nothing.
+        if let shut = store.files.shut(pr) { throw .failed(.shut(shut)) }
         do throws(RepoError) {
             try await repos.ensureClone(pr.repo)
         } catch {
@@ -118,16 +114,6 @@ final class ReviewRound {
         try checkHalt()
         let context = try await read(viewer: viewer)
         guard context.state == .open else { throw .failed(.prClosed) }
-        if let own = store.state.prs[pr]?.recommendation?.reviewID, own == context.pending?.id,
-            context.pending?.commit == context.headSHA
-        {
-            throw .failed(.ownDraft)
-        }
-        // GitHub keeps one pending review of the user on a PR, and one on an older commit can't
-        // take this round's result (PendingReviewPlan), so no session starts for it.
-        if let pending = context.pending, pending.commit != context.headSHA {
-            throw .failed(.otherCommit)
-        }
         guard let base = BranchName(context.baseRef) else { throw .failed(.prepareFailed) }
         let (pr, repos) = (pr, repos)
         let fetched = try await git { () async throws(RepoError) in
@@ -159,6 +145,7 @@ final class ReviewRound {
             throw .failed(error)
         }
         startedSession()
+        let reviewed = ReviewedBase(branch: context.baseRef, mergeBases: fetched.mergeBases)
         let startedAt = sessions.time
         let time = parts.now()
         await store.update { state in
@@ -169,12 +156,14 @@ final class ReviewRound {
             round.shortID = row.shortId
             round.sessionID = SessionID(row.sessionId)
             round.token = token
+            round.base = reviewed
             // The time limit counts from the start of the session.
             round.startedAt = time
             state.prs[pr]?.round = round
         }
         changed()
-        return try await finish(input: input, session: row.sessionId, startedAt: startedAt)
+        return try await finish(
+            input: input, base: reviewed, session: row.sessionId, startedAt: startedAt)
     }
 
     // A round whose session ran when Bifrost started: wait for its end, then finish it with the
@@ -200,14 +189,15 @@ final class ReviewRound {
             files: ReviewInput.Files(folder: folder, reReview: false),
             diff: DiffLines.parse(text))
         let elapsed = Duration.seconds(max(parts.now().timeIntervalSince(round.startedAt), 0))
-        return try await finish(input: input, session: id, startedAt: sessions.time - elapsed)
+        return try await finish(
+            input: input, base: round.base, session: id, startedAt: sessions.time - elapsed)
     }
 
     // Steps 4 and 5: the end of the turn, the reset of the worktree, the check of the result and
-    // the pending review.
-    private func finish(input: ReviewInput, session: String, startedAt: Duration)
-        async throws(Stop) -> Ended
-    {
+    // its save.
+    private func finish(
+        input: ReviewInput, base: ReviewedBase?, session: String, startedAt: Duration
+    ) async throws(Stop) -> Ended {
         // The result that the last check of the turn end accepted. The round uses this result and
         // never reads the file again, so a session that writes the file after the end changes
         // nothing.
@@ -243,7 +233,7 @@ final class ReviewRound {
             let failure = await resultFailure(input: input)
             throw .failed(blocked ? .blocked : failure)
         }
-        return try await post(outcome, input: input)
+        return try await post(outcome, input: input, base: base)
     }
 
     // Why the result file gave no good result (a read for the failure text only): a session that
@@ -259,76 +249,38 @@ final class ReviewRound {
         }
     }
 
-    // Step 5: the pending review. An Approve never writes in the round, whatever its findings:
-    // the mark keeps them, and the user sees them before anything goes to GitHub.
-    private func post(_ outcome: ReviewOutcome, input: ReviewInput) async throws(Stop) -> Ended {
-        let (pr, head) = (pr, input.headSHA)
-        let placed = PendingReviewPlan.place(outcome)
-        if outcome.recommendation == .approve
-            || (placed.summary.trimmed().isEmpty && placed.comments.isEmpty)
-        {
-            await succeed(outcome, head: head, review: nil, drafts: [])
-            return .reviewed
-        }
-        // The posting phase is saved before the first write: after a quit, the next start
-        // fails this round and never posts it again.
-        // An update that finds no round changes nothing and still gives true, so the phase of
-        // the state is checked too: a round that Remove all clones cleared never posts.
-        let saved = await store.update { $0.prs[pr]?.round?.phase = .posting }
-        guard saved, store.state.prs[pr]?.round?.phase == .posting else {
-            throw .failed(.notSaved)
-        }
-        posting = true
-        changed()
-        guard let viewer = viewer() else { throw .failed(.readFailed(.notLoggedIn)) }
-        let again = try await read(viewer: viewer)
-        guard again.state == .open else { throw .failed(.prClosed) }
-        if stopRequested() || store.state.prs[pr]?.round?.stoppedByUser == true {
-            throw .failed(.stopped)
-        }
-        let review: NodeID
-        do throws(RoundFailure) {
-            let plan = try PendingReviewPlan.plan(outcome, head: head, pending: again.pending)
-            review = try await PendingReviewWrites(github: parts.github).send(
-                plan, pr: pr, head: head)
-        } catch {
-            throw .failed(error)
-        }
+    // Step 5: the result, which stays on this Mac (user decision, 2026-12-22). The round writes
+    // nothing to GitHub, whatever its verdict: the run keeps the summary and the findings, and only
+    // a click in the Review panel sends them. The run is on disk before the mark that shows it, so
+    // a crash in between runs this step again and saves the same run once.
+    private func post(
+        _ outcome: ReviewOutcome, input: ReviewInput, base: ReviewedBase?
+    ) async throws(Stop) -> Ended {
+        let (pr, head, repos) = (pr, input.headSHA, repos)
         let time = parts.now()
-        // The draft texts, so the voice of later drafts can learn from the texts that the user
-        // sends. The summary has no path.
-        var drafts = placed.comments.map {
-            DraftRecord(
-                reviewID: review, pr: pr, path: $0.path, line: $0.line, body: $0.body, at: time)
-        }
-        if !placed.summary.isEmpty {
-            drafts.append(
-                DraftRecord(
-                    reviewID: review, pr: pr, path: "", line: 0, body: placed.summary, at: time))
-        }
-        await succeed(outcome, head: head, review: review, drafts: drafts)
-        return .drafted
-    }
-
-    // A good round: the round clears with its error, and the PR keeps the recommendation with
-    // the note and all the findings of the result, the reviewed commit and the draft texts.
-    private func succeed(
-        _ outcome: ReviewOutcome, head: CommitID, review: NodeID?, drafts: [DraftRecord]
-    ) async {
-        let pr = pr
+        // A round that another change cleared, for example because the request went, saves nothing.
+        guard store.state.prs[pr]?.round != nil else { throw .failed(.notSaved) }
+        // Only for the text of the lines of each finding, so a diff that git can't give again
+        // doesn't stop the result.
+        let diff = try? await repos.diff(pr.repo, from: input.mergeBase, to: head)
+        let run = ReviewRun(
+            outcome, id: input.round ?? UUID().uuidString.lowercased(), commit: head, at: time,
+            diff: (diff ?? nil) ?? "", base: base)
+        guard await store.files.save(pr, { $0.add(run) }) else { throw .failed(.notSaved) }
+        let saved = store.files[pr].runs.last { $0.id == run.id } ?? run
         let mark = RecommendationMark(
-            value: outcome.recommendation, why: outcome.reason, headSHA: head, reviewID: review,
-            at: parts.now(), note: outcome.note, findings: outcome.findings)
+            value: saved.verdict, why: saved.reason, headSHA: saved.commit, reviewID: nil,
+            at: saved.at, note: saved.note, findings: saved.findings.map(\.finding))
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.round = nil
             prState.lastError = nil
-            prState.lastReviewedCommit = head
+            prState.lastReviewedCommit = saved.commit
             prState.recommendation = mark
             state.prs[pr] = prState
-            state.drafts = Array((state.drafts + drafts).suffix(ReviewsState.maxDrafts))
         }
         changed()
+        return saved.verdict == .approve ? .reviewed : .drafted
     }
 
     // MARK: - The parts of the steps

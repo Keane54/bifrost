@@ -13,19 +13,6 @@ import Testing
 
 @testable import BifrostWindows
 
-// The polls of the watcher as ReviewWrites reads them (ReviewsWatcher.polls). A test starts a
-// poll and gives its good answer.
-@MainActor
-final class FakeWatcherPolls {
-    private(set) var count = PollCount()
-
-    // A poll starts and gives a good answer.
-    func answered() {
-        count.started += 1
-        count.answered = count.started
-    }
-}
-
 // The wall time of the review writes, which a test moves with pollAnswered(after:).
 @MainActor
 final class PanelWallTime {
@@ -66,7 +53,6 @@ final class DraftPanelFixture {
     // the result of a write.
     let writes: ReviewWrites
     let clock = ManualClock()
-    let watcherPolls = FakeWatcherPolls()
     let wallTime = PanelWallTime()
     let links = ReviewsPanelLinks()
     let panels: ReviewsPanels
@@ -105,9 +91,9 @@ final class DraftPanelFixture {
         claudeComment = try #require(NodeID("PRRC_claude"))
         userComment = try #require(NodeID("PRRC_user"))
         let (store, client) = (store, client)
-        let (watcherPolls, wallTime) = (watcherPolls, wallTime)
+        let wallTime = wallTime
         let writes = ReviewWrites(
-            files: store.files, clock: clock, polls: { watcherPolls.count },
+            files: store.files, clock: clock,
             ownReviews: { pr, login in
                 try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
             }, now: { wallTime.now })
@@ -142,9 +128,7 @@ final class DraftPanelFixture {
         links.approver = { approver }
         links.writes = { writes }
         links.makeDraftFlow = {
-            DraftFlow(
-                store: store, github: client, approver: approver, writes: writes,
-                viewer: { Self.viewer })
+            DraftFlow(store: store, github: client, viewer: { Self.viewer })
         }
         links.makeFindingsFlow = {
             FindingsFlow(
@@ -175,19 +159,44 @@ final class DraftPanelFixture {
                         id: claudeComment, path: "src/a.swift", line: 11, body: "Use <."),
                     DraftRead.Comment(id: userComment, path: "src/b.swift", line: 3, body: "Mine."),
                 ]))
-        github.answers[ReviewQueries.reviewName] = .success(DraftAnswers.reviewNow(commit: head))
         // Your own reviews on the PR: none, unless a test gives some.
         github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([]))
     }
 
-    // The next poll of the watcher gives a good answer, and then, as in the shell, any unsure
-    // Comment is checked against your own reviews. This waits for that check. after: the
-    // seconds since the last one.
+    // The next poll of the watcher gives a good answer, and then, as in the shell, each unsettled
+    // review is checked against your own reviews. This waits for that check. after: the seconds
+    // since the last one.
     func pollAnswered(after seconds: TimeInterval = 0) async {
         wallTime.now += seconds
-        watcherPolls.answered()
-        writes.checkComments()
+        writes.checkReviews()
         await writes.checkTask(pr)?.value
+    }
+
+    // Two good polls, half a minute apart, whose checks don't find the unsettled review, so its
+    // wait ends.
+    func notFound() async {
+        await pollAnswered(after: ReviewWrites.settleTime)
+        await pollAnswered(after: ReviewWrites.settleTime)
+    }
+
+    // A Comment that may have reached GitHub, on the head.
+    func unsureReview() async throws {
+        let fresh = FreshPR(
+            account: Self.viewer, id: try #require(NodeID("PR_node7")),
+            url: pr.webURL.absoluteString, author: "user-a", headSHA: head)
+        let review = SentReview(.comment, run: "r1", findings: [], body: "Summary.", comments: [])
+        #expect(await writes.willSend(review, of: nil, pr, fresh, on: head))
+        writes.mayHaveGone(pr)
+    }
+
+    // GitHub takes the review write, and your own reviews have it as it was sent, unless the test
+    // changes it.
+    func answerReview(_ write: GitHubWrite, change: (inout OwnReview) -> Void = { _ in }) throws {
+        let sent = try #require(DraftAnswers.saved(write, at: wallTime.now))
+        answer(write, state: sent.state.rawValue)
+        var saved = sent
+        change(&saved)
+        github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([saved]))
     }
 
     // Claude's mark of the value on the head, with its draft review unless draft is false, and
@@ -201,13 +210,15 @@ final class DraftPanelFixture {
         await setMark(mark, on: pr)
     }
 
-    // Claude's Approve mark with no draft on the head, with the note and the findings of the
-    // findings form, on the PR of the fixture or on another PR. A later time gives a new mark.
+    // Claude's mark with no draft on the head, with the note and the findings of the findings form,
+    // on the PR of the fixture or on another PR: an Approve, unless the test gives another
+    // suggestion. A later time gives a new mark.
     func setFindingsMark(
+        _ value: Recommendation = .approve,
         at: Date = Date(timeIntervalSince1970: 1_794_312_000), on pr: PRKey? = nil
     ) async {
         let mark = RecommendationMark(
-            value: .approve, why: "the retry change is correct", headSHA: head, reviewID: nil,
+            value: value, why: "the retry change is correct", headSHA: head, reviewID: nil,
             at: at, note: Self.note, findings: Self.findings)
         await setMark(mark, on: pr ?? self.pr)
     }

@@ -116,7 +116,7 @@ package enum GitCommand: Sendable, Equatable {
     case push(GitPush)
     // True (exit 0) when the first commit is an ancestor of the second one, or the same commit.
     case isAncestor(CommitID, of: CommitID)
-    // The best common ancestor of two commits: the start of the full diff of a PR.
+    // Every best common ancestor of two commits. The first is the start of the full diff of a PR.
     case mergeBase(CommitID, CommitID)
     // The newest commits from the commit, each with its parents, for the lookup of the commit
     // that GitHub made for a signed fix.
@@ -220,7 +220,7 @@ package enum GitCommand: Sendable, Equatable {
             ]
         case .isAncestor(let commit, let descendant):
             ["merge-base", "--is-ancestor", commit.hex, descendant.hex]
-        case .mergeBase(let first, let second): ["merge-base", first.hex, second.hex]
+        case .mergeBase(let first, let second): ["merge-base", "--all", first.hex, second.hex]
         case .revList(let commit, let max):
             // A count below 1 would list the whole history.
             ["rev-list", "--parents", "--max-count=\(Swift.max(max, 1))", commit.hex]

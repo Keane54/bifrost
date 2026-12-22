@@ -55,6 +55,7 @@ package final class ReviewsPanels: PanelBodiesPart {
         }
         links.openDraft = { [weak draft] in draft?.open($0) }
         links.openFindings = { [weak draft] in draft?.openFindings($0) }
+        links.openKept = { [weak draft] in draft?.openKept($0) }
         links.openProposals = { [weak proposals] in proposals?.open($0) }
     }
 
