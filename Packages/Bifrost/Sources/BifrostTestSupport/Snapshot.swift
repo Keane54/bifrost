@@ -22,8 +22,8 @@
 //   <name>.actual.png, <name>.expected.png and <name>.diff.png (each changed pixel in red) to
 //   .build/check/snapshots/ of the repo, so a failure on the CI runner comes back with the logs
 //   of the checks.
-// - cacheDisplay does not draw an NSHostingView inside the view, or the rows of a table in a tree
-//   with layers. The image draws them again at their places (drawLayeredParts).
+// - Before macOS 27, cacheDisplay does not draw an NSHostingView inside the view, or the rows of a
+//   table in a tree with layers. The image draws them again at their places (drawLayeredParts).
 // The tests never order the window of the view front.
 import AppKit
 import CoreGraphics
@@ -285,9 +285,10 @@ package struct Snapshot {
         return rep
     }
 
-    // cacheDisplay of a view does not draw two kinds of view inside it: an NSHostingView, and the
-    // document of a clip view that has a layer. SwiftUI gives the views of its tree layers, as the
-    // canvas of the app does, so in a tree with an NSHostingView the rows of a table do not draw.
+    // Before macOS 27, cacheDisplay of a view does not draw two kinds of view inside it: an
+    // NSHostingView, and the document of a clip view that has a layer. SwiftUI gives the views of
+    // its tree layers, as the canvas of the app does, so in a tree with an NSHostingView the rows
+    // of a table do not draw.
     // Each such view draws when it is itself the view of cacheDisplay. So each one draws its
     // visible part again here, at its place in the view, over the first image, in the order of
     // the tree. A view inside an NSHostingView draws with it, and a tree with no NSHostingView
@@ -296,6 +297,8 @@ package struct Snapshot {
     // apply the opacity, the clip or the transform of an ancestor of a part, only its place. So a
     // snapshot must not depend on these cases.
     private static func drawLayeredParts(of root: NSView, into rep: NSBitmapImageRep) {
+        // macOS 27 draws them itself, and a second time over would double each translucent colour.
+        if #available(macOS 27, *) { return }
         guard !isHostingView(root) else { return }
         var parts: [(view: NSView, rect: NSRect)] = []
         func walk(_ view: NSView) {
