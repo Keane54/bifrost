@@ -11,7 +11,7 @@
 // was.
 
 import type { BlockRule, BlockType, PropRule } from '../blocks/schema.ts'
-import { blocks, icons, maxWireID, moduleLimits } from '../blocks/schema.ts'
+import { blocks, icons, maxWireID } from '../blocks/schema.ts'
 import { isHostName } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
 import type { ClientLimits } from '../client/generated/baseline.ts'
@@ -48,7 +48,12 @@ interface Tree {
 const rules: Readonly<Record<BlockType, BlockRule>> = blocks
 const { later = {}, capabilities }: Catalogue = catalogue
 
-// Whether a Bifrost has a block, a prop, a choice or an icon, by the catalogue's path for it.
+// The Bifrost a batch is checked for: its limits, and whether it has a block, a prop, a choice or
+// an icon, by the catalogue's path for it.
+interface Played {
+  readonly limits: ClientLimits
+  readonly has: Has
+}
 type Has = (path: string) => boolean
 const hasAt =
   (ui: number): Has =>
@@ -95,8 +100,7 @@ const isWhole = (value: unknown, min: number, max: number): value is number =>
  */
 export class BatchChecker {
   readonly #panels: ReadonlySet<string>
-  readonly #limits: ClientLimits
-  readonly #has: Has
+  readonly #played: Played
   #tree: Tree = {
     nodes: new Map([[0, { content: { kind: 'root' }, parent: null, children: [], hidden: false }]]),
     loose: new Set(),
@@ -104,18 +108,16 @@ export class BatchChecker {
   }
 
   // panels are the ids of the manifest's panels, which are the only ones a Panel can draw. limits
-  // are those of the Bifrost a run plays, this SDK's own when left out, and every cap on a text
-  // goes by them. The caps on the tree itself, such as its nodes and depth, are the same on every
-  // Bifrost, as ui.json can't change one yet. ui is its revision of the blocks, this SDK's own when
-  // left out too, and anything that came after it is refused as something it has never heard of.
+  // are those of the Bifrost a run plays, this SDK's own when left out, and every cap on a text or
+  // on the tree goes by them. ui is its revision of the blocks, this SDK's own when left out too,
+  // and anything that came after it is refused as something it has never heard of.
   constructor(
     panels: readonly string[],
     limits: ClientLimits = ownLimits,
     ui: number = capabilities.ui.revision,
   ) {
     this.#panels = new Set(panels)
-    this.#limits = limits
-    this.#has = hasAt(ui)
+    this.#played = { limits, has: hasAt(ui) }
   }
 
   /**
@@ -135,8 +137,9 @@ export class BatchChecker {
     if (!isWellFormed(batch)) {
       return ["The batch has a lone surrogate in a string, so it isn't JSON Bifrost can read"]
     }
-    if (batch.length > moduleLimits.opsPerBatch) {
-      const cap = count(moduleLimits.opsPerBatch)
+    const { limits } = this.#played
+    if (batch.length > limits.opsPerBatch) {
+      const cap = count(limits.opsPerBatch)
       return [`The batch has ${count(batch.length)} ops, over Heimdall's cap of ${cap}`]
     }
     const tree = structuredClone(this.#tree)
@@ -149,10 +152,10 @@ export class BatchChecker {
         throw new Refused(`${describe(tree, left)} was made but never put in the tree`)
       }
       const units = textUnits(tree)
-      if (units > moduleLimits.textBudget) {
+      if (units > limits.textBudget) {
         throw new Refused(
           `the tree would hold ${count(units)} UTF-16 units of text, ` +
-            `over Heimdall's budget of ${count(moduleLimits.textBudget)}`,
+            `over Heimdall's budget of ${count(limits.textBudget)}`,
         )
       }
     } catch (error) {
@@ -171,7 +174,7 @@ export class BatchChecker {
     if (name === 'create' && shape(4)) {
       const made = id(first)
       if (typeof second !== 'string') throw badOp(op, index)
-      if (!Object.hasOwn(rules, second) || !this.#has(second)) {
+      if (!Object.hasOwn(rules, second) || !this.#played.has(second)) {
         fail(`op ${index} makes a ${shown(second)}, which is a block ${unknown}`)
       }
       if (!isObject(third)) throw badOp(op, index)
@@ -179,12 +182,12 @@ export class BatchChecker {
     } else if ((name === 'text' || name === 'setText') && shape(3)) {
       const node = id(first)
       if (typeof second !== 'string') throw badOp(op, index)
-      if (name === 'text') makeText(tree, node, second, index, this.#limits)
-      else setText(tree, node, second, index, this.#limits)
+      if (name === 'text') makeText(tree, node, second, index, this.#played)
+      else setText(tree, node, second, index, this.#played)
     } else if ((name === 'append' && shape(3)) || (name === 'insert' && shape(4))) {
       const parent = id(first, true)
       const child = id(second)
-      place(tree, child, parent, name === 'insert' ? id(third) : null, index, this.#has)
+      place(tree, child, parent, name === 'insert' ? id(third) : null, index, this.#played)
     } else if (name === 'remove' && shape(3)) {
       const parent = id(first, true)
       remove(tree, id(second), parent, index)
@@ -202,13 +205,13 @@ export class BatchChecker {
   // A new node needs an id nothing else has and room under the node cap. Its props are checked in
   // the order of their names, and a null one is left out, as it would be on the way to the screen.
   #create(tree: Tree, id: number, type: BlockType, props: Props, index: number) {
-    makeRoom(tree, id, index)
+    makeRoom(tree, id, index, this.#played)
     const where = `${type} node ${id}`
     const kept: Props = {}
     for (const key of Object.keys(props).sort()) {
       const value = props[key]
       if (value === null || value === undefined) continue
-      checkProp(type, key, value, where, this.#limits, this.#has)
+      checkProp(type, key, value, where, this.#played)
       kept[key] = value
     }
     checkRequired(type, kept, where)
@@ -229,10 +232,10 @@ export class BatchChecker {
     for (const key of Object.keys(changes).sort()) {
       const change = changes[key]
       if (change === null || change === undefined) {
-        checkKnown(type, key, where, this.#has)
+        checkKnown(type, key, where, this.#played.has)
         delete props[key]
       } else {
-        checkProp(type, key, change, where, this.#limits, this.#has)
+        checkProp(type, key, change, where, this.#played)
         props[key] = change
       }
     }
@@ -297,34 +300,34 @@ function describe(tree: Tree, id: number): string {
   return id === 0 ? 'the root' : `node ${id}`
 }
 
-function makeRoom(tree: Tree, id: number, index: number) {
+function makeRoom(tree: Tree, id: number, index: number, { limits }: Played) {
   if (tree.nodes.has(id)) fail(`op ${index} makes node ${id}, which is already in the tree`)
-  if (tree.nodes.size - 1 >= moduleLimits.nodes) {
+  if (tree.nodes.size - 1 >= limits.nodes) {
     fail(
       `op ${index} makes node ${id}, which would take the tree over ` +
-        `Heimdall's cap of ${count(moduleLimits.nodes)} nodes`,
+        `Heimdall's cap of ${count(limits.nodes)} nodes`,
     )
   }
 }
 
 // A text node holds up to longText, where LF and tab can go.
-function makeText(tree: Tree, id: number, text: string, index: number, limits: ClientLimits) {
-  makeRoom(tree, id, index)
-  checkNodeText(text, id, limits)
+function makeText(tree: Tree, id: number, text: string, index: number, played: Played) {
+  makeRoom(tree, id, index, played)
+  checkNodeText(text, id, played)
   tree.nodes.set(id, { content: { kind: 'text', text }, ...unplaced() })
   tree.loose.add(id)
 }
 
-function setText(tree: Tree, id: number, text: string, index: number, limits: ClientLimits) {
+function setText(tree: Tree, id: number, text: string, index: number, played: Played) {
   const node = nodeAt(tree, id, index)
   if (node.content.kind !== 'text') {
     fail(`op ${index} sets the text of ${describe(tree, id)}, which isn't a text node`)
   }
-  checkNodeText(text, id, limits)
+  checkNodeText(text, id, played)
   node.content = { kind: 'text', text }
 }
 
-function checkNodeText(text: string, id: number, limits: ClientLimits) {
+function checkNodeText(text: string, id: number, { limits }: Played) {
   checkLength(text, 0, limits.longText, `the text node ${id}`)
   checkCharacters(text, true, `the text node ${id}`)
 }
@@ -338,11 +341,11 @@ function place(
   parent: number,
   before: number | null,
   index: number,
-  has: Has,
+  played: Played,
 ) {
   const parentNode = nodeAt(tree, parent, index)
   const childNode = nodeAt(tree, child, index)
-  checkFits(tree, child, parent, index, has)
+  checkFits(tree, child, parent, index, played.has)
   if (before !== null) {
     const beforeNode = nodeAt(tree, before, index)
     if (before === child || beforeNode.parent !== parent) {
@@ -353,7 +356,7 @@ function place(
     }
   }
   if (childNode.parent === null) {
-    checkCycleAndDepth(tree, child, parent, index)
+    checkCycleAndDepth(tree, child, parent, index, played)
     tree.loose.delete(child)
     childNode.parent = parent
   } else if (childNode.parent === parent) {
@@ -397,11 +400,17 @@ function checkFits(tree: Tree, child: number, parent: number, index: number, has
 // cycle and the parent's depth, and the walk down finds how deep the subtree goes. A loose
 // subtree's top counts as depth 1, as only a Panel can go under the root, so the real depth is
 // checked again when the subtree is hung on the tree.
-function checkCycleAndDepth(tree: Tree, child: number, parent: number, index: number) {
+function checkCycleAndDepth(
+  tree: Tree,
+  child: number,
+  parent: number,
+  index: number,
+  { limits }: Played,
+) {
   const tooDeep = () =>
     fail(
       `op ${index} puts node ${child} in ${describe(tree, parent)}, which takes the tree ` +
-        `deeper than Heimdall's cap of ${moduleLimits.depth} levels`,
+        `deeper than Heimdall's cap of ${limits.depth} levels`,
     )
   let depth = 0
   let current = parent
@@ -410,10 +419,10 @@ function checkCycleAndDepth(tree: Tree, child: number, parent: number, index: nu
     const up = tree.nodes.get(current)?.parent ?? null
     depth += 1
     if (up === null) break
-    if (depth > moduleLimits.depth) tooDeep()
+    if (depth > limits.depth) tooDeep()
     current = up
   }
-  const room = moduleLimits.depth - depth - 1
+  const room = limits.depth - depth - 1
   if (room < 0) tooDeep()
   const pending: [number, number][] = [[child, 0]]
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
@@ -480,8 +489,7 @@ function checkProp(
   key: string,
   value: Json,
   where: string,
-  limits: ClientLimits,
-  has: Has,
+  { limits, has }: Played,
 ) {
   const rule = checkKnown(type, key, where, has)
   const prop = `${where}: ${key}`
