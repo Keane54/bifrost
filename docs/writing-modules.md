@@ -422,10 +422,13 @@ function SessionCount() {
 }
 ```
 
-`bifrost` holds every call, `limits` the caps on what each one sends and `onSignal(name, listener)`
-Bifrost's raw signals, for when a hook doesn't fit. "Calls" in
-[`behaviour/modules.md`](behaviour/modules.md) lists every call, what it needs and what each
-refusal code means.
+`bifrost` holds every call, `limits` the caps on what each one sends and on what a panel draws, and
+`onSignal(name, listener)` Bifrost's raw signals, for when a hook doesn't fit. `limits` holds the
+numbers of the Bifrost your module is running on, so size what you send by `limits.notifyBody`
+rather than by 300, and a cap that's raised later is yours without a rebuild. An older Bifrost can
+have a lower cap than the newest one, but never one below the framework baseline's. "Calls" in
+[`behaviour/modules.md`](behaviour/modules.md) lists every call, what it needs and what each refusal
+code means.
 
 Every call so far is in the framework baseline, which every Bifrost that runs modules has, so each
 one is always on `bifrost`. A call that comes in a later Bifrost, say a `bifrost.slack.search`,

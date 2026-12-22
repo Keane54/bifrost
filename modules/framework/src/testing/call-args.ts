@@ -4,7 +4,7 @@
 // any other shape, a key it doesn't know included, are bad-input.
 
 import type { DiscussCard } from '../client/calls.ts'
-import { limits } from '../client/calls.ts'
+import { limits } from '../client/generated/index.ts'
 import { readDiscussCard } from './generated/discuss.ts'
 import type { ParsedCall } from './generated/index.ts'
 import { slackFormats } from './generated/slack.ts'
