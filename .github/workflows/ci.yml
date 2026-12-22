@@ -128,7 +128,10 @@ jobs:
       # commit, or the commit before the push, or main when a push has none. The checkout holds
       # only this commit, so this fetches the base too and hands check.sh its SHA. It also fetches
       # the tag of each row in modules/protocol/releases.json, shallowly, so the same check holds
-      # each row to its tag's lock before it can reach main.
+      # each row to its tag's lock before it can reach main, and the tag of each release after the
+      # first row, or the newest release's while there's no row. Those show the check a release
+      # whose record hasn't landed yet, which only the remote knows about, so nothing it shipped
+      # can be taken away before it does.
       - name: Fetch the base of the wire lock check
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -151,10 +154,21 @@ jobs:
             exit 1
           }
           # A table that doesn't read, or a version that isn't one, is left for check.sh to refuse.
-          versions=$(node -p 'JSON.parse(process.getBuiltinModule("node:fs").readFileSync(
-            "modules/protocol/releases.json", "utf8")).releases.map(row => row.bifrost)
-            .filter(version => /^\d+\.\d+\.\d+$/.test(version)).join(" ")' 2> /dev/null) ||
-            versions=
+          tags=$(git ls-remote --tags --refs origin 'v*')
+          versions=$(TAGS="$tags" node -p '
+            const release = /^\d+\.\d+\.\d+$/
+            const order = (a, b) => a.localeCompare(b, "en", { numeric: true })
+            const only = list => list.filter(each => release.test(each)).sort(order)
+            let rows = []
+            try {
+              const table = process.getBuiltinModule("node:fs").readFileSync(
+                "modules/protocol/releases.json", "utf8")
+              rows = only(JSON.parse(table).releases.map(row => row.bifrost))
+            } catch {}
+            const out = only(process.env.TAGS.split("\n").map(line => line.split("refs/tags/v")[1]))
+            const since = rows.length === 0 ? out.slice(-1) : out.filter(v => order(v, rows[0]) > 0)
+            const all = new Set([...rows, ...since])
+            Array.from(all).join(" ")')
           for version in $versions; do
             git fetch --no-tags --depth=1 origin "refs/tags/v$version:refs/tags/v$version" || {
               echo "::error::releases.json has a row for $version, but there's no tag" \
