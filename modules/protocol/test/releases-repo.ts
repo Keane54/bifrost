@@ -2,13 +2,14 @@
 // as its protocol package and tags of its own, as base.test.ts does, so no tag is ever made in the
 // real repo, and the rows, tables and refusals the cases compare against.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterAll } from 'vitest'
+import { afterAll, onTestFinished } from 'vitest'
 
+import { snapshotsOf } from '../src/released.ts'
 import type { ReleaseRow, Releases } from '../src/releases.ts'
 import { releasesText } from '../src/releases.ts'
 import type { RunOptions } from '../src/run.ts'
@@ -63,14 +64,39 @@ export const tableOf = (
   releases,
 })
 
-export const writeTable = (protocol: string, table: Releases) =>
+// Writes the table by hand, with the snapshot of each contract its rows name, from the row's tag,
+// or the checkout's lock for a row with no tag, where either has that revision.
+export function writeTable(protocol: string, table: Releases) {
   writeFileSync(join(protocol, 'releases.json'), releasesText(table))
+  const folder = join(protocol, 'released')
+  rmSync(folder, { recursive: true, force: true })
+  const checkout = readFileSync(join(protocol, 'wire.lock.json'), 'utf8')
+  for (const { bifrost, core, capabilities } of [...table.releases].reverse()) {
+    const files = snapshotsOf(checkout)
+    const shown = spawnSync('git', ['show', `v${bifrost}:modules/protocol/wire.lock.json`], {
+      cwd: protocol,
+      env: gitEnv,
+      encoding: 'utf8',
+    })
+    // There may be no such tag, or no lock there.
+    if (shown.status === 0) {
+      for (const [path, text] of snapshotsOf(shown.stdout)) files.set(path, text)
+    }
+    for (const [name, revision] of [['core', core], ...Object.entries(capabilities)]) {
+      const text = files.get(`${name}/${revision}.json`)
+      if (text === undefined) continue
+      mkdirSync(join(folder, String(name)), { recursive: true })
+      writeFileSync(join(folder, String(name), `${revision}.json`), text)
+    }
+  }
+}
 
 // A repo whose first commit is from before the lock, tagged v1.7.0, and whose second adds the
 // good fixture as its protocol package with the table given, generated.
 export function repo(table = tableOf(shipped)): { root: string; protocol: string; base: string } {
   const root = mkdtempSync(join(scratch, 'repo-'))
-  git(root, 'init', '-q', '-b', 'main')
+  // No template, as its sample hooks are only more files to copy and delete.
+  git(root, 'init', '-q', '--template=', '-b', 'main')
   writeFileSync(join(root, 'README.md'), 'Before the lock.\n')
   commit(root, 'before the lock')
   git(root, 'tag', 'v1.7.0')
@@ -82,12 +108,12 @@ export function repo(table = tableOf(shipped)): { root: string; protocol: string
   return { root, protocol, base: commit(root, 'the protocol with its lock') }
 }
 
-// Gives notes.write another optional arg, which takes notes to 3 against a base with it at 2.
-export function pinNotes(protocol: string) {
-  const path = join(protocol, 'capabilities', 'notes.json')
+// Changes one spec file in the copy, writing it back as ASCII as a spec has to be.
+// biome-ignore lint/suspicious/noExplicitAny: a case changes a spec into shapes its type rules out
+export function edit(protocol: string, name: string, change: (spec: any) => void) {
+  const path = join(protocol, 'capabilities', `${name}.json`)
   const spec = JSON.parse(readFileSync(path, 'utf8'))
-  spec.calls['notes.write'].args.pinned = { type: 'bool', default: false }
-  spec.calls['notes.write'].client = spec.calls['notes.write'].client.replace(' })', ', pinned })')
+  change(spec)
   writeFileSync(
     path,
     JSON.stringify(spec, null, 2).replace(
@@ -95,6 +121,37 @@ export function pinNotes(protocol: string) {
       char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
     ),
   )
+}
+
+// Gives notes.write another optional arg, which takes notes to 3 against a base with it at 2.
+export const pinNotes = (protocol: string) =>
+  edit(protocol, 'notes', spec => {
+    const write = spec.calls['notes.write']
+    write.args.pinned = { type: 'bool', default: false }
+    write.client = write.client.replace(' })', ', pinned })')
+  })
+
+// The repo above with v1.8.0 tagged at the fixture's lock and recorded on main, so slack 1, notes 2
+// and the rest have shipped. It's made once and copied, as many cases start from it, and each copy
+// goes when its test ends, so they don't all wait for the end.
+let shippedOnce: { root: string; base: string } | undefined
+export function shippedRepo(): { root: string; protocol: string; base: string } {
+  shippedOnce ??= makeShipped()
+  const root = mkdtempSync(join(scratch, 'shipped-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  cpSync(shippedOnce.root, root, { recursive: true })
+  return { root, protocol: join(root, 'modules', 'protocol'), base: shippedOnce.base }
+}
+
+function makeShipped(): { root: string; base: string } {
+  const { root, protocol, base } = repo()
+  git(root, 'tag', 'v1.8.0')
+  const made = run(protocol, root, false, { ...withBase(base), record: 'v1.8.0' })
+  assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
+  const recorded = commit(root, 'record 1.8.0')
+  // One pack rather than a file for each object, as every case copies it.
+  git(root, 'repack', '-q', '-a', '-d')
+  return { root, base: recorded }
 }
 
 // The repo above with three releases that bundle the module host: v1.8.0 with the fixture's

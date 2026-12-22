@@ -684,23 +684,26 @@ test('devReportsABuildWhoseWorkersBothStop', async () => {
 
 // Either signal stops dev, and the next one of either ends it at once while it waits for a build to
 // stop, here one whose check never comes back. Until dev listens for them a signal ends it there
-// and then, as it would any program, so the TERM waits for dev to be listening and the check to be
-// under way, and the Ctrl-C for dev to have taken the TERM, when it still holds its lock for the
-// build.
-test('aCtrlCAfterATermEndsDevAtOnce', async () => {
+// and then, as it would any program, so the first waits for dev to be listening and the check to be
+// under way, and the second for dev to have taken the first, when it still holds its lock for the
+// build. What ends dev is the second one's own name, so whatever started it can tell which it was.
+test.each([
+  { first: 'SIGTERM', second: 'SIGINT' },
+  { first: 'SIGINT', second: 'SIGTERM' },
+] as const)('$second after $first ends dev at once', async ({ first, second }) => {
   const root = tempModule(t)
   const saysWhen = `
-    process.on('SIGTERM', () => setImmediate(() => writeSync(2, 'took the TERM\\n')))
+    process.on('${first}', () => setImmediate(() => writeSync(2, 'took the first\\n')))
     writeSync(2, 'listening\\n')`
   const hooks = ['--import', workerHook(null), '--import', signalHook(saysWhen)]
   const running = devWith(hooks, root)
   await Promise.all([running.says('listening'), running.says('checking')])
-  running.child.kill('SIGTERM')
-  await running.says('took the TERM')
+  running.child.kill(first)
+  await running.says('took the first')
   assert.equal(running.child.exitCode, null, 'dev stopped before its build did')
   assert.ok(existsSync(join(root, 'dist', '.bifrost-publish.lock')), 'dev let its lock go')
-  running.child.kill('SIGINT')
-  assert.deepEqual(await endedSoon(running.ended), { code: null, signal: 'SIGINT' })
+  running.child.kill(second)
+  assert.deepEqual(await endedSoon(running.ended), { code: null, signal: second })
 })
 
 // Two signals that both come while dev is busy, as it can be for a while on a loaded Mac, are both

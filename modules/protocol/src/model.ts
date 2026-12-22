@@ -2,6 +2,8 @@
 // resolved to what it is, each call's permission, client signature and Swift case settled, and
 // names worked out once. It assumes loadSpecs has passed the spec, so it trusts what it reads.
 import type { Lock } from './lock.ts'
+import type { Released } from './released.ts'
+import { shippedBy } from './released.ts'
 import type { Arg, Call, Core, Field, Json, Limit, Spec, Specs, ValueForm } from './spec.ts'
 
 // What a form is, with every name it uses resolved.
@@ -53,6 +55,8 @@ export interface TypeModel {
   name: string
   swift: string
   fields: { name: string; form: Form }[]
+  // The value of a later field that a sample file leaves out, by its name.
+  sample: Record<string, Json>
   doc: string[]
 }
 
@@ -84,6 +88,7 @@ export function capabilityModel(spec: Spec, core: Core): CapabilityModel {
       name: field,
       form: resolve(spec, form),
     })),
+    sample: type.sample ?? {},
     doc: type.doc ?? [],
   }))
   const own = Object.keys(spec.refusals)
@@ -239,21 +244,30 @@ interface Baselines {
 }
 
 // Each limit a client can read, with its capability and its value at the baseline's revision, or
-// none for one that came after the baseline. Nothing has been released yet, so the value the spec
-// has is the baseline's.
+// none for one that came after the baseline. The value is the one the release with that revision
+// shipped, as the spec's can be higher by now, or the spec's own until a release has it.
 export function baselineLimits(
   specs: Specs,
   lock: Lock,
   baseline: Baseline,
+  released: Released,
 ): { name: string; capability: string; value?: number }[] {
   return specs.specs.flatMap(spec => {
     const { capability } = spec
     const { limits } = lock.capabilities[capability].introduced
-    return clientLimits(spec).map(([name, limit]) =>
-      limits[name] > (baseline[capability] ?? 0)
-        ? { name, capability }
-        : { name, capability, value: clientValue(limit) },
-    )
+    const revision = baseline[capability] ?? 0
+    const shipped = shippedBy(released, capability).find(each => each.revision === revision)
+    return clientLimits(spec).map(([name, now]) => {
+      if (shipped === undefined) {
+        return limits[name] > revision
+          ? { name, capability }
+          : { name, capability, value: clientValue(now) }
+      }
+      const limit = shipped.entry.policy.limits[name]
+      return limit?.client === true
+        ? { name, capability, value: clientValue(limit) }
+        : { name, capability }
+    })
   })
 }
 
@@ -299,6 +313,62 @@ export function laterArgs(
     if (args.length > 0) later.set(call.wire, args)
   }
   return later
+}
+
+// Each type's fields that came after the type did, by the type's name, with the revision that
+// brought each, so a host or a sample file that has the type may not have them. They're all of them
+// whatever the framework baseline is, as an author's sample file stays as old as it was. A type an
+// arg takes has none, as a module has to send every field there.
+export type LaterFields = ReadonlyMap<string, ReadonlyMap<string, number>>
+
+export function laterFields(model: CapabilityModel, lock: Lock): LaterFields {
+  const { introduced } = lock.capabilities[model.spec.capability]
+  const sent = reachedTypes(
+    model,
+    model.calls.flatMap(call => call.args.map(arg => arg.form)),
+  )
+  const later = new Map<string, ReadonlyMap<string, number>>()
+  for (const type of model.types) {
+    const since = introduced.fields[type.name]
+    if (since === undefined || sent.has(type.name)) continue
+    const first = Math.min(...Object.values(since))
+    const fields = type.fields
+      .map(field => [field.name, since[field.name]] as const)
+      .filter(([, brought]) => brought > first)
+    if (fields.length > 0) later.set(type.name, new Map(fields))
+  }
+  return later
+}
+
+// The types a sample file gives in place of a real answer, which are the ones a call's sample shape
+// names, however deep. One an arg takes too, or that a oneOf tells apart by its keys, isn't among
+// them, as those are only ever read exactly.
+export function sampleTypes(model: CapabilityModel): Set<string> {
+  const { calls } = model
+  const exact = reachedTypes(
+    model,
+    calls.flatMap(call => [
+      ...call.args.map(arg => arg.form),
+      ...(call.answer.kind === 'oneOf' ? [call.answer] : []),
+    ]),
+  )
+  const shapes = calls.flatMap(call => (call.sample?.shape ? [call.sample.shape] : []))
+  return new Set([...reachedTypes(model, shapes)].filter(name => !exact.has(name)))
+}
+
+// The types the forms name, and the ones their fields do.
+function reachedTypes(model: CapabilityModel, forms: Form[]): Set<string> {
+  const found = new Set<string>()
+  const visit = (form: Form) => {
+    for (const name of typesIn(form).filter(each => !found.has(each))) {
+      found.add(name)
+      for (const field of model.types.find(type => type.name === name)?.fields ?? []) {
+        visit(field.form)
+      }
+    }
+  }
+  forms.forEach(visit)
+  return found
 }
 
 // Where bifrost hands a capability's calls when its spec has no sdk: straight on bifrost.

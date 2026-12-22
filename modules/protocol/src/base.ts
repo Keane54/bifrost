@@ -83,6 +83,36 @@ export function fileAt(
   }
 }
 
+// The files under a folder, a path from the repo's root, in the commit, each by its path in the
+// folder with the id git has for its text, so a folder is compared without reading every file. None
+// when the commit has no such folder. flag starts any error, as in fileAt.
+export function filesAt(
+  repo: string,
+  commit: string,
+  folder: string,
+  flag: string,
+): Map<string, string> {
+  let listed: string
+  try {
+    listed = git(repo, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', `${folder}/`])
+  } catch (error) {
+    const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
+    throw new BaseError(
+      `${flag}: git couldn't list ${folder} at ${commit.slice(0, 12)}` +
+        (said === '' ? '' : `: ${said}`),
+    )
+  }
+  return new Map(
+    listed
+      .split('\0')
+      .filter(line => line !== '')
+      .map(line => {
+        const [about, path] = line.split('\t')
+        return [path.slice(folder.length + 1), about.split(' ')[2]]
+      }),
+  )
+}
+
 // The commit a release tag such as v1.8.0 names here, or undefined when there's no such tag, as a
 // shallow clone or one that didn't fetch the tags has none.
 export function tagCommit(repo: string, tag: string): string | undefined {
@@ -180,12 +210,29 @@ export function chosenBase(
 // The base a plain local run compares with when it isn't given one: origin/main where HEAD left
 // it, so a branch that's behind main isn't told it took away what main added since, or
 // origin/main itself when git can't find where they meet. undefined when there's no origin/main.
+// Halfway through merging main in, HEAD is still the branch's own commit, so it's the commit of
+// main being merged, or the branch's additions would take revisions main has used.
 export function defaultBase(repo: string): string | undefined {
   const main = commitOf(repo, 'origin/main')
   if (main === undefined) return undefined
+  const merging = mergedFrom(repo)
+  if (merging !== undefined) return merging
   try {
     return git(repo, ['merge-base', 'HEAD', main]).trim()
   } catch {
     return main
+  }
+}
+
+// The commit of origin/main a merge that isn't committed yet brings in, or undefined when there's
+// no merge or it brings in something else, such as another branch.
+export function mergedFrom(repo: string): string | undefined {
+  const merging = commitOf(repo, 'MERGE_HEAD')
+  if (merging === undefined) return undefined
+  try {
+    git(repo, ['merge-base', '--is-ancestor', merging, 'origin/main'])
+    return merging
+  } catch {
+    return undefined
   }
 }

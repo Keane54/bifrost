@@ -3,9 +3,9 @@
 // wording leaves alone and what policy change a person reviews, that the lock's history has to
 // match its entry, and that a breach stops the generator writing anything, with --check or without.
 // Each case changes a copy of the good fixture's loaded specs and plans it against the fixture's
-// own lock, so it tests the rules rather than the checker, while base.test.ts plans against a base
-// commit's lock. Vitest runs this file as it is: pnpm exec vitest run protocol/test/lock.test.ts,
-// from modules/.
+// own lock, as a release shipped it (shipped.ts), so it tests the rules rather than the checker,
+// while base.test.ts plans against a base commit's lock. Vitest runs this file as it is: pnpm exec
+// vitest run protocol/test/lock.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import {
   chmodSync,
@@ -25,6 +25,7 @@ import { afterAll, describe, test } from 'vitest'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
 import {
+  contractSha,
   coreFingerprint,
   fingerprint,
   limitText,
@@ -38,6 +39,7 @@ import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
 import type { RunOptions } from '../src/run.ts'
 import { run, seedSha256, writeAll } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
+import { planShipped } from './shipped.ts'
 
 // A spec, core.json or lock as a case changes it. Many cases give it a shape its type rules out,
 // as that's what they test, so it's left loose.
@@ -66,7 +68,7 @@ function changed(name: string, change: (spec: Loose) => void, from: Specs = fres
 
 // What the plan's summary says changed in one capability of the good fixture's specs.
 const changesOf = (name: string, change: (spec: Loose) => void) => {
-  const plan = planLock(locked, changed(name, change))
+  const plan = planShipped(locked, changed(name, change))
   assert.deepEqual(plan.breaches, [])
   return plan.entries.find(entry => entry.name === name)?.changes
 }
@@ -79,10 +81,10 @@ const revisions = (lock: Lock) =>
 
 test('theFixturesLockIsWhatItsSpecsMake', () => {
   // Generating again from the same specs and the same base changes nothing, byte for byte.
-  const plan = planLock(locked, fresh())
+  const plan = planShipped(locked, fresh())
   assert.deepEqual(plan.breaches, [])
   assert.equal(lockText(plan.lock), lockedText)
-  assert.equal(lockText(planLock(plan.lock, fresh()).lock), lockedText)
+  assert.equal(lockText(planShipped(plan.lock, fresh()).lock), lockedText)
   assert.deepEqual(revisions(plan.lock), { core: 1, storage: 1, notes: 2, slack: 1, board: 1 })
   assert.ok(plan.entries.every(entry => entry.from === entry.to && entry.added.length === 0))
 })
@@ -90,7 +92,7 @@ test('theFixturesLockIsWhatItsSpecsMake', () => {
 test('aNewSpecStartsAt1WithEveryItemAt1', () => {
   const lock = structuredClone(locked)
   delete lock.capabilities.notes
-  const plan = planLock(lock, fresh())
+  const plan = planShipped(lock, fresh())
   assert.deepEqual(plan.breaches, [])
   assert.equal(plan.lock.capabilities.notes.revision, 1)
   const notes = plan.entries.find(entry => entry.name === 'notes')
@@ -105,7 +107,7 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
   const slower = (spec: Loose) => {
     spec.limits.storageWriteEvery.seconds = 2
   }
-  const once = planLock(locked, changed('storage', slower))
+  const once = planShipped(locked, changed('storage', slower))
   assert.deepEqual(once.breaches, [])
   assert.deepEqual(revisions(once.lock), { core: 1, storage: 2, notes: 2, slack: 1, board: 1 })
   assert.deepEqual(
@@ -116,6 +118,7 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
       to: 2,
       added: [],
       changes: [],
+      narrows: false,
       refused: [],
       review: ['the limit storageWriteEvery went from 1s to 2s'],
     },
@@ -126,10 +129,10 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
     slower(spec)
     spec.limits.storageWriteMost.seconds = 12
   })
-  assert.equal(planLock(locked, twice).lock.capabilities.storage.revision, 2)
-  assert.equal(lockText(planLock(locked, twice).lock), lockText(planLock(locked, twice).lock))
+  assert.equal(planShipped(locked, twice).lock.capabilities.storage.revision, 2)
+  assert.equal(lockText(planShipped(locked, twice).lock), lockText(planShipped(locked, twice).lock))
   // Once the first change has landed, it's the base, and the next change goes on from it.
-  const landed = planLock(
+  const landed = planShipped(
     once.lock,
     changed(
       'storage',
@@ -146,7 +149,7 @@ test('takingEveryEditBackGivesTheBaseBack', () => {
   const edited = changed('slack', spec => {
     spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
   })
-  assert.equal(planLock(locked, edited).lock.capabilities.slack.revision, 2)
+  assert.equal(planShipped(locked, edited).lock.capabilities.slack.revision, 2)
   const reverted = changed(
     'slack',
     spec => {
@@ -154,11 +157,11 @@ test('takingEveryEditBackGivesTheBaseBack', () => {
     },
     edited,
   )
-  assert.equal(lockText(planLock(locked, reverted).lock), lockedText)
+  assert.equal(lockText(planShipped(locked, reverted).lock), lockedText)
 })
 
 test('newItemsComeWithTheNewRevisionAndOldOnesKeepTheirs', () => {
-  const plan = planLock(
+  const plan = planShipped(
     locked,
     changed('slack', spec => {
       spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
@@ -182,7 +185,7 @@ test('newItemsComeWithTheNewRevisionAndOldOnesKeepTheirs', () => {
   ])
 
   // notes is at 2, so an arg added to an old call comes in at 3, while what came at 2 stays at 2.
-  const notes = planLock(
+  const notes = planShipped(
     locked,
     changed('notes', spec => {
       spec.calls['notes.write'].args.pinned = { type: 'bool', default: false }
@@ -217,7 +220,7 @@ test('aDocChangeLeavesTheFingerprint', () => {
     specs.specs.map(spec => fingerprint(spec, specs.core)),
     before,
   )
-  const plan = planLock(locked, specs)
+  const plan = planShipped(locked, specs)
   assert.deepEqual(plan.breaches, [])
   assert.deepEqual(revisions(plan.lock), revisions(locked))
 })
@@ -253,7 +256,7 @@ test.each(titleChanges)('$change leaves the lock as it was', ({ capability, appl
   const titled = fresh()
   assert.equal(titled.specs.find(spec => spec.capability === 'slack')?.title, 'Slack')
   assert.equal(titled.specs.find(spec => spec.capability === 'notes')?.title, undefined)
-  const plan = planLock(locked, changed(capability, apply, titled))
+  const plan = planShipped(locked, changed(capability, apply, titled))
   assert.deepEqual(plan.breaches, [])
   assert.equal(lockText(plan.lock), lockedText)
   assert.ok(plan.entries.every(entry => entry.from === entry.to && entry.added.length === 0))
@@ -262,7 +265,7 @@ test.each(titleChanges)('$change leaves the lock as it was', ({ capability, appl
 // Each narrowing is refused, and the plan lists it under its capability, and as a breach after
 // the spec file to edit.
 function refused(name: string, change: (spec: Loose) => void, wanted: string[]) {
-  const plan = planLock(locked, changed(name, change))
+  const plan = planShipped(locked, changed(name, change))
   assert.deepEqual(
     plan.breaches,
     wanted.map(line => `capabilities/${name}.json: ${line}`),
@@ -379,14 +382,20 @@ describe('aSmallerRangeOrTextCapIsRefused', () => {
         change: spec => {
           spec.limits.slackHistory.range = [1, 40]
         },
-        wanted: ["slack.history's arg limit takes less than it did"],
+        wanted: [
+          "slack.history's arg limit takes less than it did",
+          'the limit slackHistory went down from 1\u201350 to 1\u201340',
+        ],
       },
       {
         capability: 'notes',
         change: spec => {
           spec.limits.noteTitle.value = 60
         },
-        wanted: ["notes.write's arg title takes less than it did"],
+        wanted: [
+          "notes.write's arg title takes less than it did",
+          'the limit noteTitle went down from 80 to 60',
+        ],
       },
       {
         capability: 'notes',
@@ -429,10 +438,13 @@ test('aSmallerCapInATypeAnArgTakesIsRefused', () => {
     spec => {
       spec.limits.noteLabel.value = 30
     },
-    ["NoteCard's field label takes less than it did"],
+    [
+      "NoteCard's field label takes less than it did",
+      'the limit noteLabel went down from 40 to 30',
+    ],
   )
   // Raising it only takes more, so it goes on to the next revision.
-  const plan = planLock(
+  const plan = planShipped(
     locked,
     changed('notes', spec => {
       spec.limits.noteLabel.value = 60
@@ -496,7 +508,10 @@ describe('aChangedFormatIsRefused', () => {
         change: spec => {
           spec.limits.storageKey.range = [1, 32]
         },
-        wanted: ["the format key's pattern changed"],
+        wanted: [
+          "the format key's pattern changed",
+          'the limit storageKey went down from 1\u201364 to 1\u201332',
+        ],
       },
       {
         capability: 'slack',
@@ -526,7 +541,7 @@ test('theSurfaceKeepsEachLimitsKindAndUnit', () => {
   const limits = surface(notes, fresh().core).limits
   assert.deepEqual([limits.noteTitle, limits.noteList], [{ value: 80 }, { range: [1, 50] }])
 
-  const unit = planLock(
+  const unit = planShipped(
     locked,
     changed('notes', spec => {
       spec.limits.noteTitle.unit = 'bytes'
@@ -548,7 +563,10 @@ test('theSurfaceKeepsEachLimitsKindAndUnit', () => {
     spec => {
       spec.limits.noteTitle = { seconds: 80, time: 'wait' }
     },
-    ["notes.write's arg title takes less than it did"],
+    [
+      "notes.write's arg title takes less than it did",
+      "a module can't read the limit noteTitle any more",
+    ],
   )
   refused(
     'notes',
@@ -563,8 +581,8 @@ test('theSurfaceKeepsEachLimitsKindAndUnit', () => {
   const named = changed('notes', spec => {
     spec.calls['notes.write'].args.title = { text: 'callBurst' }
   })
-  const base = planLock(locked, named).lock
-  const plan = planLock(
+  const base = planShipped(locked, named).lock
+  const plan = planShipped(
     base,
     coreChanged(core => {
       core.limits.callBurst.unit = 'bytes'
@@ -582,7 +600,7 @@ test('theSurfaceKeepsEachLimitsKindAndUnit', () => {
 
 test('aWiderArgTakesTheNextRevision', () => {
   // A format that gives way to any string, or any form to json, takes everything it did.
-  const plan = planLock(
+  const plan = planShipped(
     locked,
     changed('slack', spec => {
       spec.calls['slack.user'].args.id = 'string'
@@ -615,7 +633,7 @@ test('aWordingOrSampleChangeLeavesTheRevision', () => {
       }),
     ),
   )
-  const plan = planLock(locked, specs)
+  const plan = planShipped(locked, specs)
   assert.deepEqual(plan.breaches, [])
   assert.equal(lockText(plan.lock), lockedText)
 })
@@ -657,7 +675,7 @@ test('anOrderNothingReadsLeavesTheRevision', () => {
       spec.types = reversed(spec.types)
     }),
   )
-  const plan = planLock(locked, specs)
+  const plan = planShipped(locked, specs)
   assert.deepEqual(plan.breaches, [])
   assert.deepEqual(revisions(plan.lock), revisions(locked))
   assert.equal(coreFingerprint(specs.core), locked.core.sha256)
@@ -673,9 +691,9 @@ test('anOrderAModuleReadsStillCounts', () => {
   const withMap = changed('slack', spec => {
     spec.types.SlackPage.fields.seen = { map: { key: 'channel/ts', value: 'bool' } }
   })
-  const base = planLock(locked, withMap).lock
+  const base = planShipped(locked, withMap).lock
   assert.deepEqual(
-    planLock(
+    planShipped(
       base,
       changed(
         'slack',
@@ -771,8 +789,8 @@ describe('aRateThatAllowsFewerCallsIsRefused', () => {
     const withoutNotes = structuredClone(locked)
     delete withoutNotes.capabilities.notes
     assert.deepEqual(
-      planLock(
-        planLock(withoutNotes, apart).lock,
+      planShipped(
+        planShipped(withoutNotes, apart).lock,
         changed(
           'notes',
           spec => {
@@ -792,7 +810,7 @@ describe('aRateThatAllowsFewerCallsIsRefused', () => {
     const notify = (change: (spec: Loose) => void) => {
       const specs = loadSpecs(real)
       change(specs.specs.find(spec => spec.capability === 'notify') as Spec)
-      return planLock(realLock, specs).breaches
+      return planShipped(realLock, specs).breaches
     }
     assert.deepEqual(
       notify(spec => {
@@ -811,7 +829,7 @@ describe('aRateThatAllowsFewerCallsIsRefused', () => {
 
 test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
   const passes = (name: string, change: (spec: Loose) => void, review: string[] = []) => {
-    const plan = planLock(locked, changed(name, change))
+    const plan = planShipped(locked, changed(name, change))
     assert.deepEqual(plan.breaches, [])
     const entry = plan.entries.find(each => each.name === name)
     assert.equal(entry?.to, (entry?.from ?? 0) + 1)
@@ -845,7 +863,7 @@ test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
 // release table's refusals, what needs review, and a base with no lock. A run with none of them
 // adds nothing.
 test('theStepSummaryShowsWhatNeedsAPerson', () => {
-  const review = planLock(
+  const review = planShipped(
     locked,
     changed('notes', spec => {
       spec.permissions['notes-read'].tier = 'permissive'
@@ -862,7 +880,7 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
       '',
     ].join('\n'),
   )
-  const narrowed = planLock(
+  const narrowed = planShipped(
     locked,
     changed('notes', spec => {
       spec.limits.noteBurst.value = 9
@@ -885,7 +903,7 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
     summary,
   )
   assert.ok(!summary.includes('needs review'), summary)
-  const quiet = planLock(locked, fresh())
+  const quiet = planShipped(locked, fresh())
   assert.equal(stepSummary(quiet.entries, quiet.breaches, false), '')
   assert.equal(
     stepSummary(quiet.entries, quiet.breaches, false, ['releases.json: the row for 1.8.0 is gone']),
@@ -913,7 +931,7 @@ test('aLowerTargetLimitIsRefused', () => {
         'migration',
     ],
   )
-  const plan = planLock(
+  const plan = planShipped(
     locked,
     changed('slack', spec => {
       spec.permissions['slack-read'].target.most = 30
@@ -925,7 +943,7 @@ test('aLowerTargetLimitIsRefused', () => {
 })
 
 // A module may handle each value an answer's enum had and nothing else, so an enum an answer can
-// give, however deep, gains no value, while one only args take can.
+// give, however deep, gains no value.
 test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
   // NoteState is Note's state, and notes.list answers a list of Note.
   refused(
@@ -945,9 +963,9 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
     spec.enums = { MessageKind: ['plain', 'bot'] }
     spec.types.SlackMessage.fields.kind = 'MessageKind'
   })
-  const base = planLock(locked, withKind).lock
+  const base = planShipped(locked, withKind).lock
   assert.deepEqual(
-    planLock(
+    planShipped(
       base,
       changed(
         'slack',
@@ -962,29 +980,46 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
         "can give, so an installed module could meet a value it doesn't know",
     ],
   )
+})
 
-  // An enum only an arg takes can take more, as every old call still sends a value it knows.
-  const withMood = changed('notes', spec => {
-    spec.enums.NoteMood = ['calm', 'busy']
+// A Bifrost from before the value turns down a call that sends it, and a module can't ask which
+// values one takes, as it can for an arg, so what's new has to come as an arg of its own. An enum
+// only args take keeps the values it had once a release has it, however the arg names it.
+test('aNewValueInAnEnumAnArgTakesIsRefused', () => {
+  const line = (name: string) =>
+    `the enum ${name} gained the value away, which an arg takes, so an older Bifrost would turn ` +
+    'down a call that sends it. Add an optional arg for it instead, as a module can ask for that'
+  const gains = (add: (spec: Loose) => void) => {
+    const withMood = changed('notes', spec => {
+      spec.enums.NoteMood = ['calm', 'busy']
+      add(spec)
+    })
+    const base = planShipped(locked, withMood).lock
+    const wider = changed('notes', spec => spec.enums.NoteMood.push('away'), withMood)
+    return { shipped: planShipped(base, wider), unreleased: planLock(base, wider) }
+  }
+  const direct = gains(spec => {
     spec.calls['notes.write'].args.mood = { type: 'NoteMood', optional: true }
   })
-  const moodBase = planLock(locked, withMood).lock
-  const wider = planLock(
-    moodBase,
-    changed(
-      'notes',
-      spec => {
-        spec.enums.NoteMood.push('away')
-      },
-      withMood,
-    ),
-  )
-  assert.deepEqual(wider.breaches, [])
-  assert.equal(wider.lock.capabilities.notes.revision, moodBase.capabilities.notes.revision + 1)
-  assert.equal(
-    wider.lock.capabilities.notes.introduced.enums.NoteMood.away,
-    moodBase.capabilities.notes.revision + 1,
-  )
+  assert.deepEqual(direct.shipped.breaches, [`capabilities/notes.json: ${line('NoteMood')}`])
+  // Before a release only a person has to look at it.
+  assert.deepEqual(direct.unreleased.breaches, [])
+  assert.deepEqual(direct.unreleased.entries.find(entry => entry.name === 'notes')?.review, [
+    `unreleased: ${line('NoteMood')}`,
+  ])
+  const listed = gains(spec => {
+    spec.calls['notes.write'].args.moods = { list: 'NoteMood', most: 3, optional: true }
+  })
+  assert.deepEqual(listed.shipped.breaches, [`capabilities/notes.json: ${line('NoteMood')}`])
+  // One an answer gives as well is refused once, for the answer.
+  const both = gains(spec => {
+    spec.calls['notes.write'].args.mood = { type: 'NoteMood', optional: true }
+    spec.types.Note.fields.mood = 'NoteMood'
+  })
+  assert.equal(both.shipped.breaches.length, 1)
+  assert.match(both.shipped.breaches[0], /which an answer can give/)
+  // One nothing names yet can still take more.
+  assert.deepEqual(gains(() => {}).shipped.breaches, [])
 })
 
 // An answer reaches an enum through a nullable, a map's values or a oneOf's types as well as
@@ -994,9 +1029,9 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
 test('anAnswerReachesAnEnumThroughANullableAMapOrAOneOf', () => {
   const gains = (name: string, add: (spec: Loose) => void, enumName: string, value: string) => {
     const withEnum = changed(name, add)
-    const base = planLock(locked, withEnum).lock
+    const base = planShipped(locked, withEnum).lock
     assert.deepEqual(
-      planLock(
+      planShipped(
         base,
         changed(
           name,
@@ -1047,7 +1082,7 @@ test('anAnswerReachesAnEnumThroughANullableAMapOrAOneOf', () => {
 // without changing what a module sends or reads.
 test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
   const review = (name: string, change: (spec: Loose) => void, wanted: string[]) => {
-    const plan = planLock(locked, changed(name, change))
+    const plan = planShipped(locked, changed(name, change))
     assert.deepEqual(plan.breaches, [])
     const entry = plan.entries.find(each => each.name === name)
     assert.equal(entry?.to, (entry?.from ?? 0) + 1)
@@ -1196,7 +1231,7 @@ test('aNewArgThatSkipsItsTargetNeedsReview', () => {
       }
     })
   const slackEntry = (entries: EntryPlan[]) => entries.find(entry => entry.name === 'slack')
-  const plan = planLock(locked, withReason(reason))
+  const plan = planShipped(locked, withReason(reason))
   assert.deepEqual(plan.breaches, [])
   assert.deepEqual(slackEntry(plan.entries)?.review, [line])
   assert.ok(summaryLines(plan.entries).includes(`  slack: ${line}`))
@@ -1211,10 +1246,10 @@ test('aNewArgThatSkipsItsTargetNeedsReview', () => {
   // The same reason over several lines is the same reason, and once it's in the base it's been
   // reviewed, until its words change.
   const base = plan.lock
-  const again = planLock(base, withReason(['The name is the same', 'in every channel.']))
+  const again = planShipped(base, withReason(['The name is the same', 'in every channel.']))
   assert.equal(lockText(again.lock), lockText(base))
   assert.deepEqual(slackEntry(again.entries)?.review, [])
-  const reworded = planLock(base, withReason('Names are public.'))
+  const reworded = planShipped(base, withReason('Names are public.'))
   assert.equal(slackEntry(reworded.entries)?.to, base.capabilities.slack.revision + 1)
   assert.deepEqual(slackEntry(reworded.entries)?.review, [
     "slack.user's arg at skips slack-read's target: Names are public.",
@@ -1222,8 +1257,40 @@ test('aNewArgThatSkipsItsTargetNeedsReview', () => {
 
   const without = structuredClone(locked)
   delete without.capabilities.slack
-  const isNew = planLock(without, withReason(reason))
+  const isNew = planShipped(without, withReason(reason))
   assert.deepEqual(slackEntry(isNew.entries)?.review, [line])
+})
+
+// A call that needs no permission, or one with no target, has nothing to hold its channel to, so
+// the line names the permission that targets it and says the call goes without that too.
+test('anArgNothingChecksNeedsReviewWhateverItsCallNeeds', () => {
+  const reason = 'It reads nothing.'
+  const channel = { format: 'channel', target: null, whyNoTarget: reason }
+  const plan = planShipped(
+    locked,
+    changed('slack', spec => {
+      for (const call of Object.values<Loose>(spec.calls)) call.permission = 'slack-read'
+      spec.permissions['slack-names'] = {
+        tier: 'standard',
+        approved: '2026-12-09',
+        title: 'Read names',
+      }
+      const { sample: _, ...history } = spec.calls['slack.history']
+      const args = { channel }
+      const peek = { ...history, client: 'peek(channel)', permission: null, args }
+      const channels = { list: 'channel', most: 3, target: null, whyNoTarget: reason }
+      const names = { client: 'names(channels)', permission: 'slack-names', args: { channels } }
+      spec.calls['slack.peek'] = peek
+      spec.calls['slack.names'] = { ...peek, ...names }
+    }),
+  )
+  assert.deepEqual(plan.breaches, [])
+  const without = (arg: string) =>
+    `${arg} skips slack-read's target, and its call doesn't need slack-read: ${reason}`
+  assert.deepEqual(plan.entries.find(entry => entry.name === 'slack')?.review, [
+    without("slack.peek's arg channel"),
+    without("slack.names's arg channels"),
+  ])
 })
 
 // The real specs' own limits, as each one means it, planned against the real lock: what the
@@ -1234,7 +1301,7 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   const plan = (name: string, change: (spec: Loose) => void) => {
     const specs = loadSpecs(real)
     change(specs.specs.find(spec => spec.capability === name) as Spec)
-    return planLock(realLock, specs)
+    return planShipped(realLock, specs)
   }
   const cut = (name: string, change: (spec: Loose) => void, wanted: string) =>
     assert.deepEqual(plan(name, change).breaches, [`capabilities/${name}.json: ${wanted}`])
@@ -1433,7 +1500,7 @@ test('theSummarySaysWhatChanged', () => {
   const inReal = (name: string, change: (spec: Loose) => void) => {
     const specs = loadSpecs(real)
     change(specs.specs.find(spec => spec.capability === name) as Spec)
-    const result = planLock(realLock, specs)
+    const result = planShipped(realLock, specs)
     assert.deepEqual(result.breaches, [])
     return result.entries.find(entry => entry.name === name)?.changes
   }
@@ -1512,7 +1579,7 @@ test('theSummarySaysWhatChanged', () => {
   // The summary puts each under its name line, and says so when nothing is at hand, as for an
   // arg that can be left out now.
   const lines = summaryLines(
-    planLock(
+    planShipped(
       locked,
       changed(
         'storage',
@@ -1559,7 +1626,7 @@ test('aSpecThatGoesIsRefused', () => {
   const specs = structuredClone(fresh())
   specs.specs = specs.specs.filter(spec => spec.capability !== 'board')
   specs.core.capabilities = specs.core.capabilities.filter(name => name !== 'board')
-  assert.deepEqual(planLock(locked, specs).breaches, ['core.json: the capability board is gone'])
+  assert.deepEqual(planShipped(locked, specs).breaches, ['core.json: the capability board is gone'])
 })
 
 // A copy of the specs with core.json changed.
@@ -1571,9 +1638,9 @@ function coreChanged(change: (core: Loose) => void, from: Specs = fresh()): Spec
 
 // Each narrowing of the core is refused, planned against the lock the from specs make.
 function coreRefused(change: (core: Loose) => void, wanted: string[], from = fresh()) {
-  const base = planLock(locked, from).lock
+  const base = planShipped(locked, from).lock
   assert.deepEqual(
-    planLock(base, coreChanged(change, from)).breaches,
+    planShipped(base, coreChanged(change, from)).breaches,
     wanted.map(line => `core.json: ${line}`),
   )
 }
@@ -1661,8 +1728,8 @@ test('aCoreRangeOrWaitThatAllowsLessIsRefused', () => {
     from,
   )
   // A wider range and a shorter wait only allow more, so they go on to the next revision.
-  const base = planLock(locked, from).lock
-  const plan = planLock(
+  const base = planShipped(locked, from).lock
+  const plan = planShipped(
     base,
     coreChanged(core => {
       core.limits.callSize.range = [0, 200]
@@ -1686,16 +1753,16 @@ test('aCoreChangeThatAllowsMoreTakesTheNextRevision', () => {
     },
   ]
   for (const change of changes) {
-    const plan = planLock(locked, coreChanged(change))
+    const plan = planShipped(locked, coreChanged(change))
     assert.deepEqual(plan.breaches, [])
     assert.equal(plan.lock.core.revision, 2)
   }
   // The core's summary names the limit that moved, as a capability's does.
   const was = (locked.core.surface.limits.callsPerSecond as { value: number }).value
-  assert.deepEqual(planLock(locked, coreChanged(changes[0])).entries[0].changes, [
+  assert.deepEqual(planShipped(locked, coreChanged(changes[0])).entries[0].changes, [
     `callsPerSecond increased from ${was} to 200`,
   ])
-  const added = planLock(locked, coreChanged(changes[1])).lock.core.introduced
+  const added = planShipped(locked, coreChanged(changes[1])).lock.core.introduced
   assert.equal(added.refusals['too-slow'], 2)
   assert.equal(added.refusals['too-fast'], 1)
 })
@@ -1713,7 +1780,7 @@ test('aCoreDocOrOrderChangeLeavesItsFingerprint', () => {
     core.refusals['not-available-yet'].table = 'Never.'
   })
   assert.equal(coreFingerprint(specs.core), locked.core.sha256)
-  const plan = planLock(locked, specs)
+  const plan = planShipped(locked, specs)
   assert.deepEqual(plan.breaches, [])
   assert.deepEqual(revisions(plan.lock), revisions(locked))
 })
@@ -1731,7 +1798,7 @@ test('theSummarySaysWhatEachRevisionGets', () => {
     }),
   )
   const lines = summaryLines(
-    planLock(
+    planShipped(
       lock,
       changed(
         'storage',
@@ -1758,7 +1825,7 @@ test('theSummarySaysWhatEachRevisionGets', () => {
   )
   assert.ok(lines.includes('  + the call board.cards (since board 1)'), lines.join('\n'))
   // A refused entry is left out, as the generator prints each breach once, by its spec file.
-  const breach = planLock(
+  const breach = planShipped(
     locked,
     changed('slack', spec => {
       delete spec.calls['slack.user']
@@ -1965,7 +2032,9 @@ test('theRealLockKeepsTheSeed', () => {
   for (const [, name, revision, sha256] of rows) {
     const entry = name === 'core' ? lock.core : lock.capabilities[name]
     assert.ok(entry !== undefined, name)
-    if (entry.sha256 === sha256) assert.equal(entry.revision, Number(revision), name)
+    // The seed is form 2, which didn't say which limits a module gets, so it's compared as that.
+    const now = 'policy' in entry ? contractSha(entry, 2) : entry.sha256
+    if (now === sha256) assert.equal(entry.revision, Number(revision), name)
     else assert.ok(entry.revision > Number(revision), name)
   }
   const jobs = lock.capabilities.jobs.introduced
@@ -2044,8 +2113,10 @@ test('checkListsEachBreach', () => {
   const before = snapshot(root)
   const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.breaches, [
-    "capabilities/notes.json: notes.write's arg title takes less than it did",
-    'capabilities/slack.json: the call slack.user is gone',
+    "capabilities/notes.json: notes.write's arg title takes less than it did (1.9.0 shipped " +
+      'notes 2)',
+    'capabilities/notes.json: the limit noteTitle went down from 80 to 60 (1.9.0 shipped notes 2)',
+    'capabilities/slack.json: the call slack.user is gone (1.9.0 shipped slack 1)',
   ])
   assert.deepEqual(result.stale, [])
   assert.deepEqual(snapshot(root), before)
@@ -2056,7 +2127,9 @@ test('plainGenerateWritesNothingOnABreach', () => {
   edit(protocol, 'slack', dropSlackUser)
   const before = snapshot(root)
   const result = run(protocol, root, false, noDocs)
-  assert.deepEqual(result.breaches, ['capabilities/slack.json: the call slack.user is gone'])
+  assert.deepEqual(result.breaches, [
+    'capabilities/slack.json: the call slack.user is gone (1.9.0 shipped slack 1)',
+  ])
   assert.deepEqual(result.written, [])
   assert.deepEqual(snapshot(root), before)
 })

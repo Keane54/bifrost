@@ -70,11 +70,10 @@ import it by name from the package that has it and call that.
 
 Dates, numbers and sorting follow the user without you passing anything: local time is theirs, and
 plain `toLocaleString()`, `localeCompare` and `Intl` use their language and region. Leave the locale
-out or pass `undefined` for that, as in `toLocaleTimeString(undefined, { hour: '2-digit' })`. A
-locale you do pass is used as it is, and an empty list, `[]`, gives US English in Bifrost. If you
-need to know the user's locale, to pick a translation say, the host sets it on
-`__bifrostEnvironment` with the time zone. The framework doesn't type that global, so declare it in
-the file that reads it:
+out for that, or pass `undefined` or an empty list when you've options to give, as in
+`toLocaleTimeString([], { hour: '2-digit' })`. A locale you do pass is used as it is. If you need to
+know the user's locale, to pick a translation say, the host sets it on `__bifrostEnvironment` with
+the time zone. The framework doesn't type that global, so declare it in the file that reads it:
 
 ```ts
 declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }
@@ -442,6 +441,10 @@ Keep that shape, with the call in a constant and the constant checked, as it's t
 check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it
 again in a closure, or going by `bifrost.host.revision('slack')`, `'search' in bifrost.slack` or a
 helper of your own, may be just as safe, but the check can't tell and stops with BF-CAP-001.
+A few forms with no check at all stop the build with TypeScript's own error instead, which doesn't
+say what to do: calling it after a nested destructure (`const { slack: { search } } = bifrost`),
+off a spread copy of `bifrost.slack` or from a `let` gives TS2722, and passing it on as a value
+gives TS2345. The shape above puts each of them right.
 
 If you'd rather not keep a fallback, require the revision that brings the call instead.
 `bifrost-module fix --require slack@3 --dry-run` shows the change it would make to

@@ -7,9 +7,12 @@
 // each stale file through a temporary file beside it that's renamed into place once they're all
 // written, and removes any file in a generated folder the outputs no longer list. The docs'
 // tables are read from and written back into docs/behaviour/modules.md, whose other text stays.
-// The release table, releases.json, is read and checked with them: a table that breaks its rules
-// writes nothing either, and --record-release adds a tag's row to it before anything is made, so
-// the row lands with everything made from it.
+// The release table, releases.json, and the contracts that shipped, released/ beside it, are read
+// and checked with them: a table or a snapshot that breaks its rules writes nothing either, and
+// --record-release adds a tag's row, and a snapshot of whatever that release is the first to ship,
+// before anything is made, so they land with everything made from them. A change is refused for
+// taking away what a snapshot has, and one that takes away anything the base has, or touches the
+// record, first has to show that no release tag is missing from it.
 //
 // The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
 // lock is then just another output. Only the commit that brings the lock in has a base without
@@ -32,7 +35,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 
-import { BaseError, fileAt, protocolIn, readBase } from './base.ts'
+import { BaseError, fileAt, filesAt, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
 import { handEdits } from './hand-edits.ts'
@@ -41,6 +44,7 @@ import { lockText, readLock } from './lock.ts'
 import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
 import type { EntryPlan } from './plan.ts'
 import { planLock } from './plan.ts'
+import { loadSnapshots, readReleased, releasedFolder, snapshotsUnlikeBase } from './released.ts'
 import type { ReleaseRow, Releases } from './releases.ts'
 import {
   loadReleases,
@@ -48,8 +52,10 @@ import {
   recordRelease,
   releasesName,
   releasesText,
+  snapshotProblems,
   tableProblems,
   tagReader,
+  unrecorded,
 } from './releases.ts'
 
 export interface RunOptions {
@@ -85,8 +91,8 @@ export interface RunResult {
   // Each way the specs narrow what installed modules rely on. When there's any, nothing was
   // written.
   breaches: string[]
-  // Each way the release table breaks its rules, by releases.json. When there's any, nothing was
-  // written either.
+  // Each way the release table or a snapshot breaks its rules, by its file, and each release that
+  // needs its record before this change. When there's any, nothing was written either.
   releaseRefusals: string[]
   // The files a new call or capability still needs changed by hand, as lines to end the run with
   // (handEdits).
@@ -120,6 +126,7 @@ export function run(
   let base: RunResult['base']
   let baseLock: Lock | undefined
   let baseTable: Releases | undefined
+  let baseSnapshots: Map<string, string> | undefined
   const moved =
     options.baseLock !== undefined && options.baseLock !== lockFile ? options.baseLock : undefined
   if (options.base !== undefined) {
@@ -138,6 +145,8 @@ export function run(
       const at = moved === undefined ? releasesFile : join(dirname(moved), releasesName)
       const table = fileAt(repo, found.commit, at, '--base')
       if (table !== undefined) baseTable = readReleases(table, `${at} at ${short}`)
+      const folder = join(dirname(at), releasedFolder)
+      baseSnapshots = filesAt(repo, found.commit, folder, '--base')
     } else if (moved !== undefined) {
       throw new BaseError(`--base-lock: ${moved} isn't at ${short}.`)
     } else {
@@ -184,11 +193,16 @@ export function run(
     baseLock = readLock(text)
   }
   let table = loadReleases(protocol)
+  const snapshots = loadSnapshots(protocol)
   let recorded: ReleaseRow | undefined
+  let added = new Map<string, string>()
   if (options.record !== undefined) {
-    ;({ table, row: recorded } = recordRelease(repo, table, options.record, lockFile))
+    const made = recordRelease(repo, table, options.record, lockFile, snapshots)
+    ;({ table, row: recorded, added } = made)
+    for (const [path, text] of added) snapshots.set(path, text)
   }
-  const plan = planLock(baseLock, specs)
+  const shipped = readReleased(snapshots, table)
+  const plan = planLock(baseLock, specs, shipped.released)
   const result: RunResult = {
     specs: specs.specs.length,
     base,
@@ -203,15 +217,34 @@ export function run(
   }
   if (result.breaches.length > 0) return result
   result.byHand = handEdits(specs, plan.lock, plan.entries)
+  const atTag = tagReader(repo, lockFile, releasesName)
+  // A row or a snapshot the base doesn't have needs its tag here to show it's what shipped.
   // Recording a row needs the tags here anyway, so then every row has to have its tag, which
   // keeps a row no tag backs from riding in with it.
-  result.releaseRefusals = tableProblems(
-    table,
-    plan.lock,
-    baseTable,
-    tagReader(repo, lockFile, releasesName),
-    options.record !== undefined,
-  )
+  const isNew = (row: ReleaseRow) =>
+    base !== undefined && baseTable?.releases.some(each => each.bifrost === row.bifrost) !== true
+  result.releaseRefusals = [
+    ...tableProblems(
+      table,
+      plan.lock,
+      baseTable,
+      atTag,
+      row => options.record !== undefined || isNew(row),
+    ),
+    ...shipped.problems,
+    ...(baseSnapshots === undefined ? [] : snapshotsUnlikeBase(snapshots, baseSnapshots)),
+    ...snapshotProblems(table, snapshots, atTag),
+  ]
+  // Releases that were missed are recorded one at a time, so recording one doesn't wait for the
+  // rest, but the change they go in does.
+  const narrows = plan.entries.some(entry => entry.narrows)
+  const touches =
+    options.record === undefined &&
+    baseTable !== undefined &&
+    releasesText(table) !== releasesText(baseTable)
+  if (result.releaseRefusals.length === 0 && (narrows || touches)) {
+    result.releaseRefusals = unrecorded(protocol, repo, table, atTag, narrows)
+  }
   if (result.releaseRefusals.length > 0) return result
 
   const docsFile = join(repo, docsPath)
@@ -221,7 +254,7 @@ export function run(
     )
   }
   const docs = options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8')
-  const files = outputs(specs, plan.lock, table, docs)
+  const files = outputs(specs, plan.lock, table, docs, undefined, shipped.released)
   const text = lockText(plan.lock)
   checkOutput(lockFile, text)
   readLock(text, lockFile)
@@ -229,6 +262,11 @@ export function run(
   const tableText = releasesText(table)
   checkOutput(releasesFile, tableText)
   files.set(releasesFile, tableText)
+  for (const [path, snapshot] of added) {
+    const file = join(dirname(releasesFile), releasedFolder, path)
+    checkOutput(file, snapshot)
+    files.set(file, snapshot)
+  }
 
   for (const [path, content] of files) {
     const full = join(repo, path)

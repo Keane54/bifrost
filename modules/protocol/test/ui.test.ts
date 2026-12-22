@@ -12,10 +12,12 @@ import { afterAll, describe, test } from 'vitest'
 
 import { loadSpecs, problemLine, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
-import { lockText, readEntry, readLock } from '../src/lock.ts'
+import { contractSha, lockText, readEntry, readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
+import { releasedByTags } from '../src/released.ts'
 import type { Specs } from '../src/spec.ts'
+import { planShipped } from './shipped.ts'
 
 // biome-ignore lint/suspicious/noExplicitAny: a case changes a spec into shapes its type rules out
 type Loose = any
@@ -93,10 +95,10 @@ function specsWith(change: (ui: Loose, slack: Loose) => void = () => {}): Specs 
   return loadSpecs(root)
 }
 
-const locked: Lock = readLock(lockText(planLock(readLock(goodLockText), specsWith()).lock))
+const locked: Lock = readLock(lockText(planShipped(readLock(goodLockText), specsWith()).lock))
 
 const planned = (change: (ui: Loose) => void) => {
-  const plan = planLock(locked, specsWith(change))
+  const plan = planShipped(locked, specsWith(change))
   const entry = plan.entries.find(each => each.name === 'ui')
   assert.ok(entry)
   return { plan, entry, breaches: plan.breaches.join('\n') }
@@ -107,8 +109,14 @@ function refused(change: (ui: Loose) => void, line: string) {
   assert.ok(breaches.includes(line), `${line}\nisn't in\n${breaches}`)
 }
 
+// No release has shipped the blocks yet, so they can still grow.
+const grown = (change: (ui: Loose) => void) => {
+  const plan = planLock(locked, specsWith(change))
+  return { plan, entry: plan.entries.find(each => each.name === 'ui') }
+}
+
 test('aNewBlockPropChoiceIconOrSignalKeyTakesTheNextRevision', () => {
-  const { plan } = planned(spec => {
+  const { plan } = grown(spec => {
     spec.icons.push('plus')
     spec.blocks.Badge.props.tone.choice.push('success')
     spec.blocks.Field.props.hint = { text: 'shortText' }
@@ -131,7 +139,7 @@ test('aNewBlockPropChoiceIconOrSignalKeyTakesTheNextRevision', () => {
 })
 
 test('aPropThatTakesMoreTakesTheNextRevision', () => {
-  const { plan, entry } = planned(spec => {
+  const { plan, entry } = grown(spec => {
     spec.blocks.Field.props.width.int = [0, 20]
     spec.blocks.Field.props.label.lines = true
     spec.blocks.Field.required = []
@@ -141,9 +149,122 @@ test('aPropThatTakesMoreTakesTheNextRevision', () => {
   })
   assert.deepEqual(plan.breaches, [])
   assert.equal(plan.lock.capabilities.ui.revision, 2)
-  const text = entry.changes.join('\n')
+  const text = entry?.changes.join('\n') ?? ''
   assert.match(text, /Field's prop width takes more than it did/)
   assert.match(text, /Field's prop label takes more than it did/)
+})
+
+// A module's build can't tell yet which Bifrosts have a block, so once a release has them nothing
+// can be added to the blocks or widened, whatever a module could make of it.
+describe('uiCantGrowUntilTheCompilerKnows', () => {
+  const why =
+    ", but ui can't grow once it's shipped until a build can tell which Bifrosts have what's new"
+  const cases: [string, (spec: Loose) => void, string[]][] = [
+    [
+      'a block',
+      spec => {
+        spec.blocks.Rule = { props: {}, required: [], children: 'none' }
+      },
+      ['the block Rule is new'],
+    ],
+    [
+      'a prop and a choice',
+      spec => {
+        spec.blocks.Field.props.hint = { text: 'shortText' }
+        spec.blocks.Badge.props.tone.choice.push('success')
+      },
+      ["Field's prop hint is new", "Badge.tone's choice success is new"],
+    ],
+    ['an icon', spec => spec.icons.push('plus'), ['the icon plus is new']],
+    [
+      'a signal and a key',
+      spec => {
+        spec.signals.theme = 'string'
+        spec.signals.update.connection = { only: true, optional: true }
+      },
+      ['the signal theme is new', "the signal update's key connection is new"],
+    ],
+    [
+      'a prop that takes more',
+      spec => {
+        spec.blocks.Field.props.width.int = [0, 20]
+      },
+      ["Field's prop width takes more than it did"],
+    ],
+    [
+      'a limit that went up',
+      spec => {
+        spec.limits.nodes.value = 51
+      },
+      ['nodes increased from 50 to 51'],
+    ],
+    [
+      'a prop that can be left out now',
+      spec => {
+        spec.blocks.Field.required = []
+      },
+      ['Field allows more than it did'],
+    ],
+    [
+      'children it had none of',
+      spec => {
+        spec.blocks.Field.children = 'text'
+      },
+      ['Field allows more than it did'],
+    ],
+    [
+      'neither of two needed now',
+      spec => {
+        delete spec.blocks.Source.exactlyOne
+      },
+      ['Source allows more than it did'],
+    ],
+    [
+      "a key that's always there now",
+      spec => {
+        spec.signals.update.chosen = { only: true }
+      },
+      ["the signal update's key chosen is always there now"],
+    ],
+  ]
+  test.each(cases)('%s', (_name, change, lines) => {
+    assert.deepEqual(
+      planned(change).plan.breaches.sort(),
+      lines.map(line => `capabilities/ui.json: ${line}${why}`).sort(),
+    )
+    assert.deepEqual(grown(change).plan.breaches, [])
+  })
+
+  // What goes is only refused for going.
+  test('aLimitThatGoesDownIsntGrowth', () => {
+    assert.deepEqual(planned(spec => (spec.limits.nodes.value = 49)).plan.breaches, [
+      'capabilities/ui.json: the limit nodes went down from 50 to 49',
+    ])
+  })
+
+  test('onlyWhatTheNewestReleaseHasntGotIsNew', () => {
+    const first = specsWith()
+    const second = specsWith(spec => spec.icons.push('plus'))
+    const newer = planLock(locked, second).lock
+    const released = releasedByTags([
+      ['2.0.0', locked],
+      ['2.1.0', newer],
+    ])
+    assert.deepEqual(planLock(newer, second, released).breaches, [])
+    assert.deepEqual(planLock(newer, first, released).breaches, [
+      'capabilities/ui.json: the icon plus is gone (2.1.0 shipped ui 2)',
+    ])
+  })
+
+  test('nothingElseIsHeldBack', () => {
+    const { plan } = planned(() => {})
+    assert.deepEqual(plan.breaches, [])
+    const specs = specsWith((_ui, slack) => {
+      slack.calls['slack.user'].args.full = { type: 'bool', optional: true }
+      slack.calls['slack.user'].client = 'user(id, { full })'
+    })
+    assert.deepEqual(planShipped(locked, specs).breaches, [])
+  })
 })
 
 test('anOrderOrAWordingOfTheBlocksLeavesTheRevision', () => {
@@ -376,21 +497,29 @@ describe('anOpenEnumGrowsAndAClosedOneDoesnt', () => {
     return specs
   }
   const base = (open: boolean) =>
-    readLock(lockText(planLock(readLock(goodLockText), withEnum(open)).lock))
+    readLock(lockText(planShipped(readLock(goodLockText), withEnum(open)).lock))
   test('open', () => {
-    const plan = planLock(base(true), withEnum(true, ['snoozed']))
+    const plan = planShipped(base(true), withEnum(true, ['snoozed']))
     assert.deepEqual(plan.breaches, [])
     const before = base(true).capabilities.notes.revision
     assert.equal(plan.lock.capabilities.notes.revision, before + 1)
   })
   test('closed', () => {
-    const plan = planLock(base(false), withEnum(false, ['snoozed']))
+    const plan = planShipped(base(false), withEnum(false, ['snoozed']))
     assert.match(plan.breaches.join('\n'), /gained the value snoozed/)
   })
   test('openThenClosedIsRefused', () => {
     assert.match(
-      planLock(base(true), withEnum(false)).breaches.join('\n'),
+      planShipped(base(true), withEnum(false)).breaches.join('\n'),
       /was open and is closed now/,
+    )
+  })
+  // A module that shipped against the closed one knew every value it could meet, and before a
+  // release has it nobody did.
+  test('closedThenOpenIsRefusedOnceItShipped', () => {
+    assert.match(
+      planShipped(base(false), withEnum(true)).breaches.join('\n'),
+      /NoteState is open now, so an answer can give a value/,
     )
   })
   test('closedThenOpenIsForReview', () => {
@@ -402,22 +531,33 @@ describe('anOpenEnumGrowsAndAClosedOneDoesnt', () => {
 })
 
 describe('formTwoLocksAndSnapshotsStillRead', () => {
-  const two = goodLockText.replace('"lockVersion": 3', '"lockVersion": 2')
+  // The fixture's lock as form 2 had it, which didn't say which limits a module gets, so each entry
+  // had another fingerprint.
+  const older = JSON.parse(goodLockText)
+  older.lockVersion = 2
+  for (const entry of Object.values<Loose>(older.capabilities)) {
+    entry.sha256 = contractSha(entry, 2)
+    for (const limit of Object.values<Loose>(entry.policy.limits)) delete limit.client
+  }
+  const two = JSON.stringify(older)
 
   test('aLock', () => {
-    assert.notEqual(two, goodLockText)
     const old = readLock(two)
-    assert.equal(old.lockVersion, 3)
-    assert.deepEqual(old, readLock(goodLockText))
-    // An entry nothing has touched keeps its revision, fingerprint and history as they were.
-    const plan = planLock(old, loadSpecs(good))
+    // It says it's form 2, as that's what tells the plan it couldn't have the marks.
+    assert.equal(old.lockVersion, 2)
+    // An entry nothing has touched keeps its revision and history, on a base and as a snapshot, and
+    // is written as form 3 has it, marks and all.
+    const plan = planShipped(old, loadSpecs(good))
     assert.deepEqual(plan.breaches, [])
-    assert.deepEqual(plan.lock.capabilities, JSON.parse(two).capabilities)
+    assert.equal(lockText(plan.lock), goodLockText)
+    // In form 3 the marks count, so gaining the same ones there takes a revision.
+    const unmarked = planLock({ ...old, lockVersion: 3 }, loadSpecs(good)).lock.capabilities
+    assert.equal(unmarked.slack.revision, old.capabilities.slack.revision + 1)
   })
 
   test('anEntryOnItsOwn', () => {
     const { slack } = JSON.parse(two).capabilities
-    assert.deepEqual(readEntry(slack, 2, 'snapshot.json'), locked.capabilities.slack)
+    assert.deepEqual(readEntry(slack, 2, 'snapshot.json'), slack)
     assert.throws(() => readEntry(slack, 1, 'snapshot.json'), /snapshot\.json: lockVersion/)
   })
 

@@ -115,11 +115,11 @@ package struct BoardCard: Sendable, Equatable {
         ])
     }
 
-    // A BoardCard read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
-    // text cleaned and cut as Bifrost cuts it, or nil.
+    // A BoardCard read from its wire form, as a sample file gives it in place of a real answer:
+    // each of its keys, of its shape, with an answer's text cleaned and cut as Bifrost cuts it, or
+    // nil. A key it doesn't have, such as one a later Bifrost brings, is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, ["title", "movedAt"]),
+        guard let fields = sampleFields(wire, ["title", "movedAt"]),
             let title = keptText(fields["title"], most: 80, trim: true),
             let movedAt = nullable(fields["movedAt"], wireTime)
         else { return nil }

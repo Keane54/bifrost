@@ -1256,30 +1256,54 @@ test('aModulesFirstLineSeesTheInventory', async () => {
 })
 
 // The module's code runs in a realm of its own, so the run's locale is the default there, as the
-// user's is in Bifrost, and the test's own dates and numbers stay as they were.
+// user's is in Bifrost, for an empty list of locales as well as none, and the test's own dates and
+// numbers stay as they were.
 test('theRunsLocaleIsTheModulesDefault', async () => {
   const code = `
     const day = new Date(Date.UTC(2026, 11, 21, 12))
-    console.log([
-      day.toLocaleDateString(), (1234.5).toLocaleString(), day.toLocaleDateString('en-US'),
-      ['z', '\u00E4'].sort((a, b) => a.localeCompare(b)).join(''),
-      Intl.DateTimeFormat().resolvedOptions().locale,
-    ].join(' '))
+    for (const locales of [undefined, [], 'en-US', ['en-US']]) {
+      console.log([
+        day.toLocaleDateString(locales), (1234.5).toLocaleString(locales),
+        ['z', '\u00E4'].sort((a, b) => a.localeCompare(b, locales)).join(''),
+        Intl.DateTimeFormat(locales).resolvedOptions().locale,
+      ].join(' '))
+    }
   `
   const own = [(1234.5).toLocaleString(), Intl.DateTimeFormat().resolvedOptions().locale]
+  const given = '12/21/2026 1,234.5 \u00E4z en-US'
   const cases: [string | undefined, string][] = [
-    ['en-NZ', '21/12/2026 1,234.5 12/21/2026 \u00E4z en-NZ'],
-    ['de-DE', '21.12.2026 1.234,5 12/21/2026 \u00E4z de-DE'],
-    ['sv-SE', '2026-12-21 1\u00A0234,5 12/21/2026 z\u00E4 sv-SE'],
-    [undefined, '21/12/2026 1,234.5 12/21/2026 \u00E4z en-GB'],
+    ['en-NZ', '21/12/2026 1,234.5 \u00E4z en-NZ'],
+    ['de-DE', '21.12.2026 1.234,5 \u00E4z de-DE'],
+    ['sv-SE', '2026-12-21 1\u00A0234,5 z\u00E4 sv-SE'],
+    [undefined, '21/12/2026 1,234.5 \u00E4z en-GB'],
   ]
-  for (const [locale, expected] of cases) {
+  for (const [locale, left] of cases) {
     const run = runModule(code, locale === undefined ? { manifest } : { manifest, locale })
     await run.settle()
-    assert.deepEqual(run.logs, [expected])
+    assert.deepEqual(run.logs, [left, left, given, given])
   }
   const now = [(1234.5).toLocaleString(), Intl.DateTimeFormat().resolvedOptions().locale]
   assert.deepEqual(now, own)
+})
+
+// A module can put its own function where Intl's is, and the plain calls still go to the one that
+// was there before its code ran, as JavaScriptCore's own do.
+test('aModulesOwnFormatNeverReachesThePlainCalls', async () => {
+  const code = `
+    for (const [Made, name] of [[Intl.NumberFormat, 'format'], [Intl.Collator, 'compare']]) {
+      const own = Object.getOwnPropertyDescriptor(Made.prototype, name)
+      Object.defineProperty(Made.prototype, name, { ...own, get: () => () => 7 })
+      globalThis['undo' + name] = () => Object.defineProperty(Made.prototype, name, own)
+    }
+    const plain = () => [(1234.5).toLocaleString(), 'a'.localeCompare('b')].join(' ')
+    const during = plain()
+    undoformat()
+    undocompare()
+    console.log(during + ' ' + plain())
+  `
+  const run = runModule(code, { manifest, locale: 'de-DE' })
+  await run.settle()
+  assert.deepEqual(run.logs, ['1.234,5 -1 1.234,5 -1'])
 })
 
 // The harness runs the prelude Bifrost's host runs, so the globals, the timers and the host's own
@@ -1849,7 +1873,7 @@ test('oneBundleWithTheCallWithoutItAndWithoutItsPermission', async () => {
 // Runs a module through runModule in a Node process of its own with unhandled rejections strict,
 // where a rejection that nothing handles is thrown as an uncaught error and ends the process, and
 // gives back how the process ended, what it wrote to stderr and what the run held.
-async function strictRun(code: string, options: Omit<RunOptions, 'answer'>) {
+async function strictRun(code: string, options: Omit<RunOptions, 'answer'>, env = {}) {
   const harness = pathToFileURL(join(import.meta.dirname, '..', 'src', 'testing', 'index.ts'))
   const script = `
     import { runModule } from ${JSON.stringify(harness.href)}
@@ -1858,10 +1882,14 @@ async function strictRun(code: string, options: Omit<RunOptions, 'answer'>) {
     const { code, options } = JSON.parse(input)
     const run = runModule(code, options)
     await run.settle()
-    console.log(JSON.stringify({ logs: run.logs, calls: run.calls, tree: run.tree() }))
+    const own = Intl.DateTimeFormat().resolvedOptions().locale
+    console.log(JSON.stringify({ logs: run.logs, calls: run.calls, tree: run.tree(), own }))
   `
   const flags = ['--unhandled-rejections=strict', '--input-type=module', '--eval', script]
-  const child = spawn(process.execPath, flags, { timeout: 60_000 })
+  const child = spawn(process.execPath, flags, {
+    timeout: 60_000,
+    env: { ...process.env, ...env },
+  })
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
@@ -1870,6 +1898,30 @@ async function strictRun(code: string, options: Omit<RunOptions, 'answer'>) {
   const status = await new Promise<number | null>(resolve => child.on('close', resolve))
   return { status, stdout, stderr }
 }
+
+// Bifrost's host gives a module US English for a locale it can't use, whatever Mac it's on, so a
+// run does too, here in a process whose own locale is German. The module still gets the text as it
+// is.
+test('aLocaleNothingCanUseGivesUSEnglish', async () => {
+  const code = `
+    const day = new Date(Date.UTC(2026, 11, 21, 12))
+    console.log([
+      __bifrostEnvironment.locale, day.toLocaleDateString(), (1234.5).toLocaleString(),
+      Intl.DateTimeFormat().resolvedOptions().locale, (1234.5).toLocaleString('de-DE'),
+    ].join(' '))
+    setTimeout(() => console.log('fired'), 0)
+  `
+  const locales = ['', 'en_GB', 'zz-ZZ', 'x-private']
+  const runs = await Promise.all(
+    locales.map(locale => strictRun(code, { manifest, locale }, { LC_ALL: 'de_DE.UTF-8' })),
+  )
+  for (const [place, { stdout, stderr }] of runs.entries()) {
+    assert.equal(stderr, '')
+    const { own, logs } = JSON.parse(stdout)
+    assert.equal(own, 'de-DE')
+    assert.deepEqual(logs, [`${locales[place]} 12/21/2026 1,234.5 en-US 1.234,5`, 'fired'])
+  }
+})
 
 // A hook over a call Bifrost hasn't got handles its own refusal, so nothing is left uncaught or
 // unhandled: a hook over a call above the baseline makes no call and shows not-available-yet, and

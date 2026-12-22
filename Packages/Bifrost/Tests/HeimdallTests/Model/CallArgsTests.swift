@@ -12,6 +12,8 @@ struct CallArgsTests {
         #expect("\u{212A}ey" == "Key")
         #expect(exactFields(.object(["\u{212A}ey": .null]), ["Key"]) == nil)
         #expect(exactFields(.object(["Key": .null]), ["Key"]) == ["Key": .null])
+        #expect(sampleFields(.object(["\u{212A}ey": .null]), ["Key"]) == nil)
+        #expect(sampleFields(.object(["Key": .null]), ["Key"]) == ["Key": .null])
     }
 
     @Test func aKelvinSignIsntAnEnumsK() {

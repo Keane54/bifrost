@@ -1,0 +1,327 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "notes",
+  "entry": {
+    "revision": 1,
+    "sha256": "4077e637b16573b022fa57d3f814aece69c9ba0bed943a98d4508a00151004ee",
+    "surface": {
+      "calls": {
+        "notes.write": {
+          "permission": "notes-read",
+          "args": {
+            "title": {
+              "form": {
+                "text": "noteTitle",
+                "min": 1,
+                "lines": ""
+              },
+              "required": true
+            },
+            "body": {
+              "form": {
+                "text": "noteBody",
+                "min": 0,
+                "lines": "\n\t"
+              },
+              "required": false,
+              "default": ""
+            },
+            "cards": {
+              "form": {
+                "list": {
+                  "type": "NoteCard"
+                },
+                "most": "noteCards",
+                "unique": null
+              },
+              "required": false,
+              "default": []
+            },
+            "parent": {
+              "form": {
+                "format": "noteId"
+              },
+              "required": false
+            },
+            "topic": {
+              "form": {
+                "clean": "noteTopic",
+                "lines": false,
+                "notBlank": false
+              },
+              "required": false
+            }
+          },
+          "answer": "null"
+        },
+        "notes.tidy": {
+          "permission": "notes-tidy",
+          "args": {
+            "prompt": {
+              "form": {
+                "clean": "notePrompt",
+                "lines": true,
+                "notBlank": true
+              },
+              "required": true
+            },
+            "json": {
+              "form": "bool",
+              "required": false,
+              "default": false
+            },
+            "state": {
+              "form": {
+                "enum": "NoteState"
+              },
+              "required": false,
+              "default": "draft"
+            },
+            "topic": {
+              "form": {
+                "clean": "noteTopic",
+                "lines": false,
+                "notBlank": false
+              },
+              "required": false
+            }
+          },
+          "answer": {
+            "oneOf": [
+              "NoteText",
+              "NoteJSON"
+            ]
+          }
+        }
+      },
+      "types": {
+        "Note": {
+          "id": {
+            "format": "noteId"
+          },
+          "state": {
+            "enum": "NoteState"
+          },
+          "title": {
+            "kept": 80,
+            "trim": true,
+            "lines": false,
+            "ellipsis": false
+          },
+          "body": {
+            "kept": 4000,
+            "trim": false,
+            "lines": true,
+            "ellipsis": true
+          },
+          "savedAt": "time",
+          "pinned": "bool",
+          "views": {
+            "int": "noteViews"
+          },
+          "parent": {
+            "nullable": {
+              "format": "noteId"
+            }
+          }
+        },
+        "NoteCard": {
+          "label": {
+            "text": "noteLabel",
+            "min": 1,
+            "lines": ""
+          },
+          "text": "string"
+        },
+        "NoteText": {
+          "text": "string"
+        },
+        "NoteJSON": {
+          "json": "json"
+        }
+      },
+      "enums": {
+        "NoteState": [
+          "draft",
+          "needs-you",
+          "done"
+        ]
+      },
+      "formats": {
+        "noteId": "N[0-9]{6}"
+      },
+      "refusals": [],
+      "permissions": [
+        "notes-read",
+        "notes-tidy"
+      ],
+      "limits": {
+        "noteRows": {
+          "value": 200
+        },
+        "noteTitle": {
+          "value": 80
+        },
+        "noteBody": {
+          "value": 300
+        },
+        "noteCards": {
+          "value": 8
+        },
+        "noteTopic": {
+          "value": 40
+        },
+        "notePrompt": {
+          "value": 8000
+        },
+        "noteViews": {
+          "range": [
+            0,
+            1000000
+          ]
+        },
+        "noteLabel": {
+          "value": 40
+        }
+      }
+    },
+    "policy": {
+      "permissions": {
+        "notes-read": {
+          "tier": "standard",
+          "target": null
+        },
+        "notes-tidy": {
+          "tier": "standard",
+          "target": null
+        }
+      },
+      "calls": {
+        "notes.write": {
+          "bucket": "noteWrites",
+          "filterAnswer": true,
+          "fit": null
+        },
+        "notes.tidy": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {
+        "noteTitle": {
+          "value": 80,
+          "client": true
+        },
+        "noteBody": {
+          "value": 300,
+          "client": true
+        },
+        "notePrompt": {
+          "value": 8000,
+          "client": true
+        },
+        "noteCards": {
+          "value": 8
+        },
+        "noteLabel": {
+          "value": 40,
+          "client": true
+        },
+        "noteTopic": {
+          "value": 40
+        },
+        "noteBurst": {
+          "value": 10
+        },
+        "noteRefill": {
+          "seconds": 6,
+          "time": "wait"
+        },
+        "noteRows": {
+          "value": 200
+        },
+        "noteViews": {
+          "range": [
+            0,
+            1000000
+          ]
+        }
+      },
+      "buckets": {
+        "noteWrites": {
+          "burst": "noteBurst",
+          "refillEvery": "noteRefill"
+        }
+      }
+    },
+    "introduced": {
+      "calls": {
+        "notes.write": 1,
+        "notes.tidy": 1
+      },
+      "args": {
+        "notes.write": {
+          "title": 1,
+          "body": 1,
+          "cards": 1,
+          "parent": 1,
+          "topic": 1
+        },
+        "notes.tidy": {
+          "prompt": 1,
+          "json": 1,
+          "state": 1,
+          "topic": 1
+        }
+      },
+      "refusals": {},
+      "enums": {
+        "NoteState": {
+          "draft": 1,
+          "needs-you": 1,
+          "done": 1
+        }
+      },
+      "fields": {
+        "Note": {
+          "id": 1,
+          "state": 1,
+          "title": 1,
+          "body": 1,
+          "savedAt": 1,
+          "pinned": 1,
+          "views": 1,
+          "parent": 1
+        },
+        "NoteCard": {
+          "label": 1,
+          "text": 1
+        },
+        "NoteText": {
+          "text": 1
+        },
+        "NoteJSON": {
+          "json": 1
+        }
+      },
+      "limits": {
+        "noteTitle": 1,
+        "noteBody": 1,
+        "notePrompt": 1,
+        "noteCards": 1,
+        "noteLabel": 1,
+        "noteTopic": 1,
+        "noteBurst": 1,
+        "noteRefill": 1,
+        "noteRows": 1,
+        "noteViews": 1
+      },
+      "permissions": {
+        "notes-read": 1,
+        "notes-tidy": 1
+      }
+    }
+  }
+}

@@ -12,7 +12,9 @@ import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
-import { aboveBaseline, hasService, laterArgs, lockBaseline, models } from './model.ts'
+import { aboveBaseline, hasService, laterArgs, laterFields, lockBaseline, models } from './model.ts'
+import type { Released } from './released.ts'
+import { nothingReleased } from './released.ts'
 import type { Releases } from './releases.ts'
 import { framework } from './releases.ts'
 import type { Specs } from './spec.ts'
@@ -47,22 +49,35 @@ export class OutputError extends Error {}
 // the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the specs,
 // and a repo without the file, such as a test's own, gets no docs. baseline is the framework
 // baseline the client is made against: the release table's frozen one, or the lock's own
-// revisions while the table has none.
+// revisions while the table has none. released is what each release shipped, which gives the values
+// its limits had.
 export function outputs(
   specs: Specs,
   lock: Lock,
   releases: Releases,
   docs?: string,
   baseline: Baseline = releases.baselines[framework] ?? lockBaseline(lock),
+  released: Released = nothingReleased,
 ): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
   for (const capability of models(specs)) {
     const name = capability.spec.capability
+    const fields = laterFields(capability, lock)
+    for (const type of capability.types) {
+      for (const [field, since] of fields.get(type.name) ?? []) {
+        if (Object.hasOwn(type.sample, field)) continue
+        throw new OutputError(
+          `capabilities/${name}.json: ${type.name}\nGive "${field}" a value in the type's ` +
+            `"sample". A sample-data.json from before ${name} ${since} leaves it out.`,
+        )
+      }
+    }
     if (hasService(capability.spec)) {
-      files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
-      files.set(`${testing}/${name}.ts`, tsTesting(capability))
+      const swift = swiftCapability(capability, fields)
+      files.set(`${model}/${capability.pascal}.generated.swift`, swift)
+      files.set(`${testing}/${name}.ts`, tsTesting(capability, fields))
     }
     if (Object.keys(capability.spec.blocks).length > 0) {
       files.set(`${tests}/UI.generated.swift`, swiftUI(capability.spec))
@@ -81,13 +96,13 @@ export function outputs(
           'the options object. Later arguments must support withOptions().',
       )
     }
-    files.set(`${client}/${name}.ts`, tsClient(capability, above, later))
+    files.set(`${client}/${name}.ts`, tsClient(capability, above, later, fields, baseline[name]))
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
-  files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline))
-  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases))
-  files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases))
+  files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline, released))
+  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases, released))
+  files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases, released))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)

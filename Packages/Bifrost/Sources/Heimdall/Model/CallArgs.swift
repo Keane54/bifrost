@@ -31,6 +31,15 @@ func exactFields(_ value: WireValue, _ keys: [String]) -> [String: WireValue]? {
     return fields
 }
 
+// The object's fields when it has each of these keys, matched byte for byte, and any others, as a
+// sample file from a later Bifrost can give a field this one hasn't got (SampleData.unused).
+func sampleFields(_ value: WireValue, _ keys: [String]) -> [String: WireValue]? {
+    guard case .object(let fields) = value,
+        keys.allSatisfy({ key in fields.keys.contains { isExactly($0, key) } })
+    else { return nil }
+    return fields
+}
+
 func wireBool(_ value: WireValue?) -> Bool? {
     guard case .bool(let flag)? = value else { return nil }
     return flag

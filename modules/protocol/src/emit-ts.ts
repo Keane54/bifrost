@@ -6,7 +6,15 @@
 // are all the file's values, the sample answers. Nothing here is a check that counts at run time,
 // as Bifrost checks every call again.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
-import type { ArgModel, CallModel, CapabilityModel, Form, LaterArg, TypeModel } from './model.ts'
+import type {
+  ArgModel,
+  CallModel,
+  CapabilityModel,
+  Form,
+  LaterArg,
+  LaterFields,
+  TypeModel,
+} from './model.ts'
 import {
   camel as camelName,
   clientLimits,
@@ -22,6 +30,7 @@ import {
   permissionList,
   refusalList,
   sampleKey,
+  sampleTypes,
   typesIn,
 } from './model.ts'
 import type { PatternAtom } from './pattern.ts'
@@ -112,7 +121,7 @@ const helperNames = new Set([
 // parse's own args and fields, and a type reader's value and fields.
 const clientNames = ['call', 'done', 'options', 'request']
 const parseNames = ['name', 'args', 'fields', ...helperNames]
-const readerNames = ['value', 'fields', ...helperNames]
+const readerNames = ['value', 'fields', 'reading', ...helperNames]
 
 // A local name for an arg or a field, which can't be a reserved word or a name the code around it
 // uses.
@@ -216,12 +225,15 @@ function namedTypes(forms: Form[]): Set<string> {
 }
 
 // client/generated/<name>.ts. above holds the wire names of the calls that came after the
-// framework baseline, which the factory only hands out when the host has them, and later each
-// call's args that came after it, which withOptions names.
+// framework baseline, which the factory only hands out when the host has them, later each call's
+// args that came after it, which withOptions names, and fields each type's later ones, which an
+// answer may not have when they came after the revision the baseline guarantees.
 export function tsClient(
   model: CapabilityModel,
   above: ReadonlySet<string> = new Set(),
   later: ReadonlyMap<string, readonly LaterArg[]> = new Map(),
+  fields: LaterFields = new Map(),
+  baseline = 0,
 ): string {
   const { spec, calls, types, camel } = model
   const lines = [...header(`capabilities/${spec.capability}.json`)]
@@ -235,7 +247,10 @@ export function tsClient(
   }
   lines.push('', ...comment(spec.doc, ''))
 
-  for (const type of types) lines.push('', ...interfaceLines(type))
+  for (const type of types) {
+    const optional = [...(fields.get(type.name) ?? [])].filter(([, since]) => since > baseline)
+    lines.push('', ...interfaceLines(type, spec.capability, new Map(optional)))
+  }
   for (const [name, values] of Object.entries(spec.enums)) {
     const open = spec.openEnums.includes(name)
     // string & {} takes any string and still leaves an editor the known values to offer.
@@ -424,11 +439,22 @@ function laterTypes(model: CapabilityModel, call: CallModel, later: readonly Lat
   ]
 }
 
-function interfaceLines(type: TypeModel): string[] {
+function interfaceLines(
+  type: TypeModel,
+  capability: string,
+  later: ReadonlyMap<string, number>,
+): string[] {
   return [
     ...comment(type.doc, ''),
     `export interface ${type.name} {`,
-    ...type.fields.map(field => `  readonly ${field.name}: ${tsType(field.form)}`),
+    ...type.fields.flatMap(({ name, form }) => {
+      const since = later.get(name)
+      if (since === undefined) return [`  readonly ${name}: ${tsType(form)}`]
+      return [
+        ...comment([`Since ${capability} ${since}, so an older Bifrost leaves it out.`], '  '),
+        `  readonly ${name}?: ${tsType(form)}`,
+      ]
+    }),
     '}',
   ]
 }
@@ -716,8 +742,8 @@ function testingLimit(limit: Limit): string {
 }
 
 // testing/generated/<name>.ts.
-export function tsTesting(model: CapabilityModel): string {
-  return new TestingTS(model).file()
+export function tsTesting(model: CapabilityModel, later: LaterFields = new Map()): string {
+  return new TestingTS(model, later).file()
 }
 
 // What the testing file's code uses, so it imports and defines only that.
@@ -729,12 +755,17 @@ class Uses {
 
 class TestingTS {
   private readonly model: CapabilityModel
+  private readonly later: LaterFields
+  // The types only a sample file gives, whose readers go by the Bifrost a run plays.
+  private readonly sampled: Set<string>
   private readonly uses = new Uses()
   private readonly atoms = new Map<string, PatternAtom[]>()
   private readonly ranges: Map<string, readonly [number, number]>
 
-  constructor(model: CapabilityModel) {
+  constructor(model: CapabilityModel, later: LaterFields) {
     this.model = model
+    this.later = later
+    this.sampled = sampleTypes(model)
     this.ranges = new Map(
       [...model.limits].flatMap(([name, limit]) =>
         'range' in limit ? [[name, limit.range] as const] : [],
@@ -961,7 +992,7 @@ class TestingTS {
       case 'type':
         this.uses.readers.add(form.name)
         this.uses.types.add(form.name)
-        return `read${form.name}(${value})`
+        return `read${form.name}(${value}${this.sampled.has(form.name) ? ', reading' : ''})`
       case 'oneOf':
         throw new TSError('a oneOf is only ever an answer')
       case 'int': {
@@ -1026,7 +1057,8 @@ class TestingTS {
     if (form.kind === 'type') {
       this.uses.readers.add(form.name)
       this.uses.types.add(form.name)
-      return `read${form.name}`
+      if (!this.sampled.has(form.name)) return `read${form.name}`
+      return `each => read${form.name}(each, reading)`
     }
     const simple: Partial<Record<Form['kind'], string>> = {
       json: 'json',
@@ -1139,23 +1171,29 @@ class TestingTS {
       call => call.sample?.shape !== undefined && call.sample.at === undefined,
     )
     if (shaped.length === 0) return []
+    const reads = this.sampled.size > 0
     const lines = [
       ...comment(
         [
           `A sample-data.json answer for ${spec.capability}.json, read as Bifrost reads ` +
             "it, or null when Bifrost wouldn't take it, so the caller can refuse it naming only " +
-            'its key. The answer comes wrapped, as some answers can be null.',
+            'its key. The answer comes wrapped, as some answers can be null. A field that came ' +
+            "after the revision given is left out, as a Bifrost at that revision hasn't got it, " +
+            'and with none given every field is there. fault hears the name of each field that ' +
+            "isn't one the answer has, or that's missing from it.",
         ],
         '',
       ),
-      ...fit(
-        `export function check${pascal}Sample(key: string, value: unknown): ` +
-          '{ readonly value: unknown } | null {',
-        '',
-        'ts',
-      ),
+      `export function check${pascal}Sample(`,
+      '  key: string,',
+      '  value: unknown,',
+      `  ${reads ? '' : '_'}revision: number = Number.POSITIVE_INFINITY,`,
+      `  ${reads ? '' : '_'}fault: (field: string) => void = () => {},`,
+      '): { readonly value: unknown } | null {',
+      ...(reads ? ['  const reading: Reading = { revision, fault }'] : []),
+      '  let read: unknown',
+      '  switch (key) {',
     ]
-    lines.push('  let read: unknown', '  switch (key) {')
     for (const call of shaped) {
       lines.push(
         `    case ${tsString(call.wire)}:`,
@@ -1184,16 +1222,17 @@ class TestingTS {
         [
           `Sample mode's answers for ${spec.capability}.json, straight from ` +
             "sample-data.json's calls: each call gets the file's answer for it, read as Bifrost " +
-            'reads it, or no-sample-data when the file has none.',
+            'reads it, or no-sample-data when the file has none, with the fields the revision ' +
+            'of the Bifrost a run plays has.',
         ],
         '',
       ),
       `export function ${camel}SampleAnswers(`,
       '  calls: { readonly [key: string]: unknown },',
-      `): (call: ${parsed}) => Json {`,
-      '  return call => {',
+      `): (call: ${parsed}, revision?: number) => Json {`,
+      '  return (call, revision) => {',
       '    const read = Object.hasOwn(calls, call.name)',
-      `      ? check${pascal}Sample(call.name, calls[call.name])`,
+      `      ? check${pascal}Sample(call.name, calls[call.name], revision)`,
       '      : null',
       '    if (read === null) {',
       ...fit(
@@ -1212,8 +1251,12 @@ class TestingTS {
   private typeReader(name: string): string[] {
     const type = this.model.types.find(each => each.name === name)
     if (type === undefined) throw new TSError(`${name} isn't a type of the spec`)
-    this.uses.helpers.add('exactFields')
-    const keys = `[${type.fields.map(field => tsString(field.name)).join(', ')}]`
+    const sample = this.sampled.has(name)
+    const later = this.later.get(name) ?? new Map<string, number>()
+    this.uses.helpers.add(sample ? 'sampleFields' : 'exactFields')
+    const keysOf = (fields: string[]) => `[${fields.map(tsString).join(', ')}]`
+    const names = type.fields.map(field => field.name)
+    const keys = keysOf(names.filter(field => !later.has(field)))
     // Only kept text is cleaned and cut, so the comment says so only for a type that has some.
     const cut = type.fields.some(field => hasKeptText(field.form))
       ? ', with text cleaned and cut'
@@ -1228,16 +1271,33 @@ class TestingTS {
       ...comment(
         [
           `${aOrAn(name)} as Bifrost reads it from where it's given ` +
-            `(${type.swift}(wire:)): exactly its keys, each of its shape${cut}.`,
+            `(${type.swift}(wire:)): exactly its keys, each of its shape${cut}` +
+            `${later.size === 0 ? '' : ', where a file from before a later one can leave it out'}.`,
         ],
         '',
       ),
-      `${exported ? 'export ' : ''}function read${name}(value: unknown): ${name} | undefined {`,
-      ...fit(`const fields = exactFields(value, ${keys})`, '  ', 'ts'),
+      ...fit(
+        `${exported ? 'export ' : ''}function read${name}(value: unknown` +
+          `${sample ? ', reading: Reading' : ''}): ${name} | undefined {`,
+        '',
+        'ts',
+      ),
+      ...fit(
+        sample
+          ? `const fields = sampleFields(value, reading, ${keys}` +
+              `${later.size === 0 ? '' : `, ${keysOf([...later.keys()])}`})`
+          : `const fields = exactFields(value, ${keys})`,
+        '  ',
+        'ts',
+      ),
       '  if (fields === undefined) return undefined',
     ]
+    if (later.size > 0) this.uses.helpers.add('given')
     for (const field of type.fields) {
-      const read = this.read(field.form, `fields.${field.name}`)
+      const value = later.has(field.name)
+        ? `given(fields, ${tsString(field.name)}, ${tsLiteral(type.sample[field.name])})`
+        : `fields.${field.name}`
+      const read = this.read(field.form, value)
       lines.push(...fit(`const ${local(field.name, readerNames, 'Field')} = ${read}`, '  ', 'ts'))
     }
     const checks = type.fields.map(
@@ -1257,7 +1317,9 @@ class TestingTS {
     }
     const values = type.fields.map(field => {
       const name = local(field.name, readerNames, 'Field')
-      return name === field.name ? field.name : `${field.name}: ${name}`
+      const value = name === field.name ? field.name : `${field.name}: ${name}`
+      const since = later.get(field.name)
+      return since === undefined ? value : `...(reading.revision < ${since} ? {} : { ${value} })`
     })
     lines.push(...fit(`return { ${values.join(', ')} }`, '  ', 'ts'), '}')
     return lines
@@ -1286,6 +1348,32 @@ class TestingTS {
           '  return own.length === keys.length && keys.every(key => Object.hasOwn(value, key))',
           '    ? value',
           '    : undefined',
+          '}',
+        ],
+      ],
+      [
+        'sampleFields',
+        [
+          '// The Bifrost a sample is read for, and who hears of a field that is at fault.',
+          'interface Reading {',
+          '  readonly revision: number',
+          '  readonly fault: (field: string) => void',
+          '}',
+          '',
+          "// The object's fields when it has each of these keys and no other, apart from the",
+          '// later ones, which a file from before them leaves out.',
+          'function sampleFields(',
+          '  value: unknown,',
+          '  { fault }: Reading,',
+          '  keys: readonly string[],',
+          '  later: readonly string[] = [],',
+          '): Fields | undefined {',
+          '  if (!isObject(value)) return undefined',
+          '  const extra = Object.keys(value).filter(key => ![...keys, ...later].includes(key))',
+          '  const missing = keys.filter(key => !Object.hasOwn(value, key))',
+          '  const wrong = [...extra, ...missing]',
+          '  wrong.forEach(fault)',
+          '  return wrong.length === 0 ? value : undefined',
           '}',
         ],
       ],

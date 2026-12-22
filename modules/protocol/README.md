@@ -19,6 +19,7 @@ there covers how Heimdall's side fits around the generated code.
 | `capabilities/<name>.json` | One capability's spec. `core.json` has to list it, and a spec it doesn't list is refused |
 | `wire.lock.json` | The core's and each capability's revision, a fingerprint of everything a module could notice about it, the surface and policy a change is compared on and the revision that brought each item |
 | `releases.json` | The release table: the framework 1 baseline and a row for each Bifrost release that bundles the module host, with the revisions it ships (see "The release table") |
+| `released/<name>/<revision>.json` | What each of those revisions was: the core's or a capability's entry, value for value as the lock at the release's tag has it, which is what a change is refused against (see "What a release promised") |
 | `generate.ts` and `src/` | The generator: the checker, the emitters, the lock and the plan that works out each revision |
 | `test/` | The checker's, the emitters', the lock's and the release table's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
 
@@ -86,7 +87,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, the keys sample-data.json takes, and `hostInventory`, which is the catalogue's |
 | `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface, policy and the revision that brought each item |
-| `modules/protocol/releases.json` | The release table as the generator lays it out, with a row only `--record-release` adds |
+| `modules/protocol/releases.json` | The release table as the generator lays it out, with a row only `--record-release` adds, along with its files in `modules/protocol/released` |
 | `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows, and the releases table, made from releases.json. The rest of the doc is its own and comes back exactly as it was |
 
 Each generated file starts with a line naming the spec and the command that made it, apart from
@@ -121,7 +122,7 @@ is the smallest that still has a bit of everything.
 | `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
-| `types` | The objects its answers are made of, each a map of field names to values |
+| `types` | The objects its answers are made of, each with its `fields`, a map of names to values, and a `sample` with a value for each field that came later (see "Samples and examples") |
 | `calls` | Each call by its wire name (below) |
 | `samples` | Named sample-data.json contents the examples run on |
 | `examples` | Calls in sample mode, each with the answer or the refusal it gives |
@@ -174,13 +175,14 @@ permission whose chosen targets it has to be one of. `null` is never the same as
 out, so a `null` the call doesn't take is `bad-input`, on both sides.
 
 The router checks the one arg with a `target` against what the user chose, so the checker won't let
-a call forget it. Where the call's permission has a target with a `format`, an arg of that format
-has to say `"target": "<that permission>"`, and it can't be `optional`, as nothing would check a
-call that leaves it out. An arg that only holds the format somewhere inside, in a list, a
-`nullable`, a map's key or a type's field, can't have a target, so take the value as an arg of its
-own. A permission some call needs can't have a target without a `format` either. If an arg really
-is safe without the check, such as a second channel in one call whose service checks it itself, say
-so and say why:
+a call forget it. Where any permission of the spec has a target with a `format`, an arg of that
+format has to say `"target": "<that permission>"`, or the one its call needs when that targets the
+format too, and it can't be `optional`, as nothing would check a call that leaves it out. That goes
+for a call that needs no permission, or one with no target, as much as any other. An arg that only
+holds the format somewhere inside, in a list, a `nullable`, a map's key or a type's field, can't
+have a target, so take the value as an arg of its own. A permission some call needs can't have a
+target without a `format` either. If an arg really is safe without the check, such as a second
+channel in one call whose service checks it itself, say so and say why:
 
 ```json
 "place": { "format": "channel", "target": null,
@@ -189,10 +191,13 @@ so and say why:
 
 The reason can be a list of lines, like a `doc`. It goes into the lock under the call's policy and
 the run lists it under "Needs review", and changing its words later takes a revision and a review of
-its own. It's only for a new arg: one that already had a target keeps it (see "What earns a
-revision"). The checker goes by the format's name, so it can't tell when a call takes a channel as
-plain text, which is why an id a user chooses always gets a format, and `SlackService` checks the
-channel again whatever the router did.
+its own. The line names the permission it skips, and says so when the call doesn't need that
+permission either. It's only for an arg that never had a target: one that already had one keeps it
+(see "What earns a revision"). The checker goes by the format's name, and won't take a second format
+in the spec with the same pattern. It still can't tell when a call takes a channel as plain text, in
+a `json` value or in a format whose pattern is written another way, which is why an id a user
+chooses always gets the one format, and `SlackService` checks the channel again whatever the router
+did.
 
 A pattern is a run of ASCII characters and classes of ASCII ranges, each with an optional count,
 `{n}`, `{n,m}` or the name of a range limit, as in `"[a-z0-9._-]{storageKey}"`. Nothing else is
@@ -220,6 +225,21 @@ generate it. sample-data.json holds a call's answer under `calls` when its sampl
 when it's custom and one of the spec's `samples` gives it a value, as `llm.job`'s do, and those
 call names and the `at` keys are the only keys Bifrost takes in the file. A custom sample none gives
 a value, such as notify's, which only logs, reads nothing from the file.
+
+An answer's field that comes after its type needs a value in the type's `sample`, such as `"sample":
+{ "pins": 0 }`, as an author's sample-data.json from before it won't have it, and both sides then
+read the file as if it did. The generator refuses a later field without one, whatever the framework
+baseline is, as an author's file stays as old as it was. It's only for sample files, so changing it
+takes no revision. The harness can also play an older Bifrost: each `check<Name>Sample(key, value,
+revision)` and `<name>SampleAnswers` leave out the fields that came after the revision they're
+given.
+
+The file can be ahead of Bifrost too. An answer's reader in the Swift leaves out a field it doesn't
+know, `SampleData` does the same with a call, and the Event log names what wasn't used once each
+time the module starts, so one file works on every Bifrost. Anything that's missing or the wrong
+shape is still refused, and so is a key at the top of the file. The generated TypeScript takes only
+the keys it knows, as that's what the author's build checks the file with, and `fault` hears the
+name of each key that's wrong or missing so the build can say which it was.
 
 An example runs one call in sample mode, with the sample it names, or an empty one, and the spec's
 permissions unless `grants` says otherwise, and gives either an `answer` or the code it's
@@ -269,52 +289,64 @@ running the generator again changes nothing, taking the whole change back gives 
 back byte for byte, and a branch that's behind is planned against where it left main.
 
 The lock's own form is its `lockVersion`, 3 today. The generator still reads form 2, which had no
-blocks, icons, signals or open enums, and since each of those is left out where there are none, an
-entry that hasn't changed keeps the fingerprint form 2 gave it. An older form is turned into today's
-as data, and nothing from an old commit is ever run.
+blocks, icons, signals or open enums and didn't say which limits a module can read. An entry that
+hasn't changed since form 2 is compared without those marks, so it keeps its revision and gets the
+marks and a new fingerprint. An older form is turned into today's as data, and nothing from an old
+commit is ever run.
 
 ### What earns a revision
 
 A revision says something a module or its user could notice has changed: a new call, arg, field,
-enum value, refusal code, limit or permission, an arg or cap that takes more, or a change of
-policy. Some changes would break a module, and the generator refuses them whatever else changes: a
-call, arg, answer field, type, format, enum value, permission or refusal code that goes; an arg
-that has to be there now; an arg that takes less than it did, such as a smaller range or text cap;
-an arg that had a `target` and has none now, whether the key went, it's `null` with a reason or the
-arg changed shape, or whose target names another permission, as either would let a module past what
-the user chose; a changed pattern or default; an answer of another shape, down to the kind and
+enum value, refusal code, limit or permission, an arg or cap that takes more, or a change of policy.
+Some changes would break a module that's already installed. Once a release has shipped what one
+takes away the generator refuses it, whatever else changes, and until then it lists it under "Needs
+review" as `unreleased:`, as only a Bifrost Dev build ever had it (see "What a release promised").
+They are a call, arg, answer field, type, format, enum value, permission or refusal code that goes;
+an arg that has to be there now; an arg that takes less than it did, such as a smaller range or text
+cap; an arg that had a `target` and has none now, whether the key went, it's `null` with a reason or
+the arg changed shape, or whose target names another permission, as either would let a module past
+what the user chose; a changed pattern or default; an answer of another shape, down to the kind and
 value of a limit it names; a new value in an enum an answer can give, directly or through a type, a
-list or a map, as an installed module may handle each value it knew and nothing else, though an
-enum only args take can gain one, and so can an open one, which can't be closed again; a
-permission's target that allows fewer than it did, as saved grants can already hold as many as the
-old limit allowed, so a lower one needs a migration for saved grants first, which is a change of its
-own, and so does any other change to a target, such as how it's chosen, or a permission that gains
-or loses one, as each changes what a saved grant means; a limit only the policy holds that's gone,
-which a rename is too, as nothing maps the old name to the new, or that allows less, unless it's
-`reviewOnly`, read the way it means it, so a lower value such as a smaller `storageBytes`, a range
-narrower at either end such as `dailyCapRange` going from 1 to 500 to 1 to 400, which would also
-stop a saved manifest or setting outside it from loading, a shorter `"allowed"` time such as
-`jobWait`, or a longer `"wait"` such as `discussCooldown`, and one whose kind, unit or `time`
-changes, or that becomes `reviewOnly`; or a rate that lets a call be made less often, as a module
-paced to the old one would be refused more, whether a bucket gets a smaller burst or a slower
-refill, such as `notifyBurst` going from 10 to 9 or `notifyRefill` from 6s to 7s, or a call moves to
-a bucket that allows fewer, to one where it had none of its own, or to one another call already
-takes from, so the two share it. A bucket's limits are compared by value, and a refill of another
-kind counts as fewer. In `core.json` that's a code of the core's or the host's that goes, or a limit
-or bucket that goes or allows less, such as a lower `callsPerSecond`. A spec that goes is refused
-too.
+list or a map, as an installed module may handle each value it knew and nothing else, though an open
+one can gain one and can't be closed again; a new value in an enum an arg takes, as an older Bifrost
+turns down a call that sends it, so what's new comes as an optional arg of its own, which a module
+can ask for; a limit marked `client`, which a module can read, that loses the mark or, where an arg
+names it, goes down, as a module fits what it sends to the value it reads; a permission's target
+that allows fewer than it did, as saved grants can already hold as many as the old limit allowed, so
+a lower one needs a migration for saved grants first, which is a change of its own, and so does any
+other change to a target, such as how it's chosen, or a permission that gains or loses one, as each
+changes what a saved grant means; a limit only the policy holds that's gone, which a rename is too,
+as nothing maps the old name to the new, or that allows less, unless it's `reviewOnly`, read the way
+it means it, so a lower value such as a smaller `storageBytes`, a range narrower at either end such
+as `dailyCapRange` going from 1 to 500 to 1 to 400, which would also stop a saved manifest or
+setting outside it from loading, a shorter `"allowed"` time such as `jobWait`, or a longer `"wait"`
+such as `discussCooldown`, and one whose kind, unit or `time` changes, or that becomes `reviewOnly`;
+or a rate that lets a call be made less often, as a module paced to the old one would be refused
+more, whether a bucket gets a smaller burst or a slower refill, such as `notifyBurst` going from 10
+to 9 or `notifyRefill` from 6s to 7s, or a call moves to a bucket that allows fewer, to one where it
+had none of its own, or to one another call already takes from, so the two share it. A bucket's
+limits are compared by value, and a refill of another kind counts as fewer. In `core.json` that's a
+code of the core's or the host's that goes, or a limit or bucket that goes or allows less, such as a
+lower `callsPerSecond`. A spec that goes is refused too.
 
 `ui.json` is held to the same idea, so whatever a module drew still draws and whatever it heard it
 still hears: a block, prop, choice, icon, signal or signal's key can't go, a prop can't take less,
 change type or become one the block can't do without, a block can't hold something else, and a key
 that was always there can't become optional.
 
+For now nothing in `ui` can grow either once a release has shipped it: no new block, prop, choice,
+icon, signal or key, and nothing that takes or allows more than it did. A module says which revision
+of `ui` it needs, but its build can't tell yet which revision the blocks it draws with came in, so
+one that used something new could still say it runs on a Bifrost that would refuse its tree.
+`uiCanGrow` in `ui.ts` is what holds it back, and the change that teaches the compiler which
+revision brought what turns it on. Until the first release `ui` grows like any other.
+
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so
 both commands list it under "Needs review" for a person to look at: an enum that's open now, a
 permission's tier, a call's secret filter or fit, or a `reviewOnly` limit no arg, answer, type or
 bucket names, such as the default daily cap on jobs or when storage writes to disk. An arg that
-skips its permission's target is listed there with its reason, in a new call or a new capability
+skips a permission's target is listed there with its reason, in a new call or a new capability
 too. A change of unit on a limit an arg, answer or type names is listed there too: each form
 measures in its own way, whatever the unit says, so no module can tell, but the unit is what the
 docs say the limit counts. Such a limit can't change its kind on its own, as the checker holds each
@@ -322,11 +354,65 @@ form to a value or a range limit, so it only changes with the forms that name it
 like any other. A rate or limit that only allows more, such as a bigger burst, a call moved to a
 more generous bucket of its own or a wider range, needs no review.
 
-The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
-left it, rather than the checkout's own, which a change could rewrite to match itself. The
-checkout's lock is just another output then, which the plain run writes and `--check` checks, so
-a history edited by hand there only makes it stale. A lock reads only when its history gives every
-item its entry has a revision from 1 to its entry's, and nothing else.
+The base is the lock at a base commit, the one `--base` names, or `origin/main` where your branch
+left it, or the main you're merging in while a merge has stopped on a conflict, rather than the
+checkout's own, which a change could rewrite to match itself. The checkout's lock is just another
+output then, which the plain run writes and `--check` checks, so a history edited by hand there only
+makes it stale. A lock reads only when its history gives every item its entry has a revision from 1
+to its entry's, and nothing else.
+
+### What a release promised
+
+The base says which revision a change gets. What can't be taken away comes from what releases
+shipped, whatever the base has, so a contract that has only ever been on main can still be put
+right, and one that shipped stays safe even when main's own lock was changed by mistake.
+
+`released/<name>/<revision>.json` holds each revision a release shipped, one file for `core` or a
+capability at each revision, with the entry exactly as that release's lock has it:
+
+```json
+{
+  "generatedBy": "...",
+  "lockVersion": 3,
+  "name": "slack",
+  "entry": { "revision": 1, "...": "..." }
+}
+```
+
+Every run compares the specs with all of them, not only the newest, and names the release that
+shipped what's gone:
+
+```text
+capabilities/slack.json: the call slack.user is gone (2.0.0 shipped slack 1)
+```
+
+So say main raises `slack.history`'s limit from 50 to 60 and thinks better of it before the next
+release. Going back to 50 is listed for review, as no release had 60, while 40 is refused, as 2.0.0
+shipped 50. The revision still only goes up from the base, and it skips any number a release has
+used for something else. An item's "since" is the revision a release first shipped it at, once one
+has.
+
+`--record-release` writes the files with the row, and nothing else ever does. These are the checks,
+and where each runs:
+
+| What has to hold | Where it's checked |
+| --- | --- |
+| Each revision a row names has its file, no file is there without a row, and each one's fingerprint is what its contents give | Every run, with nothing but the checkout |
+| Every row and file the base has is still there, byte for byte | Every run with a base, so CI's and a local `--check` |
+| Each row and file says what the lock at its release's tag says | Every run, for the tags that are here. A new row needs its tag here |
+| No release is missing its row | Every run that takes something away from the base or changes the table, for the tags that are here, and `--check-release` for all of them |
+| The specs keep everything any release tag's lock has, with or without a row | `--check-release` |
+
+A record that's missing or altered stops the run rather than leaving a promise out. In a shallow
+clone, a change that takes something away needs the newest row's tag, or any release's while there's
+no row, and stops when it isn't there, saying to fetch the tags.
+
+There's a gap between a release's tag and the PR that records it. CI closes it: its base step asks
+GitHub which release tags there are and fetches any the table hasn't got, so a PR that takes
+something away meanwhile is refused, the push to main is checked the same way, and `--check-release`
+checks every tag before the next release starts. The one thing a local run can't see is a tag nobody
+has fetched, so there it can say a change is unreleased when it isn't, and CI, the push run and
+`--check-release` are what catch that.
 
 ### The seed and the one bootstrap
 
@@ -369,20 +455,21 @@ in the step summary too. It only does that when the base's tree has no protocol 
 `wire.lock.json` anywhere and no `core.json` beside a `capabilities` folder, which main had none of
 before the lock and has always had since, and when the checkout's lock has the seed's SHA-256 above
 (`seedSha256` in `src/run.ts`, which the test holds to this README), so the seed is the base and a
-narrowing against it is still refused. The digest alone can't show a base is from before the lock,
-which is why the tree has to as well, and the tree is there even in CI's shallow fetch. Nothing
-else falls back to it: a base that still has a lock somewhere, or the specs without one, is an
-error, whether the change moved the protocol folder or the base lost the lock. The one way round
-it is a main that lost the whole protocol folder, which a change would need to get past this check
-to do. A base that has a lock is always the base, a missing lock counts only when git
-shows the base commit has no such file, and a base, tree or lock git can't read is an error, so a
-shallow or failed fetch fails the step rather than turning into a bootstrap. A local run with no
-`origin/main` uses the checkout's lock too, but CI can't, as it has to name its base.
+narrowing against it still shows. The digest alone can't show a base is from before the lock, which
+is why the tree has to as well, and the tree is there even in CI's shallow fetch. Nothing else falls
+back to it: a base that still has a lock somewhere, or the specs without one, is an error, whether
+the change moved the protocol folder or the base lost the lock. The one way round it is a main that
+lost the whole protocol folder, which a change would need to get past this check to do. A base that
+has a lock is always the base, a missing lock counts only when git shows the base commit has no such
+file, and a base, tree or lock git can't read is an error, so a shallow or failed fetch fails the
+step rather than turning into a bootstrap. A local run with no `origin/main` uses the checkout's
+lock too, but CI can't, as it has to name its base.
 
 A change that moves this folder runs the generator with `--base-lock <path>`, the lock's path from
 the repo's root as the base has it, in check.sh's capabilities step for that change, so the specs
-are still checked against the history the base holds. A move that narrows anything is refused like
-any other change, and the flag comes out again once the move is on main.
+are still checked against the history the base holds. The rows and the files in `released/` move
+with it and are compared with the base's where the base had them, and the flag comes out again once
+the move is on main.
 
 ### A worked example
 
@@ -402,11 +489,13 @@ and writes the lock with slack at 2, the catalogue with `bifrost.slack.search` a
 Calls row ending "(since slack 2)". Running it again, or giving search an optional arg on the same
 branch, still makes slack 2, and taking it all out again gives 1 back.
 
-Had you also cut `slack.history`'s limit from 50 to 30, the run would write nothing and say:
+Had you also cut `slack.history`'s limit from 50 to 30, which 2.0.0 shipped, the run would write
+nothing and say:
 
 ```text
-capabilities/slack.json: slack.history's arg limit takes less than it did
-Nothing was written. Undo these changes, or add the new call or limit beside the old one.
+capabilities/slack.json: slack.history's arg limit takes less than it did (2.0.0 shipped slack 1)
+capabilities/slack.json: the limit slackHistory went down from 1–50 to 1–30 (2.0.0 shipped slack 1)
+Nothing was written. A release shipped these, so put them back, or add what's new beside them.
 ```
 
 so you keep the range, and where a call really has to work another way, add a new call beside it.
@@ -418,20 +507,19 @@ does it, as your branch's last commit then has main in it.
 
 If the merge stops on a conflict, which it usually does in `wire.lock.json`, don't pick either
 revision by hand. Settle the specs first, keeping both changes, then take main's side of the lock
-and of any generated file that conflicts, and name the main you're merging as the base:
+and of any generated file that conflicts, and run the generator:
 
 ```sh
 git checkout --theirs modules/protocol/wire.lock.json
-node modules/protocol/generate.ts --base MERGE_HEAD
+node modules/protocol/generate.ts
 ```
 
-Leaving the base out there gives the wrong answer, and `--check` agrees with it. Until you commit
-the merge your last commit is still the old one, so the generator plans against the main you first
-branched from and gives search the 2 that reactions already has. It should say `slack 2 -> 3`.
-Commit the merge with what it wrote, run `node modules/protocol/generate.ts --check`, which now
-finds the new main without being told, and push, so CI checks the result against the new base. When
-you rebase onto `origin/main` instead, the plain command is right during a conflict too, though
-main's side is then `--ours`.
+It sees the merge that's stopped and plans against the main you're merging in, so it should say
+`slack 2 -> 3` and name "the main being merged in". It only does that for a commit `origin/main`
+has, so a merge of anything else needs `--base` with the main it's going to. Commit the merge with
+what it wrote, run `node modules/protocol/generate.ts --check` and push, so CI checks the result
+against the new base. When you rebase onto `origin/main` instead, the plain command is right during
+a conflict too, though main's side is then `--ours`.
 
 When a call has to change in a way the rules refuse, add its replacement beside it and keep the old
 one working through an adapter in the service, so installed modules get the same answers, defaults
@@ -460,23 +548,25 @@ Nobody types a row. Once a release is out, a small PR runs
 node modules/protocol/generate.ts --record-release v1.8.0
 ```
 
-which reads that tag's `wire.lock.json` with git, puts its core's and capabilities' revisions in
-the table in release order and writes everything made from them, so fetch the tags first. A
-release that was missed gets its row the same way later, before or between the others, and no
-other row or the baseline changes with it. The command refuses a tag that already has its row, a
-table with a row no tag here backs or one its tag's lock disagrees with, and a tag with no lock it
-can read. A tag whose tree has no `wire.lock.json` came before the lock, when no Release build
-bundled the host, so v1.7.0 and every tag before it needs no row. When the protocol folder has
-moved since a release, its tag still has the lock where the folder was then, and the command reads
-it there: in the one folder of the tag's tree with a `wire.lock.json` beside a `core.json` and a
-`capabilities` folder, leaving out the test fixtures inside it.
+which reads that tag's `wire.lock.json` with git, puts its core's and capabilities' revisions in the
+table in release order, writes a file in `released/` for each revision no release had shipped yet,
+and then everything made from them, so fetch the tags first. A release that was missed gets its row
+the same way later, before or between the others, and no other row or the baseline changes with it.
+The command refuses a tag that already has its row, a table with a row no tag here backs or one its
+tag's lock disagrees with, and a tag with no lock it can read. A tag whose tree has no
+`wire.lock.json` came before the lock, when no Release build bundled the host, so v1.7.0 and every
+tag before it needs no row. When the protocol folder has moved since a release, its tag still has
+the lock where the folder was then, and the command reads it there: in the one folder of the tag's
+tree with a `wire.lock.json` beside a `core.json` and a `capabilities` folder, leaving out the test
+fixtures inside it.
 
 The baseline is set by hand and reviewed, like the lock's seed, as it's what the first release with
 the module host really ships (user decision, 2026-12-17). Until that release has a row it can move,
-down as well as up, and today it's the lock's revisions. Once there's a row it has to match the
-first row and never changes again, so the npm SDK that ships with that release already carries the
-right baseline. A missed release that comes before the row the baseline froze with has to match
-it too, as the baseline can't move, so a mismatch there is refused for someone to look into.
+down as well as up, as long as no release that's out is missing its row, and today it's the lock's
+revisions. Once there's a row it has to match the first row and never changes again, so the npm SDK
+that ships with that release already carries the right baseline. A missed release that comes before
+the row the baseline froze with has to match it too, as the baseline can't move, so a mismatch there
+is refused for someone to look into.
 
 Both commands check the table with the specs, and refuse it, writing nothing and saying what to do
 about each problem, when
@@ -489,19 +579,23 @@ about each problem, when
 - the baseline doesn't match the first row, or it changed after the base had a row;
 - a row's tag is here and its lock says something else, or has no lock at all. CI's checkout is
   shallow, so its base step also fetches the tag of each row the table names, which holds every
-  row to its tag before it can reach main, and stops on a row whose tag isn't there.
+  row to its tag before it can reach main, and stops on a row whose tag isn't there. It fetches the
+  tag of each release since the first row that has none too, or the newest while there's no row.
+
+What the files in `released/` have to be is in "What a release promised".
 
 The Release workflow's check job runs `node modules/protocol/generate.ts --check-release` with the
 full history. It holds every row to its tag, and every release tag whose tree has the protocol's
 `wire.lock.json`, wherever the folder was then, has to have its row, so the first, a middle or the
 newest release with the module host can't go unrecorded, and it gives the command that adds each
-one. Releases with the host start at the first such tag, so a later tag with no lock, or with a
-lock it can't place, fails it too, for someone to look into rather than passing as a release from
-before the host. While no tag has the lock, the release about to start is the first with the
-module host, which can start before it has a tag, so it also checks the baseline is what that
-release ships. A shallow clone fails it, as it can't see every tag. A dry run of the workflow
-passes `--dry-run`, which shows the same refusals as warnings and carries on, as it rehearses the
-build rather than releasing.
+one. It holds every file in `released/` to its tag as well, and the checkout's own contract to every
+tag's lock, so a release can't take away what an earlier one shipped. Releases with the host start
+at the first such tag, so a later tag with no lock, or with a lock it can't place, fails it too, for
+someone to look into rather than passing as a release from before the host. While no tag has the
+lock, the release about to start is the first with the module host, which can start before it has a
+tag, so it also checks the baseline is what that release ships. A shallow clone fails it, as it
+can't see every tag. A dry run of the workflow passes `--dry-run`, which shows the same refusals as
+warnings and carries on, as it rehearses the build rather than releasing.
 
 The app never names a release (user decision, 2026-12-17). A build only knows the releases before
 it, which never have more than it does, so a refusal there could never name one that helps:
@@ -560,6 +654,11 @@ fixture's notes at 1, so `client-notes.ts.golden` shows a call above it, and the
 `test/fixtures/generated` holds copies of that file and `client-baseline.ts.golden`, which its
 client tests and types check run.
 
+A field that came after its type is optional in the client while it's above the baseline, with the
+revision that brought it in a comment, so a module has to ask whether it's there. A whole new type
+has no such fields, as whatever answers with it has all of it, and neither does a type an arg takes,
+which can't gain a field.
+
 An arg that came after its call is a later option, which a host that has the call may not take.
 The generator hands such a call out through `withOptions` from the framework's
 `client/options.ts`, so `bifrost.slack.history.withOptions('cursor')` gives the same function
@@ -584,14 +683,14 @@ no later options, which is every real call today, is emitted as it was, so the r
 change until a spec gains one.
 
 The emitter tests prove it on `test/later.ts`, the good fixture one step on, where slack.history
-takes cursor from slack 2 and since from slack 3, and board.cards limit from board 2, against a
-baseline with slack and board at 1. Golden copies of that step's slack and board clients and
-catalogue are named `later-*.golden`, and its slack client and baseline made against baselines
-with slack at 2 and at 3 are `later-at2-*` and `later-at3-*`. The framework's
-`test/fixtures/generated` holds copies of them for its client tests and type tests, which the
-`framework:types` and `framework:types-exact` projects check with `exactOptionalPropertyTypes` off
-and on, and `baselines.test.ts` type-checks one author's unchanged code against the slack clients
-at all three baselines.
+takes cursor from slack 2 and since from slack 3, slack's messages have reactions from slack 2, and
+board.cards takes limit from board 2, against a baseline with slack and board at 1. Golden copies of
+that step's slack and board clients and catalogue are named `later-*.golden`, and its slack client
+and baseline made against baselines with slack at 2 and at 3 are `later-at2-*` and `later-at3-*`.
+The framework's `test/fixtures/generated` holds copies of them for its client tests and type tests,
+which the `framework:types` and `framework:types-exact` projects check with
+`exactOptionalPropertyTypes` off and on, and `baselines.test.ts` type-checks one author's unchanged
+code against the slack clients at all three baselines.
 
 On the host side, `not-available-yet` is only ever sent by a build with no call services, which no
 build with a host is, so a module sees it from a hook and not from Bifrost. The docs' row for it

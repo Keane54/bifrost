@@ -45,21 +45,26 @@ export function parseBifrostDataCall(
 
 // A sample-data.json answer for bifrost-data.json, read as Bifrost reads it, or null when Bifrost
 // wouldn't take it, so the caller can refuse it naming only its key. The answer comes wrapped, as
-// some answers can be null.
+// some answers can be null. A field that came after the revision given is left out, as a Bifrost at
+// that revision hasn't got it, and with none given every field is there. fault hears the name of
+// each field that isn't one the answer has, or that's missing from it.
 export function checkBifrostDataSample(
   key: string,
   value: unknown,
+  revision: number = Number.POSITIVE_INFINITY,
+  fault: (field: string) => void = () => {},
 ): { readonly value: unknown } | null {
+  const reading: Reading = { revision, fault }
   let read: unknown
   switch (key) {
     case 'sessions.list':
-      read = list(value, undefined, readSession)
+      read = list(value, undefined, each => readSession(each, reading))
       break
     case 'usage.get':
-      read = nullable(value, readUsage)
+      read = nullable(value, each => readUsage(each, reading))
       break
     case 'serviceStatus.get':
-      read = list(value, undefined, readServiceStatus)
+      read = list(value, undefined, each => readServiceStatus(each, reading))
       break
     default:
       return null
@@ -69,13 +74,13 @@ export function checkBifrostDataSample(
 
 // Sample mode's answers for bifrost-data.json, straight from sample-data.json's calls: each call
 // gets the file's answer for it, read as Bifrost reads it, or no-sample-data when the file has
-// none.
+// none, with the fields the revision of the Bifrost a run plays has.
 export function bifrostDataSampleAnswers(
   calls: { readonly [key: string]: unknown },
-): (call: BifrostDataParsedCall) => Json {
-  return call => {
+): (call: BifrostDataParsedCall, revision?: number) => Json {
+  return (call, revision) => {
     const read = Object.hasOwn(calls, call.name)
-      ? checkBifrostDataSample(call.name, calls[call.name])
+      ? checkBifrostDataSample(call.name, calls[call.name], revision)
       : null
     if (read === null) {
       throw new BifrostCallError('no-sample-data', 'sample-data.json has no answer for this call.')
@@ -86,8 +91,8 @@ export function bifrostDataSampleAnswers(
 
 // A Session as Bifrost reads it from where it's given (Session(wire:)): exactly its keys, each of
 // its shape.
-function readSession(value: unknown): Session | undefined {
-  const fields = exactFields(value, ['name', 'state', 'folder', 'branch'])
+function readSession(value: unknown, reading: Reading): Session | undefined {
+  const fields = sampleFields(value, reading, ['name', 'state', 'folder', 'branch'])
   if (fields === undefined) return undefined
   const name = str(fields.name)
   const state = text(fields.state, 1, 40, [])
@@ -106,13 +111,13 @@ function readSession(value: unknown): Session | undefined {
 
 // A Usage as Bifrost reads it from where it's given (UsageSummary(wire:)): exactly its keys, each
 // of its shape.
-function readUsage(value: unknown): Usage | undefined {
-  const fields = exactFields(value, ['source', 'updatedAt', 'fiveHour', 'sevenDay'])
+function readUsage(value: unknown, reading: Reading): Usage | undefined {
+  const fields = sampleFields(value, reading, ['source', 'updatedAt', 'fiveHour', 'sevenDay'])
   if (fields === undefined) return undefined
   const source = text(fields.source, 1, 40, [])
   const updatedAt = time(fields.updatedAt)
-  const fiveHour = nullable(fields.fiveHour, readUsageWindow)
-  const sevenDay = nullable(fields.sevenDay, readUsageWindow)
+  const fiveHour = nullable(fields.fiveHour, each => readUsageWindow(each, reading))
+  const sevenDay = nullable(fields.sevenDay, each => readUsageWindow(each, reading))
   if (
     source === undefined ||
     updatedAt === undefined ||
@@ -126,8 +131,12 @@ function readUsage(value: unknown): Usage | undefined {
 
 // A ServiceStatus as Bifrost reads it from where it's given (ServiceSummary(wire:)): exactly its
 // keys, each of its shape.
-function readServiceStatus(value: unknown): ServiceStatus | undefined {
-  const fields = exactFields(value, ['id', 'name', 'level', 'since', 'checkedAt', 'incidents'])
+function readServiceStatus(value: unknown, reading: Reading): ServiceStatus | undefined {
+  const fields = sampleFields(
+    value,
+    reading,
+    ['id', 'name', 'level', 'since', 'checkedAt', 'incidents'],
+  )
   if (fields === undefined) return undefined
   const id = str(fields.id)
   const name = str(fields.name)
@@ -137,7 +146,7 @@ function readServiceStatus(value: unknown): ServiceStatus | undefined {
   )
   const since = nullable(fields.since, time)
   const checkedAt = nullable(fields.checkedAt, time)
-  const incidents = list(fields.incidents, undefined, readIncident)
+  const incidents = list(fields.incidents, undefined, each => readIncident(each, reading))
   if (
     id === undefined ||
     name === undefined ||
@@ -153,8 +162,8 @@ function readServiceStatus(value: unknown): ServiceStatus | undefined {
 
 // A UsageWindow as Bifrost reads it from where it's given (UsageWindow(wire:)): exactly its keys,
 // each of its shape.
-function readUsageWindow(value: unknown): UsageWindow | undefined {
-  const fields = exactFields(value, ['usedPercent', 'resetsAt'])
+function readUsageWindow(value: unknown, reading: Reading): UsageWindow | undefined {
+  const fields = sampleFields(value, reading, ['usedPercent', 'resetsAt'])
   if (fields === undefined) return undefined
   const usedPercent = wholeNumber(fields.usedPercent, 0, 100)
   const resetsAt = nullable(fields.resetsAt, time)
@@ -164,8 +173,8 @@ function readUsageWindow(value: unknown): UsageWindow | undefined {
 
 // An Incident as Bifrost reads it from where it's given (IncidentSummary(wire:)): exactly its keys,
 // each of its shape.
-function readIncident(value: unknown): Incident | undefined {
-  const fields = exactFields(value, ['name', 'impact', 'status', 'startedAt'])
+function readIncident(value: unknown, reading: Reading): Incident | undefined {
+  const fields = sampleFields(value, reading, ['name', 'impact', 'status', 'startedAt'])
   if (fields === undefined) return undefined
   const name = str(fields.name)
   const impact = oneOf(
@@ -196,13 +205,26 @@ function objectFields(value: unknown, keys: readonly string[]): Fields | undefin
   return Object.keys(value).every(key => keys.includes(key)) ? value : undefined
 }
 
-// The object's fields when it has exactly these keys.
-function exactFields(value: unknown, keys: readonly string[]): Fields | undefined {
+// The Bifrost a sample is read for, and who hears of a field that is at fault.
+interface Reading {
+  readonly revision: number
+  readonly fault: (field: string) => void
+}
+
+// The object's fields when it has each of these keys and no other, apart from the
+// later ones, which a file from before them leaves out.
+function sampleFields(
+  value: unknown,
+  { fault }: Reading,
+  keys: readonly string[],
+  later: readonly string[] = [],
+): Fields | undefined {
   if (!isObject(value)) return undefined
-  const own = Object.keys(value)
-  return own.length === keys.length && keys.every(key => Object.hasOwn(value, key))
-    ? value
-    : undefined
+  const extra = Object.keys(value).filter(key => ![...keys, ...later].includes(key))
+  const missing = keys.filter(key => !Object.hasOwn(value, key))
+  const wrong = [...extra, ...missing]
+  wrong.forEach(fault)
+  return wrong.length === 0 ? value : undefined
 }
 
 function str(value: unknown): string | undefined {
