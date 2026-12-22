@@ -769,7 +769,9 @@ end the host.
 
 A Button shows the words inside it and its icon, and its `label` only names it for accessibility.
 One with no words inside and no icon this version can draw would be blank, so it shows its `label`
-instead. An icon name this version doesn't know counts as no icon.
+instead. Text that draws as nothing, such as a space or a zero-width joiner, counts as no words, as
+it does in a module's name, and an icon name this version doesn't know counts as no icon. One with
+no label either stays blank.
 
 A text field owns its text while it has the focus, so a slow round trip through the module can't
 lose a key press or put two in the wrong order (`FieldValueRule`).

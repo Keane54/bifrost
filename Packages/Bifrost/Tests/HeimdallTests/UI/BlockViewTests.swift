@@ -240,7 +240,12 @@ struct BlockViewTests {
         let words = try drawn(["Save"], ["style": style])
         #expect(!same(try drawn([], ["style": style]), words))
         #expect(same(try drawn([], ["style": style, "label": label]), words))
-        #expect(same(try drawn([" "], ["style": style, "label": label]), words))
+        // A space, then characters that draw as nothing: a zero-width space, a word joiner, a
+        // blank braille cell and a Hangul filler.
+        for blank in [" ", "\u{200B}", "\u{2060}", "\u{2800}", "\u{3164}"] {
+            let shown = try drawn([blank], ["style": style, "label": label])
+            #expect(same(shown, words), "U+\(String(blank.unicodeScalars.first!.value, radix: 16))")
+        }
         let later = WireValue.string("later-icon")
         #expect(same(try drawn([], ["style": style, "label": label, "icon": later]), words))
         let check = WireValue.string("check")

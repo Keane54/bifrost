@@ -32,7 +32,7 @@ struct ButtonBlock: View {
 
     private func shownText(besides icon: IconName?) -> String {
         let inside = node.shownText(max: limits.longText)
-        guard icon == nil, inside.trimmed().isEmpty, let label = node.string("label") else {
+        guard icon == nil, ModuleManifest.isBlank(inside), let label = node.string("label") else {
             return inside
         }
         return FieldText.cut(label[...], to: limits.longText)

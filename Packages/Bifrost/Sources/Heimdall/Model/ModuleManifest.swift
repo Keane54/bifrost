@@ -603,8 +603,8 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     }
 
     // A name, title or reason that would show as empty, as every character in it draws as
-    // nothing.
-    private static func isBlank(_ text: String) -> Bool {
+    // nothing. A Button's words go by it too.
+    static func isBlank(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy(drawsNothing)
     }
 
