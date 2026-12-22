@@ -14,9 +14,9 @@
 //   failure. Reviews calls it at a turn-off and at a quit, so no git outlives Reviews.
 // - A failed clone logs one line, and the repository counts as failed for retryAfter on the
 //   clock (failedRecently). The set-up skips it until then; a click on Review tries at once.
-// - Bifrost owns these folders, so it resets and cleans them. It never deletes the worktree of a PR
-//   of the user: trashCopy and clearWorktreePlace move it away whole (CopyMove). Each file call
-//   first checks that the path is below the repos folder, also after each link above it resolves.
+// - Bifrost owns these folders, so it resets and cleans them. It never deletes the worktree of a
+//   PR: trashCopy and clearWorktreePlace move it away whole (CopyMove). Each file call first checks
+//   that the path is below the repos folder, also after each link above it resolves.
 //   The last part of a path does not resolve: a removal deletes a link, never the folder that it
 //   names.
 // - Each git command runs through RepoGit at a GitPlace, so git never reads the .git file of a
@@ -250,14 +250,12 @@ package final class RepoStore {
     // Make the worktree of the PR again, detached at the head, with mode 0700. An old worktree of
     // the PR moves away first with its admin folder (clearWorktreePlace), so the new admin folder
     // gets the name that RepoGit pins. A worktree whose admin folder does not name it moves away
-    // again. deletesOld: the copy of a review goes for good instead.
-    package func prepareWorktree(
-        _ pr: PRKey, head: CommitID, deletesOld: Bool = false
-    ) async throws(RepoError) -> URL {
+    // again.
+    package func prepareWorktree(_ pr: PRKey, head: CommitID) async throws(RepoError) -> URL {
         let worktree = layout.worktree(pr.repo, number: pr.number)
         let path = worktree.plainPath
         let (folders, git) = (folders, git)
-        if deletesOld { try await deleteCopy(pr) } else { try await clearWorktreePlace(pr) }
+        try await clearWorktreePlace(pr)
         try await files { () throws(FileError) in
             try folders.makeFolder((path as NSString).deletingLastPathComponent)
         }
@@ -271,6 +269,21 @@ package final class RepoStore {
         known[pr] = [:]
         await markPlaced(pr, head)
         return worktree
+    }
+
+    // The worktree of a review of the PR at the head. One that is at this commit with no work in it
+    // is used as it is, so nothing in it changes. Any other one moves away whole, and
+    // prepareWorktree makes a new one: a reset or a checkout could write over a file that a person
+    // saves at that moment.
+    package func reviewWorktree(_ pr: PRKey, head: CommitID) async throws(RepoError) -> URL {
+        await finishMove(pr)
+        if await hasWorktree(pr), await worktreeHead(pr) == head,
+            await work(pr, in: .worktree(pr)) == nil
+        {
+            heads[pr] = head
+            return layout.worktree(pr.repo, number: pr.number)
+        }
+        return try await prepareWorktree(pr, head: head)
     }
 
     // The worktree of the PR at the head. The worktree of the last round stays when its folder
@@ -784,16 +797,6 @@ package final class RepoStore {
         return await BlockingExecutor.run { RepoFolders.readRegular(path, limit: limit) }
     }
 
-    // The review request of the PR went: its worktree and its input folder go. The clone stays. A
-    // missing folder is no failure.
-    package func removePR(_ pr: PRKey) async {
-        heads[pr] = nil
-        known[pr] = nil
-        _ = try? await deleteCopy(pr)
-        let (input, folders) = (layout.inputFolder(pr.repo, number: pr.number).plainPath, folders)
-        _ = try? await files { () throws(FileError) in try folders.remove(input) }
-    }
-
     // MARK: - The copy that goes
 
     // What a move of a copy gave.
@@ -1031,20 +1034,6 @@ package final class RepoStore {
         }
         await settle(move, name)
         eventLine(CopyTexts.replaced(pr, kept: move.copy(name), work))
-    }
-
-    // Delete the worktree folder of a review with git's record of it.
-    private func deleteCopy(_ pr: PRKey) async throws(RepoError) {
-        guard await hasWorktree(pr) else { return try await clearWorktreePlace(pr) }
-        let (path, admin) = (
-            layout.worktree(pr.repo, number: pr.number).plainPath,
-            GitPlace.adminFolder(pr, layout)
-        )
-        let folders = folders
-        try await files { () throws(FileError) in
-            try folders.remove(path)
-            try folders.remove(admin)
-        }
     }
 
     // The commit of the revision in the clone.

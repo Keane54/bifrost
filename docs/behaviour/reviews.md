@@ -268,7 +268,7 @@ it can't force, delete or touch another ref.
 - Nothing signs. `commit` and `commit-tree` pass `--no-gpg-sign` and the push turns off
   `push.gpgSign`, because a key can need a passphrase and a round never waits for a person. A signed
   fix goes through `createSignedCommit` instead, which GitHub signs.
-- No command uses force, and none removes a worktree. A copy of your own PR moves away with git's
+- No command uses force, and none removes a worktree. A copy of a PR moves away with git's
   record of it (see "Moving a copy away"), and it never runs `worktree prune`, as such a
   record can hold the last name of a commit of yours.
 - Each list of paths comes after `--`, with literal pathspecs, so a path is never read as an option
@@ -1199,7 +1199,7 @@ lower case:
 | Folder | What it is |
 | --- | --- |
 | `repos/<owner>/<repo>` | The clone: a partial clone with no checkout and no file contents (`--no-checkout --filter=blob:none`), so it's quick to make and holds none of the repository's settings, hooks or `CLAUDE.md` |
-| `<clone>/.bifrost-worktrees/<number>` | The worktree of one PR, detached at the head that the round looks at, with mode 0700. It's the folder the PR session works in. A review round makes it afresh each time, while a request round keeps it from round to round and moves it to the new head |
+| `<clone>/.bifrost-worktrees/<number>` | The worktree of one PR, detached at the head that the round looks at, with mode 0700. It's the folder the PR session works in. A review round uses it as it is when it's at the right commit with no work in it, and otherwise moves it away and makes a new one. A request round keeps it from round to round and moves it to the new head |
 | `<clone>/.bifrost-io/<number>` | The input folder of one PR, with mode 0700. A review round makes it afresh each time. A request round keeps the folder but empties it, and gives each file the round's ID in its name, such as `input-0f8a2c1e5b7d.json` |
 
 A clone first goes to a temporary folder of its own, `<clone>~cloning-<random>`, and only moves into
@@ -1211,29 +1211,29 @@ there), and its temporary folder goes. That fits inside the two seconds a quit w
 Reviews state is saved and its lock freed at the same time, so no git outlives Bifrost. A stopped
 clone doesn't count as a failure. A clone that fails writes one line to the log and the repository
 is left alone for an hour; the next poll after that tries again, and a click on Review tries
-straight away. After a round, Bifrost counts the changes the session made in its worktree, logs the
-count, resets the worktree to its head, removes everything git doesn't track (ignored files
-included) and writes the worktree's `.git` file back, since a session can change it. The removal
-runs only after a reset that worked. If the reset fails, for example because of a lock file, every
-file stays where it is. Because the request session of a PR works in the same folders from round to
-round, and you can use that session yourself, a request round never touches those folders while the
-session is working or showing a box: it waits until the session is idle with no box, has stopped, or
-is gone (see "PR sessions"), so it never changes them while you're using the session. A reset after
-a request round is skipped in the same way while you're using the session. After its wait, the next
-round looks at what's in the worktree first: a change you asked Claude for goes to GitHub before the
-round, and a change that no round made stops the round rather than being reset away (see "Your own
-requests"). What's left over from the last round itself is reset as usual. Then the round keeps the
-worktree of the last round when it's still in place (a real folder, not a link, that belongs to the
-clone): it resets it to the new head and cleans it the same way. If the reset fails, `git status`
-still lists a file that git doesn't track, or the worktree's `HEAD` isn't the new head, Bifrost
-makes the worktree again instead and logs why, and the round then starts a new session. A folder at
-that place that doesn't belong to the clone (its admin folder is damaged) can't be checked for
-changes, so Bifrost moves it next to the worktree as `<worktree>~kept-<time>`, with all its files,
-and the Event log gives the new path. When Bifrost makes the copy of one of your PRs again, the old
-one moves away too, and isn't deleted. When a review request goes, its worktree and input folder go
-too. The clones themselves stay until you use Remove all clones in Settings. Every removal first
-checks that the path really is below the repos folder, also after resolving the links above it, and
-a link inside it is removed as a link, never followed.
+straight away. After a round on one of your own PRs, Bifrost counts the changes the session made in
+its worktree, logs the count, resets the worktree to its head, removes everything git doesn't track
+(ignored files included) and writes the worktree's `.git` file back, since a session can change it.
+The removal runs only after a reset that worked. If the reset fails, for example because of a lock
+file, every file stays where it is. Because the request session of a PR works in the same folders
+from round to round, and you can use that session yourself, a request round never touches those
+folders while the session is working or showing a box: it waits until the session is idle with no
+box, has stopped, or is gone (see "PR sessions"), so it never changes them while you're using the
+session. A reset after a request round is skipped in the same way while you're using the session.
+After its wait, the next round looks at what's in the worktree first: a change you asked Claude for
+goes to GitHub before the round, and a change that no round made stops the round rather than being
+reset away (see "Your own requests"). What's left over from the last round itself is reset as usual.
+Then the round keeps the worktree of the last round when it's still in place (a real folder, not a
+link, that belongs to the clone): it resets it to the new head and cleans it the same way. If the
+reset fails, `git status` still lists a file that git doesn't track, or the worktree's `HEAD` isn't
+the new head, Bifrost makes the worktree again instead and logs why, and the round then starts a new
+session. A folder at that place that doesn't belong to the clone (its admin folder is damaged) can't
+be checked for changes, so Bifrost moves it next to the worktree as `<worktree>~kept-<time>`, with
+all its files, and the Event log gives the new path. When Bifrost makes a copy again, the old one
+moves away too, and isn't deleted (see "Moving a copy away"). The clones themselves stay until you
+use Remove all clones in Settings. Every removal first checks that the path really is below the
+repos folder, also after resolving the links above it, and a link inside it is removed as a link,
+never followed.
 
 Claude Code won't start a background session in a folder you haven't trusted, and it keeps that
 trust per folder in `~/.claude.json`. Bifrost never accepts the trust prompt for you and never
@@ -1281,7 +1281,7 @@ the panel are `TrustStrip` and `TrustPanels` in `BifrostWindows/UI/Reviews`. `Re
 ### Moving a copy away
 
 A file or a commit can turn up in a copy at any moment, so no check just before a delete is safe.
-Bifrost doesn't delete the copy of one of your PRs at all. It looks at it, moves it to a new name,
+Bifrost doesn't delete the copy of a PR at all. It looks at it, moves it to a new name,
 looks again, and then puts it in the Trash whole. The two things it promises:
 
 - **Work that gets in late:** something can still be written to a copy after Bifrost's last look
@@ -1313,6 +1313,12 @@ A copy with work in it never goes to the Trash. That's any changed or new file, 
 commit of yours that GitHub lacks, or a copy git can't read. It stays where it is, or, when a round
 needs a new copy, beside it as `<number>~kept-<time>`. So does a copy that a program stands in. That
 check (`StandingPrograms`) is a courtesy: it can't see an editor that stands somewhere else.
+
+A review never resets its copy, neither at its start nor at its end, as a reset can write over a
+file you save at that moment. So each commit you have reviewed can put one checkout in the Trash.
+When the review request goes, its copy and session go the way your own PR's do, with a line such as
+"Reviews: owner/repo#7 isn't waiting for your review any more, so Bifrost moved its copy to the
+Trash as <name>, where git still works in it."
 
 The records stay in the clone, a few hundred kilobytes each for a middling repository, and each
 clone gets `gc.reflogExpire` and `gc.reflogExpireUnreachable` set to `never`, or git would forget a
@@ -1545,8 +1551,9 @@ owner/repo#7, so nothing was posted." with no findings, and "Claude suggests app
 owner/repo#7, but found 2 minor points and 1 nit for you to check." with some. A failed round
 shows "Review failed" with the reason in its tip and a Try again button, and sends no
 notification. Stop session on a running round ends it with nothing posted, and the session stays
-so you can read it. When the review request goes, its round stops, and its session, worktree,
-input folder and queue entry go with it; a round that's in the middle of posting finishes its
+so you can read it. When the review request goes, its round stops and its queue entry goes. Its copy
+moves to the Trash with the session deleted, unless there's work in it or you're using the session:
+then both stay, and Bifrost looks again later. A round that's in the middle of posting finishes its
 writes first. Remove all clones stops the rounds, deletes the review sessions and drops the queued
 reviews before it removes the clones.
 

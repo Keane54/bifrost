@@ -32,6 +32,8 @@ private final class RoundFixture {
     let answer: PollAnswer
     let notices = Recorder<ReviewsNotice>()
     let polls = Recorder<Bool>()
+    // The lines of the Event log.
+    let events = Recorder<String>()
     let pr: PRKey
     let head: CommitID
 
@@ -109,7 +111,7 @@ private final class RoundFixture {
             notify: { notices.record($0) }, now: { Rows.now })
         rounds = Self.rounds(
             store: store, deps: deps, github: github, repos: repos, setup: setup, skills: skills,
-            config: config, answer: answer, notices: notices, polls: polls)
+            config: config, answer: answer, notices: notices, polls: polls, events: events)
         deps.calls.answerClaude { args in
             args.first == "--bg"
                 ? ExecResult(.exited(0), stdout: "backgrounded \u{B7} abcdef12 \u{B7} name\n")
@@ -125,7 +127,7 @@ private final class RoundFixture {
     private static func rounds(
         store: ReviewsStore, deps: FakeActionDeps, github: FakeGitHub, repos: RepoFixture,
         setup: RepoSetup, skills: URL, config: ReviewsConfig, answer: PollAnswer,
-        notices: Recorder<ReviewsNotice>, polls: Recorder<Bool>
+        notices: Recorder<ReviewsNotice>, polls: Recorder<Bool>, events: Recorder<String>
     ) -> ReviewRounds {
         let sessions = PRSessions(
             store: store, registry: deps.registry, actions: deps.makeActions(),
@@ -138,6 +140,7 @@ private final class RoundFixture {
         rounds.answer = { answer }
         rounds.notify = { notices.record($0) }
         rounds.ended = { polls.record(true) }
+        rounds.eventLine = { events.record($0) }
         return rounds
     }
 
@@ -148,7 +151,7 @@ private final class RoundFixture {
         await rounds.waitForEnd()
         rounds = Self.rounds(
             store: store, deps: deps, github: github, repos: repos, setup: setup, skills: skills,
-            config: config, answer: answer, notices: notices, polls: polls)
+            config: config, answer: answer, notices: notices, polls: polls, events: events)
         rounds.start()
     }
 
@@ -181,6 +184,13 @@ private final class RoundFixture {
 
     var input: String { repos.layout.inputFolder(pr.repo, number: 7).plainPath }
     var worktree: String { GitPlace.worktree(pr, repos.layout) }
+    // The names beside the copy, and in the folder that stands in for the Trash.
+    var copies: [String] { names((worktree as NSString).deletingLastPathComponent) }
+    var trashed: [String] { names(repos.trash) }
+
+    private func names(_ folder: String) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    }
 
     // The token of the round comes from its input.json, as the session reads it.
     private var token: String? {
@@ -645,15 +655,18 @@ extension ReviewRoundTests.Results {
     }
 
     // The round uses the result that ended the turn. A session that writes another text into
-    // result.json after the end (here at the reset of the worktree) changes nothing.
+    // result.json after the end (here at the first read of GitHub) changes nothing.
     @Test func aResultWrittenAfterTheTurnEndChangesNothing() async throws {
-        let runner = RewritingRunner()
-        let f = try await RoundFixture(runner: runner)
+        let f = try await RoundFixture()
         let round = try await f.review()
         await f.sessionWorks()
-        runner.arm(file: f.input + "/result.json", text: "{ not json")
+        let (file, late) = (f.input + "/result.json", Recorder<Bool>())
+        f.github.onRead = { _ in
+            late.record((try? Data("{ not json".utf8).write(to: URL(filePath: file))) != nil)
+        }
         try await f.endTurn(result: f.result())
         await ended(round)
+        #expect(late.values.first == true)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.round == nil && state.lastError == nil)
         #expect(!f.writes.isEmpty)
@@ -918,21 +931,86 @@ extension ReviewRoundTests.Results {
         await f.end()
     }
 
-    // The session can write any file of its worktree: after the round, the worktree is back at
-    // the head, and the log counts the change.
-    @Test func theWorktreeIsResetAfterTheRound() async throws {
+    // A file that is in the copy after a review can be one that you saved there, so nothing resets
+    // it. The next review of the same commit moves that copy beside its place, whole, and gets a
+    // new one.
+    @Test func theNextReviewKeepsWhatIsInTheCopy() async throws {
         let f = try await RoundFixture()
         let round = try await f.review()
         await f.sessionWorks()
         try "stray\n".write(toFile: f.worktree + "/stray.txt", atomically: false, encoding: .utf8)
-        try "changed\n".write(
-            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         try await f.endTurn(result: f.result())
         await ended(round)
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/stray.txt"))
+        let copy = try await f.repos.store.reviewWorktree(f.pr, head: f.head).plainPath
+        #expect(copy == f.worktree)
         #expect(!FileManager.default.fileExists(atPath: f.worktree + "/stray.txt"))
-        let file = try String(contentsOfFile: f.worktree + "/src/a.swift", encoding: .utf8)
-        #expect(file.contains("line eleven"))
-        #expect(f.repos.log.values.contains(.worktreeReset(f.pr, changes: 2)))
+        let kept = try #require(f.copies.first { $0.hasPrefix("7~kept-") })
+        let stray = (f.worktree as NSString).deletingLastPathComponent + "/\(kept)/stray.txt"
+        #expect(FileManager.default.fileExists(atPath: stray))
+        #expect(f.repos.events.values.isEmpty && f.events.values.count == 1)
+        await f.end()
+    }
+
+    // A copy with no work in it at the commit of the review is used as it is: the same folder, with
+    // the files that git ignores. At another commit it goes to the Trash whole.
+    @Test func aCleanCopyIsUsedAgainAtTheSameCommitOnly() async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let inode = f.repos.inode(f.worktree)
+        _ = try await f.repos.store.reviewWorktree(f.pr, head: f.head)
+        #expect(f.repos.inode(f.worktree) == inode && f.trashed.isEmpty)
+        let base = await f.repos.gitOutput(["rev-parse", "HEAD~1"], in: f.worktree)
+        _ = try await f.repos.store.reviewWorktree(f.pr, head: try #require(CommitID(base)))
+        #expect(f.repos.inode(f.worktree) != inode && f.trashed.count == 1)
+        await f.end()
+    }
+
+    // The review request went while the session was still writing. The session stops first, and
+    // then the clean copy goes.
+    @Test func aRequestThatGoesDuringARoundStopsTheSessionFirst() async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        f.deps.stopEmptiesTheList()
+        f.rounds.afterPoll(Rows.answer(toReview: [try Rows.pull("Owner-A/Repo-A#8")]))
+        await ended(round)
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        #expect(f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]))
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.reviewSession == nil)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree) && f.trashed.count == 1)
+        #expect(f.writes.isEmpty && f.events.values.count == 1)
+        await f.end()
+    }
+
+    // The review request went. A clean copy goes to the Trash with its session deleted. One with a
+    // file in it stays with the session, and so does one whose session you're using.
+    @Test(arguments: ["clean", "file", "busy"])
+    func aRequestThatWentKeepsWork(_ kind: String) async throws {
+        let f = try await RoundFixture()
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        if kind == "file" {
+            try "mine\n".write(
+                toFile: f.worktree + "/mine.txt", atomically: false, encoding: .utf8)
+        }
+        if kind == "busy" { await f.show(.busy) }
+        for _ in 0..<2 {
+            f.rounds.afterPoll(Rows.answer(toReview: [try Rows.pull("Owner-A/Repo-A#8")]))
+            await waitUntil { f.rounds.drops[f.pr] == nil }
+        }
+        let goes = kind == "clean"
+        #expect(FileManager.default.fileExists(atPath: f.worktree) == !goes)
+        #expect((f.store.state.prs[f.pr]?.reviewSession == nil) == goes)
+        #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]) == goes)
+        #expect(f.trashed.count == (goes ? 1 : 0))
+        #expect(f.events.values.count == (kind == "busy" ? 0 : 1))
         await f.end()
     }
 }

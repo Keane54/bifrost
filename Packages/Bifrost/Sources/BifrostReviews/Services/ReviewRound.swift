@@ -140,7 +140,7 @@ final class ReviewRound {
         await sessions.remove(pr, .review)
         try checkHalt()
         let worktree = try await git { () async throws(RepoError) in
-            try await repos.prepareWorktree(pr, head: fetched.head, deletesOld: true)
+            try await repos.reviewWorktree(pr, head: fetched.head)
         }
         let token = UUID().uuidString.lowercased()
         let input = try await writeInput(
@@ -203,8 +203,9 @@ final class ReviewRound {
         return try await finish(input: input, session: id, startedAt: sessions.time - elapsed)
     }
 
-    // Steps 4 and 5: the end of the turn, the reset of the worktree, the check of the result and
-    // the pending review.
+    // Steps 4 and 5: the end of the turn, the check of the result and the pending review. The
+    // worktree stays as the session left it, as a file in it can be one that a person saved. The
+    // next review looks at it (RepoStore.reviewWorktree).
     private func finish(input: ReviewInput, session: String, startedAt: Duration)
         async throws(Stop) -> Ended
     {
@@ -229,15 +230,11 @@ final class ReviewRound {
             }
         } catch .timeout {
             await sessions.stop(id: session)
-            await repos.resetWorktree(pr)
             throw .failed(.timeout)
         } catch {
             try checkHalt()
-            await repos.resetWorktree(pr)
             throw .failed(.stopped)
         }
-        // The session can write any file of its worktree.
-        await repos.resetWorktree(pr)
         try checkHalt()
         guard let outcome = accepted else {
             let failure = await resultFailure(input: input)

@@ -392,7 +392,17 @@ package final class ReviewRounds {
                 : prState.reviewSession != nil
             if work { keys.insert(pr) }
         }
+        if !mine {
+            for pr in open where state.prs[pr]?.leftOutNoted == true || leftOutReads[pr] != nil {
+                leftOutReads[pr] = nil
+                store.change { $0.prs[pr]?.leftOutNoted = false }
+            }
+        }
         for pr in keys where !open.contains(pr) && drops[pr] == nil {
+            // A review copy that stayed gets its next look after the same wait as one of the user.
+            if !mine, let last = leftOutReads[pr], timeline.now() - last < WorkRule.readRetry {
+                continue
+            }
             // A round that posts, an own request or an Apply ends its writes first. The next poll
             // drops the PR.
             if state.prs[pr]?.round?.phase == .posting || ownRuns[pr] != nil
@@ -509,7 +519,7 @@ package final class ReviewRounds {
         return time
     }
 
-    // How the clean-up of the copy of a PR of the user ended.
+    // How the clean-up of the copy of a PR ended.
     private enum CopyEnd {
         // It's in the Trash, or there was none. rest: what the Event log line says after that.
         case gone(trash: String?, rest: String)
@@ -519,12 +529,14 @@ package final class ReviewRounds {
         case later
     }
 
-    // The clean-up of the copy and the session of a PR of the user. Nothing here is deleted before
+    // The clean-up of the copy and the session of a PR. Nothing here is deleted before
     // the copy is in the Trash (RepoStore.trashCopy). A copy with work stays with its session. The
     // list of the sessions is read right before the stop, and again when nobody can start a turn
     // in the copy any more, so a message that you type in between keeps both. away: false when
     // the PR came back during the waits.
-    private func endCopy(_ pr: PRKey, while away: @MainActor () -> Bool) async -> CopyEnd {
+    private func endCopy(
+        _ pr: PRKey, _ kind: PRSessionKind = .request, while away: @MainActor () -> Bool
+    ) async -> CopyEnd {
         await repos.finishMove(pr)
         let place = repos.layout.worktree(pr.repo, number: pr.number).plainPath
         func stays(_ work: CopyWork, at path: String? = nil) -> CopyEnd {
@@ -533,15 +545,15 @@ package final class ReviewRounds {
             return .stays(path: path ?? place, why: CopyTexts.work(work), files: files)
         }
         if let work = await repos.copyWork(pr) { return stays(work) }
-        guard await !sessions.inUseNow(pr, .request), away(), await sessions.end(pr, .request)
+        guard await !sessions.inUseNow(pr, kind), away(), await sessions.end(pr, kind)
         else { return .later }
         let moved = await repos.trashCopy(pr) {
-            await !sessions.inUseNow(pr, .request) && away()
+            await !sessions.inUseNow(pr, kind) && away()
         }
         var (trash, rest): (String?, String) = (nil, "")
         switch moved {
         case .noCopy:
-            guard await !sessions.inUseNow(pr, .request), away() else { return .later }
+            guard await !sessions.inUseNow(pr, kind), away() else { return .later }
         case .trashed(let name, let ignored):
             (trash, rest) = (CopyTexts.trash(name), CopyTexts.ignored(ignored))
         case .kept(let work?, let path): return stays(work, at: path)
@@ -551,7 +563,7 @@ package final class ReviewRounds {
         case .refused(let reason):
             return .stays(path: place, why: CopyTexts.refused(reason), files: false)
         }
-        await sessions.remove(pr, .request)
+        await sessions.remove(pr, kind)
         if let folder = await repos.clearInput(pr) { rest += CopyTexts.input(folder) }
         return .gone(trash: trash, rest: rest)
     }
@@ -1012,7 +1024,6 @@ package final class ReviewRounds {
         let items = chosen.isEmpty ? saved : chosen
         switch (queue.halt(of: pr), job.kind) {
         case (.userStop?, .review):
-            await repos.resetWorktree(pr)
             await fail(pr, .stopped)
         case (.userStop?, .request):
             await resetStopped(pr, .request)
@@ -1036,6 +1047,9 @@ package final class ReviewRounds {
             }
             changed()
         case (.requestGone?, .review):
+            // The agent still works, so it stops first. Without proof of that, the list still
+            // shows the session, and the drop keeps the copy.
+            if store.state.prs[pr]?.round?.sessionID != nil { _ = await sessions.end(pr, .review) }
             await drop(pr)
         case (.requestGone?, .request), (.requestGone?, .conflict), (.requestGone?, .ci):
             // With no proof that the session stopped, the agent can still write in the copy, so
@@ -1126,17 +1140,36 @@ package final class ReviewRounds {
         changed()
     }
 
-    // The request of the PR went: its review session, worktree, input folder and queue entry go,
-    // and its review fields clear. Nothing posts.
+    // The request of the PR went: its queue entry and its review fields go, and its copy and its
+    // review session, when the copy has no work (endCopy). Nothing posts. A copy that stays keeps
+    // its session, and a later poll looks at it again.
     private func drop(_ pr: PRKey) async {
-        await sessions.remove(pr, .review)
-        await repos.removePR(pr)
+        var kept: (path: String, why: String)?
+        var keeps = false
+        switch await endCopy(pr, .review, while: { true }) {
+        case .later: keeps = true
+        case .stays(let path, let why, _): (keeps, kept) = (true, (path, why))
+        case .gone(let trash, let rest):
+            if trash != nil || !rest.isEmpty {
+                let what = trash.map { "moved its copy to \($0)" } ?? "removed its session"
+                eventLine(
+                    "Reviews: \(pr.text) isn't waiting for your review any more, so Bifrost "
+                        + "\(what).\(rest)")
+            }
+        }
+        leftOutReads[pr] = keeps ? timeline.now() : nil
+        if let kept, store.state.prs[pr]?.leftOutNoted != true {
+            eventLine(
+                "Reviews: \(pr.text) isn't waiting for your review any more. Bifrost kept its copy "
+                    + "in \(CopyTexts.place(kept.path)), \(kept.why).")
+        }
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind == .review }
             guard var prState = state.prs[pr] else { return }
             prState.actedAt = nil
             prState.recommendation = nil
-            prState.reviewSession = nil
+            if !keeps { prState.reviewSession = nil }
+            prState.leftOutNoted = kept != nil || (keeps && prState.leftOutNoted)
             if prState.round == nil || prState.round?.kind == .review {
                 prState.round = nil
                 prState.lastError = nil

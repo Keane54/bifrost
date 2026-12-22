@@ -538,13 +538,21 @@ extension RepoStoreTests.Folders {
         #expect(try await f.store.inputFolder(pr).path(percentEncoded: false) == input)
         #expect(try FileManager.default.contentsOfDirectory(atPath: input).isEmpty)
         try "{}".write(toFile: input + "input.json", atomically: false, encoding: .utf8)
-        await f.store.removePR(pr)
+        // The fetch of a PR leaves this ref, and a copy counts as clean only with it.
+        try await f.setup(["update-ref", "refs/bifrost/pr/7", head.hex], in: f.clone(name))
+        let moved = await f.store.trashCopy(pr, confirm: { true })
+        guard case .trashed = moved else {
+            Issue.record("The copy stayed: \(moved)")
+            return
+        }
+        #expect(await f.store.clearInput(pr) == nil)
         #expect(!f.exists(worktree))
         #expect(!f.exists(input))
         #expect(!f.exists(GitPlace.adminFolder(pr, f.layout)))
         #expect(f.exists(f.clone(name) + ".git/HEAD"))
-        // A second removal finds nothing to remove.
-        await f.store.removePR(pr)
+        // A second time finds nothing.
+        #expect(await f.store.trashCopy(pr, confirm: { true }) == .noCopy)
+        #expect(await f.store.clearInput(pr) == nil)
     }
 
     // The round folder of a PR is made with mode 0700 and stays from round to round: each call
@@ -748,8 +756,8 @@ extension RepoStoreTests.Checks {
         #expect(await f.store.hasOwnCommit(pr))
     }
 
-    // The drop of a PR (removePR) follows the same rule: a folder that is not the clone's moves
-    // aside with its files, and a worktree of the clone goes.
+    // The clean-up of a PR (trashCopy) leaves a folder that isn't the clone's where it is, with its
+    // files.
     @Test func theDropOfAPRKeepsAFolderThatIsNotTheClones() async throws {
         let f = try RepoFixture()
         defer { f.folder.remove() }
@@ -760,23 +768,10 @@ extension RepoStoreTests.Checks {
         let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
         try "work\n".write(toFile: path + "mine.txt", atomically: false, encoding: .utf8)
         try FileManager.default.removeItem(atPath: GitPlace.adminFolder(pr, f.layout) + "/gitdir")
-        await f.store.removePR(pr)
-        let parent = (String(path.dropLast()) as NSString).deletingLastPathComponent
-        let aside = try FileManager.default.contentsOfDirectory(atPath: parent)
-            .filter { $0.contains("~kept-") }
-        let kept = try #require(aside.first)
-        #expect(!f.exists(path) && aside.count == 1)
-        #expect(
-            try String(contentsOfFile: parent + "/" + kept + "/mine.txt", encoding: .utf8)
-                == "work\n")
-        #expect(f.log.values.contains(.worktreeKeptAside(pr, path: parent + "/" + kept)))
-        // A worktree of the clone goes, with no folder kept.
-        let again = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
-        await f.store.removePR(pr)
-        #expect(!f.exists(again))
-        #expect(
-            try FileManager.default.contentsOfDirectory(atPath: parent)
-                .filter { $0.contains("~kept-") }.count == 1)
+        #expect(await f.store.trashCopy(pr, confirm: { true }) == .noCopy)
+        #expect(try String(contentsOfFile: path + "mine.txt", encoding: .utf8) == "work\n")
+        let trashed = try? FileManager.default.contentsOfDirectory(atPath: f.trash)
+        #expect((trashed ?? []).isEmpty && f.events.values.isEmpty)
     }
 
     // A file that the clean left (git status lists it as not tracked) is never kept: the
@@ -990,7 +985,7 @@ extension RepoStoreTests.Clones {
         let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
         _ = try await f.store.prepareWorktree(pr, head: head)
         _ = await f.store.resetWorktree(pr)
-        await f.store.removePR(pr)
+        _ = await f.store.trashCopy(pr, confirm: { true })
         #expect(!f.exists(marker))
     }
 
