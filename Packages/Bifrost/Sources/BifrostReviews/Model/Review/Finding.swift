@@ -11,7 +11,7 @@ package enum FindingKind: String, Sendable, Equatable {
 
 // The lines of a finding, a comment or a selection: one line, or a range from startLine to line on
 // one side.
-package struct FindingPlace: Sendable, Hashable, Codable {
+package struct FindingPlace: Sendable, Hashable {
     package var path: String
     package var line: Int
     package var side: DiffSide

@@ -3,9 +3,9 @@
 // box that closes, a quit or a crash has nothing of its own to lose.
 // - The text of a box that's still open is in here too, as not finished. It's never sent and never
 //   lost.
-// - A comment is anchored to the lines it's about, on the commit they were read at, with their
-//   text. A push doesn't move it by itself: you move the whole draft, and a comment whose lines
-//   have changed stays where it was until you've looked at it.
+// - A comment is anchored to the lines it's about, on the commits they were read at, with their
+//   text. Neither a push nor another target moves it by itself: you move the whole draft, and a
+//   comment whose lines have changed stays where it was until you've looked at it.
 // - A draft keeps what this Bifrost doesn't know, in each comment and reply too, and one that
 //   doesn't read stays as it is beside the others.
 import BifrostFoundation
@@ -91,19 +91,20 @@ package struct ReviewDraft: Sendable, Equatable {
         let to: Anchor
     }
 
-    // The comments whose lines aren't on the head: after a push all of them, and after Move draft
-    // the ones that are still to be placed by hand.
-    package func notPlaced(on head: CommitID) -> [DraftNote] {
-        comments.filter { $0.anchor.commit != head }
+    // The comments whose lines aren't surely the ones on the screen: after a push all of them,
+    // after a change of the merge base the ones on old lines, and after Move draft the ones that
+    // are still to be placed by hand. base: the merge base the diff starts from.
+    package func notPlaced(on head: CommitID, base: CommitID) -> [DraftNote] {
+        comments.filter { !$0.anchor.isPlaced(on: head, base: base) }
     }
 
-    // Look up where each of those comments goes on the head. find gives the anchor there, or nil
-    // when the lines have changed (CloneReader.move). An error gives no moves at all.
-    package func moves(to head: CommitID, _ find: (Anchor) async throws -> Anchor?) async throws
-        -> [Move]
-    {
+    // Look up where each of those comments goes. find gives the anchor there, or nil when the lines
+    // have changed (CloneReader.move). An error gives no moves at all.
+    package func moves(
+        to head: CommitID, base: CommitID, _ find: (Anchor) async throws -> Anchor?
+    ) async throws -> [Move] {
         var moves: [Move] = []
-        for note in notPlaced(on: head) {
+        for note in notPlaced(on: head, base: base) {
             guard let to = try await find(note.anchor) else { continue }
             moves.append(Move(id: note.id, from: note.anchor, to: to))
         }
@@ -113,15 +114,50 @@ package struct ReviewDraft: Sendable, Equatable {
     // Move the comments, and nothing else, so what you typed while the look-up ran stays. A comment
     // on the wrong line is public, so a place only counts when it holds the very same lines on the
     // same side, and a comment you placed yourself meanwhile stays there.
-    package mutating func move(_ moves: [Move], to head: CommitID) {
+    package mutating func move(_ moves: [Move], to head: CommitID, base: CommitID) {
         for move in moves {
             guard let index = comments.firstIndex(where: { $0.id == move.id }),
-                comments[index].anchor == move.from, move.to.commit == head,
+                comments[index].anchor == move.from, move.to.isPlaced(on: head, base: base),
                 move.to.text == move.from.text, move.to.place.side == move.from.place.side,
                 move.to.place.count == move.from.place.count
             else { continue }
             comments[index].anchor = move.to
         }
+    }
+
+    // MARK: - To read
+
+    // Everything in it as texts to copy, each comment with its place above it, for a PR that has no
+    // window to show it in.
+    package var texts: [String] {
+        let written =
+            [summary] + comments.filter { !$0.text.trimmed().isEmpty }.map(\.placed)
+            + replies.map(\.text)
+        var texts = written.filter { !$0.trimmed().isEmpty }
+        switch resolves.count {
+        case 0: break
+        case 1: texts.append("1 conversation to resolve")
+        case let count: texts.append("\(count) conversations to resolve")
+        }
+        if hasUnread { texts.append("Something only a newer Bifrost can read") }
+        return texts
+    }
+
+    // You deleted all that. What this Bifrost can't read stays, as you haven't seen it.
+    package mutating func delete() {
+        (comments, replies, summary, resolves) = ([], [], "", [])
+    }
+}
+
+extension DraftNote {
+    fileprivate var placed: String { "\(anchor.place.path) line \(anchor.place.line)\n\(text)" }
+}
+
+extension Anchor {
+    // Only old lines are lines of the merge base. A new line is one of the head, whatever that's
+    // compared with.
+    fileprivate func isPlaced(on head: CommitID, base: CommitID) -> Bool {
+        commit == head && (place.side == .right || self.base == base)
     }
 }
 
@@ -132,32 +168,13 @@ extension FindingPlace {
 
 // MARK: - The JSON
 
-// A part of the file that reads and writes itself as a JSON value, so it can keep the fields it
-// doesn't know.
-package protocol DraftPart: Codable {
-    init?(_ value: JSONValue)
-    var json: JSONValue { get }
-}
-
-extension DraftPart {
-    package init(from decoder: any Decoder) throws {
-        guard let part = try Self(JSONValue(from: decoder)) else {
-            throw DecodingError.dataCorrupted(
-                DecodingError.Context(
-                    codingPath: decoder.codingPath, debugDescription: "Not a part of a draft."))
-        }
-        self = part
-    }
-
-    package func encode(to encoder: any Encoder) throws { try json.encode(to: encoder) }
-}
-
-extension DraftNote: DraftPart {
+extension DraftNote {
     // The place and its lines have the names they have in a finding.
-    package init?(_ value: JSONValue) {
+    init?(_ value: JSONValue) {
         guard let fields = value.object,
             let id = fields["id"]?.string.flatMap(UUID.init(uuidString:)),
-            let commit = fields["commit"]?.commitID, let path = fields["path"]?.string,
+            let commit = fields["commit"]?.commitID, let base = fields["base"]?.commitID,
+            let path = fields["path"]?.string,
             let line = fields["line"]?.wholeNumber, line >= 1,
             let side = fields["side"]?.string.flatMap(DiffSide.init(rawValue:)),
             let lines = fields["lines"]?.string, let text = fields["text"]?.string,
@@ -169,7 +186,7 @@ extension DraftNote: DraftPart {
         self.init(
             id: id,
             anchor: Anchor(
-                commit: commit,
+                commit: commit, base: base,
                 place: FindingPlace(
                     path: path, line: line, side: side, startLine: start?.wholeNumber),
                 text: lines),
@@ -177,16 +194,16 @@ extension DraftNote: DraftPart {
         unknown = UnknownFields(
             fields,
             known: [
-                "id", "commit", "path", "line", "side", "startLine", "lines", "text", "finished",
-                "finding",
+                "id", "commit", "base", "path", "line", "side", "startLine", "lines", "text",
+                "finished", "finding",
             ])
     }
 
-    package var json: JSONValue {
+    var json: JSONValue {
         let place = anchor.place
         var fields: [String: JSONValue] = [
             "id": .string(id.uuidString.lowercased()), "commit": .string(anchor.commit.hex),
-            "path": .string(place.path), "line": .int(place.line),
+            "base": .string(anchor.base.hex), "path": .string(place.path), "line": .int(place.line),
             "side": .string(place.side.rawValue), "lines": .string(anchor.text),
             "text": .string(text), "finished": .bool(finished),
         ]
@@ -196,8 +213,8 @@ extension DraftNote: DraftPart {
     }
 }
 
-extension DraftReply: DraftPart {
-    package init?(_ value: JSONValue) {
+extension DraftReply {
+    init?(_ value: JSONValue) {
         guard let fields = value.object,
             let id = fields["id"]?.string.flatMap(UUID.init(uuidString:)),
             let conversation = fields["conversation"]?.nodeID,
@@ -210,7 +227,7 @@ extension DraftReply: DraftPart {
             fields, known: ["id", "conversation", "lastSeen", "text", "finished"])
     }
 
-    package var json: JSONValue {
+    var json: JSONValue {
         .object(
             unknown.merged(with: [
                 "id": .string(id.uuidString.lowercased()),
@@ -220,9 +237,9 @@ extension DraftReply: DraftPart {
     }
 }
 
-extension ReviewDraft: DraftPart {
+extension ReviewDraft {
     // nil when a part has another form than this Bifrost knows, as with the file itself.
-    package init?(_ value: JSONValue) {
+    init?(_ value: JSONValue) {
         guard let fields = value.object else { return nil }
         self.init()
         if let summary = fields["summary"] {
@@ -252,7 +269,7 @@ extension ReviewDraft: DraftPart {
         unknown = UnknownFields(fields, known: ["comments", "replies", "summary", "resolves"])
     }
 
-    package var json: JSONValue {
+    var json: JSONValue {
         var fields: [String: JSONValue] = [:]
         func put(_ name: String, _ items: [JSONValue]) {
             let all = unread[name, default: []] + items

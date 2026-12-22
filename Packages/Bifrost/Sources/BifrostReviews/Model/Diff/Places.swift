@@ -5,7 +5,7 @@ import Foundation
 
 // One line of a file, on one side. An unchanged line goes by its new side. The path is the file's
 // new one on both sides, as GitHub has it, and the old one only for a deleted file.
-package struct LinePlace: Sendable, Hashable, Codable {
+package struct LinePlace: Sendable, Hashable {
     package var path: String
     package var side: DiffSide
     package var line: Int
@@ -31,22 +31,26 @@ package struct LineMatch: Sendable, Hashable {
 
 // Lines that are saved with a comment. The text says what they were, so a push can never move a
 // comment to a line that only has the same number.
-package struct Anchor: Sendable, Equatable, Codable {
-    // The head the lines were read at. Old lines are the ones of its merge base.
+package struct Anchor: Sendable, Equatable {
+    // The head the lines were read at.
     package var commit: CommitID
+    // The merge base it was compared with. Old lines are lines of that one, and it can change while
+    // the head stays, as when the pull request gets another target.
+    package var base: CommitID
     package var place: FindingPlace
     // The lines without their endings, with a "\n" between them.
     package var text: String
 
-    package init(commit: CommitID, place: FindingPlace, text: String) {
+    package init(commit: CommitID, base: CommitID, place: FindingPlace, text: String) {
         self.commit = commit
+        self.base = base
         self.place = place
         self.text = text
     }
 }
 
 // A file you've viewed: its two blobs at that moment. The mark holds while the file has these two.
-package struct ViewedMark: Sendable, Equatable, Codable {
+package struct ViewedMark: Sendable, Equatable {
     package let old: String?
     package let new: String?
 

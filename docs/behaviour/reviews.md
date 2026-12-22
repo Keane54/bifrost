@@ -764,7 +764,7 @@ alone.
 | `runs` | The result of each review round, oldest first: its `id`, the `commit` it looked at, the `base` at that moment (its `branch` and all the `mergeBases`), the time, the verdict with its reason, the private note, the summary with your version of it (`editedSummary`), the findings, and whether you've `sent` a review of it |
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
-| `submission` | A review that may have reached GitHub, or that isn't there as you sent it: when you clicked, the account, the commit, and a list of `operations`, which holds one review for now, with its `state`, exactly what went, the IDs of the reviews you already had, and the ID GitHub gave it. The state `differs` without that ID means only you can settle it |
+| `submission` | What one click sent, or is still sending: when you clicked, the account, the commit, and a list of `operations`, each with its `state`, exactly what goes, what you already had there (`before`), and the ID GitHub gave it. A click in the Review panel makes a list of one review, and the state `differs` without that ID means only you can settle it. A submission of your draft has several (see "A submission") |
 | `goneSince` | When a poll first said that the PR has closed or left every list |
 
 A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced.
@@ -787,7 +787,7 @@ in, while the Review panel keeps its own edits with the result they belong to.
 
 | Field | What it holds |
 | --- | --- |
-| `comments` | Each comment's `id`, its text, whether it's `finished`, the `finding` it was made from if there was one, and its anchor: the `commit` its lines were read at, their path, line and side, and what they said (`lines`) |
+| `comments` | Each comment's `id`, its text, whether it's `finished`, the `finding` it was made from if there was one, and its anchor: the `commit` its lines were read at, the merge base that was compared with (`base`), their path, line and side, and what they said (`lines`) |
 | `replies` | Each reply's `id`, its `conversation`, the newest comment you'd seen there when you wrote it (`lastSeen`), its text and whether it's `finished` |
 | `summary` | The text of the review itself |
 | `resolves` | The conversations you've ticked to resolve. It's a list of its own, so a tick never changes a reply or anything else in the draft |
@@ -798,13 +798,65 @@ or to request changes isn't in the file at all, so after a restart you choose it
 
 A push doesn't move your comments, as a comment that ends up on the wrong line is public. Each one
 stays on the commit you wrote it on until you move the draft, which moves all of them at once
-(`ReviewDraft.move`). A comment only goes to a place that holds exactly the same lines on the same
-side of the diff. The others stay where they were, for you to place by hand, and so does everything
-you typed while Bifrost was looking.
+(`ReviewDraft.move`). A comment on an old line also needs moving when the merge base changes, for
+example because the PR has another target now, since the same line number is then a line of another
+version. A comment only goes to a place that holds exactly the same lines on the same side of the
+diff. The others stay where they were, for you to place by hand, and so does everything you typed
+while Bifrost was looking.
 
-A comment, a reply or a tick that this Bifrost can't read stays in the file beside the others. A
-draft of a form it doesn't know at all makes the whole file unreadable, as below, but an odd viewed
-mark or place only counts as missing, since you never typed those.
+A comment, a reply or a tick that this Bifrost can't read stays in the file beside the others, and
+an odd viewed mark or place only counts as missing, since you never typed those. A draft of a form
+it doesn't know at all counts as one of a newer Bifrost, so the file stays where it is, as below.
+Whoever changes the form of a field raises `version`, so that every Bifrost before it does the same.
+
+#### A submission
+
+A submission of your draft is one list of writes, with the text of each frozen when you click
+(`SubmissionList`). For now only its rules are there: nothing in Bifrost makes or sends one yet, and
+the Review panel still sends its own reviews.
+
+The list always has the same order. A push of fixes goes first, so no reply says "fixed" before the
+fix is there. Then comes each reply, followed by the resolve you ticked for that conversation, and
+the ticks that have no reply. The review with its decision is next, so an approval never goes before
+the answers under it, and asking people to look again is last. Anything that isn't finished stays
+behind, and so does a tick on a conversation whose reply is still in an open box.
+
+| `state` | What it means |
+| --- | --- |
+| `notSent` | It hasn't gone. One that GitHub refused has GitHub's words with it (`reason`) |
+| `sent` | On its way. After a restart it means Bifrost can't be sure |
+| `hidden` | GitHub put the reply in your pending review, so only you can see it |
+| `differs` | GitHub has something else than what was sent, and only you can say whether that's it |
+| `confirmed` | It's on GitHub |
+
+It goes from the top and stops at the first one that isn't confirmed. That one is saved as `sent`
+before the write, so a crash leaves a doubt and never a second copy, and it leaves the draft in the
+save that confirms it. Until then the draft still has it, though locked, so taking one out of the
+list loses nothing. A reply that you take out takes its resolve along. After a restart nothing goes
+until you click again.
+
+One in doubt never goes again by itself. A read looks for it: a reply by its conversation, your
+account, its text and what was there before, a review by its content, and a resolve by whether the
+conversation is resolved. It only counts as not sent after two complete reads without it, half a
+minute apart, and a read that failed or was cut counts for nothing. If GitHub has a new comment of
+yours with other words that was edited, it can be this one, so you decide.
+
+Before the first write of a click everything that's left is checked against one fresh read, and
+before each further one only that one is (`SubmissionChecks`). The account, the PR and its state
+have to be right, with no pending review of yours, and each conversation open with nothing new in
+it. A review also needs the same commit, the same target and no review of yours that the list didn't
+know, and one with a comment on an old line needs the same merge base. Whatever wasn't read holds
+it.
+
+An approval needs a comparison that was on the screen for just this commit and this target, with one
+merge base. When the target has moved on since, it still goes if Git finds the same merge base again
+and the target's old tip in its history. CI has to have passed on the commit. The comparison is
+never saved, so after a restart an approval needs a new look, and a comment never needs one. A draft
+with something in it that only a newer Bifrost can read can't go with an approval, as you couldn't
+see what it leaves out.
+
+A list with something in it that this Bifrost doesn't know, or in another order, sends nothing and
+stays as it is.
 
 #### Files Bifrost can't use
 

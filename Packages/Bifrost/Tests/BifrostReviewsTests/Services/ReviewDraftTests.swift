@@ -43,13 +43,13 @@ struct ReviewDraftTests {
 
     private func note(
         _ text: String, line: Int = 12, startLine: Int? = nil, lines: String = "let two = 3",
-        commit: String = ReviewData.headHex, finished: Bool = true
+        side: DiffSide = .right, finished: Bool = true
     ) throws -> DraftNote {
         DraftNote(
             anchor: Anchor(
-                commit: try ReviewData.commit(commit),
+                commit: try ReviewData.commit(), base: try ReviewData.commit(ReviewData.baseHex),
                 place: FindingPlace(
-                    path: "src/a.swift", line: line, side: .right, startLine: startLine),
+                    path: "src/a.swift", line: line, side: side, startLine: startLine),
                 text: lines),
             text: text, finished: finished)
     }
@@ -105,9 +105,6 @@ struct ReviewDraftTests {
         let next = try await open()
         #expect(next.files[pr] == saved && next.files[pr].draft.comments == [box, done])
         #expect(next.files[pr].place?.line == 3 && next.files[pr].viewed.count == 2)
-        // The parts are Codable too, in the form of the file.
-        let data = try JSONEncoder().encode(saved.draft)
-        #expect(try JSONDecoder().decode(ReviewDraft.self, from: data) == saved.draft)
         // Which decision you'd take isn't in the file, so a restart never has one ready to go.
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(!text.contains("verdict") && !text.contains("APPROVE"))
@@ -185,8 +182,9 @@ struct ReviewDraftTests {
     @Test func whatThisBifrostDoesNotKnowStays() async throws {
         let commit = ReviewData.headHex
         let known = """
-            {"id": "6f1f0c1e-9a0b-4b0e-8a55-0a4f3f0d2c11", "commit": "\(commit)", "path": "a.swift",
-             "line": 4, "side": "RIGHT", "lines": "x", "text": "One.", "finished": true, "new": 1}
+            {"id": "6f1f0c1e-9a0b-4b0e-8a55-0a4f3f0d2c11", "commit": "\(commit)",
+             "base": "\(commit)", "path": "a.swift", "line": 4, "side": "RIGHT",
+             "lines": "x", "text": "One.", "finished": true, "new": 1}
             """
         let odd = "{\"id\": \"later\", \"text\": \"Two.\"}"
         let reply = """
@@ -237,12 +235,22 @@ struct ReviewDraftTests {
         folder.remove()
     }
 
-    // A draft in a form this Bifrost doesn't know at all isn't guessed at: the file moves aside
-    // whole, as any other that doesn't read. Marks and places are only that, so they don't.
-    @Test func aDraftOfAnotherFormIsKeptAside() throws {
+    // A draft in a form this Bifrost doesn't know at all isn't guessed at. The file stays where it
+    // is with nothing written over it, for the Bifrost that knows it. Marks and places are only
+    // that, so they don't cost the file.
+    @Test func aDraftOfAnotherFormIsLeftAlone() async throws {
         for draft in ["3", "{\"comments\": 3}", "{\"summary\": 1}", "{\"resolves\": \"x\"}"] {
-            let data = Data("{\"version\": 1, \"draft\": \(draft)}".utf8)
-            #expect(SavedReview.read(data) == .unreadable)
+            let text = "{\"version\": 1, \"earlier\": [\"Old.\"], \"draft\": \(draft)}"
+            #expect(SavedReview.read(Data(text.utf8)) == .later)
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+            let store = try await open()
+            #expect(store.files.shut(pr) == .later && store.files.unreadable(pr) == nil)
+            store.files.type(pr) { $0.draft.summary = "Mine." }
+            #expect(await !store.files.save(pr) { $0.draft.summary = "Mine." })
+            await ended(store.close())
+            #expect(try String(contentsOf: file, encoding: .utf8) == text)
         }
         let odd = Data("{\"version\": 1, \"viewed\": 3, \"place\": 4}".utf8)
         guard case .review(let review) = SavedReview.read(odd) else {
@@ -251,6 +259,7 @@ struct ReviewDraftTests {
         }
         let json = review.json(pr).object
         #expect(json?["viewed"] == 3 && json?["place"] == 4)
+        folder.remove()
     }
 
     // A PR that's gone keeps its file while there's something of yours in the draft. Files you've
@@ -277,13 +286,35 @@ struct ReviewDraftTests {
         }
     }
 
+    // What a PR with no window shows of its draft: all you wrote, and that there's more. Deleting
+    // it leaves what you couldn't see.
+    @Test func theDraftReadsAsTexts() throws {
+        let thread = try ReviewData.node("PRRT_1")
+        let later: JSONValue = ["comments": [["id": "later"]], "resolves": ["PRRT_2"]]
+        var draft = try #require(ReviewDraft(later))
+        draft.comments = [try note("Use `<`."), try note(" ", finished: false)]
+        draft.replies = [
+            DraftReply(conversation: thread, lastSeen: thread, text: "Yes.", finished: false)
+        ]
+        draft.summary = "Two points."
+        #expect(
+            draft.texts == [
+                "Two points.", "src/a.swift line 12\nUse `<`.", "Yes.",
+                "1 conversation to resolve", "Something only a newer Bifrost can read",
+            ])
+        draft.delete()
+        #expect(draft.texts == ["Something only a newer Bifrost can read"] && !draft.isSpent)
+        #expect(draft.json == ["comments": [["id": "later"]]])
+    }
+
     // MARK: - After a push
 
-    // Fifty comments on a file of 400 lines, and a push that adds, removes and changes lines all
-    // over it. The look-up here answers with whatever is on the old line number when the lines
-    // themselves have gone, which is the mistake that would put a comment on somebody else's line.
-    // Each comment ends on its own lines or stays where it was, and what's typed meanwhile stays.
-    // Telling two lines apart that read the same is up to the look-up (CloneReader.move).
+    // Fifty comments on a file of 400 lines, ten of them on old lines, and a push with another
+    // merge base that adds, removes and changes lines all over both sides. The look-up here
+    // answers with whatever is on the old line number when the lines themselves have gone, which
+    // is the mistake that would put a comment on somebody else's line. Each comment ends on its
+    // own lines or stays where it was, and what's typed meanwhile stays. Telling two lines apart
+    // that read the same is up to the look-up (CloneReader.move).
     @Test func fiftyCommentsMoveOverAPush() async throws {
         // Each line has a number of its own, so two that read the same can still be told apart.
         struct Line { var own: Int, text: String }
@@ -296,6 +327,7 @@ struct ReviewDraftTests {
         }
         let new = pushed
         let head = try ReviewData.commit(ReviewData.oldHex)
+        let base = try ReviewData.commit(String(repeating: "d", count: 40))
         func text(_ lines: ArraySlice<Line>) -> String {
             lines.map(\.text).joined(separator: "\n")
         }
@@ -304,7 +336,7 @@ struct ReviewDraftTests {
             let first = index % 3 == 0 ? last - 2 : last
             return try note(
                 "Comment \(index)", line: last + 1, startLine: first == last ? nil : first + 1,
-                lines: text(old[first...last]))
+                lines: text(old[first...last]), side: index % 5 == 0 ? .left : .right)
         }
         // The lines of a comment, by the numbers of their own.
         func own(_ note: DraftNote, in lines: [Line]) -> [Int] {
@@ -318,17 +350,18 @@ struct ReviewDraftTests {
             let last = new.firstIndex { $0.own == wanted } ?? place.line - 1
             guard last >= count else { return nil }
             (place.line, place.startLine) = (last + 1, count == 0 ? nil : last + 1 - count)
-            return Anchor(commit: head, place: place, text: text(new[(last - count)...last]))
+            return Anchor(
+                commit: head, base: base, place: place, text: text(new[(last - count)...last]))
         }
         let store = try await open()
         #expect(await store.files.save(pr) { $0.draft.comments = notes })
-        let moves = try await store.files[pr].draft.moves(to: head, find)
+        let moves = try await store.files[pr].draft.moves(to: head, base: base, find)
         store.files.type(pr) { $0.draft.comments[1].text = "Typed meanwhile" }
-        #expect(await store.files.save(pr) { $0.draft.move(moves, to: head) })
+        #expect(await store.files.save(pr) { $0.draft.move(moves, to: head, base: base) })
         await ended(store.close())
         let draft = try #require(try onDisk()).draft
         #expect(draft.comments.count == 50 && draft.comments[1].text == "Typed meanwhile")
-        let left = Set(draft.notPlaced(on: head).map(\.id))
+        let left = Set(draft.notPlaced(on: head, base: base).map(\.id))
         for (before, after) in zip(notes, draft.comments) {
             let lines = own(before, in: old)
             // The same lines, still in one piece.
@@ -346,10 +379,37 @@ struct ReviewDraftTests {
         folder.remove()
     }
 
+    // Another target can change the merge base and leave the head. Old lines are then lines of
+    // another version, so a comment there has to be placed again, and one on a new line hasn't
+    // moved.
+    @Test func anotherMergeBaseUnplacesOldLines() async throws {
+        let (head, old) = (try ReviewData.commit(), try ReviewData.commit(ReviewData.baseHex))
+        let base = try ReviewData.commit(ReviewData.oldHex)
+        var draft = ReviewDraft()
+        draft.comments = [
+            try note("Old", line: 40, lines: "}", side: .left), try note("New", line: 40),
+        ]
+        #expect(draft.notPlaced(on: head, base: old).isEmpty)
+        #expect(draft.notPlaced(on: head, base: base).map(\.text) == ["Old"])
+        // An answer for the merge base of before is no place.
+        let stale = try await draft.moves(to: head, base: base) { $0 }
+        draft.move(stale, to: head, base: base)
+        #expect(stale.count == 1 && draft.notPlaced(on: head, base: base).count == 1)
+        let moves = try await draft.moves(to: head, base: base) { anchor in
+            var anchor = anchor
+            (anchor.base, anchor.place.line) = (base, 52)
+            return anchor
+        }
+        draft.move(moves, to: head, base: base)
+        #expect(draft.notPlaced(on: head, base: base).isEmpty)
+        #expect(draft.comments.map(\.anchor.place.line) == [52, 40])
+    }
+
     // A place on the other side, on another commit or with fewer lines is never taken, nor is one
     // for a comment you've placed yourself since. An error while looking moves nothing.
     @Test func onlyTheSameLinesTakeAComment() async throws {
         let head = try ReviewData.commit(ReviewData.oldHex)
+        let base = try ReviewData.commit(ReviewData.baseHex)
         var draft = ReviewDraft()
         draft.comments = [try note("One.", line: 12, startLine: 11, lines: "a\nb")]
         let from = draft.comments[0].anchor
@@ -362,21 +422,21 @@ struct ReviewDraftTests {
         for change in changes {
             var bad = good
             change(&bad)
-            let moves = try await draft.moves(to: head) { _ in bad }
+            let moves = try await draft.moves(to: head, base: base) { _ in bad }
             var moved = draft
-            moved.move(moves, to: head)
-            #expect(moved == draft && moved.notPlaced(on: head).count == 1)
+            moved.move(moves, to: head, base: base)
+            #expect(moved == draft && moved.notPlaced(on: head, base: base).count == 1)
         }
-        let moves = try await draft.moves(to: head) { _ in good }
+        let moves = try await draft.moves(to: head, base: base) { _ in good }
         var placed = draft
         placed.comments[0].anchor.place.line = 30
         let before = placed
-        placed.move(moves, to: head)
+        placed.move(moves, to: head, base: base)
         #expect(placed == before)
-        draft.move(moves, to: head)
-        #expect(draft.comments[0].anchor == good && draft.notPlaced(on: head).isEmpty)
+        draft.move(moves, to: head, base: base)
+        #expect(draft.comments[0].anchor == good && draft.notPlaced(on: head, base: base).isEmpty)
         await #expect(throws: GitHubError.timedOut) {
-            _ = try await before.moves(to: head) { _ in throw GitHubError.timedOut }
+            _ = try await before.moves(to: head, base: base) { _ in throw GitHubError.timedOut }
         }
     }
 }

@@ -1,0 +1,311 @@
+// The checks of a submission (docs/behaviour/reviews.md, "A submission"): what stops it before a
+// write, and what a read says about a write that got no answer. They only judge what was read.
+// "Not known" is never a yes: something that wasn't read, or not all of it, holds the write, and
+// leaves one in doubt where it is.
+import BifrostFoundation
+import Foundation
+
+// MARK: - Before a write
+
+// How a conversation stands just before a write into it.
+package enum ConversationStanding: Sendable, Equatable {
+    case open
+    case resolved
+    // Somebody wrote there after the comment you'd seen.
+    case newComment
+    case gone
+    case notKnown
+}
+
+// What one complete read says just before a write.
+package struct SubmissionReading: Sendable, Equatable {
+    package var fresh: FreshPR
+    // The target's newest commit, or nil when it isn't known.
+    package var tip: CommitID?
+    // The merge bases with that tip, by Git, and whether the tip in the look is still in the
+    // target's history. nil: Git couldn't tell, or nobody asked it. An approval only needs these
+    // when the tip isn't the one in the look, and a review with comments on old lines always needs
+    // the first.
+    package var bases: FullBases?
+    package var isOnTop: Bool?
+    // The IDs of your finished reviews, without the ones that only hold replies. nil: not read.
+    package var reviews: [String]?
+    package var conversations: [NodeID: ConversationStanding]
+
+    package init(
+        fresh: FreshPR, tip: CommitID?, bases: FullBases? = nil, isOnTop: Bool? = nil,
+        reviews: [String]?,
+        conversations: [NodeID: ConversationStanding] = [:]
+    ) {
+        self.fresh = fresh
+        self.tip = tip
+        self.bases = bases
+        self.isOnTop = isOnTop
+        self.reviews = reviews
+        self.conversations = conversations
+    }
+}
+
+// Why the next write doesn't go. It stays not sent, and so does everything after it.
+package enum SubmissionHold: Error, Sendable, Equatable {
+    case otherPR, otherAccount, closed, ownPR
+    case pendingReview
+    case newCommit(CommitID)
+    // The pull request is for another branch now.
+    case targetChanged(String)
+    // The target has the same name and another history.
+    case targetRewritten
+    // The target moved on, and the merge base with it, so the changes aren't the ones you saw.
+    case basesChanged
+    case targetNotKnown
+    case severalBases
+    // No comparison of this commit with this target has been on the screen since Bifrost started.
+    case notLooked
+    // A review of yours that wasn't there when the sheet opened, or nil when they weren't read.
+    case otherReview(String?)
+    case conversation(NodeID, ConversationStanding)
+    // The checks don't let the approval go, or it's there already.
+    case approval(ApproveRefusal)
+}
+
+extension Submission {
+    // Before the first write of a click everything that's left is checked, so a stop halfway takes
+    // something that happened in those seconds. Before each further one only that one is.
+    package enum CheckScope: Sendable {
+        case everything, next
+    }
+
+    // Why nothing may go now, or nil. look: the comparison that's on the screen, nil when there's
+    // none.
+    package func hold(
+        _ reading: SubmissionReading, of pr: PRKey, _ scope: CheckScope, look: FullBases?
+    ) -> SubmissionHold? {
+        let fresh = reading.fresh
+        if fresh.key != pr { return .otherPR }
+        if fresh.account.lowercased() != account.lowercased() { return .otherAccount }
+        if fresh.state != .open { return .closed }
+        // GitHub would put a reply in it, where nobody else sees it.
+        if fresh.pending != nil { return .pendingReview }
+        let left = operations.filter { $0.state != .confirmed }
+        for operation in scope == .next ? Array(left.prefix(1)) : left {
+            let hold: SubmissionHold? =
+                switch operation.content {
+                case .reply(let reply): conversationHold(reply.conversation, reading)
+                // Somebody else may have resolved it, and then there's nothing to do.
+                case .resolve(let id) where reading.conversations[id] == .resolved: nil
+                case .resolve(let id): conversationHold(id, reading)
+                case .push, .review: commitHold(operation, reading, look: look)
+                case .request, nil: nil
+                }
+            if let hold { return hold }
+        }
+        return nil
+    }
+
+    private func conversationHold(
+        _ id: NodeID, _ reading: SubmissionReading
+    ) -> SubmissionHold? {
+        let standing = reading.conversations[id] ?? .notKnown
+        return standing == .open ? nil : .conversation(id, standing)
+    }
+
+    // The checks of the push and of the review, which both name a commit.
+    private func commitHold(
+        _ operation: Operation, _ reading: SubmissionReading, look: FullBases?
+    ) -> SubmissionHold? {
+        let fresh = reading.fresh
+        // Until the push of this list has gone, the head is the commit it goes on.
+        let head =
+            operations.lazy.compactMap { operation -> CommitID? in
+                guard case .push(let from, _)? = operation.content else { return nil }
+                return operation.state == .confirmed ? nil : from
+            }.first ?? commit
+        if fresh.headSHA != head { return .newCommit(fresh.headSHA) }
+        guard let target else { return .targetNotKnown }
+        if fresh.target != target { return .targetChanged(fresh.target) }
+        guard case .review(let review)? = operation.content else { return nil }
+        guard let reviews = reading.reviews else { return .otherReview(nil) }
+        if let other = reviews.first(where: { !known.contains($0) }) { return .otherReview(other) }
+        // Old lines are lines of the merge base, so with another one they'd be other lines.
+        if review.comments.contains(where: { $0.side == .left }) {
+            guard let bases = mergeBases(reading), let base else { return .targetNotKnown }
+            if bases.first != base { return .basesChanged }
+        }
+        if review.verdict == .comment { return nil }
+        if fresh.author.lowercased() == account.lowercased() { return .ownPR }
+        return review.verdict == .approve ? approvalHold(reading, look: look) : nil
+    }
+
+    // The merge bases of the commit with the target as it is now, or nil when they aren't known.
+    private func mergeBases(_ reading: SubmissionReading) -> [CommitID]? {
+        guard let tip = reading.tip, let bases = reading.bases, bases.head == commit,
+            bases.tip == tip, bases.base.branch == target
+        else { return nil }
+        return bases.base.mergeBases
+    }
+
+    // An approval says that this commit may go into that branch, so it needs a look at just that,
+    // which still holds now, and an explicit pass of CI.
+    private func approvalHold(
+        _ reading: SubmissionReading, look: FullBases?
+    ) -> SubmissionHold? {
+        let fresh = reading.fresh
+        guard let look, look.head == commit, look.base.branch == target else { return .notLooked }
+        // No one diff tells the truth with more than one.
+        if look.base.mergeBases.count > 1 { return .severalBases }
+        guard look.base.mergeBases.count == 1, let tip = reading.tip else {
+            return .targetNotKnown
+        }
+        if tip != look.tip {
+            guard let bases = mergeBases(reading), let isOnTop = reading.isOnTop else {
+                return .targetNotKnown
+            }
+            if !isOnTop { return .targetRewritten }
+            if bases != look.base.mergeBases { return .basesChanged }
+        }
+        if let refusal = ApproveGuard.checksRefusal(fresh) { return .approval(refusal) }
+        return ToReviewRules.approvedOnHead(fresh.opinions, head: fresh.headSHA.hex)
+            ? .approval(.alreadyApproved) : nil
+    }
+}
+
+// MARK: - After a write with no answer
+
+// A conversation as one read gives it.
+package struct ConversationNow: Sendable, Equatable {
+    package struct Comment: Sendable, Equatable {
+        package var id: String
+        package var author: String
+        package var text: String
+        // nil when GitHub doesn't say.
+        package var isEdited: Bool?
+        // False in your pending review, where only you see it.
+        package var isVisible: Bool?
+
+        package init(
+            id: String, author: String, text: String, isEdited: Bool? = false,
+            isVisible: Bool? = true
+        ) {
+            self.id = id
+            self.author = author
+            self.text = text
+            self.isEdited = isEdited
+            self.isVisible = isVisible
+        }
+    }
+
+    package var isResolved: Bool?
+    // The newest ones, oldest first. isWhole: from the first one on.
+    package var comments: [Comment]
+    package var isWhole: Bool
+
+    package init(isResolved: Bool?, comments: [Comment], isWhole: Bool) {
+        self.isResolved = isResolved
+        self.comments = comments
+        self.isWhole = isWhole
+    }
+}
+
+// What one read says of an operation in doubt.
+package enum SubmissionSight: Sendable, Equatable {
+    case there(String?)
+    case hidden(String)
+    // Something of yours is new there that isn't it, but could be it with other words.
+    case changed
+    // The read was complete, and it isn't there.
+    case missing
+    // The conversation has gone, so it isn't there and can't go again.
+    case gone
+    case notKnown
+
+    // A reply is a comment of yours in that conversation that wasn't there before, with the same
+    // text. Several of them count as one: the words are there. now: nil when the read failed.
+    package static func reply(
+        _ operation: Submission.Operation, by account: String, in now: ConversationNow?
+    ) -> SubmissionSight {
+        guard case .reply(let reply)? = operation.content, let now else { return .notKnown }
+        // It got an ID when it fell into your pending review, so only that one is it.
+        if let id = operation.githubID {
+            guard let comment = now.comments.first(where: { $0.id == id }) else {
+                return now.isWhole ? .missing : .notKnown
+            }
+            guard let isVisible = comment.isVisible else { return .notKnown }
+            return isVisible ? .there(id) : .hidden(id)
+        }
+        let new = now.comments.filter {
+            $0.author.lowercased() == account.lowercased() && !operation.before.contains($0.id)
+        }
+        let text = OwnReview.plain(reply.text)
+        let same = new.filter { OwnReview.plain($0.text) == text }
+        if let visible = same.first(where: { $0.isVisible == true }) { return .there(visible.id) }
+        if let first = same.first {
+            return first.isVisible == nil ? .notKnown : .hidden(first.id)
+        }
+        // Somewhere it has to meet what was there before, or it may be further back.
+        guard now.isWhole || now.comments.contains(where: { operation.before.contains($0.id) })
+        else { return .notKnown }
+        return new.allSatisfy { $0.isEdited == false } ? .missing : .changed
+    }
+
+    // Doing a resolve twice does no harm, so how the conversation stands is the whole answer.
+    package static func resolve(_ now: ConversationNow?) -> SubmissionSight {
+        guard let isResolved = now?.isResolved else { return .notKnown }
+        return isResolved ? .there(nil) : .missing
+    }
+
+    // A review, by the rules ReviewWrites has for one of a run. A review that only holds replies
+    // is never it, and this list has just sent some. reviews: nil when the read failed. limit: the
+    // most a read gives.
+    package static func review(
+        _ operation: Submission.Operation, on commit: CommitID, in reviews: [OwnReview]?,
+        limit: Int
+    ) -> SubmissionSight {
+        guard case .review(let sent)? = operation.content, let reviews else { return .notKnown }
+        let new = reviews.filter { !operation.before.contains($0.id) }
+        let whole = new.filter { !$0.isReply }
+        let matches = whole.map { $0.matches(sent, on: commit) }
+        if let found = matches.firstIndex(of: true) { return .there(whole[found].id) }
+        // One whose comments didn't all come can be it.
+        if matches.contains(nil) { return .notKnown }
+        // With only new ones in a full read, the one that was sent can be behind them.
+        if reviews.count >= limit && new.count == reviews.count { return .notKnown }
+        return whole.contains { $0.mayBeSent(on: commit) } ? .changed : .missing
+    }
+}
+
+// GitHub can take a moment to show what it has, so "missing" is only believed after two complete
+// reads at least half a minute apart, the first no sooner than that after the write. It's in memory
+// only: after a restart the two reads start again.
+package struct EmptyReads: Sendable {
+    private var first: (operation: String, sentAt: Date, at: Date)?
+
+    package init() {}
+
+    // What the read that started at the time settles, or nil while it settles nothing.
+    package mutating func outcome(
+        of sight: SubmissionSight, for operation: Submission.Operation, at time: Date
+    ) -> SubmissionOutcome? {
+        if sight != .missing { first = nil }
+        switch sight {
+        case .there(let id): return .there(id)
+        case .hidden(let id): return .hidden(id)
+        case .changed: return .differs(nil)
+        case .gone: return .missing
+        case .notKnown: return nil
+        case .missing: break
+        }
+        // A resolve can go again without harm.
+        if case .resolve? = operation.content { return .missing }
+        // One that was found before it was sent has no time of its own.
+        let sentAt = operation.sentAt ?? .distantPast
+        guard time.timeIntervalSince(sentAt) >= Submission.settleTime else { return nil }
+        guard let earlier = first, earlier.operation == operation.id, earlier.sentAt == sentAt
+        else {
+            first = (operation.id, sentAt, time)
+            return nil
+        }
+        guard time.timeIntervalSince(earlier.at) >= Submission.settleTime else { return nil }
+        first = nil
+        return .missing
+    }
+}
