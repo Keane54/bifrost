@@ -211,7 +211,7 @@ struct SlackServiceTests {
         cores.record(core)
         defer { core.stopAll() }
         let hearing = LossHearing()
-        core.lifecycle.append(hearing)
+        core.listener = hearing
         func module(_ id: String, asks: ModulePermission) -> ModuleEntry {
             let manifest = ModuleManifest(
                 id: id, name: "Demo", framework: 1,

@@ -161,11 +161,10 @@ struct ManifestTests {
         #expect(plain?.suggests == nil)
     }
 
-    // A list longer than the permissions there are ends in an unknown id, so only the count
-    // check, which comes first, gives badPermissions for that row.
+    // The list of 33 names nothing this Bifrost knows, so only the count check, which comes
+    // first, gives badPermissions for that row.
     @Test func eachBadPermissionsListIsRefused() {
         let emoji = String(repeating: "\u{1F600}", count: 100)
-        let all = ModulePermission.allCases.map(\.rawValue)
         let rows: [(String, String)] = [
             ("not an array", #"{"id":"notify","reason":"To help."}"#),
             ("null", "null"),
@@ -181,7 +180,7 @@ struct ManifestTests {
             ("a reason of spaces", asks(["notify"], reason: "   ")),
             ("a reason of U+3000", asks(["notify"], reason: #"\u3000"#)),
             ("a reason of U+2800", asks(["notify"], reason: #" \u2800 "#)),
-            ("ten entries", asks(all + ["calendar-read"])),
+            ("33 entries", asks((1...33).map { "later-\($0)" })),
             ("llm-jobs-auto without llm-jobs", asks(["notify", "llm-jobs-auto"])),
         ]
         for (label, list) in rows {
@@ -413,8 +412,10 @@ struct ManifestTests {
                 == "This module was built for an older version of Bifrost.")
         #expect(
             ManifestRefusal.badPermissions.text
-                == "bifrost-module.json needs each permission declared, with a known id, and a "
-                + "reason of 1-200 characters. llm-jobs-auto needs llm-jobs too.")
+                == "bifrost-module.json needs up to 32 permissions, each declared once, with a "
+                + "known id, a reason of 1-200 characters, and optional only ever true. "
+                + "llm-jobs-auto needs llm-jobs too, and can't need it when llm-jobs is "
+                + "optional.")
         #expect(
             ManifestRefusal.badSuggests.text
                 == "bifrost-module.json suggests only supports opus, sonnet or haiku models, with "
@@ -457,11 +458,8 @@ struct ManifestTests {
     // whose entries come back as whole numbers. The table's texts are the ones both give, word for
     // word, each in pieces so no line of the file gets too long, with the path in place of {path}.
     @Test func requiresTakesWhatTheSharedCasesSay() throws {
-        let file = try Repo.root()
-            .appending(path: "modules/framework/test/fixtures/manifest-requires-cases.json")
-        let table = try JSONDecoder().decode(WireValue.self, from: Data(contentsOf: file))
-        guard case .object(let top) = table, case .array(let cases)? = top["cases"],
-            case .object(let texts)? = top["texts"]
+        let table = try ManifestCases.table()
+        guard case .array(let cases)? = table["cases"], case .object(let texts)? = table["texts"]
         else {
             Issue.record("manifest-requires-cases.json has no cases or no texts")
             return

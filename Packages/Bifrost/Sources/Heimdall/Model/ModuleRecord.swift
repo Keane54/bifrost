@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostSessions
 
 // What Heimdall keeps for one module in heimdall.json: what the user allowed, the suggestion for
@@ -20,6 +21,8 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
     // nil until the user allows open-links, and [] once they've allowed one that names no host,
     // so every link asks. A host here counts only while the manifest still names it.
     package var hosts: [String]?
+    // The fields only a later Bifrost knows, which each save writes back.
+    private(set) var unknown: UnknownFields
 
     package init(
         grants: ModuleGrants = ModuleGrants(), suggests: JobSuggestion? = nil,
@@ -34,6 +37,7 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         self.jobsToday = jobsToday
         self.channels = channels
         self.hosts = hosts
+        unknown = UnknownFields()
     }
 
     // The jobs it started on that day, so the count starts again from nothing on a new day.
@@ -74,6 +78,29 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         return (manifest.linkHosts ?? []).filter(allowed.contains)
     }
 
+    // The part of the record that says what the module may do.
+    struct Reach: Equatable {
+        let allowed: Set<ModulePermission>
+        let unknown: Set<String>
+        let channels: Set<String>
+        let hosts: Set<String>
+
+        // The permissions this has less of than the other did, and whether there's less of
+        // anything at all, as an id only a later Bifrost knows can go too.
+        func lost(since other: Reach) -> (permissions: Set<ModulePermission>, any: Bool) {
+            var permissions = other.allowed.subtracting(allowed)
+            if !other.channels.isSubset(of: channels) { permissions.insert(.slackRead) }
+            if !other.hosts.isSubset(of: hosts) { permissions.insert(.openLinks) }
+            return (permissions, !permissions.isEmpty || !other.unknown.isSubset(of: unknown))
+        }
+    }
+
+    var reach: Reach {
+        Reach(
+            allowed: grants.allowed, unknown: grants.unknownAllowed, channels: Set(channels),
+            hosts: Set(hosts ?? []))
+    }
+
     // The channels the user chose, as Heimdall keeps them: channel ids only, so never a direct or
     // a group message, each once, and the first 20 in the order given.
     package static func chosen(_ ids: [String]) -> [String] {
@@ -107,6 +134,9 @@ extension ModuleRecord {
     // throws, so the store drops the entry on its own.
     package init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // One with no JSON form can't be kept, and isn't worth the module's grants.
+        unknown =
+            (try? UnknownFields(from: decoder, known: CodingKeys.self)) ?? UnknownFields()
         grants = try container.decodeIfPresent(ModuleGrants.self, forKey: .grants) ?? ModuleGrants()
         suggests = try Self.suggestion(in: container)
         model = try container.decodeIfPresent(String.self, forKey: .model)
@@ -127,7 +157,7 @@ extension ModuleRecord {
         }
     }
 
-    // Every key goes out, with null for a choice the user hasn't made.
+    // Every key goes out, with null for a choice the user hasn't made, and the unknown ones after.
     package func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(grants, forKey: .grants)
@@ -138,6 +168,7 @@ extension ModuleRecord {
         try container.encode(jobsToday, forKey: .jobsToday)
         try container.encode(channels, forKey: .channels)
         try container.encode(hosts, forKey: .hosts)
+        try unknown.encode(to: encoder)
     }
 
     private static func suggestion(in container: KeyedDecodingContainer<CodingKeys>) throws

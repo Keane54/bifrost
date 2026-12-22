@@ -26,6 +26,16 @@ package struct ApprovalRequest: Sendable, Equatable {
         case install
         // An update of an installed module to a newer version.
         case update
+        // The start of a module on a Bifrost that knows a permission it asked for before and the
+        // one that allowed it didn't.
+        case newPermissions
+        // The start of a module Bifrost has no saved answer for, such as the first one on a
+        // version that no longer trusts what an older one saved.
+        case askAgain
+
+        // Whether it's asked as a module starts, which is Bifrost's own doing rather than the
+        // answer to anything the user pressed.
+        var isAtStart: Bool { self == .newPermissions || self == .askAgain }
     }
 
     package let module: String
@@ -41,6 +51,32 @@ package struct ApprovalRequest: Sendable, Equatable {
     package var notes: String? = nil
     package var slackConnected: Bool? = nil
     package var fromName: String? = nil
+    // The optional permissions the user has turned off, whose switches start off, so an Allow on
+    // its own never turns one back on.
+    package var refused: Set<ModulePermission> = []
+
+    // The permissions with a switch: every optional one, except in the approval of a switch in
+    // Settings, which is about that one permission.
+    package var switches: Set<ModulePermission> {
+        guard kind != .switchedOn else { return [] }
+        return Set(permissions.filter(\.optional).map(\.permission))
+    }
+
+    // The switches that show off when off holds the ones the user has left off. llm-jobs-auto only
+    // starts jobs, so it goes off with llm-jobs.
+    package func shownOff(_ off: Set<ModulePermission>) -> Set<ModulePermission> {
+        var shown = off.intersection(switches)
+        if shown.contains(.jobs), switches.contains(.jobsAuto) { shown.insert(.jobsAuto) }
+        return shown
+    }
+
+    // What an Allow with those switches off comes to.
+    package func choice(off: Set<ModulePermission>) -> PermissionChoice {
+        let shown = shownOff(off)
+        return PermissionChoice(
+            declined: shown.subtracting(refused),
+            restored: refused.intersection(switches).subtracting(shown))
+    }
 
     // An install always shows, so the user sees the module's name, version and source before
     // anything of it runs, and so does every update (user decisions, 2026-12-07). Otherwise a
@@ -50,7 +86,8 @@ package struct ApprovalRequest: Sendable, Equatable {
         switch kind {
         case .install, .update: true
         case .load: !permissions.isEmpty
-        case .reload, .switchedOn: !permissions.isEmpty && !new.isEmpty
+        case .reload, .switchedOn, .newPermissions, .askAgain:
+            !permissions.isEmpty && !new.isEmpty
         }
     }
 }
@@ -164,11 +201,12 @@ package struct DeskItem: Sendable, Equatable, Identifiable {
     package let kind: Kind
 }
 
-// How an approval ended: the user's Allow, their Don't allow, which closing Heimdall's panel
-// counts as, or cancelled when Bifrost took it off the desk without their answer, as Developer
-// mode going off does.
+// How an approval ended: the user's Allow with what they made of the switches, their Don't allow,
+// which closing Heimdall's panel counts as, or cancelled when Bifrost took it off the desk without
+// their answer, as Developer mode going off does.
 enum ApprovalOutcome: Sendable, Equatable {
-    case allowed, denied, cancelled
+    case allowed(PermissionChoice)
+    case denied, cancelled
 }
 
 // How a press of Start session went. A refused folder, or a start refused before the session
@@ -279,14 +317,14 @@ package final class HeimdallDesk {
     // Shows the approval, or queues it behind what shows, and gives true only for the user's
     // Allow.
     package func ask(_ approval: ApprovalRequest) async -> Bool {
-        await outcome(of: approval) == .allowed
+        if case .allowed = await outcome(of: approval) { true } else { false }
     }
 
     // The same, telling the user's Don't allow apart from an approval Bifrost cancelled. One with
     // nothing to ask is allowed at once without showing, and a cancel of the asking task cancels
     // it and takes it off the desk.
     func outcome(of approval: ApprovalRequest) async -> ApprovalOutcome {
-        guard approval.asksForSomething else { return .allowed }
+        guard approval.asksForSomething else { return .allowed(PermissionChoice()) }
         guard !Task.isCancelled else { return .cancelled }
         nextID += 1
         let id = nextID
@@ -300,10 +338,32 @@ package final class HeimdallDesk {
         }
     }
 
-    // Answers the approval the user clicked on, if it's still the one that shows.
-    package func answer(_ allow: Bool, item: DeskItem.ID) {
+    // Answers the approval the user clicked on, if it's still the one that shows, with what they
+    // made of its switches.
+    package func answer(
+        _ allow: Bool, choice: PermissionChoice = PermissionChoice(), item: DeskItem.ID
+    ) {
         guard let current, current.id == item, case .approval = current.kind else { return }
-        settle(item, allow ? .allowed : .denied)
+        settle(item, allow ? .allowed(choice) : .denied)
+    }
+
+    // True while the module's start still asks, showing or queued.
+    func asksAtStart(_ module: String) -> Bool {
+        items.contains { item in
+            guard case .approval(let approval) = item.kind else { return false }
+            return approval.module == module && approval.kind.isAtStart
+        }
+    }
+
+    // Cancels what the module's start asked, showing or queued, as a Reload or an update is about
+    // to ask about a newer version of it.
+    func dropStartAsk(of module: String) {
+        for item in items {
+            guard case .approval(let approval) = item.kind, approval.module == module,
+                approval.kind.isAtStart
+            else { continue }
+            settle(item.id, .cancelled)
+        }
     }
 
     // MARK: Channel pickers
@@ -508,10 +568,10 @@ package final class HeimdallDesk {
         }
     }
 
-    // Cancels the module's Reload, update and switch approvals, showing or queued, as Bifrost
-    // forgets the module, so their askers hear No. A Load's or an install's approval stays, as
-    // it's for a module that isn't listed yet, and the Load or the install checks the list again
-    // once it's answered.
+    // Cancels the module's Reload, update, switch and start approvals, showing or queued, as
+    // Bifrost forgets the module, so their askers hear No. A Load's or an install's approval
+    // stays, as it's for a module that isn't listed yet, and the Load or the install checks the
+    // list again once it's answered.
     package func refuseChanges(of module: String) {
         for item in items {
             guard case .approval(let approval) = item.kind, approval.module == module,
@@ -524,10 +584,10 @@ package final class HeimdallDesk {
     // Cancels the approvals and takes off the Discuss requests, channel pickers, link confirms and
     // offers to clear data that Developer mode going off ends, showing or queued, so their askers
     // hear No, nil or Keep: every Load's, as no module can load while it's off and a Load's id
-    // isn't listed until it's allowed, and the Reload and switch approvals, Discuss requests,
-    // pickers, link confirms and clear offers of the dev modules named. A refused link's notice
-    // stays until the user's OK. None of it is the user's answer, so no module has to wait after
-    // it and a Reload doesn't say its permissions were denied. An install's or an update's
+    // isn't listed until it's allowed, and the Reload, switch and start approvals, Discuss
+    // requests, pickers, link confirms and clear offers of the dev modules named. A refused link's
+    // notice stays until the user's OK. None of it is the user's answer, so no module has to wait
+    // after it and a Reload doesn't say its permissions were denied. An install's or an update's
     // approval stays, and so does anything of an installed module, as installed modules run
     // whatever Developer mode is (user decision, 2026-12-07).
     package func clear(modules: Set<String>) {
@@ -536,7 +596,7 @@ package final class HeimdallDesk {
             case .approval(let approval):
                 switch approval.kind {
                 case .load: settle(item.id, .cancelled)
-                case .reload, .switchedOn:
+                case .reload, .switchedOn, .newPermissions, .askAgain:
                     if modules.contains(approval.module) { settle(item.id, .cancelled) }
                 case .install, .update: break
                 }
@@ -558,16 +618,20 @@ package final class HeimdallDesk {
 
     // The user closed Heimdall's panel: every approval, showing or queued, is answered No, every
     // channel picker and link confirm is cancelled and so is a Discuss request, every offer to
-    // clear data keeps the data, and a refused link's notice goes. The panel's already gone, so
-    // close isn't called.
+    // clear data keeps the data, and a refused link's notice goes. What a module's start asked
+    // that never got to show is cancelled instead, as No there is remembered and the user hasn't
+    // seen it, so the module's next start asks. The panel's already gone, so close isn't called.
     package func panelClosed() {
-        let gone = items
+        let (gone, showing) = (items, current?.id)
         items = []
         current = nil
         linkOpens = [:]
         for item in gone {
             switch item.kind {
-            case .approval: askers.removeValue(forKey: item.id)?.resume(returning: .denied)
+            case .approval(let approval):
+                let unseen = approval.kind.isAtStart && item.id != showing
+                askers.removeValue(forKey: item.id)?
+                    .resume(returning: unseen ? .cancelled : .denied)
             case .discuss(let ask): noteCancel(of: ask.module)
             case .channels: pickers.removeValue(forKey: item.id)?.resume(returning: nil)
             case .clearData: clearers.removeValue(forKey: item.id)?.resume(returning: false)

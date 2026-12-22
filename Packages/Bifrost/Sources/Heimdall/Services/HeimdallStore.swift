@@ -38,12 +38,18 @@ package struct JobsInAll: Codable, Sendable, Equatable {
 // heimdall.json: Heimdall's record of each module by id, the sessions Discuss started (oldest
 // first), the cap on every module's jobs together that the user set (nil is the standard) with
 // the day's count of them, and the top-level fields a later app wrote, which a save writes back.
+// A record nothing has changed goes back as it came, down to what only a later app knows of it,
+// and so does one this build can't read, in unread, until the module gets a new one.
 private struct HeimdallFile: ModuleStoreFile {
     var records: [String: ModuleRecord] = [:]
+    var asRead: [String: ReadRecord] = [:]
+    var unread: [String: JSONValue] = [:]
     var discussSessions: [String] = []
     var dailyCapInAll: Int?
     var jobsInAll: JobsInAll?
     var unknown = UnknownFields()
+    // The modules with a stamp (GrantStamps), which the open reads beside the file.
+    var stamped: Set<String> = []
     // Only set by the decode: the entries it dropped, for the log, the version of a file a later
     // app wrote (a number above 1), which the store copies before the first save over it, and
     // whether jobsInAll was there but couldn't be read, which the store reads as the cap reached.
@@ -52,15 +58,30 @@ private struct HeimdallFile: ModuleStoreFile {
     var countUnread = false
 
     init(
-        records: [String: ModuleRecord] = [:], discussSessions: [String] = [],
+        records: [String: ModuleRecord] = [:], asRead: [String: ReadRecord] = [:],
+        unread: [String: JSONValue] = [:], discussSessions: [String] = [],
         dailyCapInAll: Int? = nil, jobsInAll: JobsInAll? = nil,
         unknown: UnknownFields = UnknownFields()
     ) {
         self.records = records
+        self.asRead = asRead
+        self.unread = unread
         self.discussSessions = discussSessions
         self.dailyCapInAll = dailyCapInAll
         self.jobsInAll = jobsInAll
         self.unknown = unknown
+    }
+}
+
+// A record as the file gave it: the record, or nil when it doesn't decode, and its JSON, or nil
+// when a value in it has no JSON form.
+private struct ReadRecord: Decodable, Sendable {
+    let record: ModuleRecord?
+    let raw: JSONValue?
+
+    init(from decoder: any Decoder) throws {
+        record = try? ModuleRecord(from: decoder)
+        raw = try? JSONValue(from: decoder)
     }
 }
 
@@ -70,8 +91,9 @@ extension HeimdallFile {
     }
 
     // A version other than 1 opens empty but keeps its unknown fields. In a version 1 file each
-    // record and each session is read on its own, so one that doesn't decode, or a record under
-    // an id Load wouldn't take, goes alone, and dropped names it as modules.<id> or
+    // record and each session is read on its own. A record that doesn't decode reads as nothing
+    // allowed and stays in the file, and one under an id Load wouldn't take goes, as does a
+    // session that isn't text, and dropped names each as modules.<id> or
     // discussSessions[<index>]. The cap for all modules and its count are read the same way: a
     // cap Settings wouldn't take goes and reads as the standard, and a count that isn't a
     // yyyy-MM-dd day with a whole number from 0 to JobsInAll.most goes and sets countUnread, as
@@ -87,13 +109,15 @@ extension HeimdallFile {
         }
         if container.contains(.modules) {
             if let entries = try? container.decode(
-                [String: Lenient<ModuleRecord>].self, forKey: .modules)
+                [String: ReadRecord].self, forKey: .modules)
             {
                 for (id, entry) in entries.sorted(by: { $0.key < $1.key }) {
-                    if let record = entry.decoded, ModuleManifest.isValidID(id) {
+                    if let record = entry.record, ModuleManifest.isValidID(id) {
                         records[id] = record
+                        asRead[id] = entry
                     } else {
                         dropped.append("modules.\(ModuleManifest.printableID(id))")
+                        if ModuleManifest.isValidID(id) { unread[id] = entry.raw }
                     }
                 }
             } else {
@@ -141,7 +165,18 @@ extension HeimdallFile {
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
         try container.encode(1, forKey: .version)
-        try container.encode(records, forKey: .modules)
+        var modules = container.nestedContainer(keyedBy: DynamicKey.self, forKey: .modules)
+        for (id, record) in records {
+            let key = DynamicKey(stringValue: id)
+            if let read = asRead[id], read.record == record, let raw = read.raw {
+                try modules.encode(raw, forKey: key)
+            } else {
+                try modules.encode(record, forKey: key)
+            }
+        }
+        for (id, raw) in unread where records[id] == nil {
+            try modules.encode(raw, forKey: DynamicKey(stringValue: id))
+        }
         try container.encode(discussSessions, forKey: .discussSessions)
         try container.encode(dailyCapInAll, forKey: .dailyCapInAll)
         try container.encode(jobsInAll, forKey: .jobsInAll)
@@ -160,13 +195,41 @@ extension HeimdallFile {
 // follows the rules of dev-modules.json: the Modules folder is kept at mode 0700, the file gets
 // 0600 from the safe write, and the one save task of the file (SaveQueue) writes the newest state
 // off the main actor.
+//
+// Every change to a record goes through update or forget, and either sees for itself when the
+// module may do less than before, whether that's a switch, a channel, a host, a Remove or a
+// permission a new version dropped. It then deletes the module's stamp (GrantStamps) in the same
+// turn, ahead of the save, and the stamp only comes back once a write with that change in it has
+// landed. A record with no stamp allows nothing at the next open, so a full disk, a failed write
+// or a crash between the two leaves the module asking again rather than holding what was taken. An
+// Allow is saved first and stamped after. A save that fails is tried again for as long as Bifrost
+// runs, and taken says how it's going.
 @MainActor
 package final class HeimdallStore {
+    // How saving what was taken from a module is going, and the permissions it was about.
+    package struct Taken: Sendable, Equatable {
+        package enum State: Sendable, Equatable {
+            // The write that has it is on its way.
+            case saving
+            // The write failed, but the stamp has gone, so it's off after a restart too.
+            case unsaved
+            // Not even the stamp could be deleted, so what the file still allows may be on again
+            // after a restart.
+            case stuck
+        }
+
+        package var state: State
+        package var permissions: Set<ModulePermission>
+    }
+
     nonisolated private static let what = "the module records"
     // Discuss sessions past the newest this many drop off the front.
     nonisolated static let sessionsKept = CallLimits.standard.discussSessions
 
     package private(set) var records: [String: ModuleRecord]
+    // The records as the file gave them, and the ones this build can't read, which allow nothing.
+    private var asRead: [String: ReadRecord]
+    private var unread: [String: JSONValue]
     package private(set) var discussSessions: [String]
     // The cap on every module's jobs together that the user set, or nil for the standard.
     package private(set) var dailyCapInAll: Int?
@@ -176,20 +239,46 @@ package final class HeimdallStore {
     // The top-level fields of the file that this app doesn't know. Each save writes them back.
     private let unknown: UnknownFields
     // nil when the file or its folder couldn't be read or made private, so nothing is saved.
-    private let queue: SaveQueue<HeimdallFile>?
+    private var queue: SaveQueue<HeimdallFile>?
+    private let stamps: GrantStamps
+    private let log: any StoreLog
+    // The modules with something taken from them that the file doesn't say yet.
+    package private(set) var taken: [String: Taken] = [:]
+    // The generation that has to land before the module's stamp can vouch for the file again.
+    private var due: [String: Int] = [:]
+    // The modules whose stamp has to go and couldn't be deleted.
+    private var stuck: Set<String> = []
+    // Hears of a module whose taken has changed, with what it was before.
+    var takenChanged: (String, Taken?) -> Void = { _, _ in }
 
     // A count for all modules the file held but couldn't be read reads as the cap reached today,
     // past any cap Settings takes, rather than as no jobs, so a bad file holds every module's jobs
     // back until tomorrow rather than starting the count again.
-    private init(_ file: HeimdallFile, saver: FileSaver?) {
-        records = file.records
+    // A record with no stamp to vouch for it keeps everything but what it allowed.
+    private init(
+        _ file: HeimdallFile, saver: FileSaver?, stamps: GrantStamps, clock: any Clock<Duration>,
+        log: any StoreLog
+    ) {
+        self.stamps = stamps
+        self.log = log
+        records = file.records.reduce(into: [:]) { records, entry in
+            var record = entry.value
+            if !file.stamped.contains(entry.key) { record.grants.withdraw() }
+            records[entry.key] = record
+        }
+        asRead = file.asRead
+        unread = file.unread
         discussSessions = file.discussSessions
         dailyCapInAll = file.dailyCapInAll
         jobsInAll =
             file.countUnread
             ? JobsInAll(day: JobsService.today(), count: JobsInAll.most) : file.jobsInAll
         unknown = file.unknown
-        queue = saver.map(SaveQueue.init)
+        queue = saver.map { saver in
+            SaveQueue(saver, retries: clock) { [weak self] generation, saved in
+                self?.ended(generation, saved: saved)
+            }
+        }
     }
 
     // The file of the store in the support folder.
@@ -201,13 +290,16 @@ package final class HeimdallStore {
     // Opens heimdall.json in the support folder, off the main actor, as DevModuleStore opens
     // dev-modules.json: a missing file opens empty, a bad entry goes on its own and is logged, a
     // file that doesn't parse is copied to <file>.unreadable and one of a later version to
-    // heimdall.v<version>.backup.json, each before the first save over it. A test gives its own
-    // log, and the steps of the safe write.
+    // heimdall.v<version>.backup.json, each before the first save over it. The retries of a save
+    // that failed wait on the clock. A test gives its own log, and the steps of the safe write.
     package static func open(
-        folder: URL, log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
+        folder: URL, clock: any Clock<Duration> = ContinuousClock(),
+        log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
     ) async -> HeimdallStore {
-        let opened = await openFile(file(in: folder), log: log, steps: steps)
-        return HeimdallStore(opened.value, saver: opened.saver)
+        let stamps = GrantStamps(support: folder)
+        let opened = await openFile(file(in: folder), stamps: stamps, log: log, steps: steps)
+        return HeimdallStore(
+            opened.value, saver: opened.saver, stamps: stamps, clock: clock, log: log)
     }
 
     // The module's record, or an empty one (nothing allowed, no choices, no jobs) for a module
@@ -216,22 +308,127 @@ package final class HeimdallStore {
         records[id] ?? ModuleRecord()
     }
 
+    // True while the file has a record for the module, one this build can't read included.
+    func knows(_ id: String) -> Bool {
+        records[id] != nil || unread[id] != nil
+    }
+
     // Changes the module's record at once and saves it. The task ends after the write of the
-    // newest state, or at once when the store doesn't save.
+    // newest state, or at once when the store doesn't save. told runs once the record has
+    // changed and before anything reaches the disk, for whoever has to act on it.
     @discardableResult
-    package func update(_ id: String, _ change: (inout ModuleRecord) -> Void) -> Task<Void, Never> {
-        var record = record(id)
+    package func update(
+        _ id: String, told: () -> Void = {}, _ change: (inout ModuleRecord) -> Void
+    ) -> Task<Void, Never> {
+        let before = record(id)
+        var record = before
         change(&record)
         records[id] = record
-        return save()
+        unread[id] = nil
+        told()
+        return save(id, before: before.reach, after: record.reach)
     }
 
     // Drops the module's record, so the id starts again from nothing.
     @discardableResult
     package func forget(_ id: String) -> Task<Void, Never> {
+        let before = record(id).reach
         records[id] = nil
-        return save()
+        asRead[id] = nil
+        unread[id] = nil
+        return save(id, before: before, after: ModuleRecord().reach, stampGoes: true)
     }
+
+    // Tries what isn't saved again now, as a quit does: the write that failed, and the stamps
+    // that couldn't be deleted or made.
+    func retryNow() async {
+        if let queue, await queue.retryNow() {
+            land(queue.generation)
+        } else {
+            deleteStuck()
+        }
+    }
+
+    // MARK: Stamps
+
+    // Saves a change to what a module may do. The stamp goes ahead of the write when the module
+    // lost anything, and either way has to wait for this write before it can be made.
+    private func save(
+        _ id: String, before: ModuleRecord.Reach, after: ModuleRecord.Reach,
+        stampGoes: Bool = false
+    ) -> Task<Void, Never> {
+        let lost = after.lost(since: before)
+        if lost.any || stampGoes { deleteStamp(id) }
+        let write = save()
+        if lost.any || stampGoes || before != after { due[id] = queue?.generation }
+        guard lost.any else { return write }
+        let permissions = lost.permissions.union(taken[id]?.permissions ?? [])
+        let state = queue == nil ? failedState(id) : .saving
+        setTaken(id, Taken(state: state, permissions: permissions))
+        return write
+    }
+
+    // The end of a write. One that saved lets go of everything it had in it, and one that didn't
+    // leaves it to the next try.
+    private func ended(_ generation: Int, saved: Bool) {
+        if saved { return land(generation) }
+        deleteStuck()
+        for (id, taken) in taken {
+            setTaken(id, Taken(state: failedState(id), permissions: taken.permissions))
+        }
+    }
+
+    // The file has everything up to the generation, so each module that waited for it gets its
+    // stamp, or loses one that couldn't be deleted when it's allowed nothing now. A stamp that
+    // can't be made is tried again as the next write lands, and until then the module would only
+    // ask again after a restart.
+    private func land(_ generation: Int) {
+        for (id, needed) in due where needed <= generation {
+            stuck.remove(id)
+            setTaken(id, nil)
+            do throws(FileError) {
+                if record(id).grants.allowsAnything {
+                    try stamps.make(id)
+                } else {
+                    try stamps.delete(id)
+                }
+                due[id] = nil
+            } catch {
+                log.record(.saveFailed(what: Self.what, error: error))
+            }
+        }
+    }
+
+    private func deleteStamp(_ id: String) {
+        do throws(FileError) {
+            try stamps.delete(id)
+            stuck.remove(id)
+        } catch {
+            if stuck.insert(id).inserted {
+                log.record(.saveFailed(what: Self.what, error: error))
+            }
+        }
+    }
+
+    private func deleteStuck() {
+        for id in stuck { deleteStamp(id) }
+        for (id, taken) in taken where taken.state == .stuck {
+            setTaken(id, Taken(state: failedState(id), permissions: taken.permissions))
+        }
+    }
+
+    private func failedState(_ id: String) -> Taken.State {
+        stuck.contains(id) ? .stuck : .unsaved
+    }
+
+    private func setTaken(_ id: String, _ now: Taken?) {
+        let before = taken[id]
+        guard before != now else { return }
+        taken[id] = now
+        takenChanged(id, before)
+    }
+
+    // MARK: The rest of the file
 
     // Remembers a session Discuss started, keeping only the newest sessionsKept.
     @discardableResult
@@ -266,15 +463,25 @@ package final class HeimdallStore {
     private func save() -> Task<Void, Never> {
         queue?.save(
             HeimdallFile(
-                records: records, discussSessions: discussSessions, dailyCapInAll: dailyCapInAll,
+                records: records, asRead: asRead, unread: unread,
+                discussSessions: discussSessions, dailyCapInAll: dailyCapInAll,
                 jobsInAll: jobsInAll, unknown: unknown))
             ?? Task {}
     }
 
+    // Stamps that can't be read are as good as none, so every module asks again.
     @concurrent private static func openFile(
-        _ file: URL, log: any StoreLog, steps: WriteSteps
+        _ file: URL, stamps: GrantStamps, log: any StoreLog, steps: WriteSteps
     ) async -> FileSaver.Opened<HeimdallFile> {
-        ModuleStoreFiles.openPrivate(
+        var opened = ModuleStoreFiles.openPrivate(
             file, default: HeimdallFile(), what: what, log: log, steps: steps)
+        do throws(FileError) {
+            opened.value.stamped = try stamps.read()
+        } catch {
+            log.record(
+                .readFailed(
+                    file: stamps.folder.path(percentEncoded: false), what: what, error: error))
+        }
+        return opened
     }
 }

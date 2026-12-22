@@ -55,6 +55,18 @@ struct OldClientFixtureTests {
         #expect(files.manifest.codeSha256 == client.codeSha256)
         _ = try SampleData.parse(sample, limits: .standard).get()
     }
+
+    // SDK 1.7.0 wrote no publication record and no requires, so its build reads as a legacy one
+    // that needs nothing past the baseline every Bifrost has.
+    @Test func aBuildOfSDK170LoadsAsALegacyOneOnTheBaseline() async throws {
+        let read = await DevFolder.read(
+            try OldClient.devClient.built(), limits: .standard, inventory: .current)
+        let snapshot = try read.get()
+        #expect(snapshot.state == .legacy)
+        let build = try #require(snapshot.build)
+        #expect(!build.verified && build.files.manifest.requires == nil)
+        #expect(HostInventory.current.incompatibility(of: build.files.manifest) == nil)
+    }
 }
 
 // Which checks a cut route has to turn red, and no others.
@@ -116,6 +128,26 @@ struct OldClientTests {
             .devClient, host: RealModuleHost.require(), sample: sample)
         run.checkRan()
         run.check("sessions", is: #"{"ok":true,"value":\#(rows)}"#)
+        #expect(run.texts.contains("1 sessions need you: alpha"), "\(run.texts)")
+    }
+
+    // A sample file made for a later Bifrost, with a call and a field this one doesn't have, gives
+    // a module built before either just the answers this one gives.
+    @Test func aLaterSampleFileGivesAnOldModuleWhatThisBifrostHas() async throws {
+        let sample = try SampleData.parse(
+            Data(
+                #"""
+                {"version":1,"calls":{"calendar.upcoming":[],"sessions.list":[
+                {"branch":"main","folder":"/work/alpha","name":"alpha","pins":2,
+                "state":"needs-you"}]}}
+                """#.utf8), limits: .standard
+        ).get()
+        #expect(sample.unused == ["calendar.upcoming", "pins in sessions.list"])
+        let run = try await OldClientRun.run(
+            .devClient, host: RealModuleHost.require(), sample: sample)
+        run.checkRan()
+        let row = #"{"branch":"main","folder":"/work/alpha","name":"alpha","state":"needs-you"}"#
+        run.check("sessions", is: #"{"ok":true,"value":[\#(row)]}"#)
         #expect(run.texts.contains("1 sessions need you: alpha"), "\(run.texts)")
     }
 

@@ -228,23 +228,26 @@ struct HubRig {
     // module.js holding the code, which the fake's afterCode can look for in its code line.
     func moduleFolder(
         _ name: String, id: String = "ideas", panels: [(String, String)] = [("main", "Ideas")],
-        asks: [ModulePermission] = [], requires: String? = nil, code: String
+        asks: [ModulePermission] = [], entries: [String] = [], requires: String? = nil,
+        code: String
     ) throws -> URL {
         let folder = URL(filePath: self.folder.appending(name), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        try writeManifest(id: id, panels: panels, asks: asks, requires: requires, in: folder)
+        try writeManifest(
+            id: id, panels: panels, asks: asks, entries: entries, requires: requires, in: folder)
         try writeCode(code, in: folder)
         return folder
     }
 
-    // A requires goes in as given.
+    // A requires goes in as given, and entries are permissions as JSON, after the ones in asks.
     func writeManifest(
         id: String, panels: [(String, String)] = [("main", "Ideas")],
-        asks: [ModulePermission] = [], requires: String? = nil, in folder: URL
+        asks: [ModulePermission] = [], entries: [String] = [], requires: String? = nil,
+        in folder: URL
     ) throws {
         let list = panels.map { #"{"id":"\#($0.0)","title":"\#($0.1)"}"# }.joined(separator: ",")
-        let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
-            .joined(separator: ",")
+        let asked = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
+        let permissions = (asked + entries).joined(separator: ",")
         let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
         let manifest =
             #"{"framework":1,"id":"\#(id)","name":"Ideas","panels":[\#(list)],"#

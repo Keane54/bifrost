@@ -1,9 +1,8 @@
 import BifrostModuleHostCore
 
 // Bifrost's own data behind bifrost-data.json's calls: the session list without the sessions
-// Discuss started, the plan usage and the service status. Each reads the module's grant in the
-// same main-actor turn as it reads the data, and a module that's gone off or lost the permission
-// meanwhile gets an empty answer rather than a refusal, as it always has. The session list waits
+// Discuss started, the plan usage and the service status. ModuleCall.serve checks the module's
+// grant before each and again once it's answered, so nothing here has to. The session list waits
 // for a Discuss start that's under way first, so the session it launched is hidden before the
 // rows are read and never shows.
 @MainActor
@@ -23,25 +22,18 @@ package final class BifrostDataService: BifrostDataCalls {
     }
 
     package func sessions(for module: CallingModule) async -> Result<[Session], CallRefusal> {
-        let seen = await rows(for: module)
-        return .success(SessionSummary.newestFirst(seen).map(\.answer))
+        await waitForStart()
+        return .success(SessionSummary.newestFirst(listed()).map(\.answer))
     }
 
     package func usage(for module: CallingModule) async -> Result<UsageSummary?, CallRefusal> {
-        .success(module.allows(.readUsage) ? links.usage() : nil)
+        .success(links.usage())
     }
 
     package func serviceStatus(for module: CallingModule) async
         -> Result<[ServiceSummary], CallRefusal>
     {
-        .success(module.allows(.readServiceStatus) ? links.serviceStatus() : [])
-    }
-
-    // The rows the module may see, in no order, once any Discuss start under way has finished.
-    private func rows(for module: CallingModule) async -> [SessionSummary] {
-        await waitForStart()
-        guard module.allows(.readSessions) else { return [] }
-        return listed()
+        .success(links.serviceStatus())
     }
 
     // Bifrost's sessions apart from the ones Discuss started, matched by row id and by short id,

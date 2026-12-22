@@ -239,14 +239,13 @@ struct InstalledModuleStoreTests {
         #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
-    // A later Bifrost can write an entry this one can't read: one that asks for a permission it
+    // A later Bifrost can write an entry this one can't read: one from a kind of source it
     // added doesn't decode here, and one with a panel icon it added fails Load's checks. Each is
-    // dropped, but its whole folder stays through the open, so going back to the later app finds
-    // the module where it left it, while the rest of the record is tidied as normal. A previous
-    // version in a form this build can't decode keeps its folder the same way, so that app can
-    // still go back to it. The next save leaves them out, and only the open after that clears
-    // their folders.
-    @Test func anEntryThisBuildCantReadKeepsItsFolder() async throws {
+    // held, and its whole folder stays through every open and save, so going back to the later app
+    // finds the module where it left it, while the rest of the record is tidied as normal. A
+    // previous version in a form this build can't decode keeps its folder the same way, so that
+    // app can still go back to it. Only a Remove takes a held entry and lets its folder go.
+    @Test func theTidyLeavesAHeldFolder() async throws {
         let support = try TemporaryFolder()
         defer { support.remove() }
         let source = try exampleSource()
@@ -259,13 +258,12 @@ struct InstalledModuleStoreTests {
         let trail = installedModule(trailNew, previous: trailOld, source: source)
         var trailKept = trail
         trailKept.previous = nil
-        let laterPermission: [[String: Any]] = [["id": "a-later-permission", "reason": "Later."]]
         let laterIcon: [[String: Any]] = [["id": "main", "title": "Maps", "icon": "a-later-icon"]]
         let entries: [[String: Any]] = [
             try object(demo),
             changing(
-                try object(installedModule(notes, source: source)), ["manifest", "permissions"],
-                to: laterPermission),
+                try object(installedModule(notes, source: source)), ["source", "kind"],
+                to: "a-later-kind"),
             changing(
                 try object(installedModule(maps, source: source)), ["manifest", "panels"],
                 to: laterIcon),
@@ -293,10 +291,19 @@ struct InstalledModuleStoreTests {
         let trailFolders = [trail.current.folder, try #require(trail.previous?.folder)]
         #expect(contents("\(installed)/trail") == trailFolders.sorted())
 
+        #expect(store.held.map(\.id) == ["notes", "maps"])
+
         await ended(store.replace(store.modules))
-        #expect(await openInstalledStore(support).modules == [demo, trailKept])
+        let next = await openInstalledStore(support)
+        #expect(next.modules == [demo, trailKept] && next.held == store.held)
+        #expect(contents(installed) == ["demo", "maps", "notes", "trail"])
+        #expect(contents("\(installed)/notes") == ["extra", try #require(names["notes"])].sorted())
+        #expect(contents("\(installed)/trail") == trailFolders.sorted())
+
+        #expect(await next.removeHeld("notes").value)
+        #expect(await next.removeHeld("maps").value)
+        #expect(await openInstalledStore(support).held.isEmpty)
         #expect(contents(installed) == ["demo", "trail"])
-        #expect(contents("\(installed)/trail") == [trail.current.folder])
     }
 
     // A file that doesn't parse opens empty and is copied before the first save over it. The

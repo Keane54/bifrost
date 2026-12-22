@@ -112,13 +112,16 @@ many.
 
 Four more keys are optional:
 
-- `permissions`: a list of what the module asks for, each as `{"id": …, "reason": …}`, with a
-  known id (see "Permissions"), the author's reason in 1 to 200 characters on one line with no
+- `permissions`: a list of up to 32 things the module asks for, each as `{"id": …, "reason": …}`,
+  with an id (see "Permissions"), the author's reason in 1 to 200 characters on one line with no
   hidden characters, not only spaces and no quote mark (`"`, `“`, `”`, `«` or `»`), as the approval
   shows it in quotes, and each id at most once. Leaving the list out asks for nothing.
-  `llm-jobs-auto` needs `llm-jobs` in the same list. `open-links` alone can add `hosts`, a list of
-  1 to 10 host patterns, each once, that "Links" describes, and leaving it out means every link
-  asks.
+  `"optional": true` says the module works without that one, and it's the only value the key takes.
+  Such a permission gets a switch in the approval, and one this Bifrost doesn't know stops nothing
+  (see "What a module requires"). 32 is well past the 9 there are, so a module can ask for ones a
+  later Bifrost adds. `llm-jobs-auto` needs `llm-jobs` in the same list, and one that isn't
+  optional needs an `llm-jobs` that isn't either. `open-links` alone can add `hosts`, a list of 1
+  to 10 host patterns, each once, that "Links" describes, and leaving it out means every link asks.
 - `suggests`: what the module would like for its module jobs, `{"model": …, "dailyCap": …}`, with
   either key left out. The model is `opus`, `sonnet` or `haiku`, and the cap a whole number from 1
   to 500. The approval shows both on `llm-jobs`, and Settings > Modules can override them.
@@ -141,6 +144,13 @@ writes the path itself, the author's key keeps only ASCII letters, digits, `-`, 
 anything else shown as `?`, an empty key shows as `""`, and the whole path is cut at 60 characters.
 Of two unknown keys at one level the first in sorted order is named, and a top-level key is named
 before one inside a panel, so the answer never changes from one read to the next.
+
+A module can come from a later Bifrost than this one, so a key, an icon or a model this Bifrost
+doesn't know is only a mistake once everything else has been looked at. The whole manifest is read
+first, and anything malformed in it is refused by name. If the only odd things are ones a later
+Bifrost could have added, and the module asks for something this build doesn't have, the module is
+incompatible rather than broken (see "What a module requires"), and otherwise the first odd thing
+is named as the table below says.
 
 The framework goes first, so a module built for another version hears that rather than something
 about a key it doesn't know yet. Then come the keys at every level, then the values in the order
@@ -168,8 +178,8 @@ under Load from folder… or Install from folder…, and the install dialog show
 | Bad panels | bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 lower-case letters, digits and hyphens, and a title of 1 to 40 characters. |
 | A panel icon Bifrost doesn't have | bifrost-module.json gives a panel an icon Bifrost doesn't have. |
 | No version, or a bad one | bifrost-module.json needs a version like 1.2.0. |
-| Bad permissions or a repeated one, or a reason with a quote mark | bifrost-module.json needs each permission declared, with a known id, and a reason of 1-200 characters. llm-jobs-auto needs llm-jobs too. |
-| A permission this version doesn't know | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
+| Bad permissions, a repeated one or more than 32, a reason with a quote mark, or an `optional` that isn't `true` | bifrost-module.json needs up to 32 permissions, each declared once, with a known id, a reason of 1-200 characters, and optional only ever true. llm-jobs-auto needs llm-jobs too, and can't need it when llm-jobs is optional. |
+| A permission this version doesn't know that isn't optional, in a folder you load in Developer mode | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
 | `hosts` on anything but `open-links`, or a list that isn't 1 to 10 good patterns, each once | bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names such as example.com or *.example.com. |
 | `requires` that isn't an object with at least one entry | Invalid requires in bifrost-module.json. Expected a non-empty object, e.g. {"slack": 1}. |
@@ -190,12 +200,20 @@ under Load from folder… or Install from folder…, and the install dialog show
 ### What a module requires
 
 Each build of Bifrost knows which capability revisions it implements, its host inventory, and a
-module's `requires` is held to it before any of the module's code runs: at an install, a Load, a
-Reload, an update, a Go back and every start, for installed and dev modules alike. Whether this
-build has a capability is a fact about the build alone, separate from the permissions you've allowed
-and from whether Slack is connected, which every call still answers for itself. A pair of files
-that's broken says so first, as does an install or update with no `codeSha256` or a release whose
-tag isn't its manifest's version, and only a good pair is held to the inventory.
+module's `requires` is held to it before any of the module's code runs. The inventory gives each
+capability's revision, the calls it answers and its limits, such as how long a job's prompt can be,
+so a module reads a cap from the Bifrost it's on instead of the one its SDK was built with.
+The check is made at an install, a Load, a Reload, an update, a Go back and every start, for
+installed and dev modules alike. Whether this build has a capability is a fact about the build
+alone, separate from the permissions you've allowed and from whether Slack is connected, which every
+call still answers for itself. A permission this build doesn't know counts the same way when the
+module can't do without it, whatever `requires` says. An optional one it doesn't know stops nothing:
+the module installs and runs, there's nothing to ask you about it, and the Event log says once that
+"\<id\>: \<permission\> is optional and isn't available in this version." In Developer mode an
+unknown permission is most likely a typo, so a Load or a Reload names it instead, unless the
+module's `requires` isn't met either. A pair of files that's broken says so first, as does an
+install or update with no `codeSha256` or a release whose tag isn't its manifest's version, and only
+a good pair is held to the inventory.
 
 | When | It says | What stays |
 | --- | --- | --- |
@@ -210,8 +228,19 @@ a later revision, as a capability's name doesn't belong in the message. None of 
 release or tells you to update, as a build only knows the releases before it, which never have
 more than it does. The Event log gets one line with the detail each time, every unmet requirement
 in name order as capability@revision with what this build has of it, such as "finder 1.5.0
-incompatible. Requires github@1 (unavailable), slack@3 (available: 2)." The stores never check
-`requires` when they open, so a record a later Bifrost saved stays through a downgrade.
+incompatible. Requires github@1 (unavailable), slack@3 (available: 2)." or "notes 2.0.0
+incompatible. Asks for calendar-read (unavailable)." The stores never check `requires` when they
+open, so a record a later Bifrost saved stays through a downgrade.
+
+### Going back to an older Bifrost
+
+A module a later Bifrost installed or loaded can be in a form this one can't read at all, such as
+one with a new kind of source. Bifrost keeps it exactly as it was, with its files, its storage and
+what you allowed, and never runs any of it. Its row in Settings > Modules says "This version of
+Bifrost can't use this module. It's been kept as it was." with only Remove, its panels say what an
+incompatible module's do when that much can be read, and nothing else can take its id meanwhile.
+What you answered about a permission this Bifrost doesn't know stays too, so back on the later one
+the module is just as you left it. `docs/behaviour/stores.md` has the rules.
 
 ### Releases with the module host
 
@@ -473,11 +502,12 @@ folders, so they come back when you turn it on again (user decision, 2026-11-30)
 run on and keep their panels (user decision, 2026-12-07).
 
 Turning it off also answers every Load waiting in Heimdall's panel No, along with a dev module's
-Reload or switched-on permission, and takes a dev module's Discuss request off it, while an
-install's or an update's approval stays. A dev module's permission you switch back on in Settings
-while it's off asks nothing. A Load or a Reload that was still reading its folder puts no approval
-up afterwards. You didn't deny anything, so a Reload whose approval it answers or holds back keeps
-the module as it was without saying its permissions were denied.
+Reload or switched-on permission, takes what its start asked off it to be asked again another time,
+and takes a dev module's Discuss request off it, while an install's or an update's approval stays. A
+dev module's permission you switch back on in Settings while it's off asks nothing. A Load or a
+Reload that was still reading its folder puts no approval up afterwards. You didn't deny anything,
+so a Reload whose approval it answers or holds back keeps the module as it was without saying its
+permissions were denied.
 
 The settings open in the background as Bifrost starts, so a dev module's panel in a saved layout can
 exist before Bifrost knows whether Developer mode is on. Until it does, the panel shows nothing at
@@ -505,10 +535,15 @@ going through one open folder (`DevFolder.read`):
 - No record and no marker is a module an older SDK built, or one made by hand, read as Bifrost
   always has.
 - The marker, or a record that doesn't match the files, is a build that's still being written.
-- A record that's cut short, isn't JSON, hasn't the record's shape, or has a `format` other than 1
-  is one Bifrost can't use, and it never falls back to reading the folder as an older SDK's.
+- A record that's cut short, isn't JSON, hasn't the record's shape, is over 16 KiB or 8 levels deep,
+  or has a `format` other than 1 is one Bifrost can't use, and it never falls back to reading the
+  folder as an older SDK's. A later SDK can add a key or another file to a record of format 1, which
+  Bifrost ignores, holding the three files it knows to their hashes as ever.
 
-A Load of a folder that isn't a whole build is refused with "Bifrost couldn't read that folder."
+A Load of a folder that's still being written is refused with "Bifrost couldn't read that folder."
+One with a record it can't use is refused with "This build needs a newer Bifrost." when the record's
+`format` is a later one, and "Bifrost can't read this build's record. Build the module again." when
+it's anything else.
 
 A folder Bifrost won't load leaves the list as it was, and Settings shows the reason under the
 button: one of the refusals in "The manifest", or one of these.
@@ -529,29 +564,29 @@ in the support folder (`docs/behaviour/stores.md`).
 ## Reload and Remove
 
 Reload reads a dev module's folder again and records the new code's hash, and if a panel of the
-module is open, the module starts afresh with what's there now. A folder that isn't a whole build
-(see "Loading a module from a folder") is refused with "Bifrost couldn't read that folder." and the
-module carries on as it was.
+module is open, the module starts afresh with what's there now. A folder that isn't a whole build is
+refused as a Load of it is (see "Loading a module from a folder") and the module carries on as it
+was. While the last build is still running, the row's text for a later `format` is "This build needs
+a newer Bifrost, so the last one is still running."
 
-Bifrost keeps the bytes of the build each dev module last loaded or reloaded, bound to that
-module's manifest and the approval you gave it, and a start runs them while the folder holds a
-build that's still being written, one Bifrost can't use, a newer build it hasn't reloaded yet, or a
-whole build it refuses, whose refusal stays on the row, so opening a panel part way through a build
-runs the last one that worked. A folder an older SDK
-built is read at every start as it always was, so a rebuild there that hasn't been reloaded shows
-"This module's code has changed since it was loaded." The kept build goes with Remove and when
-Developer mode goes off, and after a relaunch, with nothing kept, a start takes only a whole build
-of the module's own code or an older SDK's folder. When the new manifest asks for
-permissions you haven't answered yet, the approval shows first with the new ones marked, and
-"Don't allow" there keeps the module as it was and says "This version asked for permissions you
-denied, so the module wasn't reloaded." A manifest that now suggests a higher daily cap or another
-model for its jobs asks for `llm-jobs` again in the same way, and the module's jobs keep the cap
-and model you allowed until you allow the new ones. A Reload that Bifrost refuses keeps the module
-as it was: one that's running carries on and Settings shows the problem on its row, and one that
-isn't shows the problem in its panels as well. A folder that now holds a module with another id
-puts that module in the old one's place in the list, and the old module's panels close, and so does
-a panel whose id the new manifest no longer names. An installed module has no Reload on its row,
-and the Reload of a notice in its panels starts it again from its installed files.
+Bifrost keeps the bytes of the build each dev module last loaded or reloaded, bound to that module's
+manifest and the approval you gave it, and a start runs them while the folder holds a build that's
+still being written, a newer build it hasn't reloaded yet, or one it can't use or refuses, whose
+refusal stays on the row, so opening a panel part way through a build runs the last one that worked.
+A folder an older SDK built is read at every start as it always was, so a rebuild there that hasn't
+been reloaded shows "This module's code has changed since it was loaded." The kept build goes with
+Remove and when Developer mode goes off, and after a relaunch, with nothing kept, a start takes only
+a whole build of the module's own code or an older SDK's folder. When the new manifest asks for
+permissions you haven't answered yet, the approval shows first with the new ones marked, and "Don't
+allow" there keeps the module as it was and says "This version asked for permissions you denied, so
+the module wasn't reloaded." A manifest that now suggests a higher daily cap or another model for
+its jobs asks for `llm-jobs` again in the same way, and the module's jobs keep the cap and model you
+allowed until you allow the new ones. A Reload that Bifrost refuses keeps the module as it was: one
+that's running carries on and Settings shows the problem on its row, and one that isn't shows the
+problem in its panels as well. A folder that now holds a module with another id puts that module in
+the old one's place in the list, and the old module's panels close, and so does a panel whose id the
+new manifest no longer names. An installed module has no Reload on its row, and the Reload of a
+notice in its panels starts it again from its installed files.
 
 Remove takes the module off the list, stops it and closes its panels, and Bifrost forgets
 everything it kept for the module: its jobs end, what you allowed and its job settings go, its
@@ -583,14 +618,15 @@ and the Event log says "\<id\>: Reloaded after its files changed." A burst of wr
 reloads once, and a change that lands while a reload runs brings one more reload after it, so the
 module always ends up on the newest files. A build that changes nothing the module uses, the same
 code and manifest and, while it uses sample data, the same sample data, only has its hashes
-recorded, and nothing restarts. A folder that's part way through a build, or has a record Bifrost
-can't use, isn't reloaded and shows nothing on the row, as the record's rename at the end of the
-build brings the reload. Bifrost's own log (Console, or `log stream` with the category `modules`)
-says each time a dev module's folder starts reading that way and when it's whole again, so a build
-that never finishes can be found while the Event log stays quiet. Only those names directly in the
-folder count, so other files and subfolders change nothing. The watch follows the list, so a Load,
-a Remove or Developer mode going off changes what's watched, and an installed module is never
-watched.
+recorded, and nothing restarts. A folder that's part way through a build isn't reloaded and shows
+nothing on the row, as the record's rename at the end of the build brings the reload. One with a
+record Bifrost can't use isn't reloaded either, but no later rename is coming, so its row says why
+until the folder holds a whole build again. Bifrost's own log (Console, or `log stream` with the
+category `modules`) says each time a dev module's folder starts reading that way and when it's whole
+again, so a build that never finishes can be found while the Event log stays quiet. Only those names
+directly in the folder count, so other files and subfolders change nothing. The watch follows the
+list, so a Load, a Remove or Developer mode going off changes what's watched, and an installed
+module is never watched.
 
 ## Use sample data
 
@@ -626,19 +662,24 @@ The file looks like this, with every key optional apart from `version`:
            "llm.job": {"text": "A sample answer.", "json": {"items": [1, 2]}}}}
 ```
 
-Each answer has exactly the keys the real call gives (see "Calls"), storage keys are ones
-`storage.set` takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16
-deep and can't be a link. The framework's `bifrost-module build` checks the file the same way and
-copies it into the folder it builds. The demo module's `demo-sample-data.json` in
-`modules/host-check` has an answer for every call, and its build puts it in `dist-demo` as
-`sample-data.json`. A file Bifrost won't use stops the module with "This module's sample data
-couldn't be read, so it didn't start." and Reload, and the row says why:
+Each answer needs every key the real call gives (see "Calls"), storage keys are ones `storage.set`
+takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16 deep and
+can't be a link. A call this version doesn't know, or a field it doesn't know in an answer, is most
+likely from a later Bifrost, so it's left out and the module runs on the rest. Each start then
+writes one line to the Event log, such as "notes: sample-data.json has answers this version doesn't
+use: calendar.upcoming, pins in sessions.list.", which names the first eight and says "and 2 more"
+for the rest. Only a key it doesn't know at the top of the file stops the module. The framework's
+`bifrost-module build` is the one that catches a typo, as it refuses any call or field its SDK
+doesn't know, and it copies the file into the folder it builds. The demo module's
+`demo-sample-data.json` in `modules/host-check` has an answer for every call, and its build puts it
+in `dist-demo` as `sample-data.json`. A file Bifrost won't use stops the module with "This module's
+sample data couldn't be read, so it didn't start." and Reload, and the row says why:
 
 | Refused | Text |
 | --- | --- |
 | No file, a link or not a plain file | This module's folder has no sample-data.json. |
 | Not JSON, too deep or too big | sample-data.json isn't valid JSON. |
-| A key Bifrost doesn't know | sample-data.json has a key Bifrost doesn't know: \<key\> |
+| A key Bifrost doesn't know at the top of the file | sample-data.json has a key Bifrost doesn't know: \<key\> |
 | A version other than 1, or an answer or storage of the wrong shape | sample-data.json has an answer that isn't the shape the real call gives: \<key\> |
 
 ## A module's panels
@@ -674,14 +715,14 @@ Fixed layout a module's panel opens as a tab in the middle.
   hash Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
   module's start checks both files against its record ("An installed module's files"). The host
   gets the code once, with your locale and time zone, as it has neither of its own, and with the
-  host inventory, what this build implements. Your locale and time zone become the defaults for the
-  module's dates, numbers and sorting: the host gives your locale to each built-in that takes one
-  when the module leaves it out or gives an empty list, and one the module passes goes on as it
-  is. A locale JavaScriptCore can't use leaves its own default, US English, and never stops a module
-  starting. The module finds all three on a frozen `__bifrostEnvironment` before its first line
-  runs, the inventory frozen all the way down, so its own SDK knows which calls to hand out. The
-  inventory is the same for every module and every run, sample mode included, and says nothing about
-  you: Heimdall still checks every call itself.
+  host inventory, what this build implements and the limits it holds modules to. Your locale and
+  time zone become the defaults for the module's dates, numbers and sorting: the host gives your
+  locale to each built-in that takes one when the module leaves it out or gives an empty list, and
+  one the module passes goes on as it is. A locale JavaScriptCore can't use leaves its own default,
+  US English, and never stops a module starting. The module finds all three on a frozen
+  `__bifrostEnvironment` before its first line runs, the inventory frozen all the way down, so its
+  own SDK knows which calls to hand out. The inventory is the same for every module and every run,
+  sample mode included, and says nothing about you: Heimdall still checks every call itself.
 - A new host has 5 s to say hello, with protocol 3, the one whose code line carries the
   inventory, so a host built before it never runs a module that would miss it. Its hello carries
   the result of its sandbox self-test's six probes. If any descriptor besides its three pipes was
@@ -832,21 +873,31 @@ Standard when it asks for nothing.
 A grant only counts while the manifest asks for it, you allowed it and you haven't turned it off,
 and `llm-jobs-auto` also needs `llm-jobs`. Allow gives everything the manifest asks for apart from
 what you turned off, and a permission you turned off stays off through Reloads and updates. A grant
-the manifest drops goes, so a later version that wants it back asks again. The hosts you allowed
-with `open-links` are kept with the grant, so a manifest that later names a host you haven't allowed
-asks for `open-links` again, as a raised job cap asks for `llm-jobs` again, and a host the manifest
-drops stops counting.
+the manifest drops goes, so a later version that wants it back asks again, and the parts of Bifrost
+that served it hear so the same as when you turn it off. A permission the module works without has
+an "Optional" badge in the approval and in Settings, and is allowed, turned off and refused like any
+other. The hosts you allowed with `open-links` are kept with the grant, so a manifest that later
+names a host you haven't allowed asks for `open-links` again, as a raised job cap asks for
+`llm-jobs` again, and a host the manifest drops stops counting.
+
+Each optional permission also has a switch in the approval, a check box beside its title that says
+On or Off (user decision, 2026-12-21). It starts on, or off when you'd turned the permission off
+before. Allow gives what's on and remembers what's off as turned off, just as the switch in Settings
+would, so it isn't asked about again and you can turn it on there. `llm-jobs-auto` goes off with
+`llm-jobs`, as it does nothing without it. A permission that isn't optional has no switch, as the
+module can't do without it, and neither has the approval that a switch in Settings brings up.
+Turning off one the module already had, in an update's approval say, takes it away as Settings does.
 
 The approval is the first thing in Heimdall's panel, which opens by itself (`HeimdallPanels` and
-`ApprovalView`). For a Load it reads "Allow \<name\>?" with the module's id and source under it,
-the tier badge, the permissions it asks for each with the author's reason in quotes, and under
+`ApprovalView`). For a Load it reads "Allow \<name\>?" with the module's id and source under it, the
+tier badge, the permissions it asks for each with the author's reason in quotes, and under
 `llm-jobs` the cap and model its jobs would run with, such as "Up to 20 jobs a day, with Haiku."
-(with the standard cap and "the default model" for what the manifest leaves out), then
-the list headed "What a module can never do": access secrets, use the network or read files on this
-Mac, start, read, type into or change a session, change Bifrost's settings, skills, hooks or repo
-trust, and give itself additional permissions. The buttons are Allow and Don't allow. An install
-and an update have their own heading and buttons ("Installing a module" and "Updates"). The intro
-line depends on why it shows:
+(with the standard cap and "the default model" for what the manifest leaves out), then the list
+headed "What a module can never do": access secrets, use the network or read files on this Mac,
+start, read, type into or change a session, change Bifrost's settings, skills, hooks or repo trust,
+and give itself additional permissions. The buttons are Allow and Don't allow. An install and an
+update have their own heading and buttons ("Installing a module" and "Updates"), and a start's
+buttons are Not now and Allow. The intro line depends on why it shows:
 
 | When | Intro | Marked "New" |
 | --- | --- | --- |
@@ -855,6 +906,8 @@ line depends on why it shows:
 | Reload, or going back, that asks for more | \<name\> now asks for more. The new permissions are marked. | The new ones, listed first |
 | Update | You're on \<current\>. Here's what the release says is new: (then the notes, and "It asks for nothing new." or the line above) | The new ones, listed first |
 | You turn a permission back on in Settings | You turned the marked permission back on in Settings, so it needs your Allow again. | That permission |
+| A start, when Bifrost now knows a permission it asked for | This version of Bifrost can give \<name\> something it asked for before. It runs without these until you allow them, and Not now leaves them off. You can change any of them later in Settings > Modules. With one permission it ends "It runs without it until you allow it, and Not now leaves it off. You can change it later in Settings > Modules." | Nothing, as the list is only what's unanswered |
+| A start with nothing allowed on record | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without") | Nothing, for the same reason |
 
 Two permissions get a line of Bifrost's own under the author's reason (user decisions, 2026-12-09
 and 2026-12-10). Under `slack-read`, when an Allow would give it to a module with no channels chosen
@@ -867,10 +920,44 @@ the check can miss some, so only allow sites you trust.", or only "Every link as
 the manifest names no host. An Allow that gives `slack-read` to a module with no channels chosen
 puts the channel picker up straight after it (see "The channel picker").
 
-One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every
-one of them No and cancels a Discuss request. Turning a permission off in Settings > Modules works
-at once, and turning it back on shows an approval, so the switch only reads On once you've allowed
-it.
+One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every one
+of them No, apart from what a start asked and you never saw, and cancels a Discuss request. Turning
+a permission off in Settings > Modules works at once, and turning it back on shows an approval, so
+the switch only reads On once you've allowed it.
+
+Bifrost deletes the module's stamp before it saves anything you take away (`module-grants` in
+`docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,
+so a full disk that refuses the save doesn't bring the permission back. The row then says "Off.
+Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
+module's next start asks you for its other permissions again. If not even the stamp could be
+deleted, it says "Off for now, but Bifrost couldn't save it, so it may be on again after a restart.
+Bifrost is still trying." A Slack channel you untick says the same of the change, as `slack-read`
+itself can still be on. The Event log says when it couldn't be saved, and again once it has been.
+
+### What a module's start asks
+
+A module can want something you've never answered without a Load, an install or an update to ask you
+about it. You might have updated Bifrost, which now knows an optional permission it didn't when you
+installed the module, or Bifrost might hold no answer it can trust. It keeps a stamp for each module
+beside `heimdall.json` that says its answers are the last ones you gave (`module-grants` in
+`docs/behaviour/stores.md`), and a module with no stamp has nothing allowed. That's every module the
+first time you open a Bifrost that keeps stamps after one that didn't.
+
+So when a module starts, Bifrost asks once for whatever you've neither allowed nor turned off. The
+module doesn't wait for you. It runs straight away, and its calls for those permissions are refused
+with `not-allowed` until you answer. The approval lists only what's unanswered, never what you
+turned off, and its buttons are Not now and Allow:
+
+- Allow gives what's on and starts the module afresh, so it finds out.
+- Not now, or closing the panel while the question shows, turns them all off. You aren't asked
+  again, and Settings > Modules turns any of them on.
+- Closing the panel while the question waits behind another, quitting, Remove, or a Reload, an
+  update or a Go back that asks for itself takes it away unanswered, so a later start asks again if
+  there's still something to ask.
+
+A higher job cap or a new link host isn't asked about at a start, as only a new version of the
+module brings one and that asks for itself. A module on sample data isn't asked about until it uses
+real data.
 
 ## Calls
 
@@ -987,11 +1074,14 @@ cap on every call, and the revision that brought each call, arg, code and the li
 this doc's "since" notes come from. Nobody types a revision: the generator works each one out
 against the lock as the base commit has it, so anything a module could notice that changed goes up
 by one from the base however many edits made it, and a change can't rewrite the lock to suit itself.
-It refuses a change that would break a module whatever else changes, such as a call, an arg, a
-code or a cap that goes, a cap that allows less, read the way it means it, so a lower value, a
-narrower range, a shorter time allowed or a longer wait, a rate that lets a call be made less
-often, any change to a permission's target but a higher limit, as saved grants would need a
-migration, or a new value in an enum an answer gives, and the protocol README lists every rule. A
+Once a release has shipped something, it refuses a change to it that would break a module whatever
+else changes, such as a call, an arg, a code or a cap that goes, a cap that allows less, read the
+way it means it, so a lower value, a narrower range, a shorter time allowed or a longer wait, a rate
+that lets a call be made less often, any change to a permission's target but a higher limit, as
+saved grants would need a migration, or a new value in an enum an answer gives, unless the spec says
+the enum is open. The protocol README lists every rule. What the releases shipped is in
+`modules/protocol/released/`, a file for each revision of the core and of each capability, and the
+same change to something no release has shipped only comes up for review, marked as unreleased. A
 cap whose spec marks it `reviewOnly`, as a default the user can change or something about how
 Bifrost works, such as when storage writes to disk, only gets a review, like any other change of
 policy, such as a permission's tier. Wording such as a refusal's message stays out of it, and so
@@ -1016,12 +1106,13 @@ fails until it's rebuilt whenever the client or the generator changes it.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,
-`SlackService` and `LinksService`. `HeimdallCore` makes one of each for every module's real runs
-and keeps the grants, the records, the desk and `heimdall.json` itself. A service gets the module a
-call came from as a `CallingModule` and reads its grants only through that, in the same main-actor
-turn as whatever it does, so a switch you turn off while a call waits stops the call. The core tells
-every service, in `core.json`'s order, when a module's run ends, when one of its permissions goes
-off (Slack disconnecting or signing Bifrost out counts for each module that held `slack-read`), when
+`SlackService` and `LinksService`. `HeimdallCore` makes one of each for every module's real runs and
+keeps the grants, the records, the desk and `heimdall.json` itself. A service gets the module a call
+came from as a `CallingModule` and reads its grants only through that, in the same main-actor turn
+as whatever it does, so a switch you turn off while a call waits stops the call. The core tells
+every service once, in `core.json`'s order, when a module's run ends, when one of its permissions
+goes off, whether by a switch in Settings, one in an approval or a version that no longer asks for
+it (Slack disconnecting or signing Bifrost out counts for each module that held `slack-read`), when
 it's removed and when Bifrost quits. That's how a run's end cancels the module's jobs and hands the
 Slack reader its stop, how a Remove closes and deletes its storage, and how a quit ends every job
 and waits for each storage to write its newest values.
@@ -1034,7 +1125,9 @@ service in a `CapabilityServices`, which holds the core's services for a real ru
 a sample run, so nothing a sample run calls can reach a real service. `CallLimits`,
 `CallRefusal`'s codes and messages, `ModulePermission`'s ids, tiers and titles, the keys
 sample-data.json takes and the host inventory, `HostInventory.current`, are generated from the
-specs too, the inventory with each capability at the revision `wire.lock.json` gives it.
+specs too, the inventory with each capability at the revision `wire.lock.json` gives it and its
+spec's limits. What Heimdall sends a module unasked, such as a refresh or a change to Slack's
+channels, is made by `ModuleSignal` alone, and a test holds each one's name and value to `ui.json`.
 
 ### Storage
 
@@ -1601,9 +1694,12 @@ These are known and left as they are for now.
 - The list of sessions Discuss started, which the module's session list leaves out, lives in
   `heimdall.json`. If that file can't be read, Bifrost starts it afresh, and a module with
   `read-sessions` sees the sessions Discuss started before that again.
+- If the support folder refuses both a write and a delete until Bifrost quits, something you turned
+  off can be on again after a restart, and a power cut can land between the two in either order. The
+  permission's row says so while it's the case, but Bifrost can't do more from here.
 - An install, an update or a Go back saves the module's record first and the permissions you
   allowed after it, and a quit waits for both, but a crash between the two leaves the new
-  permissions off, so the module doesn't work until you turn them on in Settings > Modules. One
+  permissions unanswered, so the module's next start asks you for them. One
   that hasn't started saving when you quit isn't saved at all, so after the restart an update or a
   Go back leaves the module on the version it was on, and an install leaves it uninstalled.
 - A module job's CLI is a child of Bifrost, and Bifrost ends it when the job ends, but if Bifrost

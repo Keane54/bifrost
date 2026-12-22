@@ -358,13 +358,18 @@ extension Shell {
         // With no core nothing's granted, as an empty record allows nothing.
         let record = core?.record(manifest.id) ?? ModuleRecord()
         let jobs = record.grants.has(.jobs, in: manifest)
+        let taken = core?.taken(manifest.id).flatMap { $0.state == .saving ? nil : $0 }
         return manifest.permissions.map { asked in
             let on = record.grants.has(asked.permission, in: manifest)
+            let unsaved = taken?.permissions.contains(asked.permission) == true
             return ModulePermissionRow(
                 id: asked.permission.rawValue, title: asked.permission.title,
                 reason: asked.reason, on: on, enabled: asked.permission != .jobsAuto || jobs,
                 detail: permissionDetail(asked, record: record, manifest: manifest, core: core),
-                action: asked.permission == .slackRead && on ? ModulesRows.chooseChannels : nil)
+                action: asked.permission == .slackRead && on ? ModulesRows.chooseChannels : nil,
+                optional: asked.optional,
+                warning: unsaved
+                    ? ModulesRows.unsaved(on: on, afterRestart: taken?.state == .stuck) : nil)
         }
     }
 
@@ -434,16 +439,35 @@ extension Shell {
     {
         guard let installed else { return [] }
         let core = hub.core
-        return zip(installed.modules, installed.entries).map { module, entry in
+        let rows = zip(installed.modules, installed.entries).map { module, entry in
             let current = module.current.version.text
             return InstalledModuleRow(
                 id: module.id, name: module.manifest.name, version: current,
                 source: source(module.source, home: home), tier: module.manifest.tier.badge,
-                problem: hub.problem(of: module.id)?.text,
+                problem: hub.problemText(of: module.id),
                 update: installed.updates[module.id].flatMap { updateRow($0, current: current) },
                 goBack: module.olderVersion?.version.text,
                 permissions: permissionRows(entry, core: core), jobs: jobsRow(entry, core: core))
         }
+        return rows + installed.held.map(heldRow)
+    }
+
+    // The row of an installed entry this build can't use, after the ones it can. It goes by its id
+    // when the entry gives no name Bifrost would show.
+    static func heldRow(_ held: HeldModule) -> InstalledModuleRow {
+        InstalledModuleRow(
+            id: held.id, name: held.name ?? held.id, version: held.version ?? "", source: "",
+            tier: "", problem: ModulesRows.held, held: true)
+    }
+
+    // The same for a dev entry, with the folder it was loaded from when it names one.
+    static func heldDevRow(_ held: HeldModule, home: String) -> DevModuleRow {
+        let folder = held.folder.map {
+            ModulesRows.shortFolder(withoutHiddenCharacters($0), home: home)
+        }
+        return DevModuleRow(
+            id: held.id, name: held.name ?? held.id, folder: folder ?? "",
+            problem: ModulesRows.held, tier: "", held: true)
     }
 
     // Where an installed module came from, as its row shows it: the repo's owner/name, or the

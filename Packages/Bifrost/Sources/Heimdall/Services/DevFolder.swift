@@ -11,9 +11,12 @@ package struct DevModule: Codable, Sendable, Equatable {
     package var sampleData: Bool
     package var sampleSha256: String?
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case manifest, folder, sha256, sampleData, sampleSha256
     }
+
+    // The fields of an entry of dev-modules.json that this Bifrost knows.
+    static let fields = Set(CodingKeys.allCases.map(\.stringValue))
 
     package init(
         manifest: ModuleManifest, folder: String, sha256: String, sampleData: Bool = false,
@@ -353,9 +356,11 @@ package enum DevFolder {
     // publication part way, a different build or a whole build Bifrost refuses, runs the kept
     // build when there's one for the entry, so a start never waits on a build that's still being
     // written, and after a relaunch, with nothing kept, it's refused or says the code has changed.
-    // The hub has checked the entry's requires before this, so it reads with no inventory.
+    // The hub has checked the entry's requires before this, so it reads with no inventory, which
+    // only says why a folder's manifest that a later SDK wrote is refused, as a Load would.
     @concurrent package static func start(
         _ entry: ModuleEntry, kept: DevBuild?, limits: ModuleLimits, callLimits: CallLimits,
+        inventory: HostInventory,
         install: InstallLimits = .standard
     ) async -> StartRead {
         let folder = URL(filePath: entry.folder, directoryHint: .isDirectory)
@@ -380,13 +385,23 @@ package enum DevFolder {
                 return run(build, sameManifest ? build : nil, nil)
             }
             return kept.map { run($0, nil, nil) } ?? .changed
-        case .failure(let refusal)?:
+        case .failure(let found)?:
+            let refusal =
+                if case .later(let files) = found {
+                    ModuleFolder.loadRefusal(of: .later(files.manifest), on: inventory) ?? found
+                } else {
+                    found
+                }
             // A legacy folder's refusal stands, as it always has, while a whole build Bifrost
             // refuses leaves the kept build to run, with the refusal still on the row.
             guard look.state == .complete, let kept else { return .refused(refusal) }
             return run(kept, nil, refusal)
         case nil:
-            return kept.map { run($0, nil, nil) } ?? .refused(.publication(look.state))
+            // A publication part way puts itself right, so it leaves nothing on the row, and a
+            // record Bifrost can't use stays there while the kept build runs.
+            let refusal = LoadRefusal.publication(look.state)
+            return kept.map { run($0, nil, look.state == .incomplete ? nil : refusal) }
+                ?? .refused(refusal)
         }
     }
 

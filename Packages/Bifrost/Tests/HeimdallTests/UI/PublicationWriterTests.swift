@@ -64,10 +64,12 @@ let writerRows: [WriterRow] = [PublishedChange.everything, .notCode, .sampleOnly
 
 // The lines a process writes, as they come.
 private final class Lines: Sendable {
-    private let state = Mutex<(partial: Data, lines: [String])>((Data(), []))
+    private let state = Mutex<(partial: Data, lines: [String], ended: Bool)>((Data(), [], false))
 
+    // No data is the end of the pipe, once every line before it has been taken.
     func take(_ data: Data) {
         state.withLock { state in
+            if data.isEmpty { state.ended = true }
             state.partial.append(data)
             while let end = state.partial.firstIndex(of: 0x0A) {
                 let line = state.partial[state.partial.startIndex..<end]
@@ -78,6 +80,7 @@ private final class Lines: Sendable {
     }
 
     var values: [String] { state.withLock { $0.lines } }
+    var ended: Bool { state.withLock { $0.ended } }
 }
 
 // publish-stop.ts publishing one build into a folder, in a process of its own.
@@ -143,9 +146,10 @@ final class RealWriter {
         input.fileHandleForWriting.write(Data("go\n".utf8))
     }
 
-    // How the writer ended: its status, and whether a signal ended it.
+    // How the writer ended: its status, and whether a signal ended it. It waits for the end of the
+    // pipe too, as the last line can still be on its way when the process has gone.
     func ended() async -> (status: Int32, signalled: Bool) {
-        _ = await waitUntil { !process.isRunning }
+        _ = await waitUntil { !process.isRunning && lines.ended }
         output.fileHandleForReading.readabilityHandler = nil
         return (process.terminationStatus, process.terminationReason == .uncaughtSignal)
     }

@@ -18,9 +18,12 @@ let releaseCommit = String(repeating: "ab", count: 20)
 let releaseRepoID = 1_296_269
 
 // A module's two files as bytes. The code names the version, so each version has its own hashes.
+// entries are permissions as JSON, after the ones asks gives, and fields are more of the
+// manifest's top level, for what only a later SDK would write.
 func moduleBytes(
     _ version: String = "1.2.0", id: String = "demo", name: String = "Demo",
-    asks: [ModulePermission] = [], hash: CodeHashField = .matching, requires: String? = nil
+    asks: [ModulePermission] = [], entries: [String] = [], hash: CodeHashField = .matching,
+    requires: String? = nil, fields: String? = nil
 ) -> (manifest: Data, code: Data) {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
     let hashField =
@@ -29,11 +32,12 @@ func moduleBytes(
         case .missing: ""
         case .wrong: #""codeSha256":"\#(String(repeating: "0", count: 64))","#
         }
-    let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
-        .joined(separator: ",")
+    let asked = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
+    let permissions = (asked + entries).joined(separator: ",")
     let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
     let manifest =
-        "{" + hashField + #""framework":1,"id":"\#(id)","name":"\#(name)","#
+        "{" + (fields.map { $0 + "," } ?? "") + hashField
+        + #""framework":1,"id":"\#(id)","name":"\#(name)","#
         + #""panels":[{"id":"main","title":"Demo"}],"permissions":[\#(permissions)],"#
         + requiresField + #""version":"\#(version)"}"#
     return (Data(manifest.utf8), code)

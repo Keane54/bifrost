@@ -348,7 +348,7 @@ struct HeimdallDeskTests {
         }
         let allowed = await asked(approval("finder"))
         rig.answer(true)
-        #expect(await ended(allowed) == .allowed)
+        #expect(await ended(allowed) == .allowed(PermissionChoice()))
         let denied = await asked(approval("finder"))
         rig.answer(false)
         #expect(await ended(denied) == .denied)

@@ -123,13 +123,12 @@ test('swiftAndTypeScriptMatchTheUISpec', () => {
     Object.fromEntries(Object.keys(ui.limits).map(name => [name, most(name)])),
   )
 
-  // Neither side lists its signals as data, so their names are read from where each is sent and
-  // from the type a listener names one by.
+  // Neither side lists its signals as data, so their names are read from ModuleSignal, which makes
+  // every one Bifrost sends, and from the type a listener names one by.
   const signals = Object.keys(ui.signals).sort()
-  const hub = readSwift('Heimdall/UI/ModuleHub.swift').text
-  const runtime = readSwift('Heimdall/Services/ModuleRuntime.swift').text
-  const sent = [...`${hub}\n${runtime}`.matchAll(/\.signal\((?:name: )?"(\w+)"/g)]
-  assert.deepEqual([...new Set(sent.map(([, name]) => name))].sort(), signals)
+  const made = readSwift('Heimdall/Model/ModuleSignal.swift').text
+  const sent = [...made.matchAll(/case \.\w+: "(\w+)"/g)].map(([, name]) => name)
+  assert.deepEqual(sent.sort(), signals)
   const heard: Record<SignalName, true> = { refresh: true, panels: true, focus: true, update: true }
   assert.deepEqual(Object.keys(heard).sort(), signals)
 })

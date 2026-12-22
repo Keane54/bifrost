@@ -632,7 +632,7 @@ struct HeimdallCoreTests {
 
         let lower = rig.module(
             "demo", asks: [.jobs], suggests: JobSuggestion(model: .opus, dailyCap: 20))
-        #expect(await core.ask(lower, kind: .reload) == .allowed)
+        #expect(await core.ask(lower, kind: .reload) == .allowed(PermissionChoice()))
         #expect(core.desk.current == nil)
         // Another model asks, even the default one.
         let other = rig.module("demo", asks: [.jobs], suggests: JobSuggestion(dailyCap: 20))
@@ -678,9 +678,9 @@ struct HeimdallCoreTests {
         }
         #expect(await waitUntil { core.desk.current != nil })
         #expect(rig.answer(true))
-        #expect(await ended(plain) == .allowed)
+        #expect(await ended(plain) == .allowed(PermissionChoice()))
         // A Reload that asks for nothing new still never shows.
-        #expect(await core.ask(old, kind: .reload) == .allowed)
+        #expect(await core.ask(old, kind: .reload) == .allowed(PermissionChoice()))
         #expect(core.desk.current == nil)
     }
 
@@ -1454,6 +1454,7 @@ struct HeimdallCoreTests {
             + #""version":1}"#
         let file = HeimdallStore.file(in: CoreRig.support(of: rig.folder))
         try Data(text.utf8).write(to: file)
+        try StoreText.stamp(["demo"], in: CoreRig.support(of: rig.folder))
 
         let next = rig.anotherCore()
         defer { next.stopAll() }

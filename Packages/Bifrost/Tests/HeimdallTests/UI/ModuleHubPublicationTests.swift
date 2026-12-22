@@ -29,7 +29,7 @@ let unusableRecords: [UnusableRecord] = [
     UnusableRecord(name: "not JSON", bytes: Data("format 1\n".utf8), state: .malformed),
     UnusableRecord(name: "no files", bytes: Data(#"{"format":1}"#.utf8), state: .malformed),
     UnusableRecord(
-        name: "a key it doesn't know",
+        name: "a key it doesn't know and no hashes",
         bytes: Data(#"{"format":1,"files":{},"extra":true}"#.utf8), state: .malformed),
     UnusableRecord(
         name: "a newer format", bytes: Data(#"{"format":2,"files":{"module.js":"x"}}"#.utf8),
@@ -413,10 +413,10 @@ struct ModuleHubPublicationTests {
     }
 
     // A record Bifrost can't use beside a newer build's files is neither a whole build nor a legacy
-    // module: the module keeps running the build it has, the row shows nothing, a start runs that
-    // build, and a Reload or a Load says the folder can't be read.
+    // module: the module keeps running the build it has, and so does a start, with the row saying
+    // what's wrong until the folder holds a whole build again, as does a Reload or a Load.
     @Test(arguments: unusableRecords)
-    func aRecordBifrostCantUseKeepsTheLastBuild(_ record: UnusableRecord) async throws {
+    func aRecordBifrostCantUseShowsOnTheRow(_ record: UnusableRecord) async throws {
         let (rig, watcher, folder) = try await publishedRig(sampleMode: true)
         defer { rig.remove() }
         let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: true)
@@ -428,10 +428,19 @@ struct ModuleHubPublicationTests {
         try record.bytes.write(to: folder.appending(path: PublicationRecord.fileName))
         watcher.change(PublicationRecord.fileName, in: folder)
         await watch.settle()
-        #expect(watch.outcome == PublicationOutcome(reloads: 0, mixed: 0, refused: 0))
+        #expect(watch.reloads == 0)
+        let later = record.state == .unsupported(2)
+        let text =
+            later
+            ? "This build needs a newer Bifrost, so the last one is still running."
+            : "Bifrost can't read this build's record. Build the module again."
+        #expect(rig.hub.problem(of: "ideas") == .publication(record.state))
+        #expect(rig.hub.problemText(of: "ideas") == text)
+        #expect(rig.hub.notice(of: "ideas") == nil)
         #expect(await watch.restart())
         #expect(watch.lastCode == FakeModuleHost.codeLine(publishedA.code))
         #expect(rig.hub.entry("ideas")?.manifest.version.description == "1.0.0")
+        #expect(rig.hub.problemText(of: "ideas") == text)
 
         #expect(await rig.hub.reload("ideas") == .publication(record.state))
         #expect(rig.hub.problem(of: "ideas") == .publication(record.state))
@@ -440,6 +449,15 @@ struct ModuleHubPublicationTests {
         let other = try HubRig(watcher: FakeFolderWatcher())
         defer { other.remove() }
         #expect(try await other.loadAllowing(folder) == .publication(record.state))
+        // With nothing running there's no last build to speak of.
+        #expect(
+            LoadRefusal.publication(record.state).text
+                == (later ? "This build needs a newer Bifrost." : text))
+
+        try RecordPublish(folder: folder, watcher: watcher).publish(buildB)
+        await watch.settle()
+        #expect(watch.reloads == 1)
+        #expect(rig.hub.problemText(of: "ideas") == nil)
     }
 
     // A publication that stays part way is told to the log once, when the folder starts reading

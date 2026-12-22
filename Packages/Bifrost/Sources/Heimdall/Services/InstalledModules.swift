@@ -24,6 +24,9 @@ package enum InstalledChange: Sendable, Equatable {
 @Observable
 package final class InstalledModules {
     package private(set) var modules: [InstalledModule] = []
+    // The entries of installed.json this build can't use, which nothing runs. Each keeps its id,
+    // its folder, its data and what the user allowed until a Remove.
+    package private(set) var held: [HeldModule] = []
     // Where each module stands with its updates, by id, for its row in Settings.
     package private(set) var updates: [String: UpdateState] = [:]
 
@@ -90,17 +93,19 @@ package final class InstalledModules {
     // support is the folder that holds Modules. Every line of log goes to the Event log.
     package convenience init(
         support: URL, installer: ModuleInstaller, core: HeimdallCore, limits: InstallLimits,
-        clock: any Clock<Duration>, log: @escaping @Sendable (String) -> Void
+        clock: any Clock<Duration>, storeLog: any StoreLog = SystemStoreLog(),
+        log: @escaping @Sendable (String) -> Void
     ) {
         self.init(
             support: support, installer: installer, core: core, limits: limits, clock: clock,
-            log: log, steps: .system)
+            storeLog: storeLog, log: log, steps: .system)
     }
 
     // The same, with the steps of installed.json's safe write, which a test can make fail.
     init(
         support: URL, installer: ModuleInstaller, core: HeimdallCore, limits: InstallLimits,
-        clock: any Clock<Duration>, log: @escaping @Sendable (String) -> Void, steps: WriteSteps
+        clock: any Clock<Duration>, storeLog: any StoreLog = SystemStoreLog(),
+        log: @escaping @Sendable (String) -> Void, steps: WriteSteps
     ) {
         self.support = support
         self.installer = installer
@@ -108,7 +113,11 @@ package final class InstalledModules {
         self.limits = limits
         self.clock = clock
         self.log = log
-        let opening = Task { await InstalledModuleStore.open(folder: support, steps: steps) }
+        let inventory = installer.inventory
+        let opening = Task {
+            await InstalledModuleStore.open(
+                folder: support, inventory: inventory, log: storeLog, steps: steps)
+        }
         self.opening = opening
         Task { [weak self] in
             let store = await opening.value
@@ -132,14 +141,15 @@ package final class InstalledModules {
         modules.first { $0.id == id }?.entry(support: support)
     }
 
-    // True while the id is installed, or an install, update or going back of it is under way,
-    // even one whose record is still saving, which modules doesn't show yet, so a dev Load never
-    // takes the id. A Remove that hasn't finished forgetting the module claims it too, as its
+    // True while the id is installed or held, or an install, update or going back of it is under
+    // way, even one whose record is still saving, which modules doesn't show yet, so a dev Load
+    // never takes the id. A Remove that hasn't finished forgetting the module claims it too, as its
     // forget would take whatever a Load had been given, and a save that fails puts the module
     // back. It's false for everything until installed.json has opened, so wait for that first.
     package func claims(_ id: String) -> Bool {
         busy.contains(id) || saving.contains(id) || removals[id] != nil
             || store?.modules.contains { $0.id == id } == true
+            || store?.held.contains { $0.id == id } == true
     }
 
     // Reads the latest release of the repo the user typed and checks its files, ready for
@@ -198,8 +208,9 @@ package final class InstalledModules {
             manifestSha256: prepared.files.manifestSha256, origin: .installed(prepared.source))
         let outcome = await core.ask(entry, kind: .install)
         if let refusal = taken(prepared, in: store) { return refusal }
+        let choice: PermissionChoice
         switch outcome {
-        case .allowed: break
+        case .allowed(let given): choice = given
         case .denied: return .notAllowed
         case .cancelled: return .cancelled
         }
@@ -227,7 +238,7 @@ package final class InstalledModules {
         // names it.
         let saved = await saveRecord(store.modules + [module], for: id, in: store) { [self] in
             modules = store.modules
-            core.allow(entry)
+            core.allow(entry, choice: choice)
         }
         guard saved else {
             // The file doesn't name the module, so it comes off the store's list again, if the
@@ -240,6 +251,7 @@ package final class InstalledModules {
             return .couldntSave
         }
         log("\(id): Installed \(manifest.version.text) from \(prepared.source.shown).")
+        for line in manifest.unavailableLines() { log(line) }
         changed(.added(id))
         return nil
     }
@@ -249,9 +261,16 @@ package final class InstalledModules {
     // approval No, and its version folders go. A save that fails puts the module back, with
     // everything it had, as the file still names it. Only a module the file already names can
     // go, so an install that's still saving isn't one, and a Remove while the module's new
-    // record saves does nothing. True when the Remove went ahead.
+    // record saves does nothing. An entry this build can't use goes the same way, as nothing here
+    // reads its manifest. True when the Remove went ahead.
     @discardableResult
     package func remove(_ id: String) -> Bool {
+        if let store, !saving.contains(id), store.held.contains(where: { $0.id == id }) {
+            let written = tracked(store.removeHeld(id))
+            held = store.held
+            forget(id, after: written) { [self] in held = store.held }
+            return true
+        }
         guard let store, !saving.contains(id),
             let module = modules.first(where: { $0.id == id }),
             let index = store.modules.firstIndex(where: { $0.id == id })
@@ -260,6 +279,15 @@ package final class InstalledModules {
         modules = store.modules
         updates[id] = nil
         heldIncompatible[id] = nil
+        forget(id, after: written) { [self] in putBack(module, at: index, in: store) }
+        return true
+    }
+
+    // The rest of a Remove: once the file no longer names the module, what Heimdall keeps for it
+    // goes and then its version folders, and a save that failed calls undo instead.
+    private func forget(
+        _ id: String, after written: Task<Bool, Never>, undo: @escaping @MainActor () -> Void
+    ) {
         removals[id, default: 0] += 1
         let previous = removing[id]
         let work = Task {
@@ -269,7 +297,7 @@ package final class InstalledModules {
             }
             await previous?.value
             guard await written.value else {
-                putBack(module, at: index, in: store)
+                undo()
                 return
             }
             await core.forget(id)
@@ -281,7 +309,6 @@ package final class InstalledModules {
             await work.value
             if removing[id] == work { removing[id] = nil }
         }
-        return true
     }
 
     // Waits until every Remove has finished, every install, update or going back whose record
@@ -403,9 +430,10 @@ package final class InstalledModules {
             from: old.text, notes: prepared.notes, fromName: module.manifest.name)
         let outcome = await core.ask(entry, kind: .update, update: info)
         guard installed(id) == module else { return .cancelled }
+        let choice: PermissionChoice
         switch outcome {
-        case .allowed:
-            break
+        case .allowed(let given):
+            choice = given
         case .denied:
             // Not now keeps the old version. One that asks for more says so on the row, and one
             // that doesn't stays on offer.
@@ -443,11 +471,12 @@ package final class InstalledModules {
                 manifestSha256: prepared.files.manifestSha256,
                 codeSha256: prepared.files.codeSha256, folder: folder, installedAt: Self.now()),
             previous: module.current, tags: newest(tags))
-        guard await swapRecord(module, for: updated, in: store, allowing: entry) else {
+        guard await swapRecord(module, for: updated, in: store, allowing: (entry, choice)) else {
             return failed(.couldntSave, module)
         }
         updates[id] = .upToDate
         log("\(id): Updated from \(old.text) to \(manifest.version.text).")
+        for line in manifest.unavailableLines(after: module.manifest) { log(line) }
         changed(.replaced(id))
         // No record names the version before the old one now, so its folder goes.
         if let dropped = module.previous?.folder, dropped != folder,
@@ -478,6 +507,19 @@ package final class InstalledModules {
         // A Remove while the folder was read has forgotten the module, so there's nothing to ask
         // and nothing to refuse.
         guard installed(id) == module else { return .cancelled }
+        if case .failure(.later(let files)) = read,
+            files.manifestSha256 == previous.manifestSha256,
+            files.codeSha256 == previous.codeSha256, files.manifest.id == id,
+            files.manifest.version == previous.version
+        {
+            // The copy the record pins, with a manifest only a later Bifrost can read in full.
+            let refusal = installer.inventory.refusal(of: files.manifest)
+            guard case .needsNewerBifrost(let incompatibility) = refusal else {
+                return .load(refusal)
+            }
+            log(incompatibility.logLine)
+            return .goBackNeedsNewerBifrost(incompatibility)
+        }
         guard case .success(let files) = read, files.manifestSha256 == previous.manifestSha256,
             files.codeSha256 == previous.codeSha256, files.manifest.id == id,
             files.manifest.version == previous.version
@@ -491,17 +533,18 @@ package final class InstalledModules {
         let entry = ModuleEntry(
             manifest: files.manifest, folder: path, codeSha256: files.codeSha256,
             manifestSha256: files.manifestSha256, origin: .installed(module.source))
-        guard await core.ask(entry, kind: .reload) == .allowed, installed(id) == module else {
-            return .cancelled
-        }
+        guard case .allowed(let choice) = await core.ask(entry, kind: .reload),
+            installed(id) == module
+        else { return .cancelled }
         let back = InstalledModule(
             id: id, manifest: files.manifest, source: module.source, repoID: module.repoID,
             current: previous, previous: module.current, tags: module.tags)
-        guard await swapRecord(module, for: back, in: store, allowing: entry) else {
+        guard await swapRecord(module, for: back, in: store, allowing: (entry, choice)) else {
             return .couldntSave
         }
         updates[id] = offered(after: back, left: module.current.version)
         log("\(id): Went back to \(previous.version.text).")
+        for line in files.manifest.unavailableLines(after: module.manifest) { log(line) }
         changed(.replaced(id))
         return nil
     }
@@ -797,17 +840,17 @@ package final class InstalledModules {
     }
 
     // Saves the record with the module's new form in place of the old, and once the file holds
-    // it shows it and gives the module what the user allowed in entry, when there's one. A save
+    // it shows it and gives the module what the user allowed, when they were asked. A save
     // that fails puts the old form back on the store's list, as the file still names it, and
     // leaves the new version's folder to the next open's tidy, as an install leaves its own.
     private func swapRecord(
         _ old: InstalledModule, for new: InstalledModule, in store: InstalledModuleStore,
-        allowing entry: ModuleEntry? = nil
+        allowing: (entry: ModuleEntry, choice: PermissionChoice)? = nil
     ) async -> Bool {
         let list = store.modules.map { $0.id == old.id ? new : $0 }
         let saved = await saveRecord(list, for: old.id, in: store) { [self] in
             modules = modules.map { $0.id == old.id ? new : $0 }
-            if let entry { core.allow(entry) }
+            if let allowing { core.allow(allowing.entry, choice: allowing.choice) }
         }
         guard saved else {
             // Only a save that began put the unsaved form on the store's list, so that's what this
@@ -855,6 +898,7 @@ package final class InstalledModules {
         -> InstallRefusal?
     {
         let id = prepared.files.manifest.id
+        if store.held.contains(where: { $0.id == id }) { return .alreadyInstalled(id) }
         let installed =
             store.modules.first { $0.id == id }
             ?? store.modules.first { Self.sameRepo($0.source, prepared.source) }
@@ -884,7 +928,11 @@ package final class InstalledModules {
     private func save(_ list: [InstalledModule], in store: InstalledModuleStore)
         -> Task<Bool, Never>
     {
-        let saving = store.save(list)
+        tracked(store.save(list))
+    }
+
+    // The save, which waitForWrites waits for too.
+    private func tracked(_ saving: Task<Bool, Never>) -> Task<Bool, Never> {
         let previous = lastSave
         lastSave = Task {
             await previous?.value
@@ -940,6 +988,10 @@ package final class InstalledModules {
         guard self.store == nil else { return }
         self.store = store
         modules = store.modules
+        held = store.held
+        for case .incompatible(let incompatibility) in held.map(\.why) {
+            log(incompatibility.logLine)
+        }
     }
 
     private func openedStore() async -> InstalledModuleStore {

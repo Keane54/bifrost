@@ -18,12 +18,14 @@ package struct ModuleHubConfig: Sendable {
     // What this build implements, which every Load, Reload and start holds a module's requires to.
     // A test hands in a smaller one to play an older Bifrost.
     package var inventory: HostInventory
+    // Hears of what dev-modules.json couldn't save.
+    package var storeLog: any StoreLog
 
     package init(
         hostPath: String?, storeFolder: URL, limits: ModuleLimits = .standard,
         environment: @escaping @Sendable () -> HostEnvironment = { .current },
         health: @escaping @Sendable (HealthEvent) -> Void = { _ in },
-        inventory: HostInventory = .current
+        inventory: HostInventory = .current, storeLog: any StoreLog = SystemStoreLog()
     ) {
         self.hostPath = hostPath
         self.storeFolder = storeFolder
@@ -31,6 +33,7 @@ package struct ModuleHubConfig: Sendable {
         self.environment = environment
         self.health = health
         self.inventory = inventory
+        self.storeLog = storeLog
     }
 }
 
@@ -65,6 +68,9 @@ package final class ModuleHub {
     // The loaded modules the list shows: all of them while Developer mode is on and Bifrost has a
     // host, and none otherwise, though the store keeps them all.
     private var devModules: [ModuleEntry] = []
+    // The dev entries this build can't use, while the list shows, which only have a row with
+    // Remove.
+    package private(set) var heldDevModules: [HeldModule] = []
     private var problems: [String: LoadRefusal] = [:]
     private(set) var sessions: [String: ModuleSession] = [:]
     private var storeOpen = false
@@ -185,7 +191,10 @@ package final class ModuleHub {
         self.installed = installed
         installedOpen = installed == nil
         let folder = config.storeFolder
-        let opening = Task { await DevModuleStore.open(folder: folder) }
+        let (inventory, storeLog) = (config.inventory, config.storeLog)
+        let opening = Task {
+            await DevModuleStore.open(folder: folder, inventory: inventory, log: storeLog)
+        }
         self.opening = opening
         core?.listed = { [weak self] in self?.entry($0) }
         core?.listedFolders = { [weak self] in self?.listedFolders() ?? [] }
@@ -226,6 +235,14 @@ package final class ModuleHub {
     // folderGone when checkFolders found the folder has gone.
     package func problem(of id: String) -> LoadRefusal? {
         problems[id]
+    }
+
+    // The same as the module's row says it, which depends on whether a build is still running.
+    package func problemText(of id: String) -> String? {
+        let session = sessions[id]
+        // The run isn't observed, but its notice is, and that changes as a run ends.
+        _ = session?.notice
+        return problems[id]?.rowText(running: session?.run != nil)
     }
 
     // Looks for each listed dev module's folder off the main actor, so a row says its folder has
@@ -302,13 +319,14 @@ package final class ModuleHub {
             let outcome = await core.ask(module.entry, kind: .load)
             guard !isTaken(id, in: store) else { return .duplicate(id) }
             switch outcome {
-            case .allowed: core.allow(module.entry)
+            case .allowed(let choice): core.allow(module.entry, choice: choice)
             case .denied: return .notAllowed
             case .cancelled: return .cancelled
             }
         }
         save(store.modules + [module], in: store)
         log("\(id): \(Self.grantsNote)")
+        for line in module.manifest.unavailableLines() { log(line) }
         setProblem(id, nil)
         kept[id] = build
         notePublication(id, build.verified ? .complete : .legacy)
@@ -345,14 +363,15 @@ package final class ModuleHub {
         case reloaded
         // The folder holds the build the module runs, so nothing restarted.
         case unchanged
-        // The folder holds no whole build yet, which only the watch's reload waits for.
+        // The folder's publication is part way, which only the watch's reload waits for.
         case waiting
         case refused(LoadRefusal)
     }
 
     // The Reload, for a press of Reload or for the watch (watched). The watch waits quietly while
-    // the folder holds no whole build, with nothing on the row and the module running on, as the
-    // build that's still running puts it right, and the log says so (notePublication). The watch
+    // a publication is part way, with nothing on the row and the module running on, as the build
+    // that's still running puts it right, and the log says so (notePublication). A publication
+    // record Bifrost can't use goes on the row, and the module runs on as well. The watch
     // also leaves a module alone when the folder holds the build it already runs, so a build that
     // changes nothing it uses restarts nothing, while a press of Reload always starts it afresh,
     // as that's what it's pressed for.
@@ -380,7 +399,7 @@ package final class ModuleHub {
         case .success(let snapshot):
             notePublication(id, snapshot.state)
             guard let read = snapshot.build else {
-                if watched { return .waiting }
+                if watched, snapshot.state == .incomplete { return .waiting }
                 refused(id, .publication(snapshot.state))
                 return .refused(.publication(snapshot.state))
             }
@@ -405,8 +424,8 @@ package final class ModuleHub {
                 return .refused(refusal)
             }
             switch outcome {
-            case .allowed:
-                core.allow(module.entry)
+            case .allowed(let choice):
+                core.allow(module.entry, choice: choice)
             case .denied:
                 setProblem(id, .moreNotAllowed)
                 return .refused(.moreNotAllowed)
@@ -426,6 +445,9 @@ package final class ModuleHub {
         var modules = store.modules
         modules[index] = module
         save(modules, in: store)
+        for line in module.manifest.unavailableLines(after: newID == id ? old.manifest : nil) {
+            log(line)
+        }
         setProblem(id, nil)
         kept[newID] = build
         refreshList()
@@ -522,14 +544,21 @@ package final class ModuleHub {
     // nothing closes here either. Either kind's problem goes with it, so the row of a module
     // installed again doesn't still say its files changed.
     package func remove(_ id: String) {
-        if let installed, installed.entry(id) != nil {
+        if let installed,
+            installed.entry(id) != nil || installed.held.contains(where: { $0.id == id })
+        {
             guard installed.remove(id) else { return }
             setProblem(id, nil)
             if let session = sessions[id] { closeAll(session) }
             return
         }
-        guard let store, store.modules.contains(where: { $0.manifest.id == id }) else { return }
-        save(store.modules.filter { $0.manifest.id != id }, in: store)
+        guard let store else { return }
+        if store.held.contains(where: { $0.id == id }) {
+            lastSave = store.removeHeld(id)
+        } else {
+            guard store.modules.contains(where: { $0.manifest.id == id }) else { return }
+            save(store.modules.filter { $0.manifest.id != id }, in: store)
+        }
         setProblem(id, nil)
         kept[id] = nil
         publications[id] = nil
@@ -603,7 +632,7 @@ package final class ModuleHub {
     // that wait for Refresh can start.
     package func refresh(_ id: String) {
         if let session = sessions[id], session.notice == nil, let runtime = session.runtime {
-            _ = runtime.signal("refresh")
+            _ = runtime.send(.refresh)
         }
         core?.jobsService.refresh(id)
     }
@@ -637,10 +666,7 @@ package final class ModuleHub {
         guard !channels.isEmpty, let session = sessions[id], session.notice == nil,
             let runtime = session.runtime, entry(id)?.sampleData == false
         else { return }
-        var value: [String: WireValue] = ["slack": .array(channels.map(WireValue.string))]
-        if connection { value["connection"] = .bool(true) }
-        if chosen { value["chosen"] = .bool(true) }
-        _ = runtime.signal("update", value: .object(value))
+        _ = runtime.send(.update(slack: channels, connection: connection, chosen: chosen))
     }
 
     // The module's jobs that wait for Refresh, which the title bar shows.
@@ -856,6 +882,10 @@ package final class ModuleHub {
     package func notice(of id: String) -> ModuleNotice? {
         if entry(id) != nil { return sessions[id]?.notice }
         guard storeOpen, installedOpen, developerOn != nil else { return nil }
+        let held = (installed?.held ?? []) + heldDevModules
+        if case .incompatible(let incompatibility)? = held.first(where: { $0.id == id })?.why {
+            return .needsNewerBifrost(incompatibility)
+        }
         return .notLoaded
     }
 
@@ -978,7 +1008,13 @@ package final class ModuleHub {
     // off, so an install can't take an id a dev module already has and lose it its grants and
     // storage.
     package func isSaved(_ id: String) -> Bool {
-        store?.modules.contains { $0.manifest.id == id } ?? false
+        store.map { isListed(id, in: $0) } ?? false
+    }
+
+    // True when dev-modules.json has an entry with the id, one this build can't use included, as
+    // Bifrost keeps that one's grants and storage too.
+    private func isListed(_ id: String, in store: DevModuleStore) -> Bool {
+        store.modules.contains { $0.manifest.id == id } || store.held.contains { $0.id == id }
     }
 
     // Where the module still sits in the list, as the same id from the same folder, or why a
@@ -1016,7 +1052,7 @@ package final class ModuleHub {
     // claims it: installed, or with an install, update or going back under way, even one whose
     // record is still saving and that the list doesn't show yet, or a Remove that hasn't finished.
     private func isTaken(_ id: String, in store: DevModuleStore) -> Bool {
-        store.modules.contains { $0.manifest.id == id } || installed?.claims(id) == true
+        isListed(id, in: store) || installed?.claims(id) == true
     }
 
     // The folders Discuss refuses besides module data, whatever Developer mode is: every saved
@@ -1028,7 +1064,8 @@ package final class ModuleHub {
                 guard case .folder(let path) = module.source else { return nil }
                 return path
             } ?? []
-        return (store?.modules.map(\.folder) ?? []) + sources
+        let held = (store?.held ?? []) + (installed?.held ?? [])
+        return (store?.modules.map(\.folder) ?? []) + sources + held.compactMap(\.folder)
     }
 
     // Forgets a module that's left the list. The forget starts now, so a Load straight after
@@ -1046,6 +1083,8 @@ package final class ModuleHub {
     private func refreshList() {
         let listed = isAvailable && developerOn == true ? store?.modules.map(\.entry) ?? [] : []
         if listed != devModules { devModules = listed }
+        let held = isAvailable && developerOn == true ? store?.held ?? [] : []
+        if held != heldDevModules { heldDevModules = held }
         updateWatch()
     }
 
@@ -1078,6 +1117,9 @@ package final class ModuleHub {
         guard self.store == nil else { return }
         self.store = store
         storeOpen = true
+        for case .incompatible(let incompatibility) in store.held.map(\.why) {
+            log(incompatibility.logLine)
+        }
         refreshList()
         for session in sessions.values.sorted(by: { $0.id < $1.id }) { startIfIdle(session) }
         Task { await checkFolders() }

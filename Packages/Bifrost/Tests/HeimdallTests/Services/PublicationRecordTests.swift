@@ -147,9 +147,8 @@ struct PublicationRecordTests {
         ("a format that's a fraction", record(format: "1.5"), .malformed),
         ("a format that's true", record(format: "true"), .malformed),
         ("no files", #"{"format":1}"#, .malformed),
-        ("a key it doesn't know", String(record().dropLast()) + #","note":1}"#, .malformed),
         (
-            "a file it doesn't know",
+            "another file in place of the sample data",
             record().replacing(#""sample-data.json""#, with: #""extra.json""#), .malformed
         ),
         ("upper-case hex", record(code: hash(code).uppercased()), .malformed),
@@ -163,6 +162,36 @@ struct PublicationRecordTests {
     ])
     func aRecordBifrostCantUse(_ name: String, _ text: String, _ state: PublicationState) {
         #expect(parse(text) == .failure(state), "\(name)")
+    }
+
+    // A later SDK can add to a record within format 1, up to 16 KiB and 8 levels, and this Bifrost
+    // still holds the three files it knows to their hashes.
+    @Test(arguments: [
+        ("a key", String(record().dropLast()) + #","note":1}"#),
+        (
+            "a file",
+            record().replacing(#""files":{"#, with: #""files":{"styles.css":"\#(hash("a"))","#)
+        ),
+        ("8 levels", String(record().dropLast()) + #","more":[[[[[[[1]]]]]]]}"#),
+        (
+            "16 KiB",
+            record() + String(repeating: " ", count: 16_384 - record().utf8.count)
+        ),
+    ])
+    func aRecordWithANewKeyStillLoads(_ name: String, _ text: String) async throws {
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let folder = try folder(in: parent, record: text)
+        #expect(await state(of: folder) == .complete, "\(name)")
+        try Data("globalThis.ready = 2;\n".utf8).write(
+            to: folder.appending(path: ModuleFolder.codeName))
+        #expect(await state(of: folder) == .incomplete, "\(name)")
+    }
+
+    @Test func aRecordPastTheNewLimitsIsMalformed() {
+        let deep = String(record().dropLast()) + #","more":[[[[[[[[1]]]]]]]]}"#
+        #expect(parse(deep) == .failure(.malformed))
+        #expect(PublicationRecord.maxBytes == 16_384)
     }
 
     @Test(arguments: folderCases)

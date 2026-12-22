@@ -222,9 +222,14 @@ package actor ModuleRuntime {
         offer(.event(handler: event.handler, value: event.value, seq: event.seq))
     }
 
-    // Offers a signal from Bifrost itself, such as "refresh", the same way as an event, and gives
+    // Offers a signal from Bifrost itself, such as refresh, the same way as an event, and gives
     // false for the same reasons, before the code line included.
-    package nonisolated func signal(_ name: String, value: WireValue = .null) -> Bool {
+    package nonisolated func send(_ signal: ModuleSignal) -> Bool {
+        self.signal(signal.name, value: signal.value)
+    }
+
+    // The same with any name and value, for the tests of what a line can hold.
+    nonisolated func signal(_ name: String, value: WireValue = .null) -> Bool {
         offer(.signal(name: name, value: value))
     }
 
@@ -233,9 +238,7 @@ package actor ModuleRuntime {
     // the panels list and the code line when it comes before, or when a full outbox turned it
     // away, so the module always hears the newest one. True when it went out now.
     package nonisolated func focus(_ panel: String) -> Bool {
-        guard let line = Self.line(.signal(name: "focus", value: .string(panel))) else {
-            return false
-        }
+        guard let line = Self.line(.focus(panel)) else { return false }
         return life.withLock { s in
             s.focus = line
             s.focusOwed = true
@@ -258,8 +261,7 @@ package actor ModuleRuntime {
     // overtake a newer one, and one that a full outbox turns away goes ahead of the next event or
     // signal, or at the watchdog's next tick, so the module always ends up with the newest list.
     package nonisolated func setPanels(_ ids: [String]) {
-        let list = WireValue.array(ids.map(WireValue.string))
-        guard let line = Self.line(.signal(name: "panels", value: list)) else { return }
+        guard let line = Self.line(.panels(ids)) else { return }
         life.withLock { s in
             s.panels = line
             s.panelsOwed = true
@@ -277,6 +279,10 @@ package actor ModuleRuntime {
             guard s.accepting, let channel = s.channel, s.payOwed() else { return false }
             return channel.offer(line)
         }
+    }
+
+    private static func line(_ signal: ModuleSignal) -> [UInt8]? {
+        line(.signal(name: signal.name, value: signal.value))
     }
 
     // The message's line, or nil when it would be over the host's cap or nested deeper than the

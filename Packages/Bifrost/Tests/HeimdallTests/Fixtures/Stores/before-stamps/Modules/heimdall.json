@@ -1,0 +1,30 @@
+{
+  "dailyCapInAll" : null,
+  "discussSessions" : [
+
+  ],
+  "jobsInAll" : null,
+  "modules" : {
+    "demo" : {
+      "channels" : [
+
+      ],
+      "dailyCap" : 5,
+      "grants" : {
+        "allowed" : [
+          "notify",
+          "llm-jobs"
+        ],
+        "removed" : [
+          "read-usage"
+        ]
+      },
+      "hosts" : null,
+      "jobDay" : null,
+      "jobsToday" : 0,
+      "model" : null,
+      "suggests" : null
+    }
+  },
+  "version" : 1
+}

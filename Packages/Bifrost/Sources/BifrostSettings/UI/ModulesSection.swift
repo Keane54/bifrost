@@ -31,10 +31,15 @@ package struct ModulePermissionRow: Equatable, Sendable {
     // The label of the button under it, whose press calls chooseChannels, as Choose channels… is
     // the only one so far, or nil for no button.
     package var action: String?
+    // True for one the module says it works without.
+    package var optional: Bool
+    // Why what the user took away here isn't saved yet, or nil when it is.
+    package var warning: String?
 
     package init(
         id: String, title: String, reason: String, on: Bool, enabled: Bool = true,
-        detail: String? = nil, action: String? = nil
+        detail: String? = nil, action: String? = nil, optional: Bool = false,
+        warning: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -43,6 +48,8 @@ package struct ModulePermissionRow: Equatable, Sendable {
         self.enabled = enabled
         self.detail = detail
         self.action = action
+        self.optional = optional
+        self.warning = warning
     }
 }
 
@@ -76,11 +83,13 @@ package struct DevModuleRow: Equatable, Sendable {
     package var jobs: ModuleJobsRow?
     // True while its calls are answered from sample-data.json in its folder.
     package var sampleData: Bool
+    // True for an entry this version of Bifrost can't use, whose row only has Remove.
+    package var held: Bool
 
     package init(
         id: String, name: String, folder: String, problem: String? = nil,
         tier: String = "Standard", permissions: [ModulePermissionRow] = [],
-        jobs: ModuleJobsRow? = nil, sampleData: Bool = false
+        jobs: ModuleJobsRow? = nil, sampleData: Bool = false, held: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -90,6 +99,7 @@ package struct DevModuleRow: Equatable, Sendable {
         self.permissions = permissions
         self.jobs = jobs
         self.sampleData = sampleData
+        self.held = held
     }
 }
 
@@ -466,13 +476,17 @@ private struct ModuleRowView: View {
 
     var body: some View {
         let (section, id) = (section, row.id)
+        let open = open && !row.held
         let underSwitch = open && row.sampleData
         ModuleRowFrame(
-            name: row.name, openable: true, open: open, info: ModuleInfo(row: row, style: style),
+            name: row.name, openable: !row.held, open: open,
+            info: ModuleInfo(row: row, style: style),
             style: style, toggle: { section.toggle(id) }
         ) {
-            Button(ModulesRows.openButton) { section.open(id) }
-            Button(ModulesRows.reloadButton) { Task { await section.reload(id) } }
+            if !row.held {
+                Button(ModulesRows.openButton) { section.open(id) }
+                Button(ModulesRows.reloadButton) { Task { await section.reload(id) } }
+            }
             Button(ModulesRows.removeButton) { section.remove(id) }
         } below: {
             if let problem = row.problem, !underSwitch {
@@ -602,7 +616,9 @@ struct ModuleInfo: View {
         name = row.name
         id = row.id
         tier = row.tier
-        detail = ModulesRows.detail(version: row.version, source: row.source)
+        detail =
+            row.source.isEmpty
+            ? row.version : ModulesRows.detail(version: row.version, source: row.source)
         status = row.status
         self.style = style
     }
@@ -614,7 +630,9 @@ struct ModuleInfo: View {
                 Text(id).foregroundStyle(style.dim).lineLimit(1).clipped()
                 if !tier.isEmpty { TierBadge(text: tier, style: style) }
             }
-            Text(detail).foregroundStyle(style.dim).lineLimit(1).clipped()
+            if !detail.isEmpty {
+                Text(detail).foregroundStyle(style.dim).lineLimit(1).clipped()
+            }
             if let status {
                 Text(status.text)
                     .foregroundStyle(status.warn ? ThemeTokens.boxYellow.color : style.dim)
@@ -747,6 +765,7 @@ private struct GroupHeading: View {
 // control at the right.
 private struct DetailLine<Control: View>: View {
     let label: String
+    var badge: String? = nil
     let style: PanelStyle
     @ViewBuilder let control: Control
 
@@ -756,6 +775,7 @@ private struct DetailLine<Control: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, style.points(6))
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let badge { TierBadge(text: badge, style: style) }
             control
         }
         .padding(.horizontal, style.points(12))
@@ -764,7 +784,8 @@ private struct DetailLine<Control: View>: View {
 }
 
 // A permission's switch, with the author's reason under it in quotes, dim, as that part is the
-// module's own words, then the row's detail and its button. The box shows what's granted now and
+// module's own words, then a warning while what was taken away isn't saved, the row's detail
+// and its button. The box shows what's granted now and
 // a change saves at once, like every other check box in Settings, unless the row says it can't
 // change. The reason and the detail are clipped to their frames, so combining marks can't paint
 // over the next permission.
@@ -777,7 +798,10 @@ struct PermissionSwitch: View {
     var body: some View {
         let (on, enabled) = (permission.on, permission.enabled)
         VStack(alignment: .leading, spacing: 0) {
-            DetailLine(label: permission.title, style: style) {
+            DetailLine(
+                label: permission.title, badge: permission.optional ? ModulesRows.optional : nil,
+                style: style
+            ) {
                 Toggle(
                     isOn: Binding(get: { on }, set: { value in if enabled { set(value) } })
                 ) {
@@ -794,6 +818,13 @@ struct PermissionSwitch: View {
                 .clipped()
                 .padding(.horizontal, style.points(12))
                 .padding(.bottom, style.points(4))
+            if let warning = permission.warning {
+                Text(verbatim: warning)
+                    .foregroundStyle(ThemeTokens.boxYellow.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(4))
+            }
             if let detail = permission.detail {
                 Text(verbatim: detail)
                     .fixedSize(horizontal: false, vertical: true)

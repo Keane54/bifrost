@@ -101,6 +101,8 @@ package final class HeimdallPanels: PanelBodiesPart {
     @ObservationIgnored private var seen: (item: DeskItem.ID, at: Duration)?
     // The form of the Discuss request the user last gave something to.
     private var held: DiscussForm?
+    // The approval the user last switched an optional permission in, and the ones that are off.
+    private var switched: (item: DeskItem.ID, off: Set<ModulePermission>)?
     // The form of the channel picker that shows, and the newest load of its list, so a load that
     // an older one overtook keeps nothing.
     private var picked: ChannelForm?
@@ -151,15 +153,40 @@ package final class HeimdallPanels: PanelBodiesPart {
         host = nil
         held = nil
         picked = nil
+        switched = nil
         desk.panelClosed()
     }
 
     // MARK: Approvals
 
-    // Answers the approval the user clicked on, once it has shown for settle.
+    // Answers the approval the user clicked on, once it has shown for settle, with its switches as
+    // they are.
     package func answer(_ allow: Bool, item: DeskItem.ID) {
-        guard hasSettled(item) else { return }
-        desk.answer(allow, item: item)
+        guard hasSettled(item), case .approval(let approval)? = kind(of: item) else { return }
+        desk.answer(allow, choice: approval.choice(off: off(item, approval)), item: item)
+    }
+
+    // The optional permissions whose switches show off in the approval, to begin with the ones the
+    // user has turned off before.
+    package func switchedOff(item: DeskItem.ID) -> Set<ModulePermission> {
+        guard case .approval(let approval)? = kind(of: item) else { return [] }
+        return approval.shownOff(off(item, approval))
+    }
+
+    // An optional permission's switch. It only says what Allow would give, so nothing changes
+    // until the user presses that.
+    package func setPermission(_ permission: ModulePermission, on: Bool, item: DeskItem.ID) {
+        guard case .approval(let approval)? = kind(of: item),
+            approval.switches.contains(permission)
+        else { return }
+        var off = off(item, approval)
+        if on { off.remove(permission) } else { off.insert(permission) }
+        switched = (item, off)
+    }
+
+    private func off(_ item: DeskItem.ID, _ approval: ApprovalRequest) -> Set<ModulePermission> {
+        if let switched, switched.item == item { return switched.off }
+        return approval.refused
     }
 
     // MARK: Links

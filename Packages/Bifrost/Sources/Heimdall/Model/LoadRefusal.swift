@@ -1,3 +1,11 @@
+// A pair of files whose manifest only a later Bifrost can read in full, with the SHA-256 of each
+// one's exact bytes, for a caller that holds them to a record.
+package struct LaterFiles: Sendable, Equatable {
+    package let manifest: LaterManifest
+    package let manifestSha256: String
+    package let codeSha256: String
+}
+
 // Why Bifrost won't load a module from a folder. Settings shows the text under Load from folder…,
 // and a module whose folder has gone shows folderGone on its row and in its panels.
 package enum LoadRefusal: Error, Sendable, Equatable {
@@ -28,9 +36,15 @@ package enum LoadRefusal: Error, Sendable, Equatable {
     // runs: an install or a Load is refused before anything's asked or written, and a start
     // before any host spawns.
     case needsNewerBifrost(Incompatibility)
+    // The files are whole, but the manifest has something only a later SDK would write, and the
+    // read was given no inventory to say whether that makes it incompatible. An install, an update
+    // and a Go back finish their own checks and then ask theirs (HostInventory.refusal), so it's
+    // never what they answer with.
+    case later(LaterFiles)
     // A Load, a Reload or a start found a dev module's folder part way through a publication, or
     // with a publication record this Bifrost can't use, so there's no whole build to take from it.
-    // The watch after a change never shows it, as a build that's still running puts it right.
+    // The watch after a change never shows a publication part way, as the build that's still
+    // writing it puts it right, but it does show a record Bifrost can't use, as nothing will.
     case publication(PublicationState)
 
     // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07, and
@@ -57,10 +71,21 @@ package enum LoadRefusal: Error, Sendable, Equatable {
                 + "them. Remove it and install it again."
         case .sampleData(let refusal): refusal.text
         case .needsNewerBifrost(let incompatibility): incompatibility.text
-        // Until the user approves words of its own, it says what an unreadable folder does,
-        // which it is as far as a whole build goes.
+        case .later(let files): files.manifest.first.text
+        case .publication(.unsupported): "This build needs a newer Bifrost."
+        case .publication(.malformed):
+            "Bifrost can't read this build's record. Build the module again."
+        // One part way says what an unreadable folder does, which it is as far as a whole build
+        // goes.
         case .publication: LoadRefusal.unreadable.text
         case .cancelled: ""
         }
+    }
+
+    // The text on the module's row, which for a build only a newer Bifrost can read also says
+    // what's running in its place, while something is.
+    func rowText(running: Bool) -> String {
+        guard case .publication(.unsupported) = self, running else { return text }
+        return "This build needs a newer Bifrost, so the last one is still running."
     }
 }
