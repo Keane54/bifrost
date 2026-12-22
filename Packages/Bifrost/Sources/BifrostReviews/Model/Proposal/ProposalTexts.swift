@@ -383,6 +383,9 @@ package enum ProposalTexts {
         case .running: return "CI is running again"
         case .cantTell: return "Bifrost couldn't tell whether this is still needed"
         case .maybePushed: return "Bifrost couldn't tell whether this reached GitHub"
+        case .notOnBranch:
+            return "this isn't on the branch now, and Bifrost can't tell whether it was removed or "
+                + "never got there"
         }
     }
 

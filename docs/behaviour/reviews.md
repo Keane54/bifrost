@@ -1914,19 +1914,19 @@ GitHub deleted it in between) fails the round with no "Fixed by" reply. If GitHu
 down outright (`[remote rejected]`, which is what a protected branch or a server hook gives), every
 later try would get the same answer, so the round fails with GitHub's reason in the Event log.
 
-**Signed commits.** With "Sign commits through GitHub" on when the round planned its writes, the
-fix goes to GitHub through `createCommitOnBranch`, and GitHub makes and signs the commit, so you
-don't need a signing key. Bifrost still makes its local commit first and sends exactly that
-change, so the same file rules apply, every changed file has to stay a plain file (GitHub can't
-keep a link or an executable bit) and the files can add up to 4 MiB at most. Each file's bytes come
-from the commit as git stores it, not from the worktree, so a `.gitattributes` rule for line ends,
-`ident` or an encoding, or a later change in the worktree, can't make the files differ from the
-commit. The write expects the head of the round, so GitHub refuses it if the branch moved, and
-Bifrost doesn't send it at all when its fetch already shows a moved branch; the fixed items then
-wait for Try again. Afterwards a fetch finds the commit that GitHub made, a child of the round's
-head with exactly the fix's files among the newest 20 commits, and the "Fixed by" replies name that
-commit. If GitHub refuses the commit, its reason goes to the Event log with any token hidden, and
-the row shows a fixed text.
+**Signed commits.** With "Sign commits through GitHub" on when the round planned its writes, the fix
+goes to GitHub through `createCommitOnBranch`, and GitHub makes and signs the commit, so you don't
+need a signing key. Bifrost still makes its local commit first and sends exactly that change, so the
+same file rules apply, every changed file has to stay a plain file (GitHub can't keep a link or an
+executable bit) and the files can add up to 4 MiB at most. Each file's bytes come from the commit as
+git stores it, not from the worktree, so a `.gitattributes` rule for line ends, `ident` or an
+encoding, or a later change in the worktree, can't make the files differ from the commit. The write
+expects the head of the round, so GitHub refuses it if the branch moved, and Bifrost doesn't send it
+at all when its fetch already shows a moved branch; the fixed items then wait for Try again.
+Afterwards a fetch finds the commit that GitHub made, a child of the round's head with exactly the
+fix's files, however many commits came after it, and the "Fixed by" replies name that commit. If
+GitHub refuses the commit, its reason goes to the Event log with any token hidden, and the row shows
+a fixed text.
 
 **The replies.**
 
@@ -2666,6 +2666,8 @@ and the line under it adds why Bifrost held it to "Changes ready - 1 file, +5 âˆ
 | Only another job fails | "Pending review - a different check is failing now" |
 | The same job failed again in a new attempt | "Pending review - the checks ran again while this was being made" |
 | Bifrost can't tell | "Pending review - Bifrost couldn't tell whether this is still needed" |
+| It may have been pushed, and Bifrost couldn't look | "Pending review - Bifrost couldn't tell whether this reached GitHub" |
+| It may have been pushed, and it isn't on the branch | "Pending review - this isn't on the branch now, and Bifrost can't tell whether it was removed or never got there" |
 
 When the rule holds a fix and CI doesn't say it's still needed either, the line gives both, as in
 "Pending review - marked as a behaviour change, and CI is running again".
@@ -2683,7 +2685,7 @@ may be hours old by then:
 
 | GitHub says | By itself | Your click |
 | --- | --- | --- |
-| One of the jobs the round took still fails | Goes on | Goes on |
+| One of the jobs the round took still fails | Goes on, unless its push had already begun (see below) | Goes on |
 | The head passed, or the PR has a newer commit | The card goes out of date | The card goes out of date |
 | CI is running, fails some other way or has no checks | The fix goes back to its card, with the reason in its line and one line in the Event log | The first click says so and sends nothing, and the next one goes |
 | Nothing, because Bifrost can't read the PR, or can't read the branch | Waits and looks again at the next poll. After five polls the fix goes back to its card, so it never holds up the PR's other work | The same as above, but after a pass or a newer commit it fails with the reason |
@@ -2693,11 +2695,16 @@ The first click puts what CI does in the card's line, as in "Pending review - ch
 and CI is running again", and under the buttons it says "CI is running again. Apply again to push it
 anyway." When the line says it already, one click is enough. Try again on the row works the same
 way, with that text as the row's reason. A request round that starts while such an Apply waits puts
-the fix back on its card rather than sending it, with the same line in the Event log. When the push
-had begun before the quit and nobody can look, the card says "Bifrost couldn't tell whether this
-reached GitHub" and the fix joins the chain, and Apply looks on the branch before it sends anything.
-That line is about the push and says nothing about CI, so when CI is unclear by the time you click,
-the first click still says so.
+the fix back on its card rather than sending it, with the same line in the Event log.
+
+An Apply saves that its push is starting just before it starts. When a quit came after that, Bifrost
+looks on the branch first. A fix that isn't there never got there, or it did and somebody took it
+off again, and nothing tells those two apart. So it never goes a second time by itself, even with
+the same failure still there. It goes back to its card, which says it isn't on the branch now, and
+one click on Apply sends it. When Bifrost can't look, the card says it couldn't tell whether the fix
+reached GitHub. Either way the fix joins the chain, and Apply looks on the branch before it sends
+anything. Those lines are about the push and say nothing about CI, so when CI is unclear by the time
+you click, the first click still says so.
 
 The read that decides is the last one before the push, and the push goes by the state, author and
 branch in that same read. Saving the outbox and fetching the branch come after it, so CI can still
@@ -2709,8 +2716,13 @@ failure still listed, the card goes out of date with "The checks have changed si
 made, so it might be outdated.", unless an Apply has it at that moment. There's nothing left for a
 round to redo then, so the card only offers I'll handle it, and it stops holding up its head: a new
 failure there gets a round, and a fix that round holds takes the old card's place. Its line then
-ends "It replaces an earlier fix that wasn't used." The row stops counting the old card as pending
-and says "1 unused fix" instead, so a PR that passed can offer Merge.
+ends "It replaces an earlier fix that wasn't used." A fix that reached GitHub after all isn't
+unused, though. When the poll's new head is the fix itself, the card goes and the fix is recorded in
+the chain. When it's another commit and the fix may have been pushed, Bifrost looks for it on the
+branch first, under newer commits or as GitHub's signed commit, and only a fix that isn't there goes
+out of date. While it can't look, the card stays as it is until the next poll. The row stops
+counting the old card as pending and says "1 unused fix" instead, so a PR that passed can offer
+Merge.
 
 When the commit of a held CI fix is gone from the clone, after Remove all clones say, and it hadn't
 gone out of date, nothing can push it but CI may well still need it. So Bifrost doesn't call it
@@ -2764,9 +2776,16 @@ files, whatever "Sign commits through GitHub" says by then:
 | The fix | What the start does |
 | --- | --- |
 | Is on the branch | Records the push and sends nothing, even if CI has passed, the PR has closed or the setting is off by now |
-| Isn't on the branch | Treats it as a fix that's just been finished (see "Whether the fix is still needed"), so it's pushed, waits on a card, is kept as out of date or is dropped |
+| Isn't on the branch, and it's still needed or may be | Pushes nothing. The fix waits on a card with "Pending review - this isn't on the branch now, and Bifrost can't tell whether it was removed or never got there", with what CI does after it when that's unclear, and it joins the chain. One click on Apply sends it |
+| Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed") |
 | May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
 | Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Drops it, with one line in the Event log |
+
+Bifrost can't tell a push that never arrived from a fix that arrived and was then taken off the
+branch, as the branch looks the same after both, and the round only saves that it's about to push.
+So a quit in the moment between that save and the push also ends on a card, although nothing went.
+The same limit works the other way when somebody rebased the fix onto something else: Bifrost only
+knows its own commit and GitHub's signed one, so a rebased copy reads as not on the branch.
 
 The fix was counted just before its push, so none of these count it again, and the worktree goes
 back to the head unless the fix is on the branch. If the setting is off by then and the fix never

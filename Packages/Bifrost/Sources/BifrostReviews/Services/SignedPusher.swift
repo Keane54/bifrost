@@ -11,8 +11,8 @@
 //    of the worktree, which git changes by the attributes of the file and the session can still
 //    change), and the sum is at most CommitFileRule.maxSignedBytes.
 // 3. The fetch of the branch, and the search for the commit that GitHub made (an earlier run that
-//    a quit or an unknown answer cut off): a child of the head of the round, among the newest
-//    PushPlan.maxLookup commits, with the tree of the fix. A branch that moved gets nothing:
+//    a quit or an unknown answer cut off): a child of the head of the round, on the way to the
+//    branch, with the tree of the fix. A branch that moved gets nothing:
 //    GitHub would refuse it.
 // 4. The write, with expectedHeadOid of the head of the round, so GitHub refuses a branch that
 //    moved and never replaces a commit. Then a fetch finds the commit that GitHub made, and the

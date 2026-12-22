@@ -28,11 +28,14 @@ package enum CIHoldReason: Sendable, Equatable {
     // Bifrost quit during the push and couldn't look for the fix on the branch after the start, so
     // the fix may be there already.
     case maybePushed
+    // Bifrost quit once the push may have begun, and the fix isn't on the branch now. It never got
+    // there, or it did and somebody took it off again.
+    case notOnBranch
 
     // The reasons that say what CI does now, and the ones about the push. A card's line has one of
     // each at most (ProposalTexts.ciHeld).
     static let unclear: [CIHoldReason] = [.ranAgain, .otherFailure, .running, .cantTell]
-    static let push: [CIHoldReason] = [.maybePushed]
+    static let push: [CIHoldReason] = [.maybePushed, .notOnBranch]
 }
 
 package enum CIFixRoute: Sendable, Equatable {

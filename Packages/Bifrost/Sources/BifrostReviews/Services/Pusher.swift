@@ -181,22 +181,24 @@ package struct Pusher: Sendable {
         return object
     }
 
-    // GitHub's signed commit of a fix, or nil: a child of the head of the round, among the newest
-    // commits of the branch, with the tree of the fix. Only the files count, not the message.
+    // GitHub's signed commit of a fix, or nil: a child of the head of the round, on the way from it
+    // to the branch, with the tree of the fix. Only the files count, not the message.
     func signedCommit(of tree: String, on head: CommitID, remote: CommitID, pr: PRKey)
         async throws(PushRefusal) -> CommitID?
     {
-        for ids in try await newest(remote, pr: pr) {
+        for ids in try await commits(from: head, to: remote, pr: pr) {
             guard ids.count == 2, ids[1] == head else { continue }
             if try await object(ids[0], pr: pr).tree == tree { return ids[0] }
         }
         return nil
     }
 
-    // The newest commits from the commit, each with its parents.
-    func newest(_ commit: CommitID, pr: PRKey) async throws(PushRefusal) -> [[CommitID]] {
-        let result = await git.run(
-            .revList(commit, max: PushPlan.maxLookup), in: .clone(pr.repo))
+    // The commits after the head that lead to the branch, each with its parents. What a merge of
+    // the base branch brings in isn't among them, so a busy one never makes the list long.
+    private func commits(from head: CommitID, to remote: CommitID, pr: PRKey)
+        async throws(PushRefusal) -> [[CommitID]]
+    {
+        let result = await git.run(.commitsBetween(head, remote), in: .clone(pr.repo))
         guard result.succeeded else { throw .git(RepoStore.reason(result)) }
         return result.stdout.split(separator: "\n").map {
             $0.split(separator: " ").compactMap { CommitID(String($0)) }

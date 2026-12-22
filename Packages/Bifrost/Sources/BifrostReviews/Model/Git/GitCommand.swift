@@ -118,9 +118,9 @@ package enum GitCommand: Sendable, Equatable {
     case isAncestor(CommitID, of: CommitID)
     // The best common ancestor of two commits: the start of the full diff of a PR.
     case mergeBase(CommitID, CommitID)
-    // The newest commits from the commit, each with its parents, for the lookup of the commit
-    // that GitHub made for a signed fix.
-    case revList(CommitID, max: Int)
+    // The commits after the first that lead to the second, each with its parents, for the lookup
+    // of the commit that GitHub made for a signed fix.
+    case commitsBetween(CommitID, CommitID)
     // One commit of HEAD that is not on GitHub: a commit that neither a remote ref nor the head of
     // the PR that Bifrost fetched (refs/bifrost/pr/<number>) holds. No output means that GitHub
     // has every commit of HEAD. A missing ref makes the command fail.
@@ -221,9 +221,8 @@ package enum GitCommand: Sendable, Equatable {
         case .isAncestor(let commit, let descendant):
             ["merge-base", "--is-ancestor", commit.hex, descendant.hex]
         case .mergeBase(let first, let second): ["merge-base", first.hex, second.hex]
-        case .revList(let commit, let max):
-            // A count below 1 would list the whole history.
-            ["rev-list", "--parents", "--max-count=\(Swift.max(max, 1))", commit.hex]
+        case .commitsBetween(let from, let to):
+            ["rev-list", "--ancestry-path", "--parents", "\(from.hex)..\(to.hex)"]
         case .unpublished(let number):
             [
                 "rev-list", "--max-count=1", "HEAD", "--not", "--remotes",
