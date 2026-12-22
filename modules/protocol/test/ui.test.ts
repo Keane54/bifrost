@@ -162,7 +162,8 @@ test('aPropThatTakesMoreTakesTheNextRevision', () => {
 // can be added to the blocks or widened, whatever a module could make of it.
 describe('uiCantGrowUntilTheCompilerKnows', () => {
   const why =
-    ", but ui can't grow once it's shipped until a build can tell which Bifrosts have what's new"
+    ", but ui can't grow once it's shipped until ModuleCompiler can tell which revision a block " +
+    'came in, as docs/specs/2026-12-22-later-blocks-design.md works out'
   const cases: [string, (spec: Loose) => void, string[]][] = [
     [
       'a block',

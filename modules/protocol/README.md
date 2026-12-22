@@ -352,8 +352,9 @@ For now nothing in `ui` can grow either once a release has shipped it: no new bl
 icon, signal or key, and nothing that takes or allows more than it did. A module says which revision
 of `ui` it needs, but its build can't tell yet which revision the blocks it draws with came in, so
 one that used something new could still say it runs on a Bifrost that would refuse its tree.
-`uiCanGrow` in `ui.ts` is what holds it back, and the change that teaches the compiler which
-revision brought what turns it on. Until the first release `ui` grows like any other.
+`uiCanGrow` in `ui.ts` is what holds it back. Before that can change, the compiler has to learn
+which revision brought what, as `docs/specs/2026-12-22-later-blocks-design.md` works out. Until the
+first release `ui` grows like any other.
 
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so

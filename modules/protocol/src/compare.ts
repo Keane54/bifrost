@@ -40,7 +40,7 @@ import type { CapabilityModel } from './model.ts'
 import { clientValue } from './model.ts'
 import type { Json, Limit, Permission, Spec } from './spec.ts'
 import { heldTarget } from './targets.ts'
-import { uiChanges, uiNarrowing, uiWider } from './ui.ts'
+import { laterBlocks, uiChanges, uiNarrowing, uiWider } from './ui.ts'
 
 // What the core's surface now takes away from the old: a code of its own or the host's that
 // goes, or a limit or a bucket that goes or allows less than it did.
@@ -787,8 +787,8 @@ export function uiGrowth(
     ...uiWider(old.surface, now.surface),
   ].map(
     line =>
-      `${line}, but ui can't grow once it's shipped until a build can tell which Bifrosts have ` +
-      "what's new",
+      `${line}, but ui can't grow once it's shipped until ModuleCompiler can tell which revision ` +
+      `a block came in, as ${laterBlocks} works out`,
   )
 }
 

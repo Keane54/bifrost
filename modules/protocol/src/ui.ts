@@ -7,9 +7,12 @@ type Obj = { [key: string]: Json }
 
 // Whether ui can have anything new once a release has shipped it. A module says which revision of
 // ui it needs, but its build can't tell yet which revision a block, a prop or a value it draws with
-// came in, so a module could use a new one and be handed to a Bifrost that refuses its tree. The
-// change that teaches the compiler that turns this on.
+// came in, so a module could use a new one and be handed to a Bifrost that refuses its tree. Before
+// this can be true, the props need types that carry a revision, ModuleCompiler has to check a
+// module at the revision it guarantees and at each later one, and an author needs blockAt to ask
+// what a Bifrost has. The design named below has all of that worked out.
 export const uiCanGrow: boolean = false
+export const laterBlocks = 'docs/specs/2026-12-22-later-blocks-design.md'
 
 export interface BlockSurface {
   props: Record<string, Json>

@@ -157,6 +157,45 @@ final class ShownBlocks {
 @MainActor
 @Suite("Building block views", .tags(.window))
 struct BlockViewTests {
+    // Each block with only the props it can't do without, and one thing inside when it holds
+    // anything, passes the tree and takes up some room. ui.json can bring a block that the views
+    // only have an empty case for, and this is what notices.
+    @Test(arguments: BlockKind.allCases.filter { $0 != .panel })
+    func everyKindDrawsFromTheLeastItTakes(_ kind: BlockKind) throws {
+        let schema = BlockSchema.of(kind, limits: .standard)
+        let needed = schema.required.union(schema.exactlyOne.sorted().prefix(1))
+        var props: [String: WireValue] = [:]
+        for key in needed { props[key] = try #require(schema.props[key]).least }
+        // The batch as a module would send it: the block as 2 on Panel 1, and what's inside it.
+        func op(_ name: String, _ rest: WireValue...) -> WireValue {
+            .array([.string(name)] + rest)
+        }
+        var batch = [
+            op("create", .number(1), .string("Panel"), .object(["id": .string("main")])),
+            op("create", .number(2), .string(kind.rawValue), .object(props)),
+            op("append", .number(1), .number(2)), op("append", .number(0), .number(1)),
+            op("text", .number(3), .string("Inside")),
+        ]
+        switch schema.children {
+        case .none: batch.removeLast()
+        case .text: batch.append(op("append", .number(2), .number(3)))
+        case .blocks:
+            batch += [
+                op("create", .number(4), .string("Text"), .object([:])),
+                op("append", .number(4), .number(3)), op("append", .number(2), .number(4)),
+            ]
+        }
+        var tree = ShadowTree(panels: ["main"], limits: .standard)
+        let checked = try tree.apply(batch).get()
+
+        let mirror = MirrorTree()
+        mirror.apply(checked)
+        let node = try #require(mirror.panel("main")?.children.first)
+        let view = BlockView(node: node, depth: 2, limits: .standard).frame(width: 300)
+        let height = NSHostingView(rootView: view).fittingSize.height
+        #expect(height > 0)
+    }
+
     @Test func everyIconIsABifrostIcon() {
         #expect(ModuleIcons.names.allSatisfy { BlockIcons.icon($0) != nil })
         // Bifrost has icons a module can't name.
@@ -363,5 +402,28 @@ struct BlockViewTests {
         let placed = menu.convert(menu.alignmentRect(forFrame: menu.bounds), to: shown.host)
         #expect(placed.minX >= 0)
         #expect(placed.maxX <= 300)
+    }
+}
+
+extension PropType {
+    // The least a prop of this type takes.
+    fileprivate var least: WireValue {
+        switch self {
+        case .text, .line: .string("a")
+        case .int(let range): .number(Double(range.lowerBound))
+        case .bool: .bool(true)
+        case .choice(let names): .string(names[0])
+        case .icon: .string("check")
+        case .options(let range):
+            .array(
+                (0..<range.lowerBound).map {
+                    .object(["value": .string("\($0)"), "label": .string("a")])
+                })
+        case .handler: handlerProp(1)
+        case .cards: .array([])
+        case .link: .string("https://example.com/")
+        case .slackRef:
+            .object(["channel": .string("C0123ABCD"), "ts": .string("1733740000.000100")])
+        }
     }
 }
