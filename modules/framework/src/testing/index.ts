@@ -29,7 +29,7 @@ import type { Op } from '../renderer/tree.ts'
 import { channelOf, parseCall } from './call-args.ts'
 import { BatchChecker } from './check-batch.ts'
 import { hostInventory } from './generated/index.ts'
-import { checkCall, isWellFormed, prelude } from './host.ts'
+import { checkCall, isUsableLocale, isWellFormed, prelude } from './host.ts'
 import type { PlayedHost } from './inventory.ts'
 import { incompatibleLine, playedHost, unknownTo, unmetOf } from './inventory.ts'
 import type { Shown, ShownNode } from './replay.ts'
@@ -292,6 +292,10 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     ) => Hooks
     const environment = [options.locale ?? 'en-GB', options.timeZone ?? 'UTC']
     if (inventory !== 'none') environment.push(JSON.stringify(inventory))
+    // The prelude leaves the built-ins alone for a locale it can't use, which is US English in the
+    // host but the test machine's own in Node. So the prelude runs once for US English first, and
+    // the real run after it puts everything but the built-ins' locale in its place.
+    if (!isUsableLocale(environment[0])) start(startTimer, sendBatch, log, sendCall, 'en-US')
     hooks = start(startTimer, sendBatch, log, sendCall, ...environment)
     deliver(() => vm.runInContext(code, sandbox, { filename: 'module.js' }))
     deliver(() => hooks?.signal('panels', JSON.stringify(open)))

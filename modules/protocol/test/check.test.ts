@@ -99,15 +99,15 @@ function rawProblem(text: string): string {
   )
 }
 
-// What the checker says about an arg that holds what its call's permission targets and has no
-// target, about one that only has it somewhere inside, about one that can be left out, and about a
-// permission whose target doesn't say which args it's for.
+// What the checker says about an arg that holds what a permission targets and has no target, about
+// one that only has it somewhere inside, about one that can be left out, and about a permission
+// whose target doesn't say which args it's for.
 const untargeted =
-  'is a "channel", which "slack-read" targets, so it needs "target": "slack-read", or ' +
-  'for a new arg only, "target": null with a "whyNoTarget"'
+  'is a "channel", which "slack-read" targets, so it needs "target": "slack-read", or, if it ' +
+  'never had one, "target": null with a "whyNoTarget"'
 const heldInside =
   'holds a "channel", which "slack-read" targets and can only check as an arg of its own, so ' +
-  'make it one, or for a new arg only, say "target": null with a "whyNoTarget"'
+  'make it one, or, if it never had a target, say "target": null with a "whyNoTarget"'
 const noFormat =
   "needs a format, as calls need this permission and it's how the checker finds the args to hold " +
   'to it'
@@ -116,6 +116,28 @@ const optionalTarget = (arg: string): Problem => ({
   path: `calls["slack.history"].args.${arg}`,
   message: "an arg with a target can't be optional, as nothing checks a call that leaves it out",
 })
+
+// A permission with no target, and a new call that takes a channel with nothing to check it, a copy
+// of slack.history with the parts given instead and the examples a call needs.
+const readNames = { tier: 'standard', approved: '2026-12-09', title: 'Read names' }
+function peek(files: Files, parts: Loose): void {
+  const { calls, examples } = slack(files)
+  const { sample: _, ...history } = structuredClone(calls['slack.history'])
+  const args: Loose = parts.args ?? { channel: { format: 'channel' } }
+  calls['slack.peek'] = { ...history, client: 'peek(channel)', ...parts, args }
+  const given = Object.entries<Loose>(args).map(([name, form]) => {
+    return [name, form.list === undefined ? 'C0123ABCD' : ['C0123ABCD']]
+  })
+  const answer = { fetchedAt: null, pending: false, messages: [] }
+  examples.push(
+    { call: 'slack.peek', args: Object.fromEntries(given), answer },
+    { call: 'slack.peek', args: {}, refused: 'bad-input' },
+  )
+}
+// Every call says it needs slack-read, as a call has to once the spec has a second permission.
+function needSlackRead(files: Files): void {
+  for (const call of Object.values<Loose>(slack(files).calls)) call.permission = 'slack-read'
+}
 
 const unknownKeys: [string, string, string, (files: Files) => Record<string, unknown>][] = [
   ['core.json', 'colour', 'core.json', files => core(files)],
@@ -1478,6 +1500,71 @@ const badCases: BadCase[] = [
     message: heldInside,
   },
   {
+    name: 'the target format in a new call that needs no permission',
+    change: files => peek(files, { permission: null }),
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.peek"].args.channel',
+    message: untargeted,
+  },
+  {
+    name: 'the target format inside a list, in a new call that needs no permission',
+    change: files => {
+      const args = { channels: { list: 'channel', most: 3 } }
+      peek(files, { permission: null, client: 'peek(channels)', args })
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.peek"].args.channels',
+    message: heldInside,
+  },
+  {
+    name: 'the target format in a new call whose new permission has no target',
+    change: files => {
+      needSlackRead(files)
+      slack(files).permissions['slack-names'] = readNames
+      peek(files, { permission: 'slack-names' })
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.peek"].args.channel',
+    message: untargeted,
+  },
+  {
+    name: "the target format in a new call whose own permission's target is another format",
+    change: files => {
+      needSlackRead(files)
+      const { permissions } = slack(files)
+      const target = { ...permissions['slack-read'].target, format: 'user' }
+      permissions['slack-people'] = { ...readNames, target }
+      // slack.user takes a user by its id, so it says its target now that a permission has one.
+      const { args } = slack(files).calls['slack.user']
+      args.id = { format: 'user', target: 'slack-people' }
+      peek(files, { permission: 'slack-people' })
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.peek"].args.channel',
+    message: untargeted,
+  },
+  {
+    name: 'a null target with no reason, in a call that needs no permission',
+    change: files => {
+      const args = { channel: { format: 'channel', target: null } }
+      peek(files, { permission: null, args })
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.peek"].args.channel',
+    message: '"target": null needs a "whyNoTarget" beside it, saying why the call is safe without',
+  },
+  {
+    name: 'a second format with the pattern of one a permission targets',
+    change: files => {
+      const { formats } = slack(files)
+      formats.place = formats.channel
+      peek(files, { permission: null, args: { channel: 'place' } })
+    },
+    file: 'capabilities/slack.json',
+    path: 'formats.place',
+    message: 'has the pattern of "channel", which "slack-read" targets, so use that one',
+  },
+  {
     name: 'a null target with no reason',
     change: files => {
       slack(files).calls['slack.history'].args.channel.target = null
@@ -1514,7 +1601,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/slack.json',
     path: 'calls["slack.user"].args.id.target',
-    message: "can only be null for an arg that holds the format its call's permission targets",
+    message: 'can only be null for an arg that holds a format a permission of this spec targets',
   },
   {
     name: "a target on a permission the call doesn't need, where its own has one",
@@ -1729,18 +1816,22 @@ test('anArgCanSkipItsTargetWithAReason', () => {
   }
   calls['slack.user'].client = 'user(id, { place })'
   assert.deepEqual(problems(write(files)), [])
-  // A call whose permission targets nothing can take any format as it is.
+  // So can an arg of a call that needs no permission, or one with no target.
   const open = goodFiles()
-  slack(open).permissions['slack-names'] = {
-    tier: 'standard',
-    approved: '2026-12-09',
-    title: 'Read names',
-  }
-  for (const call of Object.values<Loose>(slack(open).calls)) call.permission = 'slack-read'
+  needSlackRead(open)
+  slack(open).permissions['slack-names'] = readNames
   slack(open).calls['slack.user'].permission = 'slack-names'
-  slack(open).calls['slack.user'].args.at = { format: 'channel', optional: true }
+  const skipped = { target: null, whyNoTarget }
+  slack(open).calls['slack.user'].args.at = { format: 'channel', optional: true, ...skipped }
   slack(open).calls['slack.user'].client = 'user(id, { at })'
+  const channels = { list: 'channel', most: 3, ...skipped }
+  peek(open, { permission: null, client: 'peek(channels)', args: { channels } })
   assert.deepEqual(problems(write(open)), [])
+  // One that names the target is checked by the router whatever its call needs.
+  const checked = goodFiles()
+  const args = { channel: { format: 'channel', target: 'slack-read' } }
+  peek(checked, { permission: null, args })
+  assert.deepEqual(problems(write(checked)), [])
 })
 
 test('aDashOrHiddenCharacterInAValuePasses', () => {

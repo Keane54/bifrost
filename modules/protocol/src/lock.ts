@@ -28,8 +28,8 @@
 // In the core, a code of its own or the host's that goes, and a limit or a bucket that goes or
 // allows less, are refused the same way. A change to a policy that was already there, such as a
 // tier, the secret filter, a fit, a reviewOnly limit or the unit of a limit a form names, takes the
-// next revision and is listed for a person to review, as is a new arg that skips the target of its
-// call's permission, with its reason.
+// next revision and is listed for a person to review, as is a new arg that skips a permission's
+// target, with its reason.
 //
 // Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
 // commit and the specs, and this file holds what that lock is and how a change is compared.
@@ -37,9 +37,10 @@ import { createHash } from 'node:crypto'
 
 import { pathText, SpecError } from './check.ts'
 import { size } from './emit-docs.ts'
-import type { ArgModel, Form } from './model.ts'
+import type { ArgModel, CapabilityModel, Form } from './model.ts'
 import { capabilityModel, clientValue, isOptional, limitsIn } from './model.ts'
 import type { Core, Json, Limit, Spec } from './spec.ts'
+import { heldTarget } from './targets.ts'
 import type { UISurface } from './ui.ts'
 import {
   isBlock,
@@ -1424,17 +1425,29 @@ export function policyChanges(
   return lines
 }
 
-// Each arg that skips the target of its call's permission, with the reason the spec gives, where
-// the base doesn't have the same reason for it already. It's listed for a new call and a new
+// Each arg that skips a permission's target, with the reason the spec gives, where the base
+// doesn't have the same reason for it already, and whether its call goes without the permission as
+// well, as then nothing the user chose stands in its way. It's listed for a new call and a new
 // capability too, as nothing but a person can tell whether the reason holds.
-export function skippedTargets(old: Policy | undefined, nowSurface: Surface, now: Policy) {
+export function skippedTargets(
+  old: Policy | undefined,
+  spec: Spec,
+  now: Policy,
+  model: CapabilityModel,
+) {
+  const permissions = new Map(Object.entries(spec.permissions))
+  const types = new Map(Object.entries(spec.types).map(([name, type]) => [name, type.fields]))
+  const needs = new Map(model.calls.map(call => [call.wire, call.permission]))
   return Object.entries(now.calls).flatMap(([call, { whyNoTarget = {} }]) =>
     Object.entries(whyNoTarget)
       .filter(([arg, reason]) => old?.calls[call]?.whyNoTarget?.[arg] !== reason)
-      .map(
-        ([arg, reason]) =>
-          `${call}'s arg ${arg} skips ${nowSurface.calls[call].permission}'s target: ${reason}`,
-      ),
+      .map(([arg, reason]) => {
+        const needed = needs.get(call)
+        const held = heldTarget(permissions, types, needed, spec.calls[call].args[arg])
+        const skipped = held?.permission
+        const without = skipped === needed ? '' : `, and its call doesn't need ${skipped}`
+        return `${call}'s arg ${arg} skips ${skipped}'s target${without}: ${reason}`
+      }),
   )
 }
 

@@ -1055,8 +1055,8 @@ private let environmentProbe = Data(
     """.utf8)
 
 // A module whose first line says how dates, numbers and a sort come out when the module gives no
-// locale, beside the same calls given the locale __bifrostEnvironment holds, or null for a locale
-// JavaScript turns down.
+// locale, or a list with none in it, beside the same calls given the locale __bifrostEnvironment
+// holds, or null for a locale JavaScript turns down.
 private let localeProbe = Data(
     """
     const day = new Date(Date.UTC(2026, 11, 21, 15, 5));
@@ -1080,8 +1080,8 @@ private let localeProbe = Data(
     const { locale } = __bifrostEnvironment;
     const [plain, given] = [seen(undefined), seen(locale)];
     const intl = Intl.DateTimeFormat().resolvedOptions().locale;
-    const empty = [day.toLocaleDateString([]), (1234.5).toLocaleString([])];
-    console.log('locale ' + JSON.stringify({ locale, plain, given, intl, empty }));
+    const [empty, holes] = [seen([]), seen([,])];
+    console.log('locale ' + JSON.stringify({ locale, plain, given, intl, empty, holes }));
     """.utf8)
 
 // A module that tries every function it can reach with a locale JavaScript turns down, and logs the
@@ -1179,7 +1179,11 @@ private let builtInShapes = Data(
     shapes.missing = 'undefined'.localeCompare();
     shapes.boxed = Object(1).toLocaleString('en');
     shapes.zero = (-0).toLocaleString('en');
-    shapes.empty = [(1234.5).toLocaleString([]), new Date(0).toLocaleString([])];
+    shapes.lists = [['de'], ['zz', 'de'], new Intl.Locale('de'), [''], [undefined], null, '']
+      .map((list) => attempt(() => [
+        (1234.5).toLocaleString(list), 'a'.localeCompare('b', list),
+        new Intl.DateTimeFormat(list).resolvedOptions().locale,
+      ].join(' ')));
     shapes.canonical = [Intl.getCanonicalLocales(), attempt(() => new Intl.Locale())];
     for (const [name, value] of Object.entries(shapes)) {
       console.log(`shape ${name} ${JSON.stringify(value)}`);
@@ -1221,20 +1225,23 @@ private let callFlood = Data(
     });
     """.utf8)
 
-// A user's locale, with the day a module should show for it and, where macOS versions agree on it,
-// the number.
+// A user's locale, with the day a module should show for it and, where macOS versions agree on
+// them, the number and the time.
 private struct LocaleCase: Sendable, CustomTestStringConvertible {
     let locale: String
     let date: String
     let number: String?
+    var time: String?
 
     var testDescription: String { locale }
 
     static let all = [
         LocaleCase(locale: "en-GB", date: "21/12/2026", number: "1,234,567.891"),
-        LocaleCase(locale: "de-DE", date: "21.12.2026", number: "1.234.567,891"),
+        LocaleCase(
+            locale: "de-DE", date: "21.12.2026", number: "1.234.567,891", time: "15:05:00"),
         LocaleCase(locale: "en-US", date: "12/21/2026", number: "1,234,567.891"),
-        LocaleCase(locale: "en-IN", date: "21/12/2026", number: "12,34,567.891"),
+        LocaleCase(
+            locale: "en-IN", date: "21/12/2026", number: "12,34,567.891", time: "3:05:00 PM"),
         LocaleCase(locale: "en-NZ", date: "21/12/2026", number: "1,234,567.891"),
         LocaleCase(locale: "en-ZA", date: "2026/12/21", number: nil),
         LocaleCase(locale: "en-DE", date: "21.12.2026", number: "1.234.567,891"),
@@ -1318,22 +1325,24 @@ struct ModuleRuntimeRealHostTests {
         #expect(older["inventory"] == .null)
     }
 
-    // Dates, times, numbers and sorts come out in the user's locale when the module gives none, the
-    // same as when it passes the locale itself. An empty list isn't none, so it still gets US
-    // English. The host's self-test has to pass before any of this runs.
+    // Dates, times, numbers and sorts come out in the user's locale when the module gives none, or
+    // a list with none in it, the same as when it passes the locale itself. The host's self-test
+    // has to pass before any of this runs.
     @Test(arguments: LocaleCase.all)
     fileprivate func theUsersLocaleIsTheDefault(_ user: LocaleCase) async throws {
         let seen = try await line("locale ", from: localeProbe, locale: user.locale)
         #expect(seen["locale"] == .string(user.locale))
         #expect(seen["intl"] == .string(user.locale))
-        guard case .object(let plain)? = seen["plain"], case .object(let given)? = seen["given"]
-        else { throw Unreadable() }
-        for (name, value) in given { #expect(plain[name] == value, "\(name)") }
-        #expect(plain["date"] == .string(user.date))
-        if let number = user.number { #expect(plain["number"] == .string(number)) }
-        if user.locale == "sv-SE" { #expect(plain["sorted"] == .string("ae\u{E9}ozZ\u{E4}")) }
-        if user.locale == "tr-TR" { #expect(plain["upper"] == .string("\u{130}")) }
-        #expect(seen["empty"] == .array([.string("12/21/2026"), .string("1,234.5")]))
+        guard case .object(let given)? = seen["given"] else { throw Unreadable() }
+        for way in ["plain", "empty", "holes"] {
+            guard case .object(let left)? = seen[way] else { throw Unreadable() }
+            for (name, value) in given { #expect(left[name] == value, "\(way) \(name)") }
+            #expect(left["date"] == .string(user.date), "\(way)")
+            if let number = user.number { #expect(left["number"] == .string(number), "\(way)") }
+            if let time = user.time { #expect(left["time"] == .string(time), "\(way)") }
+            if user.locale == "sv-SE" { #expect(left["sorted"] == .string("ae\u{E9}ozZ\u{E4}")) }
+            if user.locale == "tr-TR" { #expect(left["upper"] == .string("\u{130}")) }
+        }
     }
 
     // A locale that's empty, odd or unknown never stops a module starting. Dates and numbers then
@@ -1346,6 +1355,29 @@ struct ModuleRuntimeRealHostTests {
         guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
         #expect(plain["date"] == .string("12/21/2026"))
         #expect(plain["number"] == .string("1,234,567.891"))
+    }
+
+    // A module can put its own function where Intl's is, and the plain calls still go to the one
+    // that was there before its code ran, as JavaScriptCore's own do, both then and once the module
+    // has put Intl's back.
+    @Test func aModulesOwnFormatNeverReachesThePlainCalls() async throws {
+        let probe = Data(
+            """
+            const plain = () => [(1234.5).toLocaleString(), 'a'.localeCompare('b')];
+            const undo = [[Intl.NumberFormat, 'format'], [Intl.Collator, 'compare']].map(
+              ([Made, name]) => {
+                const own = Object.getOwnPropertyDescriptor(Made.prototype, name);
+                Object.defineProperty(Made.prototype, name, { ...own, get: () => () => 7 });
+                return () => Object.defineProperty(Made.prototype, name, own);
+              });
+            const during = plain();
+            for (const each of undo) each();
+            console.log('patched ' + JSON.stringify({ during, after: plain() }));
+            """.utf8)
+        let seen = try await line("patched ", from: probe, locale: "de-DE")
+        let expected = WireValue.array([.string("1.234,5"), .number(-1)])
+        #expect(seen["during"] == expected)
+        #expect(seen["after"] == expected)
     }
 
     // Everything in this macOS's JavaScriptCore that takes a locale, found by trying each function
@@ -1375,14 +1407,14 @@ struct ModuleRuntimeRealHostTests {
             const options = { DisplayNames: { type: 'region' } };
             console.log('intl ' + JSON.stringify(Object.fromEntries(
               Object.getOwnPropertyNames(Intl).filter((name) => Intl[name].supportedLocalesOf)
-                .map((name) => [name, [undefined, 'en-NZ'].map((locale) =>
+                .map((name) => [name, [undefined, [], 'en-NZ'].map((locale) =>
                   new Intl[name](locale, options[name]).resolvedOptions().locale)]))));
             """.utf8)
         let seen = try await line("intl ", from: probe, locale: "en-NZ")
         #expect(seen.keys.sorted() == formats)
         for (name, locales) in seen {
-            guard case .array(let pair) = locales else { throw Unreadable() }
-            #expect(pair.first == pair.last, "\(name)")
+            guard case .array(let ways) = locales else { throw Unreadable() }
+            #expect(ways.count == 3 && ways.allSatisfy { $0 == ways.last }, "\(name) \(ways)")
         }
     }
 

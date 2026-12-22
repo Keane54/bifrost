@@ -3,8 +3,7 @@ name: Release
 # A person starts a release by hand (user decision, 2026-11-10): Actions > Release > Run workflow
 # on main, or "gh workflow run release.yml -f summary='<text>'". So one release can hold many
 # commits, and the slow signed build runs only when a new version is wanted. CI still runs on each
-# push. docs/release.md tells how a release runs and how the first native release takes over from
-# the Electron app.
+# push. docs/release.md tells how a release runs.
 #
 # The workflow has seven jobs (user decisions, 2026-11-19, 2026-12-08 and 2026-12-09). The check
 # job finds the next version and the release notes. The build job builds the app with no secrets,

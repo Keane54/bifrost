@@ -9,8 +9,8 @@
 // anything a release shipped is refused whatever the base has and whatever else the change does,
 // and then the plan's lock means nothing and nothing is written. One that only narrows what's on
 // the base breaks nobody's module, so it takes the next revision and is listed for a person to
-// review, as is a change to a policy that was already there and an arg that skips the target of
-// its call's permission. No revision comes from a release's version.
+// review, as is a change to a policy that was already there and an arg that skips a permission's
+// target. No revision comes from a release's version.
 
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import {
@@ -36,6 +36,7 @@ import {
   skippedTargets,
   surface,
 } from './lock.ts'
+import { capabilityModel } from './model.ts'
 import type { Released, Shipped } from './released.ts'
 import { breachKey, nothingReleased, releasedBreaches, shippedBy } from './released.ts'
 import type { Specs } from './spec.ts'
@@ -206,7 +207,7 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
         ...(old === undefined
           ? []
           : policyChanges(old.surface, old.policy, now.surface, now.policy)),
-        ...skippedTargets(old?.policy, now.surface, now.policy),
+        ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],
       narrows: false,
     })

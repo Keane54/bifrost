@@ -7,7 +7,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterAll } from 'vitest'
+import { afterAll, onTestFinished } from 'vitest'
 
 import { snapshotsOf } from '../src/released.ts'
 import type { ReleaseRow, Releases } from '../src/releases.ts'
@@ -95,7 +95,8 @@ export function writeTable(protocol: string, table: Releases) {
 // good fixture as its protocol package with the table given, generated.
 export function repo(table = tableOf(shipped)): { root: string; protocol: string; base: string } {
   const root = mkdtempSync(join(scratch, 'repo-'))
-  git(root, 'init', '-q', '-b', 'main')
+  // No template, as its sample hooks are only more files to copy and delete.
+  git(root, 'init', '-q', '--template=', '-b', 'main')
   writeFileSync(join(root, 'README.md'), 'Before the lock.\n')
   commit(root, 'before the lock')
   git(root, 'tag', 'v1.7.0')
@@ -131,11 +132,13 @@ export const pinNotes = (protocol: string) =>
   })
 
 // The repo above with v1.8.0 tagged at the fixture's lock and recorded on main, so slack 1, notes 2
-// and the rest have shipped. It's made once and copied, as many cases start from it.
+// and the rest have shipped. It's made once and copied, as many cases start from it, and each copy
+// goes when its test ends, so they don't all wait for the end.
 let shippedOnce: { root: string; base: string } | undefined
 export function shippedRepo(): { root: string; protocol: string; base: string } {
   shippedOnce ??= makeShipped()
   const root = mkdtempSync(join(scratch, 'shipped-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   cpSync(shippedOnce.root, root, { recursive: true })
   return { root, protocol: join(root, 'modules', 'protocol'), base: shippedOnce.base }
 }
@@ -145,7 +148,10 @@ function makeShipped(): { root: string; base: string } {
   git(root, 'tag', 'v1.8.0')
   const made = run(protocol, root, false, { ...withBase(base), record: 'v1.8.0' })
   assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
-  return { root, base: commit(root, 'record 1.8.0') }
+  const recorded = commit(root, 'record 1.8.0')
+  // One pack rather than a file for each object, as every case copies it.
+  git(root, 'repack', '-q', '-a', '-d')
+  return { root, base: recorded }
 }
 
 // The repo above with three releases that bundle the module host: v1.8.0 with the fixture's

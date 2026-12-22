@@ -1244,6 +1244,38 @@ test('aNewArgThatSkipsItsTargetNeedsReview', () => {
   assert.deepEqual(slackEntry(isNew.entries)?.review, [line])
 })
 
+// A call that needs no permission, or one with no target, has nothing to hold its channel to, so
+// the line names the permission that targets it and says the call goes without that too.
+test('anArgNothingChecksNeedsReviewWhateverItsCallNeeds', () => {
+  const reason = 'It reads nothing.'
+  const channel = { format: 'channel', target: null, whyNoTarget: reason }
+  const plan = planShipped(
+    locked,
+    changed('slack', spec => {
+      for (const call of Object.values<Loose>(spec.calls)) call.permission = 'slack-read'
+      spec.permissions['slack-names'] = {
+        tier: 'standard',
+        approved: '2026-12-09',
+        title: 'Read names',
+      }
+      const { sample: _, ...history } = spec.calls['slack.history']
+      const args = { channel }
+      const peek = { ...history, client: 'peek(channel)', permission: null, args }
+      const channels = { list: 'channel', most: 3, target: null, whyNoTarget: reason }
+      const names = { client: 'names(channels)', permission: 'slack-names', args: { channels } }
+      spec.calls['slack.peek'] = peek
+      spec.calls['slack.names'] = { ...peek, ...names }
+    }),
+  )
+  assert.deepEqual(plan.breaches, [])
+  const without = (arg: string) =>
+    `${arg} skips slack-read's target, and its call doesn't need slack-read: ${reason}`
+  assert.deepEqual(plan.entries.find(entry => entry.name === 'slack')?.review, [
+    without("slack.peek's arg channel"),
+    without("slack.names's arg channels"),
+  ])
+})
+
 // The real specs' own limits, as each one means it, planned against the real lock: what the
 // reviews that found them tried, and the same changes the other way, which allow more and pass.
 test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
