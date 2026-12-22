@@ -52,6 +52,7 @@ import type { Manifest } from '../manifest.ts'
 import { byCodePoint, parseManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
+import { Access } from './access.ts'
 import type {
   CompilerSession,
   Derived,
@@ -61,7 +62,7 @@ import type {
   Overlay,
   ProjectFiles,
 } from './adapter.ts'
-import type { Catalogue, SdkBinding } from './catalogue.ts'
+import type { Catalogue, SdkAccess, SdkBinding } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { callPath, clientDeclarations } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
@@ -85,12 +86,13 @@ export type {
   CatalogueOperation,
   CataloguePermission,
   CatalogueRelease,
+  SdkAccess,
   SdkBinding,
 } from './catalogue.ts'
 export type { JsonMemberLayout, JsonObjectLayout, JsonRange, JsonValueLayout } from './json.ts'
 export type { MinimumSource, Provenance } from './requirements.ts'
 export { ModuleCompilerError, proposedManifest } from './requirements.ts'
-export { catalogueFrom, frameworkCatalogue, frameworkSdk } from './sdk.ts'
+export { catalogueFrom, frameworkAccess, frameworkCatalogue, frameworkSdk } from './sdk.ts'
 export { requiredTypeScript } from './toolchain.ts'
 
 // The module to check, by its folder and, where they aren't the defaults, its files in it.
@@ -285,6 +287,31 @@ export interface UnavailableDiagnostic {
   readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
 }
 
+// A permission the module needs, as its code certainly uses a call, a hook or a block that does,
+// and that its manifest doesn't ask for, optional or not. Only a warning: Bifrost refuses the call
+// or draws the block off, and whether to ask the user for more is the author's to decide.
+export interface PermissionDiagnostic {
+  readonly code: 'BF-CAP-007'
+  readonly category: 'warning'
+  // Where the module's code names what it uses.
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly message: string
+  readonly permission: string
+  // The capability the permission is of.
+  readonly capability: string
+  // The operation's wire name and the call as a module makes it, for a call or a hook.
+  readonly operation?: string
+  readonly call?: string
+  // The hook that makes the call, when it isn't the module itself.
+  readonly hook?: string
+  // The block that needs the permission, with the prop that brings the need, if one does.
+  readonly block?: string
+  readonly prop?: string
+  readonly manifest: string
+}
+
 export type ModuleDiagnostic =
   | CapabilityDiagnostic
   | RequirementDiagnostic
@@ -292,6 +319,7 @@ export type ModuleDiagnostic =
   | UncheckedDiagnostic
   | ExtraDeclarationsDiagnostic
   | UnavailableDiagnostic
+  | PermissionDiagnostic
   | TypeScriptDiagnostic
 
 export interface Diagnostics extends Provenance {
@@ -315,6 +343,9 @@ export interface Diagnostics extends Provenance {
 export interface ModuleCompilerOptions {
   readonly catalogue: Catalogue
   readonly sdk: SdkBinding
+  // Which permission each thing in the SDK needs, for a caller that wants BF-CAP-007. Eir leaves it
+  // out, as none of its changes is to a permission.
+  readonly access?: SdkAccess
 }
 
 interface Inputs {
@@ -376,12 +407,15 @@ async function adapter(): Promise<Adapter & { readonly typescript: string }> {
 export class ModuleCompiler {
   readonly #catalogue: Catalogue
   readonly #sdk: SdkBinding
+  readonly #access: Access | undefined
   #session: CompilerSession | undefined
   #files: ProjectFiles | undefined
 
   constructor(options: ModuleCompilerOptions) {
     this.#catalogue = options.catalogue
     this.#sdk = options.sdk
+    const { catalogue, access } = options
+    this.#access = access === undefined ? undefined : new Access(catalogue, access)
   }
 
   async check(module: ModuleInput, options: CheckOptions = {}): Promise<Diagnostics> {
@@ -391,7 +425,7 @@ export class ModuleCompiler {
       const inputs = this.#inputs(module)
       const checked = this.#analyse(CompilerSession, inputs, inputs.manifest, session => {
         session.baseline(this.#declarations(inputs.manifest).text)
-        return session.diagnostics()
+        return session.diagnostics(this.#access?.missingFrom(inputs.manifest))
       })
       if (options.fingerprint !== true && options.files !== true) return checked
       // The fingerprint first, as the tsconfigs it opens for their texts give the files' config
@@ -429,7 +463,11 @@ export class ModuleCompiler {
       const inputs = this.#inputs(module)
       const proposed = proposedManifest(inputs.manifest, changes.requires)
       const preview: { derived?: Derived } = {}
-      const wanted = { files, inputs: fingerprint !== undefined }
+      const wanted = {
+        files,
+        inputs: fingerprint !== undefined,
+        uses: this.#access?.missingFrom(proposed),
+      }
       const previewed = this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
         preview.derived = session.derive(this.#declarations(proposed).text, wanted)
@@ -491,7 +529,7 @@ export class ModuleCompiler {
           proposed,
           session => {
             session.baseline(declarations)
-            return session.diagnostics()
+            return session.diagnostics(this.#access?.missingFrom(proposed))
           },
           overlay,
         )
@@ -621,6 +659,11 @@ export class ModuleCompiler {
         const mapped = this.#diagnostic(each, inputs, floor, declarations)
         return mapped === undefined ? [] : [mapped]
       }),
+      ...(this.#access?.warnings(
+        found.uses.map(use => ({ ...use, file: fromRoot(root, use.file) })),
+        manifest,
+        inputs.name,
+      ) ?? []),
     ]
     if (session.nullChecks) {
       return { ...provenance, diagnostics: [...unmet, ...diagnostics] }

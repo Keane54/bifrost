@@ -101,6 +101,14 @@ export const diagnostics = {
       'Do it another way, or bundle a package that does it in plain JavaScript. bifrost-module ' +
       'inspect with its name says what there is instead.',
   },
+  'BF-CAP-007': {
+    about: "Something the module uses that needs a permission its manifest doesn't ask for.",
+    blocks: 'never',
+    says: { missing: "This module uses {used} but doesn't request {permission}." },
+    instead:
+      'Bifrost refuses it as it stands. If the module needs it, ask for the permission in ' +
+      'bifrost-module.json, with a reason for the user to read, and otherwise take it out.',
+  },
   'BF-INP-001': {
     about: "A file outside the module's folder and the packages it declares.",
     blocks: 'always',

@@ -122,9 +122,12 @@ export function judge(
 
 // What of a check of the module in the folder can show (see the top of this file). A check that
 // found nothing has nothing to judge, so it returns before the view's walk of the packages, which
-// every dev rebuild would otherwise pay for. makeView is for the tests.
+// every dev rebuild would otherwise pay for. Neither does one that only found BF-CAP-007, which is
+// a warning with none of the code in it, so it can show whatever the program read, and mustn't turn
+// a module that builds into one that's refused. makeView is for the tests.
 export function inView(folder: string, run: CheckRun, makeView = viewOf): Shown {
-  if (run.diagnostics.length === 0) return { diagnostics: [], refusals: [] }
+  if (run.diagnostics.every(each => each.code === 'BF-CAP-007'))
+    return { diagnostics: run.diagnostics, refusals: [] }
   const root = realpathSync(resolve(folder))
   const view = makeView(root)
   // The files outside the view, as they're shown, each once.
@@ -199,8 +202,12 @@ function filesRead(files: readonly string[] | undefined): readonly string[] {
 }
 
 async function openCompiler(): Promise<ModuleCompiler> {
-  const { frameworkCatalogue, frameworkSdk, ModuleCompiler } = await import('./compiler/index.ts')
-  return new ModuleCompiler({ catalogue: frameworkCatalogue, sdk: frameworkSdk })
+  const compiler = await import('./compiler/index.ts')
+  return new compiler.ModuleCompiler({
+    catalogue: compiler.frameworkCatalogue,
+    sdk: compiler.frameworkSdk,
+    access: compiler.frameworkAccess,
+  })
 }
 
 // A compiler a long-lived caller keeps between checks, as the dev command's worker does. Each check

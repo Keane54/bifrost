@@ -20,6 +20,8 @@ import {
 import type {
   CallExpression,
   ElementAccessExpression,
+  JsxOpeningElement,
+  JsxSelfClosingElement,
   Node,
   PropertyAccessExpression,
   SourceFile,
@@ -34,13 +36,23 @@ import {
   isAsExpression,
   isBindingElement,
   isCallExpression,
+  isClassDeclaration,
+  isClassExpression,
   isElementAccessExpression,
+  isExportAssignment,
   isExportDeclaration,
   isExpressionStatement,
+  isFunctionDeclaration,
+  isFunctionLike,
   isIdentifier,
   isImportDeclaration,
   isImportEqualsDeclaration,
   isInterfaceDeclaration,
+  isJsxAttribute,
+  isJsxExpression,
+  isJsxOpeningElement,
+  isJsxSelfClosingElement,
+  isNamedImports,
   isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
   isObjectBindingPattern,
@@ -54,6 +66,7 @@ import {
   isTypeAssertion,
   isTypeNode,
   isVariableDeclaration,
+  isVariableStatement,
   NodeFlags,
   SyntaxKind,
 } from 'typescript/ast'
@@ -149,6 +162,28 @@ export interface UncheckedFile {
   readonly project?: string
 }
 
+// The SDK's calls, hooks and blocks to look for in the module's code. A call goes by the place the
+// replaced client declares it, as Interface.member, and a hook or a block by the name the SDK
+// exports it under. given holds the hooks that make whatever call they're handed, and a block comes
+// with each prop to look for on it, or undefined for the block itself.
+export interface Wanted {
+  readonly members: ReadonlySet<string>
+  readonly hooks: ReadonlySet<string>
+  readonly given: ReadonlySet<string>
+  readonly blocks: ReadonlyMap<string, readonly (string | undefined)[]>
+}
+
+// One of them the module's code certainly uses, at the name it's used by.
+export interface Use {
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly member?: string
+  readonly hook?: string
+  readonly block?: string
+  readonly prop?: string
+}
+
 // What a check of a program found: TypeScript's diagnostics, the module's files it didn't check,
 // which a result without diagnostics would otherwise hide, and the declarations for APIs the
 // module runtime may not have that came into the program, by what brought them in.
@@ -156,6 +191,8 @@ export interface Found {
   readonly diagnostics: FoundDiagnostic[]
   readonly unchecked: UncheckedFile[]
   readonly extras: Extra[]
+  // What it was asked to look for that the module uses, in the order of where it is.
+  readonly uses: Use[]
 }
 
 // TypeScript's "Cannot invoke an object which is possibly 'undefined'", which an unguarded call to
@@ -458,10 +495,10 @@ export class CompilerSession {
     this.#confirmSdk(program, declarations)
   }
 
-  // The baseline's diagnostics.
-  diagnostics(): Found {
+  // The baseline's diagnostics, and what it uses of what's wanted.
+  diagnostics(uses?: Wanted): Found {
     const baseline = this.#requireBaseline()
-    return this.#found(baseline.snapshot, baseline.program, baseline.declarations)
+    return this.#found(baseline.snapshot, baseline.program, baseline.declarations, uses)
   }
 
   // The project with other client declarations, checked in a snapshot derived from the baseline,
@@ -472,7 +509,11 @@ export class CompilerSession {
   // are the baseline's, so the tsconfigs they came from are too.
   derive(
     declarations: string,
-    wanted: { readonly files?: boolean; readonly inputs?: boolean } = {},
+    wanted: {
+      readonly files?: boolean
+      readonly inputs?: boolean
+      readonly uses?: Wanted | undefined
+    } = {},
   ): Derived {
     const loaded = this.#require()
     const baseline = this.#requireBaseline()
@@ -504,7 +545,7 @@ export class CompilerSession {
       }
       const { program } = project
       this.#confirmSdk(program, declarations)
-      const found = this.#found(derived, program, declarations)
+      const found = this.#found(derived, program, declarations, wanted.uses)
       return {
         ...found,
         ...(wanted.files === true
@@ -757,7 +798,12 @@ export class CompilerSession {
     }
   }
 
-  #found(snapshot: Snapshot, program: Program<SyntheticProjectId>, declarations: string): Found {
+  #found(
+    snapshot: Snapshot,
+    program: Program<SyntheticProjectId>,
+    declarations: string,
+    wanted?: Wanted,
+  ): Found {
     const loaded = this.#require()
     const scan = this.#scan(program)
     const diagnostics = this.#collect(program, scan)
@@ -769,7 +815,85 @@ export class CompilerSession {
       diagnostics: merged(merged(merged(diagnostics, hidden), leaks), asserted),
       unchecked: uncheckedFiles(program, loaded),
       extras: scan?.extras ?? [],
+      uses: wanted === undefined ? [] : this.#uses(program, wanted),
     }
+  }
+
+  // Which of the SDK's calls, hooks and blocks the module's code certainly uses. It's certain only
+  // when the name leads to the SDK's own declaration, a call is made on the SDK's own bifrost
+  // rather than on a client the code was handed, and the code runs: it's in a file the entry
+  // imports for its values, and outside any function or in one that running code names. A name
+  // worked out as the module runs, a let, a spread of props and anything else it can't be sure of
+  // say nothing, as a caller tells an author to ask the user for more on the strength of this.
+  //
+  // Most modules use little of the SDK, so a name none of its files spells out is dropped first,
+  // and with nothing left there's nothing to ask the compiler.
+  #uses(program: Program, wanted: Wanted): Use[] {
+    const { sdk, files: project } = this.#require()
+    const entry = sdk === undefined ? undefined : program.getSourceFile(sdk.entry)
+    if (sdk === undefined || entry === undefined) return []
+    const unchecked = new Set(uncheckedFiles(program, this.#require()).map(({ file }) => file))
+    const { checker, languageService } = program.getProject()
+    const files = filesRun(program, checker, project).filter(
+      ({ fileName }) => !unchecked.has(fileName),
+    )
+    const words = new Set(files.flatMap(({ text }) => text.match(/[\w$]+/g) ?? []))
+    const members = new Set([...wanted.members].filter(key => words.has(memberName(key))))
+    const hooks = new Set([...wanted.hooks].filter(name => words.has(name)))
+    const given = new Set([...wanted.given].filter(name => members.size > 0 && words.has(name)))
+    const blocks = new Map(
+      [...wanted.blocks].flatMap(([name, props]) => {
+        const spelt = props.filter(prop => prop === undefined || words.has(prop))
+        return words.has(name) && spelt.length > 0 ? [[name, spelt] as const] : []
+      }),
+    )
+    if (members.size + hooks.size + blocks.size === 0) return []
+    // With syntax that doesn't parse, the tree isn't what the author wrote.
+    if (program.getSyntacticDiagnostics().length > 0) return []
+
+    const reader = new SdkReader(
+      checker,
+      entry,
+      [client, ...hooks, ...given, ...blocks.keys()],
+      this.#api.getCanonicalFileName(sdk.client),
+    )
+    const running = new Running(new Set(files.map(({ fileName }) => fileName)), node =>
+      languageService
+        .getReferencedSymbolsForNode(node, node.getStart(sourceOf(node)))
+        .flatMap(({ references }) => references)
+        .flatMap(handle => handle.resolve() ?? []),
+    )
+    const found: Use[] = []
+    for (const file of files) {
+      const add = (node: Node, use: Omit<Use, 'file' | 'line' | 'column'>) => {
+        if (!running.runs(node)) return
+        found.push({ file: file.fileName, ...position(file, node.getStart(file)), ...use })
+      }
+      const visit = (node: Node): void => {
+        if (isCallExpression(node)) {
+          const name = nameIn(node.expression)
+          const { member, exported } = reader.read(node.expression)
+          if (member !== undefined && members.has(member)) add(name, { member })
+          if (exported !== undefined && hooks.has(exported)) add(name, { hook: exported })
+          const [call] = node.arguments
+          if (exported !== undefined && given.has(exported) && call !== undefined) {
+            const handed = reader.read(call).member
+            if (handed !== undefined && members.has(handed)) {
+              add(nameIn(call), { member: handed, hook: exported })
+            }
+          }
+        } else if (isJsxOpeningElement(node) || isJsxSelfClosingElement(node)) {
+          const { exported = '' } = reader.read(node.tagName)
+          for (const prop of blocks.get(exported) ?? []) {
+            if (prop !== undefined && !givesProp(checker, node, prop)) continue
+            add(nameIn(node.tagName), { block: exported, ...(prop === undefined ? {} : { prop }) })
+          }
+        }
+        node.forEachChild(visit)
+      }
+      file.forEachChild(visit)
+    }
+    return found
   }
 
   // The declarations in the program beyond what the module config allows, found without looking
@@ -1375,6 +1499,270 @@ export class CompilerSession {
       return again ? { ...found, member, twin: true } : found
     })
   }
+}
+
+// What the SDK exports its client as.
+const client = 'bifrost'
+
+const memberName = (key: string): string => key.slice(key.lastIndexOf('.') + 1)
+
+function sourceOf(node: Node): SourceFile {
+  let top = node
+  while (top.parent !== undefined) top = top.parent
+  return top as SourceFile
+}
+
+// The module's own files that run when its entry does: the entry, and each one a file that runs
+// imports for more than its types.
+function filesRun(program: Program, checker: Checker, { root, entry }: ProjectFiles): SourceFile[] {
+  const found = new Map<string, SourceFile>()
+  const pending = [entry]
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    const file = found.has(name) ? undefined : program.getSourceFile(name)
+    if (file === undefined || isDeclaration(name) || !isModuleCode(root, name)) continue
+    if (!/\.[cm]?[jt]sx?$/.test(name)) continue
+    found.set(name, file)
+    for (const specifier of file.imports) {
+      if (!isStringLiteral(specifier) && !isNoSubstitutionTemplateLiteral(specifier)) continue
+      const to = program.getResolvedModuleFromModuleSpecifier(specifier, name)?.resolvedFileName
+      if (to === undefined || found.has(to) || !isModuleCode(root, to)) continue
+      if (importsValues(checker, specifier.parent)) pending.push(to)
+    }
+  }
+  return [...found.values()]
+}
+
+// Whether an import, or an export from another file, still brings that file in once the types are
+// gone: one for a type, or for names that are only types, doesn't.
+function importsValues(checker: Checker, node: Node | undefined): boolean {
+  if (node === undefined || isCallExpression(node)) return node !== undefined
+  if (isExportDeclaration(node)) return !node.isTypeOnly
+  if (!isImportDeclaration(node)) return false
+  const clause = node.importClause
+  if (clause === undefined) return true
+  if (clause.phaseModifier === SyntaxKind.TypeKeyword) return false
+  const bindings = clause.namedBindings
+  if (bindings !== undefined && !isNamedImports(bindings)) return true
+  const names = [
+    ...(clause.name === undefined ? [] : [clause.name]),
+    ...(bindings?.elements ?? []).flatMap(each => (each.isTypeOnly ? [] : [each.name])),
+  ]
+  return names.some(name => {
+    const symbol = checker.getSymbolAtLocation(name)
+    if (symbol === undefined || (symbol.flags & SymbolFlags.Alias) === 0) return false
+    return (checker.getAliasedSymbol(symbol).flags & SymbolFlags.Value) !== 0
+  })
+}
+
+// The name an expression goes by where it's used, which is where a reader looks for it.
+function nameIn(expression: Node): Node {
+  const inner = unasserted(expression)
+  if (isPropertyAccessExpression(inner)) return inner.name
+  if (isElementAccessExpression(inner)) return inner.argumentExpression
+  return inner
+}
+
+// The string an element access is written with, or nothing for one worked out as the module runs.
+function writtenName(node: ElementAccessExpression): Node | undefined {
+  const argument = node.argumentExpression
+  return isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)
+    ? argument
+    : undefined
+}
+
+// Whether an element certainly gives a prop: it's written out, nothing spread over the element can
+// change it, and its value can't be missing.
+function givesProp(
+  checker: Checker,
+  element: JsxOpeningElement | JsxSelfClosingElement,
+  prop: string,
+): boolean {
+  const given = element.attributes.properties
+  const properties = given.filter(isJsxAttribute)
+  if (properties.length < given.length) return false
+  const value = properties.find(each => each.name.getText() === prop)?.initializer
+  if (value === undefined) return false
+  if (!isJsxExpression(value)) return isStringLiteral(value)
+  if (value.expression === undefined) return false
+  const type = checker.getTypeAtLocation(value.expression)
+  if ((type.flags & (TypeFlags.Any | TypeFlags.Unknown)) !== 0) return false
+  return ![checker.getUndefinedType(), checker.getNullType()].some(missing =>
+    checker.isTypeAssignableTo(missing, type),
+  )
+}
+
+// What an expression is of the SDK's: a call on its client, as Interface.member, or one of its
+// exports, by the name it's exported under.
+interface OfSdk {
+  readonly member?: string
+  readonly exported?: string
+}
+
+const nothing: OfSdk = {}
+
+// Reads what an expression leads to by symbol, through imports, a namespace, consts and
+// destructuring, so a name of the module's own is never taken for the SDK's.
+class SdkReader {
+  readonly #checker: Checker
+  readonly #clientKey: string
+  // Each export asked for, by its declaration.
+  readonly #exports = new Map<string, string>()
+
+  constructor(checker: Checker, entry: SourceFile, names: readonly string[], clientKey: string) {
+    this.#checker = checker
+    this.#clientKey = clientKey
+    const module = checker.getSymbolAtLocation(entry)
+    for (const name of module === undefined ? [] : names) {
+      const symbol = checker.getMemberInModuleExports(module as CompilerSymbol, name)
+      const [handle] = this.#target(symbol)?.declarations ?? []
+      if (handle !== undefined) this.#exports.set(handleKey(handle), name)
+    }
+  }
+
+  read(expression: Node, depth = aliasesFollowed): OfSdk {
+    const inner = unasserted(expression)
+    if (depth === 0) return nothing
+    if (isPropertyAccessExpression(inner) || isElementAccessExpression(inner)) {
+      const name = isPropertyAccessExpression(inner) ? inner.name : writtenName(inner)
+      if (name === undefined) return nothing
+      return this.#held(this.#checker.getSymbolAtLocation(name), inner.expression)
+    }
+    if (!isIdentifier(inner)) return nothing
+    const symbol = this.#target(this.#checker.getSymbolAtLocation(inner))
+    const exported = this.#exportOf(symbol)
+    if (exported !== undefined) return { exported }
+    const declaration = constOf(symbol)
+    if (declaration === undefined) return nothing
+    if (isVariableDeclaration(declaration)) {
+      return declaration.initializer === undefined
+        ? nothing
+        : this.read(declaration.initializer, depth - 1)
+    }
+    const from = destructured(declaration)
+    if (from === undefined) return nothing
+    const type = this.#checker.getTypeAtLocation(from.value)
+    return this.#held(this.#checker.getPropertyOfType(type, from.property), from.value)
+  }
+
+  // A property as what it is of the SDK's, where a call only counts on the SDK's own client.
+  #held(property: CompilerSymbol | undefined, on: Node): OfSdk {
+    const symbol = this.#target(property)
+    const exported = this.#exportOf(symbol)
+    if (exported !== undefined) return { exported }
+    const member = declaredIn(symbol, this.#clientKey)
+    return member !== undefined && this.#onClient(on) ? { member } : nothing
+  }
+
+  // Whether an expression is the SDK's bifrost, or an object on it.
+  #onClient(expression: Node, depth = aliasesFollowed): boolean {
+    if (depth === 0) return false
+    if (this.read(expression).exported === client) return true
+    const inner = unasserted(expression)
+    if (isPropertyAccessExpression(inner) || isElementAccessExpression(inner)) {
+      return this.#onClient(inner.expression, depth - 1)
+    }
+    if (!isIdentifier(inner)) return false
+    const declaration = constOf(this.#target(this.#checker.getSymbolAtLocation(inner)))
+    if (declaration === undefined) return false
+    const from = isVariableDeclaration(declaration)
+      ? declaration.initializer
+      : destructured(declaration)?.value
+    return from !== undefined && this.#onClient(from, depth - 1)
+  }
+
+  #exportOf(symbol: CompilerSymbol | undefined): string | undefined {
+    const [handle] = symbol?.declarations ?? []
+    return handle === undefined ? undefined : this.#exports.get(handleKey(handle))
+  }
+
+  // What an import leads to, or the symbol itself for anything else.
+  #target(symbol: CompilerSymbol | undefined): CompilerSymbol | undefined {
+    if (symbol === undefined || (symbol.flags & SymbolFlags.Alias) === 0) return symbol
+    return this.#checker.getAliasedSymbol(symbol)
+  }
+}
+
+// The one const, or name destructured into a const, that declares a symbol.
+function constOf(symbol: CompilerSymbol | undefined): Node | undefined {
+  if (symbol === undefined || (symbol.flags & SymbolFlags.BlockScopedVariable) === 0) return
+  const [handle, ...more] = symbol.declarations
+  const declaration = more.length > 0 ? undefined : handle?.resolve()
+  if (declaration === undefined) return
+  if (!isVariableDeclaration(declaration) && !isBindingElement(declaration)) return
+  return isConst(declaration) ? declaration : undefined
+}
+
+// The property a destructured const reads and what it reads it from, unless it's the rest of the
+// object, comes from deeper in it, or has a value of its own to fall back on.
+function destructured(node: Node): { readonly property: string; readonly value: Node } | undefined {
+  if (!isBindingElement(node) || node.dotDotDotToken !== undefined) return
+  if (node.initializer !== undefined || !isObjectBindingPattern(node.parent)) return
+  const variable = node.parent.parent
+  if (!isVariableDeclaration(variable) || variable.initializer === undefined) return
+  const property = node.propertyName ?? node.name
+  if (property === undefined || !isIdentifier(property)) return
+  return { property: property.text, value: variable.initializer }
+}
+
+// Whether code runs once the module's loaded, as far as names can say: what isn't in a function
+// does, and what's in one does when code that runs names the function, or the const or class it's
+// in. A function that's only exported, or that only unused ones name, doesn't.
+class Running {
+  readonly #files: ReadonlySet<string>
+  readonly #references: (name: Node) => readonly Node[]
+  // The answer for each declaration, false while it's being worked out, so a pair of functions
+  // that only name each other don't keep each other running.
+  readonly #known = new Map<string, boolean>()
+
+  constructor(files: ReadonlySet<string>, references: (name: Node) => readonly Node[]) {
+    this.#files = files
+    this.#references = references
+  }
+
+  runs(node: Node): boolean {
+    let inside = false
+    let child = node
+    let declared: Node | undefined
+    for (let at = node.parent; at !== undefined && at.parent !== undefined; at = at.parent) {
+      inside ||= isFunctionLike(child) || isClass(child)
+      if (isVariableDeclaration(at)) declared = at
+      child = at
+    }
+    // child is the statement at the top of the file now.
+    inside ||= isFunctionLike(child) || isClass(child)
+    if (!this.#files.has(sourceOf(child).fileName)) return false
+    if (!inside) return true
+    if (isVariableStatement(child)) return declared !== undefined && this.#used(declared)
+    if (isFunctionDeclaration(child) || isClass(child)) return this.#used(child)
+    // An expression, a condition or a loop at the top of a file runs, and so may whatever's in it,
+    // but a default export with no name can't be followed.
+    return !isExportAssignment(child)
+  }
+
+  #used(declaration: Node): boolean {
+    const { name } = declaration as Node & { readonly name?: Node }
+    if (name === undefined || !isIdentifier(name)) return false
+    const key = `${sourceOf(name).fileName}\0${name.pos}`
+    const known = this.#known.get(key)
+    if (known !== undefined) return known
+    this.#known.set(key, false)
+    const used = this.#references(name).some(
+      each => !sameNode(each, name) && isValueUse(each) && this.runs(each),
+    )
+    this.#known.set(key, used)
+    return used
+  }
+}
+
+const isClass = (node: Node) => isClassDeclaration(node) || isClassExpression(node)
+
+// Whether a name is used for its value, rather than in a type or to pass it on.
+function isValueUse(node: Node): boolean {
+  for (let at: Node | undefined = node; at !== undefined; at = at.parent) {
+    if (isTypeNode(at) || isImportDeclaration(at) || isExportDeclaration(at)) return false
+    if (isInterfaceDeclaration(at) || isTypeAliasDeclaration(at)) return false
+  }
+  return true
 }
 
 // The call a possibly-undefined error is about, when its callee leads back to a member declared in

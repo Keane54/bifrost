@@ -36,6 +36,7 @@ manifest, so it can't tell you whether the code is right.
 | BF-CAP-004 | A file the type check couldn't look at, so nothing in it has been checked. It builds with `--allow-unchecked`. |
 | BF-CAP-005 | Types for APIs that Bifrost may not have, brought in by a package or a setting. Only a warning. |
 | BF-CAP-006 | An API the module runtime hasn't got, though a declaration says it's there. |
+| BF-CAP-007 | Something the module uses that needs a permission its manifest doesn't ask for. Only a warning. |
 | BF-INP-001 | A file outside the module's folder and the packages it declares. |
 | BF-INP-002 | A package that whatever imports it doesn't declare. |
 | BF-INP-003 | A second copy of a package, reached some other way than the module's own. |
