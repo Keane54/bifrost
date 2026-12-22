@@ -1426,6 +1426,14 @@ Slack asked Bifrost to slow down." at most once a minute for each method.
   is, so a module that asks again on every update can't make Bifrost read a failing Slack any
   faster than a working one. The module gets `call-failed`, and the Event log says "Slack:
   \<method\> failed (\<code\>)." at most once a minute for each method and code.
+- When Slack refuses a channel it gave Bifrost before, as when it's been made private or deleted,
+  what the reader held for it goes at once: its messages, its threads, its name and who wrote there.
+  A refusal is any code but the ones for Slack being down, slow or busy, or for a sign-in or a page
+  cursor that's run out, so a code Bifrost doesn't know counts as one. `thread_not_found` only takes
+  its own thread.
+- The same goes when `conversations.info` says a channel isn't public or that Slack doesn't have it,
+  and then a read of it is `call-failed` with no request to Slack for as long as that answer is
+  kept, an hour at most, or until the picker's list has the channel as public again.
 - A module can have at most 20 fetches waiting.
 
 What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the
