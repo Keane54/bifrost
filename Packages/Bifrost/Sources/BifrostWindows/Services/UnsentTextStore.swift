@@ -76,9 +76,13 @@ public final class UnsentTextStore {
 
     private var text: UnsentText
     // Why texts of an earlier run are missing, for the error line, or nil.
-    @ObservationIgnored package let problem: String?
+    @ObservationIgnored package private(set) var problem: String?
+    // Why the text typed now may not be there after a restart: the last save failed. nil once one
+    // works, or once the user closed it.
+    package private(set) var saveProblem: String?
+    @ObservationIgnored private var saveFails = false
     // nil after a read error, as the file can still hold the texts, and for a store with no file.
-    @ObservationIgnored private let queue: SaveQueue<UnsentText>?
+    @ObservationIgnored private var queue: SaveQueue<UnsentText>?
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private let timer: TimerSlot
     // True while the start that has the starting prompt runs.
@@ -88,7 +92,6 @@ public final class UnsentTextStore {
     package init() {
         text = UnsentText()
         problem = nil
-        queue = nil
         timer = TimerSlot(clock: ContinuousClock())
     }
 
@@ -97,8 +100,10 @@ public final class UnsentTextStore {
     ) {
         text = opened.value
         self.problem = problem
-        queue = opened.saver.map { SaveQueue($0, retries: clock, ended: nil) }
         timer = TimerSlot(clock: clock)
+        queue = opened.saver.map {
+            SaveQueue($0, retries: clock) { [weak self] _, saved in self?.saveEnded(saved) }
+        }
     }
 
     // Open unsent-text.json off the main actor (FileSaver). A file with anything the store can't
@@ -129,7 +134,16 @@ public final class UnsentTextStore {
                 + "\(shown(copy))."
         }
         let store = UnsentTextStore(opened, problem: problem, clock: clock)
-        if !opened.value.understood { store.saveSoon(now: true) }
+        if opened.saver != nil, !opened.value.understood {
+            store.saveSoon(now: true)
+            await store.queue?.task?.value
+            // With no copy, as on a full disk, the text is still where it was.
+            if store.saveFails {
+                store.problem =
+                    "Bifrost couldn't read some of the text you hadn't sent. It's still at "
+                    + "\(shown(path))."
+            }
+        }
         return store
     }
 
@@ -186,11 +200,32 @@ public final class UnsentTextStore {
 
     // MARK: - The saves
 
-    // Save what changed since the last save, at a window close and at a quit. The call waits for
-    // the write.
+    // Save what changed since the last save, at a window close and at a quit, and try a save that
+    // failed again. The call waits for the write.
     public func saveNow() async {
+        guard dirty else {
+            await queue?.retryNow()
+            return
+        }
         save()
         await queue?.task?.value
+    }
+
+    // The user closed the line with saveProblem. It shows again only for a failure after a save
+    // that worked.
+    package func hideSaveProblem() {
+        saveProblem = nil
+    }
+
+    private func saveEnded(_ saved: Bool) {
+        if saved {
+            saveProblem = nil
+        } else if !saveFails {
+            saveProblem =
+                "Bifrost couldn't save the text you haven't sent. It keeps trying, but until that "
+                + "works a restart would lose it."
+        }
+        saveFails = !saved
     }
 
     private func change(now: Bool = false, _ make: (inout UnsentText) -> Void) {

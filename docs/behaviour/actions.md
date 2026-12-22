@@ -530,8 +530,9 @@ folder has to be checked first.
 
 The first prompt is kept as you type it, so a click beside the dialog or Esc doesn't lose it, and
 neither does a restart: the next New session has it again. Cancel drops it. Once a start has begun
-the prompt leaves the dialog but stays on disk until the start works, so if it fails, or you quit
-first, the next New session has it back, above anything you've typed since.
+the prompt leaves the dialog but stays on disk until Claude Code has made the session, so if that
+fails, or you quit first, the next New session has it back, above anything you've typed since. From
+then on the session has the prompt, so it doesn't come back even if the row takes too long to show.
 
 The dialog shows the folder field with a Recent menu of the folders it offers (your recent folders,
 then the project folder of each session) and Choose..., which opens the macOS folder panel at the

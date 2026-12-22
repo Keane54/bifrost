@@ -273,6 +273,32 @@ struct NewSessionDialogTests {
         #expect(h.unsent.promptToShow() == "")
     }
 
+    // Once claude --bg has given the session's short ID, the session has the prompt. So the prompt
+    // goes then, and a start whose row never shows doesn't offer it a second time.
+    @Test func aPromptThatWasSentDoesntComeBack() async throws {
+        let h = try await ActionsHarness()
+        h.calls.answerClaude { _ in startedOutput }
+        h.runner.runGlobal(.newSession)
+        let model = try h.newSessionDialog()
+        model.apply(.cwd("/p"))
+        model.apply(.prompt("a long prompt"))
+        await model.submit()
+        await waitUntil { h.runner.starting.first?.shortId != nil }
+        await h.unsent.saveNow()
+        // A quit before the row shows.
+        let next = await UnsentTextStore.open(
+            file: h.folder.url.appending(path: "unsent-text.json"), clock: ManualClock(),
+            log: Recorder<StoreEvent>())
+        #expect(next.promptToShow() == "")
+        // The wait for the row runs out.
+        await waitUntil {
+            if h.runner.error == nil { h.clock.advance(by: SessionActions.startTimeout) }
+            return h.runner.error != nil
+        }
+        h.runner.runGlobal(.newSession)
+        #expect(try h.newSessionDialog().form.prompt == "")
+    }
+
     // A failed check of the start keeps the dialog open with the reason, and the fields are on
     // again. No Starting row shows.
     @Test func aFailedStartShowsItsReason() async throws {

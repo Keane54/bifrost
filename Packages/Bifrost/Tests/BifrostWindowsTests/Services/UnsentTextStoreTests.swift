@@ -78,6 +78,8 @@ struct UnsentTextStoreTests {
         store.setMessage("b", "new")
         await store.saveNow()
         #expect(try String(contentsOf: copy, encoding: .utf8).hasSuffix("half"))
+        let mode = try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions]
+        #expect(mode as? Int == 0o600)
         let next = await open()
         #expect(next.message("b") == "new")
         #expect(next.problem == nil)
@@ -140,6 +142,89 @@ struct UnsentTextStoreTests {
         await clock.waitForSleepers(1)
         clock.advance(by: .seconds(5))
         await waitUntil { text().contains("one") }
+    }
+
+    // A quit, or a close of the window, tries a save that failed again at once, as there may be no
+    // later try.
+    @Test func aQuitTriesAFailedSaveAgain() async throws {
+        defer { folder.remove() }
+        let store = await open()
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.setMessage("a", "one")
+        await store.saveNow()
+        try FileManager.default.removeItem(at: file)
+        await store.saveNow()
+        #expect(text().contains("one"))
+    }
+
+    // While the saves fail the store says so, once: closing it lasts until a save has worked and
+    // another one fails.
+    @Test func aFailedSaveIsSaidOnce() async throws {
+        defer { folder.remove() }
+        let store = await open()
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.setMessage("a", "one")
+        await store.saveNow()
+        #expect(store.saveProblem?.hasPrefix("Bifrost couldn't save the text you haven't") == true)
+        store.hideSaveProblem()
+        await store.saveNow()
+        #expect(store.saveProblem == nil)
+        try FileManager.default.removeItem(at: file)
+        await store.saveNow()
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.setMessage("a", "two")
+        await store.saveNow()
+        #expect(store.saveProblem != nil)
+        try FileManager.default.removeItem(at: file)
+        await store.saveNow()
+        #expect(store.saveProblem == nil)
+        #expect(text().contains("two"))
+    }
+
+    // When a damaged file can't be copied, nothing is written over it, and the store says it's
+    // still where it was. It never names a copy that isn't there.
+    @Test func aCopyThatFailsLeavesTheDamagedFile() async throws {
+        defer { folder.remove() }
+        let old = "{ \"messages\": { \"a\": \"half"
+        try Data(old.utf8).write(to: file)
+        try FileManager.default.createDirectory(
+            at: copy.appending(path: "in-the-way"), withIntermediateDirectories: true)
+        let store = await open()
+        let problem = try #require(store.problem)
+        #expect(problem.hasSuffix("/unsent-text.json."))
+        #expect(store.saveProblem != nil)
+        store.setMessage("b", "new")
+        await store.saveNow()
+        #expect(text() == old)
+        try FileManager.default.removeItem(at: copy)
+        await store.saveNow()
+        #expect(try String(contentsOf: copy, encoding: .utf8) == old)
+        #expect(text().contains("new"))
+        #expect(store.saveProblem == nil)
+    }
+
+    // No log event has any of the text, whatever goes wrong with the file: it doesn't parse, its
+    // copy fails, a save fails, or it can't be read.
+    @Test func noLogEventHasTheText() async throws {
+        defer { folder.remove() }
+        let secret = "do-not-log-me"
+        try Data("{ \"messages\": { \"a\": \"\(secret)".utf8).write(to: file)
+        // A folder with something in it, in the place of the copy, makes the copy fail.
+        try FileManager.default.createDirectory(
+            at: copy.appending(path: "in-the-way"), withIntermediateDirectories: true)
+        let store = await open()
+        store.setMessage("b", secret)
+        await store.saveNow()
+        try FileManager.default.removeItem(at: copy)
+        await store.saveNow()
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        store.setPrompt(secret)
+        await store.saveNow()
+        _ = await open()
+        #expect(log.values.count >= 4)
+        for event in log.values { #expect(!String(reflecting: event).contains(secret)) }
     }
 
     // The prompt of a start stays on disk until the start works. One that failed, or that a quit

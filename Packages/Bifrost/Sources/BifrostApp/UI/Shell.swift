@@ -818,6 +818,8 @@ public final class Shell {
                 await settings?.waitForWrites()
                 await modules.waitForWrites()
                 await services.usageAlertsSave?.value
+                // Once more, for what was typed or sent during the waits.
+                await services.unsentText?.saveNow()
             }, done: done)
     }
 

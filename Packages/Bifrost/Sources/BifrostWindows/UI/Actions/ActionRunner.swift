@@ -161,14 +161,15 @@ package final class ActionRunner {
 
     // MARK: - The lines
 
-    // The text of the last failed action and of each send that failed, one per line, or nil. The
-    // action's stays until closeError or the next error, and a send's until closeError, the next
-    // send of its session or a change of its draft.
+    // The text of the last failed action, why the unsent text can't be saved, and each send that
+    // failed, one per line, or nil. The action's stays until closeError or the next error, the
+    // save's until closeError or a save that works, and a send's until closeError, the next send
+    // of its session or a change of its draft.
     package var error: String? { error(leavingOut: nil) }
 
     // The same without the failed send of one session, for a view that already shows that one.
     package func error(leavingOut sessionId: String?) -> String? {
-        var lines = errorLine.text.map { [$0] } ?? []
+        var lines = [errorLine.text, unsent.saveProblem].compactMap(\.self)
         for failure in sendFailures where failure.sessionId != sessionId {
             let name = row(failure.sessionId)?.name ?? failure.name
             lines.append("Message to \(withoutHiddenCharacters(name)): \(failure.message)")
@@ -204,6 +205,7 @@ package final class ActionRunner {
 
     package func closeError() {
         errorLine.clear()
+        unsent.hideSaveProblem()
         sendFailures = []
     }
 
@@ -445,6 +447,8 @@ package final class ActionRunner {
                     self?.unsent.startAccepted(spec.prompt)
                     acceptance.end(.success(()))
                 case .launched(let shortId):
+                    // The session has the prompt now, so it never starts a second time.
+                    self?.unsent.startEnded(worked: true)
                     self?.launched(number, shortId)
                 }
             }
@@ -453,13 +457,13 @@ package final class ActionRunner {
             if acceptance.isWaiting {
                 acceptance.end(.failure(error))
             } else {
+                // After the launch there's no prompt left to bring back.
                 unsent.startEnded(worked: false)
                 showError(Self.startFailedText(name: spec.name, error))
             }
             return
         }
         starting.removeAll { $0.id == number }
-        unsent.startEnded(worked: true)
         sessionStarted(spec, sessionId: sessionId)
     }
 

@@ -747,6 +747,19 @@ struct ActionRunnerTests {
         #expect(h.runner.starting.isEmpty)
     }
 
+    // Text that can't be saved shows in the error line, until the user closes it or a save works.
+    @Test func aFailedSaveOfTheUnsentTextShows() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        let file = h.folder.url.appending(path: "unsent-text.json")
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        h.unsent.setMessage(s1, "one")
+        await h.unsent.saveNow()
+        #expect(h.runner.error != nil)
+        #expect(h.runner.error == h.unsent.saveProblem)
+        h.runner.closeError()
+        #expect(h.runner.error == nil)
+    }
+
     // A startAndOpen that fails once claude --bg has ended well, after the launch or with a short
     // id it couldn't read, may still bring a session up, so the error line says why the start
     // failed. One refused before the launch leaves the error line to whoever asked.

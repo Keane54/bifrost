@@ -219,9 +219,13 @@ store's file it's in the support folder with the mode 0600.
 
 - A change is saved within 500 ms, and typing on doesn't put that off. A message that was sent, or
   whose session you deleted, goes from the file at once. Closing the window and quitting save
-  whatever's left, and a save that fails is tried again on its own.
+  whatever's left.
+- A save that fails is tried again on its own, and at once when the window closes or you quit. Until
+  one works, the error line says "Bifrost couldn't save the text you haven't sent. It keeps trying,
+  but until that works a restart would lose it." You can close it, and it only comes back for a
+  failure after a save that worked.
 - `messages` has the drafts by session ID, `newSession` has the prompt of the dialog, and `starting`
-  has the prompt of a start that hasn't worked yet ("New session" in [actions](actions.md)).
+  has the prompt of a start until its session has it ("New session" in [actions](actions.md)).
 - Deleting a session in Bifrost takes its draft, and the Delete dialog says so. A session that goes
   from the list any other way, for example because it was removed in a terminal, keeps its draft
   here with no time limit. Nobody asked for that text to go and it takes up next to nothing, so it's
@@ -229,7 +233,10 @@ store's file it's in the support folder with the mode 0600.
 - A file that doesn't parse, or that has something other than text where a text should be, is copied
   to `unsent-text.json.unreadable` as the app starts, and Bifrost uses the texts it could read. A
   file that can't be read at all is left alone, and nothing is saved over it. Either way the error
-  line says so, with where the file is.
+  line says so, with where the file is. If the copy fails, as on a full disk, it says where the
+  damaged file still is, and nothing is saved over that one until there's a copy.
+- Nothing in the file goes to a log or to Health. They only get paths, kept private, and the reason
+  of a failure.
 
 ## Modules/.lock
 
