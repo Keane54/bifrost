@@ -150,18 +150,19 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
   const { format, capabilities } = await formatter()
   const { diagnostics, findings = [], changes, ...fields } = result
   const changed = Array.isArray(changes) ? (changes as Change[]) : []
+  const why = result.outcome === 'refused' ? { message: eir.refusalLine(result) } : {}
+  const report = { ...fields, ...why, diagnostics, findings, changes: changed }
   if (command.json) {
     const shown = changed.map(change => ({ file: change.file, diff: format.formatDiff(change) }))
-    const already = format.alreadyInPlace(fields, { capabilities })
-    const report = {
+    const message = format.fixMessage(report, { capabilities })
+    const document = {
       ...fields,
-      ...(already === undefined ? {} : { message: already }),
+      ...(message === undefined ? {} : { message }),
       ...(changes === undefined ? {} : { changes: shown }),
     }
-    console.log(format.formatJSON({ diagnostics, findings }, report, { capabilities }))
+    console.log(format.formatJSON({ diagnostics, findings }, document, { capabilities }))
     return code
   }
-  const report = { ...fields, diagnostics, findings, changes: changed }
   const { out, err } = format.formatFix(report, { capabilities })
   if (out !== '') console.log(out)
   if (err !== '') console.error(err)

@@ -383,6 +383,8 @@ function unavailableDetails({ declaration, suppressedBy }: Unavailable): string[
 export interface FixReport {
   readonly outcome: string
   readonly refusal?: unknown
+  // What Eir says of a refusal.
+  readonly message?: string
   readonly changes?: readonly {
     readonly file: string
     readonly before: string
@@ -410,35 +412,50 @@ export function alreadyInPlace(
   return `Every Bifrost that runs modules has ${has}.`
 }
 
+// The line a fix that wrote its change starts with when the check afterwards found something other
+// than the preview did, as a file saved in between can make it.
+export const updatedDifferently = (files: readonly string[]): string =>
+  `Updated ${listed(files)}, but the check afterwards didn't match the preview. ` +
+  'Run pnpm exec bifrost-module build to check the module again.'
+
+// What fix says for itself, in the text and in the JSON's message alike: why it refused, that it
+// wrote its change but fell short of checking it, or that the fix is already in place. It's
+// undefined when the diff and the diagnostics say it all.
+export function fixMessage(report: FixReport, options: FormatOptions = {}): string | undefined {
+  if (report.outcome === 'refused') return report.message
+  const written = (report.changes ?? []).map(change => change.file)
+  if (report.outcome === 'applied' && written.length > 0) {
+    if (report.verified === false) return updatedUnverified(written)
+    if (report.previewed === false) return updatedDifferently(written)
+  }
+  return alreadyInPlace(report, options)
+}
+
 // The refusals the diagnostics that come with them explain: the preview's BF-CAP-002 for a
 // revision this SDK can't meet, and the diagnostic a change didn't clear.
 const explained = new Set(['unsupported', 'unresolved'])
 
 // What a fix reads as for an author: each change as a diff, for stdout, and for stderr the
-// diagnostics that go with it, the preview's for a plan and the fresh check's after an apply. A
-// refusal has its diagnostics only when they're why it was refused. A stale plan or a file that
-// changed while fix ran has nothing to do with what the check finds, so its diagnostics would read
-// as the cause, and such a refusal reads as nothing until its own words are approved. A file
-// outside the module's view that the check read always shows, as nothing else of it can. An apply
-// that wrote its change but couldn't verify it says so first, naming each file it wrote, as every
-// change it lists went to disk. One that's already in place says so on stdout, where the diff would
-// have been.
+// diagnostics that go with it, the preview's for a plan and the fresh check's after an apply. What
+// fix says for itself comes first on stderr, or on stdout, where the diff would have been, when the
+// fix is already in place. A refusal has its diagnostics only when they're why it was refused, as a
+// stale plan or a file that changed while fix ran has nothing to do with what the check finds. A
+// file outside the module's view that the check read always shows, as nothing else of it can.
 export function formatFix(
   report: FixReport,
   options: FormatOptions = {},
 ): { readonly out: string; readonly err: string } {
-  const out = (report.changes ?? [])
-    .map(formatDiff)
-    .filter(diff => diff !== '')
-    .join('\n')
-  const already = alreadyInPlace(report, options)
+  const diffs = (report.changes ?? []).map(formatDiff).filter(diff => diff !== '')
   const explains = report.outcome !== 'refused' || explained.has(String(report.refusal))
   const diagnostics = explains ? report.diagnostics : []
   const shown = formatText({ diagnostics, findings: report.findings ?? [] }, options)
-  const written = (report.changes ?? []).map(change => change.file)
-  const unverified = report.outcome === 'applied' && report.verified === false && written.length > 0
-  const err = unverified ? [updatedUnverified(written), shown].filter(Boolean).join('\n') : shown
-  return { out: already ?? out, err }
+  const message = fixMessage(report, options)
+  const settled = report.outcome === 'unchanged'
+  const lines = (parts: readonly (string | undefined)[]) => parts.filter(Boolean).join('\n')
+  return {
+    out: lines([settled ? message : undefined, ...diffs]),
+    err: lines([settled ? undefined : message, shown]),
+  }
 }
 
 // A change to a file as a unified diff, with three lines of context around each run of changed

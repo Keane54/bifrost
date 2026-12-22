@@ -1,13 +1,14 @@
 // Eir, the module's remedies for what ModuleCompiler finds. Asked for one, such as raising the
-// module's minimum of a capability, it works the change out from a fresh check, previews it
-// through the compiler's simulate, says what it means for older hosts, and writes only when it's
-// told to, and then only if nothing it rests on has changed: a plan's id is a digest of what the
-// check and the preview read, the remedy, the change and the tools, worked out again on apply, so
-// a stale plan is refused before anything's written and nothing has to be kept between runs. The
-// preview's own inputs count as well as the check's, as new settings can bring in a config the
-// module's check never read, and the plan rests on what the preview found there. A write is
-// compare-and-swap, the module is checked again afterwards, and a second apply finds nothing left
-// to do. Eir only produces data, which the formatter renders and the bifrost-module command prints.
+// module's minimum of a capability, it works the change out from a fresh check, previews it through
+// the compiler's simulate, says what it means for older hosts, and writes only when it's told to,
+// and then only if nothing it rests on has changed: a plan's id is a digest of what the check and
+// the preview read, the remedy, the change and the tools, worked out again on apply, so a stale
+// plan is refused before anything's written and nothing has to be kept between runs. The preview's
+// own inputs count as well as the check's, as new settings can bring in a config the module's check
+// never read, and the plan rests on what the preview found there. A write is compare-and-swap, the
+// module is checked again afterwards, and a second apply finds nothing left to do. Eir only
+// produces data, with a line of words for each refusal (refusal-lines.ts), which the formatter
+// renders and the bifrost-module command prints.
 //
 // Each remedy is a small module of its own behind one interface, and only the remedies agreed for
 // the framework are here: raising a minimum, the module config for a tsconfig made before it, and
@@ -39,6 +40,7 @@ import { canonical, planIdOf, toolchainOf } from './plan-id.ts'
 import { raiseMinimum } from './raise-minimum.ts'
 
 export type { Hint } from './hints.ts'
+export { refusalLine } from './refusal-lines.ts'
 
 // What an author asks Eir for: the module's minimum of a capability raised to a revision, as
 // bifrost-module fix --require slack@3 asks, or its tsconfig moved onto the SDK's module config.
@@ -221,7 +223,8 @@ async function run(
     } catch (error) {
       if (!(error instanceof Changed)) throw error
       const nothing = { request, hints: [] }
-      return refused(nothing, 'changed', shown(look.checked), { file: error.file })
+      const details = { file: error.file, ...planGiven(how) }
+      return refused(nothing, 'changed', shown(look.checked), details)
     }
     if (proposal.kind === 'unchanged') {
       const found = shown(look.checked)
@@ -283,7 +286,7 @@ async function run(
     }
     for (const { file, read, after } of proposal.edits) {
       if (!compareAndSwap(look.pathOf(file), read.sha256, encode(after, read))) {
-        return refused(shared, 'changed', previewed, { file })
+        return refused(shared, 'changed', previewed, { file, ...planGiven(how) })
       }
     }
     // The change is written by now, so a check after it that can't be shown still reports the
@@ -321,6 +324,9 @@ function unvouched(
   if (how.plan !== undefined) return { refusal: 'stale-plan', details: { plan: how.plan } }
   return { refusal: 'changed', details: { file } }
 }
+
+// The plan an apply was given, for a file that changed under it, as that plan is stale now too.
+const planGiven = ({ plan }: { readonly plan?: string }) => (plan === undefined ? {} : { plan })
 
 function propose(look: Look, request: Request): Promise<Proposal> {
   switch (request.remedy) {

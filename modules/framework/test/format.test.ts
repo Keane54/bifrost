@@ -14,6 +14,7 @@ import type { Finding, Report } from '../src/format.ts'
 import {
   alreadyInPlace,
   buildFailed,
+  fixMessage,
   formatDiff,
   formatFix,
   formatJSON,
@@ -22,6 +23,7 @@ import {
   moduleSize,
   typeCheckFailed,
   typeDiagnosticsHidden,
+  updatedUnverified,
 } from '../src/format.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
 
@@ -809,6 +811,40 @@ test.each([
   })
 })
 
+// A refusal starts with what Eir says of it, ahead of any diagnostics that were why, and that's
+// what the JSON's message is too.
+test('fixStartsWithWhyItRefused', () => {
+  const message = "This framework doesn't have slack@4."
+  const report = { outcome: 'refused', refusal: 'unsupported', message, diagnostics: [unmetSlack] }
+  assert.equal(fixMessage(report, { capabilities }), message)
+  assert.deepEqual(formatFix(report, { capabilities }), {
+    out: '',
+    err: `${message}\n${unmetLine}`,
+  })
+  const stale = { ...report, refusal: 'stale-plan' }
+  assert.deepEqual(formatFix(stale, { capabilities }), { out: '', err: message })
+})
+
+// An apply whose check afterwards wasn't what the preview showed wrote its change all the same, so
+// it says both, and the check that couldn't be shown at all goes first when it's that too.
+test('fixSaysWhenTheCheckAfterwardsWasntThePreviews', () => {
+  const report = {
+    outcome: 'applied',
+    previewed: false,
+    changes: [changed],
+    diagnostics: [typeError],
+  }
+  const line =
+    "Updated bifrost-module.json, but the check afterwards didn't match the preview. " +
+    'Run pnpm exec bifrost-module build to check the module again.'
+  assert.equal(fixMessage(report), line)
+  assert.deepEqual(formatFix(report), { out: diffOut, err: `${line}\n${typeErrorLine}` })
+  assert.equal(
+    fixMessage({ ...report, verified: false }),
+    updatedUnverified(['bifrost-module.json']),
+  )
+})
+
 test('fixPrintsTheBfCap002ThatRefusedAnUnsupportedChange', () => {
   const report = { outcome: 'refused', refusal: 'unsupported', diagnostics: [unmetSlack] }
   assert.deepEqual(formatFix(report, { capabilities }), { out: '', err: unmetLine })
@@ -839,7 +875,10 @@ test('fixSaysOnceBeforeTheDiagnosticsWhichFileItUpdatedButCouldntVerify', () => 
 // The line is only ever for an apply that wasn't verified: a verified apply, a plan and a refusal
 // before anything was written, such as a preview that can't be shown, say nothing of the kind.
 test.each([
-  { what: 'a verified apply', report: { outcome: 'applied', changes: [changed] } },
+  {
+    what: 'a verified apply',
+    report: { outcome: 'applied', previewed: true, changes: [changed] },
+  },
   { what: 'a plan', report: { outcome: 'planned', verified: false, changes: [changed] } },
   {
     what: 'a refusal before the write',
