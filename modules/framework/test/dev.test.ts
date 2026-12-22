@@ -632,22 +632,16 @@ async function frameworkCompilerOptions() {
   return { catalogue: frameworkCatalogue, sdk: frameworkSdk }
 }
 
-// The longest this thread goes without running a timer while the work runs.
-async function longestStall(work: () => Promise<unknown>): Promise<{ stall: number; ms: number }> {
-  let last = performance.now()
-  let stall = 0
-  const ticker = setInterval(() => {
-    const now = performance.now()
-    stall = Math.max(stall, now - last)
-    last = now
-  }, 2)
-  const started = performance.now()
-  try {
-    await work()
-  } finally {
-    clearInterval(ticker)
-  }
-  return { stall: Math.max(stall, performance.now() - last), ms: performance.now() - started }
+// How long this thread's event loop is busy while the work runs, and how long that takes in all.
+// The loop counts as busy while it runs code or sits in a call that doesn't come back, as the
+// check's calls to TypeScript don't, and as idle while it waits, ready to take whatever comes next.
+// A busy Mac can be slow to wake a thread that's waiting, but that's still waiting, so the load
+// doesn't read as the thread being held, as it did when this timed the gaps between timers.
+async function loopBusy(work: () => Promise<unknown>): Promise<{ busy: number; ms: number }> {
+  const before = performance.eventLoopUtilization()
+  await work()
+  const { active, idle } = performance.eventLoopUtilization(before)
+  return { busy: active, ms: active + idle }
 }
 
 // Enough typed code that a check takes long enough to tell whether it holds this thread.
@@ -659,19 +653,19 @@ const bulk = Array.from(
 ).join('')
 
 // A check in the worker leaves this thread free to run the bundle and the watcher, where the same
-// check here holds it for most of its length, which shows the measure can see a stall.
+// check here holds it for most of its length, which shows the measure can see a thread that's held.
 test('thisThreadStaysFreeWhileTheWorkerChecks', async () => {
   const worker = new CheckWorker(process.env)
   t.onTestFinished(() => worker.close())
   const root = tempModule(t, { 'src/module.tsx': typeError, 'src/bulk.ts': bulk })
   await worker.diagnose({ root })
-  const here = await longestStall(() =>
+  const here = await loopBusy(() =>
     checkModule({ root }, { folder: 'dist', allowUnchecked: false }).catch(() => {}),
   )
-  const there = await longestStall(() => worker.diagnose({ root }))
+  const there = await loopBusy(() => worker.diagnose({ root }))
   const shown =
-    `here a ${here.stall} ms stall in ${here.ms} ms, ` +
-    `the worker a ${there.stall} ms stall in ${there.ms} ms`
-  assert.ok(here.stall > here.ms / 2, shown)
-  assert.ok(there.stall < here.stall / 4, shown)
+    `here busy for ${here.busy} ms of ${here.ms}, ` +
+    `the worker's check for ${there.busy} ms of ${there.ms}`
+  assert.ok(here.busy > here.ms / 2, shown)
+  assert.ok(there.busy < here.busy / 4, shown)
 })
