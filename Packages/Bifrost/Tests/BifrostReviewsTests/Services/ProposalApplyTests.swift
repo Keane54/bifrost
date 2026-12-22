@@ -599,14 +599,15 @@ struct ProposalApplyTests {
         await f.end()
     }
 
-    // One of the two conversations of a shared change is resolved: the change goes, only the open
-    // one gets its reply, and both proposals are done.
-    @Test func aSharedChangeAnswersOnlyTheOpenConversation() async throws {
+    // One of the two conversations of a shared change is resolved, or its comment was deleted: the
+    // change goes, only the open one gets its reply, and both proposals are done.
+    @Test(arguments: [false, true])
+    func aSharedChangeAnswersOnlyTheOpenConversation(_ deleted: Bool) async throws {
         let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
         f.github.answers[RequestQueries.threadsName] = .success(
-            WritesData.threads([
-                WritesData.thread("PRRT_1", resolved: true), WritesData.thread("PRRT_2"),
-            ]))
+            WritesData.threads(
+                (deleted ? [] : [WritesData.thread("PRRT_1", resolved: true)])
+                    + [WritesData.thread("PRRT_2")]))
         f.github.answers["resolveReviewThread"] = .success(WritesData.resolved("PRRT_2"))
         let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
         try await f.ask("PRRT_1", .change(held), minutes: -30)
@@ -621,7 +622,8 @@ struct ProposalApplyTests {
             ])
         #expect(try await f.branch() == held.commit)
         let state = try #require(f.state)
-        #expect(state.questions.isEmpty && state.handled[one] != nil && state.handled[two] != nil)
+        #expect(state.questions.isEmpty && state.handled[two] != nil)
+        #expect(deleted || state.handled[one] != nil)
         await f.end()
     }
 
@@ -666,19 +668,219 @@ struct ProposalApplyTests {
         await f.end()
     }
 
-    // The same with the push still to go: nothing goes, and the card is kept, quiet.
-    @Test func aCutOffApplyDoesNotPushOnceTheConversationIsResolved() async throws {
+    // The same with the push still to go, or cut off before it got there. Nothing goes, whether
+    // Bifrost goes on by itself, by Try again or by the card, and the card is kept, quiet.
+    @Test(arguments: ["poll", "try again", "card"], [PostState.todo, .sending])
+    func aCutOffApplyDoesNotPushOnceTheConversationIsResolved(
+        _ how: String, _ push: PostState
+    ) async throws {
         let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.keep(
+            held, for: "PRRT_1", stopped: how != "poll", push: Posts.push(push))
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+        switch how {
+        case "poll": f.rounds.afterPoll(f.answer)
+        case "try again": await f.rounds.tryAgain(f.pr)
+        default:
+            let end = try await f.apply(["PRRT_1"])[try ReviewData.node("PRRT_1")]
+            #expect(end == .failed(RoundFailure.alreadyResolved.message(for: .request)))
+        }
+        if how != "card" { _ = await ended(try #require(f.rounds.applies[f.pr])) }
+        #expect(f.written.isEmpty && f.git.pushes.isEmpty && f.state?.outbox == nil)
+        #expect(try await f.branch() == f.repo.head)
+        #expect(try f.question("PRRT_1")?.isQuiet == true && f.state?.lastError == nil)
+        #expect(try await f.refs().count == 1)
+        await f.end()
+    }
+
+    // GitHub's answer doesn't say whether the conversation is resolved, leaves a part out, or
+    // doesn't come. A click on what may be old isn't enough: nothing is pushed or sent and the card
+    // keeps what it had. Once a whole answer comes, the next click goes.
+    @Test(arguments: ["unsaid", "failed"] + WritesData.Lacking.allCases.map(\.rawValue))
+    func aConversationThatCantBeCheckedHoldsTheApply(_ how: String) async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let before = try f.question("PRRT_1")
+        let item = try ReviewData.node("PRRT_1")
+        let lacking = WritesData.Lacking(rawValue: how)
+        f.github.answers[RequestQueries.threadsName] =
+            how == "failed"
+            ? .failure(.timedOut)
+            : .success(
+                WritesData.threads(
+                    [WritesData.thread("PRRT_1", resolved: lacking == nil ? nil : false)],
+                    lacking: lacking))
+        let end = try #require(try await f.apply(["PRRT_1"])[item])
+        let failure: RoundFailure =
+            switch how {
+            case "unsaid": .notChecked
+            case "failed": .readFailed(.timedOut)
+            default: .readFailed(.badAnswer)
+            }
+        #expect(end == .failed(failure.message(for: .request)))
+        #expect(f.written.isEmpty && f.git.pushes.isEmpty && f.state?.outbox == nil)
+        #expect(try f.question("PRRT_1") == before)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1")]))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: held.commit)])
+        #expect(f.written.count == 2)
+        await f.end()
+    }
+
+    // The change is on GitHub, and then the small read before the reply doesn't say how the
+    // conversation is. The reply and the resolve wait for a click, also over a restart, and then
+    // each goes once.
+    @Test(arguments: [false, true])
+    func aReplyWaitsWhileItsConversationCantBeChecked(_ restarts: Bool) async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let item = try ReviewData.node("PRRT_1")
+        let reason = RoundFailure.notChecked.message(for: .request)
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(resolved: nil))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(reason)])
+        #expect(try await f.branch() == held.commit && f.written.isEmpty)
+        #expect(f.state?.outbox?.stopped == true && f.state?.lastError == reason)
+        #expect(try f.question("PRRT_1") != nil)
+        f.github.answers[RequestQueries.stateName] = nil
+        if restarts { await f.restart() }
+        f.rounds.afterPoll(f.answer)
+        #expect(f.rounds.applies[f.pr] == nil && f.written.isEmpty)
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: held.commit)])
+        #expect(
+            f.written == [
+                .replyToThread(thread: item, body: "Fixed by \(held.commit.short)"),
+                .resolveThread(item),
+            ])
+        #expect(f.git.pushes.count == 1 && f.state?.outbox == nil)
+        await f.end()
+    }
+
+    // The conversation can't be checked between the reply and the resolve: it stays open until a
+    // click, and the reply isn't sent twice.
+    @Test func aResolveWaitsWhileItsConversationCantBeChecked() async throws {
+        let f = try await ApplyFixture()
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let item = try ReviewData.node("PRRT_1")
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(resolved: nil))
+        let reason = RoundFailure.notChecked.message(for: .request)
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(reason)])
+        let reply = GitHubWrite.replyToThread(thread: item, body: "It stays.")
+        #expect(f.written == [reply] && f.state?.outbox?.stopped == true)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: nil)]))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(reason)])
+        #expect(f.written == [reply] && f.state?.outbox?.stopped == true)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1")]))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(f.written == [reply, .resolveThread(item)])
+        await f.end()
+    }
+
+    private static let question = WritesData.Comment(
+        id: "PRRC_Q", login: "user-b", body: "\nWhat about the old rows?\nThey matter.",
+        at: Rows.at(-10))
+    private static let newComment =
+        "user-b has commented here since this was written: “What about the old rows?” Check it "
+        + "still fits, then try again."
+
+    // Somebody asked something after the round read the conversation. The first Apply shows it and
+    // sends nothing, whether the first read has it or only the one right before the writes. The
+    // next one is a choice by somebody who saw it, so both go.
+    @Test(arguments: [false, true])
+    func aNewCommentShowsBeforeTheReplyGoes(_ late: Bool) async throws {
+        let f = try await ApplyFixture()
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let item = try ReviewData.node("PRRT_1")
+        if late {
+            f.github.queued[RequestQueries.threadsName] = [
+                .success(WritesData.threads([WritesData.thread("PRRT_1")]))
+            ]
+        }
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [Self.question])]))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(Self.newComment)])
+        #expect(f.written.isEmpty && f.state?.outbox == nil && f.state?.lastError == nil)
+        #expect(try f.question("PRRT_1")?.ask == .reply("It stays."))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(
+            f.written == [.replyToThread(thread: item, body: "It stays."), .resolveThread(item)])
+        #expect(f.state?.questions.isEmpty == true && f.state?.held.isEmpty == true)
+        await f.end()
+    }
+
+    // The question comes between the reply and the resolve, before or after Bifrost's own reply in
+    // the conversation. It isn't resolved under it. Bifrost's reply alone isn't new.
+    @Test(arguments: ["before", "after", "none"])
+    func aNewCommentKeepsTheConversationOpen(_ place: String) async throws {
+        let f = try await ApplyFixture()
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let item = try ReviewData.node("PRRT_1")
+        let newest =
+            switch place {
+            case "before": ["PRRC_Q", "PRRC_R1"]
+            case "after": ["PRRC_R1", "PRRC_Q"]
+            default: ["PRRT_1c", "PRRC_R1"]
+            }
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(newest: newest))
+        let isOpen = place != "none"
+        #expect(
+            try await f.apply(["PRRT_1"])
+                == [item: .done(pushed: nil, leftOpen: isOpen ? [item] : [])])
+        let reply = GitHubWrite.replyToThread(thread: item, body: "It stays.")
+        #expect(f.written == (isOpen ? [reply] : [reply, .resolveThread(item)]))
+        #expect(f.state?.held == (isOpen ? [item] : []))
+        await f.end()
+    }
+
+    // A quit cut the Apply off before its push, and somebody asked something before the next start.
+    // It doesn't go on by itself: the card comes back, the Event log says why, and the first click
+    // shows the question.
+    @Test func aCutOffApplyWaitsWhenSomebodyAskedSomething() async throws {
+        let f = try await ApplyFixture()
+        let events = Recorder<String>()
+        f.rounds.eventLine = { events.record($0) }
         let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
         try await f.ask("PRRT_1", .change(held))
         try await f.keep(held, for: "PRRT_1", stopped: false)
         f.github.answers[RequestQueries.threadsName] = .success(
-            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [Self.question])]))
         f.rounds.afterPoll(f.answer)
         _ = await ended(try #require(f.rounds.applies[f.pr]))
         #expect(f.written.isEmpty && f.git.pushes.isEmpty && f.state?.outbox == nil)
-        #expect(try f.question("PRRT_1")?.isQuiet == true)
-        #expect(try await f.refs().count == 1)
+        #expect(events.values.last?.hasSuffix(Self.newComment) == true)
+        let item = try ReviewData.node("PRRT_1")
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(Self.newComment)])
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: held.commit)])
+        #expect(try await f.branch() == held.commit && f.written.count == 2)
+        await f.end()
+    }
+
+    // Another session resolved the conversation and somebody opened it again. The card says so, and
+    // a click on it goes the whole way.
+    @Test func aReopenedConversationTakesAnApplyAgain() async throws {
+        let f = try await ApplyFixture()
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+        _ = try await f.apply(["PRRT_1"])
+        #expect(try f.question("PRRT_1")?.isQuiet == true && f.written.isEmpty)
+        let open = try await RequestQueries.full(
+            pr, client: GitHubClient(access: WritesData.github(
+                head: f.repo.head, threads: [WritesData.thread("PRRT_1")]))
+        ).prThreads
+        await f.store.update { $0.prs[pr]?.hear(open) }
+        #expect(try f.question("PRRT_1")?.thread == .reopened)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1")]))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(f.written.count == 2 && f.state?.questions.isEmpty == true)
         await f.end()
     }
 
@@ -695,6 +897,92 @@ struct ProposalApplyTests {
         #expect(try await f.apply(["PRRT_1"]) == [item: .failed(ProposalTexts.youReplied)])
         #expect(f.written.isEmpty && f.state?.outbox == nil)
         #expect(try f.question("PRRT_1")?.thread == nil)
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(f.written.count == 2)
+        await f.end()
+    }
+
+    // The card has said "You've replied here", and the branch moves under the push of the next
+    // click. The user knows by then, so the change is rebuilt and goes with that one click.
+    @Test func aCardThatSaidYouRepliedDoesntSayItTwice() async throws {
+        let f = try await ApplyFixture()
+        let mine = WritesData.Comment(
+            id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-60))
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [mine])]))
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let item = try ReviewData.node("PRRT_1")
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(ProposalTexts.youReplied)])
+        let heads = Recorder<CommitID>()
+        f.move(atFetch: 2, "c.txt", "three\n", heads: heads)
+        let end = try await f.apply(["PRRT_1"])
+        let pushed = try await f.branch()
+        #expect(end == [item: .done(pushed: pushed)] && pushed != heads.values.first)
+        #expect(heads.values.count == 1 && f.written.count == 2)
+        await f.end()
+    }
+
+    // A quit cut a reply off before it went, and the user answered on GitHub themselves. It
+    // doesn't go by itself after the next start: the card says they've replied, and then it's
+    // their choice.
+    @Test func aCutOffReplyDoesntGoUnderTheUsersOwnAnswer() async throws {
+        let f = try await ApplyFixture()
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        let outbox = Outbox(
+            headSHA: f.repo.head, mergeBase: f.repo.head, startedAt: Rows.at(-5),
+            seen: [item: Rows.at(-120)],
+            posts: [try Posts.reply("PRRT_1", "It stays."), try Posts.resolve("PRRT_1")],
+            applying: true)
+        await f.store.update { $0.prs[pr]?.outbox = outbox }
+        let mine = WritesData.Comment(
+            id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-3))
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [mine])]))
+        f.rounds.afterPoll(f.answer)
+        _ = await ended(try #require(f.rounds.applies[f.pr]))
+        #expect(f.written.isEmpty && f.state?.outbox == nil)
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(ProposalTexts.youReplied)])
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(f.written.count == 2)
+        await f.end()
+    }
+
+    // Somebody opens the conversation again just as Bifrost resolves it, so GitHub's answer says
+    // it's open. Bifrost leaves it like that and doesn't resolve it a second time.
+    @Test func aConversationReopenedDuringTheResolveStaysOpen() async throws {
+        let f = try await ApplyFixture()
+        f.github.answers["resolveReviewThread"] = .success(
+            WritesData.resolved("PRRT_1", isResolved: false))
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let item = try ReviewData.node("PRRT_1")
+        guard case .failed? = try await f.apply(["PRRT_1"])[item] else {
+            Issue.record("The first Apply didn't stop.")
+            return await f.end()
+        }
+        let writes: [GitHubWrite] = [
+            .replyToThread(thread: item, body: "It stays."), .resolveThread(item),
+        ]
+        #expect(f.written == writes && f.state?.outbox?.stopped == true)
+        let ours = WritesData.Comment(
+            id: "PRRC_R1", login: WritesData.viewer, body: "It stays.", at: Rows.now)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [ours])]))
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil, leftOpen: [item])])
+        #expect(f.written == writes && f.state?.outbox == nil)
+        await f.end()
+    }
+
+    // A reviewer corrects their comment after the card was written. It keeps its ID and its time,
+    // so it isn't new and the Apply goes. Only a comment that's added holds it.
+    @Test func aCorrectedCommentDoesntHoldTheApply() async throws {
+        let f = try await ApplyFixture()
+        try await f.ask("PRRT_1", .reply("It stays."))
+        var thread = WritesData.thread("PRRT_1")
+        thread.comments[0].body = "Fix this, please."
+        f.github.answers[RequestQueries.threadsName] = .success(WritesData.threads([thread]))
+        let item = try ReviewData.node("PRRT_1")
         #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
         #expect(f.written.count == 2)
         await f.end()

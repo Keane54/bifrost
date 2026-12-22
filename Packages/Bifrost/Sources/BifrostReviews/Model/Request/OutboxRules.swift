@@ -125,40 +125,67 @@ package enum OutboxRules {
         ]
     }
 
-    // Why an Apply of the items has nothing left to do on GitHub: the fresh read says that each of
-    // their conversations is resolved, or that each comment is gone. nil while one of them still
-    // needs it, and for one the user brought back (ThreadMark). A read that doesn't say whether a
-    // conversation is resolved isn't a reason to stop, since the user clicked. full must not be
-    // cut.
-    package static func finished(
-        _ items: some Collection<NodeID>, full: FullPR, questions: [NodeID: Question]
+    // Why the writes for the items must not go, by a fresh read (MayGo): GitHub doesn't say how one
+    // of their conversations is, every one of them is resolved or gone, or one that isn't has a new
+    // comment. nil: they may. One the user brought back counts as open (ThreadMark). When the read
+    // is cut, a conversation that looks gone may only be missing.
+    package static func refusal(
+        _ items: some Collection<NodeID>, full: FullPR, questions: [NodeID: Question],
+        seen: [NodeID: Date], known: Set<NodeID>, viewer: String
     ) -> RoundFailure? {
+        var isNeeded = items.isEmpty
         var isGone = true
+        var new: PRComment?
         for item in items {
-            if item == CIHold.item { return nil }
-            if let thread = full.threads.first(where: { $0.thread.id == item })?.thread {
-                guard thread.resolved == true, questions[item]?.thread != .broughtBack else {
-                    return nil
-                }
-                isGone = false
-            } else if full.request(of: item) != nil {
-                return nil
+            guard let thread = full.prThreads.first(where: { $0.id == item }) else {
+                isNeeded = isNeeded || item == CIHold.item || full.request(of: item) != nil
+                continue
+            }
+            isGone = false
+            let isBroughtBack = questions[item]?.thread == .broughtBack
+            switch MayGo.of(
+                thread, seen: seen[item], known: known, isBroughtBack: isBroughtBack)
+            {
+            case .notKnown, .newComment(nil): return .notChecked
+            case .resolved: break
+            case .newComment(let comment?):
+                new = new ?? comment
+                isNeeded = true
+            case .yes: isNeeded = true
             }
         }
-        if items.isEmpty { return nil }
-        return isGone ? .commentGone : .alreadyResolved
+        if let new {
+            let isYours = new.author.login.lowercased() == viewer.lowercased()
+            return .newComment(new, isYours: isYours)
+        }
+        return isNeeded ? nil : isGone ? .commentGone : .alreadyResolved
     }
 
-    // The items whose reply was left out of an applying outbox that ended, since their
-    // conversations were resolved by then (RoundWrites): the reply is done and has no comment.
-    package static func unanswered(_ outbox: Outbox) -> Set<NodeID> {
-        Set(
+    // The items of an applying outbox that ended whose conversations stay open after their reply,
+    // since somebody had written there (RoundWrites).
+    package static func leftOpen(_ outbox: Outbox) -> Set<NodeID> {
+        let replied = Set(answers(outbox).filter { $0.value == .done }.keys)
+        return Set(
             outbox.posts.compactMap { post in
-                guard post.state == .done, case .reply(let item, _, _, nil) = post.write else {
+                guard post.state == .dropped, case .resolve(let item) = post.write else {
                     return nil
                 }
                 return item
-            })
+            }
+        ).intersection(replied)
+    }
+
+    // The items of an applying outbox that ended which got no reply: their conversations were
+    // resolved by then (RoundWrites), so the reply is done and has no comment, or the comment was
+    // deleted, so there never was a reply.
+    package static func unanswered(_ outbox: Outbox) -> Set<NodeID> {
+        let replied = outbox.posts.compactMap { post -> NodeID? in
+            switch post.write {
+            case .reply(let item, _, _, _?), .comment(let item, _, _, _, _?): item
+            default: nil
+            }
+        }
+        return Set(outbox.seen.keys).subtracting(replied).subtracting([CIHold.item])
     }
 
     // The items of an applying outbox whose proposal went: its reply or PR comment is done, or,
@@ -329,16 +356,6 @@ package enum OutboxRules {
         return comments.first {
             $0.author.login.lowercased() == viewer.lowercased() && $0.createdAt >= from
                 && ReplyText.isSame($0.body, as: body)
-        }
-    }
-
-    // True when a trusted person (not the viewer, not a bot) wrote in the thread after the round
-    // read it. The thread then stays open, and the next round handles the new comment. With no
-    // read time, each trusted comment is newer.
-    package static func answeredAfter(_ thread: PRThread, seen: Date?, viewer: String) -> Bool {
-        thread.comments.contains {
-            !$0.author.isBot && Authors.isTrusted($0.author, viewer: viewer)
-                && $0.createdAt > (seen ?? .distantPast)
         }
     }
 

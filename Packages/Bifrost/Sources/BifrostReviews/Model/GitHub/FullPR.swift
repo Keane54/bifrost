@@ -175,71 +175,87 @@ package enum FullPRAnswer {
         package var cut: Bool
     }
 
+    // Each page fails as a bad answer when a list it asked for is missing, or has no page info or
+    // an entry that can't be read. Bifrost would take a comment or a conversation that's missing
+    // for one that was deleted, and write or push on the strength of it.
+
     // The first page of the context. withHead reads the PR fields: only page 1 has them. A first
-    // page with no known state or no head commit is a bad answer.
+    // page with no known state or no head commit, or that doesn't say whether the PR comes from a
+    // fork, is a bad answer.
     package static func contextPage(_ data: Data, pr: PRKey, withHead: Bool)
         -> Result<ContextPage, GitHubError>
     {
         pullRequest(data).flatMap { node in
-            let reviews = (node.reviews?.nodes ?? []).compactMap(\.review)
-            let (next, cut) = node.reviews?.next ?? CursorPage<ReviewWire>.end
+            guard let list = CursorPage.whole(node.reviews) else { return .failure(.badAnswer) }
+            let reviews = list.nodes.compactMap(\.review)
+            let (next, cut) = list.next
             guard withHead else {
                 return .success(ContextPage(reviews: reviews, next: next, cut: cut))
             }
             guard let state = node.state.flatMap(PRLifecycle.init(rawValue:)),
-                let head = node.headRefOid.flatMap(CommitID.init)
+                let head = node.headRefOid.flatMap(CommitID.init),
+                let isFork = node.isCrossRepository,
+                let decisions = CursorPage.whole(node.latestOpinionatedReviews),
+                let requests = CursorPage.whole(node.reviewRequests),
+                let pending = node.pending, !pending.lacksNodes
             else { return .failure(.badAnswer) }
             let full = FullPR(
                 key: pr, id: node.id.flatMap(NodeID.init), url: node.url ?? "",
                 title: node.title ?? "", body: node.body ?? "", author: node.author?.login ?? "",
-                state: state, isCrossRepository: node.isCrossRepository ?? false,
+                state: state, isCrossRepository: isFork,
                 defaultBranch: node.repository?.defaultBranchRef?.name ?? "",
                 baseRef: node.baseRefName ?? "", baseSHA: node.baseRefOid.flatMap(CommitID.init),
                 headRef: node.headRefName ?? "", headSHA: head,
                 updatedAt: PullRequestWire.date(node.updatedAt),
-                decisions: (node.latestOpinionatedReviews?.nodes ?? []).compactMap(\.decision),
-                requested: (node.reviewRequests?.nodes ?? []).compactMap {
-                    $0.requestedReviewer?.user
-                },
-                viewerPending: (node.pending?.nodes ?? []).contains { $0.viewerDidAuthor == true })
-            let more =
-                node.latestOpinionatedReviews?.hasNextPage == true
-                || node.reviewRequests?.hasNextPage == true
+                decisions: decisions.nodes.compactMap(\.decision),
+                requested: requests.nodes.compactMap { $0.requestedReviewer?.user },
+                viewerPending: pending.nodes.contains { $0.viewerDidAuthor != false })
+            let more = decisions.hasNextPage || requests.hasNextPage
             return .success(ContextPage(head: full, reviews: reviews, next: next, cut: cut || more))
         }
     }
 
     package static func threadsPage(_ data: Data) -> Result<ThreadsPage, GitHubError> {
-        pullRequest(data).map { node in
-            let threads = (node.reviewThreads?.nodes ?? []).compactMap {
-                wire -> ThreadEntry? in
-                guard let thread = wire.thread else { return nil }
-                let (next, cut) = wire.comments?.next ?? CursorPage<ThreadCommentWire>.end
-                return ThreadEntry(thread: thread, moreComments: next, cut: cut)
+        pullRequest(data).flatMap { node in
+            guard let list = CursorPage.whole(node.reviewThreads) else {
+                return .failure(.badAnswer)
             }
-            let (next, cut) = node.reviewThreads?.next ?? CursorPage<FullThreadWire>.end
-            return ThreadsPage(threads: threads, next: next, cut: cut)
+            var threads: [ThreadEntry] = []
+            for wire in list.nodes {
+                guard let thread = wire.thread, let comments = CursorPage.whole(wire.comments),
+                    isWhole(thread.thread.comments, of: comments.nodes.count)
+                else { return .failure(.badAnswer) }
+                let (next, cut) = comments.next
+                threads.append(ThreadEntry(thread: thread, moreComments: next, cut: cut))
+            }
+            let (next, cut) = list.next
+            return .success(ThreadsPage(threads: threads, next: next, cut: cut))
         }
     }
 
     package static func commentsPage(_ data: Data) -> Result<CommentsPage, GitHubError> {
-        pullRequest(data).map { node in
-            let (next, cut) = node.comments?.next ?? CursorPage<CommentWire>.end
-            return CommentsPage(
-                comments: (node.comments?.nodes ?? []).compactMap(\.comment), next: next, cut: cut)
-        }
+        pullRequest(data).flatMap { node in page(node.comments, \.comment) }
     }
 
     // A later page of the comments of a thread (the node read). A node that is not a thread is a
     // bad answer.
     package static func threadCommentsPage(_ data: Data) -> Result<CommentsPage, GitHubError> {
-        body(data).flatMap { body in
-            guard let list = body.node?.comments else { return .failure(.badAnswer) }
-            let (next, cut) = list.next
-            return .success(
-                CommentsPage(
-                    comments: list.nodes.compactMap(\.comment.comment), next: next, cut: cut))
-        }
+        body(data).flatMap { body in page(body.node?.comments, \.comment.comment) }
+    }
+
+    private static func page<Node>(
+        _ list: CursorPage<Node>?, _ comment: (Node) -> PRComment?
+    ) -> Result<CommentsPage, GitHubError> {
+        guard let list = CursorPage.whole(list) else { return .failure(.badAnswer) }
+        let comments = list.nodes.compactMap(comment)
+        guard isWhole(comments, of: list.nodes.count) else { return .failure(.badAnswer) }
+        let (next, cut) = list.next
+        return .success(CommentsPage(comments: comments, next: next, cut: cut))
+    }
+
+    // Every comment came with its ID and its time. One without a time would never count as new.
+    private static func isWhole(_ comments: [PRComment], of count: Int) -> Bool {
+        comments.count == count && comments.allSatisfy { $0.createdAt != PullRequestWire.never }
     }
 
     // MARK: - The wire
@@ -325,11 +341,15 @@ private struct FullWire: Decodable {
     var errors: [PollWire.Failure]?
 }
 
-// A list of GitHub with its cursor. A node that does not decode is left out.
+// A list of GitHub with its cursor. A node that doesn't decode is left out, and the list says so.
 private struct CursorPage<Node: Decodable>: Decodable {
     var nodes: [Node] = []
     var hasNextPage = false
     var endCursor: String?
+    // True when the answer has no nodes, or one that doesn't decode.
+    var lacksNodes = true
+    // True when the answer doesn't say whether there's more.
+    var lacksInfo = true
 
     private enum Key: String, CodingKey { case nodes, pageInfo }
     private struct Info: Decodable {
@@ -339,15 +359,20 @@ private struct CursorPage<Node: Decodable>: Decodable {
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
-        nodes = ((try? container.decode([Lenient<Node>].self, forKey: .nodes)) ?? [])
-            .compactMap(\.decoded)
+        let list = try? container.decode([Lenient<Node>].self, forKey: .nodes)
+        nodes = (list ?? []).compactMap(\.decoded)
+        lacksNodes = nodes.count != list?.count
         let info = try? container.decode(Info.self, forKey: .pageInfo)
+        lacksInfo = info?.hasNextPage == nil
         hasNextPage = info?.hasNextPage == true
         endCursor = info?.endCursor
     }
 
-    // The value of a list that GitHub did not give: no next page.
-    static var end: (next: String?, cut: Bool) { (nil, false) }
+    // The list, or nil when the answer lacks it or a part of it.
+    static func whole(_ page: Self?) -> Self? {
+        guard let page, !page.lacksNodes, !page.lacksInfo else { return nil }
+        return page
+    }
 
     // The cursor of the next page, and whether the list is cut: it has more items, but no
     // cursor to read them.

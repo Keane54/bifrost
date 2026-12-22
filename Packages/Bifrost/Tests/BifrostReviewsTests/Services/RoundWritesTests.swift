@@ -129,6 +129,187 @@ struct RoundWritesTests {
         await f.end()
     }
 
+    // A round's writes meet an answer that doesn't say whether the conversation is resolved, one
+    // with a part left out, and a read that fails. What's left waits for Try again, nothing counts
+    // as handled, and each write goes once.
+    @Test(arguments: [nil] + WritesData.Lacking.allCases.map(Optional.some))
+    func aRoundWaitsWhileItsConversationCantBeChecked(_ lacking: WritesData.Lacking?) async throws {
+        let f = try await WritesFixture {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1")])
+        }
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads(
+                [WritesData.thread("PRRT_1", resolved: lacking == nil ? nil : false)],
+                lacking: lacking))
+        let item = try ReviewData.node("PRRT_1")
+        let seen = [item: Rows.at(-120)]
+        await f.save(
+            f.outbox(
+                [try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")],
+                seen: seen),
+            posting: true, items: seen)
+        await f.writes.resume(f.pr)
+        #expect(f.written.isEmpty && f.state?.round == nil)
+        #expect(f.state?.outbox?.posts.map(\.state) == [.todo, .todo])
+        #expect(f.state?.handled.isEmpty == true && f.state?.lastError != nil)
+        if lacking == nil {
+            #expect(f.state?.lastError == RoundFailure.notChecked.message(for: .request))
+        }
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1")]))
+        f.github.answers[RequestQueries.stateName] = .failure(.timedOut)
+        await #expect(throws: RoundFailure.writesStopped(done: 1, total: 2, .timedOut)) {
+            try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        }
+        f.github.answers[RequestQueries.stateName] = nil
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        #expect(
+            f.written == [
+                .replyToThread(thread: item, body: "We keep it."), .resolveThread(item),
+            ])
+        #expect(f.state?.outbox == nil && f.state?.handled[item] != nil)
+        await f.end()
+    }
+
+    // Somebody writes between a round's reply and its resolve, just before the reply or after it.
+    // The conversation stays open and waits as an older comment.
+    @Test(arguments: [["PRRC_Q", "PRRC_R1"], ["PRRC_R1", "PRRC_Q"]])
+    func aCommentDuringARoundsWritesKeepsTheConversationOpen(_ newest: [String]) async throws {
+        let f = try await WritesFixture {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1")])
+        }
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(newest: newest))
+        let item = try ReviewData.node("PRRT_1")
+        await f.save(
+            f.outbox(
+                [try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")],
+                seen: [item: Rows.at(-120)]))
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        #expect(f.written == [.replyToThread(thread: item, body: "We keep it.")])
+        #expect(f.state?.outbox == nil && f.state?.held == [item])
+        await f.end()
+    }
+
+    // Another session answers with the same GitHub login while the round's reply goes. It isn't one
+    // of Bifrost's own replies, so the conversation stays open.
+    @Test func anotherSessionsReplyKeepsTheConversationOpen() async throws {
+        let f = try await WritesFixture {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1")])
+        }
+        let other = WritesData.Comment(
+            id: "PRRC_X", login: WritesData.viewer, body: "I've moved it.", at: Rows.now)
+        f.github.onWrite = { [weak github = f.github] _ in
+            github?.answers[RequestQueries.threadsName] = .success(
+                WritesData.threads([WritesData.thread("PRRT_1", replies: [other])]))
+        }
+        let item = try ReviewData.node("PRRT_1")
+        await f.save(
+            f.outbox(
+                [try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")],
+                seen: [item: Rows.at(-120)]))
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        #expect(f.written == [.replyToThread(thread: item, body: "We keep it.")])
+        #expect(f.state?.outbox == nil && f.state?.held == [item])
+        await f.end()
+    }
+
+    // The full read shows a new question from an outsider or Copilot, or the user's own comment
+    // after Bifrost's reply. None of them is resolved over, also after a restart, since the small
+    // read of the first run would have left it open too.
+    @Test(arguments: ["outsider", "copilot", "you"])
+    func aQuestionFromAnyoneKeepsTheConversationOpen(_ who: String) async throws {
+        let ours = WritesData.Comment(
+            id: "PRRC_R1", login: WritesData.viewer, body: "We keep it.", at: Rows.at(-9))
+        let new = WritesData.Comment(
+            id: "PRRC_Q",
+            login: who == "you"
+                ? WritesData.viewer : who == "copilot" ? Authors.copilotLogin : "user-q",
+            typename: who == "copilot" ? "Bot" : "User",
+            association: who == "you" ? "MEMBER" : "NONE", body: "And the old rows?",
+            at: Rows.at(-5))
+        let isReplied = who == "you"
+        let f = try await WritesFixture {
+            WritesData.github(
+                head: $0,
+                threads: [WritesData.thread("PRRT_1", replies: isReplied ? [ours, new] : [new])])
+        }
+        let item = try ReviewData.node("PRRT_1")
+        var reply = try Posts.reply("PRRT_1", "We keep it.")
+        if isReplied {
+            reply.state = .done
+            reply.write = .reply(
+                item: item, text: "We keep it.", by: nil, comment: try ReviewData.node("PRRC_R1"))
+        }
+        await f.save(
+            f.outbox([reply, try Posts.resolve("PRRT_1")], seen: [item: Rows.at(-120)]))
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        #expect(
+            f.written
+                == (isReplied ? [] : [.replyToThread(thread: item, body: "We keep it.")]))
+        #expect(f.state?.outbox == nil && f.state?.held == [item])
+        await f.end()
+    }
+
+    // While the round's first conversation gets its writes, the user answers the second one on
+    // GitHub. Only the small read shows that something is new, so one more full read says who, and
+    // the round's reply doesn't go under theirs.
+    @Test func anAnswerOfTheUserDuringTheWritesStopsTheReply() async throws {
+        let f = try await WritesFixture {
+            WritesData.github(
+                head: $0, threads: [WritesData.thread("PRRT_1"), WritesData.thread("PRRT_2")])
+        }
+        let (first, second) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let mine = WritesData.Comment(
+            id: "PRRC_M", login: WritesData.viewer, body: "I'll do it.", at: Rows.now)
+        let answered = WritesData.threads([
+            WritesData.thread("PRRT_1", resolved: true),
+            WritesData.thread("PRRT_2", replies: [mine]),
+        ])
+        f.github.onWrite = { [weak github = f.github] write in
+            guard case .resolveThread = write else { return }
+            github?.answers[RequestQueries.threadsName] = .success(answered)
+        }
+        await f.save(
+            f.outbox(
+                [
+                    try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1"),
+                    try Posts.reply("PRRT_2", "No change needed."), try Posts.resolve("PRRT_2"),
+                ], seen: [first: Rows.at(-120), second: Rows.at(-120)]))
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        #expect(
+            f.written == [
+                .replyToThread(thread: first, body: "We keep it."), .resolveThread(first),
+            ])
+        #expect(f.github.calls.count { $0 == .read(RequestQueries.threadsName) } == 2)
+        #expect(f.state?.held == [second] && f.state?.handled[first] != nil)
+        await f.end()
+    }
+
+    // The answer to a resolve never came. If the conversation is open now, the resolve may have
+    // gone and somebody opened it again, so it's left as it is.
+    @Test(arguments: [false, true])
+    func aResolveThatMayHaveGoneIsNotRepeated(_ resolved: Bool) async throws {
+        let ours = WritesData.Comment(
+            id: "PRRC_R1", login: WritesData.viewer, body: "We keep it.", at: Rows.at(-9))
+        let f = try await WritesFixture {
+            WritesData.github(
+                head: $0,
+                threads: [WritesData.thread("PRRT_1", replies: [ours], resolved: resolved)])
+        }
+        let item = try ReviewData.node("PRRT_1")
+        let reply = OutboxPost(
+            id: "reply:PRRT_1", state: .done,
+            write: .reply(
+                item: item, text: "We keep it.", by: nil, comment: try ReviewData.node("PRRC_R1")))
+        await f.save(
+            f.outbox([reply, try Posts.resolve("PRRT_1", .sending)], seen: [item: Rows.at(-120)]))
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        #expect(f.written.isEmpty && f.state?.outbox == nil)
+        #expect(f.state?.held == (resolved ? [] : [item]))
+        #expect((f.state?.handled[item] != nil) == resolved)
+        await f.end()
+    }
+
     // A reply that a quit cut off is on GitHub already (GitHub changed its line ends and dropped
     // the mention break): it is not sent again, and its thread gets the resolve. A write that
     // GitHub may have made stops the writes and is never sent again by itself; the reason of gh
@@ -214,7 +395,8 @@ struct RoundWritesTests {
                 head: $0, threads: [WritesData.thread("PRRT_1"), WritesData.thread("PRRT_2")])
         }
         f.github.queued[RequestQueries.stateName] = [
-            .success(WritesData.lifecycle()), .success(WritesData.lifecycle("MERGED")),
+            .success(WritesData.lifecycle(newest: ["PRRT_1c", "PRRC_R1"])),
+            .success(WritesData.lifecycle("MERGED")),
         ]
         let (first, second) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
         let seen = [first: Rows.at(-120), second: Rows.at(-120)]

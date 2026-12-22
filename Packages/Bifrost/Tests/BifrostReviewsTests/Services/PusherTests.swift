@@ -79,7 +79,7 @@ extension PusherTests.Pushes {
     // The other person changed another part of the same file. git could merge that, but nobody has
     // looked at the two together, so nothing goes.
     @Test func aPushToTheSameFilePushesNothing() async throws {
-        func text(_ line: Int? = nil, _ new: String = "") -> String {
+        func text(_ line: Int = 0, _ new: String = "") -> String {
             (1...30).map { $0 == line ? "\(new)\n" : "line \($0)\n" }.joined()
         }
         let f = try await PushTestRepo.make(files: ["b.txt": text()])
@@ -425,6 +425,34 @@ extension PusherTests.Refusals {
         #expect(fix != repo.head && repo.runner.pushes.count == 1)
         #expect(f.written.first == .replyToThread(thread: item, body: "Fixed by \(fix.short)"))
         #expect(f.state?.round == nil && f.state?.outbox == nil)
+        await f.end()
+    }
+
+    // A round's push was cut off, and then its conversation was resolved. The change isn't on the
+    // branch and nobody needs it, so Try again doesn't send it, nothing waits after that, and the
+    // Event log says so.
+    @MainActor
+    @Test func aRoundsFixDoesntGoForAFinishedConversation() async throws {
+        let repo = try await PushTestRepo.make()
+        defer { repo.remove() }
+        let fix = try await repo.fix(["a.txt": "fixed\n"])
+        let f = try await WritesFixture(repo: repo) {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1", resolved: true)])
+        }
+        let item = try ReviewData.node("PRRT_1")
+        let commit = OutboxPost(
+            id: OutboxRules.commitID, state: .done,
+            write: .commit(paths: ["a.txt"], message: "fix: the review comments", commit: fix))
+        await f.save(
+            f.outbox(
+                [
+                    commit, Posts.push(.sending), try Posts.reply("PRRT_1", nil),
+                    try Posts.resolve("PRRT_1"),
+                ], seen: [item: Rows.at(-120)]))
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        #expect(try await repo.branch() == repo.head && repo.runner.pushes.isEmpty)
+        #expect(f.written.isEmpty && f.state?.outbox == nil && f.state?.held == [item])
+        #expect(f.lines.values == [ProposalTexts.fixNotNeeded(f.pr)])
         await f.end()
     }
 

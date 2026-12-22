@@ -491,8 +491,9 @@ package final class ProposalsFlow {
     private func settle(_ card: ProposalCard, _ question: Question, _ end: ApplyEnd) {
         let phase: CardPhase
         switch end {
-        case .done(let pushed, let unanswered):
+        case .done(let pushed, let unanswered, let leftOpen):
             let isUnanswered = card.id.item.map(unanswered.contains) ?? false
+            let isOpen = card.id.item.map(leftOpen.contains) ?? false
             switch question.ask {
             case .change(let held):
                 let commit = pushed ?? held.commit
@@ -501,13 +502,20 @@ package final class ProposalsFlow {
                         ? ProposalTexts.pushedFix(commit)
                         : isUnanswered
                             ? ProposalTexts.pushedUnanswered(commit)
-                            : ProposalTexts.pushed(commit))
+                            : isOpen
+                                ? ProposalTexts.pushedOpen(commit) : ProposalTexts.pushed(commit))
             case .ticket(let edit):
                 phase = .done(
                     isUnanswered
                         ? ProposalTexts.updatedUnanswered(edit.key)
-                        : ProposalTexts.updated(edit.key))
-            case .reply, .question, .choices: phase = .done(ProposalTexts.replied)
+                        : isOpen
+                            ? ProposalTexts.updatedOpen(edit.key)
+                            : ProposalTexts.updated(edit.key))
+            case .reply, .question, .choices:
+                phase = .done(
+                    isUnanswered
+                        ? ProposalTexts.alreadyResolved
+                        : isOpen ? ProposalTexts.repliedOpen : ProposalTexts.replied)
             }
         case .noWorkflowScope:
             phase = .noWorkflowScope

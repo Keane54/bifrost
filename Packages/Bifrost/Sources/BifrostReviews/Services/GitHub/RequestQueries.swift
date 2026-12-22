@@ -118,7 +118,9 @@ package enum RequestQueries {
         }
         """
 
-    // The same, with whether the conversation is resolved, before a write that goes into it.
+    // The same, with whether the conversation is resolved and its newest two comments, before a
+    // write that goes into it. Two, because one that came just before Bifrost's own reply isn't the
+    // last (MayGo).
     static let stateInThreadText = """
         query RequestState($owner: String!, $repo: String!, $number: Int!, $thread: ID!) {
           repository(owner: $owner, name: $repo) {
@@ -126,7 +128,12 @@ package enum RequestQueries {
               state
             }
           }
-          node(id: $thread) { ... on PullRequestReviewThread { isResolved } }
+          node(id: $thread) {
+            ... on PullRequestReviewThread {
+              isResolved
+              comments(last: 2) { nodes { id } }
+            }
+          }
         }
         """
 
@@ -141,10 +148,10 @@ package enum RequestQueries {
             variables: variables)
     }
 
-    // The state of the PR on GitHub: open, closed or merged, and whether the conversation is
-    // resolved, nil when GitHub doesn't say. An answer with no known state is a bad answer.
+    // The state of the PR on GitHub: open, closed or merged, and how the conversation is now. An
+    // answer with no known state is a bad answer.
     package static func state(_ pr: PRKey, thread: NodeID? = nil, client: GitHubClient)
-        async throws(GitHubError) -> (pr: PRLifecycle, resolved: Bool?)
+        async throws(GitHubError) -> (pr: PRLifecycle, thread: MayGo.Newest)
     {
         let read = try await client.read(stateQuery(pr, thread: thread))
         let answer = try? JSONDecoder().decode(JSONValue.self, from: read)
@@ -152,10 +159,12 @@ package enum RequestQueries {
         let pull = data?["repository"]?.object?["pullRequest"]
         guard let text = pull?.object?["state"]?.string, let state = PRLifecycle(rawValue: text)
         else { throw .badAnswer }
-        guard case .bool(let resolved)? = data?["node"]?.object?["isResolved"] else {
-            return (state, nil)
-        }
-        return (state, resolved)
+        let node = data?["node"]?.object
+        let nodes = node?["comments"]?.object?["nodes"]?.array
+        let ids = nodes?.compactMap { $0.object?["id"]?.string.flatMap(NodeID.init) }
+        var newest = MayGo.Newest(ids: ids?.count == nodes?.count ? ids : nil)
+        if case .bool(let resolved)? = node?["isResolved"] { newest.resolved = resolved }
+        return (state, newest)
     }
 
     // The same read for a PR that the search of the poll does not list (ReviewRounds.dropIfClosed).

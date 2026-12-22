@@ -428,6 +428,10 @@ final class RequestRound {
             return need == .resolved || need == .answered
         }
         if isDone { return outcome.holdingFix(ProposalTexts.finishedMeanwhile) }
+        let fixed = outcome.fixedByRound
+        if full.prThreads.contains(where: { $0.resolved == nil && fixed.contains($0.id) }) {
+            return outcome.holdingFix(ProposalTexts.uncheckedMeanwhile)
+        }
         guard full.headSHA != input.headSHA, let target = PushTarget(full), !target.isFork else {
             return outcome
         }

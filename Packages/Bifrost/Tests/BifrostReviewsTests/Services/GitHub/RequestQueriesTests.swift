@@ -179,6 +179,39 @@ struct RequestQueriesTests {
         #expect(cut.truncated && noCursor.queries.count == 3)
     }
 
+    // A list that's missing, or has an entry or its page info missing, isn't a short list. Taken
+    // for one, a conversation would look deleted and a write would go on the strength of it.
+    @Test(arguments: WritesData.Lacking.allCases)
+    func aPageWithAPartMissingIsABadAnswer(_ lacking: WritesData.Lacking) async throws {
+        let github = WritesData.github(head: try ReviewData.commit(), threads: [])
+        github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1")], lacking: lacking))
+        await #expect(throws: GitHubError.badAnswer) {
+            _ = try await RequestQueries.full(
+                try ReviewData.pr(), client: GitHubClient(access: github))
+        }
+    }
+
+    // The same for the first page: the reviews, the decisions, the people asked, the user's draft
+    // and whether the PR comes from a fork.
+    @Test(arguments: [
+        "reviews", "latestOpinionatedReviews", "reviewRequests", "pending", "isCrossRepository",
+        "comments",
+    ])
+    func aMissingListOfThePRIsABadAnswer(_ key: String) async throws {
+        let github = WritesData.github(head: try ReviewData.commit(), threads: [])
+        let name = key == "comments" ? RequestQueries.commentsName : RequestQueries.contextName
+        let whole = try #require(github.answers[name]).get()
+        let text = String(decoding: whole, as: UTF8.self)
+        #expect(text.contains("\"\(key)\""))
+        github.answers[name] = .success(
+            Data(text.replacingOccurrences(of: "\"\(key)\"", with: "\"gone\"").utf8))
+        await #expect(throws: GitHubError.badAnswer) {
+            _ = try await RequestQueries.full(
+                try ReviewData.pr(), client: GitHubClient(access: github))
+        }
+    }
+
     // The long threads share what is left of 200 calls after the main lists, so a busy PR costs
     // at most 200 calls, and the read is cut.
     @Test func oneReadMakesAtMost200Calls() async throws {

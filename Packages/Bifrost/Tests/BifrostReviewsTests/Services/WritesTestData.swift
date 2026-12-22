@@ -33,7 +33,8 @@ enum WritesData {
 
     struct Thread {
         var id: String
-        var resolved = false
+        // nil: GitHub doesn't say.
+        var resolved: Bool? = false
         var comments: [Comment]
     }
 
@@ -88,18 +89,33 @@ enum WritesData {
         ])
     }
 
-    static func threads(_ threads: [Thread]) -> Data {
+    // The parts of a page of conversations that GitHub can leave out without an error.
+    enum Lacking: String, CaseIterable {
+        case list, conversation, more, comments, comment, commentTime, moreComments
+    }
+
+    static func threads(_ threads: [Thread], lacking: Lacking? = nil) -> Data {
+        let end: JSONValue = ["hasNextPage": false, "endCursor": .null]
         let nodes: [JSONValue] = threads.map { thread in
-            [
-                "id": .string(thread.id), "isResolved": .bool(thread.resolved),
+            var comments = thread.comments.map(\.json)
+            if lacking == .comment { comments.append(.null) }
+            if lacking == .commentTime { comments.append(["id": "PRRC_T", "body": "And this?"]) }
+            let more: JSONValue = lacking == .moreComments ? .null : end
+            let list: JSONValue = ["nodes": .array(comments), "pageInfo": more]
+            return [
+                "id": .string(thread.id),
+                "isResolved": thread.resolved.map(JSONValue.bool) ?? .null,
                 "isOutdated": false, "path": "src/a.swift", "line": 12, "viewerCanReply": true,
-                "comments": [
-                    "nodes": .array(thread.comments.map(\.json)),
-                    "pageInfo": ["hasNextPage": false, "endCursor": .null],
-                ],
+                "comments": lacking == .comments ? .null : list,
             ]
         }
-        return page("reviewThreads", nodes)
+        let all: [JSONValue] = lacking == .conversation ? nodes + [.null] : nodes
+        let more: JSONValue = lacking == .more ? .null : end
+        let page: JSONValue = ["nodes": .array(all), "pageInfo": more]
+        let list: JSONValue = lacking == .list ? .null : page
+        return ReviewData.json([
+            "data": ["repository": ["pullRequest": ["reviewThreads": list]]]
+        ])
     }
 
     static func comments(_ comments: [Comment]) -> Data {
@@ -107,13 +123,55 @@ enum WritesData {
     }
 
     // The answer of the read of the state of the PR before a write, and of the conversation the
-    // write goes into when resolved is given.
-    static func lifecycle(_ state: String = "OPEN", resolved: Bool? = nil) -> Data {
-        var data: [String: JSONValue] = [
-            "repository": ["pullRequest": ["state": .string(state)]]
-        ]
-        if let resolved { data["node"] = ["isResolved": .bool(resolved)] }
-        return ReviewData.json(["data": .object(data)])
+    // write goes into, with the IDs of its newest comments. resolved nil: GitHub doesn't give it.
+    static func lifecycle(
+        _ state: String = "OPEN", resolved: Bool? = false, newest: [String] = []
+    ) -> Data {
+        let thread = resolved.map { resolved -> JSONValue in
+            [
+                "isResolved": .bool(resolved),
+                "comments": ["nodes": .array(newest.map { ["id": .string($0)] })],
+            ]
+        }
+        return ReviewData.json([
+            "data": [
+                "repository": ["pullRequest": ["state": .string(state)]], "node": thread ?? .null,
+            ]
+        ])
+    }
+
+    // The same read answered from what the fake GitHub holds now: the conversation of its threads
+    // answer, with the replies and the resolves it took since that was last read.
+    @MainActor
+    static func follow(_ github: FakeGitHub, state: String = "OPEN") {
+        github.answers[RequestQueries.stateName] = nil
+        github.live = { [weak github] query in
+            guard let github, query.name == RequestQueries.stateName else { return nil }
+            guard case .string(let id)? = query.variables["thread"] else {
+                return lifecycle(state, resolved: nil)
+            }
+            let page = try? github.answers[RequestQueries.threadsName]?.get()
+            let json = page.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+            let pull = json?.object?["data"]?.object?["repository"]?.object?["pullRequest"]
+            let nodes = pull?.object?["reviewThreads"]?.object?["nodes"]?.array ?? []
+            guard let node = nodes.compactMap(\.object).first(where: { $0["id"]?.string == id })
+            else { return lifecycle(state, resolved: nil) }
+            var resolved = node["isResolved"] == .bool(true)
+            let comments = node["comments"]?.object?["nodes"]?.array ?? []
+            var ids = comments.compactMap { $0.object?["id"]?.string }
+            let read = github.calls.lastIndex(of: .read(RequestQueries.threadsName)) ?? 0
+            for (index, answer) in github.took.sorted(by: { $0.key < $1.key }) where index > read {
+                guard case .write(let write) = github.calls[index] else { continue }
+                switch write {
+                case .replyToThread(let thread, _) where thread.text == id:
+                    let made = write.answerNode(answer)?["id"]?.string
+                    if let made, !ids.contains(made) { ids.append(made) }
+                case .resolveThread(let thread) where thread.text == id: resolved = true
+                default: break
+                }
+            }
+            return lifecycle(state, resolved: resolved, newest: ids.suffix(2))
+        }
     }
 
     private static func page(_ list: String, _ nodes: [JSONValue]) -> Data {
@@ -139,8 +197,10 @@ enum WritesData {
                 "state": .string(state)]])
     }
 
-    static func resolved(_ id: String) -> Data {
-        answer("resolveReviewThread", ["thread": ["id": .string(id), "isResolved": true]])
+    static func resolved(_ id: String, isResolved: Bool = true) -> Data {
+        answer(
+            "resolveReviewThread",
+            ["thread": ["id": .string(id), "isResolved": .bool(isResolved)]])
     }
 
     static func commented(_ id: String) -> Data {
@@ -186,21 +246,22 @@ enum WritesData {
         head: CommitID, threads: [Thread], comments: [Comment] = [],
         decisions: [Decision] = [], requested: [String] = [], state: String = "OPEN"
     ) -> FakeGitHub {
-        FakeGitHub(answers: [
+        let github = FakeGitHub(answers: [
             RequestQueries.contextName: .success(
                 context(head: head, state: state, decisions: decisions, requested: requested)),
             RequestQueries.threadsName: .success(Self.threads(threads)),
             RequestQueries.commentsName: .success(Self.comments(comments)),
-            RequestQueries.stateName: .success(lifecycle(state)),
             "addPullRequestReviewThreadReply": .success(replied("PRRC_R1")),
             "resolveReviewThread": .success(resolved("PRRT_1")),
             "addComment": .success(commented("IC_C1")),
             "requestReviews": .success(requestedAgain),
         ])
+        follow(github, state: state)
+        return github
     }
 
     // The thread of a member on PR 7, with its first comment two hours before now.
-    static func thread(_ id: String, replies: [Comment] = [], resolved: Bool = false) -> Thread {
+    static func thread(_ id: String, replies: [Comment] = [], resolved: Bool? = false) -> Thread {
         Thread(
             id: id, resolved: resolved,
             comments: [

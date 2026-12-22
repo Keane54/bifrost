@@ -1656,7 +1656,43 @@ for has been resolved or answered by you meanwhile, or somebody pushed a change 
 Bifrost doesn't push it: it becomes a held change on a card, quiet when the conversation is
 resolved, and nothing is lost. A push to other files changes nothing, and the fix merges with it as
 below. The push checks the files once more, and a change that came in those last seconds counts as a
-conflict.
+conflict. When GitHub doesn't say how one of its conversations is, the fix waits on a card as well.
+
+**Right before a write.** An Apply and a round's writes both begin with a whole read of the PR, and
+before each later reply and resolve one small read asks for the state of the PR, whether this
+conversation is resolved and the IDs of its newest two comments. One small function decides whether
+the write may still go (`MayGo`), the same for both. There's no other polling for this, and nothing
+about it is saved, since a restart begins with a whole read.
+
+| What GitHub says | What happens |
+| --- | --- |
+| It's open and nothing's new | The write goes |
+| It's resolved | No reply goes in, as above |
+| It doesn't say: the read failed, or lacks a conversation, a comment or whether it's resolved | Nothing goes. "Bifrost couldn't check whether this conversation is still open, so this is on hold. Refresh, then try again." An Apply with nothing on GitHub yet leaves its card as it was, with everything you typed. One whose change or reply is there already keeps what's left for your next click, and so does a round for Try again |
+| Somebody wrote there since the card was written, or since the round read it | An Apply with nothing on GitHub yet shows who and the start of what they said, or that you've replied yourself, and your next click goes and resolves it. A reply that says what's there already ("Fixed by", or a ticket edit) goes, and so does a round's, unless you had the last word. Bifrost doesn't resolve the conversation under a comment you haven't been shown, so the card says it's still open, and it waits as an older comment |
+| It's open, and Bifrost may have resolved it before a quit or a lost answer | It stays open, since somebody may have opened it again |
+
+A list that's missing from a whole read, or has an entry or its page info missing, isn't a short
+list. Bifrost treats that read as failed, or a conversation would look deleted and a reply would
+never go.
+
+Two IDs are enough for the check before a resolve: the last one has to be Bifrost's own reply, and
+the one before it has to be a comment it has read. The last alone would miss a question that came
+just before the reply. Everybody's comment counts, a stranger's, a bot's and your own from GitHub
+too, but not Bifrost's own replies. An edit of an older comment doesn't, since it keeps its ID and
+its time and most of them only fix a word. What an Apply has shown you is only remembered until
+Bifrost quits, so it may show it once more after that. A comment that lands between the small read
+and GitHub's own write can still be missed. Only saving the state and starting `gh` sit between the
+two, and GitHub has no resolve that checks first.
+
+A poll that doesn't say whether a conversation is resolved starts no round on it, and it still
+counts as open on the row.
+
+**A push that was cut off** may have reached GitHub. When its conversations have all been resolved
+or deleted since, Bifrost only looks for it on the branch, whether you choose Try again or Apply or
+it goes on by itself after a start. If it's there, that's recorded and nothing more is needed. If it
+isn't, it never goes: an Apply's card goes quiet with its change, and a round's fix is dropped with
+a line in the Event log.
 
 The reason of a failed round goes with its cause too. Once a poll says that every conversation the
 round held is resolved, and no write or question waits, the row stops saying Error and offers Merge
@@ -1936,8 +1972,8 @@ a fixed text.
   the request, 300 characters at most, before the reply.
 - Every quote and reply gets a zero-width space after each @ that could start a mention, so
   nobody gets a fresh notification. An email address and an @ inside a link are left alone.
-- A thread stays open when a trusted person wrote in it after the round read it, so the next round
-  can handle the new comment.
+- A thread stays open when anybody wrote in it after the round read it (see "Finished on GitHub").
+  When that's a trusted person, the next round handles the new comment.
 - Each write goes to a thread or comment of a fresh read of the PR, with a one-second gap between
   two writes for GitHub's rate limits.
 - A merged or closed PR, a PR that isn't yours, a fork, a read that GitHub cut short, or a draft
@@ -1980,17 +2016,17 @@ that's on the branch only needs its replies, so the rest goes. When it isn't the
 arrived or somebody took the fix off again, and Bifrost can't tell which, so it sends nothing by
 itself: the row says "Bifrost can't tell if Claude's fix reached GitHub. Check the pull request on
 GitHub, then choose Try again.", and Try again pushes it. A change you asked for in the PR's session
-waits the same way. While Try again sends the rest of an earlier round's writes, Stop session, a PR that
-closes and Remove all clones don't cut them off: as with a posting round, the writes finish first,
-and then the round stops before Claude starts. After a Stop session the row says just that: the
-earlier updates went, and Claude didn't start. Writes that are done are skipped. A write that was
-sending is checked first: a reply or PR comment counts as sent when GitHub has one of yours with
+waits the same way. While Try again sends the rest of an earlier round's writes, Stop session, a PR
+that closes and Remove all clones don't cut them off: as with a posting round, the writes finish
+first, and then the round stops before Claude starts. After a Stop session the row says just that:
+the earlier updates went, and Claude didn't start. Writes that are done are skipped. A write that
+was sending is checked first: a reply or PR comment counts as sent when GitHub has one of yours with
 the same text, made no earlier than five minutes before the outbox started (GitHub's clock and your
-Mac's can differ), the commit of an earlier run is found in the worktree, the push checks the
-branch first, a resolved thread isn't resolved again, and a reviewer whom GitHub lists as requested
-isn't asked again. An outbox that the Electron app left is never sent at all: the
-take-over holds its items (see "The take-over"). Remove all clones drops an outbox whose commit or
-push hadn't gone yet, because that commit lived in a clone that's gone, and its items wait in held.
+Mac's can differ), the commit of an earlier run is found in the worktree, the push checks the branch
+first, a resolved thread isn't resolved again, and a reviewer whom GitHub lists as requested isn't
+asked again. An outbox that the Electron app left is never sent at all: the take-over holds its
+items (see "The take-over"). Remove all clones drops an outbox whose commit or push hadn't gone yet,
+because that commit lived in a clone that's gone, and its items wait in held.
 
 **Applying a proposal.** Apply on a card sends exactly what the card showed, through these same
 writes, in an outbox of its own that's marked `applying`. The click is your consent, so it needs
@@ -2025,8 +2061,9 @@ of the PR before any git, board edit or write (`ProposalApply.checkNeeded`):
 | Every conversation it's for is resolved, and you didn't bring it back | Sends nothing, and the card goes quiet with "This conversation is already resolved, so nothing was sent." |
 | Every comment it's for is gone | Sends nothing and says "This comment isn't on GitHub any more, so nothing was sent." |
 | You've replied there since the round read it | The first click sends nothing and says "You've replied here since this was written. Check it's still needed.", unless the card said so already. The next one goes |
-| Only some of a shared change's conversations are resolved | Pushes the change and answers the open ones. The others get no reply, and their cards say "Pushed 4f2a91c. The conversation was already resolved." |
-| Anything else, such as an answer that doesn't say | Goes on, since you clicked |
+| Somebody else has commented there since | The first click sends nothing and shows who and the start of what they said. The next one goes |
+| Only some of a shared change's conversations are resolved or gone | Pushes the change and answers the open ones. The others get no reply, and their cards say "Pushed 4f2a91c. The conversation was already resolved or deleted, so there's no reply." |
+| It doesn't say how one of the conversations is | Sends nothing and keeps the card as it was, until you refresh and try again |
 
 `RoundWrites` looks once more right before each reply and each resolve, in the same small read that
 checks the PR is still open. A reply that may already have gone is still looked for first, so it's

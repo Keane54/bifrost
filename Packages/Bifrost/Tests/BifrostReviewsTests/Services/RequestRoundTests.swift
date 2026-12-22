@@ -102,11 +102,11 @@ private final class RequestFixture {
             RequestQueries.contextName: .success(Self.context(head: head)),
             RequestQueries.threadsName: .success(Self.threads(threads)),
             RequestQueries.commentsName: .success(Self.comments()),
-            RequestQueries.stateName: .success(WritesData.lifecycle()),
             HeadQueries.name: .success(WritesData.headRead(head: head)),
             "addPullRequestReviewThreadReply": .success(WritesData.replied("PRRC_R1")),
             "resolveReviewThread": .success(WritesData.resolved("PRRT_1")),
         ])
+        WritesData.follow(github)
         answer = Rows.answer(mine: [
             try Rows.pull(
                 "Owner-A/Repo-A#7", author: Rows.viewer,
@@ -274,6 +274,10 @@ private final class RequestFixture {
                         "baseRefName": "main", "headRefName": "feat",
                         "headRefOid": .string(head.hex), "updatedAt": "2026-11-10T11:30:00Z",
                         "repository": ["defaultBranchRef": ["name": "main"]],
+                        "latestOpinionatedReviews": [
+                            "nodes": [], "pageInfo": ["hasNextPage": false],
+                        ],
+                        "reviewRequests": ["nodes": [], "pageInfo": ["hasNextPage": false]],
                         "pending": ["nodes": []],
                         "reviews": [
                             "nodes": [], "pageInfo": ["hasNextPage": false, "endCursor": .null],
@@ -1935,7 +1939,7 @@ extension RequestRoundTests.Discards {
         #expect(f.store.state.prs[f.pr]?.waiting?.files.count == 2)
         func poll(head: CommitID) async throws -> WaitsForYou? {
             var answer = f.answer
-            answer.mine[0].headSHA = head
+            answer.mine[0].headSHA = head.hex
             f.rounds.checkOwnRequests(answer)
             await ended(try #require(f.rounds.ownRuns[f.pr]))
             return f.store.state.prs[f.pr]?.waiting
@@ -3082,13 +3086,15 @@ extension RequestRoundTests.Edits {
 
     // Somebody resolved the conversation while the agent worked on it. The fix isn't pushed and no
     // reply goes: it's kept on a quiet card, with no notification, no failure and a clean worktree.
-    @Test func aFixForAConversationResolvedMeanwhileIsKeptQuiet() async throws {
+    // When GitHub doesn't say how the conversation is, the card waits for the user instead.
+    @Test(arguments: [true, nil])
+    func aFixForAConversationResolvedMeanwhileIsKeptQuiet(_ resolved: Bool?) async throws {
         let f = try await RequestFixture()
         let round = try await f.poll()
         await f.sessionWorks()
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         f.github.answers[RequestQueries.threadsName] = .success(
-            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: resolved)]))
         try await f.endTurn(
             result: f.result(
                 [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
@@ -3101,9 +3107,12 @@ extension RequestRoundTests.Edits {
             return await f.end()
         }
         #expect(held.paths == ["src/a.swift"] && question.text == "fix: use the new name")
-        #expect(question.isQuiet && question.line == ProposalTexts.finishedMeanwhile)
+        let isDone = resolved == true
+        #expect(question.isQuiet == isDone && f.notices.values.isEmpty == isDone)
+        #expect(
+            question.line
+                == (isDone ? ProposalTexts.finishedMeanwhile : ProposalTexts.uncheckedMeanwhile))
         #expect(state.lastError == nil && state.held.isEmpty && state.outbox == nil)
-        #expect(f.notices.values.isEmpty)
         #expect(await f.heldRefs().count == 1)
         #expect(await f.repos.store.changedPaths(f.pr) == [])
         await f.end()

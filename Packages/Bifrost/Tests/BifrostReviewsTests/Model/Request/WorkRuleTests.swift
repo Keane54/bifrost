@@ -305,6 +305,23 @@ struct WorkRuleTests {
         #expect(try items(.handleNow) == ["PRRT_mine", "PRRT_bifrost", "PRRT_back"])
     }
 
+    // The answer doesn't say whether the conversation is resolved, so no round starts on it, not
+    // even after a click, and it still counts as open.
+    @Test func aThreadThatMayBeFinishedStartsNoRound() throws {
+        let thread = try Rows.thread("PRRT_1", by: member, at: Rows.at(-90), resolved: nil)
+        for trigger in [RoundTrigger.newWork, .handleNow, .tryAgain] {
+            #expect(
+                WorkRule.items(
+                    try full(threads: [thread]), PRState(), fixFrom: fixFrom, viewer: Rows.viewer,
+                    trigger: trigger, autoFix: true
+                ).isEmpty)
+        }
+        let open = OpenItems(
+            threads: [thread], reviews: [], comments: [], viewer: Rows.viewer, state: PRState(),
+            baseline: [], since: fixFrom)
+        #expect(open.work.isEmpty && open.older.count == 1)
+    }
+
     // Notes the user sent before the conversation was resolved don't start a round once it's
     // reopened, since they were about something that was finished. Handle now takes them.
     @Test func anOldAnswerDoesNotRunAfterAReopen() throws {

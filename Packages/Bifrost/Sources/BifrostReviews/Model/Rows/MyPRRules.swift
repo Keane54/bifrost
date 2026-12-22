@@ -108,7 +108,7 @@ package struct OpenItems: Sendable, Equatable {
         }
 
         for thread in threads {
-            guard !thread.isResolved, let opener = thread.comments.first else { continue }
+            guard thread.resolved != true, let opener = thread.comments.first else { continue }
             let human = Self.isTrustedHuman(opener.author, viewer)
             guard human || Authors.isCopilot(opener.author) else { continue }
             let item = Item(id: thread.id, kind: .thread)
@@ -121,6 +121,9 @@ package struct OpenItems: Sendable, Equatable {
                     place = state.handleCopilot ? .work : .laterCopilot
                 }
             }
+            // The answer doesn't say whether it's resolved, so it counts as open but starts no
+            // round, not even after Handle now.
+            if thread.resolved == nil && place == .work { place = .older }
             add(item, place)
         }
         for review in reviews where Self.isTrustedHuman(review.author, viewer) {

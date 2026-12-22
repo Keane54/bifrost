@@ -176,9 +176,38 @@ package enum ProposalTexts {
         "Updated \(key). " + alreadyResolved
     }
 
-    private static let alreadyResolved = "The conversation was already resolved."
+    // A held reply that didn't go has only this.
+    package static let alreadyResolved =
+        "The conversation was already resolved or deleted, so there's no reply."
+
+    // An Apply whose reply went and whose conversation stays open, since somebody wrote there too
+    // or opened it again.
+    package static func pushedOpen(_ commit: CommitID) -> String {
+        "Pushed \(commit.short) and replied. " + stillOpen
+    }
+    package static func updatedOpen(_ key: String) -> String {
+        "Updated \(key) and replied. " + stillOpen
+    }
+    package static let repliedOpen = "Replied. " + stillOpen
+
+    private static let stillOpen =
+        "The conversation is still open, as somebody commented or opened it again."
+
+    // Somebody wrote in the conversation after the card was, and the start of what they said.
+    package static func newComment(_ comment: PRComment) -> String {
+        let text = comment.body.split(separator: "\n").first { !$0.allSatisfy(\.isWhitespace) }
+        let said = (text.map(String.init) ?? "").trimmed().cut(utf16: 160)
+        return "\(comment.author.login) has commented here since this was written: “\(said)” "
+            + "Check it still fits, then try again."
+    }
 
     // MARK: - A fix that didn't go by itself
+
+    // The Event log line of a round whose fix nobody needs any more.
+    package static func fixNotNeeded(_ pr: PRKey) -> String {
+        "Reviews: Bifrost didn't push the agent's fix on \(pr.text), since its conversation is "
+            + "resolved or deleted."
+    }
 
     // The lines of a round's fix that waits on a card: somebody pushed to one of its files, or
     // finished its conversations, while the agent worked.
@@ -186,20 +215,23 @@ package enum ProposalTexts {
         "Someone pushed to this branch while the agent worked, so check this before it goes."
     package static let finishedMeanwhile =
         "This conversation was finished while the agent worked, so the fix wasn't pushed."
+    package static let uncheckedMeanwhile =
+        "Bifrost couldn't check whether this conversation is still open, so the fix wasn't pushed."
 
     // The line of a change whose Apply a quit cut off in its push, once it isn't on the branch. It
     // comes before the session's line, so a long one never hides it.
     package static func notOnBranch(_ line: String?) -> String {
-        let why = sentence(.notOnBranch) + "."
-        guard let line, !line.isEmpty else { return why }
-        return line.hasPrefix(why) ? line : (why + " " + line).cut(utf16: Question.maxLine)
+        guard let line, !line.isEmpty else { return notOnBranch }
+        return line.hasPrefix(notOnBranch)
+            ? line : (notOnBranch + " " + line).cut(utf16: Question.maxLine)
     }
 
-    // The Event log line of that Apply.
-    package static func applyHeld(_ pr: PRKey) -> String {
-        "Reviews: Bifrost didn't go on with the change you applied on \(pr.text) because "
-            + ciWhy(.notOnBranch) + ". The change is pending your review."
+    // The Event log line of an Apply that a quit cut off and that didn't go on by itself.
+    package static func applyHeld(_ pr: PRKey, _ why: String) -> String {
+        "Reviews: Bifrost didn't go on with what you applied on \(pr.text). \(why)"
     }
+
+    package static let notOnBranch = sentence(.notOnBranch) + "."
 
     // MARK: - A conversation finished on GitHub
 
