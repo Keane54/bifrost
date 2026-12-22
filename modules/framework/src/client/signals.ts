@@ -6,6 +6,7 @@
 import type { Json } from './calls.ts'
 import type { Signals } from './generated/ui.ts'
 
+/** The signals Bifrost sends a module, which `Signals` gives the value of each for. */
 // refresh comes when the user presses Refresh in the panel's title bar. panels comes straight
 // after the code runs and again whenever the module's open panels change, with their ids in the
 // manifest's order, minimised ones included, and never as an empty list, as Bifrost ends the module
@@ -16,6 +17,7 @@ import type { Signals } from './generated/ui.ts'
 // when slack-read goes off or on, and as {slack: [ids], connection: true} with every one of them
 // when Slack connects or goes.
 export type SignalName = keyof Signals
+/** Hears one of Bifrost's signals. The value is JSON as it came, so check it before you use it. */
 export type SignalListener = (value: Json) => void
 
 const host = globalThis as typeof globalThis & {
@@ -59,9 +61,15 @@ export function lastPanels(): readonly string[] | null {
   return panels
 }
 
-// Adds a listener and gives back the function that takes it away again, which is harmless to call
-// more than once. The dispatcher is already on __bifrostOnSignal from when this file loaded, and it
-// goes back on here if something else has replaced it since.
+/**
+ * Listens for one of Bifrost's signals and gives back the function that stops it:
+ * `useEffect(() => onSignal('update', value => { ... }), [])`. In a component, `useRefresh`,
+ * `usePanels` and `useFocus` are easier, and the Slack hooks already follow `update`.
+ *
+ * A signal isn't kept, so a listener only hears the ones that come after it. Needs no permission.
+ */
+// Taking a listener away twice does no harm. The dispatcher is already on __bifrostOnSignal from
+// when this file loaded, and it goes back on here if something else has replaced it since.
 export function onSignal(name: SignalName, listener: SignalListener): () => void {
   host.__bifrostOnSignal = dispatch
   const entry = { listener }

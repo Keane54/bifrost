@@ -6,8 +6,9 @@ import type { BlockType } from '../blocks/schema.ts'
 import type { Json } from '../client/calls.ts'
 import type { Op } from '../renderer/tree.ts'
 
-// What the tree shows: a text node as its string, and a block with its id, props and children.
+/** Something on screen in a test: a text as its string, or a block. */
 export type Shown = string | ShownNode
+/** A block on screen in a test, which `run.press` and `run.edit` take. */
 export interface ShownNode {
   id: number
   type: BlockType
@@ -23,7 +24,11 @@ interface Held {
   hidden: boolean
 }
 
-// Returns what the batches show under the root, with hidden nodes left out. A removed node goes
+/**
+ * Turns the raw updates a module sent into the tree they show. `run.tree()` does this for you, so
+ * it's only for updates you got some other way.
+ */
+// Hidden nodes are left out. A removed node goes
 // with everything under it, so an op that names a node the host doesn't have, or no longer has,
 // throws, and so does one Heimdall has no name for.
 export function replay(batches: readonly (readonly Op[])[]): Shown[] {

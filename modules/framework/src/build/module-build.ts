@@ -43,10 +43,11 @@ import { bundleWithVite, parser } from './vite.ts'
 
 export { bundleTarget } from './vite.ts'
 
+/** Which module to bundle. */
 export interface BundleOptions {
-  // The module's folder, which the entry and its imports resolve from.
+  /** The module's folder, which the entry and its imports resolve from. */
   root: string
-  // The module's code, src/module.tsx when it's left out.
+  /** The module's code, src/module.tsx when it's left out. */
   entry?: string
 }
 

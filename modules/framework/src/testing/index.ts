@@ -70,11 +70,15 @@ type ReadonlyJson =
   | readonly ReadonlyJson[]
   | { readonly [key: string]: ReadonlyJson }
 
+/** What `runModule` needs: the module's manifest, and how its Bifrost and its user behave. */
 export interface RunOptions {
-  // The module's bifrost-module.json as JSON.parse gives it. Only its panel ids, its permissions
-  // and its requires are read, with its id and version for the Event log line when that Bifrost
-  // can't run it. Permissions or a requires that the build would refuse throw a ManifestError with
-  // Bifrost's text, as the build does.
+  /**
+   * The module's bifrost-module.json, as `JSON.parse` gives it. A call whose permission it doesn't
+   * ask for is refused with `not-allowed`, as in Bifrost.
+   */
+  // Only its panel ids, its permissions and its requires are read, with its id and version for the
+  // Event log line when that Bifrost can't run it. Permissions or a requires that the build would
+  // refuse throw a ManifestError with Bifrost's text, as the build does.
   manifest: unknown
   /**
    * Bifrost's side of the module's calls, `sampleAnswers` of an empty sample when left out. What it
@@ -94,50 +98,65 @@ export interface RunOptions {
    * module while one of its panels is open, minimised ones and back tabs included.
    */
   openPanels?: readonly string[]
-  // What __bifrostEnvironment holds, en-GB and UTC when left out. The locale is also what the
-  // module's dates, numbers and sorting use by default, as in Bifrost.
+  /**
+   * The user's language and region, en-GB when left out, which dates, numbers and sorting go by
+   * when the module names none.
+   */
   locale?: string
+  /**
+   * What `__bifrostEnvironment.timeZone` says, UTC when left out. The module's dates still use the
+   * test process's own time zone.
+   */
   timeZone?: string
-  // The Bifrost the run plays, by the inventory its code line hands the module on
-  // __bifrostEnvironment. Left out, it's the framework's own, and inventoryAt makes an older one.
+  /**
+   * The Bifrost the run plays: the framework's own when left out, an older one from `inventoryAt`,
+   * or 'none' for one from before host inventories. A call it hasn't got isn't on `bifrost`. A
+   * module that needs more than it has never starts, and `logs` says why.
+   */
   // That Bifrost answers only the calls its inventory lists, so any other gets unknown-call and an
   // arg key it doesn't list for the call gets bad-input, as does an arg over that Bifrost's own
-  // limit, though one it takes above this framework's still gets bad-input here. A module whose
-  // requires it can't meet, or that needs a permission it doesn't know, never starts: logs holds
-  // the line Bifrost's Event log gets, and none of the module's code runs. An optional permission
-  // it doesn't know doesn't stop the module. A listed call the framework doesn't know goes to the
-  // answer unchecked.
+  // limit, though one it takes above this framework's still gets bad-input here. An optional
+  // permission it doesn't know doesn't stop the module. A listed call the framework doesn't know
+  // goes to the answer unchecked.
   //
-  // 'none' plays a Bifrost from before the inventory: the module gets none and every call the
-  // framework knows is answered, but that Bifrost doesn't know the requires key either, or optional
-  // on a permission, so a module whose manifest has one never starts, and logs holds the text its
-  // Load turns the manifest down with. An object that isn't schema 1, such as one a test hands the
-  // SDK to see it fall back, goes to the module as it is, every call the framework knows is
-  // answered and neither requires nor the permissions are held to it.
+  // With 'none' the module gets no inventory and every call the framework knows is answered, but
+  // that Bifrost doesn't know the requires key either, or optional on a permission, so a module
+  // whose manifest has one never starts, and logs holds the text its Load turns the manifest down
+  // with. An object that isn't schema 1, such as one a test hands the SDK to see it fall back, goes
+  // to the module as it is, every call the framework knows is answered and neither requires nor the
+  // permissions are held to it.
   inventory?: 'none' | CatalogueInventory | { readonly [key: string]: ReadonlyJson }
-  // The permissions the user hasn't allowed, or has turned off since, out of the ones the manifest
-  // asks for, needed or optional. Their calls are still on bifrost where that Bifrost has them, as
-  // its inventory never says what the user allowed, and each is turned down with not-allowed.
-  // Left out, the user allowed everything the manifest asks for. One it doesn't ask for throws.
-  // Turning off llm-jobs-auto shows nothing here, as the harness never asks before a job.
+  /**
+   * The permissions the user said no to, out of the ones the manifest asks for, such as
+   * `['notify']`. Each call that needs one is refused with `not-allowed`. Left out, the user
+   * allowed them all. One the manifest doesn't ask for throws.
+   */
+  // Their calls are still on bifrost where that Bifrost has them, as its inventory never says what
+  // the user allowed. Turning off llm-jobs-auto shows nothing here, as the harness never asks
+  // before a job.
   denied?: readonly PermissionId[]
-  // The Slack channels the user chose for the module, by their ids. A Slack call for any other is
-  // turned down with channel-not-chosen before the answer hears it, as Bifrost does, and the
-  // sample answers list only these. Left out, the sample answers take the channels their
-  // sample's slack.channels lists, as Bifrost's sample mode does, and an answer of the test's own
-  // hears every channel.
+  /**
+   * The ids of the Slack channels the user chose for the module. A call for any other is refused
+   * with `channel-not-chosen`. Left out, `sampleAnswers` takes the ones its sample lists, and an
+   * answer of your own hears every channel.
+   */
   slackChannels?: readonly string[]
 }
 
+/** A module that's running in a test: what it shows, what it did, and ways to act as the user. */
 export interface ModuleRun {
-  // Every batch the module sent, as the host sent it on.
+  /** Every update of the screen the module sent. `tree()` is easier to test. */
   readonly batches: readonly Op[][]
-  // Every call that got past the host's caps to Bifrost, in the order the module made them.
+  /**
+   * Every call the module made, in order, refused ones included, by Bifrost's own names, such as
+   * `{ name: 'sessions.list', args: {} }`.
+   */
+  // Only those that got past the host's caps to Bifrost.
   readonly calls: readonly { name: string; args: Json }[]
-  // The module's console lines, the lines an answer logs, and a line for each error the module
-  // didn't catch, which Bifrost logs as Uncaught. For a module that never started it holds only
-  // why: the Event log line for what Bifrost lacks that the module needs, or the text a Bifrost
-  // from before the inventory turns the manifest down with.
+  /**
+   * The module's console lines, with a line for each notification and Discuss request from
+   * `sampleAnswers` and each error it didn't catch. For a module that never started it says why.
+   */
   readonly logs: readonly string[]
   /**
    * The lines of `logs` for errors the module didn't catch, a render's included, such as
@@ -145,34 +164,53 @@ export interface ModuleRun {
    * check it's empty before you look at the tree.
    */
   readonly errors: readonly string[]
-  // Why Heimdall would refuse a batch, in plain words. Bifrost pauses a module at its first
-  // refused batch, so the run stops there too: later batches aren't checked, the tree stays as it
-  // was, and press, edit and signal throw. They throw for a module that never started too, and
-  // so does find, with why it never started. All of them throw once a module has stopped too.
+  /**
+   * Why Bifrost would refuse what the module drew, in plain words, so expect it to be empty.
+   * Bifrost pauses a module at the first one, so the run stops there too: the tree stays as it was
+   * and `press`, `edit` and `signal` throw.
+   */
+  // Later batches aren't checked. The three throw for a module that never started too, and so does
+  // find, with why it never started. All of them throw once a module has stopped.
   readonly refusals: readonly string[]
-  // What Bifrost shows: the Panels at the root and everything in them, with hidden nodes left out.
+  /** What the user would see: each open panel's `Panel`, with everything in it. */
+  // Hidden nodes are left out.
   tree(): Shown[]
-  // The first block of the type on screen, in the order a reader goes down the tree, whose text or
-  // any text prop holds match. It throws when there isn't one.
+  /**
+   * The first block of the type on screen that holds the text, in its words or in any text prop:
+   * `run.find('Button', 'Save')`. It throws when there isn't one, so it's a check of its own.
+   */
   find(type: BlockType, match?: string): ShownNode
-  // Calls one of a node's handlers as Bifrost does when it's used, with value, which is null for
-  // a Button's press. It throws when the node isn't on screen, hasn't got that handler or is
-  // disabled, as nothing would reach the module then.
+  /**
+   * Uses a block as the user would: `run.press(run.find('Button', 'Save'))`. For a `Segmented` or a
+   * `Select`, name the handler and the value: `run.press(select, 'onChange', 'C0123ABCD')`. It
+   * throws when the block isn't on screen, is disabled or has no such handler. Then
+   * `await run.settle()`.
+   */
   press(node: ShownNode, prop?: string, value?: Json): void
-  // Types the text into a TextField, which sends it to onChange with the field's next seq.
+  /**
+   * Types into a `TextField`: `run.edit(run.find('TextField'), 'Buy milk')`. The text takes the
+   * place of what's there. For Return, `run.press(field, 'onSubmit', 'Buy milk')`.
+   */
   edit(field: ShownNode, text: string): void
   /**
-   * Sends one of Bifrost's signals, such as refresh or panels. A panels list with nothing in it is
+   * Sends one of Bifrost's signals, such as `run.signal('refresh', null)` for the user pressing
+   * Refresh or `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that's landed. A
+   * panels list with nothing in it is
    * the module's last panel closing, which ends the run as it ends the module in Bifrost: the
    * module isn't told, its timers and waiting calls are dropped, nothing it does after that counts
    * and the tree is empty. Opening a panel again starts the module afresh, so play that as another
    * runModule, with what the module had stored.
    */
   signal(name: SignalName, value: Json): void
-  // Waits until the module has had 20 ms with nothing to do: no batch, call, result or log. An
-  // answer that's still running doesn't hold it up, so one that never comes can stand for a call
-  // that's still waiting. It throws if the module is still busy after 5 seconds, or once an answer
-  // has given something Bifrost never could.
+  /**
+   * Waits until the module has nothing left to do for now. Await it after `runModule` and after
+   * each press, edit or signal, before you look at the tree. It doesn't wait for a timer that's
+   * further off, which `advance` is for, and it throws when the module is still busy after 5
+   * seconds.
+   */
+  // That's 20 ms with no batch, call, result or log. An answer that's still running doesn't hold it
+  // up, so one that never comes can stand for a call that's still waiting. It also throws once an
+  // answer has given something Bifrost never could.
   settle(): Promise<void>
   /**
    * Moves the module's clock on by ms, its timers and its `Date` together, then settles. Each timer
@@ -194,8 +232,22 @@ interface Hooks {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-// Runs the module's bundled code, then sends the panels signal straight after it, as Bifrost
-// does, and gives back the run to look at and use.
+/**
+ * Tests a module without Bifrost: it runs the module's bundle, answers its calls and checks what it
+ * draws by Bifrost's own rules.
+ *
+ * `const run = runModule(await bundle({ root }), { manifest, answer: sampleAnswers(sample) })`,
+ * then `await run.settle()`, `expect(run.errors).toEqual([])`, `run.press(run.find('Button',
+ * 'Save'))` and `expect(run.refusals).toEqual([])`. `bundle` comes from the framework's `/build`.
+ *
+ * Every permission the manifest asks for is allowed unless `denied` names it. To see what the
+ * module does with a refusal, give an `answer` of your own that throws one. Use `run.advance(ms)`
+ * for its timers, as Vitest's fake timers don't reach them and throw here.
+ *
+ * It doesn't keep Bifrost's limits on how fast a module calls, make a job wait for Refresh, or show
+ * how a panel looks, so try those in Bifrost.
+ */
+// The panels signal goes straight after the code, as in Bifrost.
 export function runModule(code: string, options: RunOptions): ModuleRun {
   refuseFakeTimers()
   const panels = panelsOf(options.manifest)

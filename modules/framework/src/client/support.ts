@@ -125,11 +125,14 @@ const environment = (globalThis as { readonly __bifrostEnvironment?: unknown }).
 export const support = readSupport(environment)
 export const limits = readLimits(environment)
 
-// What bifrost.host tells a module about the Bifrost it runs on. Whether a call is there is the
-// guard for a whole call, and revision is for the rest, such as telling a newer refusal apart.
+/** What `bifrost.host` says about the Bifrost the module is running on. */
 export interface Host {
-  // The host's revision of the capability, or undefined when it doesn't have it. With no
-  // inventory it's the baseline's.
+  /**
+   * Which revision of a capability this Bifrost has, such as `bifrost.host.revision('slack')`, or
+   * undefined when it hasn't got it. To find out whether a call is there, test the call itself, as
+   * the type check can only follow that. It says nothing about what the user allowed.
+   */
+  // With no inventory it's the baseline's.
   revision(capability: CapabilityName): number | undefined
 }
 

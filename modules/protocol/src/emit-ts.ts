@@ -691,13 +691,12 @@ export function tsTestingIndex(specs: Specs): string {
     ...called.map(model => `  ...${model.camel}CallPermissions,`),
     '})',
     '',
-    ...comment(
-      [
-        'The text of every code Bifrost can turn a call down with (CallRefusal.message), ' +
-          "core.json's and each spec's.",
-      ],
-      '',
-    ),
+    '/**',
+    ' * The words Bifrost refuses a call with, by code, for an answer in a test to refuse one as ' +
+      'Bifrost',
+    " * would: `throw { code: 'too-fast', message: refusalTexts['too-fast'] }`.",
+    ' */',
+    ...comment(["CallRefusal.message, for core.json's codes and each spec's."], ''),
     'export const refusalTexts = Object.freeze({',
     ...coreCodes.flatMap(each =>
       fit(`${tsString(each.code)}: ${tsString(each.message)},`, '  ', 'ts'),

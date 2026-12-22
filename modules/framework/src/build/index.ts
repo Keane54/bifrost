@@ -29,7 +29,13 @@ export { checkSampleData, readSampleData, SampleDataError } from './sample-data.
 export type { Version } from './version.ts'
 export { checkTag, parseVersion } from './version.ts'
 
-// The module's code as one script the host runs as it is: an IIFE for ES2026, built with Vite in
+/**
+ * Bundles a module into the one script Bifrost runs, for a test to give `runModule`:
+ * `await bundle({ root })`, with `root` the module's folder. It doesn't type check it or write
+ * anything, which `bifrost-module build` does. It rejects with a `BuildError`, whose message lists
+ * what's wrong, when the module brings in something Bifrost can't run.
+ */
+// The code is one the host runs as it is: an IIFE for ES2026, built with Vite in
 // library mode, with React's production build inside and nothing it would need to load later. A
 // file outside the module's declared dependencies, or code macOS 26.0's JavaScriptCore can't run,
 // is refused, and a refused bundle throws a BuildError with a finding for each thing it found,

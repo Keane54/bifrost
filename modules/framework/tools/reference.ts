@@ -32,6 +32,7 @@ import { blocks } from '../src/blocks/schema.ts'
 import type { BlockAccess } from '../src/client/access.ts'
 import { blockAccess, hookCalls, hooksGivenACall } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
+import { limits } from '../src/client/generated/index.ts'
 import type { Entry, Facts, Reference } from '../src/reference/format.ts'
 import { referenceVersion } from '../src/reference/format.ts'
 
@@ -196,6 +197,12 @@ class Book {
   }
 
   finish(): Pick<Reference, 'entries' | 'aliases'> {
+    // A function leads to each type it takes or gives, as runModule does to what a run has.
+    for (const [id, { signature }] of this.#entries) {
+      for (const [name] of String(signature ?? '').matchAll(/\b[A-Z]\w*/g)) {
+        if (this.has(`type.${name}`)) this.link(id, `type.${name}`)
+      }
+    }
     const entries: Record<string, Entry> = {}
     for (const [id, entry] of sorted(this.#entries)) {
       const related = [...(this.#links.get(id) ?? [])].filter(each => each !== id && this.has(each))
@@ -215,12 +222,18 @@ class Book {
 const sorted = <T>(map: ReadonlyMap<string, T>): [string, T][] =>
   [...map].sort(([a], [b]) => (a < b ? -1 : 1))
 
-// A doc as its first sentence and the rest, on one line each.
+// A doc on one line, whatever lines it was written on.
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+// A doc as its first sentence and the rest, each paragraph on one line. An example can end in a
+// question mark, so what's in backticks never ends a sentence.
 function told(lines: readonly string[]): { summary: string | null; detail?: string } {
-  const text = lines.join(' ').replace(/\s+/g, ' ').trim()
+  const [text = '', ...others] = lines.join(' ').split(/\n[ \t]*\n/).map(flat).filter(Boolean)
   if (text === '') return { summary: null }
-  const [, first = text, rest = ''] = /^(.*?[.!?])\s+(?=[A-Z])(.*)$/.exec(text) ?? []
-  return rest === '' ? { summary: first } : { summary: first, detail: rest }
+  const [, first = text, rest = ''] =
+    /^((?:`[^`]*`|[^`])*?[.!?])\s+(?=[A-Z`])(.*)$/.exec(text) ?? []
+  const detail = [rest, ...others].filter(Boolean).join('\n\n')
+  return detail === '' ? { summary: first } : { summary: first, detail }
 }
 
 // Every type of the specs a TypeScript type names.
@@ -445,8 +458,9 @@ class Declarations {
         {
           type: [...texts].filter(text => text !== 'never').join(' | '),
           required: rule.required.includes(prop),
-          rule: held,
-          ...(doc === undefined ? {} : { doc }),
+          // A text's rule names its limit, and a reader wants the number.
+          rule: 'limit' in held ? { ...held, max: limits[held.limit] } : held,
+          ...(doc === undefined ? {} : { doc: flat(doc) }),
           ...(needs === undefined ? {} : { permission: needs.permission }),
         },
       ]
@@ -502,7 +516,7 @@ class Declarations {
         name: property.name,
         type: checker.typeToString(checker.getTypeOfSymbol(property), undefined, whole),
         optional: (property.flags & SymbolFlags.Optional) !== 0,
-        ...(doc === '' ? {} : { doc }),
+        ...(doc === '' ? {} : { doc: flat(doc) }),
       }
     })
   }

@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Inspect } from '../commands.ts'
-import { card, propRow, refusalCard, summaryOf } from './cards.ts'
+import { card, fieldRow, propRow, refusalCard, summaryOf } from './cards.ts'
 import type { CallFacts, Module, PermissionFact } from './context.ts'
 import { callFacts, moduleIn, permissionFact } from './context.ts'
 import type { Entry } from './format.ts'
@@ -187,11 +187,34 @@ function beside(name: string, bare: string, knowledge: Knowledge): Answer | unde
   const plain = globalNamed(bare) ?? reactNamed(bare)
   const prop = plain === undefined ? propNamed(bare, knowledge) : undefined
   if (prop !== undefined) return aboutProp(name, prop, knowledge)
+  const members = plain === undefined ? membersCalled(bare, knowledge) : []
+  if (members.length > 0) {
+    const text = table(members.map(({ id, field }) => [id.replace('type.', ''), fieldRow(field)]))
+    const all = members.map(({ id, field }) => ({ id, ...field }))
+    return reply('listed', 0, knowledge, { requested: name, members: all }, ascii(text))
+  }
   const outside = plain ?? packageNamed(bare)
   if (outside === undefined) return undefined
   const { outcome, says, ...rest } = outside
   const fields = { requested: name, entry: { ...rest, summary: says } }
   return reply(outcome, outcome === 'found' ? 0 : 1, knowledge, fields, ascii(wrap(says, '')))
+}
+
+interface Member {
+  readonly id: string
+  readonly field: Readonly<Record<string, unknown>>
+}
+
+// The fields of the SDK's types that go by the name, with or without the type's own in front. What
+// runModule gives back is run in every example, so run stands for its type.
+function membersCalled(asked: string, { entries }: Knowledge): readonly Member[] {
+  const [, owner, name] = /^(?:(\w+)\.)?(\w+)$/.exec(asked) ?? []
+  const type = owner === 'run' ? 'ModuleRun' : owner
+  return Object.entries(entries).flatMap(([id, entry]) => {
+    if (entry.kind !== 'type' || !Array.isArray(entry.fields)) return []
+    if (type !== undefined && id !== `type.${type}`) return []
+    return entry.fields.filter(field => field.name === name).map(field => ({ id, field }))
+  })
 }
 
 function aboutProp(asked: string, answered: PropAnswer, knowledge: Knowledge): Answer {

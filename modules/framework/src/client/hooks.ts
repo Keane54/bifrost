@@ -25,8 +25,11 @@ import { BifrostCallError, bifrost } from './calls.ts'
 import { onSignal } from './signals.ts'
 import { saveStored, storedValue, watchStored } from './stored-values.ts'
 
+/** What every hook that makes a call says of how it's going, beside its value. */
 export interface CallState {
+  /** True while there's an answer to wait for. The last value stays, so keep showing it. */
   readonly loading: boolean
+  /** Why Bifrost refused the last call, or null. Its `code` is the part to branch on. */
   readonly error: BifrostCallError | null
 }
 
@@ -81,22 +84,25 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
 }
 
 /**
- * Reads something from Bifrost and keeps it for the panel to show: `useCall(bifrost.sessions)`, or
- * `useCall(() => bifrost.slack.thread(channel, ts), { deps: [channel, ts] })` for a call with args.
+ * Reads something from Bifrost and keeps it for the panel to show, such as the session list, plan
+ * usage, service status or a Slack thread, and polls it if you like:
+ * `useCall(bifrost.sessions, { every: 60_000 })`. It needs whatever permission the call needs.
  *
- * `deps` holds what the function reads with, compared as an effect's are. When one changes the old
- * `value` goes, `loading` is true and it asks again. Without `deps` a new channel would go on
+ * A call with args goes in a function, with what it reads with in `deps`, compared as an effect's
+ * are: `useCall(() => bifrost.slack.thread(channel, ts), { deps: [channel, ts] })`. When one of
+ * them changes the old `value` goes and it asks again. Without `deps` a new channel would go on
  * showing the last one's messages.
  *
- * It also asks when the component appears, when the user presses Refresh and when `reload` is
- * called, and with `every` it asks again that many milliseconds after each answer, for as long as
- * the component is on screen. The shortest wait is 1,000.
+ * It asks when the component appears, on Refresh, on `reload()` and, with `every`, that many
+ * milliseconds after each answer while the component is on screen, 1,000 at the least. Nothing
+ * tells a module when sessions, usage or service status change, or when a `pending` Slack thread
+ * has been read, so without `every` the panel shows them as they were.
  *
- * `value` is null until the first answer. `loading` is true during the first read, a Refresh and a
- * `reload`, but not a poll, so a panel doesn't blink. A refusal goes in `error`, which the next
- * answer clears, and doesn't end the polling, though after `too-fast` or `too-many-calls` the next
- * poll is at least 10 seconds away. The last value stays through a refusal, unless it says the
- * module can't read it any more, such as `not-allowed`.
+ * `value` is null until the first answer. `loading` is true for the first read, a Refresh and a
+ * `reload()`, but not a poll, so a panel doesn't blink. A refusal goes in `error` until the next
+ * answer and doesn't end the polling, though after `too-fast` or `too-many-calls` the next poll is
+ * at least 10 seconds away. The last value stays, unless the module can't read it any more, as with
+ * `not-allowed`.
  *
  * A call that may not be on this Bifrost can go in as it is, or as `list && (() => list(options))`,
  * and gives `not-available-yet` when it's not.
@@ -201,21 +207,27 @@ type Widened<T> = T extends string
           : T
 
 /**
- * One stored value for each key, which every component that uses the key shares, so what one saves
- * the others show.
+ * Saves something and has it back next time, such as a setting, a draft or the last channel
+ * picked: `const [note, setNote, { loading, error }] = useStorage('note', '')`. It's like
+ * `useState`, but it survives closing the panel, an update and a restart, and every component that
+ * uses a key shares its value. Needs no permission.
  *
  * The value is `initial` while the stored one loads, not only when nothing's stored, so check
- * `loading` before you act on it, say to read the channel the user picked last time. Each caller
- * has its own `initial` until then. The set function shows the new value at once and never rejects:
- * if Bifrost refuses it, `error` says why and everyone goes back to the value Bifrost has. A set
- * made while the value loads wins over the load.
+ * `loading` before you act on it, say to read the channel the user picked last time. Refresh
+ * doesn't load it again.
  *
- * One value stops at about 32 KiB as JSON (`limits.callArgsBytes`), though the module can store 1
- * MiB in all, so give a list that grows a key for each day or item rather than one for all of it.
+ * The set function shows the new value at once and never rejects: if Bifrost refuses it, `error`
+ * says why and everyone goes back to the value Bifrost has. A set made while the value loads wins
+ * over the load, and saving `null` removes the key.
  *
- * The value's type comes from `initial`, widened, so `useStorage('note', '')` saves any string.
- * Name the type to keep it narrower, `useStorage<'list' | 'grid'>('view', 'list')`, for an empty
- * array, and in a generic hook of your own, `useStorage<T>(key, initial)`.
+ * One value stops at about 32 KiB as JSON (`limits.callArgsBytes`), and a longer one is
+ * `call-too-large`, so give a list that grows a key for each day or item. The module can store 1
+ * MiB in all, and after that it's `storage-full`. More than about 10 saves a second is `too-fast`.
+ * A key is 1 to 64 of `a-z`, `0-9`, `.`, `_` and `-`.
+ *
+ * The value's type is `initial`'s, widened, so `''` saves any string. Name it for a union or an
+ * empty array, as in `useStorage<'list' | 'grid'>('view', 'list')`, and in a generic hook of your
+ * own.
  */
 // A named type takes the first signature: with none named, T has nothing to infer from and stays
 // never, which leaves the second. A generic hook has to name its own, as TypeScript can't match a
@@ -225,10 +237,12 @@ export function useStorage<T extends Json = never>(
   initial: NoInfer<T>,
 ): [T, (value: T) => Promise<void>, CallState]
 /**
- * One stored value for each key, shared by every component that uses it. It's `initial` while the
- * stored one loads, so check `loading` before you act on it, and the set function never rejects,
- * as a refusal goes in `error`. Its type is `initial`'s, widened, unless you name one.
+ * @remarks Saves something and has it back next time. The value is `initial` while the stored one
+ * loads, so check `loading` before you act on it. The set function never rejects, as a refusal goes
+ * in `error`. The type is `initial`'s, widened, unless you name one.
  */
+// It's a tag as TypeScript runs the docs of every overload together, and an editor shows this one
+// for a call that names no type.
 export function useStorage<T extends Json>(
   key: string,
   initial: T,
@@ -247,8 +261,25 @@ export function useStorage<T extends Json>(
   return [value === undefined ? fallback : (value as T), set, { loading, error }]
 }
 
-// A module job. run starts one, and loading holds until its answer or refusal. The last answer
-// stays in result while a new run goes, and only the newest run's outcome counts.
+/**
+ * Asks an AI model to do a short job on some text, such as summarise it or sort it:
+ * `const { run, result, loading, error } = useModuleJob()`, then
+ * `run({ prompt: 'Sum this up in one line.', input: note })` from a button. Needs `llm-jobs`.
+ *
+ * Nothing runs until you call `run`, and then the job waits for the user to press Refresh in the
+ * panel's title bar, unless the module also has `llm-jobs-auto`. So say in the panel that it's
+ * waiting for Refresh while `loading` is true. The model can't use the web, files or tools.
+ *
+ * `result` is `{ text }`, or `{ json }` for a job with `json: true`, which can be any JSON value,
+ * so check its shape. It stays while a newer `run` goes, and only the newest one's outcome shows.
+ *
+ * `run` never rejects, so a button can call it as it is, and a refusal goes in `error`.
+ * `job-cap-reached` means the module has used its jobs for today and `bifrost-job-cap-reached`
+ * that all modules together have, so asking again today won't help. `job-cancelled` comes after 10
+ * minutes without starting, `job-timed-out` after 2 minutes of running, `job-not-json` when the
+ * answer wasn't JSON, and `job-failed` when there was none. A prompt over `limits.jobPrompt` or an
+ * input over `limits.jobInput` is `bad-input`.
+ */
 export function useModuleJob(): {
   run: (request: JobRequest) => Promise<void>
   result: JobAnswer | null
@@ -275,8 +306,14 @@ export function useModuleJob(): {
   return { run, ...state }
 }
 
-// Runs the listener each time the user presses Refresh in the panel's title bar, for as long as
-// the component is on screen. The listener from the latest render is the one that runs.
+/**
+ * Does something when the user presses Refresh in the panel's title bar, for as long as the
+ * component is on screen: `useRefresh(() => setPage(0))`. It doesn't run when the component first
+ * appears. Needs no permission.
+ *
+ * `useCall`, `useSlack`, `useSlackChannels` and `useSlackUser` already read again on Refresh, so
+ * this is only for what they don't do. The listener from the latest render is the one that runs.
+ */
 export function useRefresh(listener: () => void): void {
   const current = useRef(listener)
   useLayoutEffect(() => {
@@ -285,8 +322,21 @@ export function useRefresh(listener: () => void): void {
   useEffect(() => onSignal('refresh', () => current.current()), [])
 }
 
-// Asks Bifrost to show a Discuss request. Bifrost takes it at once, so there's no loading, only
-// the refusal when there is one.
+/**
+ * Suggests a session for the user to start, with cards they can copy from:
+ * `const { request, error } = useDiscuss()`, then
+ * `request('Fix the build', [{ label: 'Log', text: log }])`. Needs `discuss`.
+ *
+ * Bifrost shows the request, and only the user can start the session, with a prompt they write
+ * themselves. The cards aren't sent with it. The module never hears what they did. For a button,
+ * `DiscussButton` does the same with no code and never has to wait after a cancel.
+ *
+ * `request` never rejects, and a refusal goes in `error`: `discuss-open` while Bifrost is showing
+ * any module's request, `discuss-too-soon` for a while after the user cancelled one of this
+ * module's, which starts at 5 seconds and doubles to 5 minutes, and `bad-input` for a title that's
+ * empty or over 80 units, or more than 8 cards, a label over 40 or a text that's empty or over
+ * 4,000 (`limits.discussTitle` and the rest).
+ */
 export function useDiscuss(): {
   request: (title: string, cards?: DiscussCard[]) => Promise<void>
   error: BifrostCallError | null
@@ -303,8 +353,21 @@ export function useDiscuss(): {
   return { request, error }
 }
 
-// Shows a notification. It has no state to keep, so this is bifrost.notify itself, which rejects
-// with the refusal for the module to show or ignore.
+/**
+ * Shows the user a notification: `const notify = useNotify()`, then
+ * `notify('Build finished', 'All 12 checks passed.').catch(() => {})`. Needs `notify`.
+ *
+ * Unlike what the other hooks hand back, `notify` rejects when Bifrost refuses it, with a
+ * `BifrostCallError`, so catch it. `not-allowed` means the user hasn't allowed notifications for
+ * the module, and `too-fast` that it's sent more than about 10 a minute. Call it from an effect or
+ * a press, never while drawing.
+ *
+ * The module's name goes in front of the title, which is one line of up to 80 units, and the body
+ * takes up to 300 and can have line breaks (`limits.notifyTitle` and `limits.notifyBody`). More
+ * than that is `bad-input`. It resolves when Notifications are off in Settings too, so it can't
+ * tell you that the user saw it.
+ */
+// It has no state to keep, so this is bifrost.notify itself.
 export function useNotify(): (title: string, body?: string) => Promise<void> {
   return bifrost.notify
 }

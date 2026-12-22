@@ -7,152 +7,187 @@ import type { ReactNode } from 'react'
 import type { DiscussCard, SlackRef } from '../client/calls.ts'
 import type { IconName } from './schema.ts'
 
-// What a block that holds only text can have inside it. A number or a string becomes a text node,
-// and true, false, null and undefined show nothing, as React does with them.
+/**
+ * What a block that holds only text can have inside it. A number or a string shows as text, and
+ * true, false, null and undefined show nothing, as in React.
+ */
 export type TextChild = string | number | boolean | null | undefined
 type TextChildren = TextChild | readonly TextChild[]
 
-// One choice of a Segmented or a Select. No two options can have the same value.
+/** One choice of a `Segmented` or a `Select`. */
 export interface Option {
+  /** What `onChange` gives you, up to 200 units. No two options can have the same one. */
   readonly value: string
+  /** What the user sees. */
   readonly label: string
 }
 
-// One of the module's panels, named by its id in bifrost-module.json. Panels only go at the root.
+/** The props of a `Panel`. */
 export interface PanelProps {
+  /** The panel's id in bifrost-module.json. */
   id: string
   children?: ReactNode
 }
 
-// Blocks one under another. gap is the space between them, from 0 to 32, and follows the
-// Interface scale like every other size in a panel.
+/** The props of a `Stack`. */
 export interface StackProps {
+  /** The space between the blocks, 8 when you leave it out. */
   gap?: number
   align?: 'leading' | 'center' | 'trailing'
   children?: ReactNode
 }
 
-// Blocks side by side, with gap as the space between them, as in a Stack.
+/** The props of a `Row`. */
 export interface RowProps {
+  /** The space between the blocks, 8 when you leave it out. */
   gap?: number
   align?: 'top' | 'center' | 'bottom'
   children?: ReactNode
 }
 
-// A square box round its blocks, with the title on top.
+/** The props of a `Card`. */
 export interface CardProps {
   title?: string
   children?: ReactNode
 }
 
-// A row of controls with a line under it, for the actions at the top of a panel.
+/** What a `Toolbar` holds, as it has no props of its own. */
 export interface ToolbarProps {
   children?: ReactNode
 }
 
-// lines caps how many lines it shows, from 1 to 20, and the rest of the text is cut short.
+/** The props of a `Text`. */
 export interface TextProps {
   tone?: 'normal' | 'dim' | 'strong'
+  /** The most lines to show, with the rest cut short. Leave it out to show them all. */
   lines?: number
   children?: TextChildren
 }
 
-// level is 1 to 3, where 1 is the biggest.
+/** The props of a `Heading`. */
 export interface HeadingProps {
+  /** 1 is the biggest, and it's 2 when you leave it out. */
   level?: number
   children?: TextChildren
 }
 
+/** The props of a `Badge`. */
 export interface BadgeProps {
+  /** What it means, neutral when you leave it out. */
   tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
   children?: TextChildren
 }
 
+/** The props of a `Stat`. */
 export interface StatProps {
   label: string
   value: string
 }
 
+/** The props of a `Button`. */
 export interface ButtonProps {
+  /** Only read out, never shown. The words people see go inside the button. */
   label?: string
   icon?: IconName
+  /** primary for the main thing to do, plain for no border. */
   style?: 'primary' | 'plain'
   disabled?: boolean
   onPress?: () => void
   children?: TextChildren
 }
 
-// Two to eight options, with onChange given the value of the one the user picks.
+/** The props of a `Segmented`. */
 export interface SegmentedProps {
+  /** 2 to 8 of them. */
   options: readonly Option[]
+  /** The value of the option that's picked. */
   value?: string
+  /** Only read out, never shown. */
   label?: string
+  /** Gets the value of the option the user picks. */
   onChange?: (value: string) => void
 }
 
-// One to 50 options, with onChange given the value of the one the user picks.
+/** The props of a `Select`. */
 export interface SelectProps {
+  /** 1 to 50 of them. */
   options: readonly Option[]
+  /** The value of the option that's picked. */
   value?: string
+  /** Only read out, never shown. */
   label?: string
+  /** Gets the value of the option the user picks. */
   onChange?: (value: string) => void
 }
 
-// onChange gets the text after each edit and onSubmit the text when the user presses Return.
-// maxLength is 1 to 10,000. The renderer sends valueSeq itself with each value, so Bifrost can
-// tell a value that's caught up with the typing from an older one, and a module leaves it out.
+/** The props of a `TextField`. */
 export interface TextFieldProps {
+  /** Only read out, never shown. */
   label?: string
+  /** Shows in the box while it's empty. */
   placeholder?: string
+  /** What it starts with when there's no `value`. */
   defaultValue?: string
   value?: string
+  /** Leave it out, as the framework sends it with each `value`. */
+  // So Bifrost can tell a value that's caught up with the typing from an older one.
   valueSeq?: number
+  /** The most the user can type, 2,000 when you leave it out. */
   maxLength?: number
   disabled?: boolean
+  /** Gets the text after each edit. */
   onChange?: (text: string) => void
+  /** Gets the text when the user presses Return. */
   onSubmit?: (text: string) => void
 }
 
-// Blocks one under another like a Stack, but only the ones in view are drawn, so it suits a long
-// list of rows.
+/** The props of a `List`. */
 export interface ListProps {
+  /** The space between the rows, 4 when you leave it out. */
   gap?: number
   children?: ReactNode
 }
 
+/** The props of a `Loading`. */
 export interface LoadingProps {
   label?: string
 }
 
-// detail can hold lines, up to 8,000 UTF-16 units.
+/** The props of an `EmptyState`. */
 export interface EmptyStateProps {
   title: string
+  /** Smaller text under the title, which can have line breaks. */
   detail?: string
   icon?: IconName
 }
 
+/** What an `ErrorLine` holds, as it has no props of its own. */
 export interface ErrorLineProps {
   children?: TextChildren
 }
 
-// A press asks Bifrost to start a session with the title and the cards, straight away and without
-// the module, so it has no handler. The title is 1 to 80 UTF-16 units on one line, and the cards
-// follow the same caps as a discuss call's (limits in the client).
+/** The props of a `DiscussButton`. */
 export interface DiscussButtonProps {
+  /** The words on the button, Discuss when you leave it out. */
   label?: string
+  /** What the session would be about, which the user sees first. */
   title: string
+  /** Up to 8 texts the user can copy into their prompt. */
   cards?: readonly DiscussCard[]
   disabled?: boolean
 }
 
-// A link the user can press, to a web page by its href or to a Slack message by its slack ref, and
-// never both. A press goes to Bifrost rather than the module, so there's no handler. Bifrost
-// builds a Slack message's link itself and opens it while the module has slack-read and the
-// channel is chosen. A web link needs open-links, or it draws as off, and it opens straight away
-// when its host is one open-links names, asks the user first otherwise, and never opens when it
-// looks like it holds a token or key. The href has to be an https URL of up to 2,048 UTF-16 units
-// with no user or password, no port but 443 and a public host, or Bifrost refuses the batch.
+/** The props of a `SourceLink`, with either `href` or `slack` and never both. */
+// Bifrost builds a Slack message's link itself. The rules for an href are LinkRule's.
 export type SourceLinkProps = { label: string; disabled?: boolean } & (
-  | { href: string; slack?: never }
-  | { slack: SlackRef; href?: never }
+  | {
+      /** An https URL to a public host, up to 2,048 units. */
+      href: string
+      slack?: never
+    }
+  | {
+      /** The message to open. */
+      slack: SlackRef
+      href?: never
+    }
 )

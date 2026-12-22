@@ -33,7 +33,8 @@ export function titleOf(capability: unknown, knowledge: Knowledge): string {
 // An entry's summary, or for one nobody has described yet, that its docs are to come and what's
 // known without them. short is the form a list has, one phrase to a line.
 export function summaryOf(entry: Entry, short = false): string {
-  if (entry.summary !== null) return entry.summary
+  // An example goes after a colon, and a list has no room for one.
+  if (entry.summary !== null) return short ? entry.summary.replace(/: `.*$/, '.') : entry.summary
   const still = short ? 'Docs still to come.' : 'Its docs are still to come.'
   const it = (verb: string) => (short ? `${verb[0]?.toUpperCase()}${verb.slice(1)}` : `It ${verb}`)
   if (entry.kind === 'hook') {
@@ -78,13 +79,17 @@ export function propRow(name: string, prop: Fields): string {
   if (rule.lines === false || rule.kind === 'line') said.push('one line')
   if (prop.required === true) said.push('required')
   if (typeof prop.permission === 'string') said.push(`needs ${prop.permission}`)
-  return `${name}: ${said.join(', ')}`
+  return `${name}: ${said.join(', ')}${noted(prop)}`
 }
 
-function fieldRow(field: Fields): string {
+// What a prop's or a field's own doc says, after its type.
+const noted = ({ doc }: Fields) => (typeof doc === 'string' ? `. ${doc}` : '')
+
+export function fieldRow(field: Fields, full = true): string {
   const values = strings(field.values)
   const which = values.length === 0 ? '' : `, ${listed(values, 'or')}`
-  return `${String(field.name)}${field.optional === true ? '?' : ''}: ${String(field.type)}${which}`
+  const name = `${String(field.name)}${field.optional === true ? '?' : ''}`
+  return `${name}: ${String(field.type)}${which}${full ? noted(field) : ''}`
 }
 
 function targetText(target: Fields): string {
@@ -178,7 +183,13 @@ export function card(asked: Asked, knowledge: Knowledge): string {
     if (signature !== '') head.push(wrap(signature, '    ', '  '))
   }
   head.push(wrap(summaryOf(entry), '  '))
-  if (full && entry.detail !== undefined) head.push(wrap(entry.detail, '  '))
+  // A call's args and refusals have rows of their own, so the rest of its doc can wait for --full.
+  // Anything else's doc is how to use it.
+  if (full || kind !== 'call') {
+    for (const part of (entry.detail ?? '').split('\n\n').filter(Boolean)) {
+      head.push('', wrap(part, '  '))
+    }
+  }
 
   const all: Row[] = []
   const put = (label: string, value: string | readonly string[]) => {
@@ -202,9 +213,12 @@ export function card(asked: Asked, knowledge: Knowledge): string {
   if (one.length > 0) put('', `Exactly one of ${listed(one)}.`)
   if (typeof entry.children === 'string') put('Children', entry.children)
   const fields = records(entry.fields)
-  const some = full ? fields : fields.slice(0, 10)
+  const some = full ? fields : fields.slice(0, 12)
   const more = fields.length - some.length
-  put('Fields', [...some.map(fieldRow), ...(more > 0 ? [`and ${more} more with --full`] : [])])
+  put('Fields', [
+    ...some.map(field => fieldRow(field, full)),
+    ...(more > 0 ? [`and ${more} more with --full`] : []),
+  ])
   const definition = strings([entry.definition ?? entry.type]).join('')
   const cut = !full && definition.length > 300
   put('Type', cut ? `${definition.slice(0, 280)} ... the rest with --full` : definition)

@@ -55,6 +55,29 @@ function accessChanged(value: Json): boolean {
 // even in the render before its load starts.
 type PageState = { channel: string | null; page: SlackPage | null } & CallState
 
+/**
+ * Reads a Slack channel's newest messages, newest first:
+ * `const { page, loading, error, reload } = useSlack(channel, { limit: 10 })`, then
+ * `page?.messages`. Needs `slack-read`, and only reads public channels the user chose for the
+ * module, which `useSlackChannels` lists. A null channel reads nothing.
+ *
+ * `page.pending` is true while Bifrost waits its turn to read Slack, which can take minutes, and
+ * `messages` can be empty until then. So don't say a channel is empty while it's pending. `limit`
+ * is 1 to 50, 30 when you leave it out, and a page can hold fewer.
+ *
+ * A pending page fills in by itself once Bifrost has read it. After that nothing watches Slack, so
+ * a new message only shows once something asks again: the user's Refresh, your `reload()` or
+ * another module's read. Asking more than once a minute gets the same page back.
+ *
+ * `slack-not-connected` means the user has to connect Slack in Settings > Modules, and
+ * `channel-not-chosen` that they haven't ticked this channel. Those two and `not-allowed` clear
+ * the page. Any other refusal keeps it, and after `call-failed` nothing is read again until
+ * Refresh, `reload()` or another channel, so offer a retry.
+ *
+ * A message's `text` is in Slack's own markup, so draw it through `slackText`, and its `user` is an
+ * id, which `useSlackUser` gives the name for. Keep channel ids and `ts` in storage, never the
+ * text.
+ */
 // A channel's newest messages, which load when the channel is set and again when Bifrost's update
 // names it, when the user presses Refresh and when reload is called, and while the page is
 // pending as above. The last page stays while it reloads and through a passing refusal, and an
@@ -163,6 +186,16 @@ export function useSlack(
   }
 }
 
+/**
+ * Lists the Slack channels the user chose for the module, each `{ id, name }` with no `#`, for a
+ * channel picker: `const { channels, loading, error } = useSlackChannels()`. Needs `slack-read`.
+ *
+ * The module can't choose or add one. The user does, with "Choose channels..." in Settings >
+ * Modules, so point them there when `channels` is empty and `loading` is false with no `error`.
+ *
+ * It reads again when the user changes the channels, when Slack connects or goes, and on Refresh.
+ * `slack-not-connected` and `not-allowed` empty the list, and any other refusal keeps it.
+ */
 // The channels the user chose for the module, which load at first and again on every update, as
 // Bifrost sends one when the user changes the channels, and when the user presses Refresh. An
 // access refusal clears them and a passing one keeps them. too-fast and too-many-calls never
@@ -271,6 +304,17 @@ async function lookUp(id: string): Promise<Lookup> {
   }
 }
 
+/**
+ * Turns a Slack user's id, such as a message's `user`, into their name:
+ * `const name = useSlackUser(message.user) ?? 'Someone'`. Needs `slack-read`.
+ *
+ * It's null while it loads, for a null id, when Bifrost can't tell and when the call is refused, so
+ * always have something to show instead. It only knows people who wrote or were mentioned in a
+ * channel the user chose.
+ *
+ * It's a hook, so give each message a component of its own rather than call it in a loop. Every
+ * component that asks for the same person shares one call. Don't keep the name in storage.
+ */
 // The name of the user with this id, such as a message's author, or null while it loads, when
 // Bifrost doesn't know it or the lookup is refused. Bifrost only names someone who wrote or was
 // mentioned in one of the module's channels. A name that hasn't come is asked for again on
@@ -309,6 +353,14 @@ export function useSlackUser(id: string | null): string | null {
   return knownNames.get(id) ?? (found?.id === id ? found.name : null)
 }
 
+/**
+ * Turns the text of a Slack message into plain text to draw:
+ * `<Text>{slackText(message.text, { [id]: name })}</Text>`. A message's text is in Slack's
+ * markup, which shows as `<@U0123ABCD>` and `&amp;` if you draw it as it is.
+ *
+ * `names` maps user and channel ids to names, from `useSlackUser` and `useSlackChannels`. Someone
+ * it hasn't got shows as `@someone`, and a link shows as its label. It makes no calls.
+ */
 // Slack's markup as plain text: <@U…> as @ and the person's name from names, or @someone when
 // names hasn't got it, <#C…|name> as #name, <!here> as @here, <url|label> as its label and <url>
 // as the url, with &amp;, &lt; and &gt; turned back into &, < and >. names maps user and channel

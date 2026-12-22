@@ -26,25 +26,28 @@ import { notifySampleAnswers } from './samples/notify.ts'
 import { slackSampleAnswers } from './samples/slack.ts'
 import { storageSampleAnswers } from './samples/storage.ts'
 
-// Somewhere for an answer to write a line to the run's log, as Bifrost writes one to its Event
-// log, the Slack channels the run says the user chose for the module, when it names any
-// (RunOptions.slackChannels), and the Bifrost the run plays, which an answer called outside a run
-// has none of.
+/** What an answer is told about the run it's in. */
 export interface AnswerContext {
+  /** Writes a line to `run.logs`, as Bifrost writes one to its Event log. */
   log(text: string): void
   /** The time by the module's clock, which `advance` moves, in ms since 1970. */
   now?(): number
+  /** The Bifrost the run plays, which an answer called outside a run has none of. */
   readonly host?: AnswerHost
+  /** The channels the run says the user chose, when it names any. */
   readonly slackChannels?: readonly string[]
 }
 
-// Bifrost's side of a module's calls in a test: the answer to one call, or a throw of {code,
-// message}, such as a BifrostCallError, to turn it down with that code.
+/**
+ * Bifrost's side of a module's calls in a test. It gets each call's name, such as `sessions.list`,
+ * and its args, and gives back the answer or a promise of it, or throws `{ code, message }` to
+ * refuse the call: `(name, args, context) => { if (name === 'notify') throw { code: 'too-fast',
+ * message: refusalTexts['too-fast'] }; return sample(name, args, context) }`, where `sample` is
+ * `sampleAnswers(...)`. An answer that never comes plays a call that's still waiting.
+ */
 export type Answer = (name: string, args: Json, context?: AnswerContext) => Json | Promise<Json>
 
-// The texts Bifrost turns a call down with (CallRefusal.message), from the specs, so a test's own
-// answer can turn a call down as Bifrost would, such as with slack-not-connected for Slack being
-// disconnected or bifrost-job-cap-reached for the day's cap for all modules being used up.
+// The texts Bifrost turns a call down with (CallRefusal.message), from the specs.
 export { refusalTexts }
 
 type Refusal = keyof typeof refusalTexts
@@ -71,10 +74,16 @@ export { discussWait } from './samples/discuss.ts'
 
 type JsonObject = { [key: string]: Json }
 
-// Answers calls from the sample, which is sample-data.json as JSON.parse gives it. It keeps its
-// storage and the time of the last Discuss request between calls, so a run needs one of its own.
-// A sample Bifrost wouldn't take throws a SampleDataError with Bifrost's text, as the build does,
-// such as a null answer for sessions.list, where only usage.get can answer null.
+/**
+ * Answers a module's calls from its sample data, as Bifrost does with Use sample data on:
+ * `sampleAnswers(JSON.parse(readFileSync('sample-data.json', 'utf8')))`. Storage starts from the
+ * sample's and lives in memory, so make a new one for each run, or hand the same one to a second
+ * run to play the user opening the panel again. A call the sample has no answer for is refused with
+ * `no-sample-data`. A sample Bifrost wouldn't take throws, and says what's wrong.
+ */
+// It also keeps the time of the last Discuss request between calls. What it throws for the sample
+// is a SampleDataError with Bifrost's text, as in the build, such as for a null answer to
+// sessions.list, where only usage.get can answer null.
 //
 // The run's Bifrost says what an answer holds: its storage cap, how many messages a read gets when
 // it doesn't ask for a number, and only the fields its revision of the capability had. Outside a

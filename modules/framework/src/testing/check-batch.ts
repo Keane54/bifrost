@@ -74,6 +74,10 @@ const isObject = (value: unknown): value is Props =>
 const isWhole = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 
+/**
+ * Checks raw updates by the rules Bifrost keeps. `runModule` does this for you and puts what it
+ * finds in `run.refusals`, so it's only for updates you got some other way.
+ */
 export class BatchChecker {
   private readonly panels: ReadonlySet<string>
   private readonly limits: ClientLimits

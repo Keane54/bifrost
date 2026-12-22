@@ -8,6 +8,7 @@ import { cleanNodeText, cleanProps } from './clean.ts'
 export type Props = Record<string, unknown>
 export type Callback = (value: unknown) => unknown
 
+/** One change to the screen, as a module sends it to Bifrost. `run.batches` holds them. */
 // The root is node 0. A function prop goes out as {"$fn": n}, where n stays the same for as long
 // as that prop of that node is a function, so a new closure for it sends nothing.
 export type Op =

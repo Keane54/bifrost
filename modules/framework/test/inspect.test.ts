@@ -12,6 +12,7 @@ import { describe, onTestFinished, test } from 'vitest'
 
 import { behindEngineFlags, floorLimited, withheldByHost } from '../src/build/module-runtime.ts'
 import { parse } from '../src/commands.ts'
+import type { Entry } from '../src/reference/format.ts'
 import { answer } from '../src/reference/inspect.ts'
 import type { Knowledge } from '../src/reference/knowledge.ts'
 import { shippedKnowledge } from '../src/reference/knowledge.ts'
@@ -215,7 +216,8 @@ test('everyEntryHasACardInTextAndJSON', () => {
       assert.equal(code, 0, id)
       assert.equal(json.entry.id, id)
       assert.ok(text.startsWith(`${id}  ${entry.kind}`), text)
-      if (full === '') assert.ok(text.split('\n').length <= 24, `${id}\n${text}`)
+      // It holds the whole doc of anything but a call, so this is what keeps a doc short.
+      if (full === '') assert.ok(text.split('\n').length <= 34, `${id}\n${text}`)
     }
   }
 })
@@ -228,21 +230,65 @@ test('namesAreFoundHoweverTheyAreWritten', () => {
   assert.equal(ask('SlackPage').json.entry.id, 'type.SlackPage')
 })
 
-// Nobody has described the hooks yet, so a card says what it does know, and that the rest is to
+// The card for something nobody has described yet says what it does know, and that the rest is to
 // come, and never leaves a blank or says there's no such thing.
 test('aHookWithNoDocsSaysWhatItCallsAndNeeds', () => {
-  const { entry } = ask('useSlack').json
-  assert.equal(entry.summary, null)
-  assert.equal(entry.documented, false)
-  const { text } = ask('useSlack')
+  const bare = (id: string) => ({ ...(knowledge.entries[id] as Entry), summary: null, detail: '' })
+  const undescribed = {
+    ...knowledge,
+    entries: {
+      ...knowledge.entries,
+      useSlack: bare('useSlack'),
+      useRefresh: bare('useRefresh'),
+      Row: bare('Row'),
+    },
+  }
+  const { json, text } = ask('useSlack', folder(), undescribed)
+  assert.equal(json.entry.summary, null)
+  assert.equal(json.entry.documented, false)
   assert.match(
     text,
     /Its docs are still to come\. It calls bifrost\.slack\.history, which needs\s+slack-read\./,
   )
-  const refresh = ask('useRefresh').text
+  const refresh = ask('useRefresh', folder(), undescribed).text
   assert.match(refresh, /still to come\. It makes no calls and needs no permission\./)
-  const found = ask('find useSlack').text
+  const found = ask('find useSlack', folder(), undescribed).text
   assert.match(found, /useSlack +hook +Docs still to come\. Calls bifrost\.slack\.history/)
+  assert.match(ask('Row', folder(), undescribed).text, /to come\. It takes gap and align\./)
+})
+
+// Someone who only reads the short card should get it right first time, so a hook's and a block's
+// has the whole doc in its paragraphs, and what a prop's name doesn't say.
+test('theShortCardHasTheWholeDoc', () => {
+  const { text } = ask('useSlack')
+  assert.match(text, /Reads a Slack channel's newest messages/)
+  assert.match(text, /\n\n {2}`slack-not-connected` means/)
+  assert.match(
+    ask('Button').text,
+    /label: string, up to 200, one line\. Only read out, never shown/,
+  )
+  assert.match(ask('runModule').text, /Related +.*type\.ModuleRun/)
+  // A list has one line of it, without the example.
+  const found = ask('list hook').text
+  assert.match(found, /\nuseSlack +hook +Reads a Slack channel's newest messages, newest first\.\n/)
+  assert.equal(ask('useStorage').text.match(/Saves something/g)?.length, 1)
+  assert.match(ask('ModuleRun').text, /\n +settle: \(\) => Promise<void>\n/)
+  // A run's fields say what each is for in --full.
+  assert.match(ask('ModuleRun --full').text, /settle: .*\. Waits until the module has/)
+})
+
+// What a run has isn't an entry of its own, and it's what a test's author has in front of them.
+test('aMemberOfATypeByItsName', () => {
+  for (const name of ['run.advance', 'ModuleRun.advance', 'advance']) {
+    const { outcome, code, json, text } = ask(name)
+    assert.deepEqual([outcome, code], ['listed', 0], name)
+    assert.deepEqual(json.members[0].id, 'type.ModuleRun', name)
+    assert.match(
+      text,
+      /ModuleRun +advance: \(ms: number\) => Promise<void>\. Moves the module's clock/,
+    )
+  }
+  assert.equal(ask('run.wait').outcome, 'no-match')
 })
 
 describe('theAnswersThatSayNo', () => {

@@ -58,6 +58,7 @@ export const icons = [
   'chevron-right',
 ] as const
 
+/** The icons a `Button`, an `EmptyState` or a panel can have, each one of Bifrost's own. */
 export type IconName = (typeof icons)[number]
 
 // The top of Heimdall's wire IDs, which is Int32.max. Every node and handler id is a whole number
@@ -185,5 +186,6 @@ export const blocks = {
   },
 } as const satisfies Record<string, BlockRule>
 
-// A block's wire name, the type Heimdall draws it by.
+/** The name of a block, as a test finds one by: `run.find('Button', 'Save')`. */
+// It's its wire name, the type Heimdall draws it by.
 export type BlockType = keyof typeof blocks

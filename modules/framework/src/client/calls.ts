@@ -37,7 +37,7 @@ export type { JobAnswer, JobJSON, JobText } from './generated/jobs.ts'
 // budget. A user is who wrote a message, by name.
 export type { SlackChannel, SlackMessage, SlackPage, SlackUser } from './generated/slack.ts'
 
-// Any value a call can carry, as JSON.
+/** Any value a call can carry, as JSON: no undefined, no Date and no functions. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 // The codes a call can be refused with, which stay the same so a module can branch on them, and the
@@ -67,11 +67,16 @@ export const limits: typeof told & { readonly callArgsBytes: number } = Object.f
   ...told,
 })
 
+/** The codes Bifrost refuses a call with. They stay the same, so a module can branch on them. */
 export type RefusalCode = (typeof refusalCodes)[number]
 
-// A refused call. The message is for the author reading the console, not for the panel's user.
+/**
+ * Why Bifrost refused a call. Every call rejects with one, and it's what a hook's `error` holds.
+ * Branch on `code`, which stays the same, as in `error.code === 'slack-not-connected'`, and write
+ * the panel's words yourself, as `message` is for you to read in a log.
+ */
 export class BifrostCallError extends Error {
-  // A code from a newer Bifrost still comes through as it is.
+  /** What went wrong. A later Bifrost can add one, so have an answer for a code you don't know. */
   readonly code: RefusalCode | (string & {})
 
   constructor(code: string, message: string) {
@@ -81,19 +86,26 @@ export class BifrostCallError extends Error {
   }
 }
 
-// A module job: a prompt, any input it works on, and json to ask for one JSON value back rather
-// than text.
+/** A module job, for `useModuleJob`'s `run` or `bifrost.job`. */
 export interface JobRequest {
+  /** What to do, in 1 to 8,000 units (`limits.jobPrompt`). */
   readonly prompt: string
+  /** The text to do it to, up to 24,000 units (`limits.jobInput`). */
   readonly input?: string
+  /** True for one JSON value back rather than text. Say in the prompt what shape you want. */
   readonly json?: boolean
 }
 
-// A Slack message for a SourceLink to open: its channel, its ts and, for a reply, the ts of the
-// thread it's in. A null thread counts as none, so a message's threadTs can go in as it is.
+/**
+ * A Slack message for a `SourceLink` to open:
+ * `{ channel, ts: message.ts, thread: message.threadTs }`.
+ */
 export interface SlackRef {
+  /** The channel's id, which has to be one the user chose. */
   readonly channel: string
+  /** The message's `ts`. */
   readonly ts: string
+  /** The `ts` of the thread a reply is in. null counts as none. */
   readonly thread?: string | null
 }
 
@@ -212,5 +224,15 @@ export function bifrostFor(read: Support): BifrostClient {
   })
 }
 
-// Every call a module can make, on the Bifrost it runs on.
+/**
+ * Every call a module can make to Bifrost, such as `bifrost.sessions()`. A hook is usually easier
+ * in a component, as it keeps the answer, the loading and the error: `useCall` for sessions, usage
+ * and service status, `useSlack` for messages, `useStorage` for what the module saves,
+ * `useModuleJob` for a job, `useDiscuss` and `useNotify`.
+ *
+ * Each call rejects with a `BifrostCallError` when Bifrost refuses it, so catch it. All but
+ * `bifrost.storage` need a permission in bifrost-module.json that the user allowed, or it's
+ * `not-allowed`. Any of them can be `too-fast`. A call from a later Bifrost is undefined on one
+ * that hasn't got it, so test for it first.
+ */
 export const bifrost: ModuleClient = bifrostFor(support)

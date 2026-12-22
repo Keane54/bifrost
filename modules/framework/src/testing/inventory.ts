@@ -16,11 +16,14 @@ import { readLimits } from '../client/support.ts'
 // The revision of each capability a host has. A capability left out is one it doesn't have.
 export type Revisions<Name extends string = string> = { readonly [name in Name]?: number }
 
-// The inventory a Bifrost with these revisions of the catalogue's capabilities would hand a module:
-// each capability at the revision given, with every call, arg key and limit that revision had, so
-// inventoryAt({ storage: 1, slack: 1 }) plays a Bifrost that has only those two. The catalogue only
-// knows what its own capabilities had up to their current revisions, so it throws for a name or a
-// revision outside them.
+/**
+ * Makes an older Bifrost for a test to run the module on:
+ * `runModule(code, { manifest, inventory: inventoryAt({ storage: 1, slack: 1 }) })` plays one that
+ * has only those two capabilities, at those revisions. It throws for a capability or a revision
+ * this SDK doesn't know.
+ */
+// Each capability has every call, arg key and limit that revision had. The catalogue only knows
+// what its own capabilities had up to their current revisions.
 export function inventoryAt(revisions: Revisions<CapabilityName>): CatalogueInventory {
   return inventoryFrom(catalogue, revisions)
 }
@@ -107,10 +110,11 @@ export function playedHost(inventory: unknown): PlayedHost | null {
   return { calls, revisions }
 }
 
-// What an answer can go by to answer as the Bifrost a run plays would: its revision of a
-// capability, or undefined when it doesn't have it, and the limits it keeps.
+/** The Bifrost a run plays, for an answer that depends on what it has. */
 export interface AnswerHost {
+  /** Its revision of a capability, or undefined when it hasn't got it. */
   revision(capability: string): number | undefined
+  /** The caps it keeps. */
   readonly limits: ClientLimits
 }
 

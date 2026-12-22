@@ -169,8 +169,12 @@ export function createRoot(): { render(element: ReactNode): void } {
 
 let rendered = false
 
-// Renders the module's app into node 0. A module has one root, so a second call throws rather
-// than drawing a second tree over the node numbers of the first.
+/**
+ * Puts the module on screen: `render(<Panels panels={{ main: () => <Notes /> }} />)`, at the end of
+ * src/module.tsx. Call it once, as a second call throws. What it's given has to come down to
+ * `Panel`s, which `Panels` makes for you.
+ */
+// A second call would draw a second tree over the node numbers of the first.
 export function render(element: ReactNode): void {
   if (rendered) throw new Error('render can only be called once')
   rendered = true
