@@ -10,25 +10,6 @@ import Testing
 
 @testable import BifrostReviews
 
-// A git that runs nothing: it keeps what it was asked in the steps, and gives an answer.
-private final class AnsweringGit: CommandRunner {
-    let steps: Recorder<String>
-    let answer: @Sendable (String) -> ExecResult
-
-    init(_ steps: Recorder<String>, _ answer: @escaping @Sendable (String) -> ExecResult) {
-        self.steps = steps
-        self.answer = answer
-    }
-
-    func run(_ command: Command) async -> ExecResult {
-        let words = command.arguments
-        let step = words.drop { $0 != "update-ref" && $0 != "for-each-ref" }
-            .filter { !$0.hasPrefix("--") }.joined(separator: " ")
-        await MainActor.run { steps.record(step) }
-        return answer(step)
-    }
-}
-
 @MainActor
 @Suite("the commits you reviewed", .testTimeLimit)
 struct SeenCommitsTests {
@@ -126,7 +107,9 @@ struct SeenCommitsTests {
     func aReviewedCommitOutlivesARewriteAndAClearUp(_ kept: Bool) async throws {
         let r = try await Reviewed()
         defer { r.f.folder.remove() }
-        if kept { #expect(await SeenCommits(git: r.f.git).keep(r.fetched.head, r.pr)) }
+        let seen = SeenCommits(git: r.f.git)
+        if kept { seen.sent(r.fetched.head, r.pr) }
+        await seen.idle()
         try await r.rewriteAndClear()
         #expect(await r.has(r.fetched.head) == kept)
         for base in r.fetched.mergeBases {
@@ -138,33 +121,31 @@ struct SeenCommitsTests {
         }
     }
 
-    // A newer review takes the place of the older one, and what's saved of the PR takes the last
-    // ref along. The refs of another PR stay until the clones go.
+    // A newer review takes the place of the older one, and a start drops the refs of a PR with
+    // nothing saved. Those of another PR stay until the clones go.
     @Test(.tags(.realProcess)) func theRefsGoWithTheReviews() async throws {
         let r = try await Reviewed()
         defer { r.f.folder.remove() }
         let seen = SeenCommits(git: r.f.git)
         let other = try #require(PRKey(text: "owner-a/repo-a#70"))
         let (old, new) = (r.fetched.base, r.fetched.head)
-        #expect(await seen.keep(old, r.pr))
-        #expect(await seen.keep(old, other))
-        #expect(await seen.keep(new, r.pr))
-        #expect(await r.refs() == [r.line(old), r.line(new), r.line(old, number: 70)].sorted {
-            $0.split(separator: " ")[1] < $1.split(separator: " ")[1]
-        })
-        seen.sent(new, r.pr)
-        // The next review's ref waits for the tidying up, so it stays.
-        #expect(await seen.keep(old, r.pr))
-        #expect(Set(await r.refs()) == [r.line(old), r.line(new), r.line(old, number: 70)])
         seen.sent(old, r.pr)
+        seen.sent(old, other)
         await seen.idle()
         #expect(Set(await r.refs()) == [r.line(old), r.line(old, number: 70)])
-        seen.gone(r.pr)
+        seen.sent(new, r.pr)
+        await seen.idle()
+        #expect(Set(await r.refs()) == [r.line(new), r.line(old, number: 70)])
+        seen.tidy { $0 == other }
         await seen.idle()
         #expect(await r.refs() == [r.line(old, number: 70)])
         try await r.f.store.removeAllClones()
         #expect(!r.f.exists(r.f.clone(r.name)))
-        #expect(await !seen.keep(new, r.pr))
+        // With no clones there's nothing to keep or to tidy.
+        seen.sent(new, r.pr)
+        seen.tidy { _ in false }
+        await seen.idle()
+        #expect(!r.f.exists(r.f.clone(r.name)))
     }
 
     // There's a whole ref or none: a commit that isn't there gets none, what a crash left of a
@@ -174,7 +155,8 @@ struct SeenCommitsTests {
         defer { r.f.folder.remove() }
         let (seen, second) = (SeenCommits(git: r.f.git), SeenCommits(git: r.f.git))
         let missing = try #require(CommitID(String(repeating: "1", count: 40)))
-        #expect(await !seen.keep(missing, r.pr))
+        seen.sent(missing, r.pr)
+        await seen.idle()
         #expect(await r.refs().isEmpty)
         // A write that stopped halfway leaves its lock file. git takes it for no ref.
         let name = SeenRef(number: 7, commit: r.fetched.base).name
@@ -184,19 +166,20 @@ struct SeenCommitsTests {
             withIntermediateDirectories: true)
         try String(r.fetched.base.hex.prefix(12)).write(
             toFile: lock, atomically: false, encoding: .utf8)
-        #expect(await !seen.keep(r.fetched.base, r.pr))
+        seen.sent(r.fetched.base, r.pr)
+        await seen.idle()
         #expect(await r.refs().isEmpty)
-        async let one = seen.keep(r.fetched.head, r.pr)
-        async let two = second.keep(r.fetched.head, r.pr)
-        let made = await [one, two]
-        #expect(made.contains(true))
+        seen.sent(r.fetched.head, r.pr)
+        second.sent(r.fetched.head, r.pr)
+        await seen.idle()
+        await second.idle()
         #expect(await r.refs() == [r.line(r.fetched.head)])
     }
 
-    // Both ways a review goes keep its commit before the read of the PR, so before the write, and
-    // drop the older refs once GitHub has it. A git that fails stops neither.
+    // Both ways a review goes keep its commit once GitHub has it, and then drop the older refs, so
+    // nothing waits for git, and one that fails stops nothing.
     @Test(arguments: [false, true], [true, false])
-    func aReviewKeepsItsCommitBeforeItGoes(_ panel: Bool, _ works: Bool) async throws {
+    func aReviewKeepsItsCommitOnceItWent(_ panel: Bool, _ works: Bool) async throws {
         let steps = Recorder<String>()
         let head = ReviewData.headHex
         let (old, new) = (
@@ -225,19 +208,20 @@ struct SeenCommitsTests {
             try await f.approver.approve(f.pr, click: UserClick())
         }
         await f.seen?.idle()
-        let before = ["update-ref \(new) \(head)", "read", "write"]
-        let list = "for-each-ref refs/bifrost/seen/7/"
+        let tidied = [
+            "for-each-ref refs/bifrost/seen/7/", "update-ref -d \(old) \(ReviewData.oldHex)",
+        ]
         #expect(
-            steps.values == before + [list]
-                + (works ? ["update-ref -d \(old) \(ReviewData.oldHex)"] : []))
+            steps.values == ["read", "write", "update-ref \(new) \(head)"]
+                + (works ? tidied : []))
         #expect(f.written.count == 1)
         // What's saved of the PR takes the ref along later, so there is something.
         #expect(!f.store.files[f.pr].isEmpty)
         await f.end()
     }
 
-    // A review without an answer drops nothing until a read finds it.
-    @Test func anUnsureReviewDropsTheOlderRefsOnceItsFound() async throws {
+    // A review without an answer makes no ref and drops none until a read finds it.
+    @Test func anUnsureReviewKeepsItsCommitOnceItsFound() async throws {
         let steps = Recorder<String>()
         let f = try await FlowFixture(git: AnsweringGit(steps) { _ in ExecResult(.exited(0)) })
         await f.setMark(f.findingsMark())
@@ -250,11 +234,38 @@ struct SeenCommitsTests {
             try await flow.send(.comment, click: UserClick())
         }
         await f.seen?.idle()
-        #expect(steps.values.count == 1)
+        #expect(steps.values.isEmpty)
         f.answerOwn([try #require(DraftAnswers.saved(write, at: f.wall.now))])
         await f.pollAnswered()
         await f.seen?.idle()
-        #expect(steps.values.last == "for-each-ref refs/bifrost/seen/7/" && steps.values.count == 2)
+        let ref = "refs/bifrost/seen/7/\(f.head.hex)"
+        #expect(
+            steps.values == [
+                "update-ref \(ref) \(f.head.hex)", "for-each-ref refs/bifrost/seen/7/",
+            ])
+        await f.end()
+    }
+
+    // A click that's refused, cancelled or cut off before the write makes no ref, so none can pile
+    // up.
+    @Test(arguments: [false, true]) func aRefusedClickMakesNoRef(_ panel: Bool) async throws {
+        let steps = Recorder<String>()
+        let f = try await FlowFixture(git: AnsweringGit(steps))
+        await f.setMark(f.findingsMark())
+        f.answerFresh(ci: "FAILURE", pending: .some(nil))
+        if panel {
+            let flow = f.findingsFlow()
+            try flow.open(f.pr)
+            await #expect(throws: FindingsRefusal.approveRefused(.ciFailing)) {
+                try await flow.approve(click: UserClick())
+            }
+        } else {
+            await #expect(throws: ApproveRefusal.ciFailing) {
+                try await f.approver.approve(f.pr, click: UserClick())
+            }
+        }
+        await f.seen?.idle()
+        #expect(steps.values.isEmpty && f.written.isEmpty)
         await f.end()
     }
 }

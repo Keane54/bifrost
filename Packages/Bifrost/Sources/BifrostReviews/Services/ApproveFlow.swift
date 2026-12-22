@@ -92,7 +92,6 @@ package final class ApproveFlow {
         _ pr: PRKey, viewer: String, mark: RecommendationMark, panel: PanelApproval?,
         target: String?, click: UserClick
     ) async throws(ApproveRefusal) -> SubmittedReview {
-        await writes.keepCommit(mark, pr)
         let fresh: FreshPR
         do throws(GitHubError) {
             fresh = try await DraftQueries.fresh(pr, viewer: viewer, approval: true, on: github)
@@ -133,6 +132,11 @@ package final class ApproveFlow {
             } else {
                 writes.mayHaveGone(pr)
             }
+        }
+        // The ref of the reviewed commit goes with what's saved of the PR (SeenCommits.tidy), so a
+        // result from before the runs gets its run now.
+        if store.files[pr].run(of: mark) == nil {
+            store.files.type(pr) { $0.add(ReviewRun(mark)) }
         }
         // The next poll shows the true state on GitHub.
         ended()

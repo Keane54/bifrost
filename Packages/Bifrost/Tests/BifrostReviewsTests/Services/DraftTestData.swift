@@ -9,10 +9,39 @@ import Testing
 
 @testable import BifrostReviews
 
-// A wall time that a test moves.
+// A wall time that a test moves. onRead runs each time the review writes read it, which is just
+// before the record of a review is saved.
 @MainActor
 final class DraftWallTime {
     var now = Rows.now
+    var onRead: @MainActor () -> Void = {}
+
+    func read() -> Date {
+        onRead()
+        return now
+    }
+}
+
+// A git that runs nothing: it keeps what it was asked in the steps, and gives an answer.
+final class AnsweringGit: CommandRunner {
+    let steps: Recorder<String>
+    let answer: @Sendable (String) -> ExecResult
+
+    init(
+        _ steps: Recorder<String>,
+        _ answer: @escaping @Sendable (String) -> ExecResult = { _ in ExecResult(.exited(0)) }
+    ) {
+        self.steps = steps
+        self.answer = answer
+    }
+
+    func run(_ command: Command) async -> ExecResult {
+        let words = command.arguments
+        let step = words.drop { $0 != "update-ref" && $0 != "for-each-ref" }
+            .filter { !$0.hasPrefix("--") }.joined(separator: " ")
+        await MainActor.run { steps.record(step) }
+        return answer(step)
+    }
 }
 
 @MainActor
@@ -82,7 +111,7 @@ final class FlowFixture {
             progressEnded: { progressEnds.record(true) },
             ownReviews: { pr, login in
                 try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
-            }, seen: seen, now: { wall.now })
+            }, seen: seen, now: { wall.read() })
         self.writes = writes
         approver = ApproveFlow(
             store: store, github: client, writes: writes, viewer: { Self.viewer },
@@ -254,6 +283,26 @@ final class FlowFixture {
     func restart() async throws -> FlowFixture {
         await ended(store.close())
         return try await FlowFixture(earlier: folder)
+    }
+
+    // The same, but one field of the saved run of the PR now has a form this Bifrost doesn't know,
+    // as a later one could leave it. The run as it is in the file comes along.
+    func restartWithAnUnreadRun(git: (any CommandRunner)? = nil) async throws
+        -> (FlowFixture, JSONValue)
+    {
+        await ended(store.close())
+        var fields = try savedFields()
+        var run = try #require(fields["runs"]?.array?.first?.object)
+        run["sent"] = "twice"
+        fields["runs"] = [.object(run)]
+        try JSONEncoder().encode(JSONValue.object(fields)).write(to: layout.reviewFile(pr))
+        return (try await FlowFixture(earlier: folder, git: git), .object(run))
+    }
+
+    // What's in the file of the PR.
+    func savedFields() throws -> [String: JSONValue] {
+        let data = try Data(contentsOf: layout.reviewFile(pr))
+        return try #require(try JSONDecoder().decode(JSONValue.self, from: data).object)
     }
 
     func end() async {

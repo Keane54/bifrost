@@ -186,16 +186,6 @@ package final class ReviewWrites {
         return submission
     }
 
-    // A review of the mark is about to be checked and sent: keep its commit in the clone, before
-    // the read of the PR, so the write still comes right after that read. It goes on either way. A
-    // result from before the runs gets its run now, as the ref goes when what's saved of the PR
-    // goes.
-    package func keepCommit(_ mark: RecommendationMark, _ pr: PRKey) async {
-        guard let seen else { return }
-        if files[pr].run(of: mark) == nil { files.type(pr) { $0.add(ReviewRun(mark)) } }
-        await seen.keep(mark.headSHA, pr)
-    }
-
     // The review is about to go to GitHub as the account of the fresh read, on the commit. False
     // when its record isn't on disk, and then nothing may go: a crash would forget it. run is the
     // result it's made of. One from before the runs isn't saved until now, and without it nothing

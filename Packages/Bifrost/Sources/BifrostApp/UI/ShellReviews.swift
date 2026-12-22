@@ -580,6 +580,7 @@ package final class ReviewsParts {
             let setup = makeSetup(store, watcher: watcher)
             let client = client
             let seen = repos.map { SeenCommits(git: $0.git) }
+            seen?.tidy { [files = store.files] in files.mayHold($0) }
             let writes = ReviewWrites(
                 files: store.files, clock: clock,
                 progressEnded: { [weak watcher] in watcher?.refreshTimes() },
@@ -619,7 +620,7 @@ package final class ReviewsParts {
             watcher.answered = { [weak writes, files = store.files, now] answer in
                 answered(answer)
                 writes?.checkReviews()
-                for pr in files.tidy(now: now(), isGone: answer.isGone) { seen?.gone(pr) }
+                files.tidy(now: now(), isGone: answer.isGone)
             }
             settleConsents(store)
         case .failure(let failure):

@@ -195,13 +195,18 @@ and a commit ID, so it can't read as an option.
 The commit of a review you send gets a ref the same way, `refs/bifrost/seen/<number>/<commit>`. A
 fetch writes over Bifrost's one ref for a PR, so after a force-push nothing else would name the old
 head, and a comparison with your last review needs it. The merge bases of that moment are ancestors
-of the commit, so they stay with it, also when the target was rewritten. Bifrost makes the ref
-before it reads the PR for the send, for an approval from the row too, and gives git 10 seconds for
-it. If it can't be made, for example on a full disk, the review goes all the same. Git either writes
-the whole ref or none. If the clone no longer has the commit, git asks GitHub for it by its ID, and
-makes no ref when that fails. When GitHub has a newer review of yours, the older refs of that PR go,
-and the last one goes with what's saved of the PR (see "What's saved of your review"). Remove all
-clones takes them all. Nothing reads these refs yet.
+of the commit, so they stay with it, also when the target was rewritten. Bifrost makes the ref once
+GitHub has the review, for an approval from the row too, so nothing waits for it and a click that
+was refused, cancelled or cut off leaves none. If it can't be made, for example on a full disk or
+because Bifrost quit in that moment, the comparison shows everything. Git either writes the whole
+ref or none, and if the clone no longer has the commit, git asks GitHub for it by its ID.
+
+A new ref takes the older ones of that PR along. Each time Reviews starts, it also drops the refs of
+every PR that has nothing saved any more (see "What's saved of your review"), but not of one whose
+file Bifrost couldn't read, and Remove all clones takes them all. Nothing reads these refs yet. A
+ref only keeps a commit around and doesn't say that you reviewed it, as that's for your review on
+GitHub to say. None of Bifrost's own pushes sends a private ref, and nor does a plain `git push`,
+but somebody who mirrors the clone by hand (`git push --mirror`) sends all of them too.
 
 Each command also runs at a place, a `GitPlace`, and the place pins the repository that git uses.
 Bifrost works out every path from the Reviews folders and never reads it from a `.git` file,

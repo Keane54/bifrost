@@ -1404,12 +1404,12 @@ struct ShellReviewsTests {
         await h.end()
     }
 
-    // The commit you reviewed stays in the clone for as long as what's saved of the PR, and goes
-    // with it.
-    @Test(.tags(.realProcess)) func theReviewedCommitGoesWithWhatIsSaved() async throws {
+    // Each start drops the refs of the commits you reviewed on a PR with nothing saved any more. A
+    // PR whose file is there, was moved aside or is a later Bifrost's keeps its own.
+    @Test(.tags(.realProcess)) func aStartDropsTheRefsOfPRsWithNothingSaved() async throws {
         let h = try await Harness(sessions: true)
-        let pr = try #require(PRKey(text: "owner-a/repo-a#102"))
-        let clone = h.layout.clone(pr.repo).path(percentEncoded: false)
+        let repo = try #require(RepoName("owner-a/repo-a"))
+        let clone = h.layout.clone(repo).path(percentEncoded: false)
         try FileManager.default.createDirectory(atPath: clone, withIntermediateDirectories: true)
         func git(_ args: String...) async -> String {
             let command = Command(
@@ -1425,22 +1425,23 @@ struct ShellReviewsTests {
         _ = await git("init", "-q")
         let tree = await git("write-tree")
         let head = try #require(CommitID(await git("commit-tree", tree, "-m", "one")))
-        let ref = SeenRef(number: pr.number, commit: head).name
-        _ = await git("update-ref", ref, head.hex)
-        try await h.watch()
-        let files = try #require(h.parts.store).files
-        let mark = RecommendationMark(
-            value: .approve, why: "", headSHA: head, reviewID: nil, at: h.wall.date)
-        #expect(await files.save(pr) { $0.keep(ReviewRun(mark)) })
-        for days in [0.0, 29, 1] {
-            #expect(await git("rev-parse", "--verify", "-q", ref) == head.hex)
-            h.wall.date += days * 86_400
-            h.parts.run(.refresh)
-            await h.settle()
+        let files: [(Int, String?)] = [
+            (101, #"{"version": 1, "earlier": ["Mine."]}"#), (102, nil), (103, "{"),
+            (104, #"{"version": 99}"#), (105, #"{"version": 1}"#),
+        ]
+        for (number, text) in files {
+            _ = await git("update-ref", SeenRef(number: number, commit: head).name, head.hex)
+            guard let text else { continue }
+            let file = h.layout.reviewFile(try #require(PRKey(repo: repo, number: number)))
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
         }
-        #expect(files[pr].isEmpty)
+        try await h.watch()
         await h.parts.writes?.seen?.idle()
-        #expect(await git("for-each-ref", "refs/bifrost/seen/").isEmpty)
+        let left = await git("for-each-ref", "--format=%(refname)", "refs/bifrost/seen/")
+        let expected = [101, 103, 104].map { SeenRef(number: $0, commit: head).name }
+        #expect(left.split(separator: "\n").map(String.init) == expected)
         await h.end()
     }
 

@@ -42,7 +42,19 @@ package struct SeenRef: Sendable, Equatable {
 
     package var name: String { Self.prefix(number) + commit.hex }
 
-    package static func prefix(_ number: Int) -> String { "refs/bifrost/seen/\(number)/" }
+    // The ref with the name, or nil for another name.
+    package init?(name: some StringProtocol) {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 5, let number = Int(parts[3]), let commit = CommitID(String(parts[4]))
+        else { return nil }
+        self.init(number: number, commit: commit)
+        guard self.name == name else { return nil }
+    }
+
+    // The start of every such name, or of those of one PR.
+    package static func prefix(_ number: Int? = nil) -> String {
+        "refs/bifrost/seen/" + (number.map { "\($0)/" } ?? "")
+    }
 }
 
 // The target of a push: one commit to one branch of origin.
@@ -152,7 +164,8 @@ package enum GitCommand: Sendable, Equatable {
     // The same three for the commits you reviewed.
     case keepSeen(SeenRef)
     case dropSeen(SeenRef)
-    case seenRefs(number: Int)
+    // Of one PR, or of all of them.
+    case seenRefs(number: Int?)
 
     // The argv after the config items of RepoGit.
     package var arguments: [String] {

@@ -237,7 +237,6 @@ package final class FindingsFlow {
         try await writes.send(pr, event, busy: .busy, failed: failed) {
             () async throws(FindingsRefusal) -> SubmittedReview in
             let event = ReviewEvent(event)
-            await writes.keepCommit(mark, pr)
             let fresh = try await readFresh(pr, viewer: viewer)
             if let refusal = FindingsPlan.refusal(fresh, viewer: viewer, mark: mark) {
                 throw refusal

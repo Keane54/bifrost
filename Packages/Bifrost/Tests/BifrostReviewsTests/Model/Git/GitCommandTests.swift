@@ -325,6 +325,12 @@ struct GitCommandTests {
                     == same.arguments.map { $0.replacing("bifrost/held/", with: "bifrost/seen/") })
             #expect(!command.needsWorkTree && !command.isRefused)
         }
+        #expect(GitCommand.seenRefs(number: nil).arguments.last == "refs/bifrost/seen/")
+        // Only a name that Bifrost makes reads back as a ref.
+        #expect(SeenRef(name: seen.name) == seen)
+        for name in [held.name, seen.name + "/x", "refs/bifrost/seen/07/\(head)", "7/\(head)"] {
+            #expect(SeenRef(name: name) == nil)
+        }
     }
 
     @Test func theAncestorAndRevListFormsAreExact() throws {

@@ -86,6 +86,12 @@ package final class ReviewFiles {
         shut[pr] ?? (allShut ? .unreadable : nil)
     }
 
+    // False only when there's surely no file of the PR: with one that's shut or was moved aside, or
+    // a folder nobody could list, something of the PR may still be there.
+    package func mayHold(_ pr: PRKey) -> Bool {
+        !self[pr].isEmpty || shut(pr) != nil || movedAside[pr] != nil
+    }
+
     // Change what's saved of the PR now, and its file within a second.
     package func type(_ pr: PRKey, _ change: (inout SavedReview) -> Void) {
         guard apply(pr, change), shut(pr) == nil else { return }
@@ -113,10 +119,8 @@ package final class ReviewFiles {
     // A good poll came, and isGone says for a PR whether it has closed or left every list, or nil
     // when the poll can't tell. What's saved of a PR that has been gone for goneTime goes, unless
     // it holds a text you haven't sent or a review that may be on its way. Its file goes at the
-    // next start. The result is the PRs whose saved review went.
-    @discardableResult
-    package func tidy(now: Date, isGone: (PRKey) -> Bool?) -> [PRKey] {
-        var went: [PRKey] = []
+    // next start.
+    package func tidy(now: Date, isGone: (PRKey) -> Bool?) {
         for pr in prs where !self[pr].isEmpty {
             guard let gone = isGone(pr) else { continue }
             guard gone else {
@@ -129,10 +133,8 @@ package final class ReviewFiles {
             }
             if self[pr].isSpent, now.timeIntervalSince(since) >= Self.goneTime {
                 type(pr) { $0 = SavedReview() }
-                went.append(pr)
             }
         }
-        return went
     }
 
     // The wait of the typed text of the PR for its write, or nil. A test waits for it.
