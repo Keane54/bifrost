@@ -1,3 +1,17 @@
+// What the user made of an approval's optional permissions besides pressing Allow: the ones they
+// switched off, and the ones they'd turned off before and switched on again there.
+package struct PermissionChoice: Sendable, Equatable {
+    package var declined: Set<ModulePermission>
+    package var restored: Set<ModulePermission>
+
+    package init(
+        declined: Set<ModulePermission> = [], restored: Set<ModulePermission> = []
+    ) {
+        self.declined = declined
+        self.restored = restored
+    }
+}
+
 // What the user allowed for one module, kept in heimdall.json. allowed holds what the last Allow
 // gave and removed what the user turned off in Settings, which stays off through Reloads until
 // they turn it back on. A permission sits in one of the two at most. The unknown ones are the ids
@@ -34,14 +48,26 @@ package struct ModuleGrants: Codable, Sendable, Equatable {
             .sorted()
     }
 
-    // Allow gives exactly what the manifest asks for, apart from what the user removed. A grant
-    // the manifest has dropped goes, so it's asked again if a later version wants it back, and so
-    // does an unknown id it no longer asks for.
-    package mutating func allow(_ manifest: ModuleManifest) {
+    // Allow gives exactly what the manifest asks for, apart from what the user removed, or
+    // switched off in the approval, which counts as removed from then on. Only an optional
+    // permission has a switch there. A grant the manifest has dropped goes, so it's asked again if
+    // a later version wants it back, and so does an unknown id it no longer asks for.
+    package mutating func allow(
+        _ manifest: ModuleManifest, choice: PermissionChoice = PermissionChoice()
+    ) {
+        let optional = Set(manifest.permissions.filter(\.optional).map(\.permission))
+        removed.formUnion(choice.declined.intersection(optional))
+        removed.subtract(choice.restored.intersection(optional))
         allowed = Set(manifest.permissions.map(\.permission)).subtracting(removed)
         let asked = Set(manifest.unknownPermissions.map(\.id))
         unknownAllowed.formIntersection(asked)
         unknownRemoved.formIntersection(asked)
+    }
+
+    // Not now at a module's start: what the manifest asks for that the user hadn't answered counts
+    // as turned off, so it isn't asked again and Settings has a switch for it.
+    mutating func refuse(_ manifest: ModuleManifest) {
+        removed.formUnion(unapproved(in: manifest))
     }
 
     // A switch in Settings: off takes the permission away at once, and on gives it back, which

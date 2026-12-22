@@ -208,8 +208,9 @@ package final class InstalledModules {
             manifestSha256: prepared.files.manifestSha256, origin: .installed(prepared.source))
         let outcome = await core.ask(entry, kind: .install)
         if let refusal = taken(prepared, in: store) { return refusal }
+        let choice: PermissionChoice
         switch outcome {
-        case .allowed: break
+        case .allowed(let given): choice = given
         case .denied: return .notAllowed
         case .cancelled: return .cancelled
         }
@@ -237,7 +238,7 @@ package final class InstalledModules {
         // names it.
         let saved = await saveRecord(store.modules + [module], for: id, in: store) { [self] in
             modules = store.modules
-            core.allow(entry)
+            core.allow(entry, choice: choice)
         }
         guard saved else {
             // The file doesn't name the module, so it comes off the store's list again, if the
@@ -429,9 +430,10 @@ package final class InstalledModules {
             from: old.text, notes: prepared.notes, fromName: module.manifest.name)
         let outcome = await core.ask(entry, kind: .update, update: info)
         guard installed(id) == module else { return .cancelled }
+        let choice: PermissionChoice
         switch outcome {
-        case .allowed:
-            break
+        case .allowed(let given):
+            choice = given
         case .denied:
             // Not now keeps the old version. One that asks for more says so on the row, and one
             // that doesn't stays on offer.
@@ -469,7 +471,7 @@ package final class InstalledModules {
                 manifestSha256: prepared.files.manifestSha256,
                 codeSha256: prepared.files.codeSha256, folder: folder, installedAt: Self.now()),
             previous: module.current, tags: newest(tags))
-        guard await swapRecord(module, for: updated, in: store, allowing: entry) else {
+        guard await swapRecord(module, for: updated, in: store, allowing: (entry, choice)) else {
             return failed(.couldntSave, module)
         }
         updates[id] = .upToDate
@@ -531,13 +533,13 @@ package final class InstalledModules {
         let entry = ModuleEntry(
             manifest: files.manifest, folder: path, codeSha256: files.codeSha256,
             manifestSha256: files.manifestSha256, origin: .installed(module.source))
-        guard await core.ask(entry, kind: .reload) == .allowed, installed(id) == module else {
-            return .cancelled
-        }
+        guard case .allowed(let choice) = await core.ask(entry, kind: .reload),
+            installed(id) == module
+        else { return .cancelled }
         let back = InstalledModule(
             id: id, manifest: files.manifest, source: module.source, repoID: module.repoID,
             current: previous, previous: module.current, tags: module.tags)
-        guard await swapRecord(module, for: back, in: store, allowing: entry) else {
+        guard await swapRecord(module, for: back, in: store, allowing: (entry, choice)) else {
             return .couldntSave
         }
         updates[id] = offered(after: back, left: module.current.version)
@@ -838,17 +840,17 @@ package final class InstalledModules {
     }
 
     // Saves the record with the module's new form in place of the old, and once the file holds
-    // it shows it and gives the module what the user allowed in entry, when there's one. A save
+    // it shows it and gives the module what the user allowed, when they were asked. A save
     // that fails puts the old form back on the store's list, as the file still names it, and
     // leaves the new version's folder to the next open's tidy, as an install leaves its own.
     private func swapRecord(
         _ old: InstalledModule, for new: InstalledModule, in store: InstalledModuleStore,
-        allowing entry: ModuleEntry? = nil
+        allowing: (entry: ModuleEntry, choice: PermissionChoice)? = nil
     ) async -> Bool {
         let list = store.modules.map { $0.id == old.id ? new : $0 }
         let saved = await saveRecord(list, for: old.id, in: store) { [self] in
             modules = modules.map { $0.id == old.id ? new : $0 }
-            if let entry { core.allow(entry) }
+            if let allowing { core.allow(allowing.entry, choice: allowing.choice) }
         }
         guard saved else {
             // Only a save that began put the unsaved form on the store's list, so that's what this

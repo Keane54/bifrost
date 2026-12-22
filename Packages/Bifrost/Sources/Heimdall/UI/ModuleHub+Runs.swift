@@ -103,6 +103,20 @@ extension ModuleHub {
             await self?.launch(
                 session, ticket: ticket, module: module, read: read, hostPath: hostPath)
         }
+        if !module.sampleData { askAtStart(module) }
+    }
+
+    // Asks about any permission of the module the user has never answered, while it starts and runs
+    // without it. An Allow that changes what it holds starts a run that's going afresh, as a
+    // Reload's does, so the module finds out. Sample mode reaches nothing real, so it asks nothing.
+    private func askAtStart(_ module: ModuleEntry) {
+        guard let core else { return }
+        Task { [weak self] in
+            guard await core.askAtStart(module), let self, let session = self.sessions[module.id],
+                session.run != nil, let now = self.entry(module.id)
+            else { return }
+            self.startAgain(session, as: now)
+        }
     }
 
     private func launch(

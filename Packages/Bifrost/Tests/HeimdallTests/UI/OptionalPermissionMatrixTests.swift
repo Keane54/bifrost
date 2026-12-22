@@ -50,7 +50,7 @@ struct PermissionMatrixRow: Sendable, CustomTestStringConvertible {
     // The permissions the approval marks as unanswered, or nil when nothing's asked. An install
     // and an update always show, and an unknown one never does.
     var asked: Set<ModulePermission>? {
-        if refused || way == .start { return nil }
+        if refused { return nil }
         let new: Set<ModulePermission> = known && before == .none ? [.notify] : []
         return new.isEmpty && way != .install && way != .update ? nil : new
     }
@@ -210,6 +210,16 @@ struct OptionalPermissionMatrixTests {
             #expect(!rig.fake.started)
         } else {
             #expect(await waitUntil { rig.pids.count == 1 })
+        }
+        if row.way == .start, row.asked != nil {
+            #expect(await waitUntil { core.desk.current != nil })
+            guard let item = core.desk.current, case .approval(let approval) = item.kind else {
+                return
+            }
+            #expect(approval.new == row.asked && approval.kind == .askAgain)
+            #expect(core.record(id).grants.allowed.isEmpty)
+            core.desk.answer(true, item: item.id)
+            #expect(await waitUntil { rig.pids.count == 2 })
         }
         #expect(core.desk.current == nil)
         next.stopAll()

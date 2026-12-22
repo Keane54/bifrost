@@ -319,7 +319,7 @@ package final class ModuleHub {
             let outcome = await core.ask(module.entry, kind: .load)
             guard !isTaken(id, in: store) else { return .duplicate(id) }
             switch outcome {
-            case .allowed: core.allow(module.entry)
+            case .allowed(let choice): core.allow(module.entry, choice: choice)
             case .denied: return .notAllowed
             case .cancelled: return .cancelled
             }
@@ -424,8 +424,8 @@ package final class ModuleHub {
                 return .refused(refusal)
             }
             switch outcome {
-            case .allowed:
-                core.allow(module.entry)
+            case .allowed(let choice):
+                core.allow(module.entry, choice: choice)
             case .denied:
                 setProblem(id, .moreNotAllowed)
                 return .refused(.moreNotAllowed)

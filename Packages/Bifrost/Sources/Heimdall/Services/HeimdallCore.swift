@@ -311,8 +311,8 @@ package final class HeimdallCore {
     // when there was nothing to ask, gives the module exactly what its manifest asks for, apart
     // from what they removed.
     package func approve(_ entry: ModuleEntry, kind: ApprovalRequest.Kind) async -> Bool {
-        guard await ask(entry, kind: kind) == .allowed else { return false }
-        allow(entry)
+        guard case .allowed(let choice) = await ask(entry, kind: kind) else { return false }
+        allow(entry, choice: choice)
         return true
     }
 
@@ -327,17 +327,19 @@ package final class HeimdallCore {
     // too, so nothing's added or replaced after Developer mode went off. An installed module
     // asks whatever Developer mode is. An install and an update always go on the desk, even when
     // nothing's new, so the user sees what's going in (user decisions, 2026-12-07), and an update
-    // carries the version it replaces and the release's notes.
+    // carries the version it replaces and the release's notes. What the module's start still
+    // asks goes, as this is about the version that takes over from it.
     func ask(
         _ entry: ModuleEntry, kind: ApprovalRequest.Kind, update: UpdateInfo? = nil
     ) async -> ApprovalOutcome {
         let manifest = entry.manifest
         let store = await openedStore()
         guard !stopped, canAsk(entry.origin) else { return .cancelled }
+        desk.dropStartAsk(of: manifest.id)
         let unapproved = store.record(manifest.id)
             .unapproved(in: manifest, standardCap: limits.dailyCap)
         let alwaysAsks = kind == .install || kind == .update
-        guard alwaysAsks || !unapproved.isEmpty else { return .allowed }
+        guard alwaysAsks || !unapproved.isEmpty else { return .allowed(PermissionChoice()) }
         return await desk.outcome(
             of: approval(entry, new: Set(unapproved), kind: kind, update: update))
     }
@@ -346,6 +348,43 @@ package final class HeimdallCore {
     // marks New, or nothing until heimdall.json is open.
     func unapproved(in manifest: ModuleManifest) -> [ModulePermission] {
         store?.record(manifest.id).unapproved(in: manifest, standardCap: limits.dailyCap) ?? []
+    }
+
+    // What a real run of the module asks as it starts, when its manifest has permissions the user
+    // has never answered: ones the Bifrost that allowed it didn't know, or all of them when there's
+    // no saved answer. The run goes on meanwhile and is refused each of those, as nothing's given
+    // before an Allow. Not now turns them off, so they aren't asked again and Settings has their
+    // switches. A higher cap or a new host alone isn't asked here, as the module keeps the ones it
+    // was allowed. An ask Bifrost cancels, or that's still waiting as Bifrost quits, answers
+    // nothing, so the next start asks again. True when the Allow changed what the module holds,
+    // so the hub can start it afresh.
+    func askAtStart(_ module: ModuleEntry) async -> Bool {
+        let (id, manifest) = (module.id, module.manifest)
+        let store = await openedStore()
+        let mayAsk = { [self] in
+            !stopped && forgetting[id] == nil && canAsk(module.origin)
+                && listed(id)?.manifest == manifest
+        }
+        let grants = store.record(id).grants
+        guard mayAsk(), !desk.asksAtStart(id), !grants.unapproved(in: manifest).isEmpty else {
+            return false
+        }
+        let outcome = await desk.outcome(
+            of: approval(
+                module, new: Set(unapproved(in: manifest)),
+                kind: grants.allowed.isEmpty ? .askAgain : .newPermissions))
+        guard mayAsk() else { return false }
+        switch outcome {
+        case .allowed(let choice):
+            let had = store.record(id).grants.allowed
+            allow(module, choice: choice)
+            return store.record(id).grants.allowed != had
+        case .denied:
+            update(id) { $0.grants.refuse(manifest) }
+            return false
+        case .cancelled:
+            return false
+        }
     }
 
     // The write half of approve. The job suggestion the approval showed is what the user allowed
@@ -360,27 +399,21 @@ package final class HeimdallCore {
     // Load, Reload, install and update comes through here, and a module whose user cancelled the
     // picker shouldn't see it again at each Reload. A module that no longer has slack-read loses
     // a picker that's still on the desk, and one that no longer has open-links its link confirm.
-    // A manifest that drops a permission takes it from a module that held it just as its switch
-    // does, so each service hears the module lost it, which for slack-read stops the reader for it
-    // and offers to clear what it stored, and a later one that asks for that again takes the offer
-    // away, as the switch turned back on does.
-    func allow(_ module: ModuleEntry) {
+    // A manifest that drops a permission, or a switch the user turned off in the approval, takes
+    // it from a module that held it just as the switch in Settings does (lost), so each service
+    // hears so, which for slack-read stops the reader for it and offers to clear what it stored,
+    // and a later one that asks for that again takes the offer away, as the switch turned back on
+    // does.
+    func allow(_ module: ModuleEntry, choice: PermissionChoice = PermissionChoice()) {
         let manifest = module.manifest
         let id = manifest.id
         let reads = manifest.permissions.contains { $0.permission == .slackRead }
         whenOpen { [weak self] store in
             guard let self else { return }
             let had = store.record(id).grants.allowed
-            let told = {
-                let now = store.record(id).grants.allowed
-                if !now.contains(.openLinks) { self.desk.drop(module: id, only: .link) }
-                if !now.contains(.slackRead) { self.desk.drop(module: id, only: .channels) }
-                for permission in had.subtracting(now).sorted() {
-                    self.tellRevoked(permission, modules: [id])
-                }
-            }
+            let told = { self.lost(had.subtracting(store.record(id).grants.allowed), module: id) }
             update(id, told: told) { record in
-                record.grants.allow(manifest)
+                record.grants.allow(manifest, choice: choice)
                 if !record.grants.removed.contains(.jobs) { record.suggests = manifest.suggests }
                 if !record.grants.removed.contains(.openLinks) {
                     record.hosts = manifest.linkHosts
@@ -483,23 +516,14 @@ package final class HeimdallCore {
     // permission marked New, and only Allow turns it back on, as only the user's Allow in
     // Heimdall's panel ever gives a module a permission. llm-jobs-auto turned on lets a waiting
     // job start at once. A second On for the same switch while it still asks gives back the ask
-    // that's waiting, and On for a dev module while Developer mode is off asks nothing.
+    // that's waiting, On for one the module's start is asking about already asks nothing more, and
+    // nor does On for a dev module while Developer mode is off.
     @discardableResult
     package func setPermission(_ permission: ModulePermission, on: Bool, module id: String)
         -> Task<Void, Never>
     {
         guard on else {
-            let told = {
-                switch permission {
-                case .discuss: self.desk.drop(module: id, only: .discuss)
-                case .slackRead: self.desk.drop(module: id, only: .channels)
-                case .openLinks: self.desk.drop(module: id, only: .link)
-                case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto:
-                    break
-                }
-                self.tellRevoked(permission, modules: [id])
-                if permission == .slackRead { self.tell(id, self.channels(of: id)) }
-            }
+            let told = { self.lost([permission], module: id) }
             if store == nil {
                 change(id) { $0.grants.set(permission, on: false) }
                 told()
@@ -510,6 +534,9 @@ package final class HeimdallCore {
         }
         let key = SwitchOn(module: id, permission: permission)
         if let asking = switchingOn[key] { return asking }
+        if desk.asksAtStart(id), store?.record(id).grants.removed.contains(permission) == false {
+            return Task {}
+        }
         let asking = Task {
             await turnOn(permission, module: id)
             switchingOn[key] = nil
@@ -724,7 +751,9 @@ package final class HeimdallCore {
             jobs: jobs ? JobTerms(manifest.suggests, standardCap: limits.dailyCap) : nil,
             version: versioned ? manifest.version.text : nil, fromVersion: update?.from,
             notes: update?.notes, slackConnected: reads ? isSlackConnected : nil,
-            fromName: update?.fromName)
+            fromName: update?.fromName,
+            refused: Set(manifest.permissions.filter(\.optional).map(\.permission))
+                .intersection(store?.record(manifest.id).grants.removed ?? []))
     }
 
     // Puts the module's channel picker on the desk, ticked with the channels it reads now, unless
@@ -774,6 +803,22 @@ package final class HeimdallCore {
         else { return nil }
         return LinkRule.slackURL(
             teamURL: connection.teamURL, channel: channel, ts: ts, thread: thread)
+    }
+
+    // Everything that follows from a module losing permissions, whether through a switch in
+    // Settings, one in an approval or a manifest that no longer asks: what it has on the desk for
+    // each goes, each service hears once, and for slack-read the module hears its channels went.
+    private func lost(_ permissions: Set<ModulePermission>, module id: String) {
+        for permission in permissions.sorted() {
+            switch permission {
+            case .discuss: desk.drop(module: id, only: .discuss)
+            case .slackRead: desk.drop(module: id, only: .channels)
+            case .openLinks: desk.drop(module: id, only: .link)
+            case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto: break
+            }
+            tellRevoked(permission, modules: [id])
+            if permission == .slackRead { tell(id, channels(of: id)) }
+        }
     }
 
     // Tells each service the modules lost the permission, once its grant's change is made, or
