@@ -120,6 +120,14 @@ package actor SlackReader {
             "Slack: \(method.rawValue) is waiting \(whole) s, as Slack asked Bifrost to slow down."
     }
 
+    // Why a channel the user expects isn't in the picker, as a count with no names or ids. The
+    // list is kept 10 minutes, so this goes out no more often than that.
+    static func unprovenLine(_ count: Int) -> String {
+        let (channels, they) = count == 1 ? ("channel", "it's") : ("channels", "they're")
+        return "Slack: left \(count) \(channels) out of the list, "
+            + "as Slack didn't say if \(they) public."
+    }
+
     // What a fetch is for, which a second ask for the same thing joins.
     private enum Key: Hashable, Sendable {
         case channel(String)
@@ -273,7 +281,7 @@ package actor SlackReader {
     func history(
         _ channel: String, limit: Int, for module: String, seen: ReaderMark
     ) async -> Result<SlackPage, SlackProblem> {
-        guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
+        guard SlackEligibility.mayRead(channel) else { return .failure(.slack("bad_channel")) }
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
         sweep()
@@ -310,7 +318,7 @@ package actor SlackReader {
     func thread(
         _ channel: String, ts: String, for module: String, seen: ReaderMark
     ) async -> Result<SlackPage, SlackProblem> {
-        guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
+        guard SlackEligibility.mayRead(channel) else { return .failure(.slack("bad_channel")) }
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
         sweep()
@@ -379,7 +387,9 @@ package actor SlackReader {
     func names(_ ids: [String], for module: String, seen: ReaderMark) async
         -> Result<[SlackChannel], SlackProblem>
     {
-        guard ids.allSatisfy(SlackIDs.isChannel) else { return .failure(.slack("bad_channel")) }
+        guard ids.allSatisfy(SlackEligibility.mayRead) else {
+            return .failure(.slack("bad_channel"))
+        }
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, nil) { return .failure(why) }
         sweep()
@@ -934,6 +944,7 @@ package actor SlackReader {
     private func readList(_ fetch: Fetch, _ budget: SlackBudget) async {
         var found: [SlackChannel] = []
         var ids = Set<String>()
+        var unproven = 0
         var cursor: String?
         var pages = 0
         while pages < Self.listPages {
@@ -963,10 +974,12 @@ package actor SlackReader {
                 pages += 1
                 let new = read.channels.filter { ids.insert($0.id).inserted }
                 found += new
+                unproven += read.unproven
                 cursor = read.cursor
             }
             if cursor == nil { break }
         }
+        if unproven > 0 { log(Self.unprovenLine(unproven)) }
         let at = elapsed()
         list = Known(value: found, at: at)
         for channel in found { names[channel.id] = Known(value: channel, at: at) }

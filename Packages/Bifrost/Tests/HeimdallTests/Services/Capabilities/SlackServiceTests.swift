@@ -706,8 +706,8 @@ struct SlackServiceTests {
         let kelvin = "U0123ABC\u{212A}"
         #expect(SlackIDs.isUser("U0123ABCK"))
         #expect(!SlackIDs.isUser(kelvin))
-        #expect(!SlackIDs.isChannel("C0123ABC\u{212A}"))
-        #expect(!SlackIDs.isChannel("C0123ABCD\u{301}"))
+        #expect(!SlackIDs.isConversation("C0123ABC\u{212A}"))
+        #expect(!SlackIDs.isConversation("C0123ABCD\u{301}"))
         #expect(!SlackIDs.isTimestamp("176510160\u{FF10}.000100"))
         let args = WireValue.object(["id": .string(kelvin)])
         #expect(SlackCall.parse(.user, args: args, limits: .standard) == .failure(.badInput))

@@ -1308,8 +1308,12 @@ tokens go into the keychain, and only then does `slack.json` name the workspace
 
 Bifrost never reads or sends a direct message. Its scopes don't cover them, every channel id has to
 be a `C` id before any request goes out, and the reader asks `conversations.list` for public
-channels only and drops any channel Slack marks as private, a direct message or a group, though
-the scopes are the real barrier. Bifrost never holds a client secret either.
+channels only and takes one only on Slack's word that it's public (`SlackEligibility`):
+`is_private` and `is_mpim` both there and false, `is_im` and `is_group` not true, and `is_channel`
+not false. The scopes are the real barrier. When a list has channels left out only because Slack
+didn't send `is_private` or `is_mpim`, the Event log says "Slack: left \<n\> channels out of the
+list, as Slack didn't say if they're public." with no names. Bifrost never holds a client secret
+either.
 
 The sign-in goes through Bifrost's own Slack app, which anyone can connect with one Allow, or
 through an app you've made for your workspace, once you've given its client ID under "Use your own
