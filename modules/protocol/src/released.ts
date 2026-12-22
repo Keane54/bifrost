@@ -26,8 +26,10 @@ import {
   readEntry,
   readLock,
   sameEntry,
+  uiGrowth,
 } from './lock.ts'
 import type { Releases } from './releases.ts'
+import { uiCanGrow } from './ui.ts'
 
 export const releasedFolder = 'released'
 
@@ -314,10 +316,15 @@ export function releasedBreaches(
     ...Object.entries(released.capabilities).flatMap(([name, list]) => {
       const is = Object.hasOwn(now.capabilities, name) ? now.capabilities[name] : undefined
       if (is !== undefined) {
-        return against(name, list, was => [
-          ...entryNarrowing(was, is),
-          ...openedEnums(was.surface, is.surface),
-        ])
+        // What's new in ui is new to the newest release, whatever the ones before it had.
+        const held = name === 'ui' && !uiCanGrow ? list.slice(-1) : []
+        return [
+          ...against(name, list, was => [
+            ...entryNarrowing(was, is),
+            ...openedEnums(was.surface, is.surface),
+          ]),
+          ...against(name, held, was => uiGrowth(was, is)),
+        ]
       }
       // It goes from core.json, so that's the file to edit.
       return against(name, list, () => [`the capability ${name} is gone`]).map(each => ({

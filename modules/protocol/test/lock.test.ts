@@ -35,7 +35,7 @@ import {
 } from '../src/lock.ts'
 import { OutputError } from '../src/outputs.ts'
 import type { EntryPlan } from '../src/plan.ts'
-import { stepSummary, summaryLines } from '../src/plan.ts'
+import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
 import type { RunOptions } from '../src/run.ts'
 import { run, seedSha256, writeAll } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
@@ -943,7 +943,7 @@ test('aLowerTargetLimitIsRefused', () => {
 })
 
 // A module may handle each value an answer's enum had and nothing else, so an enum an answer can
-// give, however deep, gains no value, while one only args take can.
+// give, however deep, gains no value.
 test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
   // NoteState is Note's state, and notes.list answers a list of Note.
   refused(
@@ -980,29 +980,46 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
         "can give, so an installed module could meet a value it doesn't know",
     ],
   )
+})
 
-  // An enum only an arg takes can take more, as every old call still sends a value it knows.
-  const withMood = changed('notes', spec => {
-    spec.enums.NoteMood = ['calm', 'busy']
+// A Bifrost from before the value turns down a call that sends it, and a module can't ask which
+// values one takes, as it can for an arg, so what's new has to come as an arg of its own. An enum
+// only args take keeps the values it had once a release has it, however the arg names it.
+test('aNewValueInAnEnumAnArgTakesIsRefused', () => {
+  const line = (name: string) =>
+    `the enum ${name} gained the value away, which an arg takes, so an older Bifrost would turn ` +
+    'down a call that sends it. Add an optional arg for it instead, as a module can ask for that'
+  const gains = (add: (spec: Loose) => void) => {
+    const withMood = changed('notes', spec => {
+      spec.enums.NoteMood = ['calm', 'busy']
+      add(spec)
+    })
+    const base = planShipped(locked, withMood).lock
+    const wider = changed('notes', spec => spec.enums.NoteMood.push('away'), withMood)
+    return { shipped: planShipped(base, wider), unreleased: planLock(base, wider) }
+  }
+  const direct = gains(spec => {
     spec.calls['notes.write'].args.mood = { type: 'NoteMood', optional: true }
   })
-  const moodBase = planShipped(locked, withMood).lock
-  const wider = planShipped(
-    moodBase,
-    changed(
-      'notes',
-      spec => {
-        spec.enums.NoteMood.push('away')
-      },
-      withMood,
-    ),
-  )
-  assert.deepEqual(wider.breaches, [])
-  assert.equal(wider.lock.capabilities.notes.revision, moodBase.capabilities.notes.revision + 1)
-  assert.equal(
-    wider.lock.capabilities.notes.introduced.enums.NoteMood.away,
-    moodBase.capabilities.notes.revision + 1,
-  )
+  assert.deepEqual(direct.shipped.breaches, [`capabilities/notes.json: ${line('NoteMood')}`])
+  // Before a release only a person has to look at it.
+  assert.deepEqual(direct.unreleased.breaches, [])
+  assert.deepEqual(direct.unreleased.entries.find(entry => entry.name === 'notes')?.review, [
+    `unreleased: ${line('NoteMood')}`,
+  ])
+  const listed = gains(spec => {
+    spec.calls['notes.write'].args.moods = { list: 'NoteMood', most: 3, optional: true }
+  })
+  assert.deepEqual(listed.shipped.breaches, [`capabilities/notes.json: ${line('NoteMood')}`])
+  // One an answer gives as well is refused once, for the answer.
+  const both = gains(spec => {
+    spec.calls['notes.write'].args.mood = { type: 'NoteMood', optional: true }
+    spec.types.Note.fields.mood = 'NoteMood'
+  })
+  assert.equal(both.shipped.breaches.length, 1)
+  assert.match(both.shipped.breaches[0], /which an answer can give/)
+  // One nothing names yet can still take more.
+  assert.deepEqual(gains(() => {}).shipped.breaches, [])
 })
 
 // An answer reaches an enum through a nullable, a map's values or a oneOf's types as well as

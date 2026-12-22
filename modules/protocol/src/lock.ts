@@ -50,6 +50,7 @@ import {
   uiLimits,
   uiNarrowing,
   uiSurface,
+  uiWider,
   unorderedUI,
 } from './ui.ts'
 
@@ -1021,19 +1022,31 @@ function narrowing(old: Surface, now: Surface): string[] {
   }
   // An installed module may handle each value an answer's enum had and nothing else, so an enum
   // an answer can give, directly or through a type, a list or a map, keeps the values it had and
-  // gains none, unless it was open, which told a module to expect one it doesn't know. One only
-  // args take can take more, as every old call still sends a value it knows.
+  // gains none, unless it was open, which told a module to expect one it doesn't know. One an arg
+  // takes gains none either, as a Bifrost from before the value turns down a call that sends it and
+  // a module can't ask which values one takes. No arg takes an open one (check.ts).
   const wasOpen = old.openEnums ?? []
   for (const name of gone(wasOpen, now.openEnums ?? [])) {
     if (Object.hasOwn(now.enums, name)) lines.push(`the enum ${name} was open and is closed now`)
   }
-  const answered = reached(old, answers(old)).enums
-  for (const name of [...answered].filter(each => !wasOpen.includes(each))) {
-    const known = old.enums[name] ?? []
-    for (const value of (now.enums[name] ?? []).filter(each => !known.includes(each))) {
+  const gained = (name: string) =>
+    (now.enums[name] ?? []).filter(value => !(old.enums[name] ?? []).includes(value))
+  const answered = [...reached(old, answers(old)).enums].filter(name => !wasOpen.includes(name))
+  for (const name of answered) {
+    for (const value of gained(name)) {
       lines.push(
         `the enum ${name} gained the value ${value}, which an answer can give, so an ` +
           "installed module could meet a value it doesn't know",
+      )
+    }
+  }
+  const sent = reached(old, argForms(old)).enums
+  for (const name of [...sent].filter(each => ![...wasOpen, ...answered].includes(each))) {
+    for (const value of gained(name)) {
+      lines.push(
+        `the enum ${name} gained the value ${value}, which an arg takes, so an older Bifrost ` +
+          'would turn down a call that sends it. Add an optional arg for it instead, as a module ' +
+          'can ask for that',
       )
     }
   }
@@ -1042,9 +1055,7 @@ function narrowing(old: Surface, now: Surface): string[] {
   // be refused. A type only args take can take more than it did in a field, but never less,
   // while any other type keeps each field's shape and the value of each limit it names, as a
   // module reads it.
-  const calls = Object.values(now.calls)
-  const argForms = calls.flatMap(call => Object.values(call.args).map(arg => arg.form))
-  const argTypes = reached(now, argForms).types
+  const argTypes = reached(now, argForms(now)).types
   const answerTypes = reached(now, answers(now)).types
   for (const [type, fields] of Object.entries(old.types)) {
     const kept = now.types[type]
@@ -1567,6 +1578,33 @@ export function changes(
 }
 
 const answers = (surface: Surface): Json[] => Object.values(surface.calls).map(call => call.answer)
+
+const argForms = (surface: Surface): Json[] =>
+  Object.values(surface.calls).flatMap(call => Object.values(call.args).map(arg => arg.form))
+
+// Each thing ui has now that the contract a release shipped hasn't, or that allows more than it
+// did, which can't come in while uiCanGrow is false. What a change takes away is entryNarrowing's.
+export function uiGrowth(
+  old: Pick<LockEntry, 'surface' | 'policy'>,
+  now: Pick<LockEntry, 'surface' | 'policy'>,
+): string[] {
+  const itemsOf = (entry: typeof old) =>
+    capabilityItems(entry.surface, Object.keys(entry.policy.limits))
+  const had = new Set(itemsOf(old).map(itemKey))
+  return [
+    ...itemsOf(now)
+      .filter(item => !had.has(itemKey(item)))
+      .map(item => `${itemText(item)} is new`),
+    ...changes(old.surface, old.policy, now.surface, now.policy).filter(
+      line => !/ (decreased|narrowed) from /.test(line),
+    ),
+    ...uiWider(old.surface, now.surface),
+  ].map(
+    line =>
+      `${line}, but ui can't grow once it's shipped until a build can tell which Bifrosts have ` +
+      "what's new",
+  )
+}
 
 // The types and the enums the forms use, through the fields of each type, lists, nullables, maps
 // and oneOfs, as the surface has them.
