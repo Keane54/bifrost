@@ -1734,9 +1734,14 @@ function destructured(node: Node): { readonly property: string; readonly value: 
 class Running {
   readonly #files: ReadonlySet<string>
   readonly #references: (name: Node) => readonly Node[]
-  // The answer for each declaration, false while it's being worked out, so a pair of functions
-  // that only name each other don't keep each other running.
-  readonly #known = new Map<string, boolean>()
+  // The declarations that are used and the ones that aren't. A yes is certain once it's found. A no
+  // can come from a pair of functions that name each other and are still being worked out, so it's
+  // only kept once the question that began it all is answered no, when it holds for every
+  // declaration that was asked about on the way.
+  readonly #yes = new Set<string>()
+  readonly #no = new Set<string>()
+  // The declarations asked about for the question being answered, null between questions.
+  #asked: Set<string> | null = null
 
   constructor(files: ReadonlySet<string>, references: (name: Node) => readonly Node[]) {
     this.#files = files
@@ -1767,15 +1772,30 @@ class Running {
     const { name } = declaration as Node & { readonly name?: Node }
     if (name === undefined || !isIdentifier(name)) return false
     const key = `${sourceOf(name).fileName}\0${name.pos}`
-    const known = this.#known.get(key)
-    if (known !== undefined) return known
-    this.#known.set(key, false)
-    const used = this.#references(name).some(
-      each => !sameNode(each, name) && isValueUse(each) && this.runs(each),
-    )
-    this.#known.set(key, used)
-    return used
+    if (this.#yes.has(key)) return true
+    if (this.#no.has(key) || this.#asked?.has(key)) return false
+    const first = this.#asked === null
+    const asked = this.#asked ?? new Set()
+    this.#asked = asked.add(key)
+    try {
+      const used = this.#references(name).some(
+        each =>
+          !sameNode(each, name) && isValueUse(each) && !isDefaultExport(each) && this.runs(each),
+      )
+      if (used) this.#yes.add(key)
+      else if (first) for (const each of asked) this.#no.add(each)
+      return used
+    } finally {
+      if (first) this.#asked = null
+    }
   }
+}
+
+// Whether a name is all there is to an export default, which only passes it on, so whoever imports
+// it is what uses it.
+function isDefaultExport(name: Node): boolean {
+  const { parent } = name
+  return parent !== undefined && isExportAssignment(parent) && !parent.isExportEquals
 }
 
 const isClass = (node: Node) => isClassDeclaration(node) || isClassExpression(node)
