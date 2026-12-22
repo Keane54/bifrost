@@ -33,8 +33,7 @@ package struct ReviewOutcome: Sendable, Equatable {
         self.findings = findings
     }
 
-    // The findings of a draft review: the bug and minor findings. A nit never goes to GitHub in
-    // a round.
+    // The findings that start in the review: the bug and minor findings.
     package var draftFindings: [Finding] { findings.filter { $0.kind != .nit } }
 }
 
@@ -228,13 +227,12 @@ package enum ReviewResult {
     }
 
     // GitHub refuses a review body that is longer than maxReviewBody, so the summary with the
-    // findings that move into it must fit. An Approve posts nothing in a round, so it has no such
-    // check.
+    // findings that move into it must fit. An Approve has no summary, so it has no such check.
     private static func fitsGitHub(_ outcome: ReviewOutcome) throws(ResultRefusal)
         -> ReviewOutcome
     {
         if outcome.recommendation != .approve,
-            PendingReviewPlan.place(outcome).summary.utf16.count > maxReviewBody
+            PlacedReview(outcome).summary.utf16.count > maxReviewBody
         {
             throw ResultRefusal(
                 "the summary with the moved comments is longer than \(count(maxReviewBody)) "

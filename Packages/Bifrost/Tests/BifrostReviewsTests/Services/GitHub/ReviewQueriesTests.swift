@@ -123,14 +123,4 @@ struct ReviewQueriesTests {
                 try ReviewData.pr(), viewer: "user-v", on: GitHubClient(access: github))
         }
     }
-
-    // The fresh read of a review names it in a variable.
-    @Test func theReadOfAReviewNamesItInAVariable() async throws {
-        let answer = Data(#"{"data":{"node":{"state":"PENDING","viewerDidAuthor":true}}}"#.utf8)
-        let github = PagedGitHub(pages: [ReviewQueries.reviewName: [answer]])
-        let now = try await ReviewQueries.review(
-            try ReviewData.node("PRR_mine"), on: GitHubClient(access: github))
-        #expect(now.pending && now.ownedByViewer)
-        #expect(github.queries.first?.variables == ["id": .string("PRR_mine")])
-    }
 }

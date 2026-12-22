@@ -43,8 +43,8 @@
 # - run Reviews against the fake gh and a local bare repository of the test home, with the
 #   automatic rounds off: Watch GitHub on through the test port shows the My PRs row, a review
 #   request that comes after the first turn-on flashes, Pause stops the flash, and Review runs a
-#   round in a bifrost-test- session of the fake claude. Its result gives one pending review with
-#   no event in gh-writes.jsonl, no other write, and a Draft ready row;
+#   round in a bifrost-test- session of the fake claude. Its result is saved in the test home and
+#   gives a Draft ready row, with no write in gh-writes.jsonl;
 # - run the session actions through the test port and the action runner, with the fake claude
 #   commands: a send of hello types into the fake attach of the fixture session, Rename with a
 #   name sets the local name in registry.json, New session in a session folder of the test home
@@ -710,8 +710,8 @@ echo "a key patch with a conflict was refused, and settings.json did not change"
 # so no git command reaches the network. The fixture PR 7 asks the user of the poll for a review,
 # and PR 8 is a PR of that user, both in smoke-owner/smoke-repo. The bare repository has the base
 # branch main and the head of PR 7 at refs/pull/7/head, as on GitHub. The fake gh answers the poll,
-# the read of the PR and the one write of a round from the files of the test home, and it records
-# each write in gh-writes.jsonl.
+# the read of the PR and a write from the files of the test home, and it records each write in
+# gh-writes.jsonl.
 reviews_fixtures="$here/smoke-fixtures/reviews"
 remote="$home/git-remotes/smoke-owner/smoke-repo.git"
 work="$home/reviews-work"
@@ -820,15 +820,10 @@ answer=$(request "{\"op\":\"reviews\",\"action\":\"pause\",\"pr\":\"$pr8\"}")
 echo "Pause stopped the flash of PR 7, and PR 8 has no Pause"
 
 # Review runs a review round: the clone, the read of the PR, the input folder, the review session
-# of the fake claude, the check of its result and one pending review. The write moves the next
-# poll answer in place, so the poll at the end of the round shows the pending review of the user,
-# and the row shows Claude's draft.
-{ cp "$poll" "$home/fake-reviews-poll-next.json" &&
-    plutil -replace data.toReview.nodes.0.pendingReviews.nodes -json '[{"id":"PRR_smokeDraft1"}]' \
-        "$home/fake-reviews-poll-next.json"; } || fail "cannot write the poll after the write"
+# of the fake claude and the check of its result, which stays on this Mac.
 answer=$(request "{\"op\":\"reviews\",\"action\":\"review\",\"pr\":\"$pr7\"}")
 [ "$answer" = '{"ok":true}' ] || fail "the test port gave \"$answer\" for the review of PR 7"
-wait_for_rows 120 "the draft of the review round of PR 7" \
+wait_for_rows 120 "the result of the review round of PR 7" \
     "$(review_row false false "$pr7" 'Draft ready' toReview),$mine_row"
 review_start='^--bg --restricted --strict-mcp-config --tools Read Glob Grep Write Skill .* '
 review_start="$review_start--name bifrost-test-smoke-repo-7-review "
@@ -838,13 +833,15 @@ grep -q -E "$review_start" "$calls" ||
 [ -f "$clone/.bifrost-io/7/result.json" ] || fail "the review session wrote no result.json"
 echo "Review ran a round in the review session bifrost-test-smoke-repo-7-review"
 
-# The round wrote one pending review with no event, so it stays pending, and nothing else.
-expected='{"args":["api","--method","POST","repos/smoke-owner/smoke-repo/pulls/7/reviews",'
-expected="$expected\"--input\",\"-\"],\"input\":{\"body\":\"The change reads well. One question"
-expected="$expected on the empty notes file.\",\"commit_id\":\"$head_sha\"}}"
-[ "$(cat "$home/gh-writes.jsonl" 2>/dev/null)" = "$expected" ] ||
-    fail "gh-writes.jsonl does not hold only the pending review: $(cat "$home/gh-writes.jsonl")"
-echo "gh-writes.jsonl holds one pending review with no event, and no other write"
+# The round saved its result, and wrote nothing to GitHub.
+review_file="$home/.bifrost/reviews/prs/smoke-owner/smoke-repo/7.json"
+summary=$(/usr/bin/plutil -extract runs.0.summary raw -o - "$review_file" 2>/dev/null) ||
+    fail "$review_file has no result of the review round"
+[ "$summary" = "The change reads well. One question on the empty notes file." ] ||
+    fail "$review_file has the summary \"$summary\""
+[ ! -e "$home/gh-writes.jsonl" ] ||
+    fail "a review round wrote to GitHub: $(cat "$home/gh-writes.jsonl")"
+echo "the review round saved its result on this Mac and wrote nothing to GitHub"
 
 # The automatic rounds stay off: the setting is off, and the store has no consent.
 auto_fix=$(/usr/bin/plutil -extract reviewsAutoFix raw -o - "$settings_file" 2>/dev/null) ||

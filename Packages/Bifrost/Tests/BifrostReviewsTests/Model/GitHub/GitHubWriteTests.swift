@@ -10,18 +10,16 @@ import Testing
 
 private let head = "f7698d38614ba22b41f996fab73124361d2fe389"
 
-// The 13 mutations that Bifrost may send. Only the Merge button's write, with the click of the
-// user, merges.
+// The 8 mutations that Bifrost may send. Only the Merge button's write, with the click of the user,
+// merges.
 private let allowed: Set<String> = [
-    "addPullRequestReviewThread", "updatePullRequestReview", "addPullRequestReviewThreadReply",
-    "resolveReviewThread", "addComment", "requestReviews", "createCommitOnBranch",
-    "addPullRequestReview", "submitPullRequestReview", "updatePullRequestReviewComment",
-    "deletePullRequestReviewComment", "deletePullRequestReview", "mergePullRequest",
+    "addPullRequestReviewThreadReply", "resolveReviewThread", "addComment", "requestReviews",
+    "createCommitOnBranch", "addPullRequestReview", "deletePullRequestReview", "mergePullRequest",
 ]
 
 // The mutations that Bifrost never sends: they merge in another way (auto-merge, the merge queue,
 // a branch merge or a revert), dismiss, unresolve, close, reopen or edit a PR, a ref or the
-// comment of another person.
+// comment of another person, or they add to, edit or submit a pending review.
 private let never: Set<String> = [
     "dismissPullRequestReview", "enablePullRequestAutoMerge", "enqueuePullRequest", "mergeBranch",
     "revertPullRequest",
@@ -29,11 +27,12 @@ private let never: Set<String> = [
     "closePullRequest", "reopenPullRequest", "updatePullRequest", "updatePullRequestBranch",
     "convertPullRequestToDraft", "markPullRequestReadyForReview", "requestReviewsByLogin",
     "createRef", "updateRef", "deleteRef",
+    "addPullRequestReviewThread", "addPullRequestReviewComment", "updatePullRequestReview",
+    "submitPullRequestReview", "updatePullRequestReviewComment", "deletePullRequestReviewComment",
 ]
 
 private func node(_ text: String) throws -> NodeID { try #require(NodeID(text)) }
 private func commit() throws -> CommitID { try #require(CommitID(head)) }
-private func key() throws -> PRKey { try #require(PRKey(text: "Owner-A/Repo-A#7")) }
 
 private func repo() throws -> RepoName { try #require(RepoName("Owner-A/Repo-A")) }
 
@@ -60,22 +59,13 @@ private func signedCommit() throws -> SignedCommit {
 private func samples() throws -> [GitHubWrite] {
     let click = UserClick()
     return [
-        .createPendingReview(
-            try key(), commit: try commit(), body: "Summary.", comments: [comment]),
-        .addPendingThread(review: try node("PRR_1"), comment),
-        .setPendingBody(review: try node("PRR_1"), body: "Summary."),
         .replyToThread(thread: try node("PRRT_1"), body: "Fixed by f7698d3"),
         .resolveThread(try node("PRRT_1")),
         .addPRComment(pr: try node("PR_1"), body: "> A request\n\nDone."),
         .requestReviews(pr: try node("PR_1"), users: [try node("U_1"), try node("U_2")]),
         .createSignedCommit(try signedCommit()),
         .approveCommit(pr: try node("PR_1"), commit: try commit(), click: click),
-        .editDraftBody(review: try node("PRR_1"), body: "New summary.", click: click),
-        .editDraftComment(comment: try node("PRRC_1"), body: "New text.", click: click),
-        .removeDraftComment(comment: try node("PRRC_1"), click: click),
         .discardDraft(review: try node("PRR_1"), click: click),
-        .submitDraft(review: try node("PRR_1"), event: .comment, click: click),
-        .submitDraft(review: try node("PRR_1"), event: .requestChanges, click: click),
         .reviewCommit(
             pr: try node("PR_1"), commit: try commit(), event: .approve, body: "Summary.",
             threads: [comment], click: click),
@@ -94,20 +84,13 @@ private func samples() throws -> [GitHubWrite] {
 // a name here and a sample above.
 private func caseName(_ write: GitHubWrite) -> String {
     switch write {
-    case .createPendingReview: "createPendingReview"
-    case .addPendingThread: "addPendingThread"
-    case .setPendingBody: "setPendingBody"
     case .replyToThread: "replyToThread"
     case .resolveThread: "resolveThread"
     case .addPRComment: "addPRComment"
     case .requestReviews: "requestReviews"
     case .createSignedCommit: "createSignedCommit"
     case .approveCommit: "approveCommit"
-    case .editDraftBody: "editDraftBody"
-    case .editDraftComment: "editDraftComment"
-    case .removeDraftComment: "removeDraftComment"
     case .discardDraft: "discardDraft"
-    case .submitDraft: "submitDraft"
     case .reviewCommit: "reviewCommit"
     case .rerunFailedJobs: "rerunFailedJobs"
     case .mergePR: "mergePR"
@@ -138,10 +121,10 @@ private func names(_ text: String) -> [String] {
 struct GitHubWriteTests {
     @Test func eachWriteNamesOnlyItsOwnMutation() throws {
         let writes = try samples()
-        #expect(Set(writes.map(caseName)).count == 17)
+        #expect(Set(writes.map(caseName)).count == 10)
         for write in writes {
             guard let mutation = write.mutation else {
-                #expect(["createPendingReview", "rerunFailedJobs"].contains(caseName(write)))
+                #expect(caseName(write) == "rerunFailedJobs")
                 #expect(try stdin(write)["query"] == nil)
                 #expect(!write.arguments.contains("graphql"))
                 continue
@@ -206,26 +189,13 @@ struct GitHubWriteTests {
         #expect(MergeMethod.allCases.map(\.rawValue) == ["MERGE", "SQUASH", "REBASE"])
     }
 
-    @Test func thePendingReviewIsCreatedWithPostAndNoEvent() throws {
-        let write = GitHubWrite.createPendingReview(
-            try key(), commit: try commit(), body: "Summary.", comments: [comment])
-        #expect(write.mutation == nil)
-        #expect(
-            write.arguments == [
-                "api", "--method", "POST", "repos/Owner-A/Repo-A/pulls/7/reviews", "--input", "-",
-            ])
-        let body = try stdin(write)
-        #expect(Set(body.keys) == ["commit_id", "body", "comments"])
-        #expect(body["commit_id"] == .string(head))
-        #expect(body["body"] == "Summary.")
-        #expect(
-            body["comments"] == [
-                ["path": "src/a.swift", "line": 12, "side": "RIGHT", "body": "Nit."]
-            ])
-        // With no summary and no comments, the keys go, and still no event.
-        let empty = GitHubWrite.createPendingReview(
-            try key(), commit: try commit(), body: " ", comments: [])
-        #expect(Set(try stdin(empty).keys) == ["commit_id"])
+    // GitHub keeps a review with no event pending. So every review Bifrost makes says its event,
+    // and no write can leave one behind.
+    @Test func noWriteLeavesAPendingReview() throws {
+        for write in try samples() where try stdin(write)["query"] != nil {
+            let text = try query(write)
+            #expect(text.contains("addPullRequestReview(") == text.contains("event: "))
+        }
     }
 
     @Test func eachApprovalHasTheEventApprove() throws {
@@ -241,22 +211,6 @@ struct GitHubWriteTests {
         }
         #expect(
             try variables(approvals[0]) == ["pr": "PR_1", "commit": .string(head)])
-    }
-
-    @Test func eachDraftSubmitHasItsOwnEvent() throws {
-        let review = try node("PRR_1")
-        let events: [(DraftEvent, String)] = [
-            (.comment, "COMMENT"), (.requestChanges, "REQUEST_CHANGES"),
-        ]
-        for (event, word) in events {
-            let write = GitHubWrite.submitDraft(review: review, event: event, click: UserClick())
-            #expect(write.mutation == "submitPullRequestReview")
-            let text = try query(write)
-            let used = Set(names(text)).intersection(["APPROVE", "COMMENT", "REQUEST_CHANGES"])
-            #expect(used == [word])
-            #expect(text.contains("event: \(word)"))
-            #expect(try variables(write) == ["review": "PRR_1"])
-        }
     }
 
     // A review of the reviewed commit fixes its event in the text of its one mutation. No
@@ -315,13 +269,11 @@ struct GitHubWriteTests {
     // time from the answer, so a Reviewed mark never has to take this computer's clock.
     @Test func eachReviewWriteAsksForTheTimeOfItsReview() throws {
         let (click, oid) = (UserClick(), try commit())
-        let (pr, draft) = (try node("PR_1"), try node("PRR_1"))
+        let pr = try node("PR_1")
         let events: [ReviewEvent] = [.approve, .comment, .requestChanges]
         let reviews: [GitHubWrite] =
             [
                 .approveCommit(pr: pr, commit: oid, click: click),
-                .submitDraft(review: draft, event: .comment, click: click),
-                .submitDraft(review: draft, event: .requestChanges, click: click),
             ]
             + events.map {
                 .reviewCommit(pr: pr, commit: oid, event: $0, body: "", threads: [], click: click)
@@ -358,20 +310,11 @@ struct GitHubWriteTests {
     // the GraphQL input that GitHub documents.
     @Test func eachValueGoesInAVariable() throws {
         let writes = try samples()
-        #expect(
-            try variables(writes[1]) == [
-                "review": "PRR_1", "path": "src/a.swift", "line": 12, "side": "RIGHT",
-                "body": "Nit.",
-            ])
-        #expect(try variables(writes[2]) == ["review": "PRR_1", "body": "Summary."])
-        #expect(try variables(writes[3]) == ["thread": "PRRT_1", "body": "Fixed by f7698d3"])
-        #expect(try variables(writes[4]) == ["thread": "PRRT_1"])
-        #expect(try variables(writes[5]) == ["subject": "PR_1", "body": "> A request\n\nDone."])
-        #expect(try variables(writes[6]) == ["pr": "PR_1", "users": ["U_1", "U_2"]])
-        #expect(try query(writes[6]).contains("union: true"))
-        #expect(try variables(writes[9]) == ["review": "PRR_1", "body": "New summary."])
-        #expect(try variables(writes[10]) == ["comment": "PRRC_1", "body": "New text."])
-        #expect(try variables(writes[11]) == ["comment": "PRRC_1"])
-        #expect(try variables(writes[12]) == ["review": "PRR_1"])
+        #expect(try variables(writes[0]) == ["thread": "PRRT_1", "body": "Fixed by f7698d3"])
+        #expect(try variables(writes[1]) == ["thread": "PRRT_1"])
+        #expect(try variables(writes[2]) == ["subject": "PR_1", "body": "> A request\n\nDone."])
+        #expect(try variables(writes[3]) == ["pr": "PR_1", "users": ["U_1", "U_2"]])
+        #expect(try query(writes[3]).contains("union: true"))
+        #expect(try variables(writes[6]) == ["review": "PRR_1"])
     }
 }

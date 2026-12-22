@@ -379,17 +379,11 @@ struct GHRunnerTests {
             try await fake.read(other)
         }
         #expect(fake.calls == [.read("viewer"), .write(write), .read("other")])
-        let create = GitHubWrite.createPendingReview(
-            try #require(PRKey(text: "o/r#1")),
-            commit: try #require(CommitID(String(repeating: "a", count: 40))), body: "x",
-            comments: [])
-        #expect(FakeGitHub.key(create) == FakeGitHub.pendingReviewKey)
         #expect(FakeGitHub.key(write) == "resolveReviewThread")
         let rerun = GitHubWrite.rerunFailedJobs(
             try #require(RepoName("o/r")), try #require(RunID(5)),
             consent: try #require(consentingState().ciConsent(true)))
         #expect(FakeGitHub.key(rerun) == FakeGitHub.rerunKey)
-        #expect(FakeGitHub.key(rerun) != FakeGitHub.pendingReviewKey)
         let logs = FakeGitHub(answers: ["job-log 101": .success(Data("log".utf8))])
         #expect(try await logs.fetch(try jobLog()) == Data("log".utf8))
         #expect(logs.calls == [.fetch("job-log 101")])
