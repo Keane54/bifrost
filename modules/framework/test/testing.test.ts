@@ -809,7 +809,7 @@ test('aSampleBifrostWouldRefuseIsRefused', () => {
     id: `C${String(index).padStart(8, '0')}`,
     name: `channel-${index}`,
   }))
-  const slack: [string, unknown][] = [
+  const slack: [string, unknown, string?][] = [
     ['slack.channels', twentyOne],
     [
       'slack.channels',
@@ -820,10 +820,10 @@ test('aSampleBifrostWouldRefuseIsRefused', () => {
     ],
     ['slack.channels', [{ id: 'D0123ABCD', name: 'direct' }]],
     ['slack.channels', [{ id: channel, name: ' \u{200B} ' }]],
-    ['slack.channels', [{ id: channel }]],
+    ['slack.channels', [{ id: channel }], 'name'],
     ['slack.history', { D0123ABCD: [fine] }],
     ['slack.history', { [channel]: [{ ...fine, ts: '1765101800' }] }],
-    ['slack.history', { [channel]: [{ ...fine, extra: 1 }] }],
+    ['slack.history', { [channel]: [{ ...fine, extra: 1 }] }, 'extra'],
     ['slack.history', { [channel]: [{ ...fine, replies: 1.5 }] }],
     ['slack.history', { [channel]: [{ ...fine, user: 'B0123ABCD' }] }],
     ['slack.history', { [channel]: fine }],
@@ -833,9 +833,10 @@ test('aSampleBifrostWouldRefuseIsRefused', () => {
     ['slack.user', { [user]: null }],
     ['slack.user', { [channel]: 'user-a' }],
   ]
-  for (const [key, value] of slack) {
+  for (const [key, value, field] of slack) {
     const what = `${key} ${JSON.stringify(value)}`
-    assert.throws(() => sampleAnswers({ version: 1, calls: { [key]: value } }), shape(key), what)
+    const refusal = shape(field === undefined ? key : `${field} in ${key}`)
+    assert.throws(() => sampleAnswers({ version: 1, calls: { [key]: value } }), refusal, what)
   }
   sampleAnswers({ version: 1, calls: { 'slack.channels': twentyOne.slice(1) } })
 })

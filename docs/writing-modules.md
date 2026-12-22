@@ -849,10 +849,17 @@ and a `SourceLink` press only writes a line to the Event log.
 Every key but `version` is optional. Storage starts from `storage` and lives in memory, with the
 real cap. The calls that read Bifrost's data get the file's answer, `llm.job` its `text` for a text
 job and its `json` for a JSON one, and a call the file has no answer for gets `no-sample-data`. A
-notification or a Discuss request only goes to the Event log. Each answer has exactly the keys the
-real call gives, `usage.get` is the only one that can be `null`, and the file can be at most 1 MiB.
-`bifrost-module build` checks the file as Bifrost will and copies it into `dist`, which is where
-Bifrost reads it.
+notification or a Discuss request only goes to the Event log. `usage.get` is the only answer that
+can be `null`, and the file can be at most 1 MiB. `bifrost-module build` checks the file and copies
+it into `dist`, which is where Bifrost reads it.
+
+Each answer needs the keys the real call gives. The one kind you can leave out is a key a later
+Bifrost added, which its type marks as optional and says when it came, such as "Since slack 2".
+Your module then gets a plain value for it, such as 0 or `false`, so a file you wrote before the
+key came still works. The build turns down any other key that's missing, and any it doesn't know,
+and names it with its call, such as `brnach in sessions.list`, so a typo is easy to find. Bifrost
+is looser, as your file may be newer than it is: it leaves out a call or a key it doesn't know and
+says so in the Event log. One from before the host inventory turns the whole file down instead.
 
 ## Trying it in Bifrost Dev
 

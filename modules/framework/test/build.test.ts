@@ -432,7 +432,9 @@ test('sampleDataWithAnUnknownKeyIsRefused', async t => {
 })
 
 // The data calls' answers are read as Bifrost reads them, with the check bifrost-data.json
-// generates, so a row Bifrost would refuse fails the build too, naming only its call.
+// generates, so a row Bifrost would refuse fails the build too, naming its call. A key that's
+// missing, or that the answer hasn't got, is named as well, so a typo is easy to find. Bifrost
+// itself leaves one it doesn't know out, as a later one might, but the build only knows its own.
 test('aSampleRowBifrostWouldRefuseFailsTheBuild', async t => {
   const session = { name: 'Notes', state: 'idle', folder: '/Users/example/notes', branch: null }
   const usage = { source: 'account', updatedAt: 1, fiveHour: null, sevenDay: null }
@@ -448,18 +450,28 @@ test('aSampleRowBifrostWouldRefuseFailsTheBuild', async t => {
   const without = (row: Record<string, unknown>, key: string) =>
     Object.fromEntries(Object.entries(row).filter(([name]) => name !== key))
   // A state and a source can be ones this build doesn't know, but still a short text.
-  const refused: [string, unknown][] = [
+  const refused: [string, unknown, string?][] = [
     ['sessions.list', [{ ...session, state: '' }]],
-    ['sessions.list', [without(session, 'branch')]],
+    ['sessions.list', [without(session, 'branch')], 'branch'],
+    ['sessions.list', [session, { ...session, pinned: true }], 'pinned'],
+    ['sessions.list', [{ ...without(session, 'branch'), brnach: null }], 'brnach'],
+    ['sessions.list', [{ ...session, 'caf\u{E9}': 1 }], 'caf?'],
+    ['sessions.list', [{ ...session, ['x'.repeat(80)]: 1 }], 'x'.repeat(43)],
     ['usage.get', { ...usage, source: 'x'.repeat(41) }],
     ['usage.get', { ...usage, fiveHour: { usedPercent: 101, resetsAt: null } }],
     ['serviceStatus.get', [{ ...service, level: 'down' }]],
-    ['serviceStatus.get', [{ ...service, incidents: [without(incident, 'startedAt')] }]],
+    [
+      'serviceStatus.get',
+      [{ ...service, incidents: [without(incident, 'startedAt')] }],
+      'startedAt',
+    ],
+    ['slack.history', { C0123ABCD: [{ ts: '1700000000.000001' }] }, 'user'],
   ]
-  for (const [key, value] of refused) {
+  for (const [key, value, field] of refused) {
     const sample = json({ version: 1, calls: { [key]: value } })
     const root = tempModule(t, { 'sample-data.json': sample })
-    const message = sampleRefusals.badAnswer.replace('{key}', key)
+    const at = field === undefined ? key : `${field} in ${key}`
+    const message = sampleRefusals.badAnswer.replace('{key}', at)
     const what = `${key} ${JSON.stringify(value)}`
     const refusal = { name: 'SampleDataError', refusal: 'badAnswer', message }
     await assert.rejects(buildModule({ root }), refusal, what)
