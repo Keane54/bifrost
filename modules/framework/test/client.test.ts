@@ -483,6 +483,24 @@ test('useStorageAnswersEachSaveForItself', async t => {
   assert.equal(read()[0], 6)
 })
 
+// A refresh asks again on its way past, and it's no newer save, so error still says why.
+test('useStorageSaysWhyASaveWasRefusedWithARefreshOnItsWay', async t => {
+  const calls = hold()
+  const read = mount(t, () => useStorage('refreshed', 0))
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].refuse(refusal('storage-full', 'The load.'))
+  await waitFor(() => read()[2].error !== null, 'the load to fail')
+  const saved = read()[1](1)
+  signal('refresh', null)
+  await waitFor(() => calls.length === 3, 'the save and the second load')
+  calls[1].refuse(refusal('storage-full', 'The save.'))
+  assert.equal(await saved, false)
+  await waitFor(() => read()[2].error?.message === 'The save.', 'the refusal')
+  calls[2].answer(2)
+  await waitFor(() => read()[0] === 2, 'the second load answer')
+  assert.equal(read()[2].error?.message, 'The save.')
+})
+
 // The value belongs to the key, so a component that changes key shows the new key's own at once,
 // and a save for the old one still lands there.
 test('useStorageFollowsItsKey', async t => {
