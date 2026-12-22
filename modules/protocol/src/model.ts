@@ -315,9 +315,9 @@ export function laterArgs(
   return later
 }
 
-// The revision of ui the first framework's baseline had, which is on every Bifrost a module was ever
-// built for, so only what came after it was ever later. A baseline without ui has its first one, as
-// no Bifrost draws a module with less.
+// The revision of ui the first framework's baseline had, which is on every Bifrost a module was
+// ever built for, so only what came after it was ever later. A baseline without ui has its first
+// one, as no Bifrost draws a module with less.
 export const firstUI = (baselines: Readonly<Record<string, Baseline>>): number =>
   Math.min(...Object.values(baselines).map(each => each.ui ?? 1))
 

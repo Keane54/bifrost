@@ -191,8 +191,8 @@ const referring = (record: ModuleDiagnostic | Finding) => {
 }
 
 // What bifrost-module inspect takes to say more about a diagnostic: the call, the hook, the block,
-// the icons or the runtime's API it's about, or its own code. An error of TypeScript's has one only when it's
-// about the SDK's client, which the compiler gives.
+// the icons or the runtime's API it's about, or its own code. An error of TypeScript's has one only
+// when it's about the SDK's client, which the compiler gives.
 export function referenceOf(record: ModuleDiagnostic | Finding): string | undefined {
   const { code } = record
   const about = record as Readonly<Record<string, unknown>>

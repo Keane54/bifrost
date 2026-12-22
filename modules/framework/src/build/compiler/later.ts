@@ -1,15 +1,15 @@
 // What a module draws with that came later than the Bifrost it counts on: a block, a prop, a choice
 // or an icon that a later revision of ui brought. The SDK's types leave each of them out at the
-// revision the module's minimums guarantee, so using one is an error of TypeScript's there and isn't
-// one at the latest, which is how it's told from a mistake of the author's own. That takes one more
-// check, however many revisions lie between, and only once something's wrong.
+// revision the module's minimums guarantee, so using one is an error of TypeScript's there and
+// isn't one at the latest, which is how it's told from a mistake of the author's own. That takes
+// one more check, however many revisions lie between, and only once something's wrong.
 //
-// What was used is read from the types at the latest and never from how the code looks, so an alias,
-// a spread or a variable does as well as the tag itself. A use the types can't put a name to is found
-// by halving the revisions until the one that mends it is left.
+// What was used is read from the types at the latest and never from how the code looks, so an
+// alias, a spread or a variable does as well as the tag itself. A use the types can't put a name to
+// is found by halving the revisions until the one that mends it is left.
 //
-// adapter.ts runs the checks and hands their programs to this file, and the two are the only ones in
-// the compiler that import TypeScript.
+// adapter.ts runs the checks and hands their programs to this file, and the two are the only ones
+// in the compiler that import TypeScript.
 import type { Node } from 'typescript/ast'
 import {
   isCallExpression,
@@ -61,8 +61,8 @@ export interface CodeError {
 export const errorKey = ({ file, pos, end, code }: CodeError): string =>
   `${file}\0${pos}\0${end}\0${code}`
 
-// The project checked with ui at one revision: every error TypeScript has there, and the node one of
-// the module's own is about.
+// The project checked with ui at one revision: every error TypeScript has there, and the node one
+// of the module's own is about.
 export interface Revised {
   readonly program: Program
   readonly errors: readonly CodeError[]
@@ -79,9 +79,9 @@ export interface SdkTypes {
 // from a use another error has named. The errors that aren't in it are the author's to fix.
 export type LaterUses = ReadonlyMap<string, readonly LaterUse[]>
 
-// Which of the errors in the module's own code are later uses, and what of, given every error it has
-// at its own revision. at checks the project with ui at a revision and gives what read makes of it,
-// and the program goes after that.
+// Which of the errors in the module's own code are later uses, and what of, given every error it
+// has at its own revision. at checks the project with ui at a revision and gives what read makes of
+// it, and the program goes after that.
 export function laterUses(
   own: readonly CodeError[],
   every: readonly CodeError[],
@@ -123,8 +123,8 @@ export function laterUses(
   return uses
 }
 
-// Whether an error is gone at a revision for good. TypeScript can give one mistake another code or a
-// smaller place when the types around it grow, as a table with a key missing has several missing
+// Whether an error is gone at a revision for good. TypeScript can give one mistake another code or
+// a smaller place when the types around it grow, as a table with a key missing has several missing
 // later on, so an error with a new one over it isn't mended. That leaves it as TypeScript's own,
 // which it was anyway, and no use is ever claimed that isn't one.
 function mendedBy(errors: readonly CodeError[], known: ReadonlySet<string>) {
@@ -276,8 +276,8 @@ class LaterNames {
   }
 
   // The later blocks an expression can be. A union of two blocks can keep only the wider one, so
-  // for a conditional, or a constant that holds one, such as const Rule = wide ? Ribbon : Text, it's
-  // each block the conditional can come to.
+  // for a conditional, or a constant that holds one, such as const Rule = wide ? Ribbon : Text,
+  // it's each block the conditional can come to.
   #blocksAt(node: Node): LaterUse[] {
     const found = this.#laterBlocks(node)
     if (found.length > 0) return found
@@ -359,9 +359,9 @@ class LaterNames {
   }
 
   // The later choices and icons among a value's words. The same word can be a choice of two props,
-  // or a choice and an icon, so one only counts when the type that takes it is the one the word came
-  // to, and when two still fit it's left for the halving. path is the prop it's given to, if that's
-  // a block's own.
+  // or a choice and an icon, so one only counts when the type that takes it is the one the word
+  // came to, and when two still fit it's left for the halving. path is the prop it's given to, if
+  // that's a block's own.
   #words(taker: Type, value: Type, path?: string): LaterUse[] {
     return once(
       partsOf(value).flatMap(part => {
@@ -410,8 +410,8 @@ class LaterNames {
     return since === undefined ? [] : [{ path, since }]
   }
 
-  // A property, or for a union the first of its types to have one, as a block that needs exactly one
-  // of a few props has a union of props.
+  // A property, or for a union the first of its types to have one, as a block that needs exactly
+  // one of a few props has a union of props.
   #property(type: Type, name: string): CompilerSymbol | undefined {
     const own = this.#checker.getPropertyOfType(type, name)
     if (own !== undefined || !type.isUnionType()) return own

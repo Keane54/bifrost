@@ -78,7 +78,8 @@ export const cast = <Cast />
 const CastToAny = Ribbon as any // until 2: Ribbon
 export const castToAny = <CastToAny />
 
-export const checkedByRevision = (bifrost.host.revision('ui') ?? 1) >= 2 ? <Ribbon /> : null // until 2: Ribbon
+// next until 2: Ribbon
+export const checkedByRevision = (bifrost.host.revision('ui') ?? 1) >= 2 ? <Ribbon /> : null
 
 // Guards, none of which is a use.
 export const guarded = Ribbon ? <Ribbon /> : <Text>-</Text>
@@ -92,9 +93,11 @@ export const fallback = <Fallback />
 export const guardedButWrong = Ribbon ? <Ribbon width="3" /> : null // always: TS2322
 
 // A prop.
-export const two = <Card motto="x" onFold={() => {}} /> // until 2: Card.motto and until 2: Card.onFold
+// next until 2: Card.motto and until 2: Card.onFold
+export const two = <Card motto="x" onFold={() => {}} />
 export const inTheNamespace = <SDK.Card motto="x" /> // until 2: Card.motto
-export const perItem = items.map(each => <Card key={each.id} motto={each.motto} />) // until 2: Card.motto
+// next until 2: Card.motto
+export const perItem = items.map(each => <Card key={each.id} motto={each.motto} />)
 export const maybe = <Card motto={flag ? 'x' : undefined} /> // until 2: Card.motto
 export const spreadLiteral = <Card {...{ motto: 'x' }} /> // until 2: Card.motto
 export const spreadMaybe = <Card {...(flag ? { motto: 'x' } : {})} /> // until 2: Card.motto
@@ -142,12 +145,14 @@ export const asked = <Card title="a" {...ifSupported(Card, { motto: 'x' })} />
 export const askedPerItem = items.map(({ id, motto }) => (
   <Card key={id} {...ifSupported(Card, { motto })} />
 ))
-export const askedForOne = <Card {...ifSupported(Card, { motto: 'x' })} onFold={() => {}} /> // until 2: Card.onFold
+// next until 2: Card.onFold
+export const askedForOne = <Card {...ifSupported(Card, { motto: 'x' })} onFold={() => {}} />
 
 // A choice and an icon.
 const festive = 'festive'
 export const aVariable = <Badge tone={festive}>x</Badge> // until 3: Badge.tone.festive
-export const aCondition = <Badge tone={flag ? 'festive' : 'neutral'}>x</Badge> // until 3: Badge.tone.festive
+// next until 3: Badge.tone.festive
+export const aCondition = <Badge tone={flag ? 'festive' : 'neutral'}>x</Badge>
 export const fromData = items.map(({ id, tone }) => (
   <Badge key={id} tone={tone} /> // until 3: Badge.tone.festive
 ))
@@ -192,7 +197,7 @@ const castTo = { motto: 'x' } as CardProps // missed: the cast
 export const spreadCast = <Card {...castTo} />
 const widened: CardProps = props // missed: TypeScript drops a key it wasn't asked about
 export const spreadWidened = <Card {...widened} />
-const list: CardProps[] = items.map(({ id, motto }) => ({ title: id, motto })) // missed: a callback's
+const list: CardProps[] = items.map(({ id, motto }) => ({ title: id, motto })) // missed: a callback
 export const spreadList = list.map(each => <Card key={each.title} {...each} />)
 export const byName = createElement('Ribbon' as string) // missed: a name in a string
 export const inADependency = <DrawsRibbon /> // missed: a dependency's built code

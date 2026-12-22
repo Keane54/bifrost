@@ -1,10 +1,10 @@
 // Where the build tools talk to the TypeScript compiler, through its public typescript/sync API,
-// with later.ts, which reads what a module draws with from the programs made here. A session reads the module's own tsconfig, so its strictness, JSX, module
-// resolution and paths all apply, finds the declaration file the SDK's import leads to, and checks
-// the project with that one file replaced in memory by a filesystem layer over the real disk.
-// Everything that leaves here is plain data, read before the snapshot it came from goes. Reads go
-// to the disk as usual, but a write or a removal stops the compiler, so a check can never change
-// the project.
+// with later.ts, which reads what a module draws with from the programs made here. A session reads
+// the module's own tsconfig, so its strictness, JSX, module resolution and paths all apply, finds
+// the declaration file the SDK's import leads to, and checks the project with that one file
+// replaced in memory by a filesystem layer over the real disk. Everything that leaves here is plain
+// data, read before the snapshot it came from goes. Reads go to the disk as usual, but a write or a
+// removal stops the compiler, so a check can never change the project.
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -1569,9 +1569,9 @@ export class CompilerSession {
   }
 
   // The diagnostics and what a directive hides, with each error in the module's own code that a
-  // later ui mends as a use of what that brought (later.ts), and the others as TypeScript gave them.
-  // A directive can hide a use from the first check, and an unused // @ts-expect-error is an error
-  // only while it's there, so for a module with one it's the errors without them that count.
+  // later ui mends as a use of what that brought (later.ts), and the others as TypeScript gave
+  // them. A directive can hide a use from the first check, and an unused // @ts-expect-error is an
+  // error only while it's there, so for a module with one it's the errors without them that count.
   #sorted(
     snapshot: Snapshot,
     program: Program<SyntheticProjectId>,

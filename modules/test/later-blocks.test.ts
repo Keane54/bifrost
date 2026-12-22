@@ -2,10 +2,10 @@
 // them: made up in the protocol's spec (protocol/test/later-ui.ts), generated, built by the
 // framework's own build script, packed as npm gets it and installed as a copy in a module's
 // node_modules. Then the module's own commands say what's too new for its manifest and what brought
-// it, fix raises the minimum and puts the editor right, and the harness plays each Bifrost with what
-// was built. A module that asks first runs on all of them, and one written today, built with today's
-// SDK or the later one, draws the same wherever it runs. Nothing real has come later yet, so this is
-// what holds the parts together until something does. Vitest runs this file as it is:
+// it, fix raises the minimum and puts the editor right, and the harness plays each Bifrost with
+// what was built. A module that asks first runs on all of them, and one written today, built with
+// today's SDK or the later one, draws the same wherever it runs. Nothing real has come later yet,
+// so this is what holds the parts together until something does. Vitest runs this file as it is:
 // pnpm exec vitest run test/later-blocks.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'

@@ -488,6 +488,7 @@ export function snapshotProblems(table: Releases, snapshots: Snapshots, atTag: A
 export function baselineBelowUI(table: Releases, lock: Lock): string[] {
   if (table.releases.length > 0) return []
   const has = table.baselines[framework].ui ?? 1
+  const { revision } = lock.capabilities.ui ?? {}
   const [first, ...others] = laterUI(lock, has).keys()
   if (first === undefined) return []
   const [and, them] =
@@ -496,7 +497,7 @@ export function baselineBelowUI(table: Releases, lock: Lock): string[] {
       : [` and ${others.length} other${others.length === 1 ? '' : 's'}`, 'them']
   return [
     `${releasesName}: ${baselineName} has ui at ${has}, but ${first}${and} came after that, and ` +
-      `no release is out for ${them} to be later than, so set it to ${lock.capabilities.ui.revision}`,
+      `no release is out for ${them} to be later than, so set it to ${revision}`,
   ]
 }
 

@@ -267,7 +267,9 @@ requestAnimationFrame(() => {})
 // like a later use.
 describe('aSaveBetweenTheTwoLooks', () => {
   const before = {
-    'src/module.tsx': `${imports}export const a = <Card motto="x" />\nexport const b = <Card title={3} />\n`,
+    'src/module.tsx': `${imports}export const a = <Card motto="x" />
+export const b = <Card title={3} />
+`,
     'src/words.ts':
       "// @ts-ignore\nexport const words: number = 'x'\nexport const more: number = 'x'\n",
   }
@@ -422,25 +424,43 @@ export const something: CardProps['motto'] = 'x'
   const diagnostics = await check(root)
   assert.equal(diagnostics.length, 5)
   const { capabilities } = catalogue
-  expect(
-    diagnostics.map(each => formatText({ diagnostics: [each] }, { capabilities })),
-  ).toMatchInlineSnapshot(`
+  const said = diagnostics.map(each =>
+    formatText({ diagnostics: [each] }, { capabilities })
+      .split('\n')
+      .map(line => line.trim()),
+  )
+  const needs = (what: string, ui: number) =>
+    `BF-CAP-001: ${what} requires Blocks ${ui}. This module guarantees Blocks 1.`
+  const see = (name: string) => `See bifrost-module inspect ${name}`
+  assert.deepEqual(said, [
     [
-      "src/module.tsx:3:23 - BF-CAP-001: Ribbon requires Blocks 2. This module guarantees Blocks 1.
-      Check Ribbon before you draw it, as in Ribbon ? <Ribbon /> : null. Inside a callback, check it there or put it in a constant first.
-      See bifrost-module inspect Ribbon",
-      "src/module.tsx:4:27 - BF-CAP-001: Card's motto requires Blocks 2. This module guarantees Blocks 1.
-      Write {...ifSupported(Card, { motto })} on the Card instead, which gives nothing on an older Bifrost.
-      See bifrost-module inspect Card",
-      "src/module.tsx:5:30 - BF-CAP-001: Badge's festive tone requires Blocks 3. This module guarantees Blocks 1.
-      Keep one every Bifrost has on the Badge, and after it write {...ifSupported(Badge, { tone })}.
-      See bifrost-module inspect Badge",
-      "src/module.tsx:6:29 - BF-CAP-001: The kite icon requires Blocks 3. This module guarantees Blocks 1.
-      Keep one every Bifrost has on the Button, and after it write {...ifSupported(Button, { icon })}.
-      See bifrost-module inspect Button",
-      "src/module.tsx:7:35 - BF-CAP-001: Something here requires Blocks 2. This module guarantees Blocks 1.
-      Check the block, or ask for the prop with ifSupported.
-      See bifrost-module inspect BF-CAP-001",
-    ]
-  `)
+      `src/module.tsx:3:23 - ${needs('Ribbon', 2)}`,
+      'Check Ribbon before you draw it, as in Ribbon ? <Ribbon /> : null. Inside a callback, ' +
+        'check it there or put it in a constant first.',
+      see('Ribbon'),
+    ],
+    [
+      `src/module.tsx:4:27 - ${needs("Card's motto", 2)}`,
+      'Write {...ifSupported(Card, { motto })} on the Card instead, which gives nothing on an ' +
+        'older Bifrost.',
+      see('Card'),
+    ],
+    [
+      `src/module.tsx:5:30 - ${needs("Badge's festive tone", 3)}`,
+      'Keep one every Bifrost has on the Badge, and after it write ' +
+        '{...ifSupported(Badge, { tone })}.',
+      see('Badge'),
+    ],
+    [
+      `src/module.tsx:6:29 - ${needs('The kite icon', 3)}`,
+      'Keep one every Bifrost has on the Button, and after it write ' +
+        '{...ifSupported(Button, { icon })}.',
+      see('Button'),
+    ],
+    [
+      `src/module.tsx:7:35 - ${needs('Something here', 2)}`,
+      'Check the block, or ask for the prop with ifSupported.',
+      see('BF-CAP-001'),
+    ],
+  ])
 })

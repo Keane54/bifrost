@@ -53,9 +53,9 @@ export const fixture = join(import.meta.dirname, 'module-compiler', 'later-ui')
 
 // What each line of a fixture says a build finds there when the module is sure of a revision, as
 // file:line and then BF-CAP-001 with the revision and what it is, or TypeScript's code. A line says
-// it at its end, as "until 2: Card.motto and always: TS2322". One that gives TypeScript's code until
-// a revision, as the fixtures of later-ui.test.ts do for tsc, is a later use to a build, and what
-// of isn't said.
+// it at its end, as "until 2: Card.motto and always: TS2322". One that gives TypeScript's code
+// until a revision, as the fixtures of later-ui.test.ts do for tsc, is a later use to a build, and
+// what of isn't said.
 export function expected(name: string, ui: number): string[] {
   return readFileSync(join(fixture, name), 'utf8')
     .split('\n')
