@@ -22,6 +22,7 @@ import type { LaterUI } from '../src/build/compiler/later.ts'
 import { plan } from '../src/eir/index.ts'
 import { formatText } from '../src/format.ts'
 import { laterModule } from './later-options.ts'
+import { today } from './later-ui.ts'
 import { expected, fixture, historyWorkspace } from './later-uses.ts'
 import { manifest } from './temp-module.ts'
 
@@ -119,6 +120,7 @@ describe('everyUse', () => {
     const read = (name: string) => readFileSync(join(fixture, name), 'utf8')
     root = module({
       ...Object.fromEntries([named, ...others].map(name => [`src/${name}`, read(name)])),
+      ...today,
       'node_modules/draws-later/package.json':
         '{ "name": "draws-later", "version": "1.0.0", "type": "module", "types": "index.d.ts" }',
       'node_modules/draws-later/index.d.ts': `import type { ReactNode } from 'react'
@@ -172,9 +174,9 @@ export function toneOf(won: boolean): BadgeProps['tone'] {
 })
 
 describe('checks', () => {
-  // The real SDK and its catalogue, where nothing has come later.
+  // The real SDK, by a catalogue where nothing has come later.
   test('areTheSameAsEverWhileNothingIsLater', async () => {
-    expect(frameworkCatalogue).not.toHaveProperty('later')
+    const { later: _, ...its } = frameworkCatalogue
     const asked = laterChecks()
     const root = module({
       'src/module.tsx': `${imports.replace(', Ribbon', '')}export const a = <Card title={3} />
@@ -192,7 +194,7 @@ export const b = <Badge tone="festive">x</Badge>
           !source.includes('/framework/node_modules') && !source.includes('/framework/test'),
       },
     )
-    const found = await check(root, frameworkCatalogue)
+    const found = await check(root, its)
     expect(found.map(each => each.code)).toEqual(['TS2322'])
     expect(asked).toEqual([])
   })

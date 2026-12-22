@@ -12,11 +12,12 @@ import { join } from 'node:path'
 
 import { afterAll, beforeAll, describe, test } from 'vitest'
 
+import { blocks, icons } from '../src/blocks/generated/rules.ts'
 import { bundle } from '../src/build/index.ts'
 import type * as Testing from '../src/testing/index.ts'
 import type { ModuleRun, Shown } from '../src/testing/index.ts'
 import { laterModule, tsc } from './later-options.ts'
-import { laterUIWorkspace } from './later-ui.ts'
+import { laterUIWorkspace, today } from './later-ui.ts'
 
 const fixture = join(import.meta.dirname, 'module-compiler', 'later-ui')
 const read = (name: string) => readFileSync(join(fixture, name), 'utf8')
@@ -54,7 +55,7 @@ const own = ['existing.tsx', 'raising.tsx', 'forgot.tsx', 'guards.tsx']
 let made = 0
 function checked(ui: number, exact: boolean): Map<string, string> {
   made += 1
-  const files = Object.fromEntries(own.map(name => [`src/${name}`, read(name)]))
+  const files = { ...Object.fromEntries(own.map(name => [`src/${name}`, read(name)])), ...today }
   const root = laterModule(workspace, `module-${made}`, {
     from: fixture,
     exact,
@@ -251,13 +252,18 @@ describe('whatThePlayedBifrostHasntGotIsRefused', () => {
     ['append', 1, 2],
   ]
   const unknown = "this version of Bifrost doesn't have"
+  // Everything the real one takes, as the refusals list it.
+  const list = new Intl.ListFormat('en-GB')
+  const takes = (names: Iterable<string>) => `as it only takes ${list.format(names)}`
+  const onCard = takes(Object.keys(blocks.Card.props))
+  const tones = blocks.Badge.props.tone.values
   const rows: [string, number, unknown[][], string][] = [
     ['a block', 2, inPanel('Ribbon', {}), `Op 2 makes a "Ribbon", which is a block ${unknown}`],
     [
       'a prop',
       2,
       inPanel('Card', { motto: 'today' }),
-      `Card node 2 has a prop ${unknown}, "motto", as it only takes title`,
+      `Card node 2 has a prop ${unknown}, "motto", ${onCard}`,
     ],
     [
       'the only prop',
@@ -275,15 +281,13 @@ describe('whatThePlayedBifrostHasntGotIsRefused', () => {
       'a choice',
       3,
       inPanel('Badge', { tone: 'festive' }),
-      `Badge node 2: tone "festive" is a value ${unknown}, as it only takes neutral, accent, ` +
-        'success, warning and danger',
+      `Badge node 2: tone "festive" is a value ${unknown}, ${takes(tones)}`,
     ],
     [
       'an icon',
       3,
       inPanel('EmptyState', { title: 'None', icon: 'kite' }),
-      `EmptyState node 2: icon "kite" is a value ${unknown}, as it only takes check, x, copy, ` +
-        'plus, info, list, eye, activity, gauge, puzzle, message-square and chevron-right',
+      `EmptyState node 2: icon "kite" is a value ${unknown}, ${takes(icons)}`,
     ],
     [
       'children',
@@ -311,7 +315,7 @@ render(<Panels panels={{ main: () => <Card {...props} /> }} />)
     assert.deepEqual((await started(hidden, 2)).refusals, [])
     for (const ui of [1, 'none'] as const) {
       assert.deepEqual((await started(hidden, ui)).refusals, [
-        `Card node 1 has a prop ${unknown}, "motto", as it only takes title`,
+        `Card node 1 has a prop ${unknown}, "motto", ${onCard}`,
       ])
     }
   })

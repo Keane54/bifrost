@@ -50,26 +50,28 @@ function reached(view: string): string {
 
 type Blocks = Readonly<Record<string, BlockRule>>
 
-// The tree finds an open panel by its id, so no view has to read it.
-const readElsewhere = new Set(['Panel.id'])
+// The tree finds an open panel by its id, so no view has to read it, and a view that's given a
+// value it doesn't name draws the block as if it had been given one of these.
+const fine = new Set(['Panel.id', 'Stack.align.leading', 'Row.align.center', 'Text.tone.normal'])
 
-// What no view reads. A view draws one value of a choice when it's given none it knows, so one that
-// isn't named is all right and two aren't.
+// What no view reads.
 function unread(its: Blocks): string[] {
-  return Object.entries(its).flatMap(([block, { props }]) => {
-    const view = views.get(`${block[0]?.toLowerCase()}${block.slice(1)}`)
-    if (view === undefined) return [block]
-    const text = reached(view)
-    const reads = (...forms: string[]) => forms.some(form => new RegExp(form).test(text))
-    return Object.entries(props).flatMap(([prop, rule]) => {
-      const path = `${block}.${prop}`
-      if (readElsewhere.has(path)) return []
-      if (!reads(`"${prop}"`, `node\\.${prop}\\b`)) return [path]
-      const values = rule.kind === 'choice' ? rule.values : []
-      const missing = values.filter(each => !reads(`"${each}"`, `case [^:\\n]*\\b${each}\\b`))
-      return missing.length > 1 ? missing.map(each => `${path}.${each}`) : []
+  return Object.entries(its)
+    .flatMap(([block, { props }]) => {
+      const view = views.get(`${block[0]?.toLowerCase()}${block.slice(1)}`)
+      if (view === undefined) return [block]
+      const text = reached(view)
+      const reads = (...forms: string[]) => forms.some(form => new RegExp(form).test(text))
+      return Object.entries(props).flatMap(([prop, rule]) => {
+        const path = `${block}.${prop}`
+        if (!reads(`"${prop}"`, `node\\.${prop}\\b`)) return [path]
+        const values = rule.kind === 'choice' ? rule.values : []
+        return values
+          .filter(each => !reads(`"${each}"`, `case [^:\\n]*\\b${each}\\b`))
+          .map(each => `${path}.${each}`)
+      })
     })
-  })
+    .filter(path => !fine.has(path))
 }
 
 test('bifrostReadsEveryPropAndChoiceABlockTakes', () => {
@@ -77,15 +79,12 @@ test('bifrostReadsEveryPropAndChoiceABlockTakes', () => {
 })
 
 test('oneItNeverReadsIsNamed', () => {
-  const { Card, Text } = blocks
-  const tone = { kind: 'choice', values: [...Text.props.tone.values, 'festive'] } as const
+  const motto = { kind: 'text', limit: 'shortText', lines: false } as const
+  const tone = { kind: 'choice', values: ['normal', 'strong', 'festive'] } as const
   const its: Blocks = {
-    Card: {
-      ...Card,
-      props: { ...Card.props, motto: { kind: 'text', limit: 'shortText', lines: false } },
-    },
-    Text: { ...Text, props: { ...Text.props, tone } },
+    Card: { props: { title: motto, motto }, required: [], children: 'blocks' },
+    Text: { props: { tone }, required: [], children: 'text' },
     Ribbon: { props: {}, required: [], children: 'none' },
   }
-  expect(unread(its)).toEqual(['Card.motto', 'Text.tone.normal', 'Text.tone.festive', 'Ribbon'])
+  expect(unread(its)).toEqual(['Card.motto', 'Text.tone.festive', 'Ribbon'])
 })

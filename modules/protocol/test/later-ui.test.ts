@@ -46,9 +46,8 @@ describe('whatCameAfterTheBaseline', () => {
       '/** The props of a `Card`. */',
       'export interface CardProps extends Reached<CardLater> {',
       '  title?: string',
-      '  children?: ReactNode',
-      '}',
     )
+    assert.doesNotMatch(textOf(files, 'blocks'), /export interface CardProps[^}]*(motto|onFold)/)
     holds(
       'blocks',
       "export const Card: Block<CardProps & NotYet<'Card', CardLater>, 'Card'> = block('Card')",
@@ -97,12 +96,11 @@ describe('whatCameAfterTheBaseline', () => {
     holds('blocks', 'interface RibbonLater {', '  inset: Came<3, boolean>', '}')
   })
 
-  test('aChoiceIsOnlyInThePropsTypeFromItsRevision', () =>
-    holds(
-      'blocks',
-      "  tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | " +
-        "Since<3, 'festive', never>",
-    ))
+  test('aChoiceIsOnlyInThePropsTypeFromItsRevision', () => {
+    const before = String.raw`(?:\s*\|?\s*'(?!festive)\w+')+`
+    const tone = new RegExp(`\n {2}tone\\?:${before}\\s*\\| Since<3, 'festive', never>\n`)
+    assert.match(textOf(files, 'blocks'), tone)
+  })
 
   test('anIconTheSame', () =>
     holds(
@@ -115,13 +113,8 @@ describe('whatCameAfterTheBaseline', () => {
 
   test('ifSupportedCanBeAskedForEachOfThemWithItsBlock', () => {
     holds('blocks', '  Card: CardLater')
-    holds(
-      'blocks',
-      '  Badge: {',
-      '    /** What it means, neutral when you leave it out. */',
-      "    tone: Came<3, 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'festive'>",
-      '  }',
-    )
+    holds('blocks', '  Badge: {', '    /** What it means, neutral when you leave it out. */')
+    assert.match(textOf(files, 'blocks'), /\n {4}tone: Came<\s*3,(?:\s*\|?\s*'\w+')+\s*>\n/)
     holds('blocks', '  Button: {', '    icon: Came<3, (typeof icons)[number]>', '  }')
     holds('blocks', 'export function ifSupported<B extends AnyBlock>(')
     holds('blocks', "export type * from '../../client/requires.ts'")
@@ -231,13 +224,12 @@ describe('untilAReleaseHasItsRow', () => {
   })
 })
 
-// Nothing has come later yet, so the real blocks are written as they always were, with nothing an
-// author would see of any of this, and ifSupported comes with the first one that does.
-test('theRealBlocksHaveNothingLater', () => {
+// While nothing has come later, the real blocks are written as they always were, with nothing an
+// author would see of any of this. ifSupported comes with the first one that does.
+test('theRealBlocksHaveNoneOfThisUntilSomethingIsLater', () => {
   const read = (name: Name) => readFileSync(join(repo, paths[name]), 'utf8')
-  assert.match(read('blocks'), /\nexport const Card = block<CardProps>\('Card'\)\n/)
-  assert.doesNotMatch(read('blocks'), /ifSupported|Requires|Later/)
-  assert.match(read('rules'), /\nexport type IconName = \(typeof icons\)\[number\]\n/)
-  assert.doesNotMatch(read('rules'), /later/)
-  assert.equal(Object.hasOwn(JSON.parse(read('catalogue')), 'later'), false)
+  const later = Object.hasOwn(JSON.parse(read('catalogue')), 'later')
+  assert.equal(/ifSupported|Requires|Later/.test(read('blocks')), later)
+  assert.equal(/\blater\b/.test(read('rules')), later)
+  assert.equal(/\nexport const Card = block<CardProps>\('Card'\)\n/.test(read('blocks')), !later)
 })
