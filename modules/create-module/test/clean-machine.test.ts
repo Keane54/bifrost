@@ -23,7 +23,6 @@ import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -31,7 +30,6 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -43,7 +41,10 @@ import {
   attempt,
   couldntReachTheRegistry,
   environment,
+  holdsNoTools,
   lacksOfflineMetadata,
+  makeRoot,
+  removeRoot,
   run,
   scaffoldFrom,
   tarballs,
@@ -335,26 +336,6 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   await devBuildsAndRebuilds(folder, env)
 })
 
-// The compiler, inspect's reference and the recipes stay in the build tools: nothing of them
-// reaches the bundle the host runs.
-function holdsNoTools(folder: string): void {
-  const code = readFileSync(join(folder, 'dist', 'module.js'), 'utf8').toLowerCase()
-  const markers = ['typescript', 'useCaseSensitiveFileNames', 'referenceVersion', 'covers:']
-  for (const marker of markers) assert.equal(code.includes(marker.toLowerCase()), false, marker)
-}
-
-// The other starter, which the scaffold only gives when it's asked for by name.
-test('theNotesStarterTestsAndBuildsOutsideTheRepo', { timeout: 120_000 }, async t => {
-  const root = tempRoot(t)
-  const env = environment(root)
-  const folder = join(root, 'my-notes')
-  await scaffoldFrom(packedPackages(), root, folder, env, ['--starter', 'notes'])
-  await run('pnpm', ['install', '--offline'], folder, env)
-  await run('pnpm', ['lint'], folder, env)
-  assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}1 passed \(1\)/)
-  holdsNoTools(folder)
-})
-
 // Runs the module's bifrost-module dev with --json until it has built twice, the second time after
 // an edit to src/module.tsx, then stops it with SIGINT, as Ctrl-C does, which exits 0.
 async function devBuildsAndRebuilds(folder: string, env: NodeJS.ProcessEnv): Promise<void> {
@@ -522,30 +503,22 @@ test('aScaffoldedModulesPinnedPnpmWaitsADayForEveryPackage', async t => {
 // workspace's packages take in its folder, and the outer workspace is left as it was. The outer
 // root pins pnpm, as a pnpm 12 workspace does.
 describe('inside another workspace', () => {
-  let root = ''
-  let env: NodeJS.ProcessEnv = {}
-  let packed = { framework: '', create: '' }
-  beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
-    env = environment(root)
-    packed = packedPackages()
-  }, 120_000)
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
-
-  test.each([
-    { glob: 'mods/*', takes: 'takes in', name: 'taking' },
-    { glob: 'packages/*', takes: 'leaves out', name: 'leaving' },
+  test.for([
+    { glob: 'mods/*', takes: 'takes in' },
+    { glob: 'packages/*', takes: 'leaves out' },
   ])(
     'a module whose folder the outer packages ($glob) $takes installs on its own',
     { timeout: 120_000 },
-    async ({ glob, name }) => {
-      const outer = join(root, name)
+    async ({ glob }, t) => {
+      const root = tempRoot(t)
+      const env = environment(root)
+      const outer = join(root, 'outer')
       mkdirSync(join(outer, 'mods'), { recursive: true })
       const manifest = { name: 'outer', private: true, packageManager }
       writeFileSync(join(outer, 'package.json'), JSON.stringify(manifest))
       writeFileSync(join(outer, 'pnpm-workspace.yaml'), `packages:\n  - '${glob}'\n`)
       const folder = join(outer, 'mods', 'hello-module')
-      await scaffoldFrom(packed, root, folder, env)
+      await scaffoldFrom(packedPackages(), root, folder, env)
       await run('pnpm', ['install', '--offline'], folder, env)
       assert.ok(existsSync(join(folder, 'pnpm-lock.yaml')), 'the module has no lockfile')
       assert.ok(existsSync(join(folder, 'node_modules', FRAMEWORK, 'package.json')))
@@ -584,7 +557,7 @@ describe("a dependency's own declarations", () => {
     return { ok: done.ok, outcome: report.outcome, validation: report.validation, found }
   }
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+    root = makeRoot()
     env = environment(root)
     folder = join(root, 'with-dependency')
     await scaffoldFrom(packedPackages(), root, folder, env)
@@ -594,7 +567,7 @@ describe("a dependency's own declarations", () => {
     const entry = join(folder, 'src', 'module.tsx')
     writeFileSync(entry, `import './dependency-check'\n${readFileSync(entry, 'utf8')}`)
   }, 180_000)
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  afterAll(() => removeRoot(root))
 
   test('a module that uses one naming URL type-checks and builds', {
     timeout: 60_000,
@@ -664,7 +637,7 @@ describe('every packed entry point', () => {
   let folder = ''
   let env: NodeJS.ProcessEnv = {}
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+    root = makeRoot()
     env = environment(root)
     folder = join(root, 'entry-points')
     await scaffoldFrom(packedPackages(), root, folder, env)
@@ -678,7 +651,7 @@ describe('every packed entry point', () => {
       ].join('\n'),
     )
   }, 180_000)
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  afterAll(() => removeRoot(root))
 
   const programmatic = [
     `const { buildModule } = await import('${FRAMEWORK}/build')`,
