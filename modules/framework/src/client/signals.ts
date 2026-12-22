@@ -7,7 +7,8 @@ import type { Json } from './calls.ts'
 
 // refresh comes when the user presses Refresh in the panel's title bar. panels comes straight
 // after the code runs and again whenever the module's open panels change, with their ids in the
-// manifest's order, minimised ones included. focus comes with a panel's id when that panel gets
+// manifest's order, minimised ones included, and never as an empty list, as Bifrost ends the module
+// when its last panel closes. focus comes with a panel's id when that panel gets
 // the focus, and again when the window comes back to it. update comes as {slack: [ids]} with the
 // module's channels whose messages Bifrost has read again or whose pending read has ended, as
 // {slack: [ids], chosen: true} with the ones the user has just chosen or unticked, or all of them

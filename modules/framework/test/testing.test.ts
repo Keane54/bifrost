@@ -100,6 +100,63 @@ test('runModuleSendsPanelsAfterTheCode', async () => {
   assert.throws(() => runModule(code, { manifest, openPanels: ['extra'] }), /extra/)
 })
 
+// Bifrost starts a module with its first open panel and ends it with its last, whatever it still
+// has to do, so a job that only works with every panel closed can't pass here. The module's own
+// timer goes on for as long as it runs, and its call is still waiting when the panels close.
+test('aModuleOnlyRunsWhileAPanelIsOpen', async () => {
+  const code = await bundle(`
+    import { bifrost, onSignal, Panels, render, Text } from '../src/index.ts'
+    onSignal('panels', panels => console.log('panels', JSON.stringify(panels)))
+    const tick = () => { console.log('tick'); setTimeout(tick, 5) }
+    tick()
+    bifrost.usage().then(() => console.log('answered'))
+    render(<Panels panels={{ main: () => <Text>Main</Text>, detail: () => <Text>Detail</Text> }} />)
+  `)
+  const only = /Bifrost only runs a module while one of its panels is open/
+  assert.throws(() => runModule(code, { manifest, openPanels: [] }), only)
+
+  let reply = () => {}
+  const usage = new Promise<null>(resolve => {
+    reply = () => resolve(null)
+  })
+  let say = (_text: string) => {}
+  const permissions = [{ id: 'read-usage', reason: 'Reads it.' }]
+  const run = runModule(code, {
+    manifest: { ...manifest, permissions },
+    answer: (_name, _args, context) => {
+      say = text => context?.log(text)
+      return usage
+    },
+  })
+  const wait = () => new Promise(resolve => setTimeout(resolve, 40))
+  await wait()
+  // One panel closing leaves the module running.
+  run.signal('panels', ['main'])
+  await wait()
+  assert.deepEqual(panelIds(run), ['main'])
+  const seen = run.logs.length
+  assert.ok(seen > 2)
+
+  // The module never hears the empty list, as Bifrost has ended it by then, and nothing it had
+  // going counts any more.
+  run.signal('panels', [])
+  const [batches, calls, logs] = [run.batches, run.calls, run.logs].map(each => [...each])
+  reply()
+  await wait()
+  say('late')
+  assert.deepEqual(run.logs, logs)
+  assert.equal(run.logs.includes('panels []'), false)
+  assert.equal(run.logs.includes('answered'), false)
+  assert.deepEqual(run.batches, batches)
+  assert.deepEqual(run.calls, calls)
+  assert.deepEqual(run.tree(), [])
+  const over = /The module has stopped, as its last panel closed/
+  assert.throws(() => run.find('Text'), over)
+  assert.throws(() => run.signal('refresh', null), over)
+  assert.throws(() => run.signal('panels', ['main']), over)
+  await run.settle()
+})
+
 // A note that loads from storage, a field that edits it and a Save that stores it, run against
 // sample answers the way an author's own test would.
 test('aRunPressesEditsAndCallsAsBifrostWould', async () => {

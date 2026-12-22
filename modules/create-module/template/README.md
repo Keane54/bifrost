@@ -5,6 +5,10 @@ can save, and a Summarise button that asks an AI model for a one-line summary of
 job. The code is in `src/module.tsx`, its test in `test/module.test.ts`, and `bifrost-module.json`
 says what it is and which permissions it asks for.
 
+Bifrost only runs the module while one of its panels is open, minimised ones and back tabs
+included. When the last one closes the module stops, timers and all, so it can't do anything in the
+background, and it starts again from the top when a panel opens.
+
 ## Commands
 
 - `pnpm install` fetches the framework and the tools. Commit `pnpm-lock.yaml` too, as the

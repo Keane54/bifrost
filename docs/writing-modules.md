@@ -49,6 +49,13 @@ do, whatever it asks for, and every approval lists them: access secrets, use the
 files on the Mac, start, read, type into or change a session, change Bifrost's settings, skills,
 hooks or repo trust, or give itself more permissions.
 
+**Bifrost only runs a module while one of its panels is open.** It starts your code when the first
+one opens, and stops it when the last one closes, along with its timers and any call that's still
+waiting. A minimised panel or one in a back tab still counts as open. Nothing tells your module it's
+about to stop, so save what you want to keep as it changes, and expect to start from the top each
+time. That means a module can watch something and send a notification while its panel is open, but
+never in the background.
+
 Your code runs in JavaScriptCore with the language's own built-ins and only the few globals the
 host adds: `setTimeout`, `clearTimeout`, `queueMicrotask` and `console`, whose lines go to Bifrost's
 Event log with the module's id in front. There's no DOM, no Node and no network, so `fetch`,
@@ -588,10 +595,12 @@ render(<Panels panels={{ main: () => <Notes />, detail: () => <Detail /> }} />)
 ```
 
 `render` can only be called once. `Panels` draws an entry only while Bifrost has that panel open,
-even if it's minimised or in a back tab, so nothing runs for a panel nobody has open. Each entry
-gets a component of its own, so its hooks belong to its panel. Until Bifrost's first list of open
-panels arrives it draws them all. Name each entry after a panel in the manifest, as a `Panel` the
-manifest doesn't have is refused.
+even if it's minimised or in a back tab, so an entry's timers and calls should start in an effect
+and stop in its clean-up. Whatever you put above `Panels` carries on when one panel closes, but not
+when they all have, as Bifrost only runs the module while one of them is open. Each entry gets a
+component of its own, so its hooks belong to its panel. Until Bifrost's first list of open panels
+arrives it draws them all. Name each entry after a panel in the manifest, as a `Panel` the manifest
+doesn't have is refused.
 
 `usePanels()` gives the ids of the open panels in the manifest's order, or `null` before the first
 list, and draws again whenever the list changes, for when you'd rather decide what to draw yourself.
@@ -941,6 +950,11 @@ your own hears every channel. The run it gives back has:
   `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that has landed;
 - `calls`, `logs`, `batches` and `refusals`, to look at;
 - `settle()`, which waits until the module has had 20 ms with nothing to do.
+
+A run needs at least one open panel, as Bifrost only runs a module while it has one, so an empty
+`openPanels` throws. `run.signal('panels', [])` closes the last panel and ends the run: the timers
+stop, nothing the module does afterwards counts, `tree()` is empty, and `press`, `edit`, `find` and
+`signal` throw. To play the user opening it again, call `runModule` again.
 
 `refusals` says in plain words why Heimdall would refuse an update, naming the block and the prop,
 such as `Stack node 3: gap 40 isn't a whole number from 0 to 32`. Bifrost pauses a module at its

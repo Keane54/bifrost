@@ -13,6 +13,9 @@
 // answers it, as Bifrost does with sample data or without. The run plays a user who allows every
 // permission the manifest asks for, optional or not, apart from the ones it names as denied.
 //
+// A run starts with its panels open and ends when the last of them closes, as Bifrost only runs a
+// module while one of its panels is open.
+//
 // A run plays one Bifrost, by the host inventory its code line hands the module: the framework's
 // own unless the test names another, such as an older one from inventoryAt. It answers only the
 // calls that inventory lists and holds the module's requires, and the permissions it needs, to it
@@ -65,8 +68,11 @@ export interface RunOptions {
   manifest: unknown
   // Bifrost's side of the module's calls, sampleAnswers of an empty sample when left out.
   answer?: Answer
-  // The panels Bifrost has open, every one in the manifest when left out. They go to the module
-  // in the manifest's order, as Bifrost sends them.
+  /**
+   * The panels Bifrost has open, every one in the manifest when left out. They go to the module
+   * in the manifest's order, as Bifrost sends them. An empty list throws, as Bifrost only runs a
+   * module while one of its panels is open, minimised ones and back tabs included.
+   */
   openPanels?: readonly string[]
   // What __bifrostEnvironment holds, en-GB and UTC when left out. The locale is also what the
   // module's dates, numbers and sorting use by default, as in Bifrost.
@@ -116,7 +122,7 @@ export interface ModuleRun {
   // Why Heimdall would refuse a batch, in plain words. Bifrost pauses a module at its first
   // refused batch, so the run stops there too: later batches aren't checked, the tree stays as it
   // was, and press, edit and signal throw. They throw for a module that never started too, and
-  // so does find, with why it never started.
+  // so does find, with why it never started. All of them throw once a module has stopped too.
   readonly refusals: readonly string[]
   // What Bifrost shows: the Panels at the root and everything in them, with hidden nodes left out.
   tree(): Shown[]
@@ -129,7 +135,13 @@ export interface ModuleRun {
   press(node: ShownNode, prop?: string, value?: Json): void
   // Types the text into a TextField, which sends it to onChange with the field's next seq.
   edit(field: ShownNode, text: string): void
-  // Sends one of Bifrost's signals, such as refresh or panels.
+  /**
+   * Sends one of Bifrost's signals, such as refresh or panels. A panels list with nothing in it is
+   * the module's last panel closing, which ends the run as it ends the module in Bifrost: the
+   * module isn't told, its timers and waiting calls are dropped, nothing it does after that counts
+   * and the tree is empty. Opening a panel again starts the module afresh, so play that as another
+   * runModule, with what the module had stored.
+   */
   signal(name: SignalName, value: Json): void
   // Waits until the module has had 20 ms with nothing to do: no batch, call, result or log. An
   // answer that's still running doesn't hold it up, so one that never comes can stand for a call
@@ -170,6 +182,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   const logs: string[] = []
   const refusals: string[] = []
   let paused: string | null = null
+  // Set once the module's last panel closes, which ends it for good.
+  let ended = false
   // The ids of the calls still waiting on a result, the last id given and each field's last seq.
   const waiting = new Set<number>()
   let lastCall = 0
@@ -178,6 +192,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   let activity = 0
 
   const log = (text: string) => {
+    if (ended) return
     logs.push(text)
     activity += 1
   }
@@ -189,7 +204,9 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   }
 
   // Whatever the module throws back into the host is logged, as the host's exception handler does.
+  // Nothing goes to a module that's ended, so its timers never fire and its calls never answer.
   const deliver = (run: () => void) => {
+    if (ended) return
     try {
       run()
     } catch (error) {
@@ -215,6 +232,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
       return false
     }
     if (!Array.isArray(ops) || !isWellFormed(ops)) return false
+    if (ended) return true
     batches.push(ops)
     activity += 1
     if (paused === null) {
@@ -232,6 +250,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     lastCall = lastCall === maxWireID ? 1 : lastCall + 1
     const id = lastCall
     const args = checked.args as Json
+    if (ended) return id
     waiting.add(id)
     calls.push({ name, args: structuredClone(args) })
     activity += 1
@@ -311,9 +330,12 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     log(unstarted.line)
   }
 
-  const tree = () => replay(taken)
+  const tree = () => (ended ? [] : replay(taken))
   const started = () => {
     if (unstarted !== null) throw new Error(unstarted.error)
+    if (ended) {
+      throw new Error(`The module has stopped, as its last panel closed. ${onlyWhileOpen}`)
+    }
   }
   const running = () => {
     started()
@@ -372,6 +394,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     },
     signal(name, value) {
       running()
+      if (name === 'panels' && Array.isArray(value) && value.length === 0) ended = true
       deliver(() => hooks?.signal(name, JSON.stringify(value)))
     },
     async settle() {
@@ -461,8 +484,12 @@ function takesEvery(takes: readonly string[] | undefined, args: Json): boolean {
   return takes === undefined || Object.keys(args as object).every(key => takes.includes(key))
 }
 
+// The rule an empty openPanels breaks, and why a run ends with its last panel.
+const onlyWhileOpen = 'Bifrost only runs a module while one of its panels is open.'
+
 function openOf(panels: readonly string[], open: readonly string[] | undefined): string[] {
   if (open === undefined) return [...panels]
+  if (open.length === 0) throw new Error(`openPanels has no panels in it. ${onlyWhileOpen}`)
   for (const id of open) {
     if (!panels.includes(id)) {
       throw new Error(`openPanels names ${JSON.stringify(id)}, which the manifest doesn't have`)
