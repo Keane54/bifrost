@@ -84,7 +84,8 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   each with its code and where it is, and `dist` stays as it was. The build
   rewrites only the files that changed and writes `bifrost-publication.json` last, the record of
   each file's SHA-256 that tells Bifrost the build is whole, and a second build into the same
-  folder waits for the first.
+  folder waits for the first. A file you save while it builds makes it start again, so what it
+  bundles is always what it checked.
   `--allow-unchecked` lets a module with files the check can't look at, such as JavaScript without
   checkJs, build all the same, only partially validated, and `--json` puts the outcome on stdout as
   JSON and nothing else.

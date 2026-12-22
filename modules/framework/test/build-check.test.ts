@@ -21,7 +21,7 @@ import { inView, keepCompiler } from '../src/build/check.ts'
 import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import type { CheckError } from '../src/build/index.ts'
-import { buildModule } from '../src/build/index.ts'
+import { BuildError, buildModule } from '../src/build/index.ts'
 import { blocks } from '../src/build/severity.ts'
 import { manifest, tempModule, tsconfig } from './temp-module.ts'
 
@@ -258,6 +258,77 @@ test.each(kinds)(
     assert.deepEqual([blocks(diagnostic, false), blocks(diagnostic, true)], stops)
   },
 )
+
+// The check and the bundle each read the files, so a save between the two would put code in dist
+// that no check saw. Each of these saves runs as a build's check ends, one for each time it checks.
+function savesAfterEachCheck(...saves: (() => void)[]) {
+  const closing = ModuleCompiler.prototype.close
+  const checking = ModuleCompiler.prototype.check
+  const checked = new WeakSet<ModuleCompiler>()
+  const check = vi.spyOn(ModuleCompiler.prototype, 'check').mockImplementation(async function (
+    this: ModuleCompiler,
+    module,
+    options,
+  ) {
+    const result = await checking.call(this, module, options)
+    checked.add(this)
+    return result
+  })
+  vi.spyOn(ModuleCompiler.prototype, 'close').mockImplementation(function (this: ModuleCompiler) {
+    closing.call(this)
+    if (checked.has(this)) saves.shift()?.()
+  })
+  return check
+}
+const saysHello = "__bifrostSend([['create', 1, 'Panel', { id: 'main', title: 'hello' }]])\n"
+
+test('aTypeErrorSavedAfterTheCheckIsStillRefused', async () => {
+  const root = tempModule(t, lastBuild)
+  const file = join(root, 'src', 'module.tsx')
+  const wrong = `const count: number = 'one'\n${saysHello}`
+  savesAfterEachCheck(() => writeFileSync(file, wrong))
+  assert.deepEqual(codes((await refused(root)).diagnostics), ['TS2322'])
+  assert.deepEqual(listing(join(root, 'dist')), ['old.js'])
+})
+
+test('anEditSavedAfterTheCheckIsCheckedAndBuilt', async () => {
+  const root = tempModule(t, { 'src/module.tsx': "import './part.ts'\n", 'src/part.ts': '' })
+  const check = savesAfterEachCheck(() => writeFileSync(join(root, 'src', 'part.ts'), saysHello))
+  assert.equal((await buildModule({ root })).validation, 'full')
+  assert.match(readFileSync(join(root, 'dist', 'module.js'), 'utf8'), /hello/)
+  assert.equal(check.mock.calls.length, 2)
+})
+
+test('aBuildNothingIsSavedDuringChecksOnce', async () => {
+  const check = savesAfterEachCheck()
+  const root = tempModule(t)
+  // A file made in the millisecond the build starts in would count as saved since.
+  await new Promise(resolve => setTimeout(resolve, 5))
+  await buildModule({ root })
+  assert.equal(check.mock.calls.length, 1)
+})
+
+test('aFileSavedDuringEveryTryIsRefused', async () => {
+  const root = tempModule(t, lastBuild)
+  const file = join(root, 'src', 'module.tsx')
+  const save = (label: string) => () => writeFileSync(file, `// ${label}\n${saysHello}`)
+  const check = savesAfterEachCheck(save('one'), save('two'), save('three'), save('four'))
+  const error = await buildModule({ root }).then(
+    () => assert.fail('the build went ahead'),
+    (thrown: unknown) => thrown,
+  )
+  assert.ok(error instanceof BuildError)
+  assert.deepEqual(error.findings, [
+    {
+      code: 'BF-INP-011',
+      file: 'src/module.tsx',
+      message: 'src/module.tsx kept changing while the build read it, so nothing was published.',
+      remedies: ["Build again once nothing's saving the module's files."],
+    },
+  ])
+  assert.equal(check.mock.calls.length, 3)
+  assert.deepEqual(listing(join(root, 'dist')), ['old.js'])
+})
 
 // A compiler that fails to close after the check doesn't take the place of what the check found,
 // or of a build that went ahead.

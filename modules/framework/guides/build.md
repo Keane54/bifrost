@@ -48,6 +48,7 @@ code is right.
 | BF-INP-008 | A stylesheet. |
 | BF-INP-009 | A worker. |
 | BF-INP-010 | A file named in new URL(..., import.meta.url), which Vite would read into the bundle. |
+| BF-INP-011 | A file that was saved every time the build tried to read it. |
 | BF-SYN-001 | A form macOS 26.0's JavaScript engine can't run, such as a decorator or import.meta. |
 | BF-SYN-002 | A regular expression macOS 26.0's JavaScript engine can't run. |
 | BF-SYN-003 | Newer syntax that macOS 26.0's JavaScript engine doesn't know. |

@@ -135,6 +135,8 @@ export const inputCodes = Object.freeze({
   // file is the module whose text holds the new URL, and input the path as it's written there, or
   // that module again when only Vite's rewrite of it was seen.
   assetUrl: 'BF-INP-010',
+  // file is one that was saved between the build's reads of it, every time the build tried.
+  changing: 'BF-INP-011',
 })
 
 // The queries that make Vite build a file as a worker of its own, in whatever order the query has

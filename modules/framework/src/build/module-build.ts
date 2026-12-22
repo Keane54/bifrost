@@ -8,10 +8,11 @@
 // compiler's check runs, then the bundle step, which is Vite (vite.ts), the input rule on what it
 // read (inputs.ts) and the syntax guard on the code it made (syntax.ts), then the 4 MiB limit and
 // codeSha256 on module.js's real bytes, and only then does publish.ts put the build in the out
-// folder. Each refusal of the bundle step's is a finding with a stable code, Bifrost's own BF code
-// or Rolldown's as it came, all rendered by format.ts, apart from one about a file the input rule
-// didn't let in, as Rolldown's quote the code they're about, which gives way to the rule's refusal
-// of the file.
+// folder. The check and the bundle each read the files for themselves, so a build with a file that
+// was saved in between starts again rather than publish code the check never saw. Each refusal of
+// the bundle step's is a finding with a stable code, Bifrost's own BF code or Rolldown's as it
+// came, all rendered by format.ts, apart from one about a file the input rule didn't let in, as
+// Rolldown's quote the code they're about, which gives way to the rule's refusal of the file.
 //
 // The dev command builds through this same path for every edit, with a session (BuildSession) that
 // changes where the check runs, which lock the publication uses and when a newer edit makes the
@@ -22,13 +23,14 @@ import { Buffer } from 'node:buffer'
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { moduleLimits } from '../blocks/schema.ts'
+import { changedSince } from '../dev/watch.ts'
 import type { Finding } from '../format.ts'
 import { buildFailed, formatText, sizeAgainstLimit } from '../format.ts'
-import type { Checked, Diagnose, Validation } from './check.ts'
+import type { Diagnose, Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { checkReact } from './compiler/toolchain.ts'
-import { say } from './diagnostics.ts'
+import { remedy, say } from './diagnostics.ts'
 import { BuildError, buildDefaults, sha256 } from './files.ts'
 import type { Declarations, InputRecord, Judged, Owner } from './inputs.ts'
 import { checkInputs, inputCodes } from './inputs.ts'
@@ -434,13 +436,75 @@ export class OutdatedBuild extends Error {
 
 // The one real build, which buildModule wraps (see the top of this file for its order), so a build
 // that's refused leaves the last one as it was, and the out folder ends up holding only what it
-// published. A refusal from the check comes ahead of one from the bundle step, whichever finished
-// first.
+// published. A session says for itself when a save made its build outdated. Any other build looks
+// at the files it read once it has read them all, and starts again when one was saved meanwhile,
+// up to three times.
 export async function buildModuleWithInputs(
   options: BuildModuleOptions,
   session: BuildSession = {},
 ): Promise<BuiltWithInputs> {
   const started = performance.now()
+  const settled = session.current === undefined ? new Settled() : null
+  let ready = await prepare(options, session)
+  for (let tries = 1; settled !== null; tries += 1) {
+    const saved = settled.savedSince(ready.since, ready.files)
+    if (saved === null) break
+    if (tries === 3) {
+      const file = fromModule(realpathSync.native(ready.root), saved)
+      const message = say(inputCodes.changing, 'changing', { file })
+      const remedies = [remedy(inputCodes.changing, 'settle', {})]
+      throw new BuildError(buildFailed(ready.folder), [
+        { code: inputCodes.changing, file, message, remedies },
+      ])
+    }
+    ready = await prepare(options, session)
+  }
+  if (session.current?.() === false) throw new OutdatedBuild()
+  const lock = session.lock
+  const { out, folder, publication, checked, bundled } = ready
+  const published = await timed(() =>
+    publish(out, publication, { folder, ...(lock ? { lock } : {}) }),
+  )
+  const { findings, inputs } = bundled.value
+  const timings = {
+    check: tenths(checked.ms),
+    bundle: tenths(bundled.ms),
+    publish: tenths(published.ms),
+    total: tenths(performance.now() - started),
+  }
+  const { changed } = published.value
+  const { diagnostics, validation } = checked.value
+  const { code } = publication
+  const outcome = { out, codeSha256: sha256(code), bytes: code.length, validation }
+  return { ...outcome, diagnostics, findings, inputs, changed, timings, published: publication }
+}
+
+// Which of the files a build read was saved since it began, from one try to the next. A package
+// manager's own folders are left out, as dev leaves them. A file that's gone counts as saved, and
+// one that has only kept the change an earlier try started again for doesn't count twice, so a
+// disk with coarse times or a clock ahead of this Mac's can't hold a build back.
+class Settled {
+  readonly #seen = new Map<string, string>()
+
+  savedSince(since: number, files: readonly string[]): string | null {
+    let saved: string | null = null
+    for (const file of files) {
+      if (file.split(sep).includes('node_modules')) continue
+      const found = statSync(file, { bigint: true, throwIfNoEntry: false })
+      const now = found === undefined ? 'gone' : `${found.ino} ${found.size} ${found.ctimeNs}`
+      const before = this.#seen.get(file)
+      this.#seen.set(file, now)
+      if (now === before || (found !== undefined && !changedSince(found.ctimeNs, since))) continue
+      saved ??= file
+    }
+    return saved
+  }
+}
+
+// One try at a build, up to the bytes to publish, with every file it read and when it began. A
+// refusal from the check comes ahead of one from the bundle step, whichever finished first.
+async function prepare(options: BuildModuleOptions, session: BuildSession) {
+  const since = Date.now()
   const root = resolve(options.root)
   const { entry, manifest: manifestName, tsconfig } = buildFiles(options)
   const out = buildOutFolder(options)
@@ -455,13 +519,17 @@ export async function buildModuleWithInputs(
     if (session.current?.() === false) throw new OutdatedBuild()
   }
   const checking = timed(() => checkModule(module, { folder, allowUnchecked }, session.diagnose))
-  const read = session.bundled
-  const step = { root, entry, out, heading, ...(read === undefined ? {} : { read }) }
+  const files: string[] = []
+  const read = (all: readonly string[]) => {
+    files.push(...all)
+    session.bundled?.(all)
+  }
+  const step = { root, entry, out, heading, read }
   const bundle = () => timed(() => bundleChecked(step))
   // A build's own check holds this thread while it runs, so its bundle waits for it.
   let bundling = session.diagnose === undefined ? null : bundle()
   bundling?.catch(() => {})
-  let checked: Timed<Checked>
+  let checked: Awaited<typeof checking>
   let bundled: Timed<CheckedBundle>
   try {
     checked = await checking
@@ -473,7 +541,7 @@ export async function buildModuleWithInputs(
     await bundling?.catch(() => {})
     throw error
   }
-  const { diagnostics, validation } = checked.value
+  files.push(...checked.value.files)
   const code = Buffer.from(bundled.value.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
     const message = sizeAgainstLimit(code.length)
@@ -488,21 +556,8 @@ export async function buildModuleWithInputs(
   const codeSha256 = sha256(code)
 
   const built = Buffer.from(`${JSON.stringify({ ...manifest, codeSha256 }, null, 2)}\n`)
-  stillWanted()
-  const lock = session.lock
-  const files: PublicationFiles = { code, manifest: built, sample }
-  const published = await timed(() => publish(out, files, { folder, ...(lock ? { lock } : {}) }))
-  const { findings, inputs } = bundled.value
-  const timings = {
-    check: tenths(checked.ms),
-    bundle: tenths(bundled.ms),
-    publish: tenths(published.ms),
-    total: tenths(performance.now() - started),
-  }
-  const { changed } = published.value
-  const bytes = code.length
-  const outcome = { out, codeSha256, bytes, validation, diagnostics, findings }
-  return { ...outcome, inputs, changed, timings, published: files }
+  const publication: PublicationFiles = { code, manifest: built, sample }
+  return { root, out, folder, publication, checked, bundled, files, since }
 }
 
 // What bifrost-module analyze reports: module.js's real size, which is exact, the most Bifrost

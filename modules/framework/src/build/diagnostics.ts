@@ -192,6 +192,18 @@ export const diagnostics = {
       'Take it out, comments and strings included, as Vite reads those too. If the module needs ' +
       "the file's data, import it as JSON.",
   },
+  'BF-INP-011': {
+    about: 'A file that was saved every time the build tried to read it.',
+    blocks: 'always',
+    says: {
+      changing: '{file} kept changing while the build read it, so nothing was published.',
+    },
+    remedies: { settle: "Build again once nothing's saving the module's files." },
+    instead:
+      'The type check and the bundle each read the files, and a build only goes ahead when both ' +
+      'read the same ones. Look for something that writes the file as you build, such as a ' +
+      'formatter or a code generator on watch.',
+  },
   'BF-SYN-001': {
     about: "A form macOS 26.0's JavaScript engine can't run, such as a decorator or import.meta.",
     blocks: 'always',
