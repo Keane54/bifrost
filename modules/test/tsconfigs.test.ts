@@ -200,6 +200,7 @@ test('everyFrameworkSourceEntryIsInExactlyOneProgram', () => {
   assert.deepEqual(nodeEntries, [
     'build',
     'cli.ts',
+    'commands.ts',
     'dev',
     'eir',
     'format.ts',
