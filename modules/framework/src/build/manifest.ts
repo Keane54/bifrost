@@ -112,8 +112,7 @@ export const manifestRules = Object.freeze({
   // The names Bifrost's own parts go by, which no module can take as its id or name.
   reserved: ['bifrost', 'heimdall'],
   // The side bar's own names (BuiltInNames.sideBar), which no module can take as its name, so
-  // its panel button can't have a built-in button's tooltip. The last two are New session and
-  // Resume all with the Space labels on.
+  // its panel button can't have a built-in button's tooltip.
   builtInNames: [
     'Overview',
     'New Overview',
@@ -129,8 +128,6 @@ export const manifestRules = Object.freeze({
     'Resume all',
     'Layouts',
     'Settings',
-    'Launch',
-    'Reactivate all',
   ],
   // The quote marks a reason can't hold, as Bifrost shows it in quotes.
   quotes: ['\u{22}', '\u{AB}', '\u{BB}', '\u{201C}', '\u{201D}'],

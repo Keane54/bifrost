@@ -69,8 +69,6 @@ export const nameRules = Object.freeze({
     'Resume all',
     'Layouts',
     'Settings',
-    'Launch',
-    'Reactivate all',
   ],
   // The dashes that make a name read as a side bar button's dot tooltip.
   dashes: [

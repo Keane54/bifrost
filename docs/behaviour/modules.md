@@ -96,10 +96,9 @@ The manifest holds these keys and no others:
   Daily update or Settings), checked the same way, as a module's panel button would then have a
   tooltip that's exactly the built-in one. Nor can one that goes on from such a name with a space
   and then a dash, as "Daily update - Not sent yet" would read as that button's dot tooltip, while
-  "Settings-sync" is fine. The list also holds Launch and Reactivate all, which no button is called,
-  because the framework's build refuses them too. A module that took one of these names before the
-  rule came in keeps running until an update or a Reload brings a new manifest, which refuses it
-  (user decision, 2026-12-09).
+  "Settings-sync" is fine. The framework's build refuses the same names. A module that took one of
+  these names before the rule came in keeps running until an update or a Reload brings a new
+  manifest, which refuses it (user decision, 2026-12-09).
 - `version`: `MAJOR.MINOR.PATCH`, each part a whole number up to 999999 with no leading zero, then
   optionally a `-` and dot-separated identifiers of letters, digits and hyphens, 40 characters in
   all and no `+` build part. An identifier can't be empty, and one made only of digits can't start

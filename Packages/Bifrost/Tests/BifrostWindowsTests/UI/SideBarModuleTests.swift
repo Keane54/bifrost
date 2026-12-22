@@ -209,8 +209,7 @@ struct SideBarModuleTests {
             + [view.layoutsButton, view.settingsButton]
         #expect(tips.count == 14)
         #expect(tips == buttons.map(\.label))
-        #expect(
-            BuiltInNames.sideBar == tips + [BuiltInNames.launch, BuiltInNames.reactivateAll])
+        #expect(BuiltInNames.sideBar == tips)
     }
 
     // The small gap sits only between an installed module's buttons and a dev module's, as the

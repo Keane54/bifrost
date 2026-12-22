@@ -312,7 +312,7 @@ test('theReservedNamesMatchHeimdall', () => {
   const sorted = (list: readonly string[]) => [...list].sort()
   assert.deepEqual(sorted(manifestRules.reserved), sorted(readStrings(manifestSwift, 'reserved')))
   assert.deepEqual(manifestRules.builtInNames, sideBarNames())
-  assert.equal(manifestRules.builtInNames.length, 16)
+  assert.equal(manifestRules.builtInNames.length, 14)
 
   for (const name of manifestRules.builtInNames) withField('name', name, 'reservedName', name)
   withField('name', 'Settings', 'reservedName', 'Settings')
@@ -321,7 +321,7 @@ test('theReservedNamesMatchHeimdall', () => {
   withField('name', 'Re\u{200C}views', 'reservedName', 'Reviews')
   withField('name', ' usage\u{2800}hud ', 'reservedName', 'Usage HUD')
   withField('name', 'NewSession', 'reservedName', 'New session')
-  withField('name', 'reactivate ALL', 'reservedName', 'Reactivate all')
+  withField('name', 'resume ALL', 'reservedName', 'Resume all')
   // A side bar name with a space and then a dash after it reads as that button's dot tooltip, and
   // a blank letter counts as the space, but a dash straight after the name doesn't.
   withField('name', 'Daily update - Not sent yet', 'reservedName', 'Daily update')
@@ -330,14 +330,14 @@ test('theReservedNamesMatchHeimdall', () => {
   withField('name', 'Settings\u{200C} \u{2212} sync', 'reservedName', 'Settings')
   withField('name', 'Reviews \u{200C}- mine', 'reservedName', 'Reviews')
   withField('name', 'Settings\u{2800}- sync', 'reservedName', 'Settings')
-  withField('name', 'Launch - pad', 'reservedName', 'Launch')
+  withField('name', 'Layouts - pad', 'reservedName', 'Layouts')
   withField('name', 'Event log \u{FF0D} x', 'reservedName', 'Event log')
   const fine = [
     'Overviews - mine',
     'Reviews 2 - mine',
     'Settings: sync',
     'Settings-sync',
-    'Launch-pad',
+    'Launch - pad',
     'PERFORMANCE\u{2014}Warning',
     'Settings\u{200C}-sync',
     'Daily update\u{2013} notes',
