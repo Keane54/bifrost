@@ -293,9 +293,14 @@ struct SlackReaderTests {
         bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         _ = await bed.history()
         let lookup = Task { await bed.reader.user(SlackFixtures.author, for: module) }
-        await bed.after(1, .usersInfo, advance: 900)
-        await bed.after(2, .usersInfo, advance: 1)
-        await bed.after(3, .usersInfo, advance: 60)
+        // The web notes a call before the reader has its answer, so the clock only moves once the
+        // queue sleeps on what Slack asked for, or the wait would be counted from the later time.
+        // The reader's sweep sleeps as well, and so does the lookup until its 10 s are up.
+        for (call, sleepers, seconds) in [(1, 3, 900), (2, 2, 1), (3, 2, 60)] {
+            await bed.after(call, .usersInfo, advance: 0)
+            #expect(await bed.clock.waitForSleepers(exactly: sleepers))
+            bed.clock.advance(by: .seconds(seconds))
+        }
         await eventually("the fourth call") { bed.calls(.usersInfo).count == 4 }
         _ = await ended(lookup)
         #expect(bed.times(.usersInfo) == [0, 900, 901, 961])
