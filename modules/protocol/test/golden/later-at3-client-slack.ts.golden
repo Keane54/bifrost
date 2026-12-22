@@ -22,6 +22,7 @@ export interface SlackMessage {
   readonly threadTs: string | null
   readonly replies: number
   readonly edited: boolean
+  readonly reactions: number
 }
 
 // The messages, fetchedAt for when Bifrost last read them from Slack (null before the first read

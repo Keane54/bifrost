@@ -133,10 +133,11 @@ package struct Session: Sendable, Equatable {
         ])
     }
 
-    // A Session read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, or nil.
+    // A Session read from its wire form, as a sample file gives it in place of a real answer: each
+    // of its keys, of its shape, or nil. A key it doesn't have, such as one a later Bifrost brings,
+    // is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, ["name", "state", "folder", "branch"]),
+        guard let fields = sampleFields(wire, ["name", "state", "folder", "branch"]),
             let name = wireString(fields["name"]),
             let state = callText(fields["state"], 1...40),
             let folder = wireString(fields["folder"]),
@@ -164,10 +165,11 @@ package struct UsageWindow: Sendable, Equatable {
         ])
     }
 
-    // A UsageWindow read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, or nil.
+    // A UsageWindow read from its wire form, as a sample file gives it in place of a real answer:
+    // each of its keys, of its shape, or nil. A key it doesn't have, such as one a later Bifrost
+    // brings, is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, ["usedPercent", "resetsAt"]),
+        guard let fields = sampleFields(wire, ["usedPercent", "resetsAt"]),
             let usedPercent = wireWhole(fields["usedPercent"], in: 0...100),
             let resetsAt = nullable(fields["resetsAt"], wireTime)
         else { return nil }
@@ -199,10 +201,11 @@ package struct UsageSummary: Sendable, Equatable {
         ])
     }
 
-    // A UsageSummary read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, or nil.
+    // A UsageSummary read from its wire form, as a sample file gives it in place of a real answer:
+    // each of its keys, of its shape, or nil. A key it doesn't have, such as one a later Bifrost
+    // brings, is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, ["source", "updatedAt", "fiveHour", "sevenDay"]),
+        guard let fields = sampleFields(wire, ["source", "updatedAt", "fiveHour", "sevenDay"]),
             let source = callText(fields["source"], 1...40),
             let updatedAt = wireTime(fields["updatedAt"]),
             let fiveHour = nullable(fields["fiveHour"], UsageWindow.init(wire:)),
@@ -235,10 +238,11 @@ package struct IncidentSummary: Sendable, Equatable {
         ])
     }
 
-    // An IncidentSummary read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, or nil.
+    // An IncidentSummary read from its wire form, as a sample file gives it in place of a real
+    // answer: each of its keys, of its shape, or nil. A key it doesn't have, such as one a later
+    // Bifrost brings, is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, ["name", "impact", "status", "startedAt"]),
+        guard let fields = sampleFields(wire, ["name", "impact", "status", "startedAt"]),
             let name = wireString(fields["name"]),
             let impact = wireString(fields["impact"], in: BifrostDataEnums.serviceLevel),
             let status = wireString(fields["status"]),
@@ -270,7 +274,7 @@ package struct ServiceSummary: Sendable, Equatable {
         self.incidents = incidents
     }
 
-    // The keys wire gives, which a value read back has to have exactly.
+    // The keys a value read back has to have.
     private static let wireKeys = ["id", "name", "level", "since", "checkedAt", "incidents"]
 
     package var wire: WireValue {
@@ -284,10 +288,11 @@ package struct ServiceSummary: Sendable, Equatable {
         ])
     }
 
-    // A ServiceSummary read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, or nil.
+    // A ServiceSummary read from its wire form, as a sample file gives it in place of a real
+    // answer: each of its keys, of its shape, or nil. A key it doesn't have, such as one a later
+    // Bifrost brings, is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, Self.wireKeys),
+        guard let fields = sampleFields(wire, Self.wireKeys),
             let id = wireString(fields["id"]),
             let name = wireString(fields["name"]),
             let level = wireString(fields["level"], in: BifrostDataEnums.serviceLevel),

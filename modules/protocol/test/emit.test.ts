@@ -56,11 +56,12 @@ const files = outputs(loadSpecs(good), goodLock, goodReleases)
 const fixtureBaseline = goodReleases.baselines['1']
 
 // The good fixture one step on, where slack.history takes cursor from slack 2 and since from slack
-// 3, and board.cards limit from board 2 (later.ts), made against the same table, whose baseline
-// still has slack and board at 1. Its slack and board clients and its catalogue, whose inventory
-// is a host with every option, have golden copies of their own, named later-<name>.golden, and so
-// do its slack client and baseline made against framework baselines with slack at 2 and at 3, as
-// later frameworks would make them, named later-at2- and later-at3-.
+// 3, slack's messages have reactions from slack 2, and board.cards takes limit from board 2
+// (later.ts), made against the same table, whose baseline still has slack and board at 1. Its slack
+// and board clients, its slack sample readers and its catalogue, whose inventory is a host with
+// every option, have golden copies of their own, named later-<name>.golden, and so do its slack
+// client and baseline made against framework baselines with slack at 2 and at 3, as later
+// frameworks would make them, named later-at2- and later-at3-.
 const later = laterFixture()
 const laterAt = (slack: number) =>
   outputs(later.specs, later.lock, goodReleases, undefined, { ...fixtureBaseline, slack })
@@ -69,6 +70,7 @@ const laterSets: [string, Map<string, string>, RegExp][] = [
   ['later-', laterFiles, /\/client\/generated\/(slack\.ts|board\.ts|notes\.ts|catalogue\.json)$/],
   ['later-at2-', laterAt(2), /\/client\/generated\/(slack|baseline)\.ts$/],
   ['later-at3-', laterAt(3), /\/client\/generated\/(slack|baseline)\.ts$/],
+  ['later-', laterFiles, /\/testing\/generated\/slack\.ts$/],
 ]
 
 // The golden copy's name for an output: its file name, with the TypeScript ones saying which
@@ -620,7 +622,7 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
   for (const [name, text] of goldens) {
     assert.equal(text, readFileSync(join(golden, name), 'utf8'), `${name} differs from its copy`)
   }
-  assert.equal(goldens.length, 8)
+  assert.equal(goldens.length, 9)
   const slack = clientFile(laterFiles, 'slack.ts')
   assert.equal(slack.match(/^ +\w+: withOptions</gm)?.length, 1)
   assert.ok(

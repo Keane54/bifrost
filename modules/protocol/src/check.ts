@@ -333,6 +333,7 @@ const callKeys = [
   'filterAnswer',
   'fit',
 ]
+const typeKeys = ['fields', 'doc', 'swift', 'sample']
 const exampleKeys = ['name', 'call', 'args', 'sample', 'grants', 'answer', 'refused']
 
 // Reads root/core.json and each spec it lists from root/capabilities, and throws a SpecError with
@@ -1030,6 +1031,14 @@ function checkValues(scope: Scope, spec: Obj): void {
       }
     }
   }
+  for (const [name, type] of Object.entries((spec.types ?? {}) as Record<string, Obj>)) {
+    for (const [field, value] of Object.entries((type.sample ?? {}) as Obj)) {
+      const form = scope.fields.get(name)?.[field]
+      if (form !== undefined) {
+        report(['types', name, 'sample', field], form as ValueForm, value, 'read')
+      }
+    }
+  }
   // A default is read as if the module had sent it, so it has to pass its arg's form. An int's can
   // name a value limit.
   for (const [name, call] of Object.entries(calls)) {
@@ -1133,7 +1142,7 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
   }
   for (const [typeName, raw] of types) {
     const path = ['types', typeName]
-    const type = check.object(path, raw, 'a type', ['fields', 'doc', 'swift'], ['fields'])
+    const type = check.object(path, raw, 'a type', typeKeys, ['fields'])
     if (type === undefined) continue
     if (has(type, 'doc')) check.doc([...path, 'doc'], type.doc)
     if (has(type, 'swift')) {
@@ -1153,6 +1162,11 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
         )
       }
       checkForm(scope, [...path, 'fields', field], form, 'field')
+    }
+    if (!has(type, 'sample')) continue
+    for (const [field] of check.entries([...path, 'sample'], type.sample, 'field', names.lower)) {
+      if (fields.some(([known]) => known === field)) continue
+      check.fail([...path, 'sample', field], "isn't a field of the type")
     }
   }
 }

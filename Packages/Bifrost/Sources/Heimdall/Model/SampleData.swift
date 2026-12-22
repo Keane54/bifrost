@@ -25,6 +25,21 @@ package struct SampleData: Sendable, Equatable {
     package var slackHistory: [String: [SlackMessage]]?
     package var slackThreads: [String: [SlackMessage]]?
     package var slackUsers: [String: String]?
+    // What the file gives that this Bifrost has no use for, such as a later one's call, or a field
+    // of a later one's answer as "pins in sessions.list", sorted and made printable.
+    package var unused: [String] = []
+
+    // The Event log's line for what's unused, naming the first few, as a file can give any number,
+    // or nil when there's nothing.
+    package var unusedNote: String? {
+        guard !unused.isEmpty else { return nil }
+        let more = unused.count - Self.unusedShown
+        return "\(Self.fileName) has answers this version doesn't use: "
+            + unused.prefix(Self.unusedShown).joined(separator: ", ")
+            + (more > 0 ? " and \(more) more." : ".")
+    }
+
+    private static let unusedShown = 8
 
     package static let fileName = "sample-data.json"
 
@@ -56,11 +71,12 @@ package struct SampleData: Sendable, Equatable {
     }
 
     // Reads the file, or says what's wrong with it. It's the author's, so the size and nesting go
-    // first, on the raw bytes, as the decoder recurses. Then the version, so a file for a later
-    // Bifrost hears that rather than something about a key it doesn't know yet, then the keys at
-    // the top and in calls, the storage, and each answer, which has to have the shape the real
-    // call gives. Storage has to be what a real module's could hold: keys storage.set takes and
-    // values that fit the storage cap.
+    // first, on the raw bytes, as the decoder recurses. Then the version, so a file of a later kind
+    // hears that rather than something about a key this Bifrost doesn't know yet, then the keys at
+    // the top, the storage, and each answer, which has to have the shape the real call gives.
+    // Storage has to be what a real module's could hold: keys storage.set takes and values that fit
+    // the storage cap. A call or an answer's field that only a later Bifrost has is left out and
+    // listed in unused, so one file does for them all, and the SDK's build is what catches a typo.
     package static func parse(
         _ data: Data, limits: CallLimits, install: InstallLimits = .standard
     ) -> Result<SampleData, SampleRefusal> {
@@ -71,11 +87,10 @@ package struct SampleData: Sendable, Equatable {
         else { return .failure(.notJSON) }
         do throws(SampleRefusal) {
             guard case .number(1)? = fields["version"] else { throw .badAnswer("version") }
-            try refuseUnknownKey(in: fields, known: topKeys, path: "")
+            try refuseUnknownKey(in: fields, known: topKeys)
             var calls: [String: WireValue] = [:]
             if let given = fields["calls"] {
                 guard case .object(let object) = given else { throw .badAnswer("calls") }
-                try refuseUnknownKey(in: object, known: callKeys, path: "calls.")
                 calls = object
             }
             var sample = SampleData(storage: try Self.storage(fields["storage"], limits: limits))
@@ -102,19 +117,70 @@ package struct SampleData: Sendable, Equatable {
                 SlackSampleData.thread($0)
             }
             sample.slackUsers = try answer(calls, SlackCall.Name.user) { SlackSampleData.user($0) }
+            sample.unused = Self.unused(in: calls, by: sample)
             return .success(sample)
         } catch {
             return .failure(error)
         }
     }
 
-    // When a level has more than one unknown key, the first in sorted order is named, so the
+    // The calls the file answers that this Bifrost hasn't got or never answers from it, and each
+    // field of an answer that what was read from it doesn't have.
+    private static func unused(in calls: [String: WireValue], by sample: SampleData) -> [String] {
+        var read: [String: WireValue] = [:]
+        read[BifrostDataCall.Name.sessions.rawValue] = sample.sessions.map(list(\.wire))
+        read[BifrostDataCall.Name.usage.rawValue] = sample.usage.map { $0?.wire ?? .null }
+        read[BifrostDataCall.Name.serviceStatus.rawValue] = sample.serviceStatus.map(list(\.wire))
+        read[SlackCall.Name.channels.rawValue] = sample.slackChannels.map(list(\.wire))
+        read[SlackCall.Name.history.rawValue] = sample.slackHistory.map(pages)
+        read[SlackCall.Name.thread.rawValue] = sample.slackThreads.map(pages)
+        read[JobsCall.Name.job.rawValue] = .object(["text": .null, "json": .null])
+        var names: Set<String> = []
+        for (call, given) in calls {
+            let name = shown("", call)
+            guard callKeys.contains(call) else {
+                names.insert(name)
+                continue
+            }
+            // A user's name is text, so it has no fields to compare.
+            guard let kept = read[call] else { continue }
+            names.formUnion(fields(of: given, notIn: kept).map { "\(shown("", $0)) in \(name)" })
+        }
+        return names.sorted()
+    }
+
+    private static func list<T>(_ wire: @escaping (T) -> WireValue) -> ([T]) -> WireValue {
+        { .array($0.map(wire)) }
+    }
+
+    private static func pages(_ pages: [String: [SlackMessage]]) -> WireValue {
+        .object(pages.mapValues(list(\.wire)))
+    }
+
+    // Each key of the given value's objects, however deep, that the same object in kept hasn't got.
+    private static func fields(of given: WireValue, notIn kept: WireValue) -> Set<String> {
+        switch (given, kept) {
+        case (.object(let given), .object(let kept)):
+            given.reduce(into: []) { found, field in
+                guard let same = kept[field.key] else {
+                    found.insert(field.key)
+                    return
+                }
+                found.formUnion(fields(of: field.value, notIn: same))
+            }
+        case (.array(let given), .array(let kept)):
+            zip(given, kept).reduce(into: []) { $0.formUnion(fields(of: $1.0, notIn: $1.1)) }
+        default: []
+        }
+    }
+
+    // When the top has more than one unknown key, the first in sorted order is named, so the
     // refusal doesn't change from one read to the next. Only the author's key is made printable.
     private static func refuseUnknownKey(
-        in fields: [String: WireValue], known: Set<String>, path: String
+        in fields: [String: WireValue], known: Set<String>
     ) throws(SampleRefusal) {
         guard let key = fields.keys.filter({ !known.contains($0) }).min() else { return }
-        throw .unknownKey(shown(path, key))
+        throw .unknownKey(shown("", key))
     }
 
     private static func shown(_ path: String, _ key: String) -> String {
@@ -147,12 +213,11 @@ package struct SampleData: Sendable, Equatable {
         return values
     }
 
-    // A job's answers, {"text": …} for a text job and {"json": …} for a JSON one, at least one of
-    // them. The JSON can be any value, null included, as a real JSON job's can.
+    // A job's answers, {"text": …} for a text job and {"json": …} for a JSON one, or one a later
+    // Bifrost has, at least one of them. The JSON can be any value, null included, as a real JSON
+    // job's can.
     private static func job(_ value: WireValue) -> (text: String?, json: WireValue?)? {
-        guard case .object(let fields) = value, !fields.isEmpty,
-            fields.keys.allSatisfy({ $0 == "text" || $0 == "json" })
-        else { return nil }
+        guard case .object(let fields) = value, !fields.isEmpty else { return nil }
         guard let given = fields["text"] else { return (nil, fields["json"]) }
         guard case .string(let text) = given else { return nil }
         return (text, fields["json"])

@@ -12,7 +12,7 @@ import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
-import { aboveBaseline, hasService, laterArgs, lockBaseline, models } from './model.ts'
+import { aboveBaseline, hasService, laterArgs, laterFields, lockBaseline, models } from './model.ts'
 import type { Released } from './released.ts'
 import { nothingReleased } from './released.ts'
 import type { Releases } from './releases.ts'
@@ -64,9 +64,20 @@ export function outputs(
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
   for (const capability of models(specs)) {
     const name = capability.spec.capability
+    const fields = laterFields(capability, lock)
+    for (const type of capability.types) {
+      for (const [field, since] of fields.get(type.name) ?? []) {
+        if (Object.hasOwn(type.sample, field)) continue
+        throw new OutputError(
+          `capabilities/${name}.json: ${type.name}\nGive "${field}" a value in the type's ` +
+            `"sample". A sample-data.json from before ${name} ${since} leaves it out.`,
+        )
+      }
+    }
     if (hasService(capability.spec)) {
-      files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
-      files.set(`${testing}/${name}.ts`, tsTesting(capability))
+      const swift = swiftCapability(capability, fields)
+      files.set(`${model}/${capability.pascal}.generated.swift`, swift)
+      files.set(`${testing}/${name}.ts`, tsTesting(capability, fields))
     }
     if (Object.keys(capability.spec.blocks).length > 0) {
       files.set(`${tests}/UI.generated.swift`, swiftUI(capability.spec))
@@ -85,7 +96,7 @@ export function outputs(
           'the options object. Later arguments must support withOptions().',
       )
     }
-    files.set(`${client}/${name}.ts`, tsClient(capability, above, later))
+    files.set(`${client}/${name}.ts`, tsClient(capability, above, later, fields, baseline[name]))
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))

@@ -104,12 +104,20 @@ export function parseNotesCall(
 
 // A sample-data.json answer for notes.json, read as Bifrost reads it, or null when Bifrost wouldn't
 // take it, so the caller can refuse it naming only its key. The answer comes wrapped, as some
-// answers can be null.
-export function checkNotesSample(key: string, value: unknown): { readonly value: unknown } | null {
+// answers can be null. A field that came after the revision given is left out, as a Bifrost at that
+// revision hasn't got it, and with none given every field is there. fault hears the name of each
+// field that isn't one the answer has, or that's missing from it.
+export function checkNotesSample(
+  key: string,
+  value: unknown,
+  revision: number = Number.POSITIVE_INFINITY,
+  fault: (field: string) => void = () => {},
+): { readonly value: unknown } | null {
+  const reading: Reading = { revision, fault }
   let read: unknown
   switch (key) {
     case 'notes.list':
-      read = list(value, undefined, readNote)
+      read = list(value, undefined, each => readNote(each, reading))
       break
     case 'notes.tidy':
       read = nullable(value, str)
@@ -132,11 +140,13 @@ export function readNoteCard(value: unknown): NoteCard | undefined {
 }
 
 // A Note as Bifrost reads it from where it's given (NoteSummary(wire:)): exactly its keys, each of
-// its shape, with text cleaned and cut.
-function readNote(value: unknown): Note | undefined {
-  const fields = exactFields(
+// its shape, with text cleaned and cut, where a file from before a later one can leave it out.
+function readNote(value: unknown, reading: Reading): Note | undefined {
+  const fields = sampleFields(
     value,
-    ['id', 'state', 'title', 'body', 'savedAt', 'pinned', 'views', 'parent', 'tags'],
+    reading,
+    ['id', 'state', 'title', 'body', 'savedAt', 'pinned', 'views', 'parent'],
+    ['tags'],
   )
   if (fields === undefined) return undefined
   const id = formatted(fields.id, notesFormats.isNoteId)
@@ -147,7 +157,7 @@ function readNote(value: unknown): Note | undefined {
   const pinned = bool(fields.pinned)
   const views = wholeNumber(fields.views, 0, 1_000_000)
   const parent = nullable(fields.parent, (item: unknown) => formatted(item, notesFormats.isNoteId))
-  const tags = json(fields.tags)
+  const tags = json(given(fields, 'tags', []))
   if (
     id === undefined ||
     state === undefined ||
@@ -161,7 +171,17 @@ function readNote(value: unknown): Note | undefined {
   ) {
     return undefined
   }
-  return { id, state, title, body, savedAt, pinned, views, parent, tags }
+  return {
+    id,
+    state,
+    title,
+    body,
+    savedAt,
+    pinned,
+    views,
+    parent,
+    ...(reading.revision < 2 ? {} : { tags }),
+  }
 }
 
 type Fields = Record<string, unknown>
@@ -182,6 +202,28 @@ function exactFields(value: unknown, keys: readonly string[]): Fields | undefine
   return own.length === keys.length && keys.every(key => Object.hasOwn(value, key))
     ? value
     : undefined
+}
+
+// The Bifrost a sample is read for, and who hears of a field that is at fault.
+interface Reading {
+  readonly revision: number
+  readonly fault: (field: string) => void
+}
+
+// The object's fields when it has each of these keys and no other, apart from the
+// later ones, which a file from before them leaves out.
+function sampleFields(
+  value: unknown,
+  { fault }: Reading,
+  keys: readonly string[],
+  later: readonly string[] = [],
+): Fields | undefined {
+  if (!isObject(value)) return undefined
+  const extra = Object.keys(value).filter(key => ![...keys, ...later].includes(key))
+  const missing = keys.filter(key => !Object.hasOwn(value, key))
+  const wrong = [...extra, ...missing]
+  wrong.forEach(fault)
+  return wrong.length === 0 ? value : undefined
 }
 
 // The arg's value, or its default when it's left out. A null that's there is a value.

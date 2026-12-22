@@ -167,9 +167,11 @@ export interface Target {
 }
 
 // swift renames the generated Swift type where its own name is taken, while TypeScript keeps the
-// spec's name.
+// spec's name. sample gives a field that came after its type the value it has in sample mode when a
+// sample-data.json from before it leaves it out.
 export interface TypeDef {
   fields: Record<string, Field>
+  sample?: Record<string, Json>
   doc?: string[]
   swift?: string
 }

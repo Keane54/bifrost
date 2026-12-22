@@ -566,6 +566,24 @@ const badCases: BadCase[] = [
     path: 'limits.storageWriteStep.reviewOnly',
     message: 'can only be true, or left out',
   },
+  {
+    name: "a sample value for a field the type hasn't got",
+    change: files => {
+      notes(files).types.Note.sample = { colour: 'red' }
+    },
+    file: 'capabilities/notes.json',
+    path: 'types.Note.sample.colour',
+    message: "isn't a field of the type",
+  },
+  {
+    name: "a sample value that isn't its field's shape",
+    change: files => {
+      notes(files).types.Note.sample = { pinned: 'yes' }
+    },
+    file: 'capabilities/notes.json',
+    path: 'types.Note.sample.pinned',
+    message: 'needs to be true or false',
+  },
   // A module that can read a limit counts on it, so it can't be one that's only for review.
   {
     name: 'a limit modules can read that is only for review',

@@ -155,11 +155,11 @@ package struct SlackChannel: Sendable, Equatable {
         ])
     }
 
-    // A SlackChannel read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, with an
-    // answer's text cleaned and cut as Bifrost cuts it, or nil.
+    // A SlackChannel read from its wire form, as a sample file gives it in place of a real answer:
+    // each of its keys, of its shape, with an answer's text cleaned and cut as Bifrost cuts it, or
+    // nil. A key it doesn't have, such as one a later Bifrost brings, is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, ["id", "name"]),
+        guard let fields = sampleFields(wire, ["id", "name"]),
             let id = SlackFormats.channel(fields["id"]),
             let name = keptText(fields["name"], most: 80, trim: true)
         else { return nil }
@@ -188,7 +188,7 @@ package struct SlackMessage: Sendable, Equatable {
         self.edited = edited
     }
 
-    // The keys wire gives, which a value read back has to have exactly.
+    // The keys a value read back has to have.
     private static let wireKeys = ["ts", "user", "text", "threadTs", "replies", "edited"]
 
     package var wire: WireValue {
@@ -202,11 +202,11 @@ package struct SlackMessage: Sendable, Equatable {
         ])
     }
 
-    // A SlackMessage read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, with an
-    // answer's text cleaned and cut as Bifrost cuts it, or nil.
+    // A SlackMessage read from its wire form, as a sample file gives it in place of a real answer:
+    // each of its keys, of its shape, with an answer's text cleaned and cut as Bifrost cuts it, or
+    // nil. A key it doesn't have, such as one a later Bifrost brings, is left out.
     package init?(wire: WireValue) {
-        guard let fields = exactFields(wire, Self.wireKeys),
+        guard let fields = sampleFields(wire, Self.wireKeys),
             let ts = SlackFormats.ts(fields["ts"]),
             let user = nullable(fields["user"], SlackFormats.user),
             let text = keptText(fields["text"], most: 4_000, lines: true, ellipsis: true),
