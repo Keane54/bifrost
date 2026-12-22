@@ -2439,8 +2439,9 @@ A file that changed while the turn ran, and that the result doesn't list, counts
 nothing says who saved it. The fix still goes without it, the file stays, and the next round stops
 and names it. Now and then that's something the agent left behind, and then Discard changes is all
 it takes. A turn that ends with no good result (it was stopped, ran out of time or showed a prompt,
-or its result can't be used) lists nothing, so whatever it had changed stays in the same way. A
-conflict round's conflicted files are the exception, as the round made those on a merge of its own.
+or its result can't be used) lists nothing, and neither does one that only asks you something, so
+whatever it had changed stays in the same way. A conflict round's conflicted files are the
+exception, as the round made those on a merge of its own.
 
 A file that git ignores, such as a local `.env`, counts as well, because the round's clean would
 delete it. Two kinds don't. One is anything in a folder that's ignored as a whole, like `build/` or

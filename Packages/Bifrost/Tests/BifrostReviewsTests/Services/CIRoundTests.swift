@@ -1083,8 +1083,8 @@ extension CIRoundTests.Rounds {
     // MARK: - The questions
 
     // Claude asks the user: the question goes to the Proposals panel with the head and the names of
-    // the failed jobs, the row needs the user, one notification goes out, and the copy goes back
-    // to the head.
+    // the failed jobs, the row needs the user and one notification goes out. An edit that Claude
+    // left in the copy isn't in its answer, so it stays.
     @Test func needsYouPutsTheQuestionInTheProposalsPanel() async throws {
         let f = try await CIFixture()
         let round = try f.pollNow()
@@ -1101,7 +1101,7 @@ extension CIRoundTests.Rounds {
         #expect(Rows.mine(f.poll, f.store.state, f.config).first?.questions == 1)
         #expect(try await f.branch() == f.head && f.polls.values.isEmpty)
         #expect(await f.worktreeHead() == f.head)
-        #expect(f.fileA == CIFixture.lines([11: "line eleven feat"]))
+        #expect(f.fileA == CIFixture.lines([11: "line eleven fixed"]))
         #expect(f.store.state.prs[f.pr]?.lastError == nil)
         await f.end()
     }
@@ -2168,7 +2168,7 @@ extension CIRoundTests.People {
         await f.end()
     }
 
-    // Stop session in a turn: nothing is pushed, the copy goes back to the head, and the CI
+    // Stop session in a turn: nothing is pushed, the copy keeps what the turn changed, and the CI
     // question gets the text of the stop. Nothing goes to lastError, and no automatic round
     // starts on the head.
     @Test func stopSessionAsksWithTheStopText() async throws {
@@ -2186,7 +2186,7 @@ extension CIRoundTests.People {
         #expect(state.ci?.question?.byClaude == false && state.ci?.question?.head == f.head)
         #expect(state.round == nil && state.lastError == nil)
         #expect(await f.worktreeHead() == f.head)
-        #expect(f.fileA == CIFixture.lines([11: "line eleven feat"]))
+        #expect(f.fileA == CIFixture.lines([11: "line eleven fixed"]))
         #expect(try await f.branch() == f.head)
         f.rounds.afterPoll(f.poll)
         #expect(f.store.state.queue.isEmpty)

@@ -1894,9 +1894,9 @@ extension RequestRoundTests.OwnRequests {
         await f.end()
     }
 
-    // Stop session in the turn of a round: with no own request file, the reset of the stop
-    // removes the changes of the turn as before. With an own request file (a person asked for a
-    // change in the turn), the change stays, and it goes as an own request after the round.
+    // Stop session in the turn of a round: with no result, nothing says whose the changes are, so
+    // they stay and don't go. With an own request file (a person asked for a change in the turn),
+    // the change goes as an own request after the round.
     @Test(arguments: [false, true])
     func stopSessionInATurnKeepsAChangeThatAPersonAskedFor(_ file: Bool) async throws {
         let f = try await RequestFixture()
@@ -1914,14 +1914,9 @@ extension RequestRoundTests.OwnRequests {
         #expect(state.lastError == RoundFailure.stopped.message(for: .request))
         // The session no longer works.
         await f.show(.idle)
-        if file {
-            await f.ownEnded()
-            #expect(f.fileA == changed)
-            #expect(try await f.branch() != f.head)
-        } else {
-            #expect(f.fileA == RequestFixture.lineEleven("line eleven"))
-            #expect(try await f.branch() == f.head)
-        }
+        if file { await f.ownEnded() }
+        #expect(f.fileA == changed)
+        #expect(try await (f.branch() != f.head) == file)
         await f.end()
     }
 }
