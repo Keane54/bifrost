@@ -1897,6 +1897,10 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 // it never loads TypeScript, a bundler, module-build.ts or the build entry. Only the
 // bifrost-module command calls it: not the build, not the compiler and nothing a module bundles.
 //
+// inspect, in src/reference, works out a module's minimums as the compiler does, so it takes the
+// catalogue and the minimums from the three files of the compiler's that load no TypeScript, and
+// never its public face, which does. inspect-cli.test.ts runs it to see that nothing loads.
+//
 // The same goes for the bundler: only the Vite layer, build/vite.ts, imports Vite, Rolldown or
 // Vitest, or their scoped packages and Oxc's, so changing bundler means changing that one file.
 test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
@@ -1936,8 +1940,14 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
   assert.deepEqual(importers(bundler), ['framework/src/build/vite.ts'])
   const formatter = 'framework/src/format.ts'
   const eir = 'framework/src/eir/'
+  const inspect = 'framework/src/reference/'
   for (const file of importers(compiler)) {
-    if (file !== formatter && !file.startsWith(eir)) {
+    if (file.startsWith(inspect)) {
+      const lines = readFileSync(join(modules, file), 'utf8').split('\n')
+      for (const line of lines.filter(line => compiler.test(line))) {
+        assert.match(line, /'\.\.\/build\/compiler\/(?:catalogue|requirements|sdk)\.ts'$/, file)
+      }
+    } else if (file !== formatter && !file.startsWith(eir)) {
       assert.match(file, /^framework\/src\/build\//)
     }
   }
