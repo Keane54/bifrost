@@ -73,6 +73,29 @@ struct ReviewFilesTests {
         folder.remove()
     }
 
+    // What's saved comes back for every name GitHub allows, also one that looks like a hidden file,
+    // a saved file, a leftover or an app on the disk. A name in another case is the same
+    // repository.
+    @Test(arguments: [
+        ".github", ".json", "site.json", "7.json", "x.tmp", "Site.app", "notes.", "...", "_",
+    ])
+    func everyRepositoryNameComesBack(_ name: String) async throws {
+        let pr = try ReviewData.pr("Owner-A/\(name)#7")
+        let store = try await open()
+        let typed = try typed("Two points.")
+        #expect(await store.files.save(pr) { $0.typed = typed })
+        await ended(store.close())
+        // A file of the Finder beside the folders and the files is nobody's.
+        for folder in [layout.reviewsFolder, layout.reviewFile(pr).deletingLastPathComponent()] {
+            try Data("x".utf8).write(to: folder.appending(path: ".DS_Store"))
+        }
+        let next = try await open()
+        #expect(next.files.prs == [pr])
+        #expect(next.files[try ReviewData.pr("owner-a/\(name.uppercased())#7")].typed == typed)
+        await ended(next.close())
+        folder.remove()
+    }
+
     // Typing writes at most once a second, and a close writes what still waits.
     @Test func typingWaitsASecondAndACloseWritesAtOnce() async throws {
         let renames = Mutex(0)

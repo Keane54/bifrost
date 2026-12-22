@@ -195,12 +195,13 @@ package final class ReviewFiles {
         return opened
     }
 
-    // Every <owner>/<name>/<n>.json of the folder. A folder that isn't there has none.
+    // Every <owner>/<name>/<n>.json of the folder. A folder that isn't there has none. A name can
+    // start with a dot, as .github does, so no hidden folder is passed over.
     nonisolated private static func jsonFiles(_ folder: URL) throws -> [URL] {
         func items(_ folder: URL) throws -> [URL] {
             do {
                 return try FileManager.default.contentsOfDirectory(
-                    at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+                    at: folder, includingPropertiesForKeys: nil)
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
                 return []
             }
