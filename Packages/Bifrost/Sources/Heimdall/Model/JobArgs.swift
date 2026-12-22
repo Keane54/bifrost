@@ -21,6 +21,18 @@ package enum JobArgs {
         "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
     ]
 
+    // The Event log's line for a CLI that's too old to turn mentions off, or whose version
+    // couldn't be read (nil).
+    package static func tooOld(_ found: ClaudeCodeVersion?) -> String {
+        let minimum = ClaudeVersionCheck.mentionsMinimum
+        guard let found else {
+            return "Bifrost couldn't check the Claude Code version, and module jobs need "
+                + "\(minimum) or later."
+        }
+        return "Module jobs need Claude Code \(minimum) or later, and this Mac has \(found). "
+            + "Please update Claude Code."
+    }
+
     private static let settings =
         #"{"autoMemoryEnabled":false,"disableAllHooks":true,"disableSkillShellExecution":true,"#
         + #""includeGitInstructions":false,"permissions":{"deny":["Read(//**)"]}}"#

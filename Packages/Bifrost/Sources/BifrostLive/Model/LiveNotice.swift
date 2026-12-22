@@ -74,6 +74,8 @@ package enum LiveTexts {
     package static let liveVersionNote =
         "Live details needs Claude Code \(ClaudeVersionCheck.liveMinimum) or later."
     package static let versionCheckFailed = "Bifrost couldn't check the Claude Code version."
+    // For a claude that runs but gives no version that Bifrost can read.
+    package static let versionNotRead = "Bifrost couldn't read the version of Claude Code."
     // The line above the steps of Install. The Skills section uses it too.
     package static let installLead = "Install makes these changes:"
 
@@ -147,7 +149,10 @@ package enum LiveRules {
     // read yet gives nil.
     package static func versionNotice(_ version: ClaudeVersionCheck?) -> String? {
         guard let version, !version.ok else { return nil }
-        guard let found = version.version else { return ActionRefusal.claudeNotFound.message }
+        guard let found = version.version else {
+            return version.missing
+                ? ActionRefusal.claudeNotFound.message : LiveTexts.versionNotRead
+        }
         return "Claude Code \(found) is older than \(version.minimum), which Bifrost needs. "
             + "Please update Claude Code."
     }
@@ -168,7 +173,7 @@ package enum LiveRules {
     }
 
     // The note for a Claude Code that is too old for Live details, or nil. With no version, the
-    // version notice already says that Bifrost can't find Claude Code.
+    // version notice already says why there's none.
     package static func liveVersionNote(_ status: LiveStatus?) -> String? {
         guard let status, !status.versionOk, status.claudeVersion != nil else { return nil }
         return LiveTexts.liveVersionNote

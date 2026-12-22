@@ -116,8 +116,6 @@ package enum ParkRefusal: Error, Sendable, Equatable {
 package final class HandOver {
     // The time limit of the wait for the note.
     package static let limit = Duration.seconds(300)
-    // The reason of a continue prompt that is too long for a new session.
-    package static let noteTooLong = "The note is too long to start a new session with it."
 
     private let input: SessionInput
     private let registry: RegistryService
@@ -157,8 +155,9 @@ package final class HandOver {
     //    saved before the start, so a failed start keeps it.
     // 5. The new session starts in the old folder with the next free name, the model of the
     //    reply (else of the usage line of the row), the mode of the request
-    //    (RequestMode.newSessionMode) and the continue prompt. Then it takes the priority and the
-    //    watchlist place of the old session.
+    //    (RequestMode.newSessionMode), the continue prompt, which only names the note's file, and
+    //    the rule to read that file. Then it takes the priority and the watchlist place of the
+    //    old session.
     package func run(
         _ row: SessionRow, start: (NewSessionSpec) async throws(ActionRefusal) -> String
     ) async throws(HandOverFailure) -> HandOverDone {
@@ -197,13 +196,17 @@ package final class HandOver {
             reply.model.flatMap(ModelChoice.init(modelID:))
             ?? current.usage?.model.flatMap(ModelChoice.init(modelID:)) ?? .standard
         let mode = reply.mode.newSessionMode(row: current.usage?.permissionMode)
+        // The handovers folder is outside the session's folder, so the session would ask before
+        // it reads the note. The rule for that one file (SessionCommandArgs.readRule) spares
+        // the question, and it needs the real path, as claude reads that one.
+        let readPath = RealPath.of(notePath) ?? notePath
         let checked = NewSessionSpec.check(
             cwd: row.cwd, name: name, model: model, permissionMode: mode,
-            prompt: HandOverText.continuePrompt(note: note, notePath: notePath), worktree: false)
+            prompt: HandOverText.continuePrompt(notePath: readPath), worktree: false,
+            readFile: readPath)
         let spec: NewSessionSpec
         switch checked {
         case .success(let value): spec = value
-        case .failure(.promptTooLong): throw .startFailed(notePath: notePath, Self.noteTooLong)
         case .failure(let refusal): throw .startFailed(notePath: notePath, refusal.message)
         }
         let sessionId: String

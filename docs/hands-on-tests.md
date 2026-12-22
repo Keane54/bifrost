@@ -1124,10 +1124,9 @@ tests can't: how the tabs look, and what real GitHub does.
   use the test home ... Use an absolute folder that isn't /, your home folder, a parent of it, or
   a data folder of Claude Code or Bifrost.", and `~/.claude` should gain no new folder.
   ([process P10](ports/process/DELIBERATE-DIFFERENCES.md))
-- [ ] Use a test home whose `claude --version` fails
-  (for example a fake claude that exits 1). Settings > Live details should show "Bifrost can't
-  find Claude Code. Check that the claude command works in a terminal." under the state, and the
-  gear should show its dot. ([live U2](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Use a test home whose `claude --version` fails (for example a fake claude that exits 1).
+  Settings > Live details should show "Bifrost couldn't read the version of Claude Code." under the
+  state, and the gear should show its dot. ([live U2](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Use a test home where `<test home>/.bifrost`
   can't be written, and press Install in Settings > Skills. The error line should show the native
   text of the failed copy, such as `Cannot create the folder <path>: Permission denied.`, with a
@@ -1364,7 +1363,8 @@ something to say. Give it a priority and put it on the watchlist first.
   ([actions X2](ports/actions/DELIBERATE-DIFFERENCES.md))
 - [ ] Open `~/.bifrost/handovers`. The note should be there as `<name>-<date>-<time>.md`, with the
   local time, and `ls -l` should show `-rw-------` for the file and `drwx------` for the folder. The
-  new session's first prompt should name that file and then give the note.
+  new session's first prompt should name that file without giving the note, and Claude should read
+  the file straight away, with no permission question.
 - [ ] Compare the new session's model and permission mode with the old one's. The model should be
   of the same family (Opus, Sonnet or Haiku), and a 1M-context Opus session comes back as plain
   Opus. ([actions X71](ports/actions/DELIBERATE-DIFFERENCES.md))

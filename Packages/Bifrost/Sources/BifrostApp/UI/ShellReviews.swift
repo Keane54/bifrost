@@ -670,7 +670,7 @@ package final class ReviewsParts {
             lacksWorkflowScope: { [weak watcher] in watcher?.lacksWorkflowScope ?? false },
             board: {
                 guard let board else { return .none }
-                return BoardFacts(name: board.name) { board.canEdit($0) }
+                return BoardFacts(name: board.name, wait: board.wait) { board.canEdit($0) }
             },
             patch: { await held.patch($0, pr: pr) },
             resolved: { [weak rounds] in rounds?.resolvedThreads(pr) ?? [] },

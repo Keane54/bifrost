@@ -2,6 +2,7 @@ import BifrostFoundation
 import BifrostSessions
 import Foundation
 import OSLog
+import Observation
 
 // The two locked jobs of a ticket edit on the daily update's board (docs/behaviour/reviews.md,
 // "Ticket edits"). Prepare reads the field and gives its text now and after the change, and apply
@@ -15,15 +16,21 @@ import OSLog
 // 3. A new private folder (mode 0700) under ticket-jobs/, named by the UTC start time, as a run
 //    folder is. The newest keptJobs folders stay, which is more than can run at once, and the
 //    folders of the jobs that run now always stay too, so no job loses its folder under it.
-// 4. The probe of the MCP servers in that folder (InventoryReader), so the deny list is as new as
+// 4. The version check of Claude Code, in that folder. The job's prompt holds somebody else's
+//    text, and only a version that can turn file mentions off keeps an @path in it from being
+//    read, so an older one, or one whose version can't be read, fails here and its empty folder
+//    goes. A prepare that waits for the right version comes back at every poll, so the check is
+//    ahead of the probe, which starts all of the user's MCP servers.
+// 5. The probe of the MCP servers in that folder (InventoryReader), so the deny list is as new as
 //    it can be. A board that isn't connected fails before claude runs, and so does a board with
 //    no read tool, or no longer the field's write tool.
-// 5. claude -p in the folder with TicketJobArgs, then the check of its answer (TicketJobResult).
+// 6. claude -p in the folder with TicketJobArgs, then the check of its answer (TicketJobResult).
 //
 // From its turn on, the job has a limit of 3 minutes on the clock, and a cancel of the caller
 // stops it the same way, with stopped. The job ends only after its programs ended. It writes no
 // Event log line itself, the caller does that with the failure's message.
 @MainActor
+@Observable
 package final class TicketJobRunner {
     // The number of job folders to keep, the new one included. It has to be more than
     // maxRunning, so the prune never needs the folder of a job that runs.
@@ -31,6 +38,10 @@ package final class TicketJobRunner {
     // The most jobs that run at once. Reviews prepares the tickets of each PR in a task of its
     // own, so without this the count would grow with the PRs.
     package static let maxRunning = 3
+
+    // The last version check, when it stopped its job, or nil once a job gets past it. A view that
+    // shows it follows it, so a waiting card changes as soon as the version is right.
+    package private(set) var refused: ClaudeVersionCheck?
 
     private let claude: ClaudeRunner
     private let layout: DailyLayout
@@ -162,6 +173,15 @@ package final class TicketJobRunner {
         folders.insert(name)
         defer { folders.remove(name) }
         try stopIfCancelled()
+        let version = await ClaudeVersion.check(
+            claude, minimum: ClaudeVersionCheck.mentionsMinimum,
+            directory: folder.path(percentEncoded: false))
+        try stopIfCancelled()
+        refused = version.ok ? nil : version
+        guard version.ok else {
+            await RunFolders.remove(folder)
+            throw .claudeTooOld(version.version)
+        }
         let inventory = await InventoryReader(claude: claude).read(in: folder)
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(DailyRunner.noServers) }

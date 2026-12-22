@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostLive
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -22,6 +21,10 @@ private func check(
 struct ClaudeVersionTests {
     @Test func theLiveMinimumIs2_1_290() {
         #expect(ClaudeVersionCheck.liveMinimum == "2.1.290")
+    }
+
+    @Test func theMentionsMinimumIs2_1_299() {
+        #expect(ClaudeVersionCheck.mentionsMinimum == "2.1.299")
     }
 
     @Test func theCheckRunsVersionWithA5SecondLimit() async {
@@ -53,30 +56,52 @@ struct ClaudeVersionTests {
     }
 
     @Test(arguments: [
-        ExecResult(.exited(1), stdout: "2.1.300", stderr: "x"),
-        ExecResult(.timedOut, stdout: "2.1.300"),
+        ExecResult(.exited(1), stdout: "2.1.300 (Claude Code)", stderr: "x"),
+        ExecResult(.timedOut, stdout: "2.1.300 (Claude Code)"),
         ExecResult(.notStarted, stderr: "Cannot start claude."),
         ExecResult(.exited(0), stdout: "hello"),
     ])
     func aFailedRunOrOddTextGivesNoVersion(_ run: ExecResult) async {
         let (result, _) = await check(run)
-        #expect(result == ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.290"))
+        // Only a claude that didn't start counts as missing.
+        #expect(
+            result
+                == ClaudeVersionCheck(
+                    version: nil, ok: false, minimum: "2.1.290", missing: run.end == .notStarted))
     }
 
-    @Test func theParseTakesTheFirstVersionNumber() {
-        #expect(ClaudeCodeVersion(firstIn: "Claude Code 2.1.290 (build 2.0.0)") == "2.1.290")
-        #expect(ClaudeCodeVersion(firstIn: "v10.20.30-beta\n") == ClaudeCodeVersion(10, 20, 30))
-        #expect(ClaudeCodeVersion(firstIn: "2.1") == nil)
-        #expect(ClaudeCodeVersion(firstIn: "hello") == nil)
+    // A job gives its own folder, as a version manager can pick a claude by the folder.
+    @Test func theCheckRunsInTheGivenFolder() async {
+        let runs = FakeRunner(ExecResult(.exited(0), stdout: "2.1.299 (Claude Code)\n"))
+        _ = await ClaudeVersion.check(runs.claude(), minimum: "2.1.299", directory: "/jobs/a")
+        #expect(runs.commands.map(\.directory) == ["/jobs/a"])
+    }
+
+    // Only the number that claude prints about itself counts, so a wrapper that prints another
+    // program's version first can't make an old claude look new.
+    @Test func theParseTakesOnlyTheVersionOfClaudeCode() {
+        #expect(
+            ClaudeCodeVersion(printedIn: "Now using node v22.11.0\n2.1.290 (Claude Code)\n")
+                == "2.1.290")
+        #expect(
+            ClaudeCodeVersion(printedIn: "v10.20.30 (Claude Code)\n")
+                == ClaudeCodeVersion(10, 20, 30))
+        for text in [
+            "2.1.300", "v22.11.0\n", "2.1.300 (Node)", "2.1.300-beta (Claude Code)",
+            "2.1.300\n(Claude Code)", "2.1 (Claude Code)", "hello",
+        ] {
+            #expect(ClaudeCodeVersion(printedIn: text) == nil, "\(text)")
+        }
         // A zero at the start of a part changes nothing.
-        #expect(ClaudeCodeVersion(firstIn: "2.01.3") == "2.1.3")
+        #expect(ClaudeCodeVersion(printedIn: "2.01.3 (Claude Code)") == "2.1.3")
         // A part that is too large for an Int gives no version, so the check is not ok.
-        #expect(ClaudeCodeVersion(firstIn: "2.1.99999999999999999999") == nil)
+        #expect(ClaudeCodeVersion(printedIn: "2.1.99999999999999999999 (Claude Code)") == nil)
     }
 
     @Test func theParseReadsOnlyASCIIDigits() {
         // Arabic-Indic digits are digits for Unicode, but a version has ASCII digits only.
-        #expect(ClaudeCodeVersion(firstIn: "\u{0662}.\u{0661}.\u{0662}") == nil)
+        let digits = "\u{0662}.\u{0661}.\u{0662} (Claude Code)"
+        #expect(ClaudeCodeVersion(printedIn: digits) == nil)
     }
 
     @Test func versionsComparePartByPartAsNumbers() {

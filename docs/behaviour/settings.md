@@ -117,8 +117,8 @@ A few rows need more than their control to explain them:
   also has an "Open System Settings" button, which opens Login Items & Extensions.
 
 Below the last row, General shows the version of the app, such as "Bifrost 0.0.1"
-(`SettingsModel.appVersion`, from the app's bundle). Above the first row, a notice shows when
-Claude Code is older than the version Bifrost needs, or when Bifrost can't find it
+(`SettingsModel.appVersion`, from the app's bundle). Above the first row, a notice shows when Claude
+Code is older than the version Bifrost needs, or when Bifrost can't find it or read its version
 (`SettingsModel.versionNotice`, which the shell takes from the version check of the live model).
 Neither shows while a search is on.
 

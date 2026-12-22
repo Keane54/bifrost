@@ -92,6 +92,23 @@ package struct ClaudeRunner: Sendable {
         self.runner = runner
     }
 
+    // On top of the env of every print run (-p). Claude Code reads each file that an @path in a
+    // prompt names, anywhere on the Mac, with no tool call and without asking, and these prompts
+    // can hold a review comment's or a ticket's text. The variable turns that off. It says nothing
+    // about @server:resource, which claude -p doesn't expand today: a version that does needs
+    // another guard, as the ticket jobs start the user's MCP servers.
+    package static let printEnvironment = ["CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"]
+
+    // The env of a run with these arguments. A print run has -p or --print anywhere, and no --bg,
+    // whose arguments hold the user's own prompt. Only a print run gets printEnvironment, as any
+    // other command can start the background service of Claude Code, which hands its own env to
+    // every session, and the user's sessions keep their mentions.
+    package func environment(for arguments: [String]) -> [String: String] {
+        let prints = arguments.contains { $0 == "-p" || $0 == "--print" }
+        guard prints, arguments.first != "--bg" else { return environment }
+        return environment.merging(Self.printEnvironment) { _, own in own }
+    }
+
     // A cancel of the calling task stops the run. The kill signal stops the run at the timeout
     // and at a cancel: SIGKILL by default. Give terminate only for a command that a SIGKILL can
     // leave half done. A program that still runs at the end of terminateGrace then gets SIGKILL;
@@ -111,7 +128,7 @@ package struct ClaudeRunner: Sendable {
         extraEnvironment: [String: String] = [:], ownsGroup: Bool = false,
         started: (@Sendable (pid_t) -> Void)? = nil
     ) async -> ExecResult {
-        let env = environment.merging(extraEnvironment) { _, extra in extra }
+        let env = environment(for: arguments).merging(extraEnvironment) { _, extra in extra }
         let command = Command(
             path, arguments, directory: directory, environment: env, timeout: timeout,
             killSignal: killSignal, terminateGrace: terminateGrace, outputLimit: outputLimit,

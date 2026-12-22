@@ -169,7 +169,7 @@ struct LiveSectionTests {
         let l = try LiveParts(live: FakePlugins(.live, installed: true, enabled: false))
         defer { l.finish() }
         l.liveVersion = "2.1.285"
-        l.version = ClaudeVersionCheck(version: "2.1.200", ok: false, minimum: "2.1.281")
+        l.version = ClaudeVersionCheck(version: "2.1.200", ok: false, minimum: "2.1.299")
         let p = try await SettingsParts(live: l.model)
         await l.attach()
         let section = LiveSection(model: p.model)
@@ -177,7 +177,7 @@ struct LiveSectionTests {
         #expect(section.claudeLine == "Claude Code 2.1.200")
         #expect(
             section.versionNotice
-                == "Claude Code 2.1.200 is older than 2.1.281, which Bifrost needs. Please update "
+                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Please update "
                 + "Claude Code.")
         #expect(l.model.warning)
     }

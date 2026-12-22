@@ -99,9 +99,10 @@ final class SecretList: Sendable {
 
 // A stand-in for the CLI of module jobs. It adds its arguments to claude-args, one a line, reads
 // its stdin, writes its pid to claude-pid, then prints a result, or sleeps as itself until it's
-// killed. Every fake shares the one script (SharedScript), linked into the test's folder as
-// bin/claude, so the Mac's endpoint scanner checks it once rather than once a test. It takes its
-// folder from the path it was started through, and sleeps when claude-sleeps is there.
+// killed. For --version it only prints one. Every fake shares the one script (SharedScript),
+// linked into the test's folder as bin/claude, so the Mac's endpoint scanner checks it once rather
+// than once a test. It takes its folder from the path it was started through, and sleeps when
+// claude-sleeps is there.
 struct FakeJobClaude {
     let path: String
     let runner: ClaudeRunner
@@ -143,6 +144,7 @@ struct FakeJobClaude {
             text: """
                 #!/bin/sh
                 [ "$1" = --warm ] && exit 0
+                [ "$1" = --version ] && echo '2.1.318 (Claude Code)' && exit 0
                 folder=${0%/bin/claude}
                 printf '%s\\n' "$@" >> "$folder/claude-args"
                 /bin/cat > /dev/null

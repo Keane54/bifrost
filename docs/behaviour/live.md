@@ -16,12 +16,12 @@ socket is `<test home>/.bifrost/live.sock`.
 
 The code is in `BifrostLive/Model` (`LiveLine.swift`, `HTTPRequestParser.swift`,
 `PluginText.swift`, `LiveNotice.swift`), `BifrostLive/Services` (`LiveServer.swift`,
-`LiveControl.swift`, `LiveLog.swift`, `ClaudeVersion.swift`, `PluginCLI.swift`, `SerialLock.swift`,
-`LiveRetry.swift`) and `BifrostFoundation/Services` (`UnixSocketListener.swift`,
-`SocketProbe.swift`). The Settings section, the model behind it and the Setup dialog are in
-`BifrostSettings/UI` (`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the
-native app deliberately differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md`
-explains how and why.
+`LiveControl.swift`, `LiveLog.swift`, `PluginCLI.swift`, `SerialLock.swift`, `LiveRetry.swift`),
+`BifrostSessions/Services` (`ClaudeVersion.swift`, which the ticket jobs use as well) and
+`BifrostFoundation/Services` (`UnixSocketListener.swift`, `SocketProbe.swift`). The Settings
+section, the model behind it and the Setup dialog are in `BifrostSettings/UI`
+(`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the native app deliberately
+differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md` explains how and why.
 
 Further down, "Settings > Live details" covers what you see and press in Settings, "The warning
 dot" covers the small square on the Settings button when something needs attention, and "The
@@ -254,17 +254,22 @@ the mod sends one simple request.
 
 Live details needs Claude Code 2.1.290 or later (`ClaudeVersionCheck.liveMinimum`), so before it
 installs the mod Bifrost asks Claude Code for its version. A feature passes its own minimum to the
-check, and Bifrost as a whole needs 2.1.281 or later (`ClaudeVersionCheck.appMinimum`), which is
+check, and Bifrost as a whole needs 2.1.299 or later (`ClaudeVersionCheck.appMinimum`), which is
 the version that Settings warns about.
 
-- The check runs `claude --version` with a 5 s limit and takes the first version number in the
-  output, which is three groups of ASCII digits joined by dots, such as `2.1.290` in
-  `2.1.290 (Claude Code)`.
+- The check runs `claude --version` with a 5 s limit and takes the number right before
+  ` (Claude Code)` in the output, which is three groups of ASCII digits joined by dots, such as
+  `2.1.290` in `2.1.290 (Claude Code)`. Any other number is left alone, because a wrapper of your
+  own around claude can print another program's version first.
+- A version manager can pick a claude by the folder, so a job that depends on the version runs the
+  check in its own folder.
 - It compares the versions part by part as whole numbers, so `2.10.0` is newer than `2.9.9`, and
   a zero at the start of a part changes nothing. The minimums are typed values in the code, so
   there's no minimum that the check can't read.
 - A run that doesn't end with code 0, or output with no version number, gives no version, and no
-  version is never OK. A part too large for a 64-bit whole number gives no version either.
+  version is never OK. A part too large for a 64-bit whole number gives no version either. The
+  check also says whether claude was there at all (`missing`), so the texts don't call a claude
+  that runs "not found".
 
 ## The plugin commands
 
@@ -434,7 +439,7 @@ Sessions that run already pick up a change after `/reload-plugins` or a restart
 | When | The message |
 | --- | --- |
 | No claude | `claude was not found.` |
-| Claude Code is too old | `Live details needs Claude Code 2.1.290 or later. This Mac has <version>.`, or `... claude was not found.` with no version |
+| Claude Code is too old | `Live details needs Claude Code 2.1.290 or later. This Mac has <version>.`, or `... Bifrost couldn't read the version of Claude Code.` with no version, or `... claude was not found.` when it didn't start |
 | Turn on with no plugin | `Live details is not installed.` |
 | Another program's marketplace | `A marketplace with the name bifrost-local already exists at <path or source>. Bifrost did not change it.` |
 | Settings that can't be read, before any change | `Bifrost can't read ~/.claude/settings.json, so it didn't change anything. <reason>` |
@@ -493,14 +498,14 @@ again. The buttons are greyed out while an action or a read of the section runs.
   failed, and then shows its text in an error line with a close button. The error, and the list of
   Install steps, go away when you close them or when the section goes away.
 
-Two more notes can show under the buttons: "Bifrost found its old hooks in
-~/.claude/settings.json. Install or Turn on removes them first and saves a backup." while the
-old hook install is there, and "Live details needs Claude Code 2.1.290 or later." when the
-installed Claude Code is too old for Live details. Below the top part, the section shows
-"Claude Code <version>" (or "Checking Claude Code..." until the check ends) and the general
-version notice when there is one: "Claude Code <version> is older than 2.1.281, which Bifrost
-needs. Please update Claude Code.", or "Bifrost can't find Claude Code. Check that the claude
-command works in a terminal." when the check found no version.
+Two more notes can show under the buttons: "Bifrost found its old hooks in ~/.claude/settings.json.
+Install or Turn on removes them first and saves a backup." while the old hook install is there, and
+"Live details needs Claude Code 2.1.290 or later." when the installed Claude Code is too old for
+Live details. Below the top part, the section shows "Claude Code <version>" (or "Checking Claude
+Code..." until the check ends) and the general version notice when there is one: "Claude Code
+<version> is older than 2.1.299, which Bifrost needs. Please update Claude Code.", "Bifrost couldn't
+read the version of Claude Code." when claude ran and gave no version, or "Bifrost can't find Claude
+Code. Check that the claude command works in a terminal." when there's none.
 
 The section reads its status, with the buttons greyed out, once each time you open Settings: the
 first time it shows, whether through its tab or as a search result. A search that keeps showing it
