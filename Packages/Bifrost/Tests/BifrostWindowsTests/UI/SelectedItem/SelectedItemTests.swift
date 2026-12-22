@@ -10,6 +10,7 @@ import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import BifrostWindows
@@ -218,25 +219,42 @@ struct SelectedItemTests {
         #expect(!(details(row()).buttons.contains { $0.action != .handOver && $0.warn }))
     }
 
-    // The status icon shows only when a text exists: the error icon for an error or a failed
-    // send, else the info icon. Its tooltip has all texts.
-    @Test func theStatusIconShowsOnlyWithAText() {
+    // There's a status only when a text exists: an error for an error or a failed send, else an
+    // info. It has all the texts.
+    @Test func theStatusIsThereOnlyWithAText() {
         #expect(details(row()).status == nil)
         let info = details(
             row(), status: .of(error: nil, notice: "Done.", sendLine: nil, sendFailed: false))
         #expect(info.status == StatusMark(kind: .info, text: "Done."))
-        #expect(info.status?.icon == .info)
-        #expect(info.status?.colour == ThemeTokens.textDim)
         let error = details(
             row(), status: .of(error: "Bad.", notice: "Done.", sendLine: nil, sendFailed: false))
         #expect(error.status == StatusMark(kind: .error, text: "Bad.\nDone."))
-        #expect(error.status?.icon == .circleAlert)
-        #expect(error.status?.colour == ThemeTokens.textStrong)
     }
 
-    // With a selected row, the notice and the error show in the status icon, not as lines. With
-    // no selected row, they show as the lines at the bottom.
-    @Test func theSelectedRowShowsNoNoticeOrErrorLine() async throws {
+    // An error shows in words in the panel, and not only in a tooltip, so it takes room of its own.
+    // A notice doesn't.
+    @Test func anErrorShowsInWords() async throws {
+        let p = try await PanelParts()
+        defer { p.close() }
+        p.h.selection.selectedId = s1
+        func height() -> CGFloat {
+            let box = SendBoxView(model: p.model.sendBox) { p.h.selection.selectedRow?.sessionId }
+            let view = SelectedItemView(model: p.model, sendBox: box)
+            return NSHostingView(rootView: view.content(PanelStyle(look: p.model.look)))
+                .fittingSize.height
+        }
+        let plain = height()
+        p.h.runner.notify("Done.")
+        #expect(height() == plain)
+        p.h.runner.sendFailed(s2, .noMessages)
+        #expect(height() > plain)
+        p.model.closeErrors()
+        #expect(height() == plain)
+    }
+
+    // With a selected row, the notice is in the info icon. With no selected row, it shows as a line
+    // at the bottom.
+    @Test func theSelectedRowShowsNoNoticeLine() async throws {
         let p = try await PanelParts()
         defer { p.close() }
         p.h.runner.notify("Done.")
@@ -250,8 +268,8 @@ struct SelectedItemTests {
         #expect(p.model.content == .none(notice: "Done.", error: nil))
     }
 
-    // A click on the error icon closes the error of the actions and the failed send.
-    @Test func theErrorIconClosesTheErrors() async throws {
+    // The close button of the error closes the error of the actions and the failed send.
+    @Test func theCloseButtonClosesTheErrors() async throws {
         let p = try await PanelParts()
         defer { p.close() }
         p.h.selection.selectedId = s1

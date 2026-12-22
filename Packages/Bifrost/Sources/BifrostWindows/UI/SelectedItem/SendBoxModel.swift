@@ -95,7 +95,7 @@ package final class SendBoxModel {
 
     // The line of the box for the session, or nil. The reason why Send message is off comes
     // first, then "Sending...", then the failure of the session, then the hint of a draft that
-    // starts with "/". The panel shows the line in its status icon.
+    // starts with "/". The panel shows it in its info icon, or in words for a failure.
     package func line(_ sessionId: String) -> (text: String, failed: Bool)? {
         let state = state(sessionId)
         if !state.enabled, let reason = state.reason { return (reason, false) }

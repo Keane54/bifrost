@@ -291,16 +291,17 @@ list, the panel says "No session selected." and shows the notice line and the er
 actions at its bottom, the error with a close button. In a frame that's too low for its content,
 the panel scrolls.
 
-With a row selected, the panel has four parts, from the top:
+With a row selected, the panel has these parts, from the top:
 
 - The name line starts with the row icon from the Overview at 22 units, then the name in
   semibold, with the alias tip (the local name and the Claude Code name) as its tooltip, the state
   label in its tone, and the priority in its colour. A row with no priority shows nothing there,
-  not even a dash. A status icon comes last, but only when there's something to say: its tooltip
-  holds the error of the actions, the notice and the send box's line, one per line. It's the error
-  icon when the actions have an error or a send failed, and the info icon otherwise. A failed send
-  of another session shows there too, with that session's name, and clicking the error icon closes
-  every error it shows.
+  not even a dash. When there's a notice or a line of the send box, an info icon comes last, with
+  them in its tooltip.
+- When an action has an error or a send failed, the error shows in words under the name line, then
+  the notice and the send box's line, each on a line of its own and with no info icon. A failed send
+  of another session shows there too, with that session's name, and the close button closes every
+  error it shows.
 - The buttons come next: one icon button for each of the panel's actions (listed in "Which actions
   are on"), then the watch button. That's Add to watchlist for a row that isn't watched, which
   opens the colours of the row menu below it, or Remove from watchlist for one that is. A button
@@ -358,7 +359,7 @@ and its drafts, sends and line live in `SendBoxModel.swift`.
   While a send of its session runs, it's read-only.
 - Its line is the first of these that applies: the reason Send message is off, "Sending...", the
   failure of the last send, or "This runs as a slash command." for a draft that starts with `/`.
-  The line shows in the status icon of the panel.
+  The line shows in the info icon of the panel, and a failure in words under its name line.
 - When the selected session changes, the box gives up the focus straight away. It also checks the
   selection before every key and every change of its text, so a key can never land in the draft
   of another session, for example just after Take control selects a different row.

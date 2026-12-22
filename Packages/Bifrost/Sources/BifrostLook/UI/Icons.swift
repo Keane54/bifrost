@@ -56,15 +56,13 @@ nonisolated package enum IconName: String, Sendable, CaseIterable {
     case squarePlus = "square-plus"
     case rotateCcw = "rotate-ccw"
     // The action buttons of the Selected Item panel (with message-square, info, square-terminal
-    // and eye above), and the error icon of its name line. circle-alert.svg is the icon
-    // circle-exclamation-point, which lucide also names circle-alert.
+    // and eye above).
     case shrink
     case arrowRightLeft = "arrow-right-left"
     case hand
     case appWindow = "app-window"
     case slash, power
     case eyeOff = "eye-off"
-    case circleAlert = "circle-alert"
     // The page button of Service status.
     case externalLink = "external-link"
     // The Refresh button of the Reviews panel.
