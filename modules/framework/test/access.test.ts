@@ -33,7 +33,9 @@ const {
   useStorage,
 } = client
 
-const paths = new Map(Object.entries(catalogue.calls).map(([path, { wire }]) => [wire, path]))
+const paths = new Map<string, string>(
+  Object.entries(catalogue.calls).map(([path, { wire }]) => [wire, path]),
+)
 
 // Each hook used in full: what a component runs on every render, and then everything the hook
 // handed back that makes a call.

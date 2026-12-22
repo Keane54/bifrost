@@ -150,10 +150,22 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
   const framework = packed.framework as Packed
   checkShared('framework', framework)
   const lib = builtFrom(join(workspace, 'framework', 'src'), true)
-  // tsconfig.module.json is the one module config, which a module's own tsconfig extends.
+  // tsconfig.module.json is the one module config, which a module's own tsconfig extends, and
+  // reference.json is what the build's tools/reference.ts made, which never ships itself.
   assert.deepEqual(
     framework.files,
-    ['package/README.md', ...lib, 'package/package.json', 'package/tsconfig.module.json'].sort(),
+    [
+      'package/README.md',
+      ...lib,
+      'package/lib/reference/reference.json',
+      'package/package.json',
+      'package/tsconfig.module.json',
+    ].sort(),
+  )
+  assert.equal(JSON.parse(framework.lib['reference/reference.json'] ?? '').referenceVersion, 1)
+  assert.deepEqual(
+    [...framework.files, ...(packed.create as Packed).files].filter(file => /tools\//.test(file)),
+    [],
   )
   assert.deepEqual(
     framework.files.filter(file => /\.test\.|\/src\//.test(file)),

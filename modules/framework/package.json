@@ -37,7 +37,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build-node.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build-node.json && node tools/reference.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
   },
   "dependencies": {

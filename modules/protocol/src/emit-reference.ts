@@ -139,8 +139,8 @@ export function protocolReference(specs: Specs, lock: Lock): Obj {
   }
 }
 
-// reference/generated/protocol.json, for the framework's reference tool, with anything outside ASCII
-// as an escape, which JSON reads back as it was.
+// reference/generated/protocol.json, for the framework's reference tool, with anything outside
+// ASCII as an escape, which JSON reads back as it was.
 export const protocolReferenceText = (specs: Specs, lock: Lock): string =>
   `${JSON.stringify(protocolReference(specs, lock), null, 2)}\n`.replace(
     /[\x80-\uffff]/g,

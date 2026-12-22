@@ -1884,7 +1884,9 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 // The production files that could reach for the compiler: every package's own code and scripts,
 // leaving out tests and the private lab package, which only proves the API. Only the module
 // compiler's adapter may import TypeScript, and only the build tools and Eir may use the module
-// compiler, so neither ever reaches the runtime SDK or a module's bundle. The diagnostics'
+// compiler, so neither ever reaches the runtime SDK or a module's bundle. The one exception is
+// tools/reference.ts, which the package's own build runs to read its declarations for the reference
+// and npm never gets, and it's allowed by its name so nothing else in tools/ can. The diagnostics'
 // formatter renders what the compiler finds, so it takes the compiler's types, and only its types,
 // on one line of import type.
 //
@@ -1898,7 +1900,14 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 // The same goes for the bundler: only the Vite layer, build/vite.ts, imports Vite, Rolldown or
 // Vitest, or their scoped packages and Oxc's, so changing bundler means changing that one file.
 test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
-  const production = ['framework/src', 'create-module/src', 'protocol', 'host-check', 'scripts']
+  const production = [
+    'framework/src',
+    'framework/tools',
+    'create-module/src',
+    'protocol',
+    'host-check',
+    'scripts',
+  ]
   const files = production.flatMap(folder =>
     readdirSync(join(modules, folder), { recursive: true })
       .map(String)
@@ -1916,7 +1925,10 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
       .filter(file => pattern.test(readFileSync(file, 'utf8')))
       .map(file => relative(modules, file).split(sep).join('/'))
       .sort()
-  assert.deepEqual(importers(typescript), ['framework/src/build/compiler/adapter.ts'])
+  assert.deepEqual(importers(typescript), [
+    'framework/src/build/compiler/adapter.ts',
+    'framework/tools/reference.ts',
+  ])
   const bundler = new RegExp(
     `${by}['"](?:vite|vitest|rolldown|@rolldown/[^'"/]+|@vitest/[^'"/]+|@oxc-project/[^'"/]+)` +
       `(?:/[^'"]*)?['"]`,

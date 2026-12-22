@@ -5,6 +5,7 @@
   },
   "include": [
     ".",
+    "../tools",
     "../src/testing",
     "../src/build",
     "../src/release",
