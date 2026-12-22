@@ -1651,7 +1651,7 @@ test('theClientImportsNothingAModuleShouldntCarry', () => {
     .map(path => join(client, path))
   assert.ok(files.length >= 17, `only ${files.length} files`)
   const imports = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)['"]([^'"]+)['"]/g
-  const tools = ['build', 'testing', 'release', 'eir', 'dev', 'cli.ts', 'format.ts']
+  const tools = ['build', 'testing', 'reference', 'release', 'eir', 'dev', 'cli.ts', 'format.ts']
   const catalogue = join('client', 'generated', 'catalogue.ts')
   let seen = 0
   for (const file of files) {

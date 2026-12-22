@@ -5,7 +5,6 @@
 // and it isn't exported from index.ts, so a module's bundle never holds it. access.test.ts holds
 // the hooks to the calls they really make and the blocks to Bifrost's own Swift.
 import type { BlockType } from '../blocks/schema.ts'
-import type { SdkPath } from './generated/catalogue.ts'
 
 // Each hook by name, with every call it can make, or none for one that only listens to Bifrost. A
 // hook that's handed the call to make, as useCall will be, needs whatever that call needs, so it
@@ -21,7 +20,7 @@ export const hookCalls = {
   useSlackChannels: ['bifrost.slack.channels'],
   useSlackUser: ['bifrost.slack.user'],
   useStorage: ['bifrost.storage.get', 'bifrost.storage.set'],
-} as const satisfies Readonly<Record<string, readonly SdkPath[]>>
+} as const satisfies Readonly<Record<string, readonly string[]>>
 
 // A permission a block needs, with the prop that brings the need, or no prop when the block always
 // has it.

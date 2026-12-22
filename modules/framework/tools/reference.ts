@@ -32,28 +32,8 @@ import { blocks } from '../src/blocks/schema.ts'
 import type { BlockAccess } from '../src/client/access.ts'
 import { blockAccess, hookCalls } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
-
-// The form of the reference, which goes up when a reader of an older one would misread it.
-export const referenceVersion = 1
-
-export interface Entry extends Facts {
-  // The ids of the entries a reader of this one is likely to want next.
-  readonly related: readonly string[]
-}
-
-// An entry before its links are worked out.
-interface Facts {
-  readonly kind: string
-  // The first sentence of its doc, or null when nobody has written one, and whatever follows it.
-  readonly summary: string | null
-  readonly detail?: string
-  // For an export, the import it comes from.
-  readonly from?: string
-  // The files that say it, by path from the repo's root.
-  readonly sources: readonly string[]
-  // What else its kind has, such as a call's args or a block's props.
-  readonly [key: string]: unknown
-}
+import type { Entry, Facts, Reference } from '../src/reference/format.ts'
+import { referenceVersion } from '../src/reference/format.ts'
 
 // What every kind of export has.
 type Exported = Pick<Facts, 'summary' | 'detail' | 'sources'> & { readonly from: string }
@@ -65,22 +45,7 @@ export interface Source {
   readonly dirty: boolean | null
 }
 
-export interface Reference {
-  readonly referenceVersion: number
-  readonly sdk: { readonly [key: string]: unknown }
-  readonly coverage: {
-    readonly partial: boolean
-    readonly missing: readonly string[]
-    readonly undescribed: readonly string[]
-  }
-  // The refusals any call can be given, on top of its own.
-  readonly anyCallRefusals: readonly string[]
-  readonly entries: { readonly [id: string]: Entry }
-  // Each other name an entry goes by, with every entry it could mean.
-  readonly aliases: { readonly [name: string]: readonly string[] }
-}
-
-// What tools/reference.ts leaves for AD-2.
+// What it doesn't cover yet.
 const missing = ['diagnostics', 'commands', 'guides']
 
 // What the specs' half holds, as far as this file reads it.

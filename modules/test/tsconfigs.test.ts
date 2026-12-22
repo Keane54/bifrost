@@ -204,6 +204,7 @@ test('everyFrameworkSourceEntryIsInExactlyOneProgram', () => {
     'dev',
     'eir',
     'format.ts',
+    'reference',
     'release',
     'testing',
   ])

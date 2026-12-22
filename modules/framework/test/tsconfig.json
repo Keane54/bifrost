@@ -8,6 +8,7 @@
     "../tools",
     "../src/testing",
     "../src/build",
+    "../src/reference",
     "../src/release",
     "../src/eir",
     "../src/dev",

@@ -14,8 +14,8 @@ import { blocks } from '../src/blocks/schema.ts'
 import { hookCalls } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import * as client from '../src/index.ts'
+import type { Entry, Reference } from '../src/reference/format.ts'
 import * as testing from '../src/testing/index.ts'
-import type { Entry, Reference } from '../tools/reference.ts'
 import { readReference, referenceText, sourceOf } from '../tools/reference.ts'
 
 const framework = join(import.meta.dirname, '..')

@@ -204,7 +204,10 @@ describe('eachBlockNeedsWhatBifrostReads', () => {
   })
 })
 
-test('everyPermissionNamedIsOneTheCatalogueHas', () => {
+test('everyCallAndPermissionNamedIsOneTheCatalogueHas', () => {
+  for (const path of Object.values(hookCalls).flat()) {
+    assert.ok(Object.hasOwn(catalogue.calls, path), path)
+  }
   const known = Object.values(catalogue.capabilities).flatMap(each => Object.keys(each.permissions))
   for (const { permission } of Object.values(blockAccess).flat()) {
     assert.ok(known.includes(permission), permission)
