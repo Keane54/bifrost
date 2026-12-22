@@ -379,9 +379,13 @@ function readLock(path: string): { holder: Holder | null; ino: number } | null {
     const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
     return { holder: isHolder(value) ? value : null, ino }
   } catch (error) {
-    if (isSystemError(error) && error.code === 'ENOENT') return null
     const found = lookAt(path)
-    return found === null ? null : { holder: null, ino: found.ino }
+    // A lock let go between the two looks is gone, and a file with its name by now is another
+    // writer's, for the next look to read. A link to nothing says there's no file too, but no
+    // writer's lock is one, so it's nobody's.
+    const gone = isSystemError(error) && error.code === 'ENOENT'
+    if (found === null || (gone && !found.isSymbolicLink())) return null
+    return { holder: null, ino: found.ino }
   }
 }
 
