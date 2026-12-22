@@ -363,14 +363,16 @@ private final class RequestFixture {
         return RoundFiles(folder: URL(filePath: input, directoryHint: .isDirectory), token: token)
     }
 
-    // The lines of the Event log. The name of a copy in the Trash has its time, so it reads <name>.
-    var lines: [String] {
-        events.values.map { $0.replacing(/Owner-A-Repo-A-7-\d{8}-\d{6}-\d{3}/, with: "<name>") }
+    // The saved copies, once each finished copy is settled.
+    func saved() async -> [SavedCopy] {
+        await repos.store.saved.idle()
+        return await repos.store.saved.list()
     }
 
-    // The copies in the folder that stands in for the Trash.
-    var trashed: [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: repos.trash)) ?? []
+    // The line of the Event log for a saved copy of the PR.
+    func savedLine(_ why: String) -> String {
+        "Reviews: Bifrost saved its old copy of \(pr.text). It has \(why). You'll find it in "
+            + "Settings > Reviews, under Saved copies."
     }
 
     // The names of the files in the round folder.
@@ -552,8 +554,7 @@ private final class RequestFixture {
     func restartedRepoStore() -> RepoStore {
         RepoStore(
             layout: repos.layout, git: repos.git, cloneAddress: repos.address,
-            clock: ManualClock(), log: Recorder<ReviewsLogEvent>(),
-            trash: .folder(URL(filePath: repos.trash)))
+            clock: ManualClock(), log: Recorder<ReviewsLogEvent>())
     }
 
     func restartedWrites() -> RoundWrites {
@@ -2261,13 +2262,8 @@ extension DropTests {
     }
 
     static func keptLine(_ pr: PRKey) -> String {
-        "Reviews: GitHub's search hasn't listed \(pr.text) for a day. Bifrost kept its copy, "
-            + "because it has changes that aren't on GitHub. Remove all clones deletes it."
-    }
-
-    static func droppedLine(_ pr: PRKey) -> String {
-        "Reviews: GitHub's search hasn't listed \(pr.text) for a day, so Bifrost moved its copy to "
-            + "the Trash as <name>, where git still works in it."
+        "Reviews: GitHub's search hasn't listed \(pr.text) for a day. Bifrost kept its copy where "
+            + "it is, because it has changes that aren't on GitHub."
     }
 }
 
@@ -2321,18 +2317,7 @@ extension RequestRoundTests.Drops {
         #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]))
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
-        let why =
-            switch kind {
-            case "MERGED": "\(f.pr.text) was merged"
-            case "CLOSED": "\(f.pr.text) has been closed for a day"
-            default: "GitHub hasn't found \(f.pr.text) for a day"
-            }
-        #expect(f.trashed.count == 1)
-        #expect(
-            f.lines == [
-                "Reviews: \(why), so Bifrost moved its copy to the Trash as <name>, where git "
-                    + "still works in it."
-            ])
+        #expect(await f.saved().isEmpty && f.events.values.isEmpty)
         await f.end()
     }
 
@@ -2382,7 +2367,7 @@ extension RequestRoundTests.Drops {
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
         #expect(f.store.state.prs[f.pr]?.leftOutSince == nil)
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
-        #expect(f.lines == [Self.droppedLine(f.pr)])
+        #expect(f.events.values.isEmpty)
         await f.end()
     }
 
@@ -2471,7 +2456,7 @@ extension RequestRoundTests.Drops {
         await leaveOut(f)
         #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]))
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
-        #expect(f.lines == [Self.droppedLine(f.pr)])
+        #expect(f.events.values.isEmpty)
         await f.end()
     }
 
@@ -2492,7 +2477,7 @@ extension RequestRoundTests.Drops {
         try await f.pass(WorkRule.readRetry)
         await leaveOut(f)
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
-        #expect(f.lines == [Self.droppedLine(f.pr)])
+        #expect(f.events.values.isEmpty)
         await f.end()
     }
 
@@ -2561,7 +2546,7 @@ extension RequestRoundTests.Drops {
         await leaveOut(f)
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
-        #expect(f.lines == [Self.droppedLine(f.pr)])
+        #expect(f.events.values.isEmpty)
         await f.end()
     }
 
@@ -2636,30 +2621,29 @@ extension RequestRoundTests.DropDetails {
         // within the wait limit.
         await waitUntil {
             f.rounds.afterPoll(Rows.answer(mine: []))
-            return !f.events.values.isEmpty
+            return f.store.state.prs[f.pr]?.requestSession == nil
         }
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
-        #expect(f.lines == [Self.droppedLine(f.pr)])
+        #expect(f.events.values.isEmpty)
         await f.end()
     }
 
-    // The copy of a merged PR with a change that no round made stays, as the change is nowhere
-    // else, and one line in the Event log says where it is.
-    @Test func aMergedCopyWithUnknownChangesStaysAndLogsThem() async throws {
+    // The copy of a merged PR with a change that no round made is saved, as the change is nowhere
+    // else, and one line in the Event log says so.
+    @Test func aMergedCopyWithUnknownChangesIsSaved() async throws {
         let f = try await fixtureWithSession(withChange: true)
         f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
         for _ in 0..<2 {
             await leaveOut(f)
             try await f.pass(WorkRule.readRetry)
         }
-        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
-        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
-        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+        let saved = try #require(await f.saved().first)
+        let folder = try #require(saved.folder?.plainPath)
+        #expect(FileManager.default.fileExists(atPath: folder + "/mine.txt"))
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(f.store.state.prs[f.pr]?.requestSession == nil)
         #expect(
-            f.events.values == [
-                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy in \(f.worktree), with 1 "
-                    + "change that isn't on GitHub: mine.txt."
-            ])
+            f.events.values == [f.savedLine("1 file that isn't on GitHub (mine.txt)")])
         await f.end()
     }
 
@@ -2722,9 +2706,9 @@ extension RequestRoundTests.DropDetails {
         await f.end()
     }
 
-    // The copy of a merged PR stays with every file that isn't on GitHub, also the ones that the
+    // The copy of a merged PR is saved with every file that isn't on GitHub, also the ones that the
     // row and an own request name, and the line names them all.
-    @Test func aMergedCopyWithWorkStaysAndNamesItsFiles() async throws {
+    @Test func aSavedCopyHasAndNamesEachFile() async throws {
         let f = try await fixtureWithSession(withChange: true)
         let head = f.head
         for file in ["row.txt", "own.txt"] { try f.write(file, "mine\n") }
@@ -2737,11 +2721,12 @@ extension RequestRoundTests.DropDetails {
         f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
         f.rounds.afterPoll(Rows.answer(mine: []))
         await waitUntil { f.rounds.drops[f.pr] == nil }
+        let folder = try #require(await f.saved().first?.folder?.plainPath)
         for file in ["mine.txt", "own.txt", "row.txt"] {
-            #expect(FileManager.default.fileExists(atPath: f.worktree + "/" + file))
+            #expect(FileManager.default.fileExists(atPath: folder + "/" + file))
         }
-        #expect(f.events.values.first?.contains("with 3 changes") == true)
-        #expect(f.events.values.first?.hasSuffix(": mine.txt, own.txt, row.txt.") == true)
+        let why = "3 files that aren't on GitHub (mine.txt, own.txt, row.txt)"
+        #expect(f.events.values == [f.savedLine(why)])
         await f.end()
     }
 
@@ -2845,17 +2830,16 @@ extension RequestRoundTests.Gone {
         #expect(await f.heldRefs().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
         #expect(
-            f.lines == [
-                "Reviews: \(f.pr.text) was merged, so Bifrost moved its copy to the Trash as "
-                    + "<name>, where git still works in it, and deleted 2 proposals."
+            f.events.values == [
+                "Reviews: \(f.pr.text) was merged, so Bifrost deleted 2 proposals."
             ])
         await f.end()
     }
 
-    // A copy with a commit that GitHub lacks, or one that git can't read, stays after a merge.
-    // The cards still go, and the Event log says once that the copy stayed.
+    // A copy with a commit that GitHub lacks, or one that git can't read, is saved after a merge.
+    // The cards still go, and the Event log says both once.
     @Test(arguments: ["commit", "git"])
-    func aMergedPRKeepsACopyThatMayHoldWork(_ kind: String) async throws {
+    func aMergeSavesACopyThatMayHoldWork(_ kind: String) async throws {
         let f = try await RequestFixture()
         _ = try await f.heldRound()
         if kind == "commit" {
@@ -2872,44 +2856,36 @@ extension RequestRoundTests.Gone {
             await leaveOut(f)
             try await f.pass(WorkRule.readRetry)
         }
-        #expect(FileManager.default.fileExists(atPath: f.worktree))
-        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
-        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
-        #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]))
+        #expect(f.store.state.prs[f.pr]?.requestSession == nil)
+        #expect(f.store.state.prs[f.pr]?.questions.isEmpty != false)
         #expect(await f.heldRefs().isEmpty)
+        #expect(await f.saved().count == 1)
         #expect(
             f.events.values == [
+                f.savedLine(
+                    kind == "commit"
+                        ? "1 commit that isn't on GitHub"
+                        : "something that Bifrost couldn't check"),
                 "Reviews: \(f.pr.text) was merged, so Bifrost deleted 1 proposal.",
-                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy in \(f.worktree), because "
-                    + (kind == "commit"
-                        ? "it has a commit that isn't on GitHub." : "git can't read it.")
-                    + " Remove all clones deletes it.",
             ])
         await f.end()
     }
 
-    // The kept copy of a merged PR goes at the first look after its change is gone. Bifrost goes by
-    // the copy itself, so files that the row still names don't keep it, and it looks again even
-    // when nothing else of the PR is left.
-    @Test func aMergedCopyGoesOnceItIsClean() async throws {
-        let f = try await fixtureWithSession(withChange: true)
+    // Bifrost goes by the copy itself, so files that the row still names don't keep a clean one,
+    // and it looks even when nothing else of the PR is left.
+    @Test func aMergedCopyGoesWhateverTheRowNames() async throws {
+        let f = try await fixtureWithSession()
         await f.store.update { state in
             state.prs[f.pr]?.waiting = WaitsForYou(reason: "Kept.", files: ["mine.txt"])
             state.prs[f.pr]?.requestSession = nil
         }
         goes(f, "MERGED")
         await leaveOut(f)
-        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
-        try FileManager.default.removeItem(atPath: f.worktree + "/mine.txt")
-        try await f.pass(WorkRule.readRetry)
-        await leaveOut(f)
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
         #expect(f.store.state.prs[f.pr]?.waiting == nil)
-        #expect(f.events.values.count == 2)
-        #expect(
-            f.lines.last
-                == "Reviews: \(f.pr.text) was merged, so Bifrost moved its copy to the Trash as "
-                + "<name>, where git still works in it.")
+        #expect(await f.saved().isEmpty)
         let reads = stateReads(f)
         try await f.pass(WorkRule.readRetry)
         await leaveOut(f)
@@ -2940,9 +2916,9 @@ extension RequestRoundTests.Gone {
         await f.end()
     }
 
-    // A copy with a change of a person stays for as long as the PR is closed. After 30 days only
-    // the cards and the held changes go.
-    @Test func aClosedPRWithChangesKeepsItsCopy() async throws {
+    // A copy with a change of a person is saved a day after the PR closed. The cards and the held
+    // changes stay for their 30 days, and the saved copy stays after that.
+    @Test func aClosedPRWithChangesHasASavedCopy() async throws {
         let f = try await RequestFixture()
         _ = try await f.heldRound()
         try f.write("mine.txt", "mine\n")
@@ -2952,9 +2928,7 @@ extension RequestRoundTests.Gone {
             try await f.pass(.seconds(24 * 3600))
             await leaveOut(f)
         }
-        let kept =
-            "Reviews: \(f.pr.text) has been closed for a day. Bifrost kept its copy in "
-            + "\(f.worktree), with 1 change that isn't on GitHub: mine.txt."
+        let kept = f.savedLine("1 file that isn't on GitHub (mine.txt)")
         #expect(f.events.values == [kept])
         #expect(await f.heldRefs().count == 1)
         try await f.pass(.seconds(28 * 24 * 3600))
@@ -2966,8 +2940,8 @@ extension RequestRoundTests.Gone {
             ])
         #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
         #expect(await f.heldRefs().isEmpty)
-        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
-        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        let folder = try #require(await f.saved().first?.folder?.plainPath)
+        #expect(FileManager.default.fileExists(atPath: folder + "/mine.txt"))
         await f.end()
     }
 
@@ -2987,7 +2961,7 @@ extension RequestRoundTests.Gone {
         await leaveOut(f)
         #expect(await f.heldRefs().isEmpty)
         #expect(
-            f.lines == [
+            f.events.values == [
                 Self.droppedLine(f.pr),
                 "Reviews: GitHub's search hasn't listed \(f.pr.text) for 30 days, so Bifrost "
                     + "deleted 1 proposal.",
@@ -3645,9 +3619,7 @@ extension RequestRoundTests.Proposals {
         #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
         #expect(await f.heldRefs().isEmpty)
         #expect(
-            f.lines == [
-                "Reviews: \(f.pr.text) has been closed for a day, so Bifrost moved its copy to the "
-                    + "Trash as <name>, where git still works in it.",
+            f.events.values == [
                 "Reviews: \(f.pr.text) has been closed for 30 days, so Bifrost deleted 1 proposal.",
             ])
         await f.end()
@@ -4446,14 +4418,13 @@ extension RequestRoundTests.Looks {
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
     }
 
-    // You start a turn in the session of a merged PR while git reads the copy, at the first look
-    // or at the last one. The rows don't have the turn yet, so only a fresh list shows it.
-    @Test(arguments: [1, 2])
-    func aTurnThatStartsDuringTheLookKeepsAMergedCopy(_ look: Int) async throws {
+    // You start a turn in the session of a merged PR while git reads the copy. The rows don't have
+    // the turn yet, so only a fresh list shows it.
+    @Test func aTurnThatStartsDuringTheLookKeepsAMergedCopy() async throws {
         let runner = StepRunner()
         let f = try await fixtureWithSession(runner: runner)
         goes(f, "MERGED")
-        once(runner, "status", at: look, ended: true) {
+        once(runner, "status", ended: true) {
             f.deps.lists.active = [f.entry(.busy)]
         }
         await leaveOut(f)
@@ -4470,8 +4441,8 @@ extension RequestRoundTests.Looks {
         goes(f, "MERGED")
         once(runner, "rev-list", ended: true) { try? await commit(f, "mine.txt") }
         await leaveOut(f)
-        keepsEverything(f)
-        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        let folder = try #require(await f.saved().first?.folder?.plainPath)
+        #expect(FileManager.default.fileExists(atPath: folder + "/mine.txt"))
         await f.end()
     }
 
@@ -4486,15 +4457,15 @@ extension RequestRoundTests.Looks {
             if commits { try? await commit(f, "mine.txt") }
         }
         await leaveOut(f)
-        keepsEverything(f)
-        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        let folder = try #require(await f.saved().first?.folder?.plainPath)
+        #expect(FileManager.default.fileExists(atPath: folder + "/mine.txt"))
         #expect(f.events.values.count == 1)
         await f.end()
     }
 
     // Bifrost pushed a fix, you rebased the branch, and Bifrost fetched it, as an Apply does.
-    // Nothing on GitHub names the fix any more, but it's Bifrost's own, so the copy goes. A
-    // commit of yours on top of the fix still keeps it.
+    // Nothing on GitHub names the fix any more, but it's Bifrost's own, so the copy goes. One
+    // with a commit of yours on top of the fix is saved.
     @Test(arguments: [false, true])
     func aRebaseAfterAFixDoesNotKeepTheCopy(_ ownCommit: Bool) async throws {
         let f = try await RequestFixture()
@@ -4527,8 +4498,9 @@ extension RequestRoundTests.Looks {
         }
         goes(f, "MERGED")
         await leaveOut(f)
-        #expect(FileManager.default.fileExists(atPath: f.worktree) == ownCommit)
-        #expect((f.store.state.prs[f.pr]?.requestSession != nil) == ownCommit)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        let kinds = await f.saved().map { $0.reasons.map(\.kind) }
+        #expect(kinds == (ownCommit ? [[.commits]] : []))
         await f.end()
     }
 
@@ -4594,7 +4566,7 @@ extension RequestRoundTests.Looks {
     }
 
     // A merge stops a round whose copy has a file that you saved. Bifrost can't tell it from the
-    // agent's, so the copy stays and the line names the file.
+    // agent's, so the copy is saved and the line names the file.
     @Test func aMergeKeepsTheFilesOfAStoppedRound() async throws {
         let f = try await RequestFixture()
         let round = try await f.poll()
@@ -4604,14 +4576,11 @@ extension RequestRoundTests.Looks {
         await leaveOut(f)
         try await stopped(f)
         await ended(round)
-        keepsEverything(f)
-        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        let folder = try #require(await f.saved().first?.folder?.plainPath)
+        #expect(FileManager.default.fileExists(atPath: folder + "/mine.txt"))
         #expect(f.store.state.prs[f.pr]?.round == nil && f.store.state.queue.isEmpty)
-        #expect(
-            f.events.values == [
-                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy in \(f.worktree), with 1 "
-                    + "change that isn't on GitHub: mine.txt."
-            ])
+        #expect(f.events.values == [f.savedLine("1 file that isn't on GitHub (mine.txt)")])
         await f.end()
     }
 
@@ -4659,16 +4628,12 @@ extension RequestRoundTests.Looks {
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.requestSession == nil && state.waiting == nil && state.outbox == nil)
-        #expect(
-            f.lines == [
-                "Reviews: \(f.pr.text) has been closed for a day, so Bifrost moved its copy to the "
-                    + "Trash as <name>, where git still works in it."
-            ])
+        #expect(await f.saved().isEmpty && f.events.values.isEmpty)
         await f.end()
     }
 
-    // Three merged PRs in one poll. git reads one copy at a time, and copies with work in them need
-    // no list of the sessions at all.
+    // Three merged PRs in one poll. git reads one copy at a time in its place, and one more that
+    // already left it.
     @Test(arguments: [true, false])
     func theCopiesOfAPassAreReadOneAfterTheOther(_ dirty: Bool) async throws {
         let runner = StepRunner()
@@ -4698,32 +4663,34 @@ extension RequestRoundTests.Looks {
             if !ended { try? await Task.sleep(for: .milliseconds(50)) }
         }
         goes(f, "MERGED")
-        let lists = f.deps.lists.activeCalls
         f.rounds.afterPoll(Rows.answer(mine: []))
         await waitUntil { prs.allSatisfy { f.rounds.drops[$0] == nil } }
-        if dirty { #expect(f.deps.lists.activeCalls == lists) }
-        #expect(running.withLock { $0.most } == 1)
+        #expect(await f.saved().count == (dirty ? 3 : 0))
+        #expect(running.withLock { $0.most } <= (dirty ? 1 : 2))
         for pr in prs {
-            #expect(await f.repos.store.hasWorktree(pr) == dirty)
+            #expect(await !f.repos.store.hasWorktree(pr))
             #expect(f.store.state.prs[pr]?.questions.isEmpty == true)
         }
         await f.end()
     }
 
-    // You asked the session for a file, and it's in the input folder. Bifrost's own files go, yours
-    // stays, and the line says where.
-    @Test func aFileOfYoursInTheInputFolderStays() async throws {
+    // You asked the session for a file, and it's in the input folder. Bifrost's own files go, also
+    // the folder of its builds, and yours is saved with the copy.
+    @Test func aFileOfYoursInTheInputFolderIsSaved() async throws {
         let f = try await fixtureWithSession()
         try FileManager.default.createDirectory(
-            atPath: f.input, withIntermediateDirectories: true)
-        for name in ["input-abc123.json", "notes.md"] {
+            atPath: f.input + "/build/debug", withIntermediateDirectories: true)
+        for name in ["input-abc123.json", "notes.md", "build/debug/app.o"] {
             try "text\n".write(
                 toFile: f.input + "/" + name, atomically: false, encoding: .utf8)
         }
         goes(f, "MERGED")
         await leaveOut(f)
-        #expect(f.inputNames == ["notes.md"] && f.trashed.count == 1)
-        #expect(f.events.values.first?.hasSuffix("There are other files in \(f.input).") == true)
+        #expect(f.events.values == [f.savedLine("files made for you (notes.md)")])
+        let folder = try #require(await f.saved().first?.folder).deletingLastPathComponent()
+        let input = try FileManager.default.contentsOfDirectory(
+            atPath: folder.plainPath + "/input")
+        #expect(input == ["notes.md"] && f.inputNames.isEmpty)
         await f.end()
     }
 }

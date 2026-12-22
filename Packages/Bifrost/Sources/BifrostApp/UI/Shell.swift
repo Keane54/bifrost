@@ -1313,6 +1313,11 @@ public final class Shell {
                 },
                 confirmFixCI: { [weak services] in services?.reviews?.fixCIConfirmed() },
                 removeClones: { [weak services] in await services?.reviews?.removeAllClones() },
+                copies: SavedCopiesLinks(
+                    list: { [weak services] in await services?.reviews?.savedCopies() ?? [] },
+                    size: { [weak services] in await services?.reviews?.sizeOfSavedCopy($0) },
+                    show: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
+                    delete: { [weak services] in await services?.reviews?.deleteSavedCopy($0) }),
                 workflowScopeMissing: { [weak services] in
                     services?.reviews?.workflowScopeMissing ?? false
                 },

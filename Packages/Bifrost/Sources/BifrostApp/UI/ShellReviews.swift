@@ -381,16 +381,32 @@ package final class ReviewsParts {
         return TrustCheck.changes(home: trustHome)
     }
 
+    // The clones that the last Remove all clones left.
+    private var keptClones: [RepoName] = []
+
+    // The saved copies of the pull requests that Bifrost is finished with, for Settings.
+    package func savedCopies() async -> [SavedCopy] { await repos?.saved.list() ?? [] }
+
+    package func sizeOfSavedCopy(_ id: String) async -> UInt64? { await repos?.saved.size(of: id) }
+
+    package func deleteSavedCopy(_ id: String) async -> String? {
+        guard let saved = repos?.saved else { return nil }
+        if open != nil { return await saved.delete(id) }
+        return await withLock { await saved.delete(id) }
+    }
+
     // Remove all clones. While the store is open, the repo store removes them after the clone
     // that runs, and the set-up runs again at once with the last poll, so it clones the
     // repositories of that poll again. With no open store, the removal takes the lock of the
     // Reviews folder after the open and the close before it. The result is the friendly text of
-    // a failure, or nil.
+    // a failure or of the clones that stay, or nil.
     package func removeAllClones() async -> String? {
         guard let repos else { return nil }
-        let removal: @MainActor @Sendable () async -> String? = {
+        keptClones = []
+        let removal: @MainActor @Sendable () async -> String? = { [weak self] in
             do throws(RepoError) {
-                try await repos.removeAllClones()
+                let busy = self?.open?.rounds?.unstopped ?? []
+                self?.keptClones = try await repos.removeAllClones(busy: busy)
                 return nil
             } catch {
                 return error.message
@@ -407,8 +423,15 @@ package final class ReviewsParts {
             if let failure { return failure }
             setup?.forgetClones()
             if let answer = watcher?.answer { runSetup(answer) }
-            return nil
+            return CopyTexts.kept(keptClones)
         }
+        return await withLock { await removal() } ?? CopyTexts.kept(keptClones)
+    }
+
+    // Run the work with the lock of the Reviews folder, which an open store holds itself.
+    private func withLock(_ work: @escaping @MainActor @Sendable () async -> String?) async
+        -> String?
+    {
         let layout = layout
         return await lifecycle.run {
             let lock: FileLock
@@ -420,12 +443,10 @@ package final class ReviewsParts {
                 return error.message
             }
             defer { lock.release() }
-            return await removal()
+            return await work()
         }
     }
 
-    // Clone the repositories of the poll and read their trust (RepoSetup.run), after the run
-    // before it.
     private func runSetup(_ answer: PollAnswer) {
         guard let setup else { return }
         let ignore = config?.ignore ?? []

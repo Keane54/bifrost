@@ -223,7 +223,37 @@ struct ReviewsSectionTests {
         #expect(confirm.confirm == "Remove")
         #expect(confirm.body.hasPrefix("Bifrost will delete its copies of your repositories"))
         #expect(confirm.body.contains("review and request sessions"))
-        #expect(confirm.body.contains("Changes in a copy that aren't on GitHub yet go too."))
+        #expect(confirm.body.contains("moves to Saved copies, and its clone stays"))
+    }
+
+    // Delete asks with the pull request and the reason, and a Cancel deletes nothing. A failure
+    // shows on the row.
+    @Test func deleteOfASavedCopyAsksFirst() async throws {
+        let p = try await SettingsParts()
+        p.model.showTab(.reviews)
+        let deleted = Recorder<String>()
+        p.model.links.reviews = ReviewsLinks(
+            copies: SavedCopiesLinks(delete: {
+                deleted.record($0)
+                return deleted.values.count == 1 ? "The disk is busy." : nil
+            }))
+        let section = ReviewsSection(model: p.model)
+        let copy = SavedCopy(
+            id: "7-x", pr: try #require(PRKey(text: "owner-a/repo-a#7")),
+            reasons: [], folder: URL(filePath: "/saved/7-x/repo-a-7"))
+        let asked = Asked()
+        p.model.links.confirm = { asked.texts.append($0); return asked.answer }
+        #expect(await section.deleteCopy(copy) == false)
+        #expect(deleted.values.isEmpty)
+        #expect(asked.texts.first?.body.contains("owner-a/repo-a#7") == true)
+        #expect(asked.texts.first?.openFolder == "/saved/7-x/repo-a-7")
+        asked.answer = true
+        #expect(await section.deleteCopy(copy) == false)
+        #expect(p.model.error(of: ReviewsSettingsRow.savedCopies.row) == "The disk is busy.")
+        #expect(await section.deleteCopy(copy))
+        #expect(deleted.values == ["7-x", "7-x"])
+        #expect(p.model.error(of: ReviewsSettingsRow.savedCopies.row) == nil)
+        #expect(ReviewsSection.copyLine(copy, size: 1_200_000_000).hasSuffix(". 1.2 GB"))
     }
 
     @Test func theConfirmsHaveTheTextsOfTheElectronApp() {

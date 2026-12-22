@@ -146,13 +146,13 @@ package struct RepoGit: Sendable {
         }
         let limit: Duration
         switch command {
-        case .clone, .worktreeAdd: limit = Self.cloneTimeout
+        case .clone, .worktreeAdd, .worktreeRemove, .refill: limit = Self.cloneTimeout
         default: limit = Self.timeout
         }
         let keepsBytes = if case .blob = command { true } else { false }
         let output =
             switch command {
-            case .headTree, .lsFilesStage([]): Self.listingLimit
+            case .headTree, .lsFilesStage([]), .marks: Self.listingLimit
             default: Self.outputLimit
             }
         return await runner.run(
@@ -220,7 +220,8 @@ package struct RepoGit: Sendable {
         switch place {
         case .newClone, .clone: nil
         case .worktree(let pr): (GitPlace.adminFolder(pr, layout), GitPlace.worktree(pr, layout))
-        case .moved(let pr, let name): CopyMove.paths(pr, name, layout)
+        case .saved(let pr, let id):
+            (CopyFiles.record(pr, id, layout), CopyFiles.copy(pr, id, layout))
         }
     }
 

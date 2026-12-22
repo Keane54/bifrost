@@ -916,18 +916,20 @@ extension CIRoundTests.Rounds {
         let f = try await CIFixture(config: ReviewsConfig(fixCI: true, signedCommits: true))
         f.playSignedCommits()
         let made = try await f.fixedRound()
-        #expect(await f.worktreeHead() != made)
+        let own = try #require(await f.worktreeHead())
+        #expect(own != made)
         if !named {
             try await f.repos.setup(
-                ["update-ref", "-d", "refs/bifrost/placed/7/head"], in: f.repos.clone(f.pr.repo))
+                ["update-ref", "-d", "refs/bifrost/placed/7/\(own.hex)"],
+                in: f.repos.clone(f.pr.repo))
         }
         f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
         f.rounds.afterPoll(Rows.answer(mine: []))
         await waitUntil { f.rounds.drops[f.pr] == nil }
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
-        #expect(f.events.values.count == 1)
-        #expect(f.events.values.first?.contains("moved its copy to the Trash") == true)
+        await f.repos.store.saved.idle()
+        #expect(await f.repos.store.saved.list().isEmpty && f.events.values.isEmpty)
         await f.end()
     }
 

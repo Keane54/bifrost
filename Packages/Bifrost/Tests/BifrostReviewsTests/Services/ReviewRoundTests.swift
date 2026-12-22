@@ -184,12 +184,10 @@ private final class RoundFixture {
 
     var input: String { repos.layout.inputFolder(pr.repo, number: 7).plainPath }
     var worktree: String { GitPlace.worktree(pr, repos.layout) }
-    // The names beside the copy, and in the folder that stands in for the Trash.
-    var copies: [String] { names((worktree as NSString).deletingLastPathComponent) }
-    var trashed: [String] { names(repos.trash) }
-
-    private func names(_ folder: String) -> [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    // The saved copies, once each finished copy is settled.
+    func saved() async -> [SavedCopy] {
+        await repos.store.saved.idle()
+        return await repos.store.saved.list()
     }
 
     // The token of the round comes from its input.json, as the session reads it.
@@ -932,8 +930,8 @@ extension ReviewRoundTests.Results {
     }
 
     // A file that is in the copy after a review can be one that you saved there, so nothing resets
-    // it. The next review of the same commit moves that copy beside its place, whole, and gets a
-    // new one.
+    // it. The next review of the same commit moves that copy to the saved ones, whole, and
+    // gets a new one.
     @Test func theNextReviewKeepsWhatIsInTheCopy() async throws {
         let f = try await RoundFixture()
         let round = try await f.review()
@@ -945,15 +943,14 @@ extension ReviewRoundTests.Results {
         let copy = try await f.repos.store.reviewWorktree(f.pr, head: f.head).plainPath
         #expect(copy == f.worktree)
         #expect(!FileManager.default.fileExists(atPath: f.worktree + "/stray.txt"))
-        let kept = try #require(f.copies.first { $0.hasPrefix("7~kept-") })
-        let stray = (f.worktree as NSString).deletingLastPathComponent + "/\(kept)/stray.txt"
-        #expect(FileManager.default.fileExists(atPath: stray))
+        let kept = try #require(await f.saved().first?.folder?.plainPath)
+        #expect(FileManager.default.fileExists(atPath: kept + "/stray.txt"))
         #expect(f.repos.events.values.isEmpty && f.events.values.count == 1)
         await f.end()
     }
 
     // A copy with no work in it at the commit of the review is used as it is: the same folder, with
-    // the files that git ignores. At another commit it goes to the Trash whole.
+    // the files that git ignores. At another commit there's a new one, and nothing to save.
     @Test func aCleanCopyIsUsedAgainAtTheSameCommitOnly() async throws {
         let f = try await RoundFixture()
         let round = try await f.review()
@@ -962,10 +959,11 @@ extension ReviewRoundTests.Results {
         await ended(round)
         let inode = f.repos.inode(f.worktree)
         _ = try await f.repos.store.reviewWorktree(f.pr, head: f.head)
-        #expect(f.repos.inode(f.worktree) == inode && f.trashed.isEmpty)
+        #expect(f.repos.inode(f.worktree) == inode)
         let base = await f.repos.gitOutput(["rev-parse", "HEAD~1"], in: f.worktree)
         _ = try await f.repos.store.reviewWorktree(f.pr, head: try #require(CommitID(base)))
-        #expect(f.repos.inode(f.worktree) != inode && f.trashed.count == 1)
+        #expect(f.repos.inode(f.worktree) != inode)
+        #expect(await f.saved().isEmpty)
         await f.end()
     }
 
@@ -982,13 +980,14 @@ extension ReviewRoundTests.Results {
         #expect(f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]))
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.round == nil && state.reviewSession == nil)
-        #expect(!FileManager.default.fileExists(atPath: f.worktree) && f.trashed.count == 1)
-        #expect(f.writes.isEmpty && f.events.values.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(await f.saved().isEmpty)
+        #expect(f.writes.isEmpty && f.events.values.isEmpty)
         await f.end()
     }
 
-    // The review request went. A clean copy goes to the Trash with its session deleted. One with a
-    // file in it stays with the session, and so does one whose session you're using.
+    // The review request went. A clean copy goes with its session. One with a file in it is saved,
+    // and one whose session you're using stays.
     @Test(arguments: ["clean", "file", "busy"])
     func aRequestThatWentKeepsWork(_ kind: String) async throws {
         let f = try await RoundFixture()
@@ -1005,12 +1004,12 @@ extension ReviewRoundTests.Results {
             f.rounds.afterPoll(Rows.answer(toReview: [try Rows.pull("Owner-A/Repo-A#8")]))
             await waitUntil { f.rounds.drops[f.pr] == nil }
         }
-        let goes = kind == "clean"
+        let goes = kind != "busy"
         #expect(FileManager.default.fileExists(atPath: f.worktree) == !goes)
         #expect((f.store.state.prs[f.pr]?.reviewSession == nil) == goes)
         #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]) == goes)
-        #expect(f.trashed.count == (goes ? 1 : 0))
-        #expect(f.events.values.count == (kind == "busy" ? 0 : 1))
+        #expect(await f.saved().count == (kind == "file" ? 1 : 0))
+        #expect(f.events.values.count == (kind == "file" ? 1 : 0))
         await f.end()
     }
 }

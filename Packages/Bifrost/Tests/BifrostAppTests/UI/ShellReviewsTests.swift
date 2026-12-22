@@ -205,7 +205,7 @@ private final class Harness {
             repos = RepoStore(
                 layout: layout, git: git,
                 cloneAddress: { URL(filePath: "\(sources)/\($0.key).git") }, clock: clock,
-                log: log, trash: .folder(URL(filePath: sources + "/trash")))
+                log: log)
         }
         var sessionParts: SessionParts?
         if sessions {
@@ -222,7 +222,7 @@ private final class Harness {
                 ?? RepoStore(
                     layout: layout, git: git,
                     cloneAddress: { URL(filePath: "\(sources)/\($0.key).git") }, clock: clock,
-                    log: log, trash: .folder(URL(filePath: sources + "/trash")))
+                    log: log)
             sessionParts = SessionParts(
                 claude: deps.claudeRunner(), registry: deps.registry,
                 actions: deps.makeActions(), skills: folder.url,

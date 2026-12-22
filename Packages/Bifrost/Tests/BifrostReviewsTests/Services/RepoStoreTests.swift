@@ -23,8 +23,6 @@ struct RepoFixture {
     let log = Recorder<ReviewsLogEvent>()
     // The lines of the store for the Event log.
     let events = Recorder<String>()
-    // The folder that stands in for the Trash.
-    let trash: String
     let store: RepoStore
     // The git that holds each clone, for a test of a stop during a clone, or nil. Its runner
     // runs the grace of a stop on gitClock.
@@ -33,8 +31,12 @@ struct RepoFixture {
     let address: @Sendable (RepoName) -> URL
 
     // runner: the runner of git, for a test that counts the runs. holding: git holds each clone
-    // until the SIGKILL of a stop (HoldingGit), with a runner on a manual clock.
-    init(runner: any CommandRunner = ProcessRunner(), holding: Bool = false) throws {
+    // until the SIGKILL of a stop (HoldingGit), with a runner on a manual clock. diskChanged runs
+    // after each change of a copy's folders.
+    init(
+        runner: any CommandRunner = ProcessRunner(), holding: Bool = false,
+        diskChanged: @escaping @Sendable () -> Void = {}
+    ) throws {
         folder = try TemporaryFolder()
         self.holding = holding ? try HoldingGit(in: folder) : nil
         let gitClock = holding ? ManualClock() : nil
@@ -52,11 +54,10 @@ struct RepoFixture {
             identity: GitTestRepo.identity, localRemotesForTestHome: true, runner: runner)
         let sources = root + "/sources"
         address = { URL(filePath: "\(sources)/\($0.key).git", directoryHint: .isDirectory) }
-        trash = root + "/trash"
         store = RepoStore(
             layout: layout, git: git, cloneAddress: address, clock: clock, log: log,
-            trash: .folder(URL(filePath: trash, directoryHint: .isDirectory)))
-        store.eventLine = { [events] in events.record($0) }
+            diskChanged: diskChanged)
+        store.saved.eventLine = { [events] in events.record($0) }
     }
 
     // The work and sources folders of a set-up that many tests share, made once per test process.
@@ -153,7 +154,7 @@ struct RepoFixture {
     // A git command of the set-up, with plain git, as the user would run it.
     func setup(_ args: [String], in dir: String) async throws {
         // A commit leaves git's own maintenance running in the folder for a moment, and a copy that
-        // a program stands in doesn't move (StandingPrograms).
+        // a program stands in isn't deleted (OpenFiles).
         let identity = [
             "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c",
             "init.defaultBranch=main", "-c", "maintenance.auto=false",
@@ -540,19 +541,15 @@ extension RepoStoreTests.Folders {
         try "{}".write(toFile: input + "input.json", atomically: false, encoding: .utf8)
         // The fetch of a PR leaves this ref, and a copy counts as clean only with it.
         try await f.setup(["update-ref", "refs/bifrost/pr/7", head.hex], in: f.clone(name))
-        let moved = await f.store.trashCopy(pr, confirm: { true })
-        guard case .trashed = moved else {
-            Issue.record("The copy stayed: \(moved)")
-            return
-        }
-        #expect(await f.store.clearInput(pr) == nil)
+        #expect(await f.store.saved.setAside(pr, withInput: true) == .free)
+        await f.store.saved.idle()
         #expect(!f.exists(worktree))
         #expect(!f.exists(input))
         #expect(!f.exists(GitPlace.adminFolder(pr, f.layout)))
         #expect(f.exists(f.clone(name) + ".git/HEAD"))
         // A second time finds nothing.
-        #expect(await f.store.trashCopy(pr, confirm: { true }) == .noCopy)
-        #expect(await f.store.clearInput(pr) == nil)
+        #expect(await f.store.saved.setAside(pr, withInput: true) == .free)
+        #expect(await f.store.saved.list().isEmpty)
     }
 
     // The round folder of a PR is made with mode 0700 and stays from round to round: each call
@@ -702,9 +699,8 @@ extension RepoStoreTests.Places {
         #expect(try String(contentsOfFile: path + "a.txt", encoding: .utf8) == "one\n")
     }
 
-    // A folder at the place of the worktree that does not belong to the clone (its admin folder
-    // is damaged) is never deleted: it moves aside with its files, the log names its new path,
-    // and the worktree is made again at the head.
+    // A worktree whose admin folder is damaged is never deleted: it moves to the saved copies with
+    // its files, and the worktree is made again at the head.
     @Test func aFolderThatIsNotTheClonesMovesAsideWithItsFiles() async throws {
         let f = try RepoFixture()
         defer { f.folder.remove() }
@@ -719,20 +715,15 @@ extension RepoStoreTests.Places {
         #expect(!f.git.belongsToClone(pr))
         #expect(try await f.store.placeWorktree(pr, head: head) == .made(worktree))
         #expect(!f.exists(path + "mine.txt") && f.git.belongsToClone(pr))
-        let parent = (String(path.dropLast()) as NSString).deletingLastPathComponent
-        let aside = try FileManager.default.contentsOfDirectory(atPath: parent)
-            .filter { $0.contains("~kept-") }
-        let kept = try #require(aside.first)
-        #expect(aside.count == 1)
-        let full = parent + "/" + kept
-        #expect(try String(contentsOfFile: full + "/mine.txt", encoding: .utf8) == "work\n")
-        #expect(f.log.values.contains(.worktreeKeptAside(pr, path: full)))
+        let kept = try #require(await f.store.saved.list().first?.folder?.plainPath)
+        #expect(try String(contentsOfFile: kept + "/mine.txt", encoding: .utf8) == "work\n")
     }
 }
 
 extension RepoStoreTests.Checks {
     // The commit of a PR that reached the clone only through refs/bifrost/pr/<number> (a pull
-    // head, no branch) is on GitHub. A commit of the copy is not, and a missing ref is a doubt.
+    // head, no branch) is on GitHub. A commit of the copy is not, also after a reset left it
+    // behind.
     @Test func theCopyHoldsACommitThatGitHubLacksOnlyWithALocalCommit() async throws {
         let f = try RepoFixture()
         defer { f.folder.remove() }
@@ -745,33 +736,13 @@ extension RepoStoreTests.Checks {
         let fetched = try await f.store.fetchPR(pr, base: try #require(BranchName("main")))
         #expect(fetched.head == head)
         let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
-        #expect(await f.store.hasOwnCommit(pr) == false)
+        #expect(await f.store.saved.reasons(pr).isEmpty)
         try "local\n".write(toFile: path + "b.txt", atomically: false, encoding: .utf8)
         try await f.setup(["add", "-A"], in: path)
         try await f.setup(["commit", "-q", "-m", "local"], in: path)
-        #expect(await f.store.hasOwnCommit(pr))
+        #expect(await f.store.saved.reasons(pr).map(\.kind) == [.commits])
         try await f.setup(["reset", "-q", "--hard", head.hex], in: path)
-        #expect(await f.store.hasOwnCommit(pr) == false)
-        try await f.setup(["update-ref", "-d", "refs/bifrost/pr/7"], in: f.clone(name))
-        #expect(await f.store.hasOwnCommit(pr))
-    }
-
-    // The clean-up of a PR (trashCopy) leaves a folder that isn't the clone's where it is, with its
-    // files.
-    @Test func theDropOfAPRKeepsAFolderThatIsNotTheClones() async throws {
-        let f = try RepoFixture()
-        defer { f.folder.remove() }
-        let name = try repo("owner-a/repo-a")
-        let head = try await f.source(name, files: ["a.txt": "one\n"])
-        try await f.store.ensureClone(name)
-        let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
-        let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
-        try "work\n".write(toFile: path + "mine.txt", atomically: false, encoding: .utf8)
-        try FileManager.default.removeItem(atPath: GitPlace.adminFolder(pr, f.layout) + "/gitdir")
-        #expect(await f.store.trashCopy(pr, confirm: { true }) == .noCopy)
-        #expect(try String(contentsOfFile: path + "mine.txt", encoding: .utf8) == "work\n")
-        let trashed = try? FileManager.default.contentsOfDirectory(atPath: f.trash)
-        #expect((trashed ?? []).isEmpty && f.events.values.isEmpty)
+        #expect(await f.store.saved.reasons(pr).map(\.kind) == [.earlierCommits])
     }
 
     // A file that the clean left (git status lists it as not tracked) is never kept: the
@@ -915,7 +886,7 @@ extension RepoStoreTests.Clones {
         try #require(await waitUntil { holding.clones.count == 1 })
         let restarted = RepoStore(
             layout: f.layout, git: f.git, cloneAddress: f.address, clock: ManualClock(),
-            log: Recorder<ReviewsLogEvent>(), trash: .folder(URL(filePath: f.trash)))
+            log: Recorder<ReviewsLogEvent>())
         let second = Task { try? await restarted.ensureClone(name) }
         try #require(await waitUntil { holding.clones.count == 2 })
         let clones = holding.clones
@@ -948,14 +919,14 @@ extension RepoStoreTests.Clones {
         let reposRoot = f.layout.reposRoot.path(percentEncoded: false)
         try FileManager.default.createSymbolicLink(
             atPath: reposRoot + "link", withDestinationPath: outside)
-        try await f.store.removeAllClones()
+        #expect(try await f.store.removeAllClones().isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: reposRoot).isEmpty)
         #expect(f.exists(reviews + "state.json"))
         #expect(f.exists(outside + "/keep.txt"))
         for name in names { #expect(!(await f.store.hasClone(name))) }
         // With no repos folder, the removal does nothing.
         try FileManager.default.removeItem(atPath: reposRoot)
-        try await f.store.removeAllClones()
+        #expect(try await f.store.removeAllClones().isEmpty)
     }
 
     // A hook of the clone never runs: after the clone, a post-checkout hook in the .git/hooks
@@ -985,7 +956,8 @@ extension RepoStoreTests.Clones {
         let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
         _ = try await f.store.prepareWorktree(pr, head: head)
         _ = await f.store.resetWorktree(pr)
-        _ = await f.store.trashCopy(pr, confirm: { true })
+        _ = await f.store.saved.setAside(pr, withInput: true)
+        await f.store.saved.idle()
         #expect(!f.exists(marker))
     }
 

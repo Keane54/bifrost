@@ -19,7 +19,7 @@ struct ReviewsRowsTests {
                 "Sign commits through GitHub", "Add an AI co-author line to commits",
                 "Show team requests", "Maximum PR sessions", "Pause time", "GitHub poll interval",
                 "Model for request sessions", "Model for review sessions", "Ticket edits",
-                "Repositories to ignore", "Remove all clones",
+                "Repositories to ignore", "Saved copies", "Remove all clones",
             ])
     }
 

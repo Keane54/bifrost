@@ -20,6 +20,7 @@ package enum ReviewsSettingsRow: String, Sendable, CaseIterable {
     case reviewModel = "Model for review sessions"
     case ticketEdits = "Ticket edits"
     case ignore = "Repositories to ignore"
+    case savedCopies = "Saved copies"
     case removeClones = "Remove all clones"
 
     // The row of the save tracker. The search finds the row by its label.

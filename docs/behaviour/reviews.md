@@ -179,23 +179,24 @@ the PR's row keeps the same text as its tip once the panel's closed.
 
 ### Running git
 
-`RepoGit` runs only the cases of `GitCommand`: clone, fetch, adding and pruning worktrees, reset and
-clean, status, add (for a fix commit or a held one) and commit, a merge through `merge-tree` (which
-can also list just the names of the conflicted files) and `commit-tree`, `write-tree` for the merge
-of a conflict round, `update-ref` and `for-each-ref` for the held refs, a handful of reads
-(`rev-parse`, `cat-file`, `config --get-all`, `remote get-url`, `ls-files --stage`, `ls-tree`,
-`check-attr`, `hash-object`, `diff` of two commits or of some paths of them,
-`merge-base --is-ancestor`, `rev-list`) and the push.
+`RepoGit` runs only the cases of `GitCommand`: clone, fetch, adding and removing worktrees, reset
+and clean, status, add (for a fix commit or a held one) and commit, a merge through `merge-tree`
+(which can also list just the names of the conflicted files) and `commit-tree`, `write-tree` for the
+merge of a conflict round, `update-ref` and `for-each-ref` for Bifrost's own refs, `checkout-index`
+to finish a delete that stopped, a handful of reads (`rev-parse`, `cat-file`, `config --get-all`,
+`remote get-url`, `ls-files --stage`, `ls-tree`, `check-attr`, `hash-object`, `diff` of two commits
+or of some paths of them, `merge-base --is-ancestor`, `rev-list`) and the push.
 
 A held commit is a change that a request session keeps back for you, and it waits unpushed in the
 PR's clone under `refs/bifrost/held/<number>/<commit>` until you apply it. Bifrost keeps that ref
 with `update-ref --no-deref <ref> <commit>` and drops it with `update-ref --no-deref -d <ref>
 <commit>`, so git never follows a symbolic ref and a drop only deletes a ref that still points at
 its commit. `for-each-ref --format=%(objectname) %(refname) refs/bifrost/held/<number>/` lists the
-held refs of one PR. `refs/bifrost/placed/<number>/head` names the commit where Bifrost last put a
-PR's worktree, or the fix it last pushed from there. It's how Bifrost knows a commit of its own from
-one of yours after a rebase. None of these reaches GitHub, and a ref name is built only from the PR
-number and a commit ID, so it can't read as an option.
+held refs of one PR. `refs/bifrost/placed/<number>/<commit>` names each commit where Bifrost put a
+PR's worktree, or a fix it pushed from there. It's how Bifrost knows a commit of its own from one of
+yours after a rebase. `refs/bifrost/saved/<id>/<commit>` keeps a commit of yours from a copy that's
+finished (see "When a copy is finished"). None of these reaches GitHub, and a ref name is built only
+from the PR number, the ID of a saved copy and a commit ID, so it can't read as an option.
 
 Each command also runs at a place, a `GitPlace`, and the place pins the repository that git uses.
 Bifrost works out every path from the Reviews folders and never reads it from a `.git` file,
@@ -209,6 +210,7 @@ folders above for any repository it could find.
 | A new clone | Nothing extra: `git clone` makes its repository in the empty folder it runs in | Only the clone |
 | The clone | `--git-dir=<clone>/.git`, in the clone folder | Everything except the commands that need a work tree, because the clone folder also holds the worktrees and the input folders |
 | A PR's worktree | `--git-dir=<clone>/.git/worktrees/<number>` and `--work-tree=<worktree>`, in the worktree | Everything except the clone |
+| A finished copy | `--git-dir=<clone>/.git/worktrees/<id>` and `--work-tree=<the copy>`, in the copy | The looks at it, and putting back what a stopped delete took |
 
 Before any command in a worktree, Bifrost checks that the worktree really belongs to the clone: the
 worktree's admin folder in the clone (its `gitdir` file) has to name that same worktree. If it
@@ -268,9 +270,10 @@ it can't force, delete or touch another ref.
 - Nothing signs. `commit` and `commit-tree` pass `--no-gpg-sign` and the push turns off
   `push.gpgSign`, because a key can need a passphrase and a round never waits for a person. A signed
   fix goes through `createSignedCommit` instead, which GitHub signs.
-- No command uses force, and none removes a worktree. A copy of a PR moves away with git's
-  record of it (see "Moving a copy away"), and it never runs `worktree prune`, as such a
-  record can hold the last name of a commit of yours.
+- No command uses force. `worktree remove` is the only one that deletes a copy of a PR, and git then
+  refuses a copy with a changed or a new file. git doesn't look at ignored or hidden files there, so
+  Bifrost does that itself first (see "When a copy is finished"). It never runs `worktree prune`, as
+  a record can hold the last name of a commit of yours.
 - Each list of paths comes after `--`, with literal pathspecs, so a path is never read as an option
   or as a pattern. Any other text that isn't an ID, or a ref name that Bifrost builds from a PR
   number, comes after `--end-of-options`.
@@ -1213,7 +1216,8 @@ lower case:
 | Folder | What it is |
 | --- | --- |
 | `repos/<owner>/<repo>` | The clone: a partial clone with no checkout and no file contents (`--no-checkout --filter=blob:none`), so it's quick to make and holds none of the repository's settings, hooks or `CLAUDE.md` |
-| `<clone>/.bifrost-worktrees/<number>` | The worktree of one PR, detached at the head that the round looks at, with mode 0700. It's the folder the PR session works in. A review round uses it as it is when it's at the right commit with no work in it, and otherwise moves it away and makes a new one. A request round keeps it from round to round and moves it to the new head |
+| `<clone>/.bifrost-worktrees/<number>` | The worktree of one PR, detached at the head that the round looks at, with mode 0700. It's the folder the PR session works in. A review round uses it as it is when it's at the right commit with no change in it, and otherwise makes a new one. A request round keeps it from round to round and moves it to the new head |
+| `saved/<id>` in the Reviews folder | A finished copy with something in it that isn't on GitHub, with its note `saved.json` (see "When a copy is finished") |
 | `<clone>/.bifrost-io/<number>` | The input folder of one PR, with mode 0700. A review round makes it afresh each time. A request round keeps the folder but empties it, and gives each file the round's ID in its name, such as `input-0f8a2c1e5b7d.json` |
 
 A clone first goes to a temporary folder of its own, `<clone>~cloning-<random>`, and only moves into
@@ -1241,13 +1245,16 @@ Then the round keeps the worktree of the last round when it's still in place (a 
 link, that belongs to the clone): it resets it to the new head and cleans it the same way. If the
 reset fails, `git status` still lists a file that git doesn't track, or the worktree's `HEAD` isn't
 the new head, Bifrost makes the worktree again instead and logs why, and the round then starts a new
-session. A folder at that place that doesn't belong to the clone (its admin folder is damaged) can't
-be checked for changes, so Bifrost moves it next to the worktree as `<worktree>~kept-<time>`, with
-all its files, and the Event log gives the new path. When Bifrost makes a copy again, the old one
-moves away too, and isn't deleted (see "Moving a copy away"). The clones themselves stay until you
-use Remove all clones in Settings. Every removal first checks that the path really is below the
-repos folder, also after resolving the links above it, and a link inside it is removed as a link,
-never followed.
+session. Whenever Bifrost makes a copy again, the old one goes the way of a finished copy, so work
+in it is saved, and so is a folder at that place that Bifrost can't read (see "When a copy is
+finished"). When the old copy can't leave its place, the round fails and says why.
+
+The clones themselves stay until you use Remove all clones in Settings. When the `.git` folder of a
+clone has gone, its copies are saved before a new clone takes its place, and if there's anything
+else in there that Bifrost doesn't know, it makes no new clone and says where the folder is. Every
+removal first checks that the path really is below the repos folder or the folder of the saved
+copies, also after resolving the links above it, and a link inside it is removed as a link, never
+followed.
 
 Claude Code won't start a background session in a folder you haven't trusted, and it keeps that
 trust per folder in `~/.claude.json`. Bifrost never accepts the trust prompt for you and never
@@ -1292,53 +1299,71 @@ the panel are `TrustStrip` and `TrustPanels` in `BifrostWindows/UI/Reviews`. `Re
 `TrustCheckTests`, `RepoSetupTests`, `TrustRunsTests`, `PTYManagerTrustTests` and
 `TrustTerminalTests` cover them, with real git on local repositories and the fake `claude`.
 
-### Moving a copy away
+### When a copy is finished
 
-A file or a commit can turn up in a copy at any moment, so no check just before a delete is safe.
-Bifrost doesn't delete the copy of a PR at all. It looks at it, moves it to a new name,
-looks again, and then puts it in the Trash whole. The two things it promises:
+Bifrost is finished with a copy when its PR merges, a day after it closes, when your review isn't
+asked for any more, when a round needs a new copy, and at Remove all clones. A copy with only what
+GitHub has is deleted, and nothing tells you. Anything else is kept whole in
+`~/.bifrost/reviews/saved`, and Settings > Reviews lists it under Saved copies with the reason.
+Bifrost never deletes a saved copy itself, however old or big it is.
 
-- **Work that gets in late:** something can still be written to a copy after Bifrost's last look
-  without Bifrost noticing, but it's never deleted. A file goes to the Trash with the copy, a commit
-  stays in Bifrost's clone, and anything else fails with an error you can see.
-- **A stop halfway:** if Bifrost stops at any point in a clean-up, the copy is whole in one of three
-  places, where it was, beside that under its new name, or in the Trash. The next look or round
-  finishes the job or puts the copy back, and deletes nothing.
+These keep a copy (`CopyLook`). Anything Bifrost can't tell counts as one of them:
 
-`CopyMove` holds the steps, and `RepoStore.trashCopy` and `clearWorktreePlace` use them:
+| What | How Bifrost finds it |
+| --- | --- |
+| A changed, new or deleted file, whoever made it | `git status` |
+| A file that git ignores, such as `.env` or a `.build` folder | `git ls-files` with the ignore rules. There's no list of files that don't count |
+| A file marked assume-unchanged or skip-worktree | `git ls-files -v`, as `git status` hides its edits |
+| A commit that GitHub lacks | `git rev-list` against every ref that Bifrost fetched |
+| A merge, a rebase or a bisect that isn't finished | A name in git's record of the copy that an idle one doesn't have |
+| A submodule that was checked out, has files in its folder, or is at another commit | The folder, git's record of the copy, and the index against the commit. `git status` shows none of these, and git would delete the files without a word. One that nobody checked out is an empty folder and doesn't count |
+| A file that goes through a git filter other than LFS | The attributes, as such a filter can hide a change |
+| A change you asked the session for that hasn't gone out, or a file it made for you | The input folder. Bifrost's own files in there go by name, and so does the `build` folder that Bifrost makes for a round's builds |
+| A copy that git can't read, or a `.git` in it that isn't Bifrost's | The commands above fail, or the `.git` file has another text |
 
-1. Write git's own `locked` file in the record of the copy (`<clone>/.git/worktrees/<number>`), with
-   the text `bifrost moving <number> <name>`. git never prunes a locked record.
-2. Rename the folder. A program that stands in it, or has a file open, writes on in there.
-3. Write the new path in the record's `gitdir` file, rename the record, and point the copy's `.git`
-   file at it. git still works in the copy, also from the Trash, and `git reflog` there lists every
-   commit it was at. The place is free for a new copy.
-4. Look again. With work in it by now, or a session in use, the copy goes back the same way
-   (`bifrost returning`). If something else has taken its place, it stays under the new name.
-5. Hand it to `FileManager.trashItem`, and write `bifrost moved` in the lock. If the Trash refuses,
-   the copy goes back.
+LFS files need nothing special: git compares them by their content, whether the copy has the file or
+its pointer. The LFS objects of a commit are in the clone and not in the copy, so they stay with it,
+unless you run `git lfs prune` there yourself.
 
-`finishMove` reads the lock before the next look or round and goes on from there. It leaves a copy
-marked `moved` alone, so one you bring back with Put Back stays. In the Trash the copy is called
-`<owner>-<repo>-<number>-<date>-<time>`, and the Event log line gives the name it got there, and the
-first three things in it that git ignores, as `git status` doesn't show those.
+A commit that you amended or reset away doesn't need the copy. It gets a ref in the clone, as far as
+the reflog of the copy still knows it, and Settings lists it with its ID when the copy itself has
+gone. So that git doesn't forget one after a month, each of Bifrost's clones has `gc.reflogExpire`
+and `gc.reflogExpireUnreachable` set to `never`. Those settings are only ever written in Bifrost's
+own clones.
 
-A copy with work in it never goes to the Trash. That's any changed or new file, whoever made it, a
-commit of yours that GitHub lacks, or a copy git can't read. It stays where it is, or, when a round
-needs a new copy, beside it as `<number>~kept-<time>`. So does a copy that a program stands in. That
-check (`StandingPrograms`) is a courtesy: it can't see an editor that stands somewhere else.
+`SavedCopies` runs the steps, one copy at a time, and `CopyFiles` moves the folders:
 
-A review never resets its copy, neither at its start nor at its end, as a reset can write over a
-file you save at that moment. So each commit you have reviewed can put one checkout in the Trash.
-When the review request goes, its copy and session go the way your own PR's do, with a line such as
-"Reviews: owner/repo#7 isn't waiting for your review any more, so Bifrost moved its copy to the
-Trash as <name>, where git still works in it."
+1. The caller stops the session with proof first. Without it nothing moves.
+2. Look at the copy. When you've locked it with `git worktree lock`, it stays where it is.
+3. Write `saved/<id>/saved.json`, which says what the item is and how far it is. If the disk doesn't
+   take it, the copy stays in its place.
+4. Give each commit that's only here a ref, `refs/bifrost/saved/<id>/<commit>`.
+5. Rename the copy to `saved/<id>/<repo>-<number>` and git's record of it to
+   `<clone>/.git/worktrees/<id>`, and point the two at each other, so git still works in the copy.
+   The place is free for a new one. The input folder moves along when there's a file of yours in it.
+6. A copy with something in it is saved now, with one line in the Event log.
 
-The records stay in the clone, a few hundred kilobytes each for a middling repository, and each
-clone gets `gc.reflogExpire` and `gc.reflogExpireUnreachable` set to `never`, or git would forget a
-commit you left behind after 30 days. Only Remove all clones clears them. A submodule's own `.git`
-file still names the old path after a move, so git doesn't work in that folder until you put it
-right, but its commits are in the record.
+For a copy with nothing in it there's a second look, as a file can turn up at any moment:
+
+1. When a program stands in the copy, or has a file or a folder in it open, Bifrost waits, and looks
+   again after a later poll. Settings shows the copy until then.
+2. Make its files read-only, and check for open files once more. An edit that starts after this
+   fails in the program that makes it.
+3. Look again. With anything in it by now, the files get their mode back and the copy is saved.
+4. Let `git worktree remove` delete it. git refuses when there's a new file, and then it's saved
+   too.
+
+A stop at any point loses nothing. The next start of Reviews reads the notes and goes on: a move is
+finished, a copy that never left its place just loses its note, and a delete that git had begun
+first gets back what git had deleted, from the copy's own index, and then its second look again. So
+a file that somebody saved in between is found. A note that can't be read keeps its folder, and
+Settings lists it by its ID.
+
+Two things can still slip through. A program can make a new file in the moment between the second
+look and git's own check, or one that git ignores or that's in the folder of a submodule until git
+has deleted the copy, when it opened the folder after the check for open files. And that check can't
+see a file that's only mapped into memory, or a program of another user. A git stash isn't part of a
+copy. It stays in the clone, and keeps the clone at Remove all clones.
 
 ## PR sessions
 
@@ -1565,11 +1590,15 @@ owner/repo#7, so nothing was posted." with no findings, and "Claude suggests app
 owner/repo#7, but found 2 minor points and 1 nit for you to check." with some. A failed round
 shows "Review failed" with the reason in its tip and a Try again button, and sends no
 notification. Stop session on a running round ends it with nothing posted, and the session stays
-so you can read it. When the review request goes, its round stops and its queue entry goes. Its copy
-moves to the Trash with the session deleted, unless there's work in it or you're using the session:
-then both stay, and Bifrost looks again later. A round that's in the middle of posting finishes its
-writes first. Remove all clones stops the rounds, deletes the review sessions and drops the queued
-reviews before it removes the clones.
+so you can read it. When the review request goes, its round stops and its queue entry goes. Its
+session and its copy go too, and work in the copy is saved (see "When a copy is finished"). While
+you're using the session both stay, and Bifrost looks again later. A round that's in the middle of
+posting finishes its writes first. Remove all clones stops the rounds, deletes the review sessions
+and drops the queued reviews before it removes the clones.
+
+A review never resets its copy, neither at its start nor at its end, as a reset can write over a
+file you save at that moment. The next review stops the old session with proof, or fails, and then
+takes the same copy when it's at the right commit with no change in it, or else a new one.
 
 `ReviewRounds` in `BifrostReviews/Services/ReviewRound.swift` runs the rounds, with `ReviewQueries`
 for the reads, and `Baseline`, `ReviewInput`, `ReviewResult`, `Finding`, `DiffLines`,
@@ -1839,8 +1868,8 @@ the PR out, so a restart doesn't begin the count again:
 
 | GitHub says | The session and the copy | The cards and held changes |
 | --- | --- | --- |
-| Merged | Go at once, unless the copy has work that's nowhere else | Go at once |
-| Closed, or not found | Go after 24 hours, unless the copy has work | Stay for 30 days, or until the PR is back or merged |
+| Merged | Go at once | Go at once |
+| Closed, or not found | Go after 24 hours | Stay for 30 days, or until the PR is back or merged |
 | Open, but the search leaves it out | Go after 24 hours, unless the copy has work | The same 30 days |
 
 The cards are the proposals, the questions and the marks of a failed round, a conflict attempt and
@@ -1849,24 +1878,20 @@ PR has gone: GitHub gives the same answer for a private repository that the sign
 can't see. Once only the cards are left, Bifrost reads the state once a day. A poll that lists the
 PR again ends all of this. The items Bifrost already handled always stay.
 
-"Go" means that the copy moves to the Trash whole (see "Moving a copy away") and then the session is
-deleted. The copy itself decides whether it has work: any changed or new file, whoever made it, a
-commit of yours that GitHub lacks, a request of yours that hasn't been sent, or a copy git can't
-read. A fix that Bifrost pushed isn't yours, also after a rebase, or when GitHub signed a commit of
-its own for it. Files that only the row still names don't count, as they've gone from the copy.
+"Go" means that the copy goes as in "When a copy is finished", so work in it is saved, and then the
+session is deleted. The copy itself decides whether it has work. A fix that Bifrost pushed isn't
+yours, also after a rebase, or when GitHub signed a commit of its own for it. Files that only the
+row still names don't count, as they've gone from the copy.
 
-A copy with work stays, with its session, and the Event log says so once, with where it is and the
-first three files: "Reviews: owner/repo#7 was merged. Bifrost kept its copy in <folder>, with 2
-changes that aren't on GitHub: a.swift, b.swift." With no files to name it gives the reason, such as
-"because it has a commit that isn't on GitHub". An open PR's line doesn't name the folder or the
-files. Bifrost looks at a kept copy again at each read, one copy after another, and it goes once
-there's nothing left in it.
+A PR that's still open isn't finished, so a copy of one with work in it stays where it is, with its
+session, and the Event log says so once: "Reviews: GitHub's search hasn't listed owner/repo#7 for a
+day. Bifrost kept its copy where it is, because it has changes that aren't on GitHub." Bifrost looks
+at it again at each read, one copy after another.
 
 Nothing goes while a session is in use, whatever GitHub says. Bifrost reads the list of sessions
-right before it stops one, and again when the copy has its new name and nobody can start a turn in
-it any more, so a message you type in between keeps the copy and the chat. Then the session has to
-stop, and without proof within 15 seconds that its process has gone, everything stays until the next
-read. A terminal that stands in the copy keeps it too.
+right before it stops one, right before the copy moves, and again when nobody can start a turn in it
+any more, so a message you type in between keeps the chat. The session has to stop, and without
+proof within 15 seconds that its process has gone, everything stays until the next read.
 
 A merge or a close stops the PR's running or queued round, with nothing more posted. A PR that's
 open or not found keeps its round. Whatever is in the copy stays there, because a file you saved
@@ -1874,14 +1899,13 @@ during the round looks the same as one of the agent's. A PR that's reopened show
 changes that aren't on GitHub, for you to push or discard.
 
 Replies that a round never sent wait for Try again with their session, and go with the cards after
-30 days when the PR is closed. The input folder goes with the copy. Bifrost deletes its own files in
-there by name, and if there's anything else in it, such as a file you asked the session for, the
-folder stays and the line says where.
+30 days when the PR is closed.
 
-Each move gets one line in the Event log, as nothing else tells you that something is in the Trash:
-"Reviews: owner/repo#7 was merged, so Bifrost moved its copy to the Trash as <name>, where git still
-works in it, and deleted 2 proposals." It ends with "It has files that git ignores: .env.local,
-node_modules/." when there are any. There's no line when there was neither a copy nor a proposal.
+A saved copy gets one line in the Event log, as nothing else tells you about it: "Reviews: Bifrost
+saved its old copy of owner/repo#7. It has 2 files that aren't on GitHub (a.swift, b.swift). You'll
+find it in Settings > Reviews, under Saved copies." Proposals that went get one too: "Reviews:
+owner/repo#7 was merged, so Bifrost deleted 2 proposals." A copy with nothing in it goes without a
+line.
 
 No round or own request of the PR starts while its drop runs, and Remove all clones waits for the
 drop.
@@ -3440,7 +3464,7 @@ scope the watcher knows. `ReviewsPanelTests` and `ShellReviewsTests` cover it.
 ## Settings > Reviews
 
 Settings > Reviews has one row for each Reviews setting, with the labels of the Electron app plus
-four rows that are new to this app, and the Settings search finds each row by its label
+five rows that are new to this app, and the Settings search finds each row by its label
 (`ReviewsSettingsRow`):
 
 | Row | Control | Default |
@@ -3459,6 +3483,7 @@ four rows that are new to this app, and the Settings search finds each row by it
 | Model for review sessions | The same choices | Claude Code default |
 | Ticket edits | A check box and a Write tool picker for each of Acceptance criteria, Description and Title | Acceptance criteria and Description ticked, no tools |
 | Repositories to ignore | A field with Add, and the list with a Remove button on each entry | Empty |
+| Saved copies | The list, with Show in Finder and Delete on each entry; Delete asks first | None |
 | Remove all clones | A Remove button; it asks first | None |
 
 Turning on Watch GitHub, or any of the three settings that let Bifrost work on your own pull
@@ -3496,18 +3521,34 @@ Co-Authored-By line for the model that made the change to each commit Bifrost pu
 want this shown, so you can turn it on." It saves straight away with no confirm either way, and
 "AI credit" covers what it adds and when a round takes it.
 
-Remove all clones asks first with the text of the Electron app, then deletes Bifrost's copies of
-your repositories and leaves the repos folder empty. A failure shows on its row.
+Saved copies lists what Bifrost kept of the pull requests it's finished with, under the hint "When
+Bifrost finishes with a pull request, its copy stays here if it has anything that isn't on GitHub.
+Only you can delete it." Each entry has the pull request, the reason and the size, such as "2 files
+that aren't on GitHub (a.swift, b.swift). 1.2 GB". Commits that are only in Bifrost's clone have no
+folder to show, so their entry gives their IDs. The section reads the list when it opens and after
+each Delete and Remove all clones. Delete asks first, and takes the commits along:
 
-> **Remove all clones?** Bifrost will delete its copies of your repositories, the review sessions
-> that use them and any queued reviews. Your own checkouts and your draft reviews on GitHub stay
-> as they are. While Watch GitHub is on, Bifrost copies the repositories of your open pull
-> requests again.
+> **Delete this saved copy?** Bifrost will delete what it kept of owner/repo#7, and you can't get it
+> back. 2 files that aren't on GitHub (a.swift, b.swift).
+
+Remove all clones asks first, then sends each copy the way of a finished one and deletes Bifrost's
+clones. A clone stays when there's a saved copy or a commit from it, since git's side of those is in
+the clone, or when there's something in it that Bifrost can't check: a branch, a stash, a worktree
+or a file of yours, or a copy whose session it couldn't stop. The row then says which clones stayed:
+"Bifrost kept its clone of owner/repo, because there's saved work in it, or something Bifrost
+couldn't check. Look under Saved copies first." A failure shows on the row too.
+
+> **Remove all clones?** Bifrost will delete its copies of your repositories, the review and request
+> sessions that use them and any queued reviews. A copy with work that isn't on GitHub moves to
+> Saved copies, and its clone stays. Your own checkouts and your draft reviews on GitHub stay as
+> they are. While Watch GitHub is on, Bifrost copies the repositories of your open pull requests
+> again.
 
 While Reviews runs, the removal waits for the clone that's running, and then the set-up runs again
 straight away with the last poll, so the repositories of your open pull requests get copied
 again. With Watch GitHub off, it takes the lock of the Reviews folder for the
-removal, so it never deletes the clones of another copy of Bifrost that's running Reviews.
+removal or a Delete, so it never touches the clones of another copy of Bifrost that's running
+Reviews.
 
 Ticket edits sets what a ticket proposal can change on your board, under the hint "Proposals can
 edit these fields of a ticket on your board." Each of the three fields has a check box and a Write

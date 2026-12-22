@@ -16,8 +16,12 @@
 // it, each with a Remove button. The field holds a draft: Enter and Add save it at once, and Save
 // saves it too. A refused entry shows its reason (IgnoreRule.refusal) on the row.
 //
+// Saved copies lists what Bifrost kept of the pull requests it's finished with (SavedCopies): the
+// pull request, why, the size, Show in Finder and Delete, which asks first.
+//
 // Remove all clones asks first, then deletes Bifrost's own copies of the repositories through
-// the Reviews services (ReviewsLinks.removeClones). A failure shows on its row.
+// the Reviews services (ReviewsLinks.removeClones). A failure shows on its row, and so do the
+// clones that stay because there's saved work in them.
 //
 // Ticket edits ticks the fields a proposal may edit and picks the board's write tool for each.
 // The values live in the Daily update block next to the board, so each change saves there, and
@@ -51,14 +55,17 @@ package struct ReviewsLinks {
     // pushes to the branch calls it before its confirm.
     package var readScopes: @MainActor () async -> Void
     // The user confirmed Remove all clones. The Reviews services delete the clones. The result
-    // is the friendly text of a failure, or nil when the clones went.
+    // is the friendly text of a failure or of the clones that stay, or nil when all of them went.
     package var removeClones: @MainActor () async -> String?
+    // The saved copies.
+    package var copies: SavedCopiesLinks
 
     package init(
         confirmAutoFix: @escaping @MainActor () -> Void = {},
         confirmResolveConflicts: @escaping @MainActor () -> Void = {},
         confirmFixCI: @escaping @MainActor () -> Void = {},
         removeClones: @escaping @MainActor () async -> String? = { nil },
+        copies: SavedCopiesLinks = SavedCopiesLinks(),
         workflowScopeMissing: @escaping @MainActor () -> Bool = { false },
         readScopes: @escaping @MainActor () async -> Void = {}
     ) {
@@ -66,8 +73,31 @@ package struct ReviewsLinks {
         self.confirmResolveConflicts = confirmResolveConflicts
         self.confirmFixCI = confirmFixCI
         self.removeClones = removeClones
+        self.copies = copies
         self.workflowScopeMissing = workflowScopeMissing
         self.readScopes = readScopes
+    }
+}
+
+// The calls of the Saved copies row. The defaults show an empty list.
+package struct SavedCopiesLinks {
+    package var list: @MainActor () async -> [SavedCopy]
+    // The space on the disk of the copy with the ID.
+    package var size: @MainActor (String) async -> UInt64?
+    package var show: @MainActor (URL) -> Void
+    // The user confirmed Delete. The result is the friendly text of a failure, or nil.
+    package var delete: @MainActor (String) async -> String?
+
+    package init(
+        list: @escaping @MainActor () async -> [SavedCopy] = { [] },
+        size: @escaping @MainActor (String) async -> UInt64? = { _ in nil },
+        show: @escaping @MainActor (URL) -> Void = { _ in },
+        delete: @escaping @MainActor (String) async -> String? = { _ in nil }
+    ) {
+        self.list = list
+        self.size = size
+        self.show = show
+        self.delete = delete
     }
 }
 
@@ -178,14 +208,34 @@ package struct ReviewsSection: View {
     nonisolated package static let removeClonesConfirm = ConfirmText(
         title: "Remove all clones?",
         body: "Bifrost will delete its copies of your repositories, the review and request "
-            + "sessions that use them and any queued reviews. Changes in a copy that aren't on "
-            + "GitHub yet go too. Your own checkouts and your draft reviews on GitHub stay as "
-            + "they are. While Watch GitHub is on, Bifrost copies the repositories of your open "
-            + "pull requests again.",
+            + "sessions that use them and any queued reviews. A copy with work that isn't on "
+            + "GitHub moves to Saved copies, and its clone stays. Your own checkouts and your "
+            + "draft reviews on GitHub stay as they are. While Watch GitHub is on, Bifrost copies "
+            + "the repositories of your open pull requests again.",
         confirm: "Remove")
 
     nonisolated package static let removeClonesHint =
-        "Deletes Bifrost's own copies of your repositories. Your own checkouts aren't touched."
+        "Deletes Bifrost's own copies of your repositories, but not saved work. Your own "
+        + "checkouts aren't touched."
+
+    nonisolated package static let savedCopiesHint =
+        "When Bifrost finishes with a pull request, its copy stays here if it has anything that "
+        + "isn't on GitHub. Only you can delete it."
+
+    nonisolated package static func deleteCopyConfirm(_ copy: SavedCopy) -> ConfirmText {
+        ConfirmText(
+            title: "Delete this saved copy?",
+            body: "Bifrost will delete what it kept of \(copy.title), and you can't get it back. "
+                + "\(copy.why).",
+            confirm: "Delete", openFolder: copy.folder?.path(percentEncoded: false))
+    }
+
+    // "2 files that aren't on GitHub (a.swift, b.swift). 1.2 GB"
+    nonisolated package static func copyLine(_ copy: SavedCopy, size: UInt64?) -> String {
+        guard copy.folder != nil, let size else { return copy.why }
+        let text = Int64(clamping: size).formatted(.byteCount(style: .file))
+        return "\(copy.why). \(text)"
+    }
 
     nonisolated package static let removeClonesButton = "Remove"
 
@@ -282,6 +332,21 @@ package struct ReviewsSection: View {
             return false
         }
         model.closeError(ReviewsSettingsRow.removeClones.row)
+        return true
+    }
+
+    // Delete a saved copy: ask first. A failure shows on the row. The result is true when it went.
+    @discardableResult
+    package func deleteCopy(_ copy: SavedCopy) async -> Bool {
+        let row = ReviewsSettingsRow.savedCopies.row
+        guard let confirm = model.links.confirm, await confirm(Self.deleteCopyConfirm(copy)) else {
+            return false
+        }
+        if let failure = await model.links.reviews.copies.delete(copy.id) {
+            model.refuse(row, reason: failure)
+            return false
+        }
+        model.closeError(row)
         return true
     }
 
@@ -402,7 +467,7 @@ package struct ReviewsSection: View {
             }
             ticketEditsRow(style)
             ignoreRow(settings.reviewsIgnore, style)
-            RemoveClonesRow(section: self, style: style)
+            ClonesRows(section: self, style: style)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -558,28 +623,88 @@ package struct ReviewsSection: View {
     }
 }
 
-// The row of Remove all clones: its button asks first. The button is off while the confirm or
-// the removal runs.
-private struct RemoveClonesRow: View {
+// The rows of Saved copies and Remove all clones. They're one view, because removing the clones can
+// add a saved copy. Each button asks first, and is off while its confirm or its work runs.
+private struct ClonesRows: View {
     let section: ReviewsSection
     let style: PanelStyle
+    @State private var copies: [SavedCopy] = []
+    @State private var sizes: [String: UInt64] = [:]
     @State private var busy = false
 
+    private var links: SavedCopiesLinks { section.model.links.reviews.copies }
+
     var body: some View {
+        savedCopies
+            .task { await read() }
         let row = ReviewsSettingsRow.removeClones
         SettingRow(
             model: section.model, row: row.row, label: row.rawValue,
             hint: ReviewsSection.removeClonesHint
         ) {
             Button(ReviewsSection.removeClonesButton) {
-                busy = true
-                Task {
-                    await section.removeClones()
-                    busy = false
-                }
+                run { await section.removeClones() }
             }
             .buttonStyle(DialogButtonStyle(style: style))
             .disabled(busy || section.model.links.confirm == nil)
+        }
+    }
+
+    private var savedCopies: some View {
+        let row = ReviewsSettingsRow.savedCopies
+        return SettingRow(
+            model: section.model, row: row.row, label: row.rawValue,
+            hint: ReviewsSection.savedCopiesHint
+        ) {
+            if copies.isEmpty { Text("None") }
+        } detail: {
+            ForEach(copies) { line($0) }
+        }
+    }
+
+    private func line(_ copy: SavedCopy) -> some View {
+        HStack(spacing: style.points(8)) {
+            VStack(alignment: .leading, spacing: style.points(2)) {
+                Text(copy.title)
+                Text(ReviewsSection.copyLine(copy, size: sizes[copy.id]))
+                    .foregroundStyle(style.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let folder = copy.folder {
+                Button("Show in Finder") { links.show(folder) }
+                    .buttonStyle(DialogButtonStyle(style: style))
+                    .accessibilityLabel("Show \(copy.title) in Finder")
+            }
+            Button("Delete") {
+                run { await section.deleteCopy(copy) }
+            }
+            .buttonStyle(DialogButtonStyle(style: style))
+            .disabled(busy || section.model.links.confirm == nil)
+            .accessibilityLabel("Delete the saved copy of \(copy.title)")
+        }
+        .padding(.horizontal, style.points(12))
+        .padding(.vertical, style.points(6))
+        .overlay(alignment: .top) {
+            Rectangle().fill(style.edge).frame(height: style.points(1)).accessibilityHidden(true)
+        }
+    }
+
+    private func run(_ work: @escaping @MainActor () async -> Bool) {
+        busy = true
+        Task {
+            _ = await work()
+            busy = false
+            await read()
+        }
+    }
+
+    // The sizes come after the list, as a big copy takes a while to add up.
+    private func read() async {
+        copies = await links.list()
+        for copy in copies where sizes[copy.id] == nil && copy.folder != nil {
+            guard !Task.isCancelled else { return }
+            sizes[copy.id] = await links.size(copy.id)
         }
     }
 }

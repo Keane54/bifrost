@@ -200,7 +200,7 @@ package final class ReviewRounds {
         self.now = now
         self.clock = clock
         timeline = Timeline(clock)
-        repos.eventLine = { [weak self] in self?.eventLine($0) }
+        repos.saved.eventLine = { [weak self] in self?.eventLine($0) }
     }
 
     // MARK: - Start and stop
@@ -219,6 +219,7 @@ package final class ReviewRounds {
         // The end of a turn of a request session: an own request of the user can go now.
         sessions.requestFree = { [weak self] pr in self?.checkOwnRequest(pr) }
         sessions.start()
+        repos.saved.carryOn()
         var resumed: [QueuedJob] = []
         let time = now()
         store.change { state in
@@ -320,6 +321,10 @@ package final class ReviewRounds {
         await sessions.waitForEnd()
     }
 
+    // The PRs whose session Remove all clones couldn't stop with proof. The agent may still write
+    // there, so the removal of the folders leaves their copies alone.
+    package private(set) var unstopped: Set<PRKey> = []
+
     // True while Remove all clones runs.
     var removing: Bool { removal != nil }
 
@@ -342,6 +347,7 @@ package final class ReviewRounds {
     package func afterPoll(_ poll: PollAnswer) {
         guard !removing, !stopped else { return }
         queue.wake()
+        repos.saved.lookAgain()
         clearLeftOut(poll)
         if !poll.toReviewCut && poll.errors.isEmpty { dropGone(poll, mine: false) }
         if !poll.mineCut && poll.errors.isEmpty { dropGone(poll, mine: true) }
@@ -521,76 +527,58 @@ package final class ReviewRounds {
 
     // How the clean-up of the copy of a PR ended.
     private enum CopyEnd {
-        // It's in the Trash, or there was none. rest: what the Event log line says after that.
-        case gone(trash: String?, rest: String)
-        // It has work, or it couldn't go. why follows "kept its copy in <path>".
-        case stays(path: String, why: String, files: Bool)
-        // The session or a program needs it, or a stop has no proof: the next read looks again.
+        // Its place is free. A copy with something in it is with the saved ones.
+        case gone
+        // It couldn't leave its place ("because ...").
+        case stays(String)
+        // The session needs it, or a stop has no proof: the next read looks again.
         case later
     }
 
-    // The clean-up of the copy and the session of a PR. Nothing here is deleted before
-    // the copy is in the Trash (RepoStore.trashCopy). A copy with work stays with its session. The
-    // list of the sessions is read right before the stop, and again when nobody can start a turn
-    // in the copy any more, so a message that you type in between keeps both. away: false when
-    // the PR came back during the waits.
+    // Bifrost is finished with the copy of a PR. The session stops with proof first, then the copy
+    // leaves its place (SavedCopies), and the chat goes last. The list of the sessions is read
+    // before the stop, right before the move, and once more when nothing can start in the copy any
+    // more, so a message that you type in between keeps the chat. away: false when the PR came back
+    // during the waits.
     private func endCopy(
-        _ pr: PRKey, _ kind: PRSessionKind = .request, while away: @MainActor () -> Bool
+        _ pr: PRKey, _ kind: PRSessionKind = .request,
+        while away: @escaping @MainActor @Sendable () -> Bool
     ) async -> CopyEnd {
-        await repos.finishMove(pr)
-        let place = repos.layout.worktree(pr.repo, number: pr.number).plainPath
-        func stays(_ work: CopyWork, at path: String? = nil) -> CopyEnd {
-            var files = false
-            if case .files = work { files = true }
-            return .stays(path: path ?? place, why: CopyTexts.work(work), files: files)
-        }
-        if let work = await repos.copyWork(pr) { return stays(work) }
         guard await !sessions.inUseNow(pr, kind), away(), await sessions.end(pr, kind)
         else { return .later }
-        let moved = await repos.trashCopy(pr) {
+        let sessions = sessions
+        let aside = await repos.saved.setAside(pr, withInput: true) {
             await !sessions.inUseNow(pr, kind) && away()
         }
-        var (trash, rest): (String?, String) = (nil, "")
-        switch moved {
-        case .noCopy:
-            guard await !sessions.inUseNow(pr, kind), away() else { return .later }
-        case .trashed(let name, let ignored):
-            (trash, rest) = (CopyTexts.trash(name), CopyTexts.ignored(ignored))
-        case .kept(let work?, let path): return stays(work, at: path)
-        case .kept(nil, let path):
-            return .stays(path: path ?? place, why: CopyTexts.taken, files: false)
+        switch aside {
         case .inUse: return .later
-        case .refused(let reason):
-            return .stays(path: place, why: CopyTexts.refused(reason), files: false)
+        case .stays(let why): return .stays(why)
+        case .free: break
         }
+        guard await !sessions.inUseNow(pr, kind) else { return .later }
         await sessions.remove(pr, kind)
-        if let folder = await repos.clearInput(pr) { rest += CopyTexts.input(folder) }
-        return .gone(trash: trash, rest: rest)
+        return .gone
     }
 
-    // The PR of the user merged: its cards and held changes go, and so does its copy, unless it
-    // has work that's nowhere else (endCopy). The copy itself decides, as the files that the state
-    // still names (the row's, an own request's) can be gone from it by now.
+    // The PR of the user merged: its cards and held changes go, and so does its copy.
     private func dropMerged(_ pr: PRKey) async {
         let proposals = proposalCount(pr)
         switch await endCopy(pr, while: { true }) {
         case .later: return
-        case .stays(let path, let why, let files):
+        case .stays(let why):
             await dropCards(pr)
-            if proposals > 0 { eventLine(Self.goneLine(pr, .merged, proposals: proposals)) }
             noteLeftOut(pr)
-            noteKeptCopy(pr, .merged, path: path, why: why, files: files)
-        case .gone(let trash, let rest):
-            await dropRequest(pr)
-            guard trash != nil || proposals > 0 || !rest.isEmpty else { return }
-            eventLine(Self.goneLine(pr, .merged, trash: trash, proposals: proposals, rest: rest))
+            noteKeptCopy(pr, .merged, why: why)
+        case .gone: await dropRequest(pr)
         }
+        if proposals > 0 { eventLine(Self.goneLine(pr, .merged, proposals: proposals)) }
     }
 
-    // The PR of the user stayed away for WorkRule.leftOutLimit. A copy with no work goes, and the
-    // cards stay (dropCopy). One with work stays, and one line of the Event log says so one time.
-    // The cards of a closed or missing PR, and the replies that a round never sent, go after
-    // WorkRule.keptLimit even while its copy stays.
+    // The PR of the user stayed away for WorkRule.leftOutLimit. Its copy goes, and the cards stay
+    // (dropCopy). A PR that's still open isn't finished, only missing from the search, so a copy
+    // with work in it stays in its place, and one line of the Event log says so one time. The cards
+    // of a closed or missing PR, and the replies that a round never sent, go after
+    // WorkRule.keptLimit.
     private func leftOutDrop(_ pr: PRKey, _ lifecycle: PRLifecycle?, since: Date) async {
         let prState = store.state.prs[pr]
         let unsent = prState?.outbox.map { !$0.own } ?? false
@@ -599,27 +587,25 @@ package final class ReviewRounds {
         {
             await dropOldCards(pr, lifecycle)
         }
-        // Replies wait for Try again with their session. An own request waits for an open PR
-        // only: a closed one has no row to send it from. The line of an open PR covers both.
-        if let outbox = store.state.prs[pr]?.outbox, !outbox.own || lifecycle == .open,
-            await repos.copyWork(pr) == nil
-        {
-            guard lifecycle == .open, store.state.prs[pr]?.leftOutSince == since else { return }
-            noteKeptCopy(pr, .open, path: "", why: "", files: false)
-            return
+        // Replies wait for Try again with their session.
+        if store.state.prs[pr]?.outbox.map({ !$0.own }) == true, lifecycle != .open { return }
+        if lifecycle == .open {
+            let hasWork = await repos.hasWork(pr)
+            guard store.state.prs[pr]?.leftOutSince == since else { return }
+            guard !hasWork, store.state.prs[pr]?.outbox == nil else {
+                noteKeptCopy(pr, .open, why: "because it has changes that aren't on GitHub")
+                return
+            }
         }
         // A poll that listed the PR again during the waits ended its time.
-        let end = await endCopy(pr) { store.state.prs[pr]?.leftOutSince == since }
+        let end = await endCopy(pr) { [store] in store.state.prs[pr]?.leftOutSince == since }
         guard store.state.prs[pr]?.leftOutSince == since else { return }
         switch end {
         case .later: return
-        case .stays(let path, let why, let files):
-            noteKeptCopy(pr, lifecycle, path: path, why: why, files: files)
-        case .gone(let trash, let rest):
+        case .stays(let why): noteKeptCopy(pr, lifecycle, why: why)
+        case .gone:
             queue.cancel(pr)
             await dropCopy(pr)
-            guard trash != nil || !rest.isEmpty else { return }
-            eventLine(Self.goneLine(pr, lifecycle, trash: trash, rest: rest))
         }
     }
 
@@ -639,36 +625,21 @@ package final class ReviewRounds {
         store.state.prs[pr]?.questions.values.count(where: \.ask.isProposal) ?? 0
     }
 
-    // One line of the Event log for each time that the PR goes away with work in its copy. The line
-    // of a PR that ended says where the copy is and why, as its row is gone.
-    private func noteKeptCopy(
-        _ pr: PRKey, _ lifecycle: PRLifecycle?, path: String, why: String, files: Bool
-    ) {
+    // One line of the Event log for each time that the PR goes away and its copy stays.
+    private func noteKeptCopy(_ pr: PRKey, _ lifecycle: PRLifecycle?, why: String) {
         guard store.state.prs[pr]?.leftOutNoted != true else { return }
         store.change { state in state.prs[pr]?.leftOutNoted = true }
         let went = Self.whereItWent(pr, lifecycle, after: WorkRule.leftOutLimit)
-        if lifecycle == .open {
-            eventLine(
-                "Reviews: \(went). Bifrost kept its copy, because it has changes that aren't on "
-                    + "GitHub. Remove all clones deletes it.")
-            return
-        }
-        eventLine(
-            "Reviews: \(went). Bifrost kept its copy in \(CopyTexts.place(path)), \(why)."
-                + (files ? "" : " Remove all clones deletes it."))
+        eventLine("Reviews: \(went). Bifrost kept its copy where it is, \(why).")
     }
 
-    // What went, in one line. rest is one or more sentences of its own, each with a space first.
+    // What went, in one line. A copy that's gone had nothing in it, so nobody needs to know.
     private static func goneLine(
         _ pr: PRKey, _ lifecycle: PRLifecycle?, after limit: Duration = WorkRule.leftOutLimit,
-        trash: String? = nil, proposals: Int = 0, rest: String = ""
+        proposals: Int
     ) -> String {
-        var did = trash.map { ["moved its copy to \($0)"] } ?? []
-        if proposals > 0 {
-            did.append("deleted " + (proposals == 1 ? "1 proposal" : "\(proposals) proposals"))
-        }
-        let what = did.isEmpty ? "removed its session" : did.joined(separator: ", and ")
-        return "Reviews: \(whereItWent(pr, lifecycle, after: limit)), so Bifrost \(what).\(rest)"
+        "Reviews: \(whereItWent(pr, lifecycle, after: limit)), so Bifrost deleted "
+            + (proposals == 1 ? "1 proposal." : "\(proposals) proposals.")
     }
 
     // What GitHub said about a PR that the poll no longer lists. nil: GitHub didn't find it.
@@ -731,9 +702,17 @@ package final class ReviewRounds {
             halt(pr, .clonesRemoved)
         }
         for pr in running { await queue.task(of: pr)?.value }
+        unstopped = []
         for (pr, prState) in store.state.prs {
-            if prState.reviewSession != nil { await sessions.remove(pr, .review) }
-            if prState.requestSession != nil { await sessions.remove(pr, .request) }
+            for (kind, ref) in [
+                (PRSessionKind.review, prState.reviewSession), (.request, prState.requestSession),
+            ] where ref != nil {
+                if await sessions.end(pr, kind) {
+                    await sessions.remove(pr, kind)
+                } else {
+                    unstopped.insert(pr)
+                }
+            }
         }
         let time = now()
         await store.update { state in
@@ -1140,28 +1119,22 @@ package final class ReviewRounds {
         changed()
     }
 
-    // The request of the PR went: its queue entry and its review fields go, and its copy and its
-    // review session, when the copy has no work (endCopy). Nothing posts. A copy that stays keeps
-    // its session, and a later poll looks at it again.
+    // The request of the PR went: its queue entry and its review fields go, and so do its copy and
+    // its review session (endCopy). Nothing posts. A copy that couldn't leave its place keeps its
+    // session, and a later poll looks at it again.
     private func drop(_ pr: PRKey) async {
-        var kept: (path: String, why: String)?
+        var kept: String?
         var keeps = false
         switch await endCopy(pr, .review, while: { true }) {
         case .later: keeps = true
-        case .stays(let path, let why, _): (keeps, kept) = (true, (path, why))
-        case .gone(let trash, let rest):
-            if trash != nil || !rest.isEmpty {
-                let what = trash.map { "moved its copy to \($0)" } ?? "removed its session"
-                eventLine(
-                    "Reviews: \(pr.text) isn't waiting for your review any more, so Bifrost "
-                        + "\(what).\(rest)")
-            }
+        case .stays(let why): (keeps, kept) = (true, why)
+        case .gone: break
         }
         leftOutReads[pr] = keeps ? timeline.now() : nil
         if let kept, store.state.prs[pr]?.leftOutNoted != true {
             eventLine(
                 "Reviews: \(pr.text) isn't waiting for your review any more. Bifrost kept its copy "
-                    + "in \(CopyTexts.place(kept.path)), \(kept.why).")
+                    + "where it is, \(kept).")
         }
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind == .review }

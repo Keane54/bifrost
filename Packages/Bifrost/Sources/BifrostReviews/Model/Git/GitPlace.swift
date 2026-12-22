@@ -16,8 +16,8 @@ package enum GitPlace: Sendable, Equatable {
     // The worktree of the PR: --git-dir=<clone>/.git/worktrees/<number> (the admin folder of the
     // worktree) and --work-tree=<worktree>, in the worktree.
     case worktree(PRKey)
-    // The same worktree while it's at another name beside its place (CopyMove).
-    case moved(PRKey, name: String)
+    // A finished copy of the PR in the storage of the saved ones (CopyFiles).
+    case saved(PRKey, id: String)
 
     // True when the command can run at this place.
     package func allows(_ command: GitCommand) -> Bool {
@@ -25,7 +25,7 @@ package enum GitPlace: Sendable, Equatable {
         case (.newClone, .clone): true
         case (.newClone, _), (_, .clone): false
         case (.clone, _): !command.needsWorkTree
-        case (.worktree, _), (.moved, _): true
+        case (.worktree, _), (.saved, _): true
         }
     }
 
@@ -35,7 +35,7 @@ package enum GitPlace: Sendable, Equatable {
         case .newClone(let folder): folder.plainPath
         case .clone(let repo): layout.clone(repo).plainPath
         case .worktree(let pr): Self.worktree(pr, layout)
-        case .moved(let pr, let name): CopyMove.paths(pr, name, layout).copy
+        case .saved(let pr, let id): CopyFiles.copy(pr, id, layout)
         }
     }
 
@@ -50,10 +50,10 @@ package enum GitPlace: Sendable, Equatable {
                 "--git-dir=\(Self.adminFolder(pr, layout))",
                 "--work-tree=\(Self.worktree(pr, layout))",
             ]
-        case .moved(let pr, let name):
+        case .saved(let pr, let id):
             [
-                "--git-dir=\(CopyMove.paths(pr, name, layout).record)",
-                "--work-tree=\(CopyMove.paths(pr, name, layout).copy)",
+                "--git-dir=\(CopyFiles.record(pr, id, layout))",
+                "--work-tree=\(CopyFiles.copy(pr, id, layout))",
             ]
         }
     }

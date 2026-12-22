@@ -41,7 +41,10 @@ private func samples() throws -> [GitCommand] {
         .changedPaths(try commit(), try commit(other)), .push(try push()),
         .isAncestor(try commit(), of: try commit(other)),
         .commitsBetween(try commit(), try commit(other)),
-        .mergeBase(try commit(), try commit(other)), .unpublished(number: 7),
+        .mergeBase(try commit(), try commit(other)), .onlyHere([try commit()], number: 7),
+        .onlyInClone, .marks, .filtered, .refill, .worktreeRemove(folder),
+        .save(id: "7-a", try commit()), .unsave(id: "7-a", try commit()),
+        .savedCommits(id: "7-a"),
         .published(after: try commit(), number: 7), .place(number: 7, try commit()),
         .ignored, .keepReflogs(unreachable: true),
         .addHeld([".github/workflows/ci.yml"]), .heldRefs(number: 7),
@@ -85,7 +88,15 @@ private func caseName(_ command: GitCommand) -> String {
     case .push: "push"
     case .isAncestor: "isAncestor"
     case .commitsBetween: "commitsBetween"
-    case .unpublished: "unpublished"
+    case .onlyHere: "onlyHere"
+    case .onlyInClone: "onlyInClone"
+    case .marks: "marks"
+    case .filtered: "filtered"
+    case .refill: "refill"
+    case .worktreeRemove: "worktreeRemove"
+    case .save: "save"
+    case .unsave: "unsave"
+    case .savedCommits: "savedCommits"
     case .published: "published"
     case .place: "place"
     case .ignored: "ignored"
@@ -101,7 +112,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 41)
+        #expect(Set(try samples().map(caseName)).count == 49)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -115,8 +126,8 @@ struct GitCommandTests {
             #expect(!args.contains { $0.lowercased().contains("force") }, "\(caseName(command))")
             #expect(!args.contains { $0.hasPrefix("--mirror") || $0.hasPrefix("--delete") })
             #expect(!args.contains("-f"), "\(caseName(command))")
-            // Only the drop of a held ref deletes, and its form is pinned below.
-            #expect(!args.contains("-d") || caseName(command) == "deleteRef")
+            // Only the drop of a held or a saved ref deletes, and their forms are pinned below.
+            #expect(!args.contains("-d") || ["deleteRef", "unsave"].contains(caseName(command)))
             // Only the push command pushes.
             let pushes = args.contains("push") || args.contains("send-pack")
             #expect(pushes == (caseName(command) == "push"), "\(caseName(command))")
@@ -324,18 +335,27 @@ struct GitCommandTests {
                 "rev-list", "--ancestry-path", "--parents", "\(head)..\(other)",
             ])
         #expect(
-            GitCommand.unpublished(number: 7).arguments == [
-                "rev-list", "--max-count=1", "HEAD", "--not", "--remotes", "refs/bifrost/pr/7",
-                "--glob=refs/bifrost/placed/7/*", "--",
+            GitCommand.onlyHere([try commit()], number: 7).arguments == [
+                "rev-list", "--ignore-missing", head, "--not", "--remotes",
+                "--glob=refs/bifrost/pr/*", "--glob=refs/bifrost/base/*",
+                "--glob=refs/bifrost/remote/*", "--glob=refs/bifrost/placed/7/*", "--",
+            ])
+        #expect(
+            GitCommand.worktreeRemove(URL(filePath: "/s/7", directoryHint: .isDirectory)).arguments
+                == ["worktree", "remove", "--", "/s/7"])
+        #expect(
+            GitCommand.unsave(id: "7-a", try commit()).arguments == [
+                "update-ref", "--no-deref", "-d", "refs/bifrost/saved/7-a/\(head)", head,
             ])
         #expect(
             GitCommand.published(after: try commit(), number: 7).arguments == [
                 "rev-list", "--ignore-missing", "--max-count=1000", "--format=%T %P", "--remotes",
-                "refs/bifrost/pr/7", "refs/bifrost/remote/7", "--not", head, "--",
+                "refs/bifrost/pr/7", "refs/bifrost/remote/7", "--glob=refs/bifrost/placed/7/*",
+                "--not", head, "--",
             ])
         #expect(
             GitCommand.place(number: 7, try commit()).arguments == [
-                "update-ref", "--no-deref", "refs/bifrost/placed/7/head", head,
+                "update-ref", "--no-deref", "refs/bifrost/placed/7/\(head)", head,
             ])
     }
 

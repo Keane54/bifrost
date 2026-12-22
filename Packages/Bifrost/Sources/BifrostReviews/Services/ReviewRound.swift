@@ -135,13 +135,16 @@ final class ReviewRound {
         }
         guard fetched.head == context.headSHA else { throw .failed(.prChanged) }
         try checkHalt()
-        // Each round starts a new session. The earlier one goes before the folders of this round
-        // are made, so it never writes into them, and the new session can take its name.
-        await sessions.remove(pr, .review)
+        // Each round starts a new session. The earlier one stops with proof before its copy can
+        // move, so it never writes into the folders of this round. Its chat goes once the copy is
+        // safe, and the new session can take its name then.
+        guard await sessions.end(pr, .review) else { throw .failed(.prepareFailed) }
         try checkHalt()
         let worktree = try await git { () async throws(RepoError) in
             try await repos.reviewWorktree(pr, head: fetched.head)
         }
+        await sessions.remove(pr, .review)
+        try checkHalt()
         let token = UUID().uuidString.lowercased()
         let input = try await writeInput(
             context: context, fetched: fetched, viewer: viewer, token: token)

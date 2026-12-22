@@ -1,12 +1,12 @@
 // Each git command of Reviews, and nothing else (docs/behaviour/reviews.md, "Safety"). RepoGit
 // runs only these cases, with the safe config items before them. The push has one form: a fast
 // forward of one commit to one branch, with no force, no delete and no other ref. No command
-// signs, and no command has the word "force" or removes a worktree: a copy moves away with git's
-// record of it (CopyMove). Each list of paths comes after "--", and each other text that is not an
-// ID, or a ref name that Bifrost builds from a PR number, comes after --end-of-options, so a text
-// can never read as an option. No command looks into a submodule folder, which a session can write:
-// status and diff ignore the submodules, and reset does not go into them (RepoGit also refuses add
-// and commit in a worktree with a submodule).
+// signs, and no command has the word "force", so git refuses to remove a worktree with a changed
+// file. Each list of paths comes after "--", and each other text that is not an ID, or a ref name
+// that Bifrost builds itself, comes after --end-of-options, so a text can never read as an option.
+// No command looks into a submodule folder, which a session can write: status and diff ignore the
+// submodules, and reset does not go into them (RepoGit also refuses add and commit in a worktree
+// with a submodule).
 import Foundation
 
 // The local ref of a held commit of PR <number>: refs/bifrost/held/<number>/<commit>. The commit
@@ -120,11 +120,12 @@ package enum GitCommand: Sendable, Equatable {
     // The commits after the first that lead to the second, each with its parents, for the lookup
     // of the commit that GitHub made for a signed fix.
     case commitsBetween(CommitID, CommitID)
-    // One commit of HEAD that only the user can have made. The remote refs, the head of the PR that
-    // Bifrost fetched (refs/bifrost/pr/<number>) and the commit where Bifrost last put the worktree
-    // (place) don't hold it. No output means that there's none. A missing ref of the fetch makes
-    // the command fail, and a missing placed ref doesn't.
-    case unpublished(number: Int)
+    // The commits that lead to these and that only this Mac has: no ref that Bifrost fetched holds
+    // them, and Bifrost didn't put a worktree of the PR there itself (place). An ID that git no
+    // longer has gives nothing.
+    case onlyHere([CommitID], number: Int)
+    // One commit that only a branch, a stash or a saved ref of the clone still names.
+    case onlyInClone
     // The tree and the parents of each commit after the given one that Bifrost has from GitHub, one
     // line each, after a line with the commit. A missing ref gives nothing.
     case published(after: CommitID, number: Int)
@@ -133,7 +134,23 @@ package enum GitCommand: Sendable, Equatable {
     // Keep every commit that a HEAD of the clone was at for good. Without it, git forgets one that
     // nothing names any more after 30 or 90 days.
     case keepReflogs(unreachable: Bool)
-    // Point the placed ref of PR <number> at the commit where Bifrost put its worktree.
+    // Each file of the index with its mark, mode, object and stage. A mark that isn't "H" is a file
+    // whose edits git status doesn't show, or a conflict.
+    case marks
+    // The tracked files that go through a filter other than LFS.
+    case filtered
+    // Write the files of the index that the worktree lacks. One that's there stays as it is, and
+    // git then ends with an error.
+    case refill
+    // Delete a worktree and git's record of it. git refuses one with a changed or a new file, but
+    // not one with ignored or hidden work, so it comes after CopyLook.
+    case worktreeRemove(URL)
+    // Keep a commit that a finished copy of a PR was at, and drop that ref.
+    case save(id: String, CommitID)
+    case unsave(id: String, CommitID)
+    // The object of each saved ref of a copy, one on each line.
+    case savedCommits(id: String)
+    // Remember a commit where Bifrost put the worktree of PR <number>.
     case place(number: Int, CommitID)
     // Point a held ref at its commit. --no-deref writes the ref itself, never a ref that a
     // symbolic ref names.
@@ -232,16 +249,19 @@ package enum GitCommand: Sendable, Equatable {
         case .mergeBase(let first, let second): ["merge-base", first.hex, second.hex]
         case .commitsBetween(let from, let to):
             ["rev-list", "--ancestry-path", "--parents", "\(from.hex)..\(to.hex)"]
-        case .unpublished(let number):
+        case .onlyHere(let commits, let number):
+            ["rev-list", "--ignore-missing"] + commits.map(\.hex) + ["--not"] + Self.fromGitHub
+                + ["--glob=refs/bifrost/placed/\(number)/*", "--"]
+        case .onlyInClone:
             [
-                "rev-list", "--max-count=1", "HEAD", "--not", "--remotes",
-                "refs/bifrost/pr/\(number)", "--glob=refs/bifrost/placed/\(number)/*", "--",
-            ]
+                "rev-list", "--ignore-missing", "--max-count=1", "--branches", "refs/stash",
+                "--glob=refs/bifrost/saved/*", "--not",
+            ] + Self.fromGitHub + ["--glob=refs/bifrost/placed/*", "--"]
         case .published(let commit, let number):
             [
                 "rev-list", "--ignore-missing", "--max-count=1000", "--format=%T %P", "--remotes",
-                "refs/bifrost/pr/\(number)", "refs/bifrost/remote/\(number)", "--not", commit.hex,
-                "--",
+                "refs/bifrost/pr/\(number)", "refs/bifrost/remote/\(number)",
+                "--glob=refs/bifrost/placed/\(number)/*", "--not", commit.hex, "--",
             ]
         case .ignored:
             [
@@ -250,9 +270,21 @@ package enum GitCommand: Sendable, Equatable {
             ]
         case .keepReflogs(let unreachable):
             ["config", unreachable ? "gc.reflogExpireUnreachable" : "gc.reflogExpire", "never"]
+        case .marks: ["ls-files", "-v", "--stage", "-z"]
+        // Everything but the files with no filter attribute, and the ones of LFS.
+        case .filtered:
+            ["ls-files", "-z", "--", ":(exclude,attr:!filter)", ":(exclude,attr:filter=lfs)"]
+        case .refill: ["checkout-index", "--all", "--index", "--quiet"]
+        case .worktreeRemove(let folder): ["worktree", "remove", "--", folder.plainPath]
+        case .save(let id, let commit):
+            ["update-ref", "--no-deref", Self.savedRefs(id) + commit.hex, commit.hex]
+        case .unsave(let id, let commit):
+            ["update-ref", "--no-deref", "-d", Self.savedRefs(id) + commit.hex, commit.hex]
+        case .savedCommits(let id): ["for-each-ref", "--format=%(objectname)", Self.savedRefs(id)]
         case .place(let number, let commit):
             [
-                "update-ref", "--no-deref", "refs/bifrost/placed/\(number)/head", commit.hex,
+                "update-ref", "--no-deref", "refs/bifrost/placed/\(number)/\(commit.hex)",
+                commit.hex,
             ]
         case .updateRef(let ref): ["update-ref", "--no-deref", ref.name, ref.commit.hex]
         case .deleteRef(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]
@@ -261,13 +293,21 @@ package enum GitCommand: Sendable, Equatable {
         }
     }
 
+    // The refs that hold only what Bifrost fetched from GitHub.
+    private static let fromGitHub = [
+        "--remotes", "--glob=refs/bifrost/pr/*", "--glob=refs/bifrost/base/*",
+        "--glob=refs/bifrost/remote/*",
+    ]
+
+    private static func savedRefs(_ id: String) -> String { "refs/bifrost/saved/\(id)/" }
+
     // True for the commands that read or change the files of a work tree. They run only in a
     // worktree (GitPlace.worktree).
     package var needsWorkTree: Bool {
         switch self {
         case .resetHard, .resetIndex, .clean, .checkoutPaths, .status, .add, .addHeld, .commit,
             .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject,
-            .ignored:
+            .ignored, .marks, .filtered, .refill:
             true
         default: false
         }

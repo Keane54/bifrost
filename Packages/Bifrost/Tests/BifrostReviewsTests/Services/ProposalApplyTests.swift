@@ -101,8 +101,7 @@ private final class ApplyFixture {
         let address = repo.address
         repos = RepoStore(
             layout: layout, git: repoGit, cloneAddress: { _ in address }, clock: ManualClock(),
-            log: Recorder<ReviewsLogEvent>(),
-            trash: .folder(layout.folder.appending(path: "trash")))
+            log: Recorder<ReviewsLogEvent>())
         github = WritesData.github(
             head: repo.head, threads: threads.map { WritesData.thread($0) }, comments: comments,
             decisions: decisions)

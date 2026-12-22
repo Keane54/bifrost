@@ -1,0 +1,517 @@
+// The end of a finished copy of a PR (docs/behaviour/reviews.md, "When a copy is finished"). A copy
+// with nothing in it but what GitHub has is deleted, and any other one is kept whole in the storage
+// of the saved copies, where Settings lists it. Nothing saved ever goes by itself.
+//
+// setAside is the fast half. It looks, writes a note, gives each commit that's only here a ref and
+// moves the copy out of its place. The caller has proof by then that the session stopped. settle is
+// the slow half, for a copy that looked empty: it makes the files read-only, checks that no program
+// has any of it open, looks again, and lets git remove it.
+//
+// The note says how far it is, so carryOn goes on from there after a stop. No doubt deletes
+// anything: a look that fails, a note that can't be written and a git that refuses all keep the
+// copy.
+//
+// Each half runs one copy at a time, so a second clean-up of a PR finds nothing left to move.
+import BifrostFoundation
+import Foundation
+import OSLog
+
+@MainActor
+package final class SavedCopies {
+    // How a copy left its place.
+    package enum Aside: Sendable, Equatable {
+        // There was no copy, or it moved: its place is free.
+        case free
+        // Somebody uses it again, so it's still there.
+        case inUse
+        // It's still there, and this is why ("because ...").
+        case stays(String)
+    }
+
+    let look: CopyLook
+    private let files: CopyFiles
+    private let git: RepoGit
+    private let moves = SerialWork()
+    private let work = SerialWork()
+    // The items that a program has open. A later poll looks at them again.
+    private var waiting: Set<String> = []
+    // Watch GitHub is off, or Bifrost quits. The next start goes on.
+    private var stopped = false
+    // The git that deletes a copy now.
+    private var removing: Task<ExecResult, Never>?
+    // A line for the Event log. The default does nothing.
+    package var eventLine: @MainActor (String) -> Void = { _ in }
+
+    private static let logger = Logger(bifrost: "reviews")
+
+    init(layout: ReviewsLayout, git: RepoGit, folders: RepoFolders) {
+        files = CopyFiles(layout: layout, folders: folders)
+        look = CopyLook(git: git, folders: folders)
+        self.git = git
+    }
+
+    private func look(at pr: PRKey) async -> CopyLook.Found {
+        await look.look(
+            pr, in: .worktree(pr), copy: files.place(pr), record: files.placeRecord(pr))
+    }
+
+    private func look(at note: CopyNote) async -> CopyLook.Found {
+        await look.look(
+            note.pr, in: .saved(note.pr, id: note.id), copy: files.copy(note),
+            record: files.record(note))
+    }
+
+    // MARK: - Out of its place
+
+    // The reasons to keep the copy of the PR, where it is now. None when there's no copy.
+    package func reasons(_ pr: PRKey) async -> [CopyReason] {
+        let files = files
+        guard await BlockingExecutor.run({ files.folders.exists(files.place(pr)) }) else {
+            return []
+        }
+        return await look(at: pr).reasons
+    }
+
+    // Move the copy of the PR out of its place, with its input folder when the PR is finished. A
+    // round that only needs a new copy keeps the input folder, as its files are in there. The look
+    // takes a moment, so isFree is asked right before the move.
+    package func setAside(
+        _ pr: PRKey, withInput: Bool,
+        isFree: @escaping @MainActor @Sendable () async -> Bool = { true }
+    ) async -> Aside {
+        await moves.run { [self] in
+            await finishMoves(of: pr)
+            return await moveOut(pr, withInput: withInput, isFree: isFree)
+        }
+    }
+
+    private func moveOut(
+        _ pr: PRKey, withInput: Bool, isFree: @MainActor @Sendable () async -> Bool
+    ) async -> Aside {
+        let files = files
+        let there = await BlockingExecutor.run {
+            (
+                copy: files.folders.exists(files.place(pr)), record: files.hasRecord(pr),
+                input: withInput ? files.ownInput(pr) : [],
+                locked: files.isLocked(pr)
+            )
+        }
+        if there.locked { return .stays("because \(CopyTexts.locked)") }
+        var found = CopyLook.Found()
+        if there.copy {
+            found = await look(at: pr)
+        } else if there.record {
+            // Somebody deleted the folder, so only its commits are left to keep.
+            found.commits = await look.commits(pr, record: files.placeRecord(pr)).commits
+        }
+        if there.input.contains(OwnRequestFile.name) {
+            found.reasons.append(CopyReason(.ownRequest))
+        }
+        let input = there.input.filter { $0 != OwnRequestFile.name }
+        if !input.isEmpty { found.reasons.append(CopyReason(.input, input)) }
+        guard await isFree() else { return .inUse }
+        let time = Date()
+        let note = CopyNote(
+            id: CopyNote.newID(pr, at: time), pr: pr, date: time, state: .moving,
+            reasons: found.reasons, hasCopy: there.copy, takesInput: withInput)
+        guard there.copy || there.record || !there.input.isEmpty else {
+            // Only Bifrost's own files can be left in the input folder.
+            if withInput { await attempt { () throws(FileError) in try files.moveInput(note) } }
+            return .free
+        }
+        do throws(FileError) {
+            try await BlockingExecutor.run { () throws(FileError) in
+                try files.folders.makeFolder(files.item(note.id))
+                try files.save(note)
+            }
+            try await keep(found.commits, note)
+            try await BlockingExecutor.run { () throws(FileError) in try files.move(note) }
+        } catch {
+            Self.logger.error("\(error.message, privacy: .private)")
+            // When something moved already, the note says so, and the next look goes on from there.
+            guard await BlockingExecutor.run({ files.neverLeft(note) }) else {
+                return .stays("because Bifrost couldn't finish moving it (\(error.message))")
+            }
+            await drop(note)
+            return .stays("because Bifrost couldn't move it (\(error.message))")
+        }
+        await arrived(note)
+        return .free
+    }
+
+    // Everything that the note names is out of its place.
+    private func arrived(_ note: CopyNote) async {
+        if !note.hasCopy {
+            await withoutCopy(note)
+        } else if note.reasons.contains(where: \.needsCopy) {
+            await save(note, note.reasons)
+        } else if await write(note, .clearing, note.reasons) != nil {
+            settle(note.id)
+        }
+    }
+
+    // End each move of the PR, or of any PR, that a stop or a failure cut off.
+    private func finishMoves(of pr: PRKey? = nil) async {
+        let files = files
+        for note in await BlockingExecutor.run({ files.notes() })
+        where note.state == .moving && (pr == nil || note.pr == pr) {
+            if await BlockingExecutor.run({ files.neverLeft(note) }) {
+                await drop(note)
+            } else if await attempt({ () throws(FileError) in try files.move(note) }) {
+                await arrived(note)
+            }
+        }
+    }
+
+    // MARK: - The end of a copy with nothing in it
+
+    // Go on with everything that a stop, or a program that had a copy open, left unfinished.
+    package func carryOn() {
+        stopped = false
+        moves.add { [self] in
+            await finishMoves()
+            let files = files
+            for note in await BlockingExecutor.run({ files.notes() }) {
+                switch note.state {
+                case .clearing, .removing: settle(note.id)
+                case .deleting: work.add { [self] in _ = await erase(note.id) }
+                case .saved:
+                    // Somebody deleted the folder in the Finder. Its commits may still be here.
+                    if note.hasCopy, await BlockingExecutor.run({ files.shown(note) == nil }) {
+                        work.add { [self] in await withoutCopy(note) }
+                    }
+                case .moving: break
+                }
+            }
+        }
+    }
+
+    // The same after a poll, only while there's something to look at again.
+    package func lookAgain() { if !waiting.isEmpty { carryOn() } }
+
+    // Stop git, and leave the rest for the next start.
+    func stop() async {
+        stopped = true
+        removing?.cancel()
+        await idle()
+    }
+
+    // Wait for everything that was asked so far.
+    package func idle() async {
+        await moves.idle()
+        await work.idle()
+    }
+
+    private func settle(_ id: String) {
+        work.add { [self] in
+            let files = files
+            guard !stopped, let note = await BlockingExecutor.run({ files.read(id) }),
+                note.state == .clearing || note.state == .removing
+            else { return }
+            waiting.remove(id)
+            guard await BlockingExecutor.run({ files.folders.exists(files.copy(note)) }) else {
+                // git had deleted the last of it when Bifrost stopped.
+                await withoutCopy(note)
+                return
+            }
+            if await clear(note) == .later { waiting.insert(id) }
+        }
+    }
+
+    private enum Cleared { case done, later }
+
+    private func clear(_ note: CopyNote) async -> Cleared {
+        let (files, item) = (files, files.item(note.id))
+        if await BlockingExecutor.run({ OpenFiles.any(in: item) }) {
+            // A stop can have left its files read-only.
+            await attempt { () throws(FileError) in try files.setWritable(true, note) }
+            return .later
+        }
+        if note.state == .removing { await refill(note) }
+        guard await attempt({ () throws(FileError) in try files.setWritable(false, note) }) else {
+            return await keepWhole(note, [CopyReason(.unreadable)])
+        }
+        // Again, because a program that opens a file from here on can't change it any more.
+        if await BlockingExecutor.run({ OpenFiles.any(in: item) }) {
+            await attempt { () throws(FileError) in try files.setWritable(true, note) }
+            return .later
+        }
+        let found = await look(at: note)
+        do throws(FileError) {
+            try await keep(found.commits, note)
+        } catch {
+            return await keepWhole(note, found.reasons + [CopyReason(.unreadable)])
+        }
+        if found.reasons.contains(where: \.needsCopy) {
+            return await keepWhole(note, found.reasons)
+        }
+        // From here on a file that's missing is one git deleted.
+        guard !stopped, let last = await write(note, .removing, found.reasons) else {
+            await attempt { () throws(FileError) in try files.setWritable(true, note) }
+            return .later
+        }
+        let task = Task { [git] in
+            await git.run(
+                .worktreeRemove(URL(filePath: files.copy(last), directoryHint: .isDirectory)),
+                in: .clone(last.pr.repo))
+        }
+        removing = task
+        if stopped { task.cancel() }
+        let result = await task.value
+        removing = nil
+        if await BlockingExecutor.run({ !files.folders.exists(files.copy(note)) }) {
+            await withoutCopy(last)
+            return .done
+        }
+        if result.end == .cancelled { return .done }
+        Self.logger.error("\(RepoStore.reason(result), privacy: .private)")
+        // git found something after the look, or couldn't delete it all.
+        await refill(note)
+        let reasons = await look(at: note).reasons
+        return await keepWhole(
+            note, reasons.contains(where: \.needsCopy)
+                ? reasons : [CopyReason(.unreadable)] + reasons)
+    }
+
+    // The copy stays after all, as a checkout that works.
+    private func keepWhole(_ note: CopyNote, _ reasons: [CopyReason]) async -> Cleared {
+        let files = files
+        await attempt { () throws(FileError) in try files.setWritable(true, note) }
+        await save(note, reasons)
+        return .done
+    }
+
+    // Put back what git deleted of a copy before a stop, from its own index. A file that's there
+    // stays as it is, so one that somebody wrote since then shows up as a change.
+    private func refill(_ note: CopyNote) async {
+        let files = files
+        await attempt { () throws(FileError) in try files.pointBack(note) }
+        _ = await git.run(.refill, in: .saved(note.pr, id: note.id))
+    }
+
+    // MARK: - What stays
+
+    private func save(_ note: CopyNote, _ reasons: [CopyReason]) async {
+        guard await write(note, .saved, reasons) != nil else { return }
+        let files = files
+        let hasFolder = await BlockingExecutor.run { files.shown(note) != nil }
+        // A commit that somebody amended or left behind isn't news. Settings has it.
+        guard reasons.contains(where: \.needsCopy) else { return }
+        eventLine(CopyTexts.saved(note.pr, reasons, hasFolder: hasFolder))
+    }
+
+    // The checkout of the item is gone, or there never was one. Its record goes once each commit
+    // that's only there has a ref, and the item goes unless there's a commit or a file of yours.
+    private func withoutCopy(_ note: CopyNote) async {
+        let (files, record) = (files, files.record(note))
+        if await BlockingExecutor.run({ files.folders.exists(record) }) {
+            let found = await look.commits(note.pr, record: record)
+            do throws(FileError) {
+                try await keep(found.commits, note)
+            } catch {
+                Self.logger.error("\(error.message, privacy: .private)")
+                return
+            }
+            guard await attempt({ () throws(FileError) in try files.folders.remove(record) })
+            else { return }
+        }
+        guard let commits = await savedCommits(note) else { return }
+        var reasons = note.reasons.filter { $0.kind == .ownRequest || $0.kind == .input }
+        if await BlockingExecutor.run({ files.shown(note) == nil }) { reasons = [] }
+        if !commits.isEmpty {
+            reasons.append(CopyReason(.earlierCommits, commits.map(\.hex)))
+        }
+        if !reasons.isEmpty {
+            if note.state != .saved || note.reasons != reasons { await save(note, reasons) }
+        } else if await !drop(note) {
+            // Something else landed in the item.
+            await save(note, [CopyReason(.unreadable)])
+        }
+    }
+
+    // The item and its refs go. Only an item with nothing but its note in it can. False when
+    // there's something else.
+    @discardableResult
+    private func drop(_ note: CopyNote) async -> Bool {
+        let files = files
+        guard await BlockingExecutor.run({ files.isEmpty(note.id) }) else { return false }
+        for commit in await savedCommits(note) ?? [] {
+            _ = await git.run(.unsave(id: note.id, commit), in: .clone(note.pr.repo))
+        }
+        await attempt { () throws(FileError) in try files.folders.remove(files.item(note.id)) }
+        return true
+    }
+
+    private func keep(_ commits: [CommitID], _ note: CopyNote) async throws(FileError) {
+        for commit in commits {
+            let result = await git.run(.save(id: note.id, commit), in: .clone(note.pr.repo))
+            guard result.succeeded else { throw .other(RepoStore.reason(result)) }
+        }
+    }
+
+    private func savedCommits(_ note: CopyNote) async -> [CommitID]? {
+        let listed = await git.run(.savedCommits(id: note.id), in: .clone(note.pr.repo))
+        guard listed.succeeded else { return nil }
+        return listed.stdout.split(whereSeparator: \.isNewline).compactMap { CommitID(String($0)) }
+    }
+
+    // The note in its new state, or nil when the disk doesn't take it. The old one still holds
+    // then, and a later look starts from there.
+    private func write(_ note: CopyNote, _ state: CopyNote.State, _ reasons: [CopyReason]) async
+        -> CopyNote?
+    {
+        var next = note
+        (next.state, next.reasons) = (state, reasons)
+        let (files, new) = (files, next)
+        let isSaved = await attempt { () throws(FileError) in try files.save(new) }
+        if isSaved { waiting.remove(note.id) } else { waiting.insert(note.id) }
+        return isSaved ? new : nil
+    }
+
+    // Run the file work, and log a failure. True when it worked.
+    @discardableResult
+    private func attempt(_ work: @escaping @Sendable () throws(FileError) -> Void) async -> Bool {
+        do throws(FileError) {
+            try await BlockingExecutor.run(work)
+            return true
+        } catch {
+            Self.logger.error("\(error.message, privacy: .private)")
+            return false
+        }
+    }
+
+    // MARK: - Settings
+
+    // The saved copies, newest first, and the ones that a program keeps from being decided.
+    package func list() async -> [SavedCopy] {
+        let (files, waiting) = (files, waiting)
+        return await BlockingExecutor.run {
+            files.ids().reversed().compactMap { id in
+                guard let note = files.read(id) else {
+                    return SavedCopy(
+                        id: id, pr: nil, reasons: [],
+                        folder: URL(filePath: files.item(id), directoryHint: .isDirectory))
+                }
+                let folder = files.shown(note)
+                switch note.state {
+                case .saved where folder != nil || !note.reasons.isEmpty: break
+                case .clearing where waiting.contains(id), .removing where waiting.contains(id):
+                    break
+                default: return nil
+                }
+                return SavedCopy(
+                    id: id, pr: note.pr, reasons: note.reasons, isWaiting: note.state != .saved,
+                    folder: folder.map { URL(filePath: $0, directoryHint: .isDirectory) })
+            }
+        }
+    }
+
+    // What the item takes on the disk.
+    package func size(of id: String) async -> UInt64? {
+        let folder = URL(filePath: files.item(id), directoryHint: .isDirectory)
+        return await BlockingExecutor.run { FolderSize.of(folder) }
+    }
+
+    // Delete a saved copy with its commits. The caller asked first. The result is the text of a
+    // failure. What's left then stays in the list.
+    package func delete(_ id: String) async -> String? {
+        await work.run { [self] in await erase(id) }
+    }
+
+    private func erase(_ id: String) async -> String? {
+        let files = files
+        // Without this note a stop halfway leaves the rest in the list. A full disk can refuse it,
+        // and that's just when somebody wants the space.
+        let note = await BlockingExecutor.run { files.read(id) }
+        if let note { _ = await write(note, .deleting, note.reasons) }
+        do throws(FileError) {
+            try await BlockingExecutor.run { () throws(FileError) in
+                for name in files.folders.names(in: files.item(id)) where name != "saved.json" {
+                    try files.folders.remove(files.item(id) + "/" + name)
+                }
+                if let note { try files.folders.remove(files.record(note)) }
+            }
+        } catch {
+            if let note { _ = await write(note, .saved, note.reasons) }
+            return error.message
+        }
+        if let note {
+            for commit in await savedCommits(note) ?? [] {
+                _ = await git.run(.unsave(id: id, commit), in: .clone(note.pr.repo))
+            }
+        }
+        waiting.remove(id)
+        await attempt { () throws(FileError) in try files.folders.remove(files.item(id)) }
+        return nil
+    }
+
+    // MARK: - Remove all clones
+
+    // Clear every copy in the clone, and say whether the clone can go. It stays with anything saved
+    // from it, as the commits and git's records are in there, and with anything Bifrost can't tell.
+    // busy: the PRs whose session may still run.
+    func clearClone(_ repo: RepoName, busy: Set<PRKey>) async -> Bool {
+        carryOn()
+        guard await clearCopies(of: repo, busy: busy) else { return false }
+        let (files, clone) = (files, files.layout.clone(repo).plainPath)
+        let found = await BlockingExecutor.run {
+            (
+                saved: files.notes().contains { $0.pr.repo == repo },
+                records: files.folders.names(in: clone + "/.git/worktrees"),
+                git: files.folders.exists(clone + "/.git")
+            )
+        }
+        guard !found.saved, found.records.isEmpty else { return false }
+        // With no git in it there are no commits in it either.
+        guard found.git else { return true }
+        let left = await git.run(.onlyInClone, in: .clone(repo))
+        return left.succeeded && left.stdout.trimmed().isEmpty
+    }
+
+    // Move every copy out of the clone. True when only git's own folder is left in it.
+    func clearCopies(of repo: RepoName, busy: Set<PRKey>) async -> Bool {
+        let files = files
+        let clone = files.layout.clone(repo).plainPath
+        let copies = clone + "/" + ReviewsLayout.worktreesFolder
+        let inputs = clone + "/" + ReviewsLayout.ioFolder
+        let names = await BlockingExecutor.run {
+            // A folder that's a link leads out of the clone, so nothing in it is Bifrost's.
+            Set([copies, inputs].filter(files.folders.isFolder).flatMap(files.folders.names))
+        }
+        for name in names.sorted() {
+            guard let number = Int(name.prefix { $0.isASCII && $0.isNumber }),
+                let pr = PRKey(repo: repo, number: number), !busy.contains(pr)
+            else { continue }
+            if name == String(number) {
+                _ = await setAside(pr, withInput: true)
+            } else {
+                await adopt(copies + "/" + name, pr)
+            }
+        }
+        await idle()
+        return await BlockingExecutor.run {
+            func rest(_ folder: String) -> [String] {
+                files.folders.names(in: folder).filter { $0 != ".DS_Store" }
+            }
+            let own: Set = [".git", ReviewsLayout.worktreesFolder, ReviewsLayout.ioFolder]
+            return own.isSuperset(of: rest(clone))
+                && [copies, inputs].allSatisfy { !files.folders.exists($0) || rest($0).isEmpty }
+        }
+    }
+
+    // An earlier Bifrost put a folder it couldn't read beside the place of the copy
+    // (<number>~kept-<time>). It goes with the saved ones now.
+    private func adopt(_ folder: String, _ pr: PRKey) async {
+        let (files, time) = (files, Date())
+        let note = CopyNote(
+            id: CopyNote.newID(pr, at: time), pr: pr, date: time, state: .saved,
+            reasons: [CopyReason(.unreadable)], hasCopy: true, takesInput: false)
+        await attempt { () throws(FileError) in
+            guard files.folders.exists(folder) else { return }
+            try files.folders.makeFolder(files.item(note.id))
+            try files.save(note)
+            try files.folders.rename(folder, to: files.copy(note), exclusive: true)
+            try files.pointBack(note)
+        }
+    }
+}

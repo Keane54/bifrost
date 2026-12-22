@@ -1,0 +1,187 @@
+// What Bifrost keeps of a finished copy of a pull request (docs/behaviour/reviews.md, "When a copy
+// is finished"): the note beside it on the disk, the reasons it was kept, and the words for them.
+import Foundation
+
+// One thing in a copy that isn't on GitHub, or that Bifrost can't tell. A copy with none of these
+// is deleted, so anything new that somebody could want back needs a kind here and a line in
+// CopyLook.
+package struct CopyReason: Codable, Sendable, Equatable {
+    package enum Kind: String, Codable, Sendable {
+        // Changed, new and deleted files, whoever made them.
+        case files
+        // Commits up to the one the copy is at, which GitHub lacks.
+        case commits
+        // Commits it was at before, amended or reset away. They have a ref in the clone, so they
+        // don't need the copy.
+        case earlierCommits
+        // A change somebody asked the session for that hasn't gone to GitHub.
+        case ownRequest
+        // Files in the session's input folder that Bifrost didn't put there.
+        case input
+        case ignored
+        // Files marked assume-unchanged or skip-worktree, as git status doesn't show their edits.
+        case hidden
+        // A merge, a rebase or anything else in git's record that an idle checkout doesn't have.
+        case unfinished
+        // A submodule that was checked out here, has files in its folder or is at another commit.
+        // git status shows none of that, and git's own delete doesn't mind either.
+        case submodule
+        // A filter that can hide a change from git status. LFS isn't one: it goes by the content.
+        case filter
+        case unreadable
+    }
+
+    package let kind: Kind
+    // The first few names, or commit IDs, and how many there are.
+    package let names: [String]
+    package let count: Int
+
+    static let maxNames = 20
+
+    init(_ kind: Kind, _ names: [String] = []) {
+        self.kind = kind
+        self.names = Array(names.prefix(Self.maxNames))
+        count = names.count
+    }
+
+    var needsCopy: Bool { kind != .earlierCommits }
+
+    // True for what somebody did in the copy. A repository with a filter always has that reason.
+    var isWork: Bool { kind != .filter }
+
+    // True when the copy isn't what the next review of the same commit needs. Files that git
+    // ignores and commits it left behind don't matter there, and nothing happens to them.
+    var changesCheckout: Bool { isWork && kind != .ignored && kind != .earlierCommits }
+}
+
+// saved.json beside a copy in the storage of the saved ones. It's written before anything moves, so
+// a start of Bifrost can tell from it how far a stop got.
+struct CopyNote: Codable, Sendable, Equatable {
+    enum State: String, Codable, Sendable {
+        // On its way out of its place. A copy that's still there never left it.
+        case moving
+        // Moved, and it looked as if there's nothing in it. It gets one more look.
+        case clearing
+        // git deletes it. What's gone from it is only what git has.
+        case removing
+        case saved
+        // Somebody chose Delete.
+        case deleting
+    }
+
+    let id: String
+    let pr: PRKey
+    let date: Date
+    var state: State
+    var reasons: [CopyReason]
+    // What moves with it: the copy itself, and the session's input folder.
+    let hasCopy: Bool
+    let takesInput: Bool
+
+    // "7-20261222-163214-0f8a2c1e". It names the folder, git's record and the refs, so it holds
+    // only what a ref name can.
+    static func newID(_ pr: PRKey, at date: Date) -> String {
+        let format = Date.VerbatimFormatStyle(
+            format: """
+                \(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\
+                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\
+                \(minute: .twoDigits)\(second: .twoDigits)
+                """,
+            timeZone: .current, calendar: Calendar(identifier: .gregorian))
+        let random = String(UInt32.random(in: 0x1000_0000 ... .max), radix: 16)
+        return "\(pr.number)-\(date.formatted(format))-\(random)"
+    }
+}
+
+// A copy that Settings lists.
+package struct SavedCopy: Sendable, Equatable, Identifiable {
+    package let id: String
+    // nil when its note can't be read.
+    package let pr: PRKey?
+    package let reasons: [CopyReason]
+    // A program has it open, so Bifrost hasn't decided yet.
+    package let isWaiting: Bool
+    // What Show in Finder shows. nil when only commits are left, which are in the clone.
+    package let folder: URL?
+
+    package init(
+        id: String, pr: PRKey?, reasons: [CopyReason], isWaiting: Bool = false, folder: URL?
+    ) {
+        self.id = id
+        self.pr = pr
+        self.reasons = reasons
+        self.isWaiting = isWaiting
+        self.folder = folder
+    }
+
+    package var title: String { pr?.text ?? id }
+    package var why: String {
+        guard !isWaiting else { return CopyTexts.waiting }
+        guard !reasons.isEmpty else { return CopyTexts.noNote }
+        let why = CopyTexts.why(reasons, hasFolder: folder != nil)
+        return why.prefix(1).uppercased() + why.dropFirst()
+    }
+}
+
+package enum CopyTexts {
+    static let waiting = "A program still has it open, so Bifrost will check it again later"
+    static let noNote = "Bifrost can't read its note about it"
+
+    // "2 files that aren't on GitHub (a.swift, b.swift) and 1 commit that isn't on GitHub"
+    static func why(_ reasons: [CopyReason], hasFolder: Bool) -> String {
+        let parts = reasons.map { part($0, hasFolder: hasFolder) }
+        guard let last = parts.last else { return "" }
+        guard parts.count > 1 else { return last }
+        return parts.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    private static func part(_ reason: CopyReason, hasFolder: Bool) -> String {
+        let one = reason.count == 1
+        switch reason.kind {
+        case .files:
+            return (one ? "1 file that isn't" : "\(reason.count) files that aren't")
+                + " on GitHub (\(names(reason)))"
+        case .commits:
+            return (one ? "1 commit that isn't" : "\(reason.count) commits that aren't")
+                + " on GitHub"
+        case .earlierCommits:
+            let what = one ? "1 commit that was" : "\(reason.count) commits that were"
+            // With no folder to show, the ID is the only way to find it.
+            let ids = reason.names.prefix(3).map { $0.prefix(8) }.joined(separator: ", ")
+            let more = reason.count > 3 ? " and more" : ""
+            return what + " amended or left behind"
+                + (hasFolder ? "" : " (\(ids)\(more), kept in Bifrost's clone)")
+        case .ownRequest: return "a change you asked for that hasn't gone to GitHub"
+        case .input: return "files made for you (\(names(reason)))"
+        case .ignored: return "files that git ignores (\(names(reason)))"
+        case .hidden: return "files that git was told not to check (\(names(reason)))"
+        case .unfinished: return "a merge, rebase or other git step that isn't finished"
+        case .submodule: return "a submodule that was checked out or changed"
+        case .filter: return "files with a git filter, which can hide changes"
+        case .unreadable: return "something that Bifrost couldn't check"
+        }
+    }
+
+    private static func names(_ reason: CopyReason) -> String {
+        reason.names.prefix(3).joined(separator: ", ") + (reason.count > 3 ? " and more" : "")
+    }
+
+    // The line of the Event log. Nothing else tells you that a copy was saved.
+    static func saved(_ pr: PRKey, _ reasons: [CopyReason], hasFolder: Bool) -> String {
+        "Reviews: Bifrost saved its old copy of \(pr.text). It has "
+            + "\(why(reasons, hasFolder: hasFolder)). You'll find it in Settings > Reviews, under "
+            + "Saved copies."
+    }
+
+    static let locked = "it's locked with git worktree lock"
+
+    // Remove all clones left these.
+    package static func kept(_ repos: [RepoName]) -> String? {
+        guard !repos.isEmpty else { return nil }
+        let names = repos.prefix(3).map(\.description).joined(separator: ", ")
+            + (repos.count > 3 ? " and \(repos.count - 3) more" : "")
+        return "Bifrost kept \(repos.count == 1 ? "its clone" : "its clones") of \(names), because "
+            + "there's saved work in it, or something Bifrost couldn't check. Look under Saved "
+            + "copies first."
+    }
+}
