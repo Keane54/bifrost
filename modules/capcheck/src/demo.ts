@@ -118,6 +118,8 @@ function text(each: ModuleDiagnostic): string {
     return [where, lead, `  ${fix}`].join('\n')
   }
   if (each.code !== 'BF-CAP-001') return `${where}\n${each.message}`
+  // The demo's catalogue has calls and no blocks.
+  if (each.operation === undefined) return where
   const title = catalogue.capabilities.find(({ name }) => name === each.capability)?.title ?? ''
   const call = each.operation.slice(each.capability.length + 1)
   const [older, newer] = [`${title} ${each.minimum}`, `${title} ${each.introduced}`]

@@ -1,0 +1,201 @@
+// Each way a module can draw with something later, and what a build says of it, which has to be the
+// same however the use is written. A line that's missed for good says why, after "missed".
+// biome-ignore-all lint/suspicious/noExplicitAny: any is one of the ways
+// biome-ignore-all lint/style/noNonNullAssertion: so is !
+// biome-ignore-all lint/correctness/noChildrenProp: and children as a prop
+// biome-ignore-all lint/suspicious/noTsIgnore: and a directive
+import type { BadgeProps, CardProps, IconName } from '@bifrost-modules/module-framework'
+import * as SDK from '@bifrost-modules/module-framework'
+import {
+  Badge,
+  Button,
+  bifrost,
+  Card,
+  EmptyState,
+  ifSupported,
+  Loading,
+  Ribbon,
+  Stack,
+  Text,
+  Toolbar,
+} from '@bifrost-modules/module-framework'
+import { DrawsRibbon, Box as TakesCardProps } from 'draws-later'
+import type { ComponentProps, ComponentType, ReactNode } from 'react'
+import { createElement, memo, useMemo } from 'react'
+
+interface Item {
+  readonly id: string
+  readonly motto: string
+  readonly tone: 'festive' | 'neutral'
+}
+declare const items: readonly Item[]
+declare const flag: boolean
+
+// A block.
+export const inNamespace = <SDK.Ribbon /> // until 2: Ribbon
+export const withProps = <Ribbon width={3} /> // until 2: Ribbon
+export const inAMap = items.map(each => <Ribbon key={each.id} />) // until 2: Ribbon
+export const twice = [<Ribbon key="1" />, <Ribbon key="2" />] // until 2: Ribbon and until 2: Ribbon
+export const byCreateElement = createElement(Ribbon) // until 2: Ribbon
+export const withItsProps = createElement(Ribbon, { width: 2 }) // until 2: Ribbon
+export const eitherElement = createElement(flag ? Ribbon : Toolbar) // until 2: Ribbon
+export const wrongPropOfItsOwn = <Ribbon size={3} /> // until 2: Ribbon and from 2: TS2322
+export const propsOfIt: ComponentProps<typeof Ribbon> = {} // until 2: Ribbon
+
+const parts = { rule: Ribbon, text: Text }
+export const inAnObject = <parts.rule /> // until 2: Ribbon
+export const lookedUp = (kind: keyof typeof parts) => {
+  const Part = parts[kind]
+  return <Part /> // until 2: Ribbon
+}
+
+const Same = Ribbon
+export const renamed = <Same /> // until 2: Ribbon
+export const renamedInACallback = Same ? items.map(each => <Same key={each.id} />) : null
+
+const Either = flag ? Ribbon : Card
+export const either = <Either /> // until 2: Ribbon
+
+const Memoised = memo(Ribbon) // until 2: Ribbon
+export const memoised = <Memoised />
+
+const pick = () => Ribbon
+const Picked = pick()
+export const picked = <Picked /> // until 2: Ribbon
+
+const Drawn = () => <Ribbon /> // until 2: Ribbon
+export const drawnOnce = [<Drawn key="1" />, <Drawn key="2" />]
+
+const Takes = ({ as: As }: { as: ComponentType }) => <As />
+export const givenToAComponent = <Takes as={Ribbon} /> // until 2: Ribbon
+
+const Asserted = Ribbon! // until 2: Ribbon
+export const asserted = <Asserted />
+
+const Cast = Ribbon as ComponentType // until 2: Ribbon
+export const cast = <Cast />
+
+const CastToAny = Ribbon as any // until 2: Ribbon
+export const castToAny = <CastToAny />
+
+export const checkedByRevision = (bifrost.host.revision('ui') ?? 1) >= 2 ? <Ribbon /> : null // until 2: Ribbon
+
+// Guards, none of which is a use.
+export const guarded = Ribbon ? <Ribbon /> : <Text>-</Text>
+export const guardedByAnd = <Stack>{Ribbon && <Ribbon />}</Stack>
+export const GuardedEarly = () => {
+  if (!Ribbon) return null
+  return <Ribbon />
+}
+const Fallback = Ribbon ?? Text
+export const fallback = <Fallback />
+export const guardedButWrong = Ribbon ? <Ribbon width="3" /> : null // always: TS2322
+
+// A prop.
+export const two = <Card motto="x" onFold={() => {}} /> // until 2: Card.motto and until 2: Card.onFold
+export const inTheNamespace = <SDK.Card motto="x" /> // until 2: Card.motto
+export const perItem = items.map(each => <Card key={each.id} motto={each.motto} />) // until 2: Card.motto
+export const maybe = <Card motto={flag ? 'x' : undefined} /> // until 2: Card.motto
+export const spreadLiteral = <Card {...{ motto: 'x' }} /> // until 2: Card.motto
+export const spreadMaybe = <Card {...(flag ? { motto: 'x' } : {})} /> // until 2: Card.motto
+export const besideAMistake = <Card motto="x" title={3} /> // until 2: Card.motto and always: TS2322
+export const givenUndefined = <Card motto={undefined} />
+
+const SameCard = Card
+export const renamedCard = <SameCard motto="x" /> // until 2: Card.motto
+
+const props = { title: 'a', motto: 'x' }
+export const spread = <Card {...props} /> // until 2: Card.motto
+export const createdWith = createElement(Card, props) // until 2: Card.motto
+
+const typed: CardProps = { motto: 'x' } // until 2: Card.motto
+export const spreadTyped = <Card {...typed} />
+const returned = (): CardProps => ({ title: 'a', motto: 'x' }) // until 2: Card.motto
+export const spreadReturned = <Card {...returned()} />
+
+const Wrapper = (given: CardProps) => <Card {...given} />
+export const onAWrapper = <Wrapper motto="x" /> // until 2: Card.motto
+const OwnProps = ({ says }: { says: string }) => <Card motto={says} /> // until 2: Card.motto
+export const onOwnProps = <OwnProps says="x" />
+interface WideProps extends CardProps {
+  wide?: boolean
+}
+const Extended = ({ wide, ...rest }: WideProps) => <Card {...rest} title={wide ? 'a' : 'b'} />
+export const onAnExtended = <Extended motto="x" /> // until 2: Card.motto
+const MemoCard = memo(Card)
+export const onAMemo = <MemoCard motto="x" /> // until 2: Card.motto
+export const onADependencys = <TakesCardProps motto="x" /> // until 2: Card.motto
+
+function Generic<P extends CardProps>(given: P) {
+  return <Card {...given} />
+}
+export const onAGeneric = <Generic motto="x" /> // until 2: something
+type Motto = ComponentProps<typeof Card>['motto']
+export const byItsType: Motto = 'x' // until 2: something
+
+export const Memo = () => {
+  const given = useMemo(() => ({ motto: 'x' }), [])
+  return <Card {...given} /> // until 2: Card.motto
+}
+
+export const asked = <Card title="a" {...ifSupported(Card, { motto: 'x' })} />
+export const askedPerItem = items.map(({ id, motto }) => (
+  <Card key={id} {...ifSupported(Card, { motto })} />
+))
+export const askedForOne = <Card {...ifSupported(Card, { motto: 'x' })} onFold={() => {}} /> // until 2: Card.onFold
+
+// A choice and an icon.
+const festive = 'festive'
+export const aVariable = <Badge tone={festive}>x</Badge> // until 3: Badge.tone.festive
+export const aCondition = <Badge tone={flag ? 'festive' : 'neutral'}>x</Badge> // until 3: Badge.tone.festive
+export const fromData = items.map(({ id, tone }) => (
+  <Badge key={id} tone={tone} /> // until 3: Badge.tone.festive
+))
+export const narrowed = items.map(({ id, tone }) =>
+  tone === 'festive' ? null : <Badge key={id} tone={tone} />,
+)
+const toneOf = (): 'festive' | 'danger' => (flag ? 'festive' : 'danger')
+export const fromAFunction = <Badge tone={toneOf()}>x</Badge> // until 3: Badge.tone.festive
+const tones: Record<string, BadgeProps['tone']> = {
+  on: 'festive', // until 3: Badge.tone.festive
+  off: 'neutral',
+}
+export const fromATable = <Badge tone={tones.on}>x</Badge>
+const looks = { tone: 'festive' as const }
+export const spreadTone = <Badge {...looks}>x</Badge> // until 3: Badge.tone.festive
+export const anyString = <Badge tone={items[0]?.id ?? ''}>x</Badge> // always: TS2322
+
+const kite: IconName = 'kite' // until 3: icons.kite
+export const typedIcon = <EmptyState title="x" icon={kite} />
+export const eitherIcon = <Button icon={flag ? 'kite' : 'check'} label="x" /> // until 3: icons.kite
+
+export const childrenAsAProp = <Loading children="x" /> // until 3: Loading.children
+
+// What hides an error doesn't hide a use, and an own error under one stays hidden.
+export const ignored = [
+  // @ts-ignore
+  <Card key="1" motto="x" />, // until 2: Card.motto
+  // @ts-expect-error // from 2: TS2578
+  <Ribbon key="2" />, // until 2: Ribbon
+  // @ts-ignore
+  <Card key="3" title={3} />,
+]
+
+// Missed for good, as nothing in the types says there's a use.
+const anyProps: any = { motto: 'x' }
+export const spreadAny = <Card {...anyProps} /> // missed: any
+export const givenAny = <Card motto={anyProps.motto} /> // missed: any
+const AnyCard = Card as any
+export const onAnyCard = <AnyCard motto="x" /> // missed: any
+export const castAway = <Card {...(props as object)} /> // missed: the cast
+const castTo = { motto: 'x' } as CardProps // missed: the cast
+export const spreadCast = <Card {...castTo} />
+const widened: CardProps = props // missed: TypeScript drops a key it wasn't asked about
+export const spreadWidened = <Card {...widened} />
+const list: CardProps[] = items.map(({ id, motto }) => ({ title: id, motto })) // missed: a callback's
+export const spreadList = list.map(each => <Card key={each.title} {...each} />)
+export const byName = createElement('Ribbon' as string) // missed: a name in a string
+export const inADependency = <DrawsRibbon /> // missed: a dependency's built code
+
+// An ordinary mistake is TypeScript's to say, in its own words.
+export const mistake: ReactNode = <Card title={3} /> // always: TS2322

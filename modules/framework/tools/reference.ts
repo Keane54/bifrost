@@ -5,7 +5,7 @@
 // which calls each hook makes from client/access.ts. So an answer comes from what the package
 // really holds, and a new export is in it without anyone listing it.
 //
-// It's the one file besides the module compiler's adapter that may import TypeScript, and it only
+// It's the one file outside the module compiler that may import TypeScript, and it only
 // ever runs in the build: nothing in src reaches it, and npm gets what it writes and never the tool
 // (reference.test.ts, module-compiler.test.ts and test/packages.test.ts hold that).
 //

@@ -24,7 +24,9 @@ const cantRunForm = "macOS 26.0 can't run {form} in module.js."
 
 export const diagnostics = {
   'BF-CAP-001': {
-    about: 'An optional call, one an older Bifrost may not have, made without testing for it.',
+    about:
+      'Something an older Bifrost may not have, such as a call or a block, used without ' +
+      'checking for it.',
     blocks: 'always',
     says: {
       unguarded:
@@ -38,8 +40,9 @@ export const diagnostics = {
     },
     instead:
       'Put the call in a constant, check the constant before you call it, and have a fallback ' +
-      "for when it's missing. If the module makes no sense without the call, bifrost-module " +
-      'fix raises the minimum instead, which leaves older Bifrosts out.',
+      "for when it's missing. A block is checked before you draw it in the same way. If the " +
+      'module makes no sense without it, bifrost-module fix raises the minimum instead, which ' +
+      'leaves older Bifrosts out.',
   },
   'BF-CAP-002': {
     about: "Something in the manifest's requires that this version of the framework can't meet.",
@@ -322,6 +325,29 @@ export function remedy<Code extends Remedied, Which extends keyof Remedies<Code>
 ): string {
   return fill(diagnostics[code].remedies[which as never], values)
 }
+
+// What BF-CAP-001 says to do about a block, a prop, a choice or an icon. They're apart from its own
+// remedies because inspect lists those, and the SDK only has ifSupported once one of these can be
+// reported.
+const drawing = {
+  block:
+    'Check {block} before you draw it, as in {block} ? <{block} /> : null. Inside a callback, ' +
+    'check it there or put it in a constant first.',
+  prop:
+    'Write {...ifSupported({block}, { {prop} })} on the {block} instead, which gives nothing on ' +
+    'an older Bifrost.',
+  value:
+    'Keep one every Bifrost has on the {block}, and after it write ' +
+    '{...ifSupported({block}, { {prop} })}.',
+  icon: 'Use an icon every Bifrost has, or ask for this one with ifSupported.',
+  something: 'Check the block, or ask for the prop with ifSupported.',
+  panel: "Pick another icon, as a module can't ask about a panel's.",
+} as const
+
+export const drawingRemedy = (
+  which: keyof typeof drawing,
+  values: { readonly block?: string; readonly prop?: string } = {},
+): string => fill(drawing[which], { ...values })
 
 export const isDiagnosticCode = (code: unknown): code is DiagnosticCode =>
   typeof code === 'string' && Object.hasOwn(diagnostics, code)

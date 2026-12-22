@@ -6,7 +6,9 @@ import { say } from '../diagnostics.ts'
 import type { Manifest, Requires } from '../manifest.ts'
 import { byCodePoint, checkManifest } from '../manifest.ts'
 import type { Catalogue } from './catalogue.ts'
-import type { RequirementDiagnostic } from './index.ts'
+import { laterThing } from './catalogue.ts'
+import type { DrawingDiagnostic, RequirementDiagnostic } from './index.ts'
+import type { LaterUse } from './later.ts'
 
 // Inputs the compiler can't check a module with, with the reason in plain words. toolchain marks
 // one that's about the tools rather than the module, such as TypeScript missing, which a command
@@ -128,6 +130,52 @@ export function provenanceOf(
 // Each capability's minimum revision on its own, as the declarations take it.
 export function revisionsOf(floor: Readonly<Record<string, Minimum>>): Record<string, number> {
   return Object.fromEntries(Object.entries(floor).map(([name, { revision }]) => [name, revision]))
+}
+
+// What a module can draw with that came after a revision of ui, by its path in the catalogue's
+// later, with the revision that brought it.
+export function laterThan(ui = 1, { later = {} }: Catalogue): ReadonlyMap<string, number> {
+  return new Map(Object.entries(later).filter(([, since]) => since > ui))
+}
+
+// BF-CAP-001 for something a later ui brought, less where it is and what to do about it.
+export function drawing(
+  { path, on, since }: LaterUse,
+  { revision, source, permission }: Minimum,
+  manifest: string,
+): Omit<DrawingDiagnostic, 'file' | 'line' | 'column' | 'fixes'> {
+  return {
+    code: 'BF-CAP-001',
+    capability: 'ui',
+    ...(path === undefined ? {} : { item: path }),
+    ...(on === undefined ? {} : laterThing(on)),
+    ...(path === undefined ? {} : laterThing(path)),
+    minimum: revision,
+    introduced: since,
+    source,
+    ...(permission === undefined ? {} : { permission }),
+    manifest,
+  }
+}
+
+// The panels whose icon came after the ui the manifest guarantees, which an older Bifrost would
+// refuse the module for. The code can't ask about one of these, so the only ways out are another
+// icon and a higher minimum.
+export function laterPanelIcons(
+  manifest: FloorManifest & Pick<Manifest, 'panels'>,
+  catalogue: Catalogue,
+  file: string,
+): DrawingDiagnostic[] {
+  const { ui } = floorOf(manifest, catalogue)
+  if (ui === undefined) return []
+  const later = laterThan(ui.revision, catalogue)
+  return manifest.panels.flatMap(({ id, icon }): DrawingDiagnostic[] => {
+    const path = `icons.${icon}`
+    const since = icon === undefined ? undefined : later.get(path)
+    if (since === undefined) return []
+    const place = { file, line: null, column: null, panel: id }
+    return [{ ...drawing({ path, since }, ui, file), ...place, fixes: ['raise-minimum'] }]
+  })
 }
 
 // The minimums for a requires alone, with no permissions, for a caller that only has that.

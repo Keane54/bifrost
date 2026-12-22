@@ -16,7 +16,7 @@
 // shows, whichever kind it is. A change Eir would make, or has made, to a file reads as a unified
 // diff.
 import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
-import { isDiagnosticCode, remedy, say } from './build/diagnostics.ts'
+import { drawingRemedy, isDiagnosticCode, remedy, say } from './build/diagnostics.ts'
 import { byCodePoint } from './build/manifest.ts'
 import { networkApis } from './build/module-runtime.ts'
 import type { Category } from './build/severity.ts'
@@ -203,7 +203,7 @@ export function referenceOf(record: ModuleDiagnostic | Finding): string | undefi
   const hook = about.hook === 'useCall' ? undefined : about.hook
   const named =
     code === 'BF-CAP-001'
-      ? about.call
+      ? (about.call ?? about.block)
       : code === 'BF-CAP-006'
         ? runtimeEntry(String(about.api))
         : code === 'BF-CAP-007'
@@ -358,7 +358,8 @@ function wordsOf({ source }: Entry, options: FormatOptions): Words {
 function render(record: ModuleDiagnostic, options: FormatOptions): Words {
   switch (record.code) {
     case 'BF-CAP-001': {
-      const { operation, introduced, minimum } = record
+      const { introduced, minimum } = record
+      const operation = record.operation === undefined ? drawnName(record) : record.operation
       const title = titleOf(record.capability, options)
       const message = say(record.code, 'unguarded', { operation, title, introduced, minimum })
       return { message, remedies: guardRemedy(record) }
@@ -412,13 +413,33 @@ type Typed = Extract<ModuleDiagnostic, { code: `TS${number}` }>
 // as it was, however safe it is. It names the call on bifrost, whatever the module reached it by.
 // A ! or a cast has to go too, as one on the constant would hide the same thing, and so does a
 // directive, which would have nothing left to hide.
-function guardRemedy({ code, call, asserted, suppressedBy }: Unguarded): string[] {
+function guardRemedy(record: Unguarded): string[] {
+  const { code, asserted, suppressedBy } = record
   return [
-    remedy(code, 'guard', { call }),
+    record.call === undefined ? drawnRemedy(record) : remedy(code, 'guard', { call: record.call }),
     ...(asserted === 'non-null' ? [remedy(code, 'nonNull', {})] : []),
     ...(asserted === 'cast' ? [remedy(code, 'cast', {})] : []),
     ...(suppressedBy === undefined ? [] : [remedy(code, 'directive', { directive: suppressedBy })]),
   ]
+}
+
+type Drawn = Exclude<Unguarded, { readonly call: string }>
+
+// What something a module draws with is called in a sentence.
+function drawnName({ block, prop, choice, icon, panel }: Drawn): string {
+  if (panel !== undefined) return `The ${panel} panel's ${icon} icon`
+  if (icon !== undefined) return `The ${icon} icon`
+  if (block === undefined) return 'Something here'
+  if (prop === undefined) return block
+  return choice === undefined ? `${block}'s ${prop}` : `${block}'s ${choice} ${prop}`
+}
+
+function drawnRemedy({ block, prop, choice, icon, panel }: Drawn): string {
+  if (panel !== undefined) return drawingRemedy('panel')
+  if (block === undefined) return drawingRemedy(icon === undefined ? 'something' : 'icon')
+  if (prop === undefined) return drawingRemedy('block', { block })
+  const value = choice !== undefined || icon !== undefined
+  return drawingRemedy(value ? 'value' : 'prop', { block, prop })
 }
 
 // How to have the file checked, for the reason the check skipped it.

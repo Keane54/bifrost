@@ -1,5 +1,5 @@
-// The only place the build tools talk to the TypeScript compiler, through its public
-// typescript/sync API. A session reads the module's own tsconfig, so its strictness, JSX, module
+// Where the build tools talk to the TypeScript compiler, through its public typescript/sync API,
+// with later.ts, which reads what a module draws with from the programs made here. A session reads the module's own tsconfig, so its strictness, JSX, module
 // resolution and paths all apply, finds the declaration file the SDK's import leads to, and checks
 // the project with that one file replaced in memory by a filesystem layer over the real disk.
 // Everything that leaves here is plain data, read before the snapshot it came from goes. Reads go
@@ -102,6 +102,8 @@ import {
 
 import type { SdkBinding } from './catalogue.ts'
 import type { JsonMemberLayout, JsonObjectLayout, JsonRange, JsonValueLayout } from './json.ts'
+import type { LaterUI, LaterUse, SdkTypes } from './later.ts'
+import { errorKey, laterBlocks, laterUses } from './later.ts'
 import { ModuleCompilerError } from './requirements.ts'
 import type { Cause, Extra, Globals, Leak, OwnSettings, Reference } from './widening.ts'
 import { callable, directDependencies, header, headOf, jsName, libFolderAt } from './widening.ts'
@@ -160,6 +162,12 @@ export interface FoundDiagnostic {
   readonly covers?: readonly string[]
   // Set on a lower-case JSX tag in the module's own code, to the tag as it's written.
   readonly tag?: string
+  // Where TypeScript's own error starts and ends in its file, for one of those.
+  readonly pos?: number
+  readonly end?: number
+  // Set on a use of a block, a prop, a choice or an icon that came after the revision of ui the
+  // module counts on.
+  readonly later?: LaterUse
 }
 
 export type Directive = 'ts-ignore' | 'ts-expect-error'
@@ -532,10 +540,11 @@ export class CompilerSession {
     this.#confirmSdk(program, declarations)
   }
 
-  // The baseline's diagnostics, and what it uses of what's wanted.
-  diagnostics(uses?: Wanted): Found {
-    const baseline = this.#requireBaseline()
-    return this.#found(baseline.snapshot, baseline.program, baseline.declarations, uses)
+  // The baseline's diagnostics, and what it uses of what's wanted. later is what of ui it can't
+  // count on, when there's anything.
+  diagnostics(uses?: Wanted, later?: LaterUI): Found {
+    const { snapshot, program, declarations } = this.#requireBaseline()
+    return this.#found(snapshot, program, declarations, uses, later)
   }
 
   // The project with other client declarations, checked in a snapshot derived from the baseline,
@@ -550,6 +559,7 @@ export class CompilerSession {
       readonly files?: boolean
       readonly inputs?: boolean
       readonly uses?: Wanted | undefined
+      readonly later?: LaterUI | undefined
     } = {},
   ): Derived {
     const loaded = this.#require()
@@ -582,7 +592,7 @@ export class CompilerSession {
       }
       const { program } = project
       this.#confirmSdk(program, declarations)
-      const found = this.#found(derived, program, declarations, wanted.uses)
+      const found = this.#found(derived, program, declarations, wanted.uses, wanted.later)
       return {
         ...found,
         ...(wanted.files === true
@@ -840,13 +850,19 @@ export class CompilerSession {
     program: Program<SyntheticProjectId>,
     declarations: string,
     wanted?: Wanted,
+    later?: LaterUI,
   ): Found {
     const loaded = this.#require()
     const scan = this.#scan(program)
-    const diagnostics = this.#collect(program, scan)
-    const hidden = this.#hidden(snapshot, program, declarations, diagnostics, scan)
+    const directed = directivesIn(program, loaded)
+    const collected = this.#collect(program, scan)
+    const plain = this.#undirected(snapshot, program, declarations, directed, scan)
+    const { diagnostics, hidden } =
+      later === undefined
+        ? { diagnostics: collected, hidden: hiddenIn(plain, collected, directed) }
+        : this.#sorted(snapshot, program, later, collected, plain, directed)
     const leaks = scan === undefined ? [] : this.#leaks(program, scan)
-    const asserted = this.#asserted(program)
+    const asserted = this.#asserted(program, later)
     // TypeScript's error for what process hasn't got is about the use the leak names already.
     const covered = new Set(
       leaks.flatMap(({ file, covers = [] }) => covers.map(at => `${file}\0${at}`)),
@@ -1502,59 +1518,116 @@ export class CompilerSession {
     return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
   }
 
-  // The SDK calls a // @ts-ignore or // @ts-expect-error hides: TypeScript drops the error the
-  // capability check rests on, but the call still fails on a host that lacks it. TypeScript can't
-  // be asked to leave its directives out, so when a module file has one, the program is checked a
-  // second time with the @ of each directive swapped for a space, which keeps every position where
-  // it was, and the SDK calls only that check finds are the hidden ones. Nothing else from it is
-  // used, so a directive goes on hiding every other error, as TypeScript intends, and a module
-  // without directives never pays for the second check.
-  #hidden(
+  // Everything TypeScript would say with no // @ts-ignore or // @ts-expect-error in the module's
+  // code, for what those hide: TypeScript drops the error the capability check rests on, but the
+  // call still fails on a host that lacks it. TypeScript can't be asked to leave its directives
+  // out, so when a module file has one, the program is checked a second time with the @ of each
+  // directive swapped for a space, which keeps every position where it was. A module without
+  // directives never pays for the second check, and gets nothing.
+  #undirected(
     snapshot: Snapshot,
     program: Program<SyntheticProjectId>,
     declarations: string,
-    found: readonly FoundDiagnostic[],
+    directed: ReadonlyMap<string, Directed>,
     scan?: Scan,
-  ): FoundDiagnostic[] {
-    const loaded = this.#require()
-    const files = directivesIn(program, loaded)
-    if (files.size === 0) return []
-    const client: [string, string][] =
-      loaded.sdk === undefined ? [] : [[loaded.sdk.client, declarations]]
-    const texts = [...files].map(([name, { text }]): [string, string] => [name, text])
-    const plain = snapshot.update({
+  ): FoundDiagnostic[] | undefined {
+    if (directed.size === 0) return undefined
+    return this.#redone(snapshot, program, declarations, directed, plain =>
+      this.#collect(plain, scan),
+    )
+  }
+
+  // What read makes of the program checked again with other client declarations and with the
+  // module's directives taken out. Only those texts change: everything else is what the snapshot
+  // already read, so a file saved since then can't be in one check and not the other.
+  #redone<T>(
+    snapshot: Snapshot,
+    program: Program<SyntheticProjectId>,
+    declarations: string,
+    directed: ReadonlyMap<string, Directed>,
+    read: (program: Program) => T,
+  ): T {
+    const { sdk } = this.#require()
+    const client: [string, string][] = sdk === undefined ? [] : [[sdk.client, declarations]]
+    const texts = [...directed].map(([name, { text }]): [string, string] => [name, text])
+    const redone = snapshot.update({
       fileSystem: createFileSystemLayer([...client, ...texts]),
       ensurePrograms: [program.id],
     })
     try {
-      const project = plain.getProject(program.id)
+      const project = redone.getProject(program.id)
       if (project === undefined || project.dirty) {
         throw new Error("Module compiler internal error: a derived program wasn't rebuilt.")
       }
       this.#confirmSdk(project.program, declarations)
-      // A use of an API the runtime lacks fails on macOS 26.0 whatever the directive says, so
-      // the advice errors only the second check finds come back with the API they're about.
-      const seen = new Set(found.map(callOf))
-      const advised = new Set(found.map(apiCallOf))
-      const hidden: FoundDiagnostic[] = []
-      for (const each of this.#collect(project.program, scan)) {
-        // One TypeScript just can't find builds today with a directive over it, and the author
-        // wrote that directive knowing the name isn't there, so it goes on hiding it.
-        if (each.unresolved === true) continue
-        const unseen =
-          each.api !== undefined
-            ? !advised.has(apiCallOf(each))
-            : each.member !== undefined && each.twin !== true && !seen.has(callOf(each))
-        if (!unseen) continue
-        const directives = files.get(each.file ?? '')?.directives ?? []
-        const above = directives.filter(({ line }) => line < (each.line ?? 0)).at(-1)
-        const suppressedBy = (above ?? directives[0])?.kind
-        if (suppressedBy !== undefined) hidden.push({ ...each, suppressedBy })
-      }
-      return hidden
+      return read(project.program)
     } finally {
-      plain.dispose()
+      redone.dispose()
     }
+  }
+
+  // The diagnostics and what a directive hides, with each error in the module's own code that a
+  // later ui mends as a use of what that brought (later.ts), and the others as TypeScript gave them.
+  // A directive can hide a use from the first check, and an unused // @ts-expect-error is an error
+  // only while it's there, so for a module with one it's the errors without them that count.
+  #sorted(
+    snapshot: Snapshot,
+    program: Program<SyntheticProjectId>,
+    later: LaterUI,
+    found: readonly FoundDiagnostic[],
+    plain: readonly FoundDiagnostic[] | undefined,
+    directed: ReadonlyMap<string, Directed>,
+  ): { diagnostics: FoundDiagnostic[]; hidden: FoundDiagnostic[] } {
+    const loaded = this.#require()
+    const types = this.#sdkTypes()
+    const hidden = hiddenIn(plain, found, directed)
+    if (types === undefined) return { diagnostics: [...found], hidden }
+    const every = plain ?? found
+    const own = every.filter(
+      ({ file, pos, member }) =>
+        file !== undefined &&
+        pos !== undefined &&
+        member === undefined &&
+        isModuleCode(loaded.files.root, file),
+    )
+    const uses = laterUses(own, every, later, types, (revision, read) =>
+      this.#redone(snapshot, program, later.at(revision), directed, revised =>
+        read({
+          program: revised,
+          errors: everyError(revised).map(({ fileName: file, pos, end, code }) => ({
+            file,
+            pos,
+            end,
+            code,
+          })),
+          nodeOf: ({ file, pos, end }) => {
+            const source = file === undefined ? undefined : revised.getSourceFile(file)
+            if (source === undefined || pos === undefined || end === undefined) return undefined
+            return spanned(source, pos, end)
+          },
+        }),
+      ),
+    )
+    const drawn = (each: FoundDiagnostic): FoundDiagnostic[] | undefined =>
+      uses.get(errorKey(each))?.map(use => ({ ...each, later: use }))
+    const shown = new Set(found.map(errorKey))
+    const under = (plain ?? []).flatMap(each => {
+      if (shown.has(errorKey(each))) return []
+      const suppressedBy = directiveOver(directed, each)
+      return (drawn(each) ?? []).map(use => ({ ...use, suppressedBy }))
+    })
+    return {
+      diagnostics: found.flatMap(each => drawn(each) ?? [each]),
+      hidden: merged(hidden, under),
+    }
+  }
+
+  // Where the SDK's types are, for telling them from the module's own.
+  #sdkTypes(): SdkTypes | undefined {
+    const entry = this.#require().sdk?.entry
+    if (entry === undefined) return undefined
+    const folder = this.#api.getCanonicalFileName(`${dirname(entry)}/`)
+    return { entry, holds: ({ path }) => path.startsWith(folder) }
   }
 
   // The non-null assertions and casts in the module's own code on an SDK call its minimums don't
@@ -1564,12 +1637,14 @@ export class CompilerSession {
   // host. Each comes back as the call it asserts, at the call's name, which the module compiler
   // makes BF-CAP-001, so the check doesn't rest on a linter refusing the !. A call a guard has
   // narrowed asserts nothing away, and nor does a cast to a type that takes undefined, so neither
-  // counts. A const alias or a destructured const is followed as memberOf follows one. A file with
-  // no ! or cast in it is never walked.
-  #asserted(program: Program): FoundDiagnostic[] {
+  // counts. A const alias or a destructured const is followed as memberOf follows one. A block a
+  // later ui brought is undefined on an older host in the same way, so one of those comes back too,
+  // however the expression got it. A file with no ! or cast in it is never walked.
+  #asserted(program: Program, later?: LaterUI): FoundDiagnostic[] {
     const loaded = this.#require()
     const client = loaded.sdk?.client
     if (client === undefined) return []
+    const types = this.#sdkTypes()
     const clientKey = this.#api.getCanonicalFileName(client)
     const { checker, languageService } = program.getProject()
     const found: FoundDiagnostic[] = []
@@ -1589,20 +1664,28 @@ export class CompilerSession {
         if (isAssertion(node) && !isAssertion(outside(node))) {
           const inner = unasserted(node)
           const member = assertedMember(checker, file, inner, clientKey)
-          // Only where the call can still be undefined, as a guard around it narrows that away.
+          const blocks =
+            member !== undefined || later === undefined || types === undefined
+              ? []
+              : laterBlocks(checker, checker.getTypeAtLocation(inner), types, later.items)
+          const missing = member === undefined ? blocks.map(use => ({ later: use })) : [{ member }]
+          // Only where it can still be undefined, as a guard around it narrows that away.
           const open =
-            member !== undefined && canBeUndefined(checker, checker.getTypeAtLocation(inner))
-          if (member !== undefined && open && hidesUndefined(checker, node, uses)) {
-            found.push({
-              code: possiblyUndefinedCall,
-              category: 'error',
-              file: file.fileName,
-              line: member.line,
-              column: member.column,
-              message: '',
-              member,
-              asserted: isNonNullExpression(node) ? 'non-null' : 'cast',
-            })
+            missing.length > 0 && canBeUndefined(checker, checker.getTypeAtLocation(inner))
+          if (open && hidesUndefined(checker, node, uses)) {
+            const { line, column } = member ?? position(file, inner.getStart(file))
+            for (const each of missing) {
+              found.push({
+                code: possiblyUndefinedCall,
+                category: 'error',
+                file: file.fileName,
+                line,
+                column,
+                message: '',
+                ...each,
+                asserted: isNonNullExpression(node) ? 'non-null' : 'cast',
+              })
+            }
           }
         }
         node.forEachChild(visit)
@@ -1664,6 +1747,8 @@ export class CompilerSession {
         line: start === undefined ? undefined : start.line + 1,
         column: start === undefined ? undefined : start.character + 1,
         message: flattenDiagnosticMessage(diagnostic, '\n'),
+        pos: diagnostic.pos,
+        end: diagnostic.end,
       }
       if (
         scan !== undefined &&
@@ -2171,7 +2256,8 @@ function readFrom(node: Node): Read | undefined {
 }
 
 // Whether a value of type any is read without optional chaining, where it is or, when a const
-// holds it, wherever that const is used, following a const that holds the const in turn.
+// holds it, wherever that const is used, following a const that holds the const in turn. Drawing it
+// as a tag reads it too.
 function readsAway(
   node: Node,
   uses: (declaration: VariableDeclaration) => readonly Node[],
@@ -2180,6 +2266,9 @@ function readsAway(
   const read = readFrom(node)
   if (read !== undefined) return read.questionDotToken === undefined
   const around = outside(node)
+  if (around !== undefined && (isJsxOpeningElement(around) || isJsxSelfClosingElement(around))) {
+    return true
+  }
   if (depth === 0 || around === undefined || !isVariableDeclaration(around)) return false
   if (!isConst(around) || around.initializer === undefined || !isIdentifier(around.name)) {
     return false
@@ -2561,6 +2650,47 @@ function apiCallOf(found: FoundDiagnostic): string {
   return found.api === undefined
     ? ''
     : `${found.file ?? ''}\0${found.api}\0${found.line}\0${found.column}`
+}
+
+// Everything TypeScript has to say of a program, whatever stage it stops at for an author, so an
+// error only counts as gone when it's in none of them.
+const everyError = (program: Program): Diagnostic[] => [
+  ...program.getSyntacticDiagnostics(),
+  ...program.getProgramDiagnostics(),
+  ...program.getGlobalDiagnostics(),
+  ...program.getSemanticDiagnostics(),
+]
+
+// The SDK calls a directive hides, and the uses of an API the runtime lacks, which fail on macOS
+// 26.0 whatever the directive says: what only the check without the directives finds. Nothing else
+// from it is used, so a directive goes on hiding every other error, as TypeScript intends.
+function hiddenIn(
+  plain: readonly FoundDiagnostic[] | undefined,
+  found: readonly FoundDiagnostic[],
+  directed: ReadonlyMap<string, Directed>,
+): FoundDiagnostic[] {
+  const seen = new Set(found.map(callOf))
+  const advised = new Set(found.map(apiCallOf))
+  return (plain ?? []).flatMap(each => {
+    // One TypeScript just can't find builds today with a directive over it, and the author wrote
+    // that directive knowing the name isn't there, so it goes on hiding it.
+    if (each.unresolved === true) return []
+    const unseen =
+      each.api !== undefined
+        ? !advised.has(apiCallOf(each))
+        : each.member !== undefined && each.twin !== true && !seen.has(callOf(each))
+    const suppressedBy = directiveOver(directed, each)
+    return unseen && suppressedBy !== undefined ? [{ ...each, suppressedBy }] : []
+  })
+}
+
+// The directive that hides an error: the last one above it, or the file's first.
+function directiveOver(
+  directed: ReadonlyMap<string, Directed>,
+  { file = '', line = 0 }: FoundDiagnostic,
+): Directive | undefined {
+  const directives = directed.get(file)?.directives ?? []
+  return (directives.filter(each => each.line < line).at(-1) ?? directives[0])?.kind
 }
 
 // The hidden calls in among the others, each before the first diagnostic that comes after it in
