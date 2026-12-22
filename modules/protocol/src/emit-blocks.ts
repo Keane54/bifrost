@@ -158,8 +158,8 @@ function laterRules({ since, baseline }: Later): string[] {
   if (since.size === 0) return []
   const rows = [...since].filter(([path, at]) => path.includes('.') && at > baseline)
   return [
-    "// The revision of ui that brought each prop, choice and icon the framework baseline hasn't got,",
-    "// by the catalogue's path for it.",
+    "// The revision of ui that brought each prop, choice and icon the framework baseline hasn't",
+    "// got, by the catalogue's path for it.",
     'export const later: { readonly [path: string]: number } = {',
     ...rows.map(([path, at]) => `  ${tsString(path)}: ${at},`),
     '}',
@@ -296,7 +296,7 @@ function blockLines(name: string, block: Block, later: Later): string[] {
   const props = `${name}Props${refused ? ` & NotYet<'${name}', ${name}Later>` : ''}`
   const at = gate(later, name)
   const lead = `export const ${name}: `
-  const type = [`'${name}'`, props]
+  const type = [props, `'${name}'`]
   return at === undefined
     ? generic(lead, 'Block', type, '', ` = block('${name}')`)
     : generic(
@@ -330,8 +330,8 @@ function askingLines(spec: Spec, { since, baseline }: Later): string[] {
   })
   return [
     '',
-    "// What came later to each block, for ifSupported to be asked about. It has what the framework's",
-    '// baseline has too, so a module written for an older one goes on compiling.',
+    '// What came later to each block, for ifSupported to be asked about. It has what the',
+    "// framework's baseline has too, so a module written for an older one goes on compiling.",
     'interface Later {',
     ...asked,
     '}',

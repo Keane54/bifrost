@@ -49,7 +49,7 @@ describe('whatCameAfterTheBaseline', () => {
     )
     holds(
       'blocks',
-      "export const Card: Block<'Card', CardProps & NotYet<'Card', CardLater>> = block('Card')",
+      "export const Card: Block<CardProps & NotYet<'Card', CardLater>, 'Card'> = block('Card')",
     )
   })
 
@@ -89,7 +89,7 @@ describe('whatCameAfterTheBaseline', () => {
       'blocks',
       'export const Ribbon: LaterBlock<',
       '  2,',
-      "  Block<'Ribbon', RibbonProps & NotYet<'Ribbon', RibbonLater>>",
+      "  Block<RibbonProps & NotYet<'Ribbon', RibbonLater>, 'Ribbon'>",
       "> = laterBlock('Ribbon', 2)",
     )
     holds('blocks', 'interface RibbonLater {', '  inset: Came<3, boolean>', '}')
@@ -109,7 +109,7 @@ describe('whatCameAfterTheBaseline', () => {
     ))
 
   test('aBlockThatGainedNothingHasItsNameInItsType', () =>
-    holds('blocks', "export const Stack: Block<'Stack', StackProps> = block('Stack')"))
+    holds('blocks', "export const Stack: Block<StackProps, 'Stack'> = block('Stack')"))
 
   test('ifSupportedCanBeAskedForEachOfThemWithItsBlock', () => {
     holds('blocks', '  Card: CardLater')
@@ -166,8 +166,8 @@ test('aThingTheBaselineHasIsPlainAndCanStillBeAskedFor', () => {
   const blocks = textOf(caughtUp, 'blocks')
   assert.match(blocks, /\nexport interface CardProps \{\n {2}title\?: string\n/)
   assert.match(blocks, /\n {2}motto\?: string\n/)
-  assert.match(blocks, /\nexport const Card: Block<'Card', CardProps> = block\('Card'\)\n/)
-  assert.match(blocks, /\nexport const Ribbon: Block<'Ribbon', /)
+  assert.match(blocks, /\nexport const Card: Block<CardProps, 'Card'> = block\('Card'\)\n/)
+  assert.match(blocks, /\nexport const Ribbon: Block<RibbonProps/)
   assert.match(blocks, /\n {2}Card: \{\n/)
   assert.doesNotMatch(textOf(caughtUp, 'rules'), /'Card\.motto'/)
   assert.match(textOf(caughtUp, 'rules'), /\n {2}'Badge\.tone\.festive': 3,\n/)

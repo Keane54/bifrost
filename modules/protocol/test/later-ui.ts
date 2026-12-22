@@ -2,10 +2,10 @@
 // no real block, prop, choice or icon has come later yet, and one is never put in the real spec to
 // try the way they work. ui starts again at revision 1 here, whatever the real one is at, and its
 // names are ones a real block won't want. Revision 2 brings a Ribbon, a motto and an onFold to
-// Card, a motto to Toolbar, which had no props, and an aside to SourceLink, which needs exactly
-// one of two others. Revision 3 brings a festive tone to Badge, a kite to the icons, an inset to
-// Ribbon and words inside Loading, which held nothing. Each step is read by the spec checker and planned against the lock the step before
-// made, as the generator plans a branch against main.
+// Card, a motto to Toolbar, which had no props, and an aside to SourceLink, which needs exactly one
+// of two others. Revision 3 brings a festive tone to Badge, a kite to the icons, an inset to Ribbon
+// and words inside Loading, which held nothing. Each step is read by the spec checker and planned
+// against the lock the step before made, as the generator plans a branch against main.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,8 +25,10 @@ const protocol = join(import.meta.dirname, '..')
 
 // biome-ignore lint/suspicious/noExplicitAny: a step changes the spec as the JSON it is
 export type UISpec = any
+// A change to ui.json, and to discuss.json, which has a cap that one of the blocks goes by.
+export type UIChange = (ui: UISpec, discuss: UISpec) => void
 
-export const steps: readonly ((ui: UISpec) => void)[] = [
+export const steps: readonly UIChange[] = [
   ({ blocks }) => {
     blocks.Ribbon = {
       doc: ['A coloured strip between two blocks: `<Ribbon />`.'],
@@ -53,7 +55,7 @@ export interface LaterUI {
 }
 
 // ui after the first few steps, or after all of them, or after the steps given.
-export function laterUI(changes: readonly ((ui: UISpec) => void)[] = steps): LaterUI {
+export function laterUI(changes: readonly UIChange[] = steps): LaterUI {
   const temp = mkdtempSync(join(tmpdir(), 'bifrost-protocol-later-ui-'))
   try {
     cpSync(join(protocol, 'core.json'), join(temp, 'core.json'))
@@ -64,11 +66,12 @@ export function laterUI(changes: readonly ((ui: UISpec) => void)[] = steps): Lat
     const { ui: _, ...others } = capabilities
     let specs = loadSpecs(temp)
     let { lock } = planLock({ ...rest, capabilities: others }, specs, nothingReleased)
-    const path = join(temp, 'capabilities', 'ui.json')
-    const ui = JSON.parse(readFileSync(path, 'utf8'))
+    const paths = ['ui', 'discuss'].map(name => join(temp, 'capabilities', `${name}.json`))
+    const [ui, discuss] = paths.map(path => JSON.parse(readFileSync(path, 'utf8')))
     for (const change of changes) {
-      change(ui)
-      writeFileSync(path, JSON.stringify(ui, null, 2))
+      change(ui, discuss)
+      writeFileSync(paths[0], JSON.stringify(ui, null, 2))
+      writeFileSync(paths[1], JSON.stringify(discuss, null, 2))
       specs = loadSpecs(temp)
       lock = planLock(lock, specs, nothingReleased).lock
     }

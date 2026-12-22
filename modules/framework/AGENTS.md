@@ -64,9 +64,9 @@ Ask only for what the feature uses, each with a reason that tells the user what 
 one, say so. The user can turn any of them off later, so the module has to make sense without it,
 and one it can do without should be `"optional": true`.
 
-BF-CAP-001 means a call may not be on every Bifrost the module runs on. Test for the call and give
-it a fallback, or ask the person before you raise the minimum, as that leaves older Bifrosts out.
-Once they agree, two commands make the change, the second with the `planId` the first one gave:
+BF-CAP-001 means a call, a block or a prop may not be on every Bifrost the module runs on. Give it a
+fallback, as `inspect guide older-bifrosts` shows, or ask the person before you raise the minimum,
+which leaves older ones out. Once they agree, run these two, the second with the first's `planId`:
 
 - `pnpm exec bifrost-module fix --require <capability>@<revision> --dry-run --json`
 - `pnpm exec bifrost-module fix --require <capability>@<revision> --apply --plan <planId>`

@@ -14,7 +14,8 @@ interface Own {
 }
 type Tone = NonNullable<BadgeProps['tone']>
 
-export const everyProp: Record<keyof CardProps, true> = { title: true, children: true } // from 2: TS2739
+// next from 2: TS2739
+export const everyProp: Record<keyof CardProps, true> = { title: true, children: true }
 // next from 2: TS2430
 export interface OwnMotto extends CardProps {
   motto: Own

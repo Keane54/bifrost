@@ -8,9 +8,14 @@ import {
   Card,
   type CardProps,
   type IconName,
+  Loading,
+  Panel,
   Row,
+  SourceLink,
   Stack,
+  Stat,
   Text,
+  Toolbar,
 } from '@bifrost-modules/module-framework'
 import {
   type ComponentProps,
@@ -76,6 +81,17 @@ let Box = Card
 Box = Stack
 export const assigned = <Box />
 export const same = (block: typeof Card | typeof Stack) => block === Card
+
+// React works out one set of props for the two, which it can only do for some pairs, today as well.
+// Which ones goes by the order TypeScript has the types in, so it moves a little once something has
+// come later, and the last two are the ones of these it stops for.
+export const eitherCreated = {
+  loadingOrStat: createElement(Math.random() > 0.5 ? Loading : Stat),
+  cardOrPanel: createElement(Math.random() > 0.5 ? Card : Panel),
+  loadingOrLink: createElement(Math.random() > 0.5 ? Loading : SourceLink),
+  buttonOrLoading: createElement(Math.random() > 0.5 ? Button : Loading), // until 3: TS2769
+  cardOrToolbar: createElement(Math.random() > 0.5 ? Card : Toolbar), // until 2: TS2769
+}
 
 const parts = { Card, Badge, Row } as const
 export const fromATable = (

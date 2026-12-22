@@ -388,15 +388,27 @@ gets a line:
 ### What `ui` needs before it can grow
 
 A release that has the notice for a paused module has to be out first, as that's what a user sees
-when a module draws something their Bifrost doesn't have. Then three things need building. The
-types of the props have to carry the revision each block, prop and value came in. `ModuleCompiler`
-has to check a module at the revision of `ui` it guarantees and again at each later one, so that an
-error that goes away at a later revision becomes BF-CAP-001 and names it, as it does for a call. And
-an author needs a way to ask for a block at a revision, so a module can draw something else on an
-older Bifrost. Once a made-up block works all the way from `ui.json` to a module's build,
-`uiCanGrow` can go and something new takes the next revision of `ui`. What the compiler still
-couldn't see stays refused: a wider number, line or options range, a required prop that becomes
-optional, a looser `exactlyOne`, and children where there were none.
+when a module draws something their Bifrost doesn't have. After that it's only `ModuleCompiler`,
+which has to check a module's blocks by the revision of `ui` its manifest guarantees, so that one
+it draws without testing for it is BF-CAP-001, as a call is. Once a made-up block works all the way
+from `ui.json` to a module's build, `uiCanGrow` can go, and something new takes the next revision of
+`ui`.
+
+The rest is there, and comes to life with the first thing that needs it. Whatever came after the
+framework baseline is typed by the revision that brought it, so a block is `undefined` until a
+module's minimum has it, and a prop, a choice, an icon or what a block holds is one it asks for with
+`ifSupported`, which the SDK only has once there's something to ask about. The generator writes all
+of that from the lock's history, with nothing to add by hand (`later-ui.ts` in the tests makes some
+up). The harness refuses what the Bifrost it plays hasn't got.
+
+What a module's build could never see stays refused for good, whatever else `ui` gains, and the
+message says what to do instead:
+
+- A number, a line or a list of options that takes a wider range, or a text with another cap, as a
+  number is a number whatever its range. It wants a prop of its own. A range that ends at a cap
+  marked `client` can go up with it, as a module reads the cap from `limits`.
+- A required prop that can be left out, or an `exactlyOne` with another way out or none, as there's
+  nothing to ask about a prop that isn't given. It stays as it was, or it's another block.
 
 ### A manifest and an older Bifrost
 

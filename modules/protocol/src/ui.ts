@@ -6,12 +6,12 @@ import type { Json, PropForm, SignalForm, Spec } from './spec.ts'
 type Obj = { [key: string]: Json }
 
 // Whether ui can have anything new once a release has shipped it. A module says which revision of
-// ui it needs, but its build can't tell yet which revision a block, a prop or a value it draws with
-// came in, so a module could use a new one and be handed to a Bifrost that refuses its tree. Before
-// this can be true, the props need types that carry a revision, ModuleCompiler has to check a
-// module at the revision it guarantees and at each later one, and an author needs blockAt to ask
-// what a Bifrost has. The README says so to whoever is refused, under "What ui needs before it can
-// grow".
+// ui it needs, but its build doesn't look yet at which one a block, a prop or a value it draws with
+// came in, so a module could use a new one and be handed to a Bifrost that refuses its tree. The
+// types, ifSupported and the harness are ready for one (blocks/later.ts in the framework), and once
+// ModuleCompiler checks a module by the revision its manifest guarantees this goes, along with
+// uiGrowth in compare.ts. The README says so to whoever is refused, under "What ui needs before it
+// can grow".
 export const uiCanGrow: boolean = false
 
 export interface BlockSurface {
@@ -209,6 +209,69 @@ function propCuts(before: Json, after: Json, most: Sides): string[] {
   return takesAll ? [] : ['takes less than it did']
 }
 
+// What a block that shipped takes or lets go now, where the build has no way to tell a module that
+// an older Bifrost doesn't. A new block, prop, choice or icon has a type that says when it came,
+// but a number is a number whatever its range, and there's nothing to ask about a prop that isn't
+// given. So these are never let in, whatever else ui can gain. moved says whether a cap a module
+// can read went from the one value to the other, as a range that ends at it goes up with it.
+export function uiLoosened(
+  old: UISurface,
+  now: UISurface,
+  most: Sides,
+  moved: (from: number, to: number) => boolean,
+): string[] {
+  const lines: string[] = []
+  for (const [name, was] of Object.entries(old.blocks ?? {})) {
+    const is = now.blocks?.[name]
+    if (is === undefined) continue
+    for (const [prop, before] of Object.entries(was.props)) {
+      const after = is.props[prop]
+      if (after === undefined || !takesMore(before, after, most)) continue
+      const [from, to] = [rangeOf(before), rangeOf(after)]
+      if (from !== undefined && to?.[0] === from[0] && moved(from[1], to[1])) continue
+      lines.push(
+        `${name}'s prop ${prop} takes more than it did, and the build can't tell a module that ` +
+          'an older Bifrost refuses the rest. Add a prop of another name for it',
+      )
+    }
+    for (const prop of was.required.filter(each => !is.required.includes(each))) {
+      if (!Object.hasOwn(is.props, prop)) continue
+      lines.push(
+        `${name}'s prop ${prop} can be left out now, and a module has no way to ask whether an ` +
+          'older Bifrost lets it. Leave it in required, or make another block',
+      )
+    }
+    if (was.exactlyOne.length === 0) continue
+    const either = was.exactlyOne.join(' or ')
+    const others = is.exactlyOne.filter(each => !was.exactlyOne.includes(each))
+    const says = [
+      ...(is.exactlyOne.length === 0 ? [`${name} doesn't need one of ${either} now`] : []),
+      ...others.map(prop => `${name} takes ${prop} in place of ${either} now`),
+    ]
+    lines.push(
+      ...says.map(
+        line =>
+          `${line}, and a module has no way to ask whether an older Bifrost does. Leave ` +
+          'exactlyOne as it was, or make another block',
+      ),
+    )
+  }
+  return lines
+}
+
+// Whether a prop that was already there takes more than it did. A choice's values are items of
+// their own, so one it gained isn't this.
+const takesMore = (before: Json, after: Json, most: Sides): boolean =>
+  JSON.stringify(after) !== JSON.stringify(before) &&
+  choicesOf(before) === undefined &&
+  propCuts(before, after, most).length === 0
+
+// The ends of a prop that's a line, a number or a list of options.
+function rangeOf(form: Json): readonly [number, number] | undefined {
+  const [value] = isObj(form) ? Object.values(form) : []
+  return value !== undefined && isRange(value) ? (value as [number, number]) : undefined
+}
+
 // What the new blocks, icons and signals take away from the old ones.
 export function uiNarrowing(old: UISurface, now: UISurface, most: Sides): string[] {
   const lines: string[] = []
@@ -273,12 +336,10 @@ const keyKind = (form: Json) =>
 // Each prop whose own form takes more than it did, for the revision summary. A value a choice gains
 // has a line of its own as a new item, and so has a limit that moved.
 export function uiChanges(old: UISurface, now: UISurface, most: Sides): string[] {
-  const text = JSON.stringify
   return Object.entries(old.blocks ?? {}).flatMap(([name, { props }]) =>
     Object.entries(props).flatMap(([prop, was]) => {
       const is = now.blocks?.[name]?.props[prop]
-      const same = is === undefined || text(is) === text(was) || choicesOf(was) !== undefined
-      if (same || propCuts(was, is, most).length > 0) return []
+      if (is === undefined || !takesMore(was, is, most)) return []
       return [`${name}'s prop ${prop} takes more than it did`]
     }),
   )

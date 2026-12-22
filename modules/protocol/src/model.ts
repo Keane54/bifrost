@@ -316,10 +316,11 @@ export function laterArgs(
 }
 
 // Each block, prop, choice and icon that came after ui's first revision, with the revision that
-// brought it, by a path of its own: Card, Card.title, Badge.tone.accent and icons.check. A prop that
-// came with its block is there whenever the block is, and so is a choice that came with its prop, so
-// neither counts. What a block holds, when it once held nothing, is a prop of it called children, as
-// it is to React. The signals aren't here, as a module hears those rather than drawing them.
+// brought it, by a path of its own: Card, Card.title, Badge.tone.accent and icons.check. A prop
+// that came with its block is there whenever the block is, and so is a choice that came with its
+// prop, so neither counts. What a block holds, when it once held nothing, is a prop of it called
+// children, as it is to React. The signals aren't here, as a module hears those rather than drawing
+// them.
 export type LaterUI = ReadonlyMap<string, number>
 
 export function laterUI(lock: Lock): LaterUI {
