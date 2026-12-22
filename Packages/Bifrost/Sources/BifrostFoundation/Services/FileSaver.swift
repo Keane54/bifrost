@@ -178,9 +178,21 @@ package final class FileSaver: Sendable {
 // Each save gets a generation: one more than the save before it. saved(_:) gives the result of
 // the first write whose generation is at least the generation of a save, so a store can wait
 // until the file holds a change before it acts on it.
+// With retries, a write that failed runs again on its own, with the same value and generation,
+// after 5 seconds, then 30, then every minute, until one saves or a new save takes its place, and
+// only the first failure in a row is logged. No store has it unless it asks, and ended hears the
+// generation and the result of every write, in the turn it ends.
 @MainActor
 package final class SaveQueue<Value: Encodable & Sendable> {
     private let saver: FileSaver
+    // The clock the retries wait on, or nil for a queue that has none.
+    private let retries: (any Clock<Duration>)?
+    private let ended: (@MainActor (Int, Bool) -> Void)?
+    // The newest value, kept for the retries until it's saved.
+    private var newest: Value?
+    // The failures since the last write that saved, and the wait before the next try.
+    private var failures = 0
+    private var retry: Task<Void, Never>?
     // The value that waits for its write, with its generation.
     private var waiting: (generation: Int, value: Value)?
     // The save task. nil when no write runs and no value waits.
@@ -193,9 +205,20 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     // The calls of saved(_:) that wait for the write of their generation.
     private var waiters: [(generation: Int, wake: CheckedContinuation<Bool, Never>)] = []
 
-    package init(_ saver: FileSaver) {
-        self.saver = saver
+    package convenience init(_ saver: FileSaver) {
+        self.init(saver, retries: nil, ended: nil)
     }
+
+    package init(
+        _ saver: FileSaver, retries: (any Clock<Duration>)?,
+        ended: (@MainActor (Int, Bool) -> Void)?
+    ) {
+        self.saver = saver
+        self.retries = retries
+        self.ended = ended
+    }
+
+    deinit { retry?.cancel() }
 
     // True when each save has ended, and the last write failed or wrote nothing.
     package var lastWriteFailed: Bool {
@@ -207,21 +230,53 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     @discardableResult
     package func save(_ value: Value) -> Task<Void, Never> {
         generation += 1
+        if retries != nil { newest = value }
+        return write(value)
+    }
+
+    // Writes a value that failed again now rather than at its next retry, once the write that
+    // runs has ended, and gives whether the file holds the newest value. With nothing unsaved it
+    // writes nothing.
+    @discardableResult
+    package func retryNow() async -> Bool {
+        await task?.value
+        if lastWriteFailed, let newest { await write(newest).value }
+        return !lastWriteFailed
+    }
+
+    @discardableResult
+    private func write(_ value: Value) -> Task<Void, Never> {
+        retry?.cancel()
+        retry = nil
         waiting = (generation, value)
         if let task { return task }
         let task = Task {
             while let next = waiting {
                 waiting = nil
                 let result = await saver.save(next.value)
-                if case .failed(let failure) = result {
+                failures = result == .saved ? 0 : failures + 1
+                if case .failed(let failure) = result, retries == nil || failures == 1 {
                     saver.log.record(.saveFailed(what: saver.what, error: failure))
                 }
                 finish(next.generation, saved: result == .saved)
             }
             self.task = nil
+            if lastWriteFailed { startRetry() } else { newest = nil }
         }
         self.task = task
         return task
+    }
+
+    private func startRetry() {
+        guard let retries else { return }
+        let waits: [Duration] = [.seconds(5), .seconds(30), .seconds(60)]
+        let wait = waits[min(failures, waits.count) - 1]
+        retry = Task { [weak self] in
+            guard (try? await retries.sleep(for: wait)) != nil, !Task.isCancelled,
+                let self, let newest
+            else { return }
+            write(newest)
+        }
     }
 
     // True when the file holds the value of the generation: the first write whose generation is
@@ -235,6 +290,7 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     // Record the end of the write of the generation, and wake each call that waits for it.
     private func finish(_ ended: Int, saved: Bool) {
         written = (ended, saved)
+        self.ended?(ended, saved)
         let due = waiters.filter { $0.generation <= ended }
         waiters.removeAll { $0.generation <= ended }
         for waiter in due { waiter.wake.resume(returning: saved) }

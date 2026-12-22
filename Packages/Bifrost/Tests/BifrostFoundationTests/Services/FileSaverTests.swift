@@ -1,5 +1,6 @@
 import BifrostTestSupport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import BifrostFoundation
@@ -103,5 +104,74 @@ struct SaveQueueTests {
         #expect(queue.lastWriteFailed)
         #expect(log.values.count == 1)
         #expect(!FileManager.default.fileExists(atPath: path(file)))
+    }
+
+    // A queue with retries tries a write that failed again after 5 seconds, then 30, then every
+    // minute, with the same generation and one line in the log, and stops once it's saved.
+    @Test func aFailedWriteIsTriedAgainUntilItSaves() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "probe.json")
+        let fails = Mutex(true)
+        let (clock, log) = (ManualClock(), Recorder<StoreEvent>())
+        let steps = WriteSteps(
+            sync: { handle in
+                if fails.withLock({ $0 }) { throw POSIXError(.ENOSPC) }
+                try WriteSteps.system.sync(handle)
+            }, rename: WriteSteps.system.rename)
+        let opened = await FileSaver.open(
+            file, default: Probe(), what: "the probe", steps: steps, log: log)
+        var ends: [String] = []
+        let queue = SaveQueue<Probe>(try #require(opened.saver), retries: clock) {
+            ends.append("\($0) \($1)")
+        }
+        var probe = Probe()
+        probe.number = 3
+        queue.save(probe)
+        for (tries, wait) in [5, 30, 60, 60].enumerated() {
+            #expect(await waitUntil { ends.count == tries + 1 })
+            await clock.waitForSleepers(1)
+            #expect(clock.nextDeadline == clock.now.advanced(by: .seconds(wait)))
+            clock.advance(by: .seconds(wait))
+        }
+        #expect(await waitUntil { ends.count == 5 })
+        #expect(queue.lastWriteFailed && log.values.count == 1)
+        #expect(await !queue.retryNow())
+        fails.withLock { $0 = false }
+        #expect(await queue.retryNow())
+        #expect(ends == Array(repeating: "1 false", count: 6) + ["1 true"])
+        #expect(try readSaved(file) == ["number": 3])
+        await clock.waitUntilNoSleepers()
+        #expect(await queue.retryNow() && ends.count == 7)
+    }
+
+    // A new save takes the place of the retry that waits, so an older value never lands after it.
+    @Test func aNewSaveTakesThePlaceOfTheRetry() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "probe.json")
+        let fails = Mutex(true)
+        let clock = ManualClock()
+        let steps = WriteSteps(
+            sync: { handle in
+                if fails.withLock({ $0 }) { throw POSIXError(.ENOSPC) }
+                try WriteSteps.system.sync(handle)
+            }, rename: WriteSteps.system.rename)
+        let opened = await FileSaver.open(
+            file, default: Probe(), what: "the probe", steps: steps, log: Recorder<StoreEvent>())
+        let queue = SaveQueue<Probe>(
+            try #require(opened.saver), retries: clock, ended: nil)
+        var probe = Probe()
+        probe.number = 1
+        queue.save(probe)
+        await clock.waitForSleepers(1)
+        fails.withLock { $0 = false }
+        probe.number = 2
+        queue.save(probe)
+        #expect(await queue.saved(2))
+        await clock.waitUntilNoSleepers()
+        clock.advance(by: .seconds(120))
+        #expect(await queue.retryNow())
+        #expect(try readSaved(file) == ["number": 2])
     }
 }
