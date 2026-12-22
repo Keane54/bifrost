@@ -38,7 +38,8 @@ private func findingsMark(
 
 extension HeadChecks {
     // CI passed on the head.
-    fileprivate static let passed = HeadChecks(rollup: .passed, onHead: true)
+    fileprivate static let passed = HeadChecks(
+        rollup: .passed, onHead: true, testMerge: .made(.absent))
 }
 
 @Suite("the To review rows", .testTimeLimit)
@@ -483,6 +484,19 @@ struct ToReviewRulesTests {
         for (index, (checks, offer)) in offers.enumerated() {
             #expect(row(try R.pull(key.text, checks: checks))?.approve == offer, "\(index)")
         }
+        // The test merge decides on the row as it does at the click.
+        let merges: [(TestMerge, ApproveOffer?)] = [
+            (.none, .ready), (.made(.absent), .ready), (.made(.passed), .ready),
+            (.made(.failing), nil), (.made(.running), .waitsForCI), (.beingMade, .waitsForMerge),
+            (.unread, .checksUnread),
+        ]
+        for (merge, offer) in merges {
+            var checks = HeadChecks.passed
+            checks.testMerge = merge
+            let shown = row(try R.pull(key.text, checks: checks))?.approve
+            #expect(shown == offer, "\(merge)")
+            if let shown { #expect(shown.refusal == ApproveGuard.refusal(of: checks)) }
+        }
         #expect(row(try R.pull(key.text, ci: .failing))?.approve == nil)
         let approval = ViewerOpinion(state: .approved, commit: R.head, submittedAt: R.at(-1))
         #expect(row(try R.pull(key.text, viewerReviews: [approval]))?.approve == nil)
@@ -511,6 +525,27 @@ struct ToReviewRulesTests {
             value: .comment, why: "", headSHA: try R.commit("a"), reviewID: nil, at: R.at(-5),
             deleted: true)
         #expect(row(plain)?.approve == .ready && row(plain)?.draft == nil)
+    }
+
+    // Checks that began before the PR got its target show in the tip of the row and go to the
+    // button and the dialog. They stop nothing.
+    @Test func checksOfAnOlderTargetAreNamedAndStopNothing() throws {
+        let key = try R.key("owner-a/repo-a#1")
+        var state = seen(key)
+        state.prs[key, default: PRState()].recommendation = RecommendationMark(
+            value: .approve, why: "", headSHA: try R.commit("a"), reviewID: nil, at: R.at(-5))
+        var checks = HeadChecks.passed
+        checks.checks = [
+            HeadCheck(name: "lint", outcome: .passed, source: .status, began: R.at(-9))
+        ]
+        checks.targetChanged = R.at(-5)
+        let answer = R.answer(toReview: [try R.pull(key.text, checks: checks)])
+        let row = try #require(R.toReview(answer, state).first)
+        let note =
+            "The only check started before the target changed to main. It may not have tested "
+            + "these changes against it."
+        #expect(row.checksNote == note && row.status.tip?.hasSuffix(note) == true)
+        #expect(row.approve == .ready)
     }
 
     // Approve opens the Review panel first only for a finding above a nit (Claude's findings) or

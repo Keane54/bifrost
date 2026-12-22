@@ -335,6 +335,10 @@ struct ReviewFindingsPanelTests {
         #expect(f.draft.postHint == "Your review will include the summary.")
         f.draft.findingSummary.wrappedValue = " \n\t"
         #expect(f.draft.postHint == "Approve will post just your approval, with no comment.")
+        f.row.checksNote = "1 of 2 checks."
+        #expect(
+            f.draft.postHint
+                == "Approve will post just your approval, with no comment. 1 of 2 checks.")
         #expect(f.github.calls.isEmpty)
         await f.end()
     }

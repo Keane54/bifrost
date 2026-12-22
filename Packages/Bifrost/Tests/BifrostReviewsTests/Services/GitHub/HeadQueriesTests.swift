@@ -98,8 +98,8 @@ struct HeadQueriesTests {
         #expect(!query.text.contains("owner-a") && !query.text.contains("55"))
         for part in [
             "contexts(first: 50)", "name status conclusion databaseId detailsUrl",
-            "checkSuite { app { slug } workflowRun { databaseId } }",
-            "... on StatusContext { context state targetUrl }", "mergeable baseRefOid",
+            "createdAt app { slug } workflowRun { databaseId createdAt }",
+            "... on StatusContext { context state targetUrl createdAt }", "mergeable", "baseRefOid",
             "defaultBranchRef { name }", "headRefOid", "isCrossRepository",
         ] {
             #expect(query.text.contains(part), "\(part)")

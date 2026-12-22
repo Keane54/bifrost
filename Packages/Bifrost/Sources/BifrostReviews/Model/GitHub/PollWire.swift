@@ -200,17 +200,22 @@ struct CheckWire: Decodable {
         }
         struct Run: Decodable {
             var databaseId: Int?
+            var createdAt: String?
 
             init(from decoder: any Decoder) throws {
-                databaseId = try decoder.container(keyedBy: AnyKey.self).lenient("databaseId")
+                let fields = try decoder.container(keyedBy: AnyKey.self)
+                databaseId = fields.lenient("databaseId")
+                createdAt = fields.lenient("createdAt")
             }
         }
         var app: App?
+        var createdAt: String?
         var workflowRun: Run?
 
         init(from decoder: any Decoder) throws {
             let fields = try decoder.container(keyedBy: AnyKey.self)
             app = fields.lenient("app")
+            createdAt = fields.lenient("createdAt")
             workflowRun = fields.lenient("workflowRun")
         }
     }
@@ -221,11 +226,13 @@ struct CheckWire: Decodable {
     var conclusion: String?
     var databaseId: Int?
     var detailsUrl: String?
+    var startedAt: String?
     var checkSuite: Suite?
     // A commit status.
     var context: String?
     var state: String?
     var targetUrl: String?
+    var createdAt: String?
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: AnyKey.self)
@@ -235,10 +242,12 @@ struct CheckWire: Decodable {
         conclusion = fields.lenient("conclusion")
         databaseId = fields.lenient("databaseId")
         detailsUrl = fields.lenient("detailsUrl")
+        startedAt = fields.lenient("startedAt")
         checkSuite = fields.lenient("checkSuite")
         context = fields.lenient("context")
         state = fields.lenient("state")
         targetUrl = fields.lenient("targetUrl")
+        createdAt = fields.lenient("createdAt")
     }
 }
 
@@ -273,6 +282,15 @@ struct HeadCommitWire: Decodable {
         let key = AnyKey(stringValue: "statusCheckRollup")
         let isNull = (try? fields.decodeNil(forKey: key)) == true
         rollup = isNull ? .absent : Rollup(state: statusCheckRollup?.state)
+    }
+}
+
+// An event of the timeline that Bifrost only needs the time of.
+struct EventTimeWire: Decodable {
+    var createdAt: String?
+
+    init(from decoder: any Decoder) throws {
+        createdAt = try decoder.container(keyedBy: AnyKey.self).lenient("createdAt")
     }
 }
 
@@ -326,6 +344,10 @@ struct PullRequestWire: Decodable {
     var baseRefOid: String?
     var isCrossRepository: Bool?
     var mergeable: String?
+    var potentialMergeCommit: HeadCommitWire?
+    // True when GitHub gave null for the test merge, and not when it left the field out.
+    var hasNoTestMerge = false
+    var retarget: Page<EventTimeWire>?
     var mergeStateStatus: String?
     var baseRepository: MergeSettingsWire?
     // Only a PR of the reviewed and closed searches reads these.
@@ -362,6 +384,10 @@ struct PullRequestWire: Decodable {
         baseRefOid = fields.lenient("baseRefOid")
         isCrossRepository = fields.lenient("isCrossRepository")
         mergeable = fields.lenient("mergeable")
+        potentialMergeCommit = fields.lenient("potentialMergeCommit")
+        let testMerge = AnyKey(stringValue: "potentialMergeCommit")
+        hasNoTestMerge = (try? fields.decodeNil(forKey: testMerge)) == true
+        retarget = fields.lenient("retarget")
         mergeStateStatus = fields.lenient("mergeStateStatus")
         baseRepository = fields.lenient("baseRepository")
         state = fields.lenient("state")
@@ -423,6 +449,9 @@ extension PullRequestWire {
         let opinions = latestOpinionatedReviews?.nodes ?? []
         let headSHA = headRefOid ?? ""
         let headChecks = self.headChecks(&faults)
+        let ci = CIState(
+            rollup: head?.statusCheckRollup?.state, commit: head?.oid, head: headSHA
+        )?.with(headChecks.testMerge)
         // A PR of the user with no draft flag reads as a draft, so it never shows the Merge button.
         // A To review PR doesn't use the flag.
         if mine && isDraft == nil { faults.add(.isDraft) }
@@ -444,10 +473,11 @@ extension PullRequestWire {
             decisions: isToReview ? [] : opinions.compactMap(\.review),
             threads: threadList, comments: (comments?.nodes ?? []).compactMap(\.comment),
             // The rollup state counts the checks that the query does not read. A failed rollup
-            // with no failed check in the first page gives one failed check.
-            failedChecks: max(headChecks.checks.count(where: \.isFailed), rollupFailed ? 1 : 0),
-            ci: CIState(
-                rollup: head?.statusCheckRollup?.state, commit: head?.oid, head: headSHA),
+            // with no failed check in the first page gives one failed check, and so does a test
+            // merge that failed.
+            failedChecks: max(
+                headChecks.checks.count(where: \.isFailed), rollupFailed || ci == .failing ? 1 : 0),
+            ci: ci,
             checks: headChecks, headRef: headRefName ?? "", headSHA: headSHA,
             baseRef: baseRefName ?? "", baseSHA: baseRefOid ?? "",
             mergeable: mine ? mergeState(&faults) : nil,
@@ -568,7 +598,24 @@ extension PullRequestWire {
         return HeadChecks(
             rollup: commit?.rollup ?? .unread, checks: list,
             cut: unread || (rollup?.contexts?.isCut ?? false),
-            onHead: !head.isEmpty && commit?.oid == head)
+            onHead: !head.isEmpty && commit?.oid == head, testMerge: testMerge,
+            targetChanged: (retarget?.nodes ?? []).compactMap { Self.date($0.createdAt) }.max())
+    }
+
+    // The test merge, by GitHub's own word on whether the PR merges (mergeable). While that's
+    // unknown, a commit that's still listed can be the one for the old head or the old target, so
+    // it doesn't count. No commit only means there's none once GitHub has settled the merge.
+    private var testMerge: TestMerge {
+        switch mergeable.flatMap(Mergeable.init(rawValue:)) {
+        case .unknown: .beingMade
+        case .mergeable, .conflicting:
+            if let commit = potentialMergeCommit {
+                .made(commit.rollup)
+            } else {
+                hasNoTestMerge ? .none : .unread
+            }
+        case nil: .unread
+        }
     }
 
     private static let failedStates: Set<String> = ["FAILURE", "ERROR"]
@@ -604,12 +651,14 @@ extension CheckWire {
             if name == nil { faults.add(.checkRunName) }
             return HeadCheck(
                 name: name ?? "", outcome: runOutcome(&faults), source: runSource(&faults),
-                url: Self.address(detailsUrl))
+                url: Self.address(detailsUrl),
+                began: PullRequestWire.date(
+                    checkSuite?.workflowRun?.createdAt ?? startedAt ?? checkSuite?.createdAt))
         case "StatusContext":
             if context == nil { faults.add(.statusContext) }
             return HeadCheck(
                 name: context ?? "", outcome: statusOutcome(&faults), source: .status,
-                url: Self.address(targetUrl))
+                url: Self.address(targetUrl), began: PullRequestWire.date(createdAt))
         default:
             return nil
         }

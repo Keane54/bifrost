@@ -173,8 +173,11 @@ package enum MergeTexts {
 
     // The confirm of a merge: the method, the PR as the app's other texts name it
     // ("Owner/Repo#n") and the base branch with no hidden character, so a branch named to look
-    // like another can't pass for it. The dialog adds its own Cancel.
-    package static func confirm(_ method: MergeMethod, pr: PRKey, base: String) -> ConfirmText {
+    // like another can't pass for it. note: what the row says about its checks
+    // (ReviewRow.checksNote). The dialog adds its own Cancel.
+    package static func confirm(
+        _ method: MergeMethod, pr: PRKey, base: String, note: String? = nil
+    ) -> ConfirmText {
         let verb =
             switch method {
             case .merge: "Merge commit"
@@ -182,8 +185,8 @@ package enum MergeTexts {
             case .rebase: "Rebase and merge"
             }
         return ConfirmText(
-            title: "\(verb) \(pr.text) into \(withoutHiddenCharacters(base))?", body: "",
-            confirm: button)
+            title: "\(verb) \(pr.text) into \(withoutHiddenCharacters(base))?",
+            body: note ?? "", confirm: button)
     }
 
     // The Event log line of a merge GitHub took.

@@ -120,6 +120,33 @@ struct ApproveFlowTests {
         await f.end()
     }
 
+    // Nothing about the test merge or a stack holds an approval back when it says nothing against
+    // it: a pass, no checks there, no test merge once GitHub has settled it, or a stack for the
+    // branch the PR is for.
+    @Test(arguments: ["passed", "no checks", "none", "stack"])
+    func aSettledTestMergeLetsAnApprovalGo(_ kind: String) async throws {
+        let f = try await FlowFixture()
+        await f.setMark(try f.mark(.approve, draft: false))
+        f.github.answers[DraftQueries.freshName] = .success(
+            switch kind {
+            case "passed":
+                DraftAnswers.fresh(
+                    f.pr, head: f.head, testMerge: DraftAnswers.testMerge("SUCCESS"))
+            case "none":
+                DraftAnswers.fresh(
+                    f.pr, head: f.head, mergeable: "CONFLICTING", testMerge: .null)
+            case "stack":
+                DraftAnswers.fresh(f.pr, head: f.head, stack: ["baseRefName": "main"])
+            default: DraftAnswers.fresh(f.pr, head: f.head)
+            })
+        let write = GitHubWrite.approveCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
+        f.answerWrite(write, state: "APPROVED")
+        #expect(await approve(f) == nil)
+        #expect(f.written == [write])
+        await f.end()
+    }
+
     // A branch without rulesets can have null for its rules, and that holds nothing back. With an
     // error next to it, GitHub just didn't say.
     @Test(arguments: [false, true])
@@ -245,6 +272,10 @@ struct ApproveFlowTests {
             ApproveRefusal.checksUnread.message
                 == "Bifrost can't read the CI result for this commit, so it can't approve it. Try "
                 + "again, or approve on GitHub.")
+        #expect(
+            ApproveRefusal.mergeUnsettled.message
+                == "GitHub is still working out whether this pull request can be merged, and there "
+                + "may be checks on the result. Try again in a moment.")
         #expect(
             ApproveRefusal.checksMissing(["deploy"]).message
                 == "CI has passed so far, but the required check deploy hasn't reported yet. "

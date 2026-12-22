@@ -50,6 +50,8 @@ private enum Poll {
             "reviewRequests": ["nodes": [["requestedReviewer": reviewer]]],
             "timelineItems": ["nodes": [["createdAt": requested, "requestedReviewer": reviewer]]],
             "commits": ["nodes": [["commit": ["oid": head, "statusCheckRollup": passed]]]],
+            "mergeable": "MERGEABLE",
+            "potentialMergeCommit": ["oid": "cccc", "statusCheckRollup": NSNull()],
         ]
         if let pending { pr["pendingReviews"] = ["nodes": [["id": pending]]] }
         return pr

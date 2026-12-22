@@ -165,13 +165,14 @@ package struct Reviewer: Sendable, Equatable {
 // The Approve button of a To review row: it approves now, or it's off until CI has passed on the
 // head, for the reason.
 package enum ApproveOffer: Sendable, Equatable {
-    case ready, waitsForCI, noChecks, checksUnread
+    case ready, waitsForCI, waitsForMerge, noChecks, checksUnread
 
     // Why the button is off, or nil when it acts.
     package var refusal: ApproveRefusal? {
         switch self {
         case .ready: nil
         case .waitsForCI: .ciRunning
+        case .waitsForMerge: .mergeUnsettled
         case .noChecks: .noChecks
         case .checksUnread: .checksUnread
         }
@@ -281,6 +282,10 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // To review: the CI state of the PR, or nil when the PR has no checks. Failing CI stops the
     // flash of a new request (flash).
     package var ci: CIState?
+    // To review and My PRs: how many checks began before the PR got its target branch
+    // (RowText.oldTarget), or nil when none did. It shows with the checks, by Approve and in the
+    // confirm of a merge, and stops nothing.
+    package var checksNote: String?
     // My PRs: the items that wait for Handle now, the threads of the later Copilot reviews, and
     // the proposals and questions that wait for the user, where a CI question the row shows
     // counts as one. The row menu reads them.
@@ -308,9 +313,9 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         notes: [String] = [], since: RowLabel? = nil, status: RowLabel, reviewable: Bool = false,
         approve: ApproveOffer? = nil, draft: DraftEvent? = nil, approveCheck: ApproveCheck? = nil,
         pendingOnGitHub: Bool = false, findingsPanel: Bool = false, nits: Int = 0,
-        ci: CIState? = nil, waiting: Int = 0, laterCopilot: Int = 0, questions: Int = 0,
-        unusedFixes: Int = 0, unsentUpdates: Bool = false, unsavedFiles: Int = 0,
-        resolvable: Bool = false
+        ci: CIState? = nil, checksNote: String? = nil, waiting: Int = 0, laterCopilot: Int = 0,
+        questions: Int = 0, unusedFixes: Int = 0, unsentUpdates: Bool = false,
+        unsavedFiles: Int = 0, resolvable: Bool = false
     ) {
         self.id = id
         self.state = state
@@ -331,6 +336,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.findingsPanel = findingsPanel
         self.nits = nits
         self.ci = ci
+        self.checksNote = checksNote
         self.waiting = waiting
         self.laterCopilot = laterCopilot
         self.questions = questions

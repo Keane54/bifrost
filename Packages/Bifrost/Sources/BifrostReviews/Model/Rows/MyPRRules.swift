@@ -190,9 +190,12 @@ enum MyPRRules {
             let later = items.laterCopilot.count
             let unused = CIHold.hasUnused(in: prState) ? 1 : 0
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
+            let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
+            var checks = RowText.checksMark(failed: pr.failedChecks, ci: pr.ci)
+            checks?.tip = RowText.joined(checks?.tip, note)
             let row = ReviewRow(
                 id: pr.key, state: .mine(status, claude), repo: pr.key.repo.name, title: pr.title,
-                dot: nil, tag: RowText.checksMark(failed: pr.failedChecks, ci: pr.ci),
+                dot: nil, tag: checks,
                 review: RowText.status(status, cut: isCut(pr)),
                 reviewers: reviewers(pr, viewer: answer.viewer),
                 notes: [
@@ -200,7 +203,8 @@ enum MyPRRules {
                     waiting == 0 ? nil : RowText.older(waiting),
                     unused == 0 ? nil : RowText.unusedFixes(unused),
                 ].compactMap { $0 },
-                status: RowText.claude(claude), waiting: waiting, laterCopilot: later,
+                status: RowText.claude(claude), checksNote: note, waiting: waiting,
+                laterCopilot: later,
                 questions: asks.proposals + asks.questions, unusedFixes: unused,
                 unsentUpdates: Self.hasUnsentUpdates(prState),
                 unsavedFiles: prState.waiting?.fileCount ?? 0,

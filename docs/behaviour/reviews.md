@@ -492,7 +492,8 @@ archived:false`), and for Reviewed and Closed the open and the closed PRs of oth
 you've reviewed (`is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc`, and
 the same with `is:closed`). The answer comes back as a `PollAnswer`, which `GitHubClient.poll` reads
 off the main thread, so a busy account never stalls the app. The two searches for the PRs you've
-reviewed add about two points of GitHub's GraphQL rate limit to each poll.
+reviewed add about two points of GitHub's GraphQL rate limit to each poll, and the last change of
+each PR's target branch about one more.
 
 A search gives at most 50 PRs, and each list inside a PR has a limit too. When GitHub has more, the
 list is marked cut, so the rows know that a missing PR may only be on the next page. A list that
@@ -574,8 +575,35 @@ result first and then the list, since GitHub can still list an old failure next 
 | No checks | GitHub says the head has none |
 | Unread | The result belongs to another commit, is missing or is a word Bifrost doesn't know, or the head failed and part of the list is missing |
 
-Only the first one is ever a pass. `CIRule.need` answers the narrower question, whether the jobs a
-round took still fail, by their job IDs, so a new attempt of a job is never taken for the old one.
+GitHub also makes a test merge of the head into the target branch (`potentialMergeCommit`). Hardly
+anything puts a result there, as the jobs of a workflow report on the head, but when something does,
+GitHub wants that commit to pass too. So Bifrost reads its combined result with the checks, as
+`HeadChecks.testMerge`, and goes by GitHub's own `mergeable` for the rest:
+
+| GitHub says | Bifrost takes it as |
+| --- | --- |
+| The merge is settled, and the test merge has no checks | Nothing to wait for |
+| The merge is settled, and there's no test merge, for a conflict say | The same |
+| The test merge has a result | That has to be a pass as well. A failure or a run shows on the row as CI failing or running |
+| `mergeable` is `UNKNOWN`, whatever commit is still listed | Not known yet, as after a push or a new target. The next poll or read settles it |
+| The answer leaves it out, or Bifrost can't read it | Unread |
+
+It's not part of the verdict, because a CI round can only fix or re-run what's on the head.
+`ApproveGuard.refusal(of:)` is the one place that puts the head and the test merge together, for the
+button on the row, its tip and the click.
+
+A check also brings the time it began: when its run was created, so a re-run keeps the first time,
+or its own start when it has no run. Together with the last change of the target branch, by hand or
+when a PR below it merged, that tells which checks began before the PR got the target it has now.
+Those get one note, "2 of 5 checks started before the target changed to main. They may not have
+tested these changes against it. Re-running them tests the old target again.", with the last
+sentence only when one of them is a GitHub Actions run. It's in the tip of the checks' mark on My
+PRs and of the state on To review, in the tip of Approve, above the buttons of the Review panel and
+in the question before a merge (`RowText.oldTarget`). It stops nothing, as GitHub takes those
+results too, and no note is no promise that a check did test the new target.
+
+Only the first verdict is ever a pass. `CIRule.need` answers the narrower question, whether the jobs
+a round took still fail, by their job IDs, so a new attempt of a job is never taken for the old one.
 
 A conflict or CI round doesn't trust a poll that may be a minute old, so it reads the head of the PR
 again first (`HeadQueries`, the read `pr-head`). That read asks for the state, the author, the
@@ -3012,20 +3040,21 @@ a line in the Event log.
 
 ### Approve
 
-Approve is the quick way to agree with Claude. It shows on a To review row where Claude
-suggests approving the commit you'd be approving: a Looks good row, a Draft ready row with an old
-Approve draft on GitHub, or a row where you deleted a draft with Approve instead in an older
-Bifrost. It doesn't show while a pending review on GitHub would stop it, or once your latest opinion
-on GitHub already approves the head commit, and a PR with failing CI gets none. While CI is running
-the button is there but greyed out, with the tip "CI is still running. Approve when it has
-passed.", and it stays out of the row menu. The same goes for a commit with no CI results and for a
-result Bifrost can't read, each with its own tip from the table below.
+Approve is the quick way to agree with Claude. It shows on a To review row where Claude suggests
+approving the commit you'd be approving: a Looks good row, a Draft ready row with an old Approve
+draft on GitHub, or a row where you deleted a draft with Approve instead in an older Bifrost. It
+doesn't show while a pending review on GitHub would stop it, or once your latest opinion on GitHub
+already approves the head commit, and a PR with failing CI gets none. While CI is running the button
+is there but greyed out, with the tip "CI is still running. Approve when it has passed.", and it
+stays out of the row menu. The same goes for a commit with no CI results, for a result Bifrost can't
+read, and while GitHub still works out its test merge, each with its own tip from the table below.
 
 An approval needs a fresh, explicit pass for the exact commit. The row goes by the last poll, which
 may be a few minutes old, so a click reads CI again together with the rest of the PR, and only
 GitHub's own word that the head commit passed counts. It counts as still running while any check in
 the list is, even when GitHub already gives a pass. The list has at most 100 checks, so with more of
-them only GitHub's word speaks for the rest.
+them only GitHub's word speaks for the rest. When GitHub's test merge has a result of its own, that
+has to be a pass too (see "The GitHub data").
 
 GitHub's pass only covers the checks that are there. A job that waits for another one isn't there
 until that one ends, and a required check nobody has reported isn't there at all. So the same read
@@ -3034,8 +3063,10 @@ branch requires, by its branch protection and its rulesets. It doesn't look at a
 for a whole workflow or a deployment. While Actions is busy, CI is still running, and while a
 required check is missing, the reason names it. Another app can open a check suite on every commit
 and never use it, so an unfinished one of another app doesn't hold an approval back. If the answer
-doesn't say, Bifrost can't tell and doesn't approve. Only an approval asks for all this, so an
-account that may not read it can still comment and request changes.
+doesn't say, Bifrost can't tell and doesn't approve. That goes for a PR in one of GitHub's stacks
+too, when the stack is for another branch than the PR itself, because the rules that count are then
+those of a branch this read doesn't have. Only an approval asks for all this, so an account that may
+not read it can still comment and request changes.
 
 An approval also needs a review that surely was of every change. The saved result says which branch
 it was compared with and every merge base of that moment, and an approval only goes with exactly
@@ -3114,6 +3145,7 @@ panel:
 | CI failing, or still running | "CI is failing on this pull request, so Bifrost didn't approve it." or "CI is still running. Approve when it has passed." |
 | The commit has no CI results | "This commit has no CI results, and Bifrost only approves when CI has passed. If the repository has no CI, approve on GitHub." |
 | GitHub's CI result is for another commit | "GitHub has no CI result for the latest commit yet. Approve when it has passed." |
+| GitHub is still working out the test merge | "GitHub is still working out whether this pull request can be merged, and there may be checks on the result. Try again in a moment." |
 | A required check hasn't reported | "CI has passed so far, but the required check deploy hasn't reported yet. Approve when it has passed.", or "CI has passed so far, but 2 required checks haven't reported yet. Approve when they have passed." |
 | Bifrost can't read the CI result | "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, or approve on GitHub." |
 | The review has no merge base or more than one, or was for another branch | "This review may not cover every change for the pull request's current target branch, so Bifrost can't approve it. Start a new review, or approve on GitHub." |
@@ -3174,10 +3206,11 @@ pushing to a branch that's already merged.
 
 Nothing merges without asking. A click on Merge, or on a method in the menu, opens Bifrost's own
 dialog naming the method, the PR and its base branch, such as "Squash and merge owner/repo#12 into
-main?", and only its Merge button goes ahead; Cancel changes nothing. The base name loses any
-hidden character, so a branch named to look like `main` can't pass for it. A poll can land while
-the dialog is open, so Bifrost then checks the row still offers the same merge: the same head into
-the same base, with the method still allowed.
+main?", and only its Merge button goes ahead; Cancel changes nothing. Under the question it says
+when checks began before the PR got its target (see "The GitHub data"). The base name loses any
+hidden character, so a branch named to look like `main` can't pass for it. A poll can land while the
+dialog is open, so Bifrost then checks the row still offers the same merge: the same head into the
+same base, with the method still allowed.
 
 The poll behind the row can be minutes old, so after the confirm Bifrost reads the PR from GitHub
 once more, as Approve does (`MergeQueries`, the read `mergeCheck`), and only merges when GitHub

@@ -415,10 +415,17 @@ struct PollAnswerTests {
         let toReviewStart = try #require(text.range(of: "fragment ToReviewFields"))
         let toReview = String(text[toReviewStart.lowerBound..<mineStart.lowerBound])
         let mine = String(text[mineStart.lowerBound...])
-        // The merge state and the base commit: only a PR of the user.
-        #expect(mine.contains("mergeable baseRefOid"))
-        #expect(!toReview.contains("mergeable") && !toReview.contains("baseRefOid"))
-        #expect(text.components(separatedBy: "mergeable").count == 2)
+        // The base commit: only a PR of the user. The merge state, the test merge and the last
+        // change of the target: both.
+        #expect(mine.contains("baseRefOid") && !toReview.contains("baseRefOid"))
+        for part in [
+            "mergeable", "potentialMergeCommit { oid statusCheckRollup { state } }",
+            "itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]",
+            "... on BaseRefChangedEvent { createdAt }",
+            "... on AutomaticBaseChangeSucceededEvent { createdAt }",
+        ] {
+            #expect(mine.contains(part) && toReview.contains(part), "\(part)")
+        }
         // The Merge button's fields: only a PR of the user, and only plain fields, so the poll
         // costs no more. The settings come through baseRepository, which may be null, so an error
         // in one of them can't take the whole PR with it.
@@ -435,9 +442,9 @@ struct PollAnswerTests {
         #expect(
             toReview.contains("contexts(first: 20)") && !toReview.contains("contexts(first: 50)"))
         for part in [
-            "name status conclusion databaseId detailsUrl",
-            "checkSuite { app { slug } workflowRun { databaseId } }",
-            "... on StatusContext { context state targetUrl }",
+            "name status conclusion databaseId detailsUrl", "startedAt",
+            "createdAt app { slug } workflowRun { databaseId createdAt }",
+            "... on StatusContext { context state targetUrl createdAt }",
         ] {
             #expect(mine.contains(part) && toReview.contains(part), "\(part)")
         }
@@ -463,7 +470,10 @@ struct PollAnswerTests {
             "context", "targetUrl", "reviewed", "closed", "ReviewedFields", "mergedAt", "closedAt",
             "latestReviews", "recentCommits", "mergeStateStatus", "baseRepository",
             "viewerDefaultMergeMethod", "squashMergeAllowed", "mergeCommitAllowed",
-            "rebaseMergeAllowed",
+            "rebaseMergeAllowed", "startedAt", "potentialMergeCommit", "retarget",
+            "BASE_REF_CHANGED_EVENT", "AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT",
+            "BaseRefChangedEvent",
+            "AutomaticBaseChangeSucceededEvent",
         ]
         #expect(names(text) == earlier.union(added))
         #expect(!toReview.contains("ReviewedFields on") && !mine.contains("ReviewedFields on"))
@@ -617,6 +627,95 @@ struct PollAnswerTests {
         #expect(pr.checks.onHead && pr.checks.verdict == .running && pr.checks.failedJobs.isEmpty)
         #expect(pr.checks.checks.map(\.outcome) == [.running])
         #expect(pr.ci == .running)
+    }
+
+    // What GitHub says about its test merge, next to a head that passed. The row, the reason at
+    // Approve and the count of failed checks follow the one reading. While GitHub works it out, a
+    // commit it still lists is the one for the old head or target, so its result doesn't count.
+    @Test func theTestMergeReadsByGitHubsOwnWord() throws {
+        func commit(_ state: String?) -> [String: Any] {
+            [
+                "oid": String(repeating: "c", count: 40),
+                "statusCheckRollup": state.map { ["state": $0] as Any } ?? NSNull(),
+            ]
+        }
+        let table: [(String?, Any?, TestMerge, CIState)] = [
+            ("MERGEABLE", commit(nil), .made(.absent), .passed),
+            ("MERGEABLE", commit("SUCCESS"), .made(.passed), .passed),
+            ("MERGEABLE", commit("FAILURE"), .made(.failing), .failing),
+            ("MERGEABLE", commit("PENDING"), .made(.running), .running),
+            ("MERGEABLE", commit("NEWWORD"), .made(.unread), .passed),
+            ("MERGEABLE", ["oid": "c"], .made(.unread), .passed),
+            ("UNKNOWN", NSNull(), .beingMade, .passed),
+            ("UNKNOWN", commit("FAILURE"), .beingMade, .passed),
+            ("UNKNOWN", commit("SUCCESS"), .beingMade, .passed),
+            ("CONFLICTING", NSNull(), .none, .passed),
+            ("MERGEABLE", nil, .unread, .passed),
+            (nil, NSNull(), .unread, .passed),
+            ("NEWWORD", commit("SUCCESS"), .unread, .passed),
+        ]
+        for (index, (mergeable, merge, expected, ci)) in table.enumerated() {
+            let data = try FixtureFiles.edited("poll-mine-health") { root in
+                for (list, number) in [("mine", 55), ("toReview", 12)] {
+                    editPR(&root, list: list, number: number) { node in
+                        node["mergeable"] = mergeable
+                        node["potentialMergeCommit"] = merge
+                    }
+                    editCommit(&root, list: list, number: number) { commit in
+                        commit["statusCheckRollup"] = [
+                            "state": "SUCCESS",
+                            "contexts": ["nodes": [Any](), "pageInfo": ["hasNextPage": false]],
+                        ]
+                    }
+                }
+            }
+            let answer = try decoded(data)
+            for pr in [try pull(answer.mine, 55), try pull(answer.toReview, 12)] {
+                #expect(pr.checks.testMerge == expected && pr.ci == ci, "\(index)")
+                #expect(pr.failedChecks == (ci == .failing ? 1 : 0), "\(index)")
+                #expect(pr.checks.verdict == .passed)
+            }
+        }
+    }
+
+    // A job began when its run was created, so a re-run keeps the first time. A check of another
+    // app has its own start, or else the time of its suite. The target changed at its last event.
+    @Test func theTimesOfTheChecksAndTheTargetRead() throws {
+        let (first, later) = ("2026-11-02T10:00:00Z", "2026-11-02T12:00:00Z")
+        let data = try FixtureFiles.edited("poll-mine-health") { root in
+            editPR(&root, list: "mine", number: 55) { node in
+                node["retarget"] = ["nodes": [["createdAt": "2026-11-02T11:00:00Z"]]]
+            }
+            editChecks(&root, list: "mine", number: 55) { nodes in
+                func timed(_ name: String, run created: String?, own: String?) -> [String: Any] {
+                    var node = run(name, app: "github-actions", job: 104, run: 9)
+                    var suite = node["checkSuite"] as? [String: Any] ?? [:]
+                    suite["createdAt"] = first
+                    if let created {
+                        suite["workflowRun"] = ["databaseId": 9, "createdAt": created]
+                    }
+                    node["checkSuite"] = suite
+                    node["startedAt"] = own
+                    return node
+                }
+                nodes = [
+                    timed("again", run: first, own: later), timed("own", run: nil, own: later),
+                    timed("suite", run: nil, own: nil),
+                    [
+                        "__typename": "StatusContext", "context": "status", "state": "SUCCESS",
+                        "createdAt": first,
+                    ],
+                ]
+            }
+        }
+        let checks = try pull(decoded(data).mine, 55).checks
+        #expect(checks.targetChanged == (try time("2026-11-02T11:00:00Z")))
+        #expect(
+            checks.checks.map(\.began)
+                == [try time(first), try time(later), try time(first), try time(first)])
+        #expect(checks.beforeTarget.map(\.name) == ["again", "suite", "status"])
+        let without = try pull(decoded(FixtureFiles.data("poll-mine-health")).mine, 55).checks
+        #expect(without.targetChanged == nil && without.beforeTarget.isEmpty)
     }
 
     @Test func aCheckOfAnotherAppOrAStatusIsNotAnActionsJob() throws {
