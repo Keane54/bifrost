@@ -187,6 +187,20 @@ package enum ProposalTexts {
     package static let finishedMeanwhile =
         "This conversation was finished while the agent worked, so the fix wasn't pushed."
 
+    // The line of a change whose Apply a quit cut off in its push, once it isn't on the branch. It
+    // comes before the session's line, so a long one never hides it.
+    package static func notOnBranch(_ line: String?) -> String {
+        let why = sentence(.notOnBranch) + "."
+        guard let line, !line.isEmpty else { return why }
+        return line.hasPrefix(why) ? line : (why + " " + line).cut(utf16: Question.maxLine)
+    }
+
+    // The Event log line of that Apply.
+    package static func applyHeld(_ pr: PRKey) -> String {
+        "Reviews: Bifrost didn't go on with the change you applied on \(pr.text) because "
+            + ciWhy(.notOnBranch) + ". The change is pending your review."
+    }
+
     // MARK: - A conversation finished on GitHub
 
     // The section of the quiet cards, and its buttons.

@@ -197,6 +197,12 @@ private final class ApplyFixture {
     // The head of feat on GitHub (the source).
     func branch() async throws -> CommitID { try await repo.branch() }
 
+    // The commit of the clone is on feat, as a push that a quit cut off can leave it.
+    func arrive(_ commit: CommitID) async throws {
+        try await repo.repo.setup(
+            ["push", "-q", repo.repo.source, "\(commit.hex):refs/heads/feat"], in: clone)
+    }
+
     // Someone else's commit on feat. The result is the new head.
     func move(_ files: [String: String?]) async throws -> CommitID {
         try await repo.commit(on: "feat", files)
@@ -214,8 +220,10 @@ private final class ApplyFixture {
     }
 
     // An applying outbox of the held change for the item, kept with its push still to go, as an
-    // Apply that stopped before its push leaves it.
-    func keep(_ held: HeldChange, for id: String, stopped: Bool) async throws {
+    // Apply that stopped before its push leaves it. push: another state of the push.
+    func keep(
+        _ held: HeldChange, for id: String, stopped: Bool, push: OutboxPost = Posts.push()
+    ) async throws {
         let item = try ReviewData.node(id)
         let outbox = Outbox(
             headSHA: held.base, mergeBase: held.base, startedAt: Rows.at(-5),
@@ -224,7 +232,7 @@ private final class ApplyFixture {
                 OutboxPost(
                     id: OutboxRules.commitID, state: .done,
                     write: .commit(paths: held.paths, message: held.message, commit: held.commit)),
-                Posts.push(), try Posts.reply(id, nil), try Posts.resolve(id), Posts.rerequest(),
+                push, try Posts.reply(id, nil), try Posts.resolve(id), Posts.rerequest(),
             ], applying: true, stopped: stopped)
         let pr = pr
         await store.update { state in
@@ -881,6 +889,55 @@ struct ProposalApplyTests {
         #expect(f.written.isEmpty && f.git.pushes.isEmpty)
         #expect(try await f.branch() == moved)
         #expect(try f.question("PRRT_2")?.outOfDate == true)
+        await f.end()
+    }
+
+    // Bifrost quit during the push, and the change isn't on the branch: it never got there, or
+    // somebody took it off again. Nothing tells those apart, so nothing goes by itself, signed or
+    // not. The card says so, and one click sends it.
+    @Test(arguments: [false, true])
+    func aCutOffPushThatIsntOnTheBranchWaitsForAClick(_ signed: Bool) async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.keep(
+            held, for: "PRRT_1", stopped: false, push: Posts.push(signed: signed, .sending))
+        f.rounds.afterPoll(f.answer)
+        _ = await ended(try #require(f.rounds.applies[f.pr]))
+        #expect(f.git.pushes.isEmpty && f.written.isEmpty)
+        #expect(f.state?.outbox == nil && f.state?.lastError == nil)
+        let question = try #require(try f.question("PRRT_1"))
+        #expect(question.ask == .change(held) && !question.outOfDate)
+        #expect(
+            question.line
+                == "This isn't on the branch now, and Bifrost can't tell whether it was removed or "
+                + "never got there. It's accurate.")
+        #expect(ProposalTexts.notOnBranch(question.line) == question.line)
+        f.rounds.afterPoll(f.answer)
+        #expect(f.rounds.applies[f.pr] == nil)
+
+        #expect(
+            try await f.apply(["PRRT_1"])
+                == [try ReviewData.node("PRRT_1"): .done(pushed: held.commit)])
+        #expect(try await f.branch() == held.commit && f.git.pushes.count == 1)
+        #expect(f.written.count == 2 && f.state?.questions.isEmpty == true)
+        await f.end()
+    }
+
+    // The same quit, but the push did arrive: the start finds the change on the branch, so the
+    // replies go and nothing is pushed twice.
+    @Test func aCutOffPushThatArrivedOnlySendsTheReplies() async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.keep(
+            held, for: "PRRT_1", stopped: false, push: Posts.push(.sending))
+        try await f.arrive(held.commit)
+        let before = f.git.pushes.count
+        f.rounds.afterPoll(f.answer)
+        _ = await ended(try #require(f.rounds.applies[f.pr]))
+        #expect(f.git.pushes.count == before && f.written.count == 2)
+        #expect(f.state?.outbox == nil && f.state?.questions.isEmpty == true)
         await f.end()
     }
 

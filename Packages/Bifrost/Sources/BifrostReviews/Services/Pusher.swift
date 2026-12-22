@@ -59,10 +59,12 @@ package struct Pusher: Sendable {
 
     // Push the commit of the round on the head to the branch of the target. parents: the parents
     // that the commit must have, in their order; nil means the head only (a fix). onMove: what a
-    // branch with new commits gets.
+    // branch with new commits gets. sends: false only looks, for a push that a quit cut off: one
+    // that's on the branch counts as pushed, and any other throws unknown, since it may have been
+    // there and gone again.
     package func push(
         _ commit: CommitID, head: CommitID, pr: PRKey, to target: PushTarget,
-        parents: [CommitID]? = nil, onMove: BranchMoved = .merge
+        parents: [CommitID]? = nil, onMove: BranchMoved = .merge, sends: Bool = true
     ) async throws(PushRefusal) -> PushResult {
         try await checkTarget(commit, head: head, pr: pr, target: target, parents: parents)
         for _ in 1...PushPlan.maxTries {
@@ -71,6 +73,7 @@ package struct Pusher: Sendable {
                 fixOnBranch: try await isAncestor(commit, of: remote, pr: pr),
                 headOnBranch: try await isAncestor(head, of: remote, pr: pr),
                 branchInFix: try await isAncestor(remote, of: commit, pr: pr))
+            if !sends && need == .fastForward { throw .unknown("") }
             let push: GitPush
             let step: PushStep
             switch (need, onMove) {
@@ -81,6 +84,8 @@ package struct Pusher: Sendable {
                 step = .push(push)
             case (.merge, .stop):
                 throw .moved
+            case (.merge, .merge) where !sends:
+                throw .unknown("")
             case (.merge, .merge):
                 // The round looked at this once already (RequestRound.checkFix), so this is only
                 // for a push that came since. It goes the way of a conflict, back to the agent.

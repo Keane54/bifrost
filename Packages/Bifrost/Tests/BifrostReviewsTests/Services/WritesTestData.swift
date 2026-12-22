@@ -314,7 +314,7 @@ enum Posts {
             write: .commit(paths: paths, message: "fix: the review comments", commit: nil))
     }
 
-    static func push(signed: Bool = false) -> OutboxPost {
-        OutboxPost(id: OutboxRules.pushID, state: .todo, write: .push(commit: nil, signed: signed))
+    static func push(signed: Bool = false, _ state: PostState = .todo) -> OutboxPost {
+        OutboxPost(id: OutboxRules.pushID, state: state, write: .push(commit: nil, signed: signed))
     }
 }

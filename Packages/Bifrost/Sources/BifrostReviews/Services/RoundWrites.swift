@@ -10,7 +10,11 @@
 //   resolve skips a resolved thread, and a review request skips a reviewer that GitHub lists as
 //   requested.
 // - A write that GitHub may have made (GitHubError.writeMayHaveHappened) is never sent again by
-//   itself: the writes stop, the outbox stays, and only Try again goes on with it.
+//   itself: the writes stop, the outbox stays, and only Try again goes on with it. A push that a
+//   quit cut off is the same when it isn't on the branch: it never got there, or somebody took it
+//   off again, and nothing tells those apart. So a run with no click behind it (byItself) sends
+//   nothing then. A round and an own request wait for Try again, and an Apply goes back to its
+//   card (ProposalApply).
 // - A stop that would come again in each run drops the outbox, so it never blocks the PR: a
 //   refusal of GitHub (OutboxRules.lasts), a refused push target or a branch that the server
 //   refuses. A failure of the network or of the login of gh keeps the outbox for Try again. The
@@ -122,11 +126,12 @@ package final class RoundWrites {
     // result is the outbox as the writes left it, so a round can read the pushed head from it.
     // head: a read of the head the caller made just now, for an outbox with only a commit and a
     // push. It takes the place of the read of the whole PR, so nothing is read between what the
-    // caller decided on it and the push.
+    // caller decided on it and the push. byItself: no click started this run, so a push that a
+    // quit cut off isn't sent again.
     @discardableResult
-    package func run(_ outbox: Outbox, for pr: PRKey, head: HeadRead? = nil)
-        async throws(RoundFailure) -> Outbox
-    {
+    package func run(
+        _ outbox: Outbox, for pr: PRKey, head: HeadRead? = nil, byItself: Bool = false
+    ) async throws(RoundFailure) -> Outbox {
         guard let viewer = viewer() else { throw .readFailed(.notLoggedIn) }
         var outbox = outbox
         if outbox.applying && outbox.stopped {
@@ -141,7 +146,7 @@ package final class RoundWrites {
             guard saved, store.state.prs[pr]?.outbox == outbox else { throw .notSaved }
         }
         let sending = OutboxSend(
-            pr: pr, outbox: outbox, viewer: viewer, parts: self, head: head)
+            pr: pr, outbox: outbox, viewer: viewer, parts: self, head: head, byItself: byItself)
         let end: OutboxEnd
         let failure: RoundFailure?
         do throws(WriteStop) {
@@ -212,7 +217,7 @@ package final class RoundWrites {
             return
         }
         do throws(RoundFailure) {
-            try await run(outbox, for: pr)
+            try await run(outbox, for: pr, byItself: true)
             await endRound(pr, nil, hold: [])
         } catch {
             if Task.isCancelled { return }
@@ -417,16 +422,16 @@ package final class RoundWrites {
     // there, because GitHub refuses a branch that moved.
     func push(
         _ fix: CommitID, head: CommitID, paths: [String], signed: Bool, pr: PRKey,
-        target: PushTarget, onMove: BranchMoved = .merge
+        target: PushTarget, onMove: BranchMoved = .merge, sends: Bool = true
     ) async throws(PushRefusal) -> PushResult {
         let address = repos.address(of: pr.repo)
         if signed {
             return try await SignedPusher(
                 git: repos.git, address: address, github: github, coAuthor: coAuthor()
-            ).push(fix, head: head, paths: paths, pr: pr, to: target)
+            ).push(fix, head: head, paths: paths, pr: pr, to: target, sends: sends)
         }
         return try await Pusher(git: repos.git, address: address)
-            .push(fix, head: head, pr: pr, to: target, onMove: onMove)
+            .push(fix, head: head, pr: pr, to: target, onMove: onMove, sends: sends)
     }
 
     // A line for the Event log, with each secret hidden.
@@ -465,13 +470,19 @@ private final class OutboxSend {
     private let head: HeadRead?
     // The writes that were sending at the start: a quit or an unknown answer cut them off.
     private let cutOff: Set<String>
+    // True when no click started the run (RoundWrites.run).
+    private let byItself: Bool
     // True after the first write of this run, for the wait between two writes.
     private var wrote = false
     // True from a fresh read of the PR to the next write: that write needs no other check of the
     // state of the PR.
     private var readFresh = false
 
-    init(pr: PRKey, outbox: Outbox, viewer: String, parts: RoundWrites, head: HeadRead?) {
+    init(
+        pr: PRKey, outbox: Outbox, viewer: String, parts: RoundWrites, head: HeadRead?,
+        byItself: Bool
+    ) {
+        self.byItself = byItself
         self.head = head
         self.pr = pr
         self.outbox = outbox
@@ -609,12 +620,13 @@ private final class OutboxSend {
         guard let fix, let target else {
             throw .drop(.pushFailed(.target))
         }
+        let sends = !(byItself && cutOff.contains(outbox.posts[index].id))
         try await beforeWrite(index)
         let result: PushResult
         do throws(PushRefusal) {
             result = try await parts.push(
                 fix, head: outbox.headSHA, paths: paths, signed: signed, pr: pr, target: target,
-                onMove: outbox.applying ? .stop : .merge)
+                onMove: outbox.applying ? .stop : .merge, sends: sends)
         } catch {
             // A quit stopped git or gh: the push stays sending, and the next run checks the
             // branch first.
@@ -631,8 +643,10 @@ private final class OutboxSend {
                 conflict = error
                 return try await parts.save(outbox, for: pr)
             }
-            // A push that can still go stays sending: the next run checks the branch first.
+            // A push that can still go stays sending: the next run checks the branch first. The
+            // Apply of one that isn't on the branch ends instead, and its card waits for a click.
             switch error {
+            case .unknown where outbox.applying && !sends: throw .drop(.pushFailed(error))
             case .git, .unknown: throw .keep(.pushFailed(error))
             default: throw .drop(.pushFailed(error))
             }

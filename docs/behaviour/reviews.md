@@ -1975,8 +1975,12 @@ in held, and the reason on the row clears.
 
 **After a quit.** A round that was posting when Bifrost quit sends the rest of its writes at the
 next start, and so does Try again after writes that stopped. A quit in the middle of the fix commit
-or the push leaves both as they were, so the next start makes the commit or checks the branch and
-carries on. While Try again sends the rest of an earlier round's writes, Stop session, a PR that
+or the push leaves both as they were, so the next start makes the commit or checks the branch. A fix
+that's on the branch only needs its replies, so the rest goes. When it isn't there, the push never
+arrived or somebody took the fix off again, and Bifrost can't tell which, so it sends nothing by
+itself: the row says "Bifrost can't tell if Claude's fix reached GitHub. Check the pull request on
+GitHub, then choose Try again.", and Try again pushes it. A change you asked for in the PR's session
+waits the same way. While Try again sends the rest of an earlier round's writes, Stop session, a PR that
 closes and Remove all clones don't cut them off: as with a posting round, the writes finish first,
 and then the round stops before Claude starts. After a Stop session the row says just that: the
 earlier updates went, and Claude didn't start. Writes that are done are skipped. A write that was
@@ -2069,7 +2073,11 @@ Apply of any of its cards (which can also rebuild the change once if the branch 
 once the row offers it again with no proposals left, or in a round you start, and it looks on GitHub
 first as above. Whichever click sends it clears the mark first. An Apply that a quit or Watch GitHub
 off cut off isn't marked, so it goes on by itself after the next poll, but a branch that moved by
-then sends its card out of date, since only a click rebuilds a change. When the outbox goes, the
+then sends its card out of date, since only a click rebuilds a change. An Apply that was cut off
+during its push and whose change isn't on the branch doesn't go on either, for the same reason as a
+round's fix (see "After a quit"). Its card comes back with "This isn't on the branch now, and
+Bifrost can't tell whether it was removed or never got there.", the Event log gets a line, and Apply
+sends it. When the outbox goes, the
 questions of the proposals that went leave the state, and so do the held refs nothing needs any
 more.
 

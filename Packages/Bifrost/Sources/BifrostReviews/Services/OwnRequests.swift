@@ -83,7 +83,7 @@ final class OwnRequests {
     func run(_ pr: PRKey) async {
         if let outbox = store.state.prs[pr]?.outbox {
             guard outbox.own, store.state.prs[pr]?.waitsForYou == nil else { return }
-            _ = await send(outbox, for: pr)
+            _ = await send(outbox, for: pr, byItself: true)
             return
         }
         let read = await repos.readOwnRequest(pr)
@@ -189,9 +189,12 @@ final class OwnRequests {
 
     // Send the commit and the push of the outbox. A good end clears the reason of the row. The
     // result is true when the writes went. fromRound: the file came from the turn of a round.
-    private func send(_ outbox: Outbox, for pr: PRKey, fromRound: Bool = false) async -> Bool {
+    // byItself: a quit cut the outbox off and no click sends it (RoundWrites.run).
+    private func send(
+        _ outbox: Outbox, for pr: PRKey, fromRound: Bool = false, byItself: Bool = false
+    ) async -> Bool {
         do throws(RoundFailure) {
-            try await writes.run(outbox, for: pr)
+            try await writes.run(outbox, for: pr, byItself: byItself)
         } catch {
             // A quit: the outbox stays, and the next run sends the rest.
             if Task.isCancelled { return false }

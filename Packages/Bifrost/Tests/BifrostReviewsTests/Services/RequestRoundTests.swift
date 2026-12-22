@@ -1935,7 +1935,7 @@ extension RequestRoundTests.Discards {
         #expect(f.store.state.prs[f.pr]?.waiting?.files.count == 2)
         func poll(head: CommitID) async throws -> WaitsForYou? {
             var answer = f.answer
-            answer.mine[0].headSHA = head.hex
+            answer.mine[0].headSHA = head
             f.rounds.checkOwnRequests(answer)
             await ended(try #require(f.rounds.ownRuns[f.pr]))
             return f.store.state.prs[f.pr]?.waiting
@@ -2085,6 +2085,32 @@ extension RequestRoundTests.Discards {
 }
 
 extension RequestRoundTests.OwnPushes {
+    // Bifrost quit during the push of an own request, and the change isn't on the branch. The next
+    // poll pushes nothing and the row asks the user, whose Try again sends it.
+    @Test func aCutOffOwnPushWaitsForTryAgain() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.firstRound()
+        let mine = RequestFixture.lineEleven("line eleven, mine")
+        try mine.write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let (pr, head) = (f.pr, f.head)
+        await f.store.update { state in
+            state.prs[pr]?.outbox = Outbox(
+                headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: [:],
+                posts: [Posts.commit(["src/a.swift"]), Posts.push(.sending)], own: true)
+        }
+        f.rounds.afterPoll(f.answer)
+        await f.ownEnded()
+        #expect(try await f.branch() == head)
+        let state = try #require(f.store.state.prs[pr])
+        #expect(state.waitsForYou == OwnRequestStop.wrote(.pushFailed(.unknown(""))).message)
+        #expect(state.outbox?.posts.map(\.state) == [.done, .sending])
+        await f.rounds.tryAgain(pr)
+        await ended(try #require(f.rounds.queue.task(of: pr)))
+        #expect(try await f.branch() != head)
+        #expect(f.store.state.prs[pr]?.outbox == nil && f.store.state.prs[pr]?.waiting == nil)
+        await f.end()
+    }
+
     // Try again on a kept own outbox sends it through the own request: a push that goes clears
     // the reason and writes the line of the own request in the Event log; a conflict shows Needs
     // you with the text of the own request, not an error of a round, and keeps the change.

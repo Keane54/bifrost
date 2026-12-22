@@ -29,7 +29,8 @@
 //   half-done writes hold: a write that may have gone is never sent twice, and a kept outbox goes
 //   on as it is, never planned again. One that stopped with a reason waits for the next Apply of
 //   its item or Try again, and one that a quit cut off goes on after the next poll
-//   (ReviewRounds.checkApplies).
+//   (ReviewRounds.checkApplies). When the quit was during its push and the change isn't on the
+//   branch, it goes back to its card instead and waits for a click (sendBack).
 // - Each Apply runs in a task of ReviewRounds apart from the queue, one for each PR, and only
 //   while nothing else of the PR runs, so its push and its prune of held refs never meet a round's.
 //   One that can't go ends notNow with the reason (NotNowReason), which the card shows and the
@@ -193,7 +194,7 @@ final class ProposalApply {
             }
             return
         }
-        if case .moved = await send(outbox, pr, kept: true, head: head) {
+        if case .moved = await send(outbox, pr, kept: true, head: head, byItself: tries == 0) {
             _ = await moved(Self.heldCommit(outbox), pr, tries: tries)
         }
     }
@@ -703,22 +704,26 @@ final class ProposalApply {
     // in the state already. One that stopped with a reason loses the row's reason first, since
     // the click goes on with it, and RoundWrites clears its mark. head: the read that said a held
     // CI fix can go, which RoundWrites then goes by rather than reading the PR again.
-    private func send(_ outbox: Outbox, _ pr: PRKey, kept: Bool, head: HeadRead? = nil) async
-        -> Sent
-    {
+    // byItself: no click sends it (RoundWrites.run).
+    private func send(
+        _ outbox: Outbox, _ pr: PRKey, kept: Bool, head: HeadRead? = nil, byItself: Bool = false
+    ) async -> Sent {
         if kept && outbox.stopped {
             await store.update { $0.prs[pr]?.lastError = nil }
             changed()
         }
         let final: Outbox
         do throws(RoundFailure) {
-            final = try await writes.run(outbox, for: pr, head: head)
+            final = try await writes.run(outbox, for: pr, head: head, byItself: byItself)
         } catch {
             if Task.isCancelled { return .ended(.notNow(.notReady)) }
             changed()
             switch error {
             case .pushFailed(.moved), .pushFailed(.rewritten): return .moved
             case .pushFailed(.workflowScope): return .ended(await scopeRefused(pr))
+            case .pushFailed(.unknown) where byItself && store.state.prs[pr]?.outbox == nil:
+                await sendBack(Self.heldCommit(outbox), pr)
+                return .ended(.notNow(.notReady))
             default:
                 let text = error.message(for: .request)
                 // An outbox that stays is marked stopped (RoundWrites) and waits for Try again or
@@ -738,6 +743,21 @@ final class ProposalApply {
         return .ended(
             .done(
                 pushed: OutboxRules.fixCommit(final), unanswered: OutboxRules.unanswered(final)))
+    }
+
+    // The change of an Apply that a quit cut off isn't on the branch, so the Apply is gone and
+    // the cards say why they wait for a click. The Event log says it too, since nobody is looking
+    // at a card.
+    private func sendBack(_ commit: CommitID?, _ pr: PRKey) async {
+        await store.update { state in
+            for (id, question) in state.prs[pr]?.questions ?? [:] {
+                if case .change(let change) = question.ask, change.commit == commit {
+                    state.prs[pr]?.questions[id]?.line = ProposalTexts.notOnBranch(question.line)
+                }
+            }
+        }
+        changed()
+        event(ProposalTexts.applyHeld(pr))
     }
 
     // A workflow change that the gh login can't push: the card says so while the panel is open,

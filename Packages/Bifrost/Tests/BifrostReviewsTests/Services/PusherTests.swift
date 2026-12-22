@@ -79,7 +79,7 @@ extension PusherTests.Pushes {
     // The other person changed another part of the same file. git could merge that, but nobody has
     // looked at the two together, so nothing goes.
     @Test func aPushToTheSameFilePushesNothing() async throws {
-        func text(_ line: Int = 0, _ new: String = "") -> String {
+        func text(_ line: Int? = nil, _ new: String = "") -> String {
             (1...30).map { $0 == line ? "\(new)\n" : "line \($0)\n" }.joined()
         }
         let f = try await PushTestRepo.make(files: ["b.txt": text()])
@@ -375,7 +375,9 @@ extension PusherTests.Refusals {
     }
 
     // Bifrost quits while git reads the config of origin for the checks of the target: the push
-    // stays sending, no refusal drops the outbox, and the next start pushes the fix.
+    // stays sending and no refusal drops the outbox. The next start doesn't find the fix on the
+    // branch, and nothing says whether it was ever there, so it pushes nothing, the row says so,
+    // and a click pushes the fix.
     @MainActor
     @Test func aQuitDuringTheTargetChecksKeepsThePush() async throws {
         let quit = Mutex<Task<Void, Never>?>(nil)
@@ -410,6 +412,15 @@ extension PusherTests.Refusals {
             clock: GapClock(), now: { Rows.now }, viewer: { WritesData.viewer },
             eventLine: { _ in })
         await restarted.resume(f.pr)
+        #expect(try await repo.branch() == repo.head && repo.runner.pushes.isEmpty)
+        #expect(f.written.isEmpty && f.state?.round == nil)
+        #expect(
+            f.state?.lastError
+                == RoundFailure.pushFailed(.unknown("")).message(for: .request))
+        let waiting = try #require(f.state?.outbox)
+        #expect(waiting.posts.map(\.state) == [.done, .sending, .todo, .todo])
+
+        try await restarted.run(waiting, for: f.pr)
         let fix = try await repo.branch()
         #expect(fix != repo.head && repo.runner.pushes.count == 1)
         #expect(f.written.first == .replyToThread(thread: item, body: "Fixed by \(fix.short)"))
