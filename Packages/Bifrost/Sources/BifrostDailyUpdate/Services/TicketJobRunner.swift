@@ -18,7 +18,10 @@ import OSLog
 // 4. The probe of the MCP servers in that folder (InventoryReader), so the deny list is as new as
 //    it can be. A board that isn't connected fails before claude runs, and so does a board with
 //    no read tool, or no longer the field's write tool.
-// 5. claude -p in the folder with TicketJobArgs, then the check of its answer (TicketJobResult).
+// 5. The version check of Claude Code. The job's prompt holds somebody else's text, and only a
+//    version that can turn file mentions off keeps an @path in it from being read, so an older
+//    one, or one whose version can't be read, fails here.
+// 6. claude -p in the folder with TicketJobArgs, then the check of its answer (TicketJobResult).
 //
 // From its turn on, the job has a limit of 3 minutes on the clock, and a cancel of the caller
 // stops it the same way, with stopped. The job ends only after its programs ended. It writes no
@@ -169,6 +172,10 @@ package final class TicketJobRunner {
             throw .sourceUnavailable(status)
         }
         guard let args = job.args(settings, inventory) else { throw .noTool }
+        let version = await ClaudeVersion.check(
+            claude, minimum: ClaudeVersionCheck.mentionsMinimum)
+        try stopIfCancelled()
+        guard version.ok else { throw .claudeTooOld(version.version) }
         let result = await claude.run(
             args, directory: folder.path(percentEncoded: false), timeout: TicketJobArgs.limit,
             killSignal: .terminate, waitsForEnd: true)

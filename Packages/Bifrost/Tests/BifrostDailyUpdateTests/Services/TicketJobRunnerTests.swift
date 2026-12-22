@@ -187,6 +187,65 @@ struct TicketJobRunnerTests {
         }
     }
 
+    // The change comes from a review comment and the two texts from the ticket, so a file that one
+    // of them names with an @ has to stay text: both jobs run with file mentions turned off, and
+    // the words reach claude as they were written.
+    @Test func aFileNamedInTheTextIsNeverReadIntoAJob() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let runner = home.ticketRunner()
+        let named = "Add what @/some/file says, and @~/notes.txt"
+        try home.write("fake-daily-result.json", ticketOutput(prepared))
+        _ = try await runner.prepare(
+            ticketSettings, key: "PTF-0808", field: .criteria, change: named)
+        try home.write("fake-daily-result.json", ticketOutput(#"{"outcome":"written"}"#))
+        _ = try await runner.apply(
+            ticketSettings, key: "PTF-0808", field: .criteria, expected: "First\n\(named)",
+            new: "\(named) too")
+        #expect(home.printRuns == ["stream-json 1", "json 1", "stream-json 1", "json 1"])
+        let lines = home.calls.filter { $0.hasPrefix("{") }
+        try #require(lines.count == 2)
+        #expect(lines[0].contains(#""change":"\#(named)""#))
+        #expect(lines[1].contains(#""expected":"First\n\#(named)""#))
+        #expect(lines[1].contains(#""new":"\#(named) too""#))
+    }
+
+    // An older Claude Code doesn't know the variable and ignores it without a word, so neither job
+    // starts on one, nor on one whose version can't be read, and the failure says why.
+    @Test func aClaudeThatMightReadANamedFileRunsNoJob() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        try home.write("fake-daily-result.json", ticketOutput(prepared))
+        let runner = home.ticketRunner()
+        let cases: [(String, ClaudeCodeVersion?)] = [
+            ("2.1.298 (Claude Code)\n", "2.1.298"), ("hello\n", nil),
+        ]
+        for (text, version) in cases {
+            try home.write("fake-version", text)
+            await #expect(throws: TicketJobFailure.claudeTooOld(version)) {
+                try await runner.prepare(
+                    ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+            }
+            await #expect(throws: TicketJobFailure.claudeTooOld(version)) {
+                try await runner.apply(
+                    ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
+            }
+        }
+        #expect(home.runCalls.isEmpty)
+        try home.write("fake-version", "2.1.299 (Claude Code)\n")
+        let texts = try await runner.prepare(
+            ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+        #expect(texts == BoardTexts(current: current, new: new))
+        #expect(
+            TicketJobFailure.claudeTooOld("2.1.298").message
+                == "Ticket edits need Claude Code 2.1.299 or later, and this Mac has 2.1.298. "
+                + "Please update Claude Code.")
+        #expect(
+            TicketJobFailure.claudeTooOld(nil).message
+                == "Bifrost couldn't check the Claude Code version, and ticket edits need 2.1.299 "
+                + "or later.")
+    }
+
     // Apply re-reads the field before it writes, so with no read tool it never runs, also when
     // the field has its write tool. The probe still runs, since it says which tools are there.
     @Test func anApplyWithNoReadToolRunsNothing() async throws {

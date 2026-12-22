@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostLive
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
@@ -22,6 +21,10 @@ private func check(
 struct ClaudeVersionTests {
     @Test func theLiveMinimumIs2_1_290() {
         #expect(ClaudeVersionCheck.liveMinimum == "2.1.290")
+    }
+
+    @Test func theMentionsMinimumIs2_1_299() {
+        #expect(ClaudeVersionCheck.mentionsMinimum == "2.1.299")
     }
 
     @Test func theCheckRunsVersionWithA5SecondLimit() async {

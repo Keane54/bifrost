@@ -2215,6 +2215,14 @@ built-in tool, only the named board tools allowed by their full names, every oth
 probe found denied by its full name, and a fixed prompt that ends with one line of JSON holding the
 values.
 
+Those values are somebody else's words: the change came out of a review comment, and the texts are
+the ticket's own. Claude Code would open any file they name with an `@`, so both jobs run with file
+mentions turned off, as every `claude -p` of Bifrost does ("Running claude" in `process.md`), and
+their settings deny reading any file as a second layer behind that. Turning mentions off needs
+Claude Code 2.1.299 or later (`ClaudeVersionCheck.mentionsMinimum`), and an older one ignores the
+switch without saying so. Each job therefore checks `claude --version` just before its run, and on
+an older version, or one it can't read, it doesn't start and the Event log says why.
+
 The prepare job gets only the board's read tools, the same ones the daily update's run may call.
 Its JSON carries the key, the field and the change the session described, and it answers with the
 field's whole text now and its whole new text with the change made, writing nothing.

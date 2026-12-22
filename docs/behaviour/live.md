@@ -16,12 +16,12 @@ socket is `<test home>/.bifrost/live.sock`.
 
 The code is in `BifrostLive/Model` (`LiveLine.swift`, `HTTPRequestParser.swift`,
 `PluginText.swift`, `LiveNotice.swift`), `BifrostLive/Services` (`LiveServer.swift`,
-`LiveControl.swift`, `LiveLog.swift`, `ClaudeVersion.swift`, `PluginCLI.swift`, `SerialLock.swift`,
-`LiveRetry.swift`) and `BifrostFoundation/Services` (`UnixSocketListener.swift`,
-`SocketProbe.swift`). The Settings section, the model behind it and the Setup dialog are in
-`BifrostSettings/UI` (`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the
-native app deliberately differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md`
-explains how and why.
+`LiveControl.swift`, `LiveLog.swift`, `PluginCLI.swift`, `SerialLock.swift`, `LiveRetry.swift`),
+`BifrostSessions/Services` (`ClaudeVersion.swift`, which the ticket jobs use as well) and
+`BifrostFoundation/Services` (`UnixSocketListener.swift`, `SocketProbe.swift`). The Settings
+section, the model behind it and the Setup dialog are in `BifrostSettings/UI`
+(`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the native app deliberately
+differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md` explains how and why.
 
 Further down, "Settings > Live details" covers what you see and press in Settings, "The warning
 dot" covers the small square on the Settings button when something needs attention, and "The

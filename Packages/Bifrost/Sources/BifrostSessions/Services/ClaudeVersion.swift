@@ -1,5 +1,4 @@
 import BifrostFoundation
-import BifrostSessions
 import Foundation
 
 // The result of the version check of Claude Code.
@@ -9,6 +8,10 @@ package struct ClaudeVersionCheck: Sendable, Equatable {
     package static let appMinimum: ClaudeCodeVersion = "2.1.281"
     // Live details needs this version of Claude Code or a later version.
     package static let liveMinimum: ClaudeCodeVersion = "2.1.290"
+    // The first version that knows the variable of ClaudeRunner.printEnvironment, by Claude
+    // Code's documentation. An older one ignores it without a word, so a print run with somebody
+    // else's text in its prompt needs this version or a later one.
+    package static let mentionsMinimum: ClaudeCodeVersion = "2.1.299"
 
     // The version that claude gave, or nil when the run failed or its output has no version.
     package var version: ClaudeCodeVersion?

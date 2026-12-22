@@ -290,6 +290,10 @@ Then Bifrost runs `claude -p` in the run folder, with no input on stdin and thes
 | `--settings` | `{"disableAllHooks":true}` |
 | `--model` | The model of the settings, only when it isn't the Claude Code default |
 
+The run and the probe get the environment of every print run, which turns file mentions off
+("Running claude" in `process.md`). Neither prompt holds anybody else's text, as the PRs and the
+board only reach Claude through `input.json` and the board's tools, so this is a safeguard.
+
 The prompt comes last: `/bifrost-daily-update bifrost-input=<path of input.json>`. Both folders are
 real paths with no links, so the read rules match what Claude reads.
 

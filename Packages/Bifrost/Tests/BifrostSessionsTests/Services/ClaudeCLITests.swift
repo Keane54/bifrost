@@ -28,6 +28,29 @@ struct ClaudeRunnerTests {
         #expect(runner.commands.first?.environment == ["PATH": "/login"])
     }
 
+    // A print run never reads the files that an @path in its prompt names. Every other command
+    // keeps the env as it is, since it can start the background service that hands its env to the
+    // user's own sessions. The clean takes the variable out of the base env, whatever it says.
+    @Test func onlyAPrintRunTurnsFileMentionsOff() async {
+        let runner = FakeRunner(ok)
+        let claude = ClaudeRunner(
+            path: "/c",
+            baseEnvironment: ["PATH": "/login", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "0"],
+            runner: runner)
+        _ = await claude.run(["-p", "--output-format", "json", "Hello"])
+        _ = await claude.run(["-p"], extraEnvironment: ["CLAUDE_CODE_OTHER": "1"])
+        let others = [
+            ["agents", "--json"], ["--bg", "--name", "x", "-p"], ["attach", "abcd1234"],
+            ["plugin", "list", "--json"], ["--version"], [],
+        ]
+        for arguments in others { _ = await claude.run(arguments) }
+        let off = ["PATH": "/login", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"]
+        #expect(
+            runner.commands.map(\.environment)
+                == [off, off.merging(["CLAUDE_CODE_OTHER": "1"]) { $1 }]
+                + others.map { _ in ["PATH": "/login"] })
+    }
+
     @Test
     func argumentsAndFolder() async {
         let runner = FakeRunner(ok)

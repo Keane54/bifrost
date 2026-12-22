@@ -91,6 +91,8 @@
 # - With the format json (the run of the drafts), the fake prints the file fake-daily-result.json
 #   of the test home: the JSON output of the run. When the file fake-daily-hang is in the test
 #   home, the fake first writes its pid to fake-daily-pid and waits in the same way.
+# Each print run adds one line to claude-print-env.log in the test home: its format and the value
+# of CLAUDE_CODE_DISABLE_FILE_MENTIONS, or "unset".
 # With no such file, the fake exits 1. A print run must have --no-session-persistence, because
 # a real run with no such flag saves a session under ~/.claude/projects: with no flag, the fake
 # exits 1 with no answer.
@@ -152,7 +154,11 @@ fi
 home=$BIFROST_TEST_HOME
 agents="$home/fake-agents.json"
 
-printf '%s\n' "$*" >>"$home/claude-calls.log"
+# One write for the whole call, by cat: the printf of the shell writes a prompt line by line, so the
+# lines of two calls at the same time could mix.
+/bin/cat >>"$home/claude-calls.log" <<CALL
+$*
+CALL
 
 # A run with no arguments: the trust terminal of Reviews. The fake prints the one line
 # "FAKE TRUST", adds its real current folder to trust.log in the test home, and then adds each
@@ -211,6 +217,7 @@ if [ "${1:-}" = -p ] && [ "${2:-}" = --output-format ]; then
         echo 'fake claude: a print run with no --no-session-persistence' >&2
         exit 1
     fi
+    echo "${3:-} ${CLAUDE_CODE_DISABLE_FILE_MENTIONS:-unset}" >>"$home/claude-print-env.log"
     case "${3:-}" in
         stream-json)
             if [ ! -f "$home/fake-mcp-init.json" ]; then

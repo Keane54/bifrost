@@ -181,6 +181,14 @@ and which environment to run it in.
 
 - Each claude run gets the child environment made from the login environment, and never gets
   input, because claude adds piped stdin to its prompt.
+- A print run (`claude -p`: the daily update, its probe, the ticket jobs and the module jobs) also
+  gets `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`, on top of the clean environment. Claude Code opens
+  every file that an `@path` in a prompt names, anywhere on the Mac, with no tool call and without
+  asking, so without it a review comment or a ticket could pull a file of yours into a run that
+  nobody is watching. `ClaudeRunner` adds it to every run whose arguments start with `-p`, so a new
+  one can't forget it. No other command gets it, because any of them can start the background
+  service of Claude Code, which hands its own environment to your sessions, and there your
+  mentions have to keep working.
 - `listAgents` runs `claude agents --json`, with `--all` only when asked, and a 10 s limit. A run
   that doesn't succeed gives its trimmed stderr as the error, or, when stderr is empty, a text for
   how it ended (for example `claude stopped with code <n>.`).

@@ -72,6 +72,14 @@ final class RunHome {
             .map(String.init)
     }
 
+    // Each print run of the fake claude: its output format, and the value it got of the variable
+    // that turns file mentions off, or "unset".
+    var printRuns: [String] {
+        let text = FileManager.default.contents(atPath: folder.appending("claude-print-env.log"))
+        return String(decoding: text ?? Data(), as: UTF8.self).split(separator: "\n")
+            .map(String.init)
+    }
+
     // The calls of the run of the drafts, and of the ticket jobs. A prompt with a line break goes
     // on over the next lines of the log.
     var runCalls: [String] { calls.filter { $0.hasPrefix("-p --output-format json ") } }
