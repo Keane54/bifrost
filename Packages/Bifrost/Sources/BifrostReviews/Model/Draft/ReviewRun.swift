@@ -68,7 +68,8 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
     package let id: String
     // The commit the agent reviewed. The place of each finding is on it.
     package let commit: CommitID
-    // The base at that moment. Nothing reads it yet. nil when the round didn't have it.
+    // The base at that moment, which an approval needs (ApproveGuard.isWhole). nil when the round
+    // didn't have it.
     package let base: ReviewedBase?
     package let at: Date
     package let verdict: Recommendation

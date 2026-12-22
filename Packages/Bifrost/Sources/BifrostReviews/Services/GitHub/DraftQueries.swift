@@ -48,6 +48,9 @@ package enum DraftQueries {
         """
     }
 
+    // How many of your own reviews one read gives.
+    nonisolated static let ownReviewsLimit = 20
+
     // The latest finished reviews of the viewer on the PR, with all that Bifrost compares.
     static let ownReviewsText = """
         query OwnReviews($owner: String!, $repo: String!, $number: Int!, $login: String!) {
@@ -55,7 +58,7 @@ package enum DraftQueries {
             pullRequest(number: $number) {
               reviews(
                 author: $login, states: [COMMENTED, APPROVED, CHANGES_REQUESTED, DISMISSED],
-                last: 20
+                last: \(ownReviewsLimit)
               ) {
                 nodes {
                   id state submittedAt body commit { oid }

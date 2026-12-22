@@ -65,6 +65,8 @@ final class DraftPanelFixture {
     let userComment: NodeID
     // The branch the PR was for at the review.
     var target: String? = "main"
+    // False when a test saves the results itself.
+    private let savesRuns: Bool
     // The To review row of the PR in the snapshot.
     var row: ReviewRow
 
@@ -77,6 +79,7 @@ final class DraftPanelFixture {
     {
         UITestApp.prepare()
         folder = try TemporaryFolder()
+        savesRuns = saved == nil
         let layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
         if let saved {
@@ -226,7 +229,11 @@ final class DraftPanelFixture {
         await setMark(mark, on: pr ?? self.pr)
     }
 
+    // The mark, with the result of its round beside it unless savesRuns is false.
     private func setMark(_ mark: RecommendationMark, on pr: PRKey) async {
+        if savesRuns, mark.reviewID == nil {
+            #expect(await store.files.save(pr) { $0.keepResult(of: mark) })
+        }
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.recommendation = mark

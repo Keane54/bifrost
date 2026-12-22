@@ -159,8 +159,12 @@ final class FlowFixture {
         await pollAnswered(after: ReviewWrites.settleTime)
     }
 
-    func setMark(_ mark: RecommendationMark?) async {
+    // The mark a round leaves, with its result beside it unless the test says otherwise.
+    func setMark(_ mark: RecommendationMark?, run: Bool = true) async {
         let pr = pr
+        if run, let mark, mark.reviewID == nil {
+            #expect(await store.files.save(pr) { $0.keepResult(of: mark) })
+        }
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.recommendation = mark
@@ -260,7 +264,7 @@ final class FlowFixture {
     nonisolated static func run(_ mark: RecommendationMark, ticked: Set<Int>, summary: String = "")
         -> ReviewRun
     {
-        var run = ReviewRun(mark)
+        var run = ReviewRun.of(mark)
         for index in run.findings.indices {
             run.findings[index].state = ticked.contains(index) ? .included : .open
         }
@@ -280,9 +284,9 @@ final class FlowFixture {
 
     // Bifrost quits and starts again: the store closes, and new services open the same folder.
     // GitHub has no answer yet.
-    func restart() async throws -> FlowFixture {
+    func restart(git: (any CommandRunner)? = nil) async throws -> FlowFixture {
         await ended(store.close())
-        return try await FlowFixture(earlier: folder)
+        return try await FlowFixture(earlier: folder, git: git)
     }
 
     // The same, but one field of the saved run of the PR now has a form this Bifrost doesn't know,

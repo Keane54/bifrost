@@ -494,9 +494,11 @@ struct ReviewFindingsPanelTests {
     }
 
     // No answer came for a Comment, and GitHub has a new review of the user's that isn't the same.
-    // The strip says so, also while the error line of the click still shows, and only its button
-    // opens the form again.
-    @Test func aReviewThatMayHaveChangedAsksTheUserToCheck() async throws {
+    // The strip says so, also while the error line of the click still shows, and only its two
+    // buttons end the wait: one closes the panel on a review that went, the other opens the form
+    // again. Neither sends anything.
+    @Test(arguments: [false, true])
+    func aReviewThatMayHaveChangedAsksTheUserToCheck(_ isThere: Bool) async throws {
         let f = try await opened()
         let comment = try review(f, .comment, body: Self.minorText, threads: [Self.bugComment])
         f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
@@ -511,10 +513,13 @@ struct ReviewFindingsPanelTests {
         let stop = try #require(f.draft.stopText)
         #expect(stop.text == FindingsRefusal.unclear.message && stop.linksToGitHub)
         #expect(f.draft.isUnclear && !f.draft.canPost)
-        f.draft.checkedOnGitHub(click: UserClick())
-        #expect(!f.draft.isUnclear && f.draft.canPost)
-        #expect(f.draft.stopText == nil && f.draft.error == nil)
-        #expect(f.draft.findings?.ticked == [0, 1, 3] && f.written == [comment])
+        f.draft.checkedOnGitHub(isThere: isThere, click: UserClick())
+        #expect(f.closed.values == (isThere ? [.reviewDraft] : []) && f.written == [comment])
+        if isThere { f.draft.openFindings(f.pr) }
+        #expect(!f.draft.isUnclear && f.draft.stopText == nil && f.draft.error == nil)
+        #expect(
+            f.draft.saved(1).map(FindingsText.state) == (isThere ? "Submitted" : "In your review"))
+        #expect(f.draft.findings?.ticked == (isThere ? [] : [0, 1, 3]))
         await f.end()
     }
 

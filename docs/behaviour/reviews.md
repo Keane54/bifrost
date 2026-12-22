@@ -198,7 +198,9 @@ head, and a comparison with your last review needs it. The merge bases of that m
 of the commit, so they stay with it, also when the target was rewritten. Bifrost makes the ref once
 GitHub has the review, for an approval from the row too, so nothing waits for it and a click that
 was refused, cancelled or cut off leaves none. If it can't be made, for example on a full disk or
-because Bifrost quit in that moment, the comparison shows everything. Git either writes the whole
+because Bifrost quit in that moment, the comparison shows everything. For a review from the Review
+panel, the read that finds it at the next start makes the ref after all, unless a later review of
+yours is there. Git either writes the whole
 ref or none, and if the clone no longer has the commit, git asks GitHub for it by its ID.
 
 A new ref takes the older ones of that PR along. Each time Reviews starts, it also drops the refs of
@@ -2861,14 +2863,17 @@ and never use it, so an unfinished one of another app doesn't hold an approval b
 doesn't say, Bifrost can't tell and doesn't approve. Only an approval asks for all this, so an
 account that may not read it can still comment and request changes.
 
-An approval is also for the branch the review was for. The result keeps its name, and the read
-before the approval compares it with the one the PR has now. If somebody pointed the PR at another
-branch, Bifrost's own dialog says so ("Target changed from *basket-v2* to *main*."), and only its
-Approve sends the approval, which again goes only if the PR is still for that branch. Cancel leaves
-the reason in the error line, with Open on GitHub, and Approve can be clicked again. New commits on
-the same branch are no change, but a branch that was renamed looks the same as another one, so it
-asks as well. A result from Bifrost 1.7 or older has no branch, so its approval asks once which one
-you expect. Comment and Request changes don't ask, as they don't let anything merge.
+An approval also needs a review that surely was of every change. The saved result says which branch
+it was compared with and every merge base of that moment, and an approval only goes with exactly
+one merge base, for the branch the PR has in that last read. With more than one, the diff Claude
+saw starts at just the first and can miss a change. If somebody pointed the PR at another branch,
+its changes may be others. A result from Bifrost 1.7 or older has none of this, and nor does one
+whose file was damaged. In all of these, nothing approves from the row or the panel, and the error
+line says so, with Open on GitHub. Bifrost doesn't ask whether you want to go on, because saying
+yes to a question isn't the same as looking at the new comparison: a new review is the way on, or
+GitHub itself when the branch really has several merge bases. New commits on the same branch are no
+change, but a branch that was renamed looks the same as another one. Comment and Request changes
+still go, as they don't let anything merge.
 
 What's read can still change until GitHub has the approval. That's the time to save the record and
 to start `gh` once more, about a second as a rule, and never more than the 30 seconds `gh` gets.
@@ -2888,7 +2893,7 @@ seen first:
 | --- | --- | --- |
 | Nothing | Approves straight away, with no text | "Approve this pull request on GitHub." |
 | Only nits | Approves straight away, with no text, so the nits aren't posted; See Claude's review in the row menu shows them | "Approve this pull request on GitHub without posting nits." |
-| Only nits, and you ticked one or typed something in the Review panel | Opens the Review panel, and writes nothing, as a plain approval would leave that out | The same |
+| Only nits, and you ticked one or typed something in the Review panel that hasn't gone yet | Opens the Review panel, and writes nothing, as a plain approval would leave that out | The same |
 | Anything above a nit | Opens the Review panel on Claude's findings, and writes nothing | "Check Claude's findings before you approve." |
 | An old Approve draft on GitHub | Opens that draft in the Review panel, and writes nothing | "Check your pending review on GitHub." |
 
@@ -2937,18 +2942,17 @@ panel:
 | GitHub's CI result is for another commit | "GitHub has no CI result for the latest commit yet. Approve when it has passed." |
 | A required check hasn't reported | "CI has passed so far, but the required check deploy hasn't reported yet. Approve when it has passed.", or "CI has passed so far, but 2 required checks haven't reported yet. Approve when they have passed." |
 | Bifrost can't read the CI result | "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, or approve on GitHub." |
-| The review has more than one merge base, so its diff may miss a change | "This branch has more than one merge base, so Bifrost can't be sure it shows every change. Approve it on GitHub." |
+| The review has no merge base or more than one, or was for another branch | "This review may not cover every change for the pull request's current target branch, so Bifrost can't approve it. Start a new review, or approve on GitHub." |
 | You've already approved the head | "You already approved this commit on GitHub." |
 | You have a pending review on GitHub | "You have a pending review on GitHub. Submit or delete it before submitting this one." |
 | A review you sent from the Review panel may have reached GitHub, and nothing has settled it yet | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
-| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Check it on GitHub before you send again." |
+| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Look on GitHub, then say whether it's there." |
 | GitHub refused it | "GitHub didn't accept the approval. The Event log has the details." |
 | GitHub may have saved it | "Bifrost couldn't tell if GitHub saved your approval. Click Refresh to check." |
 
-The reasons about CI, a pending review, the merge bases and a review that isn't the same have an
-**Open on GitHub** link next to them, both here and in the Review panel, as the next step is there.
-More than one merge base only stops an approval. A comment and Request changes still go. A result
-from an older Bifrost has no merge bases saved, so only the question about its target comes up.
+The reasons about CI, a pending review, a review that may not cover every change and one that isn't
+the same have an **Open on GitHub** link next to them, both here and in the Review panel, as the
+next step can be there.
 
 An approval that GitHub may have saved is never sent again by itself: Bifrost polls, and a second
 click reads the PR again first, so it can't approve twice. The same goes for a review that the
@@ -2957,7 +2961,7 @@ Review panel sent and that GitHub may have saved: until a read of your own revie
 its menu, and the buttons of the Review panel are off for that PR. The tip of the greyed-out Approve
 says why, and so does a line above the Review panel's buttons: "Bifrost can't tell whether GitHub
 saved your review, so click Refresh to check." When only you can settle it (see "After a send"), the
-row's buttons work and open the Review panel, which has the button for it. A click that still
+row's buttons work and open the Review panel, which has the buttons for it. A click that still
 reaches a flow by another path sends nothing, says the same and asks for a poll instead. GitHub's
 own words for a refusal go to the Event log with any token hidden.
 
@@ -3125,7 +3129,7 @@ panel's error line, and your ticks and texts stay:
 | The read of the PR failed | "Bifrost couldn't load this pull request from GitHub, so the review wasn't sent." and gh's reason |
 | GitHub refused it | "GitHub rejected the review, check the Event log for details." |
 | GitHub may have saved it | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
-| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Check it on GitHub before you send again." |
+| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Look on GitHub, then say whether it's there." |
 | GitHub saved something else than you sent | "Your review was submitted, but it differs from your draft. Check it on GitHub." |
 | gh couldn't send it | "Bifrost couldn't send this review." and gh's reason |
 
@@ -3142,7 +3146,7 @@ commits:
 | You have a pending review on GitHub | "Pending review on GitHub. Submit or delete it before submitting this one.", with Open on GitHub |
 | The PR has new commits | "This pull request has changed since this review, so you'll need a new review before sending." |
 | A review of the PR may have reached GitHub | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
-| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Check it on GitHub before you send again.", with Open on GitHub and I've checked |
+| The same, but GitHub has a new review of yours that isn't what you sent | "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost can't tell whether yours went. Look on GitHub, then say whether it's there.", with Open on GitHub, It's there and It isn't there |
 | Your review is there, but Bifrost couldn't read it back yet | "Your review was submitted, but Bifrost hasn't checked it on GitHub yet. Click Refresh to check." |
 | Your review is there, but not as you sent it | "Your review was submitted, but it differs from your draft. Check it on GitHub.", with Open on GitHub |
 | A round runs, a newer result came, or the row changed | "You can't send this review right now, its row in the Reviews panel shows why." |
@@ -3185,10 +3189,17 @@ nothing.
 
 One that's new on that commit but holds something else may still be yours, with a word fixed or a
 comment deleted on GitHub since. No read can tell, so the wait then never ends by itself, not even
-when that review goes again. The panel says so, with **Open on GitHub** and **I've checked**. Only
-I've checked opens the form again, with everything still in it, and it sends nothing. A later read
-that does find the review as it was sent settles it as well. An answer of yours in a thread doesn't
-count, though GitHub keeps a review for each of those too.
+when that review goes again. The same goes when you've written so many reviews since that the one
+you sent can be behind them, because Bifrost reads your latest 20 and an answer in a thread is one
+too. The panel says so, with **Open on GitHub**, **It's there** and **It isn't there**, and neither
+of those two sends anything. It's there closes the panel and marks what went as Submitted, just
+like a read that finds the review, so it can't go again. It isn't there opens the form with
+everything still in it. A later read that does find the review as it was sent settles it as well.
+An answer in a thread doesn't count as a review that may be yours, though.
+
+When a read finds the review but Bifrost can't read the result it came from, as after going back to
+an older version, it can't mark there what went. It then keeps the record with the review's ID,
+which holds nothing else back, and a Bifrost that can read the result marks it.
 
 ##### Opening it again
 

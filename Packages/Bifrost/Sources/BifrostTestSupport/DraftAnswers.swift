@@ -248,3 +248,31 @@ package enum DraftAnswers {
         return (try? encoder.encode(value)) ?? Data()
     }
 }
+
+extension ReviewRun {
+    // The result a round leaves with the mark, whole: compared with the target of the mark from one
+    // merge base. A mark without a target gives one without a base.
+    package static func of(_ mark: RecommendationMark) -> ReviewRun {
+        of(mark, base: mark.target.map { ReviewedBase(branch: $0, mergeBases: [mark.headSHA]) })
+    }
+
+    package static func of(_ mark: RecommendationMark, base: ReviewedBase?) -> ReviewRun {
+        ReviewRun(
+            ReviewOutcome(
+                recommendation: mark.value, reason: mark.why, note: mark.note, summary: "",
+                findings: mark.findings),
+            id: ReviewRun(mark).id, commit: mark.headSHA, at: mark.at, diff: "", base: base)
+    }
+}
+
+extension SavedReview {
+    // Save the whole result of the mark, unless it's here with what a test did to it.
+    package mutating func keepResult(of mark: RecommendationMark) {
+        let run = ReviewRun.of(mark)
+        let isHere = runs.contains {
+            $0.id == run.id && $0.base == run.base
+                && $0.findings.map(\.finding) == run.findings.map(\.finding)
+        }
+        if !isHere { keep(run) }
+    }
+}

@@ -133,7 +133,7 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
             "Bifrost can't tell whether GitHub saved your review, so click Refresh to check."
         case .unclear:
             "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost "
-                + "can't tell whether yours went. Check it on GitHub before you send again."
+                + "can't tell whether yours went. Look on GitHub, then say whether it's there."
         case .differs:
             "Your review was submitted, but it differs from your draft. Check it on GitHub."
         case .notSent(let error): "Bifrost couldn't send this review. \(error.message)"

@@ -13,11 +13,10 @@ import Testing
 @Suite("the Approve button", .testTimeLimit)
 struct ApproveFlowTests {
     private func approve(
-        _ f: FlowFixture, panel: PanelApproval? = nil, target: String? = nil
+        _ f: FlowFixture, panel: PanelApproval? = nil
     ) async -> ApproveRefusal? {
         do throws(ApproveRefusal) {
-            try await f.approver.approve(
-                f.pr, panel: panel, target: target, click: UserClick())
+            try await f.approver.approve(f.pr, panel: panel, click: UserClick())
             return nil
         } catch {
             return error
@@ -149,42 +148,9 @@ struct ApproveFlowTests {
         await f.end()
     }
 
-    // The PR was pointed at another branch after the review, or the review is from an older Bifrost
-    // that didn't save the branch. Nothing goes, from the row or from the panel, until the user
-    // confirmed the branch of now, and then only while it's still that one.
-    @Test(arguments: ["basket-v2", nil], [false, true])
-    func anApprovalNeedsTheTargetOfTheReview(_ target: String?, _ panel: Bool) async throws {
-        let f = try await FlowFixture()
-        f.answerFresh(pending: .some(nil))
-        var mark = f.findingsMark()
-        mark.target = target
-        await f.setMark(mark)
-        let post = panel ? PanelApproval(mark: mark, run: ReviewRun(mark)) : nil
-        let refusal: ApproveRefusal =
-            target.map { .targetChanged(from: $0, to: "main") } ?? .targetUnknown("main")
-        #expect(await approve(f, panel: post) == refusal)
-        #expect(await approve(f, panel: post) == refusal)
-        #expect(
-            await approve(f, panel: post, target: "release")
-                == .targetChanged(from: "release", to: "main"))
-        #expect(f.written.isEmpty && f.store.files[f.pr].submission == nil)
-        let fresh = FreshPR(
-            account: FlowFixture.viewer, id: try ReviewData.node("PR_node7"),
-            url: f.pr.webURL.absoluteString, author: "user-a", headSHA: f.head, target: "main",
-            checks: HeadChecks(rollup: .passed, onHead: true), toCome: .none)
-        #expect(ApproveGuard.write(fresh, pr: f.pr, mark: mark, click: UserClick()) == nil)
-        let write = try #require(
-            ApproveGuard.write(
-                fresh, pr: f.pr, mark: mark, panel: post, confirmed: "main", click: UserClick()))
-        f.answerWrite(write, state: "APPROVED")
-        #expect(await approve(f, panel: post, target: "main") == nil)
-        #expect(f.written == [write])
-        await f.end()
-    }
-
     // A review of 1.7, which only had state.json, and one of the first build with a file per PR,
-    // whose run had no base yet, still open with all that's in them. Their approval asks for the
-    // branch once.
+    // whose run had no base yet, still open with all that's in them, and a comment goes. Nothing
+    // says what they were compared with, so they don't approve.
     @Test(arguments: [false, true])
     func aReviewOfAnEarlierBuildStillOpens(_ hasFile: Bool) async throws {
         let folder = try TemporaryFolder()
@@ -231,28 +197,12 @@ struct ApproveFlowTests {
         #expect(flow.run?.findings.map(\.current.body) == [hasFile ? "My point." : "A point."])
         var refusal: FindingsRefusal?
         do { try await flow.approve(click: UserClick()) } catch { refusal = error }
-        #expect(refusal == .approveRefused(.targetUnknown("main")) && f.written.isEmpty)
-        let write = try f.write(of: flow, .approve)
+        #expect(refusal == .approveRefused(.notWhole) && f.written.isEmpty)
+        let write = try f.write(of: flow, .comment)
         try f.answerReview(write)
-        try await flow.approve(target: "main", click: UserClick())
+        try await flow.send(.comment, click: UserClick())
         #expect(f.written == [write])
         await f.end()
-    }
-
-    @Test func aRefusalAboutTheTargetSaysWhichOne() throws {
-        let changed = ApproveRefusal.targetChanged(from: "basket-v2", to: "main")
-        #expect(
-            changed.message
-                == "Target changed from basket-v2 to main. Look at the pull request as it is now, "
-                + "then approve again.")
-        #expect(changed.linksToGitHub && ApproveRefusal.targetUnknown("main").linksToGitHub)
-        let question = try #require(changed.targetQuestion)
-        #expect(question.target == "main" && question.text.confirm == "Approve")
-        #expect(question.text.title == "Target changed from basket-v2 to main.")
-        #expect(
-            ApproveRefusal.targetUnknown("main").targetQuestion?.text.title
-                == "Approve this pull request for main?")
-        #expect(ApproveRefusal.ciRunning.targetQuestion == nil)
     }
 
     // Other apps open a suite on each commit and may never report on it, so theirs says nothing.
@@ -389,7 +339,7 @@ struct ApproveFlowTests {
         await f.setMark(mark)
         f.answerFresh()
         #expect(await approve(f) == .notSuggested)
-        let panel = PanelApproval(mark: mark, run: ReviewRun(mark))
+        let panel = PanelApproval(mark: mark, run: .of(mark))
         #expect(await approve(f, panel: panel) == .notSuggested)
         #expect(f.github.calls.isEmpty && f.polls.values.isEmpty)
         #expect(f.writes.progress(f.pr) == nil)
@@ -798,35 +748,88 @@ struct ApproveFlowTests {
         await f.end()
     }
 
-    // With more than one merge base the agent saw a diff from only one of them, so nothing
-    // approves, from the row or from the panel. A comment still goes.
-    @Test func moreThanOneMergeBaseStopsAnApprovalOnly() async throws {
+    // What the saved result of the row can say about the comparison it came from.
+    enum Compared: CaseIterable {
+        case noResult, noBase, unreadBase, noMergeBase, twoMergeBases, anotherTarget, whole
+    }
+
+    // An approval needs the whole comparison: exactly one merge base, for the branch the PR is for
+    // now. With anything else nothing approves, from the row or from the panel, and both say the
+    // same. A comment still goes.
+    @Test(arguments: Compared.allCases)
+    func anApprovalNeedsTheWholeComparison(_ compared: Compared) async throws {
         let f = try await FlowFixture()
-        let bases = [try ReviewData.commit(ReviewData.oldHex), f.head]
-        let outcome = ReviewOutcome(
-            recommendation: .approve, reason: "why", note: "", summary: "Looks good.",
-            findings: [])
-        for count in [1, 2] {
-            let run = ReviewRun(
-                outcome, id: "round-\(count)", commit: f.head, at: Rows.at(Double(count)), diff: "",
-                base: ReviewedBase(branch: "main", mergeBases: Array(bases.prefix(count))))
-            #expect(await f.store.files.save(f.pr) { $0.add(run) })
-            let mark = RecommendationMark(
-                value: .approve, why: "why", headSHA: f.head, reviewID: nil, at: run.at,
-                target: "main")
-            await f.setMark(mark)
-            f.answerFresh(ci: "FAILURE", pending: .some(nil))
-            let row = await approve(f)
-            let panel = await approve(f, panel: PanelApproval(mark: mark, run: run))
-            #expect(row == panel && row == (count == 1 ? .ciFailing : .severalMergeBases))
-            #expect(row?.linksToGitHub == true)
+        let mark = f.findingsMark()
+        let bases = [f.head, try ReviewData.commit(ReviewData.oldHex)]
+        func run(_ branch: String, _ count: Int) -> ReviewRun {
+            .of(mark, base: ReviewedBase(branch: branch, mergeBases: Array(bases.prefix(count))))
         }
+        let saved: ReviewRun? =
+            switch compared {
+            case .noResult: nil
+            case .noBase: .of(mark, base: nil)
+            case .unreadBase:
+                try {
+                    var fields = try #require(run("main", 1).json.object)
+                    fields["base"] = ["branch": "main", "mergeBases": ["x"]]
+                    return ReviewRun(.object(fields))
+                }()
+            case .noMergeBase: run("main", 0)
+            case .twoMergeBases: run("main", 2)
+            case .anotherTarget: run("basket-v2", 1)
+            case .whole: run("main", 1)
+            }
+        #expect((saved == nil) == (compared == .noResult))
+        if let saved { #expect(await f.store.files.save(f.pr) { $0.add(saved) }) }
+        await f.setMark(mark, run: false)
+        f.answerFresh(pending: .some(nil))
+        let plain = GitHubWrite.approveCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
+        f.answerWrite(plain, state: "APPROVED")
+        var shown = saved ?? ReviewRun(mark)
+        for index in shown.findings.indices { shown.findings[index].state = .open }
+        let row = await approve(f)
+        let panel = await approve(f, panel: PanelApproval(mark: mark, run: shown))
+        if compared == .whole {
+            #expect(row == nil && panel == nil && f.written == [plain, plain])
+        } else {
+            let text =
+                "This review may not cover every change for the pull request's current target "
+                + "branch, so Bifrost can't approve it. Start a new review, or approve on GitHub."
+            #expect(row?.message == text && row == panel && row?.linksToGitHub == true)
+            #expect(f.written.isEmpty && f.store.files[f.pr].submission == nil)
+            let flow = f.findingsFlow()
+            try flow.open(f.pr)
+            let comment = try f.write(of: flow, .comment)
+            try f.answerReview(comment)
+            try await flow.send(.comment, click: UserClick())
+            #expect(f.written == [comment])
+        }
+        await f.end()
+    }
+
+    // A nit and a summary that already went leave nothing to send from the panel, whose form is
+    // shut then, so the row approves, also while GitHub's copy differs. What went stays shut.
+    @Test func whatAlreadyWentDoesNotStopTheRow() async throws {
+        let f = try await FlowFixture()
+        var mark = f.findingsMark()
+        mark.findings = [FlowFixture.findings[3]]
+        await f.setMark(mark)
+        f.answerFresh(pending: .some(nil))
         let flow = f.findingsFlow()
         try flow.open(f.pr)
+        flow.ticked = [0]
+        flow.summary = "Mine."
         let comment = try f.write(of: flow, .comment)
-        try f.answerReview(comment)
-        try await flow.send(.comment, click: UserClick())
-        #expect(f.written == [comment])
+        try f.answerReview(comment) { $0.body = "Changed." }
+        await #expect(throws: FindingsRefusal.differs) {
+            try await flow.send(.comment, click: UserClick())
+        }
+        let plain = GitHubWrite.approveCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
+        f.answerWrite(plain, state: "APPROVED")
+        #expect(await approve(f) == nil)
+        #expect(f.written == [comment, plain] && flow.submitted != nil && !flow.canEdit)
         await f.end()
     }
 
@@ -845,7 +848,7 @@ struct ApproveFlowTests {
             (false, { $0.findings[0].state = .dismissed }), (false, { _ in }),
         ]
         for (stops, change) in changes {
-            var run = ReviewRun(mark)
+            var run = ReviewRun.of(mark)
             change(&run)
             f.store.files.type(f.pr) { $0.keep(run) }
             #expect(await approve(f) == (stops ? .hasMoreToSend : .ciFailing))

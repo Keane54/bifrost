@@ -164,9 +164,9 @@ package final class FindingsFlow {
         return writes.waitsForPoll(pr)
     }
 
-    // The user looked at the review on GitHub that may be the one of the form (ReviewWrites).
-    package func checked(click: UserClick) {
-        if let pr { writes.checkedByUser(pr, click: click) }
+    // The user looked on GitHub and says whether the review of the form is there (ReviewWrites).
+    package func checked(isThere: Bool, click: UserClick) {
+        if let pr { writes.checkedByUser(pr, isThere: isThere, click: click) }
     }
 
     // The review of this form that GitHub has, but that differs from what was sent or couldn't be
@@ -190,8 +190,8 @@ package final class FindingsFlow {
     }
 
     // Approve with the ticked findings and the summary. With neither it is a plain approval with no
-    // text (ApproveFlow). target is the branch the user confirmed after a refusal about it.
-    package func approve(target: String? = nil, click: UserClick) async throws(FindingsRefusal) {
+    // text (ApproveFlow).
+    package func approve(click: UserClick) async throws(FindingsRefusal) {
         try await act { () async throws(FindingsRefusal) in
             let (pr, mark, run, _) = try startWrite(.approve)
             // An approval from the row gets its own text; any other write is still sending.
@@ -199,8 +199,7 @@ package final class FindingsFlow {
             if writes.running.contains(pr) { throw .busy }
             do throws(ApproveRefusal) {
                 try await approver.approve(
-                    pr, panel: PanelApproval(mark: mark, run: run), target: target,
-                    click: click)
+                    pr, panel: PanelApproval(mark: mark, run: run), click: click)
             } catch {
                 throw .approveRefused(error)
             }

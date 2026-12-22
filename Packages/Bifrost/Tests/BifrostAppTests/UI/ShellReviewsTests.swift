@@ -1114,13 +1114,11 @@ struct ShellReviewsTests {
         let head = try #require(CommitID(String(repeating: "a", count: 40)))
         let store = try #require(h.parts.store)
         let at = h.wall.date
-        await store.update { state in
-            var prState = state.prs[pr] ?? PRState()
-            prState.recommendation = RecommendationMark(
-                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at,
-                target: "main")
-            state.prs[pr] = prState
-        }
+        let mark = RecommendationMark(
+            value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at,
+            target: "main")
+        #expect(await store.files.save(pr) { $0.keepResult(of: mark) })
+        await store.update { $0.prs[pr, default: PRState()].recommendation = mark }
         h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
         let write = GitHubWrite.approveCommit(
             pr: try #require(NodeID("PR_node7")), commit: head, click: UserClick())
@@ -1158,13 +1156,11 @@ struct ShellReviewsTests {
         let head = try #require(CommitID(String(repeating: "a", count: 40)))
         let store = try #require(h.parts.store)
         let at = h.wall.date
-        await store.update { state in
-            var prState = state.prs[pr] ?? PRState()
-            prState.recommendation = RecommendationMark(
-                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at,
-                target: "main")
-            state.prs[pr] = prState
-        }
+        let mark = RecommendationMark(
+            value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at,
+            target: "main")
+        #expect(await store.files.save(pr) { $0.keepResult(of: mark) })
+        await store.update { $0.prs[pr, default: PRState()].recommendation = mark }
         h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
         let write = GitHubWrite.approveCommit(
             pr: try #require(NodeID("PR_node7")), commit: head, click: UserClick())
@@ -1482,13 +1478,11 @@ struct ShellReviewsTests {
         let head = try #require(CommitID(String(repeating: "a", count: 40)))
         let store = try #require(h.parts.store)
         let now = h.wall.date
-        await store.update { state in
-            var prState = state.prs[pr] ?? PRState()
-            prState.recommendation = RecommendationMark(
-                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: now,
-                target: "main")
-            state.prs[pr] = prState
-        }
+        let mark = RecommendationMark(
+            value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: now,
+            target: "main")
+        #expect(await store.files.save(pr) { $0.keepResult(of: mark) })
+        await store.update { $0.prs[pr, default: PRState()].recommendation = mark }
         h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
         let write = GitHubWrite.approveCommit(
             pr: try #require(NodeID("PR_node7")), commit: head, click: UserClick())
@@ -1532,13 +1526,11 @@ struct ShellReviewsTests {
             kind: .minor, place: FindingPlace(path: "src/a.swift", line: 4, side: .right),
             body: "The retry has no limit.", onDiff: true)
         let nit = Finding(kind: .nit, place: nil, body: "A clearer name helps.", onDiff: false)
-        await store.update { state in
-            var prState = state.prs[pr] ?? PRState()
-            prState.recommendation = RecommendationMark(
-                value: .approve, why: "the retry works", headSHA: head, reviewID: nil, at: at,
-                note: "What the change does.", findings: [minor, nit], target: "main")
-            state.prs[pr] = prState
-        }
+        let mark = RecommendationMark(
+            value: .approve, why: "the retry works", headSHA: head, reviewID: nil, at: at,
+            note: "What the change does.", findings: [minor, nit], target: "main")
+        #expect(await store.files.save(pr) { $0.keepResult(of: mark) })
+        await store.update { $0.prs[pr, default: PRState()].recommendation = mark }
         h.github.answers["poll"] = .success(try Poll.answer([Poll.pr(101, head: head.hex)]))
         h.parts.run(.refresh)
         await h.settle()

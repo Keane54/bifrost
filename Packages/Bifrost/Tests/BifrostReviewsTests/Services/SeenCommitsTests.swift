@@ -246,6 +246,36 @@ struct SeenCommitsTests {
         await f.end()
     }
 
+    // Bifrost can quit between GitHub's answer and the ref. The record of the review is still there
+    // at the next start, so the read that finds it makes the ref, unless a review of yours came
+    // after it: the refs of that one are the ones to keep.
+    @Test(arguments: [false, true])
+    func aRefThatAQuitCutOffIsMadeAtTheNextStart(_ hasNewer: Bool) async throws {
+        let f = try await FlowFixture()
+        await f.setMark(f.findingsMark())
+        f.answerFresh(pending: .some(nil))
+        let flow = f.findingsFlow()
+        try flow.open(f.pr)
+        let write = try f.write(of: flow, .comment)
+        try f.answerReview(write)
+        f.answerOwn([])
+        try await flow.send(.comment, click: UserClick())
+        let steps = Recorder<String>()
+        let next = try await f.restart(git: AnsweringGit(steps))
+        let sent = try #require(DraftAnswers.saved(write, at: Rows.now))
+        var newer = sent
+        newer.id = "PRR_newer"
+        newer.commit = ReviewData.oldHex
+        next.answerOwn(hasNewer ? [sent, newer] : [sent])
+        await next.pollAnswered()
+        await next.seen?.idle()
+        let ref = "refs/bifrost/seen/7/\(next.head.hex)"
+        let made = ["update-ref \(ref) \(next.head.hex)", "for-each-ref refs/bifrost/seen/7/"]
+        #expect(steps.values == (hasNewer ? [] : made))
+        #expect(next.store.files[next.pr].submission == nil)
+        await next.end()
+    }
+
     // A click that's refused, cancelled or cut off before the write makes no ref, so none can pile
     // up.
     @Test(arguments: [false, true]) func aRefusedClickMakesNoRef(_ panel: Bool) async throws {

@@ -93,7 +93,7 @@ struct KeptReviewTextTests {
         await f.setMark(
             RecommendationMark(
                 value: .requestChanges, why: "why", headSHA: f.head, reviewID: nil, at: Rows.now,
-                note: "Note.", findings: outcome.findings))
+                note: "Note.", findings: outcome.findings), run: false)
         let next = try await f.restart()
         #expect(next.store.files[next.pr].runs == [run])
         let flow = next.findingsFlow()
@@ -140,7 +140,7 @@ struct KeptReviewTextTests {
     func aFileBifrostLeavesAloneStopsEverySend(_ later: Bool) async throws {
         let shut: SavedReview.Shut = later ? .later : .unreadable
         var f = try await FlowFixture()
-        await f.setMark(f.findingsMark())
+        await f.setMark(f.findingsMark(), run: false)
         let file = f.layout.reviewFile(f.pr)
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

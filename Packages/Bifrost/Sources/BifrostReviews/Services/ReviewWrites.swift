@@ -176,15 +176,26 @@ package final class ReviewWrites {
     }
 
     // True while only you can end that wait: GitHub has a new review of yours that isn't what was
-    // sent, but may be it.
+    // sent, but may be it, or so many new ones that it can be behind them.
     package func isUnclear(_ pr: PRKey) -> Bool {
         waitsForPoll(pr) && files[pr].submission?.isUnclear == true
     }
 
-    // The user looked at that review on GitHub, so the wait ends and the form opens with all that's
-    // in it. Only a click does this.
-    package func checkedByUser(_ pr: PRKey, click: UserClick) {
-        guard isUnclear(pr) else { return }
+    // The user looked on GitHub, so the wait ends. When the review is there, what went counts as
+    // submitted, as after a read that finds it. When it isn't, the form opens with all that's in
+    // it. Only a click does this, and it sends nothing.
+    package func checkedByUser(_ pr: PRKey, isThere: Bool, click: UserClick) {
+        guard isUnclear(pr), let submission = files[pr].submission else { return }
+        if isThere {
+            files.type(pr) { $0.submitted() }
+            seen?.sent(submission.commit, pr)
+            // A poll shows an approval or a change request, but never a comment.
+            if submission.review?.verdict == .comment {
+                reviewed(pr, ConfirmedReview(.comment, head: submission.commit.hex, at: nil))
+            }
+        }
+        // This also drops a record that submitted keeps for a result this Bifrost can't read. The
+        // form with this click is of a newer result, so no Bifrost offers that one again.
         neverWent(pr)
         progressEnded()
     }
@@ -274,9 +285,12 @@ package final class ReviewWrites {
             return
         }
         if let id = submission.githubID {
-            guard let review = reviews.first(where: { $0.id == id }),
-                let same = review.matches(sent, on: submission.commit)
-            else { return }
+            guard let review = reviews.first(where: { $0.id == id }) else { return }
+            // Bifrost can have quit before it made the ref. One of a later review stays.
+            if reviewedHeads[pr] == nil, reviews.last(where: { !$0.isReply })?.id == id {
+                seen?.sent(submission.commit, pr)
+            }
+            guard let same = review.matches(sent, on: submission.commit) else { return }
             files.type(pr) { if same { $0.submitted() } else { $0.submission?.differs(id) } }
             return
         }
@@ -288,7 +302,11 @@ package final class ReviewWrites {
             let changed = zip(new, matches).contains { review, same in
                 same == false && review.mayBeSent(on: submission.commit)
             }
-            let unclear = submission.isUnclear || changed
+            // The read gives only the latest ones, so when all of them are new, the one that was
+            // sent can be behind them.
+            let reaches =
+                reviews.count < DraftQueries.ownReviewsLimit || new.count < reviews.count
+            let unclear = submission.isUnclear || changed || !reaches
             if matches.contains(nil) || unclear {
                 emptyReads[pr] = nil
                 if unclear { files.type(pr) { $0.submission?.differs(nil) } }
@@ -298,17 +316,27 @@ package final class ReviewWrites {
             return
         }
         emptyReads[pr] = nil
-        files.type(pr) { $0.submitted() }
-        seen?.sent(submission.commit, pr)
         let review = new[found]
-        let request = unsureRequests.removeValue(forKey: pr) ?? requested(pr)
-        if let verdict = review.verdict {
-            let confirmed = ConfirmedReview(
-                verdict, head: submission.commit.hex, at: review.submittedAt)
-            reviewedHeads[pr] = confirmed
-            if let request { confirmedReview(request, confirmed) }
+        files.type(pr) {
+            $0.submission?.answered(review.id)
+            $0.submitted()
         }
+        seen?.sent(submission.commit, pr)
+        if let verdict = review.verdict {
+            reviewed(
+                pr,
+                ConfirmedReview(verdict, head: submission.commit.hex, at: review.submittedAt))
+        }
+        unsureRequests[pr] = nil
         progressEnded()
+    }
+
+    // An unsettled review turned out to be there: the row and the Reviewed mark show it.
+    private func reviewed(_ pr: PRKey, _ confirmed: ConfirmedReview) {
+        reviewedHeads[pr] = confirmed
+        if let request = unsureRequests.removeValue(forKey: pr) ?? requested(pr) {
+            confirmedReview(request, confirmed)
+        }
     }
 
     // A good read didn't find the review. GitHub may only not list it yet.

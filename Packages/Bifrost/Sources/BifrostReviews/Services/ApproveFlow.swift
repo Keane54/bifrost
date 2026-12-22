@@ -9,17 +9,17 @@
 //   changed or that read has no pass of CI on the reviewed commit (ApproveGuard.refusal). The
 //   mark must still be the mark of the click. A refused approval is never kept for later: once CI
 //   passes, it takes another click.
-// - When the PR is for another branch than at the review, or the review is from an older Bifrost
-//   that didn't save it, nothing goes either. target is the branch the user then confirmed, and the
-//   approval goes only while the PR is still for that one (ApproveGuard.targetRefusal).
+// - Nothing goes either unless the review was one of every change: its saved result has exactly one
+//   merge base, for the branch the PR is for now (ApproveGuard.isWhole). A new review is the way
+//   on, never a question, as saying yes to one isn't looking at the changes.
 // - The one write approves the reviewed commit with no text, or with the summary and the findings
 //   that the user ticked in the Review panel (ApproveGuard.write).
 // - An approval of the Review panel has its record on disk before it goes, and while it's unsettled
 //   nothing more goes for the PR (ReviewWrites). The click asks for a poll, which checks it.
 // - Nothing goes either for a PR whose saved file Bifrost has to leave alone (ReviewFiles.shut), or
 //   whose result there it can't read, as that may hold a review that's on its way.
-// - Nor does anything go for a review with more than one merge base, or from the row while the
-//   user has ticked a nit or typed something in the panel, which a plain approval leaves out.
+// - Nor does anything go from the row while the user has ticked a nit or typed something in the
+//   panel, which a plain approval leaves out. What already went from there leaves nothing out.
 // - An approval of the Review panel (PanelApproval) goes only for the mark that the panel showed.
 //   It never waits for an approval of the PR that runs, because that approval does not post what
 //   the panel showed.
@@ -62,7 +62,7 @@ package final class ApproveFlow {
     // gives the result of that approval when it ends. An approval of the Review panel sends its
     // post with the approval, and refuses while a write of the PR runs.
     package func approve(
-        _ pr: PRKey, panel: PanelApproval? = nil, target: String? = nil, click: UserClick
+        _ pr: PRKey, panel: PanelApproval? = nil, click: UserClick
     ) async throws(ApproveRefusal) {
         if let approval = writes.approval(pr) {
             guard panel == nil else { throw .busy }
@@ -79,13 +79,17 @@ package final class ApproveFlow {
         guard let mark = offeredMark(pr, panel: panel != nil) else { throw .notSuggested }
         if let panel, panel.mark != mark { throw .notSuggested }
         guard let run = store.files[pr].run(of: mark) else { throw .resultUnread }
-        if let base = run.base, base.mergeBases.count > 1 { throw .severalMergeBases }
-        if panel == nil, FindingsPlan.offers(mark), run.hasMoreToSend { throw .hasMoreToSend }
+        guard ApproveGuard.isWhole(run.base) else { throw .notWhole }
+        if panel == nil, FindingsPlan.offers(mark), run.hasMoreToSend,
+            writes.submitted(pr, of: run) == nil
+        {
+            throw .hasMoreToSend
+        }
         // The result is nil while a send of a review of the PR runs. The mark of Claude's draft
         // does not let the user approve, and the Review panel sends one write at a time.
         let approval = writes.approve(pr) { () async throws(ApproveRefusal) -> SubmittedReview in
             try await self.send(
-                pr, viewer: viewer, mark: mark, panel: panel, target: target, click: click)
+                pr, viewer: viewer, mark: mark, base: run.base, panel: panel, click: click)
         }
         guard let approval else { throw panel == nil ? .notSuggested : .busy }
         try await approval.value.get()
@@ -95,8 +99,8 @@ package final class ApproveFlow {
     // commit that the write approved, as the guard refuses a head that is not the reviewed one,
     // with GitHub's time for the approval.
     private func send(
-        _ pr: PRKey, viewer: String, mark: RecommendationMark, panel: PanelApproval?,
-        target: String?, click: UserClick
+        _ pr: PRKey, viewer: String, mark: RecommendationMark, base: ReviewedBase?,
+        panel: PanelApproval?, click: UserClick
     ) async throws(ApproveRefusal) -> SubmittedReview {
         let fresh: FreshPR
         do throws(GitHubError) {
@@ -108,11 +112,11 @@ package final class ApproveFlow {
         // A round can start or end during the read and change the mark.
         guard offeredMark(pr, panel: panel != nil) == mark else { throw .notSuggested }
         let refusal = ApproveGuard.refusal(
-            fresh, viewer: viewer, mark: mark, panel: panel != nil, confirmed: target)
+            fresh, viewer: viewer, mark: mark, base: base, panel: panel != nil)
         if let refusal { throw refusal }
         guard
             let write = ApproveGuard.write(
-                fresh, pr: pr, mark: mark, panel: panel, confirmed: target, click: click)
+                fresh, pr: pr, mark: mark, base: base, panel: panel, click: click)
         else { throw .guardRefused }
         if let panel {
             let review = FindingsPlan.review(panel.run, .approve)
@@ -139,9 +143,6 @@ package final class ApproveFlow {
                 writes.mayHaveGone(pr)
             }
         }
-        // The ref of the reviewed commit goes with what's saved of the PR (SeenCommits.tidy), so a
-        // result from before the runs gets its run now.
-        if let run = store.files[pr].run(of: mark) { store.files.type(pr) { $0.add(run) } }
         // The next poll shows the true state on GitHub.
         ended()
         if let answered { throw answered }

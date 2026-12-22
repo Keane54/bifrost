@@ -84,12 +84,16 @@ package struct SavedReview: Sendable, Equatable {
         submission = next
     }
 
-    // GitHub has the review of the submission as it was sent, so it's done.
+    // GitHub has the review of the submission as it was sent, so it's done. When its run may be one
+    // this Bifrost can't read, nothing can say there what went. The record then stays, so a later
+    // Bifrost that does read it doesn't offer the review again.
     package mutating func submitted() {
-        if let review = submission?.review,
-            let run = runs.firstIndex(where: { $0.id == review.run })
-        {
-            runs[run].submitted(Set(review.findings))
+        if let review = submission?.review {
+            if let run = runs.firstIndex(where: { $0.id == review.run }) {
+                runs[run].submitted(Set(review.findings))
+            } else if !unreadRuns.isEmpty {
+                return
+            }
         }
         submission = nil
     }

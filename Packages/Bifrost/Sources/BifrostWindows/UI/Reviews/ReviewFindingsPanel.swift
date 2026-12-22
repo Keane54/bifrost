@@ -311,9 +311,13 @@ struct ReviewFindingsBody: View {
                             .focusable(false)
                     }
                     if panels.isUnclear {
-                        Button("I've checked") { panels.checkedOnGitHub(click: UserClick()) }
+                        ForEach([true, false], id: \.self) { isThere in
+                            Button(isThere ? "It's there" : "It isn't there") {
+                                panels.checkedOnGitHub(isThere: isThere, click: UserClick())
+                            }
                             .buttonStyle(RowButtonStyle(tone: .plain, style: style))
                             .focusable(false)
+                        }
                     }
                 }
             }

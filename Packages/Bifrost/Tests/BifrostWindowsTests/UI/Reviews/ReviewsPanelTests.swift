@@ -1217,11 +1217,11 @@ struct ReviewsPanelTests {
         await f.end()
     }
 
-    // The PR is for another branch than at the review. Bifrost's own dialog says so, from the row
-    // and from the panel, and only its Approve sends. Without it, the reason shows with the way to
-    // GitHub, and Approve can be clicked again.
+    // The PR is for another branch than at the review, so its changes may be others. Saying yes to
+    // a warning isn't looking at them, so there's no dialog: nothing goes, from the row or from the
+    // panel, and the reason shows with the way to GitHub.
     @Test(arguments: [false, true])
-    func anotherTargetAsksBeforeItApproves(_ panel: Bool) async throws {
+    func anotherTargetStopsTheApproval(_ panel: Bool) async throws {
         let f = try await DraftPanelFixture(.approve, draft: false)
         f.target = "basket-v2"
         if panel {
@@ -1239,12 +1239,11 @@ struct ReviewsPanelTests {
         f.answer(approve, state: "APPROVED")
         let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
         let asked = Recorder<ConfirmText>()
-        // Cancel the first time, Approve the second.
         f.links.confirm = {
             asked.record($0)
-            return asked.values.count == 2
+            return true
         }
-        func click() async {
+        for _ in 1...2 {
             if panel {
                 f.draft.approveFindings(click: UserClick())
                 await f.draft.task?.value
@@ -1254,14 +1253,11 @@ struct ReviewsPanelTests {
                 await model.approval?.value
                 await model.approval?.value
             }
+            #expect(asked.values.isEmpty && f.written.isEmpty)
+            let error = panel ? f.draft.error : model.error
+            #expect(error == ApproveRefusal.notWhole.message)
+            #expect(panel ? f.draft.errorLinks : model.errorPR == f.pr)
         }
-        await click()
-        let refusal = ApproveRefusal.targetChanged(from: "basket-v2", to: "main")
-        #expect(asked.values == [try #require(refusal.targetQuestion).text])
-        #expect(f.written.isEmpty && (panel ? f.draft.error : model.error) == refusal.message)
-        await click()
-        #expect(asked.values.count == 2 && f.written == [approve])
-        #expect((panel ? f.draft.error : model.error) == nil)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }

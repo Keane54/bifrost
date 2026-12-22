@@ -341,6 +341,8 @@ struct FindingsFlowTests {
             await store.update { $0.prs[pr]?.recommendation = newer }
         }
         #expect(await click(flow, .comment) == .notOffered)
+        // The new round's result, for an approval to get as far as the read.
+        await f.setMark(newer)
         try flow.open(f.pr)
         let newest = f.findingsMark(at: Rows.at(0))
         f.github.onRead = { _ in
@@ -703,10 +705,47 @@ struct FindingsFlowTests {
         }
         #expect(next.written.isEmpty)
         // Only the user's own click opens the form, with everything still in it.
-        again.checked(click: UserClick())
+        again.checked(isThere: false, click: UserClick())
         #expect(!again.waitsForPoll && again.canEdit && again.summary == "Summary.")
         #expect(again.ticked == [0, 1, 2] && next.written.isEmpty)
         await next.end()
+    }
+
+    // The user looked and the changed review is there: what went is Submitted for good, as after a
+    // read that finds it, and nothing goes. Only for a comment does the row say so by itself, as a
+    // poll shows the others as GitHub has them.
+    @Test(arguments: verdicts)
+    func aReviewTheUserFoundCountsAsSubmitted(_ verdict: ReviewEvent) async throws {
+        let (f, flow) = try await opened()
+        flow.summary = "Summary."
+        flow.edit(3, "My nit.")
+        let write = try review(f, flow, verdict)
+        f.github.answers[FakeGitHub.key(write)] = .failure(.unknownOutcome("HTTP 502"))
+        _ = await click(flow, verdict)
+        let steps = Recorder<String>()
+        let next = try await f.restart(git: AnsweringGit(steps))
+        var changed = try #require(DraftAnswers.saved(write))
+        changed.body = "Changed."
+        next.answerOwn([changed])
+        await next.pollAnswered()
+        var request = try Rows.pull(next.pr.text)
+        request.headSHA = next.head.hex
+        let again = next.findingsFlow()
+        try again.open(next.pr)
+        again.checked(isThere: true, click: UserClick())
+        #expect(!again.waitsForPoll && next.store.files[next.pr].submission == nil)
+        let reviewed = next.writes.reviewedHere(Rows.answer(toReview: [request]))
+        #expect(reviewed.mapValues(\.verdict) == (verdict == .comment ? [next.pr: .comment] : [:]))
+        await next.seen?.idle()
+        #expect(steps.values.first?.hasPrefix("update-ref") == true)
+        let last = try await next.restart()
+        await last.pollAnswered()
+        let after = last.findingsFlow()
+        try after.open(last.pr)
+        #expect(after.run?.findings.map(\.state) == [.submitted, .submitted, .submitted, .open])
+        #expect(after.summary.isEmpty && after.run?.typedTexts.count == 1)
+        #expect(next.written.isEmpty && last.github.calls.isEmpty)
+        await last.end()
     }
 
     // A reply in a thread is a review on GitHub too, but never one that Bifrost sent, so it doesn't
@@ -716,7 +755,7 @@ struct FindingsFlowTests {
         let comment = try review(f, flow, .comment)
         f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
         #expect(await click(flow, .comment) == .unknown)
-        flow.checked(click: UserClick())
+        for isThere in [true, false] { flow.checked(isThere: isThere, click: UserClick()) }
         #expect(flow.waitsForPoll)
         let answer = OwnReview.Comment(path: "src/a.swift", line: 3, body: "Done.")
         f.answerOwn([
@@ -727,6 +766,70 @@ struct FindingsFlowTests {
         await f.notFound()
         #expect(!flow.waitsForPoll && flow.canEdit)
         await f.end()
+    }
+
+    // The read of your reviews gives the latest 20. When all of them are newer than the send, the
+    // one that was sent can be behind them, so it isn't "not there", and only the user can say.
+    @Test(arguments: [(19, false), (20, false), (20, true)])
+    func aReadThatMayNotReachTheSendProvesNothing(_ count: Int, _ hasOlder: Bool) async throws {
+        let (f, flow) = try await opened()
+        f.answerFresh(pending: .some(nil), own: ["PRR_0"])
+        let comment = try review(f, flow, .comment)
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(await click(flow, .comment) == .unknown)
+        let answer = OwnReview.Comment(path: "src/a.swift", line: 3, body: "Done.")
+        let replies = (0..<count).map {
+            OwnReview(
+                id: "PRR_\(hasOlder ? $0 : $0 + 1)", state: .commented, commit: f.head.hex,
+                body: "", comments: [answer], isReply: true)
+        }
+        f.answerOwn(replies)
+        await f.notFound()
+        await f.notFound()
+        let reaches = count < 20 || hasOlder
+        #expect(flow.waitsForPoll == !reaches && flow.canEdit == reaches)
+        #expect(f.writes.isUnclear(f.pr) == !reaches)
+        if !reaches {
+            #expect(await click(flow, .comment) == .unclear)
+            f.answerOwn(replies.dropFirst() + [try #require(DraftAnswers.saved(comment))])
+            await f.pollAnswered()
+            #expect(f.store.files[f.pr].submission == nil)
+        }
+        #expect(f.written == [comment])
+        await f.end()
+    }
+
+    // An older Bifrost can find a review that a newer one sent, but not read the result it came
+    // from. It can't mark what went there, so the record stays for the newer one, which then does.
+    @Test func aFoundReviewOfAnUnreadRunKeepsItsRecord() async throws {
+        let (f, flow) = try await opened()
+        let comment = try review(f, flow, .comment)
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(await click(flow, .comment) == .unknown)
+        let (older, _) = try await f.restartWithAnUnreadRun()
+        let sent = try #require(DraftAnswers.saved(comment))
+        older.answerOwn([sent])
+        await older.pollAnswered()
+        await older.pollAnswered()
+        #expect(older.store.files[older.pr].submission?.githubID == sent.id)
+        // It went, so it holds nothing else back.
+        #expect(!older.writes.waitsForPoll(older.pr))
+        await ended(older.store.close())
+        var fields = try older.savedFields()
+        var run = try #require(fields["runs"]?.array?.first?.object)
+        run["sent"] = nil
+        fields["runs"] = [.object(run)]
+        try JSONEncoder().encode(JSONValue.object(fields)).write(
+            to: older.layout.reviewFile(older.pr))
+        let newer = try await FlowFixture(earlier: f.folder)
+        newer.answerOwn([sent])
+        let again = newer.findingsFlow()
+        try again.open(newer.pr)
+        #expect(!again.canEdit)
+        await newer.pollAnswered()
+        #expect(again.run?.findings.map(\.state) == [.submitted, .submitted, .submitted, .open])
+        #expect(newer.store.files[newer.pr].submission == nil)
+        await newer.end()
     }
 
     // A saved run that this Bifrost can't read may hold what you typed and what already went, so
