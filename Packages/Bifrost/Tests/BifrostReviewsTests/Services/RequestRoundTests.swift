@@ -1923,6 +1923,32 @@ extension RequestRoundTests.Discards {
         await f.end()
     }
 
+    // The person commits and pushes the changes in a terminal after the safety net stopped the
+    // round. The reason stays while the commit isn't the head GitHub has, and goes at the poll that
+    // shows it.
+    @Test func changesPushedByHandEndTheReason() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.firstRound()
+        try await f.personTurn { try f.personWorks() }
+        let second = try await f.newThreads(["PRRT_1", "PRRT_2"])
+        await ended(second)
+        #expect(f.store.state.prs[f.pr]?.waiting?.files.count == 2)
+        func poll(head: CommitID) async throws -> WaitsForYou? {
+            var answer = f.answer
+            answer.mine[0].headSHA = head.hex
+            f.rounds.checkOwnRequests(answer)
+            await ended(try #require(f.rounds.ownRuns[f.pr]))
+            return f.store.state.prs[f.pr]?.waiting
+        }
+        #expect(try await poll(head: f.head) != nil)
+        try await f.repos.setup(["add", "-A"], in: f.worktree)
+        try await f.repos.setup(["commit", "-q", "-m", "by hand"], in: f.worktree)
+        #expect(try await poll(head: f.head) != nil)
+        let mine = try #require(await f.worktreeHead())
+        #expect(try await poll(head: mine) == nil)
+        await f.end()
+    }
+
     // Discard these changes on a row that the safety net stopped: the files of the change go,
     // the reason clears, the Event log says so, and Handle now starts the round. Before the
     // reason shows, and while a round runs, the discard does nothing.
@@ -3842,6 +3868,68 @@ extension RequestRoundTests.Proposals {
         await ended(next)
         state = try #require(f.store.state.prs[pr])
         #expect(state.questions[two]?.sentFrom == Rows.at(-5) && state.keptSentFrom.isEmpty)
+        await f.end()
+    }
+
+    // A round leaves a proposal, the next one fails, and another session then finishes both
+    // conversations on GitHub. Bifrost restarts, and GitHub's first answers fail, are cut or don't
+    // say whether a conversation is resolved, so everything stays as it was. The first whole answer
+    // ends it: nothing is pending, no failure shows and the PR can merge. The proposal is kept, and
+    // Bifrost sent nothing and started nothing on the way.
+    @Test func workFinishedOnGitHubAfterAFailedRoundLetsThePRMerge() async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        let failing = try await f.newThreads(["PRRT_1", "PRRT_2"])
+        await f.typedTurnWorks(sends: 1)
+        await f.show(.waiting, waitingFor: "permission")
+        await f.parkWaitStarted()
+        f.deps.clock.advance(by: SessionActions.parkWait)
+        await ended(failing)
+        let (pr, one, two) = (f.pr, try f.node("PRRT_1"), try f.node("PRRT_2"))
+        let failed = try #require(f.store.state.prs[pr])
+        let reason = RoundFailure.blocked.message(for: .request)
+        #expect(failed.lastError == reason && failed.held == [two])
+        let notices = f.notices.values.count
+
+        try await f.restartFromFile()
+        func answer(_ resolved: Bool?, cut: Bool = false) throws -> Data {
+            try PollData.mine(
+                head: f.head,
+                threads: cut
+                    ? []
+                    : ["PRRT_1", "PRRT_2"].map { PollData.Thread(id: $0, resolved: resolved) },
+                cut: cut)
+        }
+        f.github.queued["poll"] = [
+            .failure(.timedOut), .success(try answer(true, cut: true)), .success(try answer(nil)),
+        ]
+        f.github.answers["poll"] = .success(try answer(true))
+        let watcher = await f.watch()
+        #expect(watcher.mine.isEmpty && f.store.state.prs[pr] == failed)
+        for _ in 1...2 {
+            await f.poll(watcher)
+            let row = try #require(watcher.mine.first)
+            #expect(
+                row.mineState?.claude == .proposals(proposals: 1, questions: 0, reason: reason))
+            #expect(f.store.state.prs[pr] == failed)
+        }
+
+        await f.poll(watcher)
+        let row = try #require(watcher.mine.first)
+        guard case .readyToMerge(let offer)? = row.mineState?.claude else {
+            Issue.record("The row says \(row.status) and offers no Merge.")
+            await f.end()
+            return
+        }
+        #expect(offer.head == f.head && !f.rounds.isBusy(pr) && !watcher.attention)
+        let state = try #require(f.store.state.prs[pr])
+        #expect(ProposalRules.openCounts(state).proposals == 0 && state.lastError == nil)
+        #expect(state.questions[one]?.ask == .change(held))
+        #expect(await f.heldRefs().count == 1)
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        #expect(f.bgRuns.count == 1 && f.prompts.sends.count == 1)
+        #expect(f.notices.values.count == notices && f.store.state.queue.isEmpty)
+        watcher.stop()
         await f.end()
     }
 

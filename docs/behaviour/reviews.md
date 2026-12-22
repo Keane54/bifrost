@@ -1653,6 +1653,12 @@ resolved, and nothing is lost. A push to other files changes nothing, and the fi
 below. The push checks the files once more, and a change that came in those last seconds counts as a
 conflict.
 
+The reason of a failed round goes with its cause too. Once a poll says that every conversation the
+round held is resolved, and no write or question waits, the row stops saying Error and offers Merge
+again. A held item that the poll doesn't list keeps the reason, and so does a PR comment, which
+can't be resolved. "Unpushed changes" goes at the first poll after the copy has no changes left and
+is at the PR's head on GitHub, for example because you committed and pushed them in a terminal.
+
 ### A round step by step
 
 1. **The clone and the trust**, exactly as for a review round.

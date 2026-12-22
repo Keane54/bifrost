@@ -148,6 +148,21 @@ final class OwnRequests {
         await stop(pr, reason, fromRound: true)
     }
 
+    // After a poll: the row waits for changes in the copy that weren't on GitHub. When the copy has
+    // none any more and is at the head GitHub has, somebody committed and pushed them, or undid
+    // them, so the reason goes. Anything git can't answer keeps it.
+    func endWaiting(_ pr: PRKey, head: CommitID) async {
+        guard let prState = store.state.prs[pr], let waiting = prState.waiting,
+            waiting.kind != .askAgain, !waiting.files.isEmpty, prState.outbox == nil,
+            let at = await repos.worktreeCommit(pr), at.commit == head, at.conflictHead == nil,
+            await repos.changedPaths(pr)?.isEmpty == true
+        else { return }
+        await store.update { state in
+            if state.prs[pr]?.waiting == waiting { state.prs[pr]?.waiting = nil }
+        }
+        changed()
+    }
+
     // The commit of the file, and the commit that the worktree is at.
     private func check(_ read: ResultRead, _ pr: PRKey) async throws(OwnRequestStop)
         -> (CommitPlan, CommitID)

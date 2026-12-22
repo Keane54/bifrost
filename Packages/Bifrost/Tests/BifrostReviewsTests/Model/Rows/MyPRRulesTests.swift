@@ -812,6 +812,47 @@ struct MyPRRulesTests {
         #expect(try shown() == .conflicts(nil))
     }
 
+    // The reason of a failed round goes once GitHub says that each conversation it held is
+    // resolved. One that's open, that the answer doesn't list or doesn't say it for, or that has no
+    // conversation keeps it, and so do an unsent write and a question that waits.
+    @Test func aFailedRoundsReasonEndsWithItsConversations() throws {
+        func reason(
+            _ said: [String: Bool?], held: [String] = ["PRRT_1", "PRRT_2"], cut: Bool = false,
+            _ change: (inout PRState) throws -> Void = { _ in }
+        ) throws -> String? {
+            var state = R.turnedOn()
+            var prState = PRState()
+            prState.lastError = "The push failed."
+            prState.held = try held.map(R.node)
+            try change(&prState)
+            state.prs[try key()] = prState
+            let pr = try R.pull(
+                "owner-a/repo-a#1",
+                threads: try said.map { try R.thread($0.key, by: member, resolved: $0.value) },
+                cutThreads: cut)
+            state.recordPoll(R.answer(mine: [pr]), now: R.now)
+            return state.prs[try key()]?.lastError
+        }
+        let head = try R.commit("a")
+        let done: [String: Bool?] = ["PRRT_1": true, "PRRT_2": true]
+        #expect(try reason(done) == nil && reason(done, cut: true) == nil)
+        #expect(try reason(["PRRT_1": true, "PRRT_2": false]) != nil)
+        #expect(try reason(["PRRT_1": true, "PRRT_2": nil]) != nil)
+        #expect(try reason(["PRRT_1": true]) != nil && reason([:], cut: true) != nil)
+        #expect(try reason(done, held: ["PRRT_1", "PRRT_2", "IC_1"]) != nil)
+        #expect(try reason([:], held: []) == nil && reason([:], held: [], cut: true) != nil)
+        #expect(try reason(["PRRT_1": false], held: []) != nil)
+        #expect(
+            try reason(done) {
+                $0.questions[try R.node("IC_1")] = asked(.reply("It's needed."))
+            } != nil)
+        #expect(
+            try reason(done) {
+                $0.outbox = Outbox(
+                    headSHA: head, mergeBase: head, startedAt: R.now, seen: [:], posts: [])
+            } != nil)
+    }
+
     // Resolve now can start a conflict round only on a PR with conflicts that is not a fork,
     // with no round, no entry of the user's side in the queue and no writes that wait. The
     // setting of the conflict rounds (off here) and a failed attempt do not change it.

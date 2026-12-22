@@ -102,6 +102,7 @@ extension ReviewRounds {
         let own = own
         ownRuns[pr] = Task {
             await own.run(pr)
+            if let head = CommitID(polled.headSHA) { await own.endWaiting(pr, head: head) }
             ownRuns[pr] = nil
             queue.wake()
         }

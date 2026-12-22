@@ -21,7 +21,8 @@ extension ReviewsState {
     // - A removed PR shows again after a new request for the review.
     // - A pause that ended goes.
     // - Each question about a PR of the user takes what GitHub says about its conversation
-    //   (PRState.hear), before the rows count the questions.
+    //   (PRState.hear), before the rows count the questions, and the reason of a failed round goes
+    //   once everything it was about is finished (reasonIsOver).
     // The first sight of a request is never before its request time, so a late clock of this
     // computer never makes a request new at each poll.
     @discardableResult
@@ -64,8 +65,36 @@ extension ReviewsState {
             // New request work starts at the first turn-on, as it does after a take-over.
             fixFrom = fixFrom ?? now
         }
-        for pr in answer.mine { prs[pr.key]?.hear(pr.threads) }
+        for pr in answer.mine {
+            prs[pr.key]?.hear(pr.threads)
+            if reasonIsOver(pr, viewer: answer.viewer) { prs[pr.key]?.lastError = nil }
+        }
         return arrived
+    }
+
+    // True when nothing is left that the reason on a PR of the user could be about: no round runs,
+    // no write waits, no question waits for the user or a round, and GitHub says that the
+    // conversation of each held item is resolved. A held item that the answer doesn't list, or that
+    // has no conversation, keeps the reason. With no held item to go by, the answer has to be whole
+    // and show no open item.
+    private func reasonIsOver(_ pr: PullRequest, viewer: String) -> Bool {
+        guard let prState = prs[pr.key], prState.lastError != nil, prState.round == nil,
+            prState.outbox == nil, prState.questions.values.allSatisfy(\.isQuiet)
+        else { return false }
+        if !prState.held.isEmpty {
+            let resolved = Set(pr.threads.filter { $0.resolved == true }.map(\.id))
+            return prState.held.allSatisfy {
+                resolved.contains($0) || prState.questions[$0]?.isQuiet == true
+            }
+        }
+        guard !pr.truncatedThreads, !pr.truncatedReviews, !pr.truncatedComments else {
+            return false
+        }
+        let open = OpenItems(
+            threads: pr.threads, reviews: pr.reviews, comments: pr.comments, viewer: viewer,
+            state: prState, baseline: Set(baseline), since: fixFrom ?? turnedOnAt,
+            posted: Set(posted.map(\.id)))
+        return open.work.isEmpty && open.older.isEmpty && open.laterCopilot.isEmpty
     }
 
     // Record which new requests notify after a good poll, and give them in the order of the rows.
