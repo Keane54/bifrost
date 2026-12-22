@@ -85,8 +85,8 @@ struct OldClient: Sendable, CustomTestStringConvertible {
     }
 }
 
-// The module kept from a release by modules/scripts/keep-release.ts, which wrote what it saw then to
-// seen.json. modules/test/kept-releases.test.ts holds the folder to its digests.
+// The module kept from a release by modules/scripts/keep-release.ts, which wrote what it saw then
+// to seen.json. modules/test/kept-releases.test.ts holds the folder to its digests.
 struct KeptRelease: Sendable, CustomTestStringConvertible {
     let folder: URL
 

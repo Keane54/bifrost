@@ -1131,10 +1131,11 @@ it was built and the digest a test holds it to. The first release with the modul
 built with the packages it published, and `kept-releases.test.ts` fails until it's there
 ([release.md](../release.md#keep-a-module-from-the-first-release) has the steps). The same script
 runs `Fixtures/SameBundle` too, a module built from today's client against a test baseline of
-v1.7.0's surface, so Slack sits above it. That one bundle runs on a Bifrost without Slack, where it falls back without a Slack call, on
-one with Slack, where its read reaches the sample service, and on one where `slack-read` isn't
-allowed, where the read comes back `not-allowed`. Its build is committed as well, and a modules test
-fails until it's rebuilt whenever the client or the generator changes it.
+v1.7.0's surface, so Slack sits above it. That one bundle runs on a Bifrost without Slack, where it
+falls back without a Slack call, on one with Slack, where its read reaches the sample service, and
+on one where `slack-read` isn't allowed, where the read comes back `not-allowed`. Its build is
+committed as well, and a modules test fails until it's rebuilt whenever the client or the generator
+changes it.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,
