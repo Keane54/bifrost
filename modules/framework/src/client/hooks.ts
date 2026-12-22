@@ -225,12 +225,19 @@ type Widened<T> = T extends string
 //
 // The set function gave Promise<void> in 1.7.0, so what a save gives goes by where it's used: a
 // boolean, unless that place wants a Promise<void>, such as a function a module declared so, which
-// still compiles. It believes a place that says Promise<true> too, so nothing should say that.
+// still compiles. The condition keeps it a boolean where the place asks for only true, as a save
+// can be refused, and it's outside the promise so an awaited one still fits a useState setter.
 export function useStorage<T extends Json = never>(
   key: string,
   initial: NoInfer<T>,
+): [
+  T,
   // biome-ignore lint/suspicious/noConfusingVoidType: what it's for, as the comment above says
-): [T, <R extends boolean | void = boolean>(value: T) => Promise<R>, CallState]
+  <R extends boolean | void = boolean>(
+    value: T,
+  ) => [R] extends [boolean] ? Promise<boolean> : Promise<R>,
+  CallState,
+]
 /**
  * @remarks Saves something and has it back next time. The value is `initial` while the stored one
  * loads, so check `loading` before you act on it or let anything save, as a save before then
@@ -242,8 +249,14 @@ export function useStorage<T extends Json = never>(
 export function useStorage<T extends Json>(
   key: string,
   initial: T,
+): [
+  Widened<T>,
   // biome-ignore lint/suspicious/noConfusingVoidType: as in the first signature
-): [Widened<T>, <R extends boolean | void = boolean>(value: Widened<T>) => Promise<R>, CallState]
+  <R extends boolean | void = boolean>(
+    value: Widened<T>,
+  ) => [R] extends [boolean] ? Promise<boolean> : Promise<R>,
+  CallState,
+]
 export function useStorage<T extends Json>(
   key: string,
   initial: T,
