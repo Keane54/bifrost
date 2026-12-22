@@ -4,7 +4,7 @@
 // file loads, because Bifrost sends panels straight after the code line, which can be before any
 // component listens, and it keeps the last list so a component that mounts later still gets it.
 import type { Json } from './calls.ts'
-import type { Signals } from './generated/ui.ts'
+import type { Signals } from './generated/signals.ts'
 
 /** The signals Bifrost sends a module, which `Signals` gives the value of each for. */
 // refresh comes when the user presses Refresh in the panel's title bar. panels comes straight

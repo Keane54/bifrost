@@ -952,7 +952,7 @@
     },
     "slack": {
       "revision": 2,
-      "sha256": "5905e9b4465d9c54fc1a4b8c35b3a5cb8248538be09598dfe1eade18cf0d5592",
+      "sha256": "73bef2ef9b1fb2bacf51c6aafd3bf2ceaedc7f1bef5eb39d4771ebbfc4e2824b",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -1109,6 +1109,21 @@
           "slackHistoryDefault": {
             "value": 30
           }
+        },
+        "signals": {
+          "update": {
+            "slack": {
+              "list": "string"
+            },
+            "connection": {
+              "only": true,
+              "optional": true
+            },
+            "chosen": {
+              "only": true,
+              "optional": true
+            }
+          }
         }
       },
       "policy": {
@@ -1215,6 +1230,16 @@
         },
         "permissions": {
           "slack-read": 1
+        },
+        "signals": {
+          "update": 1
+        },
+        "signalKeys": {
+          "update": {
+            "slack": 1,
+            "connection": 1,
+            "chosen": 1
+          }
         }
       }
     },
@@ -1261,7 +1286,7 @@
     },
     "ui": {
       "revision": 1,
-      "sha256": "a76899edb51379ca8940c30dad304cdbaa1a85ae84f3fb51ff167cc90ebfd528",
+      "sha256": "6e2f826b728a32d83fdb5b91c246a282b453ac748abb84fe4d9e0873ef72f04f",
       "surface": {
         "calls": {},
         "types": {},
@@ -1634,20 +1659,7 @@
           "panels": {
             "list": "string"
           },
-          "focus": "string",
-          "update": {
-            "slack": {
-              "list": "string"
-            },
-            "connection": {
-              "only": true,
-              "optional": true
-            },
-            "chosen": {
-              "only": true,
-              "optional": true
-            }
-          }
+          "focus": "string"
         }
       },
       "policy": {
@@ -1856,15 +1868,7 @@
         "signals": {
           "refresh": 1,
           "panels": 1,
-          "focus": 1,
-          "update": 1
-        },
-        "signalKeys": {
-          "update": {
-            "slack": 1,
-            "connection": 1,
-            "chosen": 1
-          }
+          "focus": 1
         }
       }
     }

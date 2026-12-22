@@ -9,6 +9,7 @@ import { tsBlockRules, tsBlocks } from './emit-blocks.ts'
 import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
 import { protocolReferenceText } from './emit-reference.ts'
+import { tsSignals } from './emit-signals.ts'
 import { swiftBlocks, swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
@@ -112,6 +113,7 @@ export function outputs(
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
+  files.set(`${client}/signals.ts`, tsSignals(specs))
   files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline, released))
   files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases, released))
   files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases, released))

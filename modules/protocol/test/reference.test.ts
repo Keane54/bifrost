@@ -75,7 +75,7 @@ test('aTimeSaysItsUnitAndASignalSaysWhoseItIs', () => {
     .filter(field => /At$|^since$/.test(field.name))
   assert.equal(units.length, 6)
   for (const { name, unit } of units) assert.equal(unit, 'milliseconds since 1970', name)
-  assert.deepEqual([signals.panels.capability, signals.refresh.capability], ['ui', 'ui'])
+  assert.deepEqual([signals.panels.capability, signals.update.capability], ['ui', 'slack'])
 })
 
 test('anOperationHoldsWhatItsSpecSays', () => {
@@ -202,7 +202,10 @@ test('everyCallPermissionRefusalLimitAndSignalIsThere', () => {
         .map(([name]) => name),
     ),
   )
-  assert.deepEqual(Object.keys(made.signals).sort(), ['focus', 'panels', 'refresh', 'update'])
+  assert.deepEqual(
+    Object.keys(made.signals).sort(),
+    every(spec => Object.keys(spec.signals)),
+  )
   for (const kind of ['operations', 'permissions', 'refusals', 'limits', 'signals']) {
     for (const [name, entry] of Object.entries<{ since: unknown }>(made[kind])) {
       assert.ok(Number.isInteger(entry.since), `${kind}.${name} has no revision`)

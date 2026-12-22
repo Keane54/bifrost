@@ -1,7 +1,8 @@
-// Tests what ui.json adds to the specs: the checks on its blocks, icons and signals, what a change
-// to them does to its revision and what's refused, the enums that can gain values, and how the
-// lock holds them. The good fixture has none of them, so each case gives it the spec it needs.
-// Vitest runs this file as it is: pnpm exec vitest run protocol/test/ui.test.ts, from modules/.
+// Tests what ui.json adds to the specs and the signals any of them can have: the checks on both,
+// what a change to them does to its revision and what's refused, the enums that can gain values,
+// and how the lock holds them. The good fixture has none of them, so each case gives it the spec it
+// needs. Vitest runs this file as it is: pnpm exec vitest run protocol/test/ui.test.ts, from
+// modules/.
 import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -114,9 +115,10 @@ function refused(change: (ui: Loose) => void, line: string) {
 }
 
 // No release has shipped the blocks yet, so they can still grow.
-const grown = (change: (ui: Loose) => void) => {
-  const plan = planLock(locked, specsWith(change), nothingReleased)
-  return { plan, entry: plan.entries.find(each => each.name === 'ui') }
+const grown = (change: (ui: Loose, slack: Loose) => void) => {
+  const specs = specsWith(change)
+  const plan = planLock(locked, specs, nothingReleased)
+  return { plan, specs, entry: plan.entries.find(each => each.name === 'ui') }
 }
 
 test('aNewBlockPropChoiceIconOrSignalKeyTakesTheNextRevision', () => {
@@ -507,6 +509,20 @@ describe('aBadUISpecIsRefused', () => {
       'ui.json: signals.focus',
     ],
     [
+      'a signal another spec has',
+      (_spec, slack) => {
+        slack.signals = { refresh: 'null' }
+      },
+      'signals.refresh',
+    ],
+    [
+      "a doc for a signal that's another spec's",
+      (_spec, slack) => {
+        slack.signalDocs = { refresh: ['The user pressed Refresh.'] }
+      },
+      'slack.json: signalDocs.refresh',
+    ],
+    [
       'an open enum in an arg',
       (_spec, slack) => {
         slack.enums = { Sort: { values: ['new'], open: true } }
@@ -690,36 +706,75 @@ describe('whatHeimdallGetsForABlock', () => {
 })
 
 // The client has a type of what each signal hands a module, with its doc, and rewording one is no
-// change to the wire.
-test('eachSignalIsTypedWithItsDoc', () => {
-  const docs = { refresh: ['The user pressed Refresh.'], update: ['Slack messages were read.'] }
-  const { plan, entry } = planned(spec => {
-    spec.signalDocs = docs
+// change to the wire. They're all in one interface whichever spec they come from, as a module hears
+// one by its name alone.
+describe('theSignalsAModuleHears', () => {
+  const signalsFile = (specs: Specs, lock: Lock) => {
+    const releases = { baselines: { 1: {} }, releases: [] }
+    const made = outputs(specs, lock, releases, nothingReleased)
+    return made.get('modules/framework/src/client/generated/signals.ts') ?? ''
+  }
+  const holds = (text: string, ...lines: string[]) =>
+    assert.ok(text.includes(lines.join('\n')), text)
+
+  test('eachIsTypedWithItsDoc', () => {
+    const docs = { refresh: ['The user pressed Refresh.'], update: ['Slack messages were read.'] }
+    const { plan, entry } = planned(spec => {
+      spec.signalDocs = docs
+    })
+    assert.deepEqual([entry.from, entry.to, entry.changes, entry.review], [1, 1, [], []])
+    const specs = specsWith(spec => {
+      spec.signalDocs = docs
+    })
+    holds(
+      signalsFile(specs, plan.lock),
+      '/** What each signal hands a module, by its name. */',
+      'export interface Signals {',
+      '  /** The user pressed Refresh. */',
+      '  readonly refresh: null',
+      '  readonly focus: string',
+      '  readonly panels: string[]',
+      '  /** Slack messages were read. */',
+      '  readonly update: { readonly slack: string[]; readonly chosen?: true }',
+      '}',
+    )
   })
-  assert.deepEqual([entry.from, entry.to, entry.changes, entry.review], [1, 1, [], []])
-  const specs = specsWith(spec => {
-    spec.signalDocs = docs
+
+  // One more key was once enough to take update's line past the 100 columns the generator allows.
+  test('oneTooLongForALineHasAKeyToEach', () => {
+    const { plan, specs } = grown(spec => {
+      spec.signals.update.connection = { only: true, optional: true }
+      spec.signals.update.channelNames = { list: 'string', optional: true }
+      spec.signals.update.workspace = 'string'
+    })
+    holds(
+      signalsFile(specs, plan.lock),
+      '  readonly update: {',
+      '    readonly slack: string[]',
+      '    readonly chosen?: true',
+      '    readonly connection?: true',
+      '    readonly channelNames?: string[]',
+      '    readonly workspace: string',
+      '  }',
+    )
   })
-  const releases = { baselines: { 1: {} }, releases: [] }
-  const text = outputs(specs, plan.lock, releases, nothingReleased).get(
-    'modules/framework/src/client/generated/ui.ts',
-  )
-  assert.ok(
-    text?.includes(
-      [
-        '/** What each signal hands a module, by its name. */',
-        'export interface Signals {',
-        '  /** The user pressed Refresh. */',
-        '  readonly refresh: null',
-        '  readonly focus: string',
-        '  readonly panels: string[]',
-        '  /** Slack messages were read. */',
-        '  readonly update: { readonly slack: string[]; readonly chosen?: true }',
-        '}',
-      ].join('\n'),
-    ),
-    text,
-  )
+
+  test('anySpecCanSendOne', () => {
+    const { plan, specs } = grown((_ui, slack) => {
+      slack.signals = { posted: { channel: 'string' } }
+      slack.signalDocs = { posted: ['Somebody posted in a channel.'] }
+    })
+    assert.deepEqual(plan.breaches, [])
+    assert.equal(plan.lock.capabilities.slack.introduced.signals?.posted, 2)
+    const text = signalsFile(specs, plan.lock)
+    holds(text, '  readonly refresh: null')
+    holds(
+      text,
+      '  /** Somebody posted in a channel. */',
+      '  readonly posted: { readonly channel: string }',
+    )
+    assert.equal(text.split('export interface Signals {').length, 2)
+  })
 })
 
 // notes.json's one enum an answer gives, open or closed, with one more value or without.

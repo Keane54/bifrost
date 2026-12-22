@@ -31,20 +31,23 @@ test('theLimitsMatchHeimdall', () => {
   }
 })
 
-// The signals get their revision from ui.json, so neither side can change without the lock seeing
-// it.
-test('theSignalsMatchTheUISpec', () => {
+// A signal gets its revision from the spec that has it, so neither side can change without the lock
+// seeing it.
+test('theSignalsMatchTheSpecs', () => {
   const root = join(import.meta.dirname, '..', '..', 'protocol')
-  const ui = loadSpecs(root).specs.find(spec => spec.capability === 'ui')
-  assert.ok(ui)
+  const { specs } = loadSpecs(root)
   // Neither side lists its signals as data, so their names are read from ModuleSignal, which makes
   // every one Bifrost sends, and from the type a listener names one by.
-  const signals = Object.keys(ui.signals).sort()
+  const signals = specs.flatMap(spec => Object.keys(spec.signals)).sort()
   const made = readSwift('Heimdall/Model/ModuleSignal.swift').text
   const sent = [...made.matchAll(/case \.\w+: "(\w+)"/g)].map(([, name]) => name)
   assert.deepEqual(sent.sort(), signals)
   const heard: Record<SignalName, true> = { refresh: true, panels: true, focus: true, update: true }
   assert.deepEqual(Object.keys(heard).sort(), signals)
+  // update is about what Slack has read, and nothing else can be added to it later: every Slack
+  // hook asks again when one comes, whatever it says.
+  const owner = specs.find(spec => Object.hasOwn(spec.signals, 'update'))
+  assert.equal(owner?.capability, 'slack')
 })
 
 test('theHiddenCharactersMatchHeimdall', () => {
