@@ -2,12 +2,13 @@
 // every later Bifrost and SDK can be held to it. docs/release.md, "Keep a module from the first
 // release", says when to run it and what to do with what it makes.
 //
-// Usage: node modules/scripts/keep-release.ts <tag> [--from <folder>] [--check]
+// Usage: node modules/scripts/keep-release.ts <tag> [--from <folder> [--rebuilt]] [--check]
 //
 // It takes the release's two packages from npm, or from the folder --from names, such as the
-// npm-packages artifact of a release that never got to npm. It makes a module outside the repo with
-// the release's own scaffold and framework, builds it twice, runs it in the release's own harness,
-// and writes Fixtures/OldClients/<tag>, which it won't write over:
+// npm-packages artifact of a release that never got to npm. --rebuilt says that they were packed
+// again from the tag once that artifact had gone, and puts it in the README. It makes a module
+// outside the repo with the release's own scaffold and framework, builds it twice, runs it in the
+// release's own harness, and writes Fixtures/OldClients/<tag>, which it won't write over:
 //
 //   source/    what went into the build, with its lockfile
 //   built/     what the build wrote
@@ -15,8 +16,8 @@
 //   seen.json  what the module saw and drew
 //   kept.json  the release, the integrity of each package and the SHA-256 of every file here
 //
-// --check does it all again with the lockfile that's kept and writes nothing. It passes only when
-// each package is still the one kept.json names and every file comes out the same.
+// --check does it all again from the source and the lockfile that are kept, and writes nothing. It
+// passes only when each package is still the one kept.json names and every file comes out the same.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -167,8 +168,9 @@ function takePackages(version: string, to: string, from?: string): Record<string
   return packages
 }
 
-// Makes the folder's contents in to, with everything on the way in scratch.
-async function make(tag: string, to: string, scratch: string, from?: string, lock?: string) {
+// Makes the folder's contents in to, with everything on the way in scratch. The source is the
+// module to keep, or what's kept already, which has the lockfile to install by too.
+async function make(tag: string, to: string, scratch: string, source: string, from?: string) {
   const version = tag.slice(1)
   const store = join(scratch, 'packages')
   const packages = takePackages(version, store, from)
@@ -180,13 +182,15 @@ async function make(tag: string, to: string, scratch: string, from?: string, loc
   run('pnpm', ['dlx', scaffold, 'kept-release', '--framework', spec], scratch, cache)
   const module = join(scratch, 'kept-release')
   rmSync(join(module, 'src'), { recursive: true })
-  cpSync(releasedClient, module, { recursive: true })
-  if (lock !== undefined) copyFileSync(lock, join(module, 'pnpm-lock.yaml'))
-  run(
-    'pnpm',
-    ['install', lock === undefined ? '--no-frozen-lockfile' : '--frozen-lockfile'],
-    module,
-  )
+  const files = filesIn(source).filter(path => !settings.includes(path))
+  for (const path of files) {
+    mkdirSync(dirname(join(module, path)), { recursive: true })
+    copyFileSync(join(source, path), join(module, path))
+  }
+  const lock = join(source, 'pnpm-lock.yaml')
+  const locked = existsSync(lock)
+  if (locked) copyFileSync(lock, join(module, 'pnpm-lock.yaml'))
+  run('pnpm', ['install', locked ? '--frozen-lockfile' : '--no-frozen-lockfile'], module)
   const installed = join(module, 'node_modules', framework)
   const { version: got } = readJSON(join(installed, 'package.json'))
   if (got !== version) throw new Error(`The framework installed is ${got}, not ${version}.`)
@@ -200,7 +204,7 @@ async function make(tag: string, to: string, scratch: string, from?: string, loc
   const bytes = JSON.stringify(digests(built))
   if (bytes !== JSON.stringify(digests(again))) throw new Error('Two builds came out different.')
 
-  for (const path of [...settings, ...filesIn(releasedClient)]) {
+  for (const path of [...settings, ...files]) {
     const file = join(to, 'source', path)
     mkdirSync(dirname(file), { recursive: true })
     copyFileSync(join(module, path), file)
@@ -213,10 +217,18 @@ async function make(tag: string, to: string, scratch: string, from?: string, loc
   writeFileSync(join(to, 'kept.json'), toJSON(kept))
 }
 
-const readme = (tag: string, from: string) => `# The module kept from ${tag}
+// Where the packages came from, for the README.
+const origins = {
+  npm: 'They came from npm.',
+  run: "They came from the release's own run, as it never got to npm.",
+  rebuilt: `They were packed again from
+the tag, as the release never got to npm and its run no longer had them.`,
+}
 
-This is modules/test/fixtures/released-client, built with the SDK that ${tag} published, by
-\`node modules/scripts/keep-release.ts ${tag}\`. Its packages came from ${from}.
+const readme = (tag: string, origin: string) => `# The module kept from ${tag}
+
+This is modules/test/fixtures/released-client as it was then, built with the packages of ${tag} by
+\`node modules/scripts/keep-release.ts ${tag}\`. ${origin}
 
 Don't rebuild it or change anything in here, as the whole point is that it stays as that SDK made
 it. \`kept.json\` holds the integrity of both packages and the SHA-256 of every file, which
@@ -227,11 +239,18 @@ same command with \`--check\`.
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { from: { type: 'string' }, check: { type: 'boolean', default: false } },
+    options: {
+      from: { type: 'string' },
+      rebuilt: { type: 'boolean', default: false },
+      check: { type: 'boolean', default: false },
+    },
   })
   const [tag = '', ...more] = positionals
   if (!/^v\d+\.\d+\.\d+$/.test(tag) || more.length > 0) {
     throw new Error('Name the release, such as v2.0.0.')
+  }
+  if (values.rebuilt && values.from === undefined) {
+    throw new Error('--rebuilt needs --from, with the folder the packages were packed in.')
   }
   const folder = join(oldClients, tag)
   if (existsSync(folder) !== values.check) {
@@ -241,8 +260,8 @@ async function main(): Promise<void> {
   try {
     const made = join(scratch, 'made')
     mkdirSync(made)
-    const lock = values.check ? join(folder, 'source', 'pnpm-lock.yaml') : undefined
-    await make(tag, made, scratch, values.from, lock)
+    const source = values.check ? join(folder, 'source') : releasedClient
+    await make(tag, made, scratch, source, values.from)
     if (values.check) {
       const differ = [...new Set([...filesIn(folder), ...filesIn(made)])].filter(
         path =>
@@ -257,8 +276,8 @@ async function main(): Promise<void> {
       console.log(`${tag}'s packages still make exactly what's kept.`)
       return
     }
-    const from = values.from === undefined ? 'npm' : 'the release run'
-    writeFileSync(join(made, 'README.md'), readme(tag, from))
+    const origin = values.rebuilt ? 'rebuilt' : values.from === undefined ? 'npm' : 'run'
+    writeFileSync(join(made, 'README.md'), readme(tag, origins[origin]))
     cpSync(made, folder, { recursive: true })
     console.log(`Kept ${tag} in ${folder}.`)
   } finally {

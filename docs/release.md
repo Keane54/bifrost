@@ -384,12 +384,35 @@ there, so both go in the same PR. Once both packages are on npm:
    the module saw and drew (`seen.json`) and the integrities and digests (`kept.json`).
 
    If the release never got to npm, download the `npm-packages` artifact from its run within the
-   seven days it's kept, and add `--from <the artifact's folder>`.
+   seven days it's kept, and add `--from <the artifact's folder>`. Once that's gone too, pack them
+   again from the tag, as the run's npm-pack job does, and add `--rebuilt`, which has the fixture's
+   README say so:
+
+   ```sh
+   git worktree add --detach .worktrees/v2.0.0-packages v2.0.0
+   (
+     cd .worktrees/v2.0.0-packages
+     pnpm --dir modules install --frozen-lockfile --ignore-scripts
+     for package in modules/framework modules/create-module; do
+       (cd "$package" && npm pkg set version=2.0.0 repository.type=git \
+         repository.url=git+https://github.com/Keane54/bifrost.git)
+     done
+     node modules/scripts/pack.ts --out .build/npm
+   )
+   node modules/scripts/keep-release.ts v2.0.0 --rebuilt \
+     --from .worktrees/v2.0.0-packages/.build/npm
+   ```
+
+   Run step 2 before `git worktree remove --force .worktrees/v2.0.0-packages`, as it needs them too.
+
 2. Check that somebody else would get the same from the same packages:
 
    ```sh
    node modules/scripts/keep-release.ts v2.0.0 --check
    ```
+
+   It builds the source that's kept, so it goes on working after the module in `fixtures` changes.
+   Packages that didn't come from npm need the same `--from` again.
 
 3. Run it in the module host that was released, which needs a checkout of the tag:
 
