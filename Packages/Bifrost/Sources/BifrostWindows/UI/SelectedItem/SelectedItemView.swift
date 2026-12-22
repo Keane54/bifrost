@@ -163,8 +163,10 @@ package final class SelectedItemModel {
 
     private func details(_ row: SessionRow) -> SelectedItemDetails {
         let line = sendBox.line(row.sessionId)
+        // The box's own line already says why this session's send failed.
+        let shown = line?.failed == true ? row.sessionId : nil
         let texts = StatusTexts.of(
-            error: runner.error, notice: runner.notice, sendLine: line?.text,
+            error: runner.error(leavingOut: shown), notice: runner.notice, sendLine: line?.text,
             sendFailed: line?.failed ?? false)
         return .of(
             row, runner.context(row.sessionId), status: texts,
@@ -203,10 +205,9 @@ package final class SelectedItemModel {
         return RowMenu.Menu(rows: rows, choices: menu.choices)
     }
 
-    // A click on the error icon closes the error of the actions and the failed send.
+    // A click on the error icon closes the error of the actions and each failed send.
     package func closeErrors() {
         runner.closeError()
-        sendBox.clearFailure()
     }
 }
 

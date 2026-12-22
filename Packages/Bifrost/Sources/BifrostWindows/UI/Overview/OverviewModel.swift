@@ -50,6 +50,10 @@ package final class OverviewModel {
     // The New session starts that run, in their order (ActionRunner.starting). The action runner
     // gives it when it links to the Overviews. The tables read it during their observation.
     package var starting: () -> [StartingSession] = { [] }
+    // The error of the actions and of the failed sends (ActionRunner.error), and its close. The
+    // action runner gives both when it links to the Overviews.
+    package var actionError: () -> String? = { nil }
+    @ObservationIgnored package var closeActionError: () -> Void = {}
 
     package init(
         store: UIStateStore, sessions: SessionListModel, selection: SelectionModel,
@@ -105,6 +109,16 @@ package final class OverviewModel {
     // row is not in the session list yet. The filters of a tab do not apply to them.
     package var startingRows: [StartingSession] {
         StartingSession.shown(starting(), rows: sessions.rows)
+    }
+
+    // The error of the actions while no frame shows the Selected Item panel, which is where it
+    // usually shows, so a failure is never out of sight and never there twice.
+    package var unseenActionError: String? {
+        let frame = layout.layout.frame(of: .selectedItem)
+        guard frame == nil || frame?.active != .selectedItem || frame?.minimised == true else {
+            return nil
+        }
+        return actionError()
     }
 
     // The sessions whose chat is in a frame, also in a tab that is not active.

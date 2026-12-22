@@ -423,6 +423,38 @@ struct SelectedItemTests {
         #expect(panel.sendBox.field.string == "/")
     }
 
+    // Two sends fail in two sessions while a third is selected. Both reasons show, each with the
+    // name of its session, also with nothing selected. The session's own reason has no name while
+    // it's the selected one, and a click on the error icon closes them all.
+    @Test func aSendThatFailedElsewhereShowsWithItsSession() async throws {
+        let p = try await PanelParts(
+            active: [Entry.running(s1), Entry.running(s2), Entry.running(s3)])
+        defer { p.close() }
+        try p.h.runner.setAlias(s1, "fix-a")
+        try p.h.runner.setAlias(s2, "fix-b")
+        p.h.selection.selectedId = s3
+        p.model.sendBox.setDraft(s1, "/a\nb")
+        await p.model.sendBox.submit(s1)
+        p.model.sendBox.setDraft(s2, String(repeating: "x", count: 20_001))
+        await p.model.sendBox.submit(s2)
+        let first = "Message to fix-a: \(InputRefusal.slashLines.message)"
+        let second = "Message to fix-b: \(InputRefusal.tooLong.message)"
+        #expect(try p.details().status == StatusMark(kind: .error, text: "\(first)\n\(second)"))
+        p.h.selection.selectedId = nil
+        #expect(p.model.content == .none(notice: nil, error: "\(first)\n\(second)"))
+        p.h.selection.selectedId = s1
+        #expect(try p.details().status?.text == "\(second)\n\(InputRefusal.slashLines.message)")
+        // A change of one draft closes only its own reason.
+        p.model.sendBox.setDraft(s2, "x")
+        #expect(try p.details().status?.text == InputRefusal.slashLines.message)
+        p.h.selection.selectedId = s3
+        #expect(try p.details().status?.text == first)
+        p.model.closeErrors()
+        #expect(try p.details().status == nil)
+        p.h.selection.selectedId = s1
+        #expect(try p.details().status?.text == SendBoxModel.slashHint)
+    }
+
     // The drafts live in the part: a new body after a release shows the draft of the old one.
     @Test func aDraftStaysAfterTheBodyIsReleased() async throws {
         let p = try await PanelParts()

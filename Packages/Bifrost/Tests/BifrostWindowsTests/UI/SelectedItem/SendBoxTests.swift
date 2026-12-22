@@ -110,7 +110,7 @@ struct SendBoxTests {
         p.model.setDraft(s1, "/a\nb")
         await p.model.submit(s1)
         #expect(p.model.line(s1)?.failed == true)
-        p.model.clearFailure()
+        p.h.runner.closeError()
         #expect(p.model.line(s1)?.failed == false)
     }
 

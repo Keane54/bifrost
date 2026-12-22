@@ -340,6 +340,41 @@ struct ActionRunnerTests {
         #expect(h.runner.error == nil)
     }
 
+    // A slash command from the row menu fails with no Selected Item panel in front: the Overview
+    // says so in its own error line, with a close button. With the panel in front, only the panel
+    // says it.
+    @Test func theOverviewSaysAFailureThatNoPanelShows() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1, pid: nil)])
+        try h.runner.setAlias(s1, "fix-a")
+        let overviews = OverviewModel(
+            store: h.store, sessions: h.list, selection: h.selection, layout: h.layout,
+            clock: ManualClock(), now: { Date(timeIntervalSince1970: 0) })
+        let driver = MenuDriver()
+        let window = MenuDriver.window()
+        defer {
+            driver.menu.close()
+            window.close()
+        }
+        h.runner.attach(overviews, menu: driver.menu)
+        let panels = OverviewPanels(model: overviews, look: h.look, filter: { nil })
+        h.layout.apply(.open(.overview(1)))
+        let body = try #require(panels.body(for: .overview(1)) as? OverviewPanel)
+        window.contentView?.addSubview(body)
+        h.runner.run(.runSlash, s1, arg: .slash("/context"))
+        await h.drive(try #require(h.runner.lastTask))
+        await waitUntil { !body.errorLine.isHidden }
+        let text = "Message to fix-a: \(InputRefusal.noPid.message)"
+        #expect(body.errorLine.label.stringValue == text)
+        #expect(!body.errorLine.closeButton.isHidden)
+        h.layout.apply(.open(.selectedItem))
+        await waitUntil { body.errorLine.isHidden }
+        h.layout.apply(.close(.selectedItem))
+        await waitUntil { !body.errorLine.isHidden }
+        body.errorLine.closeButton.performClick(nil)
+        await waitUntil { body.errorLine.isHidden }
+        #expect(h.runner.error == nil)
+    }
+
     // Send message selects the row, opens the Selected Item panel and then focuses its send box
     // at once, each time. Run slash command asks for the "/" too.
     @Test func sendMessageFocusesTheSendBoxAfterTheOpen() async throws {

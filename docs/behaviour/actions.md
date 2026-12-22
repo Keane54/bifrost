@@ -263,6 +263,16 @@ shows for 5 seconds, and a new one replaces it and gets the full time again. An 
 you close it or the next error replaces it, because an error can be long and you need time to read
 it. While a Delete runs, the notice line follows the rules in "Notices during a Delete".
 
+A message that didn't go is kept apart from that one error, with one for each session, so a second
+failure never replaces the first. Each shows as "Message to <name>:" and the reason, on a line of
+its own after the error, whichever session you've selected by then, and it stays until you close the
+errors, send to that session again, change its draft or delete the session. It's the same for a
+slash command from the row menu.
+
+The errors show in the Selected Item panel, or at the bottom of the sessions column in Fixed. When
+no frame shows the Selected Item panel, because it's closed, minimised or behind another tab, they
+show in the error line of the Overviews instead, with a close button.
+
 The Electron app had no unit tests for its runner, so the runner's tests (`ActionRunnerTests`) are
 new. They cover an action that's off doing nothing, the order of the Delete check and its
 confirmation, the busy notice, the 5-second notice and a notice that waits for a Delete, the
@@ -288,8 +298,9 @@ With a row selected, the panel has four parts, from the top:
   label in its tone, and the priority in its colour. A row with no priority shows nothing there,
   not even a dash. A status icon comes last, but only when there's something to say: its tooltip
   holds the error of the actions, the notice and the send box's line, one per line. It's the error
-  icon when the actions have an error or a send failed, and the info icon otherwise, and clicking
-  the error icon closes both the error and the failed send.
+  icon when the actions have an error or a send failed, and the info icon otherwise. A failed send
+  of another session shows there too, with that session's name, and clicking the error icon closes
+  every error it shows.
 - The buttons come next: one icon button for each of the panel's actions (listed in "Which actions
   are on"), then the watch button. That's Add to watchlist for a row that isn't watched, which
   opens the colours of the row menu below it, or Remove from watchlist for one that is. A button

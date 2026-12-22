@@ -107,6 +107,8 @@ while each keeps its own config.
   session it says "No sessions match the filters of this tab.". Neither shows while a Starting…
   row is in the table. While the session list fails to
   load, or when Claude Code can't be found, the error line at the bottom gives the friendly reason.
+  A failed action or message shows there too, with a close button, while no frame shows the Selected
+  Item panel ("Notices and errors" in [actions](actions.md)).
 - One timer for each table updates the Activity texts when the next Activity text is due to
   change. No timer runs while the Activity column is hidden or the table isn't in a window, and
   when a hidden Overview comes back, for example after a switch of stack tabs, its texts show the
