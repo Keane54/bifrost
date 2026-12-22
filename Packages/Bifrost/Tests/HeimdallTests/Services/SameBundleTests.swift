@@ -379,7 +379,7 @@ struct SameBundleRealHostTests {
     @Test func withSlackOneHistoryReachesTheSampleService() async throws {
         let run = try await SameBundleRun.run(on: .current, host: RealModuleHost.require())
         run.checkRan("read")
-        run.check("client", is: #"{"history":true,"listed":true,"revision":1}"#)
+        run.check("client", is: #"{"history":true,"listed":true,"revision":\#(slackNow)}"#)
         run.check("read", is: #"{"ok":true,"count":4}"#)
         #expect(run.names == ["slack.history", "storage.set"])
         #expect(run.crossed.first == Self.history)
@@ -400,7 +400,7 @@ struct SameBundleRealHostTests {
         let run = try await SameBundleRun.run(
             on: .current, grant: .refused, host: RealModuleHost.require())
         run.checkRan("read")
-        run.check("client", is: #"{"history":true,"listed":true,"revision":1}"#)
+        run.check("client", is: #"{"history":true,"listed":true,"revision":\#(slackNow)}"#)
         run.check("read", is: #"{"ok":false,"code":"not-allowed","callError":true}"#)
         #expect(run.crossed == [Self.history])
         #expect(run.slack.isEmpty)
