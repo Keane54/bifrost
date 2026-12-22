@@ -11,7 +11,7 @@ type Obj = { [key: string]: Json }
 // this can be true, the props need types that carry a revision, ModuleCompiler has to check a
 // module at the revision it guarantees and at each later one, and an author needs blockAt to ask
 // what a Bifrost has. The README says so to whoever is refused, under "What ui needs before it can
-// grow", and docs/specs/2026-12-22-later-blocks-design.md has all of it worked out.
+// grow".
 export const uiCanGrow: boolean = false
 
 export interface BlockSurface {
