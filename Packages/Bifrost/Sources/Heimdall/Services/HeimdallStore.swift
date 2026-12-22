@@ -384,10 +384,11 @@ package final class HeimdallStore {
     }
 
     // Tries what isn't saved again now, as a quit does: the write that failed, and the stamps
-    // that couldn't be deleted or made.
+    // that couldn't be deleted or made. It lands what the file holds and never the newest change,
+    // which may have come in since and has a write of its own to wait for.
     func retryNow() async {
-        if let queue, await queue.retryNow() {
-            land(queue.generation)
+        if let queue, let saved = await queue.retryNow() {
+            land(saved)
         } else {
             deleteStuck()
         }

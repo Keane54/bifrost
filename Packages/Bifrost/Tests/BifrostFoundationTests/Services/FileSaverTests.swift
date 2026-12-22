@@ -136,13 +136,13 @@ struct SaveQueueTests {
         }
         #expect(await waitUntil { ends.count == 5 })
         #expect(queue.lastWriteFailed && log.values.count == 1)
-        #expect(await !queue.retryNow())
+        #expect(await queue.retryNow() == nil)
         fails.withLock { $0 = false }
-        #expect(await queue.retryNow())
+        #expect(await queue.retryNow() == 1)
         #expect(ends == Array(repeating: "1 false", count: 6) + ["1 true"])
         #expect(try readSaved(file) == ["number": 3])
         await clock.waitUntilNoSleepers()
-        #expect(await queue.retryNow() && ends.count == 7)
+        #expect(await queue.retryNow() == 1 && ends.count == 7)
     }
 
     // A new save takes the place of the retry that waits, so an older value never lands after it.
@@ -171,7 +171,7 @@ struct SaveQueueTests {
         #expect(await queue.saved(2))
         await clock.waitUntilNoSleepers()
         clock.advance(by: .seconds(120))
-        #expect(await queue.retryNow())
+        #expect(await queue.retryNow() == 2)
         #expect(try readSaved(file) == ["number": 2])
     }
 }

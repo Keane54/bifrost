@@ -4,6 +4,7 @@ import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Observation
+import Synchronization
 import Testing
 
 @testable import Heimdall
@@ -225,6 +226,52 @@ struct RevocationTests {
         await ended(saved)
         #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty)
         #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+    }
+
+    // A quit lands the write that ended and never the newest change, so a switch turned off between
+    // the two only gets its stamp back with its own save, and here that one fails. A task on either
+    // side of the quit waits for the same write to turn it off, as whichever way round the three
+    // are woken one of them is ahead of the quit.
+    @Test func aChangeMadeAsBifrostQuitsWaitsForItsOwnSave() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let fails = Mutex(false)
+        var steps = gate.steps
+        steps.rename = { [rename = steps.rename] from, to in
+            if fails.withLock({ $0 }) { throw POSIXError(.ENOSPC) }
+            try rename(from, to)
+        }
+        try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let store = await HeimdallStore.open(
+            folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(), steps: steps)
+        let order = Recorder<String>()
+        let saved = store.addDiscussSession("session")
+        let turnOff = { @MainActor in
+            await saved.value
+            guard !order.values.contains("off") else { return }
+            order.record("off")
+            fails.withLock { $0 = true }
+            store.update("demo") { $0.grants.set(.notify, on: false) }
+        }
+        let tasks = [
+            Task { await turnOff() },
+            Task {
+                await store.retryNow()
+                order.record("quit")
+            },
+            Task { await turnOff() },
+        ]
+        await gate.waitUntilWriting()
+        gate.open()
+        for task in tasks { await ended(task) }
+        #expect(order.values == ["off", "quit"])
+        #expect(stamps(folder.url).isEmpty)
+        #expect(store.taken["demo"] == .init(state: .saving, permissions: [.notify]))
+        gate.openAll()
+        #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
+        #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
     }
 
     // MARK: Disks that refuse
