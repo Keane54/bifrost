@@ -7,26 +7,12 @@ import Testing
 
 @Suite("the texts of a failed round", .testTimeLimit)
 struct RoundFailureTests {
-    // A write that GitHub may have saved never asks for Try again and never says that nothing
-    // was posted: Bifrost never sends it again by itself.
-    @Test func aWriteThatMayHaveHappenedSendsTheUserToGitHub() {
-        let unknown: [RoundFailure] = [
-            .postUnknown(.timedOut), .postUnknown(.badAnswer), .postUnknown(.unknownOutcome("")),
-            .closedWhilePosting, .notPending, .partlyAdded(added: 1, total: 3, "Bad."),
-            .summaryRefused("Bad."),
-        ]
-        for failure in unknown {
-            #expect(!failure.message.contains("Try again"), "\(failure)")
-            #expect(!failure.message.contains("Nothing was posted"), "\(failure)")
-            #expect(failure.message.contains("GitHub"), "\(failure)")
-        }
-    }
-
-    // A refusal of the first write says that nothing was posted, with the reason of GitHub.
-    @Test func aRefusedWriteSaysNothingWasPosted() {
-        #expect(
-            RoundFailure.postRefused("Validation Failed").message
-                == "GitHub didn't accept the draft review: Validation Failed. Nothing was posted.")
+    // A round that an older Bifrost left posting may have a draft on GitHub, so it never asks for
+    // Try again and never says that nothing was posted.
+    @Test func aRoundThatMayHavePostedSendsTheUserToGitHub() {
+        let text = RoundFailure.closedWhilePosting.message
+        #expect(!text.contains("Try again") && !text.contains("Nothing was posted"))
+        #expect(text.contains("GitHub"))
         #expect(RoundFailure.badResult(ResultRefusal("the why field is empty")).message.contains(
             "(the why field is empty)"))
     }

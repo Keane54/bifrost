@@ -658,6 +658,9 @@ struct LiveServerRuleTests {
         let text = "Another program listens on \(socketPath)."
         #expect(await server.start() == LiveServerState(listening: false, error: text))
         #expect(isSocket(socketPath))
+        // Unlock before the close, as the app does: a child another test is just starting can hold
+        // a copy of the descriptor, and a close alone would leave the lock with it.
+        #expect(flock(held, LOCK_UN) == 0)
         close(held)
         #expect(await server.start() == open)
     }

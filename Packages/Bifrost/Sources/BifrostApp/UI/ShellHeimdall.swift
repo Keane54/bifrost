@@ -197,8 +197,8 @@ extension Shell {
     }
 
     // Slack's parts for Heimdall's core: the account, and a reader that reads with its tokens on
-    // a way to Slack of its own. A Disconnect or a sign-out waits for the reader to drop every
-    // message it holds before Settings hears Slack has gone.
+    // a way to Slack of its own. The core's Slack service has the reader drop every message it
+    // holds at a Disconnect or a sign-out, before Settings hears Slack has gone.
     static func slackParts(
         _ account: SlackAccount?, parts: ShellSlackParts?, services: AppServices,
         log: @escaping @Sendable (String) -> Void
@@ -206,7 +206,6 @@ extension Shell {
         guard let account, let parts else { return nil }
         let reader = SlackReader(
             tokens: account, web: parts.web(), clock: services.clock, now: services.now, log: log)
-        account.onDisconnect = { [weak reader] in await reader?.forgetAll() }
         return SlackParts(account: account, reader: reader)
     }
 
@@ -382,21 +381,32 @@ extension Shell {
         }
     }
 
-    // The line under a permission's reason. slack-read lists its channels by name once the
-    // user has saved them in the picker this run, and by id otherwise, as heimdall.json keeps
-    // only ids and names are never stored. open-links names the hosts whose links open straight
-    // away: those the user allowed while it's on, and those an Allow would give while it's off.
+    // The line under a permission's reason. slack-read lists its channels in the connected
+    // workspace, by name once the user has saved them in the picker this run, and by id otherwise,
+    // as heimdall.json keeps only ids and names are never stored. With none there, it says so when
+    // channels are kept for another workspace, or for when Slack's connected again. open-links
+    // names the hosts whose links open straight away: those the user allowed while it's on, and
+    // those an Allow would give while it's off.
     private static func permissionDetail(
         _ asked: PermissionRequest, record: ModuleRecord, manifest: ModuleManifest,
         core: HeimdallCore?
     ) -> String? {
         switch asked.permission {
         case .slackRead:
-            ModulesRows.channels(record.channels.map { core?.channelName($0) ?? $0 })
+            slackDetail(record, channels: core?.channels(of: manifest.id) ?? [], core: core)
         case .openLinks: PermissionNotes.links(record.allowedHosts(in: manifest) ?? asked.hosts)
         case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto, .discuss:
             nil
         }
+    }
+
+    private static func slackDetail(
+        _ record: ModuleRecord, channels: [String], core: HeimdallCore?
+    ) -> String {
+        guard channels.isEmpty, record.keepsChannels, let core else {
+            return ModulesRows.channels(channels.map { core?.channelName($0) ?? $0 })
+        }
+        return core.isSlackConnected ? ModulesRows.channelsElsewhere : ModulesRows.channelsWaiting
     }
 
     // The module jobs group of the row, only for a module that asks for them: the model and cap

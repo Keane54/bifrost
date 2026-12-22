@@ -17,6 +17,7 @@ struct InventoryReaderTests {
         let found = await reader.read(in: home.folder.url)
         #expect(found == inventory)
         #expect(home.calls == [RunArgs.inventory().joined(separator: " ")])
+        #expect(home.printRuns == ["stream-json 1"])
     }
 
     @Test func aProbeWithNoInitEventGivesNothing() async throws {

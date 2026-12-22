@@ -57,6 +57,32 @@ package enum RoundPhase: String, Sendable, Equatable {
     case preparing, running, posting
 }
 
+// The base of a PR at the moment of a review: the name of its branch, and every merge base with the
+// reviewed commit. They're kept as they were, as working them out later can give another answer.
+package struct ReviewedBase: Sendable, Equatable {
+    package var branch: String
+    // Branches that merged each other have more than one. The first is where the diff starts.
+    package var mergeBases: [CommitID]
+
+    package init(branch: String, mergeBases: [CommitID]) {
+        self.branch = branch
+        self.mergeBases = mergeBases
+    }
+
+    init?(_ value: JSONValue) {
+        guard let fields = value.object, let branch = fields["branch"]?.string,
+            let mergeBases = fields["mergeBases"]?.every(\.commitID)
+        else { return nil }
+        self.init(branch: branch, mergeBases: mergeBases)
+    }
+
+    var json: JSONValue {
+        .object([
+            "branch": .string(branch), "mergeBases": .array(mergeBases.map { .string($0.hex) }),
+        ])
+    }
+}
+
 // The round of a PR that runs now.
 package struct ActiveRound: Sendable, Equatable, StoredValue {
     package var phase: RoundPhase
@@ -82,12 +108,15 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
     // Conflict rounds: the commit with the conflict markers that the worktree of the round starts
     // from (the merge start in the clone of Bifrost). File: startSha.
     package var startSHA: CommitID?
+    // Review rounds: the base at the start of the round, for its result.
+    package var base: ReviewedBase?
 
     package init(
         phase: RoundPhase, startedAt: Date, at: Date, headSHA: CommitID? = nil,
         baseSHA: CommitID? = nil, shortID: ShortID? = nil, sessionID: SessionID? = nil,
         stoppedByUser: Bool = false, kind: PRSessionKind, items: [NodeID: Date] = [:],
-        fixSHA: CommitID? = nil, token: String? = nil, startSHA: CommitID? = nil
+        fixSHA: CommitID? = nil, token: String? = nil, startSHA: CommitID? = nil,
+        base: ReviewedBase? = nil
     ) {
         self.phase = phase
         self.startedAt = startedAt
@@ -102,6 +131,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         self.fixSHA = fixSHA
         self.token = token
         self.startSHA = startSHA
+        self.base = base
     }
 
     // An unknown kind gives no round, so one job never acts on a round of another job.
@@ -127,7 +157,8 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
             items: object.map("items", &dropped, key: NodeID.init, \.time),
             fixSHA: object.read("fixSha", &dropped, \.commitID),
             token: object.read("token", &dropped, \.string),
-            startSHA: object.read("startSha", &dropped, \.commitID))
+            startSHA: object.read("startSha", &dropped, \.commitID),
+            base: object.read("base", &dropped) { ReviewedBase($0) })
     }
 
     package var stored: JSONValue {
@@ -142,6 +173,7 @@ package struct ActiveRound: Sendable, Equatable, StoredValue {
         if let fixSHA { fields["fixSha"] = .string(fixSHA.hex) }
         if let token { fields["token"] = .string(token) }
         if let startSHA { fields["startSha"] = .string(startSHA.hex) }
+        if let base { fields["base"] = base.json }
         return .object(fields)
     }
 }
@@ -152,12 +184,16 @@ package enum Recommendation: String, Sendable, Equatable, Codable {
     case requestChanges = "request-changes"
 }
 
-// The recommendation of the last review round, with the draft review that holds it.
+// The recommendation of the last review round, for the row. The result itself is in the saved
+// review of the PR (ReviewRun).
 package struct RecommendationMark: Sendable, Equatable, StoredValue {
     package var value: Recommendation
     package var why: String
     package var headSHA: CommitID
-    // The draft review of the round. nil when the round left no draft.
+    // The branch the PR was for at the review, or nil from an older Bifrost.
+    package var target: String?
+    // The pending review on GitHub that a round of an older Bifrost made or added to. A round of
+    // this one leaves nil. It doesn't prove who made that review.
     package var reviewID: NodeID?
     package var at: Date
     // True when the user deleted the draft with Approve and not with the Review panel. The row
@@ -171,8 +207,9 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
 
     package init(
         value: Recommendation, why: String, headSHA: CommitID, reviewID: NodeID?, at: Date,
-        deleted: Bool = false, note: String = "", findings: [Finding] = []
+        deleted: Bool = false, note: String = "", findings: [Finding] = [], target: String? = nil
     ) {
+        self.target = target
         self.value = value
         self.why = why
         self.headSHA = headSHA
@@ -183,12 +220,27 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
         self.findings = findings
     }
 
+    // Bifrost up to 1.7 shows a mark with no draft as "Looks good", whatever it suggests. So a
+    // Comment or Request changes that stays on this Mac has a value that an older Bifrost doesn't
+    // know: it reads no mark then, and the row waits for you.
+    private static let local = "local-"
+
+    private var savedValue: String {
+        let isLocal = value != .approve && reviewID == nil && !deleted
+        return (isLocal ? Self.local : "") + value.rawValue
+    }
+
+    private static func value(_ saved: String) -> Recommendation? {
+        Recommendation(
+            rawValue: saved.hasPrefix(local) ? String(saved.dropFirst(local.count)) : saved)
+    }
+
     // A findings value that is not a list, null included, or one finding that does not read
     // gives no mark. A damaged list then never makes a mark look like a mark with only nits or
     // with no findings. A note that is not text is dropped alone.
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let object = StoredObject(value, place: "prs.recommendation"),
-            let mark = object["value"]?.string.flatMap(Recommendation.init(rawValue:)),
+            let mark = object["value"]?.string.flatMap(Self.value),
             let why = object["why"]?.string, let headSHA = object["headSha"]?.commitID,
             let at = object["at"]?.time
         else { return nil }
@@ -204,15 +256,17 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
             value: mark, why: why, headSHA: headSHA,
             reviewID: object.read("reviewId", &dropped, \.nodeID), at: at,
             deleted: object.flag("deleted", &dropped),
-            note: object.read("note", &dropped, \.string) ?? "", findings: findings)
+            note: object.read("note", &dropped, \.string) ?? "", findings: findings,
+            target: object.read("target", &dropped, \.string))
     }
 
     package var stored: JSONValue {
         var fields: [String: JSONValue] = [
-            "value": .string(value.rawValue), "why": .string(why), "headSha": .string(headSHA.hex),
+            "value": .string(savedValue), "why": .string(why), "headSha": .string(headSHA.hex),
             "reviewId": .text(reviewID?.text), "at": .time(at),
         ]
         if deleted { fields["deleted"] = true }
+        if let target { fields["target"] = .string(target) }
         if !note.isEmpty { fields["note"] = .string(note) }
         if !findings.isEmpty { fields["findings"] = .array(findings.map(\.stored)) }
         return .object(fields)
@@ -302,13 +356,17 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // An explicit null in conflict or ci counts as a lost mark too. The file keeps the doubt
     // (markInDoubt, only when true) until a poll settles it, so a quit does not lose it.
     package var markInDoubt = false
-    // The time of the first complete poll that left out this own PR while GitHub said it is open
-    // (ReviewRounds.dropIfClosed). A poll that lists the PR again, or the end of its work, clears
+    // The time of the first complete poll that left out this own PR, whatever GitHub said about it
+    // (ReviewRounds.dropIfClosed). A poll that lists the PR again, or the end of its copy, clears
     // it. Files: leftOutSince and leftOutNoted.
     package var leftOutSince: Date?
     // True after the Event log line about the kept copy of a PR that was left out for a day: the
     // line shows one time for each time that the search leaves the PR out.
     package var leftOutNoted = false
+    // The leftOutSince of a PR whose copy went while its cards stayed: the start of their
+    // WorkRule.keptLimit. A poll that lists the PR again clears it. File: keptSince, only when
+    // there's one. An older Bifrost skips it, and drops the cards of a closed PR at its next poll.
+    package var keptSince: Date?
 
     package init() {}
 
@@ -366,6 +424,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
         savedDoubt = object.flag("markInDoubt", &lost)
         leftOutSince = object.read("leftOutSince", &lost, \.time)
         leftOutNoted = object.flag("leftOutNoted", &lost)
+        keptSince = object.read("keptSince", &lost, \.time)
     }
 
     package var stored: JSONValue {
@@ -408,6 +467,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
             fields["leftOutSince"] = .time(leftOutSince)
             if leftOutNoted { fields["leftOutNoted"] = .bool(true) }
         }
+        if let keptSince { fields["keptSince"] = .time(keptSince) }
         return .object(fields)
     }
 
@@ -419,6 +479,46 @@ package struct PRState: Sendable, Equatable, StoredValue {
         if questions.allSatisfy({ $0.value.answer == nil || took.contains($0.key) }) {
             reworkOnly = false
         }
+    }
+
+    // Clear each click on the PR of the user that waits for its round.
+    package mutating func clearClicks() {
+        handleOlder = false
+        handleCopilot = false
+        reworkOnly = false
+        resolveNow = false
+    }
+
+    // What outlives the copy of a PR that the poll no longer lists: the cards, the held items, and
+    // the conflict and CI marks, so a PR that comes back starts no round for work Bifrost already
+    // did.
+    package var hasCards: Bool {
+        !questions.isEmpty || !held.isEmpty || conflict != nil || ci != nil
+    }
+
+    // Clear what hasCards names, with the writes of a round or an Apply that never went. An own
+    // request's outbox stays, as it goes with the user's change in the copy. The held refs are the
+    // caller's.
+    package mutating func clearCards() {
+        questions = [:]
+        held = []
+        keptSentFrom = [:]
+        conflict = nil
+        ci = nil
+        if outbox?.own != true { outbox = nil }
+        if round == nil { lastError = nil }
+    }
+
+    // Clear what goes with the copy of the PR: its session, its clicks, the round of the user's PR
+    // and the reason that its changes wait for.
+    package mutating func clearCopy() {
+        clearClicks()
+        requestSession = nil
+        waiting = nil
+        checksNote = nil
+        leftOutSince = nil
+        leftOutNoted = false
+        if round?.kind.isMine == true { round = nil }
     }
 
     // Add the items to the held items. Each item shows one time, at its newest place. The newest

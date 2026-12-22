@@ -42,9 +42,15 @@ package enum WorkRule {
     // automatic round of the PR. Such a round chose no items, so without the wait each poll
     // would queue it and read again.
     package static let readRetry: Duration = .seconds(15 * 60)
-    // The time that the search of the poll leaves out an open own PR before Bifrost deletes its
-    // copy, when the copy is clean (ReviewRounds.dropIfClosed).
+    // How long an own PR that the poll no longer lists keeps its copy, unless it merged: closed,
+    // not found, or open and left out by the search. Then a clean copy goes
+    // (ReviewRounds.dropIfClosed).
     package static let leftOutLimit: Duration = .seconds(24 * 60 * 60)
+    // How long the same PR keeps its cards, its held changes and its marks. They take little room
+    // and can't be made again for free, so they outlive the copy.
+    package static let keptLimit: Duration = .seconds(30 * 24 * 60 * 60)
+    // The wait between two state reads of a PR that has only its cards left.
+    package static let keptRetry: Duration = .seconds(24 * 60 * 60)
 
     // The items of a round of the PR, oldest first, at most maxItems. autoFix: the automatic
     // rounds are on (ReviewsState.allowsAutoFix). baseline: the items that were open at the

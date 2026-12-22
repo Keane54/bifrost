@@ -37,6 +37,10 @@ private final class FakeCLI: CommandRunner, Sendable {
     var running: Int { state.withLock { $0.held.count } }
 
     func run(_ command: Command) async -> ExecResult {
+        // A job asks for the version before its run, which isn't a run of its own.
+        if command.arguments == ["--version"] {
+            return ExecResult(.exited(0), stdout: "2.1.318 (Claude Code)")
+        }
         let id = state.withLock { s in
             s.nextID += 1
             return s.nextID

@@ -4,6 +4,7 @@ import BifrostReviews
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import BifrostApp
@@ -22,18 +23,29 @@ private func boardSettings() -> DailySettings {
     return settings
 }
 
+// What claude --version prints.
+private final class PrintedVersion: Sendable {
+    let text = Mutex("2.1.318 (Claude Code)")
+}
+
 @MainActor
 private final class BoardFixture {
     let folder: TemporaryFolder
     var settings = boardSettings()
     let lines = Recorder<String>()
-    let claude = FakeRunner(ExecResult(.exited(1)))
+    let version = PrintedVersion()
+    // It answers --version, and every other run fails.
+    let claude: FakeRunner
     private(set) var board: BoardTickets!
 
     // layout: the Daily update folder of the jobs, by default one in the temporary folder.
     init(layout: DailyLayout? = nil) throws {
         let folder = try TemporaryFolder()
         self.folder = folder
+        claude = FakeRunner { [version] command in
+            guard command.arguments == ["--version"] else { return ExecResult(.exited(1)) }
+            return ExecResult(.exited(0), stdout: version.text.withLock { $0 })
+        }
         let runner = TicketJobRunner(
             claude: claude.claude(),
             layout: layout ?? DailyLayout(folder: folder.url.appending(path: "daily-update")),
@@ -105,7 +117,7 @@ struct BoardTicketsTests {
         defer { f.end() }
         let texts = await f.board.prepare(
             key: "PTF-0808", field: .criteria, change: "Leave Dependabot PRs out of the rule.")
-        #expect(texts == nil)
+        #expect(texts == .failed)
         let write = await f.board.apply(
             key: "PTF-0808", field: .description, expected: "Given a PR", new: "Given a PR.")
         #expect(write == nil)
@@ -119,6 +131,48 @@ struct BoardTicketsTests {
         #expect(f.claude.commands.isEmpty)
     }
 
+    // A Claude Code that's too old, or one slow version check, says nothing about the ticket. The
+    // edit waits and every poll asks again, so the line comes once for each version.
+    @Test func aClaudeThatsTooOldWaitsAndSaysSoOnce() async throws {
+        let f = try BoardFixture()
+        defer { f.end() }
+        func prepare() async -> TicketRead {
+            await f.board.prepare(key: "PTF-0808", field: .criteria, change: "Leave bots out.")
+        }
+        let start = "Reviews: Bifrost couldn't read PTF-0808 from board. "
+        let old = start + TicketJobFailure.claudeTooOld("2.1.298").message
+        let unread = start + TicketJobFailure.claudeTooOld(nil).message
+        for (text, lines) in [
+            ("2.1.298 (Claude Code)", [old]), ("hello", [old, unread]),
+            ("2.1.298 (Claude Code)", [old, unread]),
+        ] {
+            f.version.text.withLock { $0 = text }
+            for _ in 1...2 { #expect(await prepare() == .later) }
+            #expect(f.lines.values == lines)
+        }
+        // The right version gets the job past the check. The probe has no claude to run here.
+        f.version.text.withLock { $0 = "2.1.299 (Claude Code)" }
+        #expect(await prepare() == .failed)
+        #expect(f.lines.values.count == 3)
+    }
+
+    // The board says why it can't read, for the cards, from the last version check.
+    @Test func theWaitFollowsTheVersion() async throws {
+        let f = try BoardFixture()
+        defer { f.end() }
+        #expect(f.board.wait == nil)
+        let cases: [(String, TicketWait?)] = [
+            ("hello", .unknownVersion), ("2.1.298 (Claude Code)", .oldVersion),
+            ("2.1.299 (Claude Code)", nil),
+        ]
+        for (text, wait) in cases {
+            f.version.text.withLock { $0 = text }
+            _ = await f.board.prepare(
+                key: "PTF-0808", field: .criteria, change: "Leave bots out.")
+            #expect(f.board.wait == wait, "\(text)")
+        }
+    }
+
     // The user switches the field off while a prepare waits for its turn: the job reads the
     // settings at its turn and stops with no tool or no board, and that's no failure of the board,
     // so the Event log gets no line. Nothing runs either way.
@@ -127,13 +181,13 @@ struct BoardTicketsTests {
         defer { f.end() }
         let change = "Leave Dependabot PRs out of the rule."
         f.settings.ticketEdits.fields.remove(.criteria)
-        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == nil)
+        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == .failed)
         f.settings = boardSettings()
         f.settings.ticketEdits.tools[.criteria] = nil
-        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == nil)
+        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == .failed)
         f.settings = boardSettings()
         f.settings.source = DailySource()
-        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == nil)
+        #expect(await f.board.prepare(key: "PTF-0808", field: .criteria, change: change) == .failed)
         #expect(f.lines.values.isEmpty && f.claude.commands.isEmpty)
     }
 }

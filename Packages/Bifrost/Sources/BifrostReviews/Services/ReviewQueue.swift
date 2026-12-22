@@ -14,7 +14,9 @@ import Observation
 // Why the running round of a PR must stop at its next step (ReviewRounds.halt). The reason is a
 // part of the running job, so it ends with that job.
 package enum RoundHalt: Sendable, Equatable {
-    case userStop, requestGone, clonesRemoved
+    // requestGone: the review request went, or the PR of the user merged. prClosed: the PR of the
+    // user closed, so its round stops while its cards stay (ReviewRounds.closeRound).
+    case userStop, requestGone, prClosed, clonesRemoved
 }
 
 // Why a request round starts (Task 9). A review round has no trigger. rework is Ask for changes

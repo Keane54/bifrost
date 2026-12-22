@@ -84,6 +84,9 @@ package struct SettingsLinks {
     package var appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)?
     // Why the last change of the login item failed, or nil.
     package var loginItemProblem: @MainActor () -> LoginItemError?
+    // Why account usage gets no updates until the user does something (AccountPoller.problem), or
+    // nil.
+    package var accountUsageProblem: @MainActor () -> AccountUsageProblem?
     // Open the Login Items of System Settings, where the user allows a login item that waits.
     package var openLoginItems: @MainActor () -> Void
     // Runs at each open of the panel (SettingsPanels), for example to read the state of the login
@@ -112,6 +115,7 @@ package struct SettingsLinks {
         requestLayoutMode: @escaping @MainActor (LayoutMode) -> Void = { _ in },
         appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)? = nil,
         loginItemProblem: @escaping @MainActor () -> LoginItemError? = { nil },
+        accountUsageProblem: @escaping @MainActor () -> AccountUsageProblem? = { nil },
         openLoginItems: @escaping @MainActor () -> Void = {},
         onPanelOpen: @escaping @MainActor () -> Void = {},
         appVersion: String? = nil, reviews: ReviewsLinks = ReviewsLinks(),
@@ -126,6 +130,7 @@ package struct SettingsLinks {
         self.requestLayoutMode = requestLayoutMode
         self.appFinder = appFinder
         self.loginItemProblem = loginItemProblem
+        self.accountUsageProblem = accountUsageProblem
         self.openLoginItems = openLoginItems
         self.onPanelOpen = onPanelOpen
         self.appVersion = appVersion

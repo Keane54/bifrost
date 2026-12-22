@@ -151,10 +151,10 @@ package struct ReviewsSection: View {
         body: "Bifrost will use your gh login to check your review requests and your pull "
             + "requests every few minutes. It makes its own copy of each of their repositories, "
             + "and asks you to trust each copy once. When you click Review, Claude reviews the "
-            + "pull request and Bifrost saves a draft review that only you can see. On your own "
-            + "pull requests, Claude fixes or answers new review comments, and Bifrost pushes "
-            + "the fixes and posts the replies. Bifrost changes, sends or approves a review only "
-            + "when you click a button in the Review panel or Approve.",
+            + "pull request and Bifrost keeps the result on this Mac until you send it. On your "
+            + "own pull requests, Claude fixes or answers new review comments, and Bifrost pushes "
+            + "the fixes and posts the replies. Bifrost sends a review or an approval only when "
+            + "you click a button in the Review panel or Approve.",
         confirm: "Turn on")
 
     nonisolated package static let autoFixConfirm = ConfirmText(

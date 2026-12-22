@@ -156,7 +156,9 @@ package final class ProposalsFlow {
                 if applying.contains(id) {
                     card.phase = .applying
                     card.canApply = false
-                } else if let mark, mark.question == question, mark.phase != .gone {
+                } else if let mark, mark.question == question, mark.phase != .gone,
+                    mark.phase != .lost
+                {
                     card.phase = mark.phase
                     if mark.phase.isSettled { card.canApply = false }
                 }
@@ -174,7 +176,7 @@ package final class ProposalsFlow {
             // store has no open question for it.
             switch mark.phase {
             case .done: guard prState.questions[item] == nil else { continue }
-            case .gone: guard !Self.isOpen(item, prState) else { continue }
+            case .gone, .lost: guard !Self.isOpen(item, prState) else { continue }
             default: continue
             }
             items.append((at, item.text, mark.card))
@@ -316,7 +318,10 @@ package final class ProposalsFlow {
             guard asking.contains(id), card.actions.contains(.askForChanges), let item = id.item
             else { return }
             let sharers = sharers(of: item)
-            guard await links.rework(item, text) else { return }
+            guard await links.rework(item, text) else {
+                if item == CIHold.item { keepNotes(card) }
+                return
+            }
             if item == CIHold.item {
                 settleCIRework(card)
             } else {
@@ -380,15 +385,16 @@ package final class ProposalsFlow {
 
     // MARK: - The patches
 
-    // Read the patch of each open change card's held commit that the flow hasn't read yet. One
-    // that git can't hand over any more sends every question that holds it out of date in the
-    // store first, unless an Apply runs on it, so the card and Redo it agree with the state. The
-    // commit stays loading until its diff is made, so a read that comes meanwhile skips it.
+    // Read the patch of each open change card's held commit that the flow hasn't read yet, or that
+    // git couldn't hand over last time. One that git doesn't have any more sends every question
+    // that holds it out of date in the store first, unless an Apply runs on it, so the card and
+    // Redo it agree with the state. A CI fix that's gone says so instead (loseCIFix). The commit
+    // stays loading until its diff is made, so a read that comes meanwhile skips it.
     package func loadPatches() async {
         guard store.isOpen, let prState = store.state.prs[pr] else { return }
         var wanted: [HeldChange] = []
         for question in prState.questions.values where question.answer == nil {
-            guard case .change(let held) = question.ask, patches[held.commit] == nil,
+            guard case .change(let held) = question.ask, Self.wantsRead(patches[held.commit]),
                 !loading.contains(held.commit),
                 !wanted.contains(where: { $0.commit == held.commit })
             else { continue }
@@ -397,13 +403,30 @@ package final class ProposalsFlow {
         loading.formUnion(wanted.map(\.commit))
         for held in wanted {
             let read = await links.patch(held)
-            if read == .missing { await goneOutOfDate(held.commit) }
+            if read == .missing {
+                await loseCIFix(held)
+                await goneOutOfDate(held.commit)
+            }
             if case .text(let text) = read, let diff = await Self.diff(text) {
                 diffs[held.commit] = diff
             }
-            patches[held.commit] = read
+            // The same answer again isn't a change, or the panel would read it in a loop.
+            if patches[held.commit] != read { patches[held.commit] = read }
             loading.remove(held.commit)
         }
+    }
+
+    // True while an open card's patch is one git couldn't hand over, so the panel reads it again
+    // in a moment.
+    package var hasUnreadPatch: Bool {
+        cards.contains { card in
+            guard case .change(let held)? = card.ask else { return false }
+            return patches[held.commit] == .unread
+        }
+    }
+
+    private static func wantsRead(_ patch: PatchRead?) -> Bool {
+        patch == nil || patch == .unread
     }
 
     // The diff of a patch, made off the main actor so a large one doesn't hold the panel up.
@@ -468,6 +491,8 @@ package final class ProposalsFlow {
             let prState = store.state.prs[pr] ?? PRState()
             let open = card.id.item.map { Self.isOpen($0, prState) } ?? false
             phase = open ? .blocked(ProposalTexts.notNow(reason)) : .gone
+        case .lost:
+            phase = .lost
         case .outOfDate:
             return
         }
@@ -480,7 +505,7 @@ package final class ProposalsFlow {
         }
         marks[card.id] = Mark(phase: phase, card: settled(card, phase), question: asked, ci: nil)
         switch phase {
-        case .done, .gone: closeBox(card.id)
+        case .done, .gone, .lost: closeBox(card.id)
         default: break
         }
     }
@@ -525,6 +550,19 @@ package final class ProposalsFlow {
         closeBox(card.id)
     }
 
+    // The notes for a held CI fix couldn't go, as CI hasn't an answer yet (ReviewRounds.reworkCI).
+    // The card says so, and its box stays open with the notes in it.
+    private func keepNotes(_ card: ProposalCard) {
+        guard let held = CIHold.waiting(in: store.state.prs[pr]), !held.question.outOfDate
+        else { return }
+        let whys = [CIHoldReason.running, .cantTell]
+        guard let why = whys.first(where: { ProposalTexts.ciSays(held.question.line, $0) })
+        else { return }
+        let phase = CardPhase.blocked(ProposalTexts.ciNotesWait(why))
+        marks[card.id] = Mark(
+            phase: phase, card: settled(card, phase), question: held.question, ci: nil)
+    }
+
     // The other open cards that hold the item's held change, out of date ones included, which a
     // rework answers along with it (ProposalRules.sharers, as ReviewRounds.rework uses).
     private func sharers(of item: NodeID) -> [ProposalCard] {
@@ -540,6 +578,29 @@ package final class ProposalsFlow {
         card.phase = phase
         if phase.isSettled { card.canApply = false }
         return card
+    }
+
+    // The commit of the held CI fix is gone from the clone, so the card goes and says so, and the
+    // failure gets another round (CIHold.lose). One that an Apply holds is left to that Apply.
+    private func loseCIFix(_ held: HeldChange) async {
+        let id = CardID.item(CIHold.item)
+        guard held.owner == CIHold.item, let card = card(id), !card.isUnusedFix,
+            store.state.prs[pr]?.outbox.map(CIHold.isApply) != true,
+            !applyingItems.union(links.applying()).contains(CIHold.item)
+        else { return }
+        let pr = pr
+        var lost = false
+        await store.update { state in
+            guard var prState = state.prs[pr],
+                prState.outbox.map(CIHold.isApply) != true
+            else { return }
+            lost = CIHold.lose(held.commit, from: &prState)
+            state.prs[pr] = prState
+        }
+        guard lost else { return }
+        marks[id] = Mark(phase: .lost, card: settled(card, .lost), question: nil, ci: nil)
+        closeBox(id)
+        links.eventLine(ProposalTexts.ciFixLostEvent(pr))
     }
 
     // The held commit is gone from the clone: every open question that holds it goes out of

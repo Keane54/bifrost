@@ -25,8 +25,10 @@ module that asks for either is marked Permissive in what the user sees. They cho
 `slack-read`, and see the hosts `open-links` names. Your module never picks either.
 
 Some things no module can do, whatever it asks for, and every approval lists them: access secrets,
-use the network or read files on the Mac, start, read, type into or change a session, change
-Bifrost's settings, skills, hooks or repo trust, or give itself more permissions.
+access the network or local files directly, start, read, type into or change a session, change
+Bifrost's settings, skills, hooks or repo trust, or give itself more permissions. With a permission
+the user allowed, such as `slack-read` or `open-links`, it's Bifrost that reads Slack or opens the
+link for the module, and the module's own code still can't reach either.
 
 ## Asking
 

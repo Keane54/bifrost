@@ -24,17 +24,11 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case stoppedAfterEarlierWrites
     // The session worked past the time limit of the round.
     case timeout
-    // The pending review of the user is on another commit.
-    case otherCommit
-    // GitHub did not keep the review as a draft, or the draft of the user was submitted or
-    // deleted before Bifrost wrote to it.
-    case notPending
-    // A round that was posting when Bifrost closed: GitHub may have its draft.
+    // A review round of an older Bifrost that was posting when it closed: GitHub may have its
+    // draft. A review round of this one posts nothing.
     case closedWhilePosting
     // The session showed a prompt and its result was missing or bad.
     case blocked
-    // The draft review of Bifrost for this commit is still on GitHub.
-    case ownDraft
     // A read of the PR on GitHub failed. Nothing was posted.
     case readFailed(GitHubError)
     // The files of the input folder could not be written.
@@ -50,20 +44,12 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case notTrusted
     // Bifrost could not save the state before a write to GitHub, so it wrote nothing.
     case notSaved
+    // Bifrost leaves the saved file of the PR alone, so it can't keep the result of a review.
+    case shut(SavedReview.Shut)
     // CI started to fail while the review waited in the queue.
     case ciFailing
-    case draftTooLong
-    case summaryTooLong
     // The result file broke a rule. The refusal names the field or the limit.
     case badResult(ResultRefusal)
-    // GitHub refused the first write. Nothing was posted.
-    case postRefused(String)
-    // GitHub may have saved a write: Bifrost cannot tell.
-    case postUnknown(GitHubError)
-    // GitHub refused a thread after added of total threads went in.
-    case partlyAdded(added: Int, total: Int, String)
-    // Each comment went in, and GitHub refused the summary.
-    case summaryRefused(String)
     // Request rounds: GitHub has more items of the PR than Bifrost reads, so a sent reply or a
     // deleted thread can hide in the rest.
     case tooManyComments
@@ -181,19 +167,11 @@ package enum RoundFailure: Error, Sendable, Equatable {
                 + "didn't start. Choose Try again to start over."
         case .timeout:
             "The review took more than 30 minutes, so Bifrost stopped it. Nothing was posted."
-        case .otherCommit:
-            "You have a draft review on an older commit of this pull request. Submit or delete "
-                + "it on GitHub, then try again."
-        case .notPending:
-            "GitHub didn't keep the review as a draft. Check the pull request on GitHub now."
         case .closedWhilePosting:
             "Bifrost closed while it saved the draft review. Check the pull request on GitHub."
         case .blocked:
             "The review session stopped to ask for something, so Bifrost stopped it. Nothing "
                 + "was posted."
-        case .ownDraft:
-            "Your draft review from Bifrost is still on GitHub for this commit. Submit or "
-                + "delete it there, then try again. Nothing was posted."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub, so nothing was posted. "
                 + "\(error.message) Try again."
@@ -212,36 +190,17 @@ package enum RoundFailure: Error, Sendable, Equatable {
                 + "the top of the panel."
         case .notSaved:
             "Bifrost couldn't save its state, so it posted nothing. Try again."
+        case .shut(.later):
+            "A newer Bifrost saved something for this pull request that this version can't read, "
+                + "so it can't keep a new review. Update Bifrost, or review on GitHub."
+        case .shut(.unreadable):
+            "Bifrost can't read what it saved for this pull request, so it can't keep a new "
+                + "review. Reopen Bifrost to try again, or review on GitHub."
         case .ciFailing:
             "CI started failing, so Bifrost didn't review this pull request."
-        case .draftTooLong:
-            "Your draft review text and Claude's summary together are longer than GitHub "
-                + "allows (\(ReviewResult.count(ReviewResult.maxReviewBody)) characters). "
-                + "Nothing was posted."
-        case .summaryTooLong:
-            "Claude's summary is longer than GitHub allows "
-                + "(\(ReviewResult.count(ReviewResult.maxReviewBody)) characters). Nothing was "
-                + "posted."
         case .badResult(let refusal):
             "The review session wrote a result Bifrost couldn't use (\(refusal.message)). "
                 + "Nothing was posted. Try again."
-        case .postRefused(let line):
-            "GitHub didn't accept the draft review: \(Self.sentence(line)) Nothing was posted."
-        case .postUnknown(.timedOut):
-            "GitHub didn't answer in time, so Bifrost can't tell if your draft review was "
-                + "saved. Check the pull request on GitHub."
-        case .postUnknown(.badAnswer):
-            "Bifrost couldn't read the answer from GitHub, so it can't tell if your draft "
-                + "review was saved. Check the pull request on GitHub."
-        case .postUnknown(let error):
-            "Bifrost can't tell if your draft review was saved: \(error.message) Check the pull "
-                + "request on GitHub."
-        case .partlyAdded(let added, let total, let line):
-            "GitHub stopped after \(added) of \(total) comments: \(Self.sentence(line)) Check "
-                + "your draft review on GitHub."
-        case .summaryRefused(let line):
-            "Bifrost added the comments to your draft review, but GitHub didn't add the "
-                + "summary: \(Self.sentence(line)) Check your draft review on GitHub."
         case .tooManyComments:
             "This pull request has too many comments for Bifrost to check, so nothing was "
                 + "posted. Reply to them on GitHub."

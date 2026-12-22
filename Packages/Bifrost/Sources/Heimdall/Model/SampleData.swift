@@ -25,6 +25,11 @@ package struct SampleData: Sendable, Equatable {
     package var slackHistory: [String: [SlackMessage]]?
     package var slackThreads: [String: [SlackMessage]]?
     package var slackUsers: [String: String]?
+    // The channels a sample run counts as chosen: the ones slack.channels lists that a user could
+    // have chosen, so an author's direct message id is refused here as it would be for real.
+    package var chosenChannels: [SlackChannel]? {
+        slackChannels?.filter { SlackEligibility.mayRead($0.id) }
+    }
     // What the file gives that this Bifrost has no use for, such as a later one's call, or a field
     // of a later one's answer as "pins in sessions.list", sorted and made printable.
     package var unused: [String] = []

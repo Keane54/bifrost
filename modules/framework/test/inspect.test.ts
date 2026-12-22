@@ -399,7 +399,7 @@ describe('theAnswersThatSayNo', () => {
     }
     assert.equal(ask('globalThis.fetch').outcome, 'unavailable')
     assert.equal(ask('crypto.randomUUID').json.entry.id, 'runtime.crypto')
-    assert.match(ask('fetch').text, /can't use the\s+network/)
+    assert.match(ask('fetch').text, /can't access\s+the\s+network\s+directly/)
   })
 
   test('notInTheSDKNamesTheVersionAndTheClosest', () => {

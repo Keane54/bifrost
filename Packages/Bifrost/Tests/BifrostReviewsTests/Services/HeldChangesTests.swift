@@ -29,7 +29,7 @@ struct HeldChangesTests {
             #expect(change.message == plan.message && change.paths == plan.paths)
             #expect(try await changed(f, from: f.head, to: change.commit) == plan.paths)
             #expect(try await parent(f, change.commit) == f.head.hex)
-            #expect(await HeldChanges(git: f.git).exists(change, pr: f.pr))
+            #expect(await HeldChanges(git: f.git).find(change.commit, pr: f.pr) == .here)
         }
         #expect(
             made.map(\.stat) == [
@@ -110,7 +110,7 @@ struct HeldChangesTests {
         #expect(change.message == held.message && change.paths == held.paths)
         #expect(try await parent(f, change.commit) == moved.hex)
         #expect(try await changed(f, from: moved, to: change.commit) == ["b.txt"])
-        #expect(await changes.exists(change, pr: f.pr))
+        #expect(await changes.find(change.commit, pr: f.pr) == .here)
         guard case .text(let seen) = await changes.patch(held, pr: f.pr),
             case .text(let now) = await changes.patch(change, pr: f.pr)
         else {
@@ -176,7 +176,7 @@ struct HeldChangesTests {
         let other = try await otherRefs(f, made[1].commit)
         await HeldChanges(git: f.git).dropAll(f.pr)
         #expect(try await refs(f) == other.sorted())
-        #expect(await !HeldChanges(git: f.git).exists(made[0], pr: f.pr))
+        #expect(await HeldChanges(git: f.git).find(made[0].commit, pr: f.pr) == .gone)
     }
 
     // A patch is git's text as it is, whatever its size up to git's own limit, so one over the
@@ -207,7 +207,7 @@ struct HeldChangesTests {
         var gone = made[1]
         gone.commit = try ReviewData.commit(String(repeating: "1", count: 40))
         #expect(await changes.patch(gone, pr: f.pr) == .missing)
-        #expect(await !changes.exists(gone, pr: f.pr))
+        #expect(await changes.find(gone.commit, pr: f.pr) == .gone)
     }
 
     // A diff over git's output limit has no text and so no stat: Bifrost doesn't keep that

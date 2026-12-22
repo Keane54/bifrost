@@ -176,13 +176,15 @@ final class RequestRound {
         if let outbox = store.state.prs[pr]?.outbox {
             if CIHold.isApply(outbox) {
                 // Nobody clicked for the CI fix now, so it goes back to its card.
+                var said: [CIHoldReason] = []
                 await store.update { [pr] state in
                     if var prState = state.prs[pr] {
-                        _ = CIHold.takeBack(&prState, why: nil)
+                        said = CIHold.takeBack(&prState, why: nil)
                         state.prs[pr] = prState
                     }
                 }
                 hooks.changed()
+                if !said.isEmpty { parts.writes.event(ProposalTexts.ciApplyHeld(pr, said)) }
             } else {
                 try await sendEarlier(outbox)
             }

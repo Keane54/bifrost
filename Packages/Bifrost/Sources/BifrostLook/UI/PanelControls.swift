@@ -193,19 +193,36 @@ package struct StackTabStyle: ButtonStyle {
     }
 }
 
+// The link of an error line.
+package struct ErrorLink {
+    let title: String
+    let action: @MainActor () -> Void
+
+    package init(_ title: String, action: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.action = action
+    }
+}
+
 // The error line of a panel or a row in SwiftUI: a line of the panel edge colour on top, then
 // the full text, which wraps, and the close button. The text is not red: red is only for the red
 // box. PanelErrorLine of BifrostWindows is the AppKit line with the same look. With no close, the
 // line has no close button: a line that stays until its cause ends, for example the line of gh
 // in the Reviews panel.
+// A link after the text opens the place that says more, such as a pull request on GitHub.
 package struct ErrorLineView: View {
     let text: String
     let metrics: CanvasMetrics
+    let link: ErrorLink?
     let close: (@MainActor () -> Void)?
 
-    package init(text: String, metrics: CanvasMetrics, close: (@MainActor () -> Void)?) {
+    package init(
+        text: String, metrics: CanvasMetrics, link: ErrorLink? = nil,
+        close: (@MainActor () -> Void)?
+    ) {
         self.text = text
         self.metrics = metrics
+        self.link = link
         self.close = close
     }
 
@@ -214,6 +231,13 @@ package struct ErrorLineView: View {
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let link {
+                Button(link.title, action: link.action)
+                    .buttonStyle(.plain)
+                    .underline()
+                    .fixedSize()
+                    .focusable(false)
+            }
             if let close { ErrorCloseButtonView(metrics: metrics, action: close) }
         }
         .padding(.horizontal, metrics.points(8))

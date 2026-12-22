@@ -104,6 +104,50 @@ struct SessionCommandArgsTests {
         #expect(SessionCommandArgs.newSession(plain) == expected)
     }
 
+    // The one file a session may read without asking gets its own rule, and the next flag ends
+    // the list, so the prompt never counts as a tool.
+    @Test func theFileToReadGetsARuleOfItsOwnBeforeTheName() throws {
+        let spec = try NewSessionSpec.check(
+            cwd: "/p", name: "n1", model: .standard, permissionMode: .plan, prompt: "Reply",
+            worktree: false, readFile: "/h/a note.md"
+        ).get()
+        #expect(
+            SessionCommandArgs.newSession(spec) == [
+                "--bg", "--settings", settings, "--permission-mode", "plan", "--allowedTools",
+                "Read(//h/a note.md)", "--name", "n1", "Reply",
+            ])
+    }
+
+    // The path is a pattern in the rule, so a character with a meaning there gets a backslash, and
+    // a path with one that nobody has tried gives no rule: Claude then asks before it reads.
+    @Test func thePathOfTheRuleOnlyMatchesItself() throws {
+        for (path, rule) in [
+            ("/h/José 2/.b_c-d/n.md", "Read(//h/José 2/.b_c-d/n.md)"),
+            ("/h/a*b/[12]/n.md", #"Read(//h/a\*b/\[12\]/n.md)"#),
+            // An accent written apart from its letter.
+            ("/h/Jose\u{301}/n.md", "Read(//h/Jose\u{301}/n.md)"),
+            // The Malayalam dot reph joins with the character after it, which still gets its
+            // backslash.
+            ("/h/\u{D4E}*/n.md", "Read(//h/\u{D4E}\\*/n.md)"),
+            ("/h/\u{D4E}[a]/n.md", "Read(//h/\u{D4E}\\[a\\]/n.md)"),
+        ] {
+            #expect(SessionCommandArgs.readRule(path) == rule)
+        }
+        for character in [
+            "?", "\\", "(", ")", "{", ",", "!", "\n", "\u{D4E}?", "\u{D4E})", "*\u{301}",
+        ] {
+            let path = "/h/a\(character)b/n.md"
+            #expect(SessionCommandArgs.readRule(path) == nil, "\(path)")
+            let spec = try NewSessionSpec.check(
+                cwd: "/p", name: "n1", model: .standard, permissionMode: nil, prompt: "Reply",
+                worktree: false, readFile: path
+            ).get()
+            #expect(
+                SessionCommandArgs.newSession(spec)
+                    == ["--bg", "--settings", settings, "--name", "n1", "Reply"])
+        }
+    }
+
     @Test func theWorktreeNameComesFromTheSessionName() throws {
         let named = try spec(name: "My Name", model: .standard, worktree: true)
         #expect(

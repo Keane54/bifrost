@@ -57,7 +57,9 @@ Then the window appears. `start()` waits for that same import, then does the res
    `usage-alerts.json` opens and the usage notification starts to follow the usage values, and
    the account usage poller starts when Account usage from Anthropic is on.
 2. Find claude and the base environment of each claude run.
-3. If there's no claude, the list shows "claude not found" and nothing more starts.
+3. If there's no claude, the list shows "claude not found" and nothing more starts for now. Try
+   again in Settings or in the Setup dialog looks for it once more, and the start goes on from here
+   when it's there.
 4. Create the PTY manager of the chats with the claude runner.
 5. Create the registry with the escalation time and the poll interval from the settings, and
    point the session list at it. The list keeps no copy of the rows and reads them straight from

@@ -35,16 +35,49 @@ package enum SessionCommandArgs {
         ["--bg", "--settings", noStatusLineSettings, "--resume", id.text]
     }
 
+    // The rule that lets a session read the one file at this absolute path, or nil when the path
+    // has a character that could make the rule mean something else, and Claude then asks the user.
+    // A rule is a pattern, in which "*" and "[ ]" would match the file of a folder beside it, so
+    // they get a backslash. A letter, a digit, "/", ".", "_", "-" and a space stand for themselves.
+    // Nobody has tried any other character, so it gives no rule. It goes by code points, because a
+    // few letters join with the character after them, and a "*" would hide in that pair. A
+    // combining mark only counts on a letter or a digit, for an accent that's written apart.
+    static func readRule(_ path: String) -> String? {
+        var pattern = String.UnicodeScalarView()
+        var takesMark = false
+        for scalar in path.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter,
+                .otherLetter, .decimalNumber:
+                takesMark = true
+            case .nonspacingMark, .spacingMark:
+                guard takesMark else { return nil }
+            default:
+                takesMark = false
+                switch scalar {
+                case "*", "[", "]": pattern.append("\\")
+                case "/", ".", "_", "-", " ": break
+                default: return nil
+                }
+            }
+            pattern.append(scalar)
+        }
+        return "Read(/\(String(pattern)))"
+    }
+
     // The arguments of "claude --bg" for the New session values. The flags come first and the
     // prompt comes last, because "--worktree" takes an optional value. Only NewSessionSpec.check
     // makes a spec, so the name and the prompt passed its checks: neither starts with "-", the
     // prompt is no command name, and the mode is never bypassPermissions. The standard model and
-    // no mode give no flag. An empty prompt gives no argument.
+    // no mode give no flag. An empty prompt gives no argument. The rule of the one file to read
+    // comes before --name, as --allowedTools takes a list that ends at the next flag, and an
+    // absolute path in a Read rule starts with "//".
     package static func newSession(_ spec: NewSessionSpec) -> [String] {
         var args = ["--bg", "--settings", noStatusLineSettings]
         if spec.worktree { args += ["--worktree", NewSessionRules.worktreeName(spec.name)] }
         if spec.model != .standard { args += ["--model", spec.model.rawValue] }
         if let mode = spec.permissionMode { args += ["--permission-mode", mode.rawValue] }
+        if let rule = spec.readFile.flatMap(readRule) { args += ["--allowedTools", rule] }
         args += ["--name", spec.name]
         if !spec.prompt.isEmpty { args.append(spec.prompt) }
         return args

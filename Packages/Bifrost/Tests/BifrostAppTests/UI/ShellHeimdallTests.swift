@@ -457,10 +457,10 @@ struct ShellHeimdallTests {
         #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true])
     }
 
-    // A module's slack-read row in Settings lists the channels chosen for it, and has Choose
-    // channels… only while slack-read is on. Its open-links row names the hosts whose links open
-    // straight away: those the user allowed that the manifest still names while it's on, and the
-    // manifest's own while it's off, as an Allow would give those.
+    // A module's slack-read row in Settings says when its channels wait for Slack to be connected,
+    // and has Choose channels… only while slack-read is on. Its open-links row names the hosts
+    // whose links open straight away: those the user allowed that the manifest still names while
+    // it's on, and the manifest's own while it's off, as an Allow would give those.
     @Test func theSlackAndLinkRowsSayWhatTheyReach() async throws {
         let folder = try TemporaryFolder()
         let core = HeimdallCore(
@@ -501,10 +501,11 @@ struct ShellHeimdallTests {
         // The hub lists the module, so the core takes its channels.
         core.listed = { $0 == "finder" ? first : nil }
         core.allow(first)
-        core.setChannels(["C0TEST0001", "C0TEST0002"], module: "finder")
+        core.setChannels(
+            ["C0TEST0001", "C0TEST0002"], in: connection.teamID, module: "finder")
         rows = Shell.permissionRows(first, core: core)
         #expect(rows.map(\.on) == [true, true, true])
-        #expect(rows[1].detail == "Channels: #C0TEST0001, #C0TEST0002")
+        #expect(rows[1].detail == ModulesRows.channelsWaiting)
         #expect(rows[1].action == "Choose channels\u{2026}")
         #expect(rows[2].detail == links("example.com and b.example"))
         #expect(rows[0].action == nil && rows[2].action == nil)
@@ -518,7 +519,7 @@ struct ShellHeimdallTests {
         core.setPermission(.slackRead, on: false, module: "finder")
         core.setPermission(.openLinks, on: false, module: "finder")
         rows = Shell.permissionRows(wider, core: core)
-        #expect(rows[1].detail == "Channels: #C0TEST0001, #C0TEST0002")
+        #expect(rows[1].detail == ModulesRows.channelsWaiting)
         #expect(rows[1].action == nil)
         #expect(rows[2].detail == links("b.example and c.example"))
         #expect(Shell.permissionRows(first, core: nil).map(\.on) == [false, false, false])
@@ -530,8 +531,9 @@ struct ShellHeimdallTests {
                 + PermissionNotes.bestEffort)
     }
 
-    // Once a picker's list has named a module's channels, its slack-read row shows the names
-    // in place of the ids, and a channel the list doesn't have keeps its id.
+    // Once a picker's list has named a module's channels, its slack-read row shows the names in
+    // place of the ids, and a channel the list doesn't have keeps its id. With none chosen in the
+    // workspace that's connected, the row says the ones from another come back with it.
     @Test func theSlackRowNamesTheChannelsAPickerListed() async throws {
         let bed = try await Bed(connected: true)
         defer { bed.remove() }
@@ -558,13 +560,16 @@ struct ShellHeimdallTests {
         ).entry
         core.listed = { $0 == "finder" ? finder : nil }
         await core.waitForOpen()
-        core.setChannels(["C0TEST0001", "C0TEST0002"], module: "finder")
-        core.allow(finder)
         let row = { Shell.permissionRows(finder, core: core)[0].detail }
+        core.setChannels(["C0TEST0001"], in: "T0EXAMPLE2", module: "finder")
+        #expect(row() == ModulesRows.channelsElsewhere)
+        core.setChannels(
+            ["C0TEST0001", "C0TEST0002"], in: connection.teamID, module: "finder")
+        core.allow(finder)
         #expect(row() == "Channels: #C0TEST0001, #C0TEST0002")
         let choosing = core.chooseChannels(for: "finder")
         let item = try #require(core.desk.current?.id)
-        guard case .success = await core.publicChannels() else {
+        guard case .success = await core.channelChoices(for: "finder") else {
             Issue.record("The picker's list didn't load.")
             return
         }

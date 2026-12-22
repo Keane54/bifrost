@@ -34,7 +34,7 @@ struct LiveSectionTests {
     }
 
     // With no claude there is no control (row C6 of docs/ports/live): the section says that
-    // claude was not found, and Try again reads nothing.
+    // claude was not found. Try again looks for it, and says so when there's still none.
     @Test func withNoClaudeTheSectionShowsClaudeNotFound() async throws {
         let p = try await SettingsParts()
         let live = p.model.live
@@ -50,9 +50,11 @@ struct LiveSectionTests {
         #expect(live.warning)
         #expect(live.readOnce(.live) == nil)
         await section.press(.retry).value
-        #expect(section.content.stateLine == "claude was not found.")
+        #expect(section.content.stateLine == LiveTexts.claudeStillNotFound)
+        #expect(section.content.buttons == [.retry])
         #expect(section.content.error == nil)
-        #expect(SkillsSection(model: p.model).content.stateLine == "claude was not found.")
+        #expect(
+            SkillsSection(model: p.model).content.stateLine == LiveTexts.claudeStillNotFound)
     }
 
     @Test func aPluginThatIsNotInstalledOffersInstall() async throws {
@@ -167,7 +169,7 @@ struct LiveSectionTests {
         let l = try LiveParts(live: FakePlugins(.live, installed: true, enabled: false))
         defer { l.finish() }
         l.liveVersion = "2.1.285"
-        l.version = ClaudeVersionCheck(version: "2.1.200", ok: false, minimum: "2.1.281")
+        l.version = ClaudeVersionCheck(version: "2.1.200", ok: false, minimum: "2.1.299")
         let p = try await SettingsParts(live: l.model)
         await l.attach()
         let section = LiveSection(model: p.model)
@@ -175,7 +177,7 @@ struct LiveSectionTests {
         #expect(section.claudeLine == "Claude Code 2.1.200")
         #expect(
             section.versionNotice
-                == "Claude Code 2.1.200 is older than 2.1.281, which Bifrost needs. Please update "
+                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Please update "
                 + "Claude Code.")
         #expect(l.model.warning)
     }

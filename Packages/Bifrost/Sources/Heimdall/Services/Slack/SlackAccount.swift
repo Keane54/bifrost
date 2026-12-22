@@ -77,7 +77,7 @@ package final class SlackAccount: SlackTokenSource {
     // Runs after each connect, so the modules that read Slack can be told (Task 8).
     @ObservationIgnored package var onConnect: @MainActor () -> Void = {}
     // Runs, and is waited for, before a Disconnect or a sign-out says Slack isn't connected, so
-    // the reader has dropped every message it held by then (SlackReader.forgetAll).
+    // the reader has dropped every message it held by then (SlackReader.disconnected).
     @ObservationIgnored package var onDisconnect: @MainActor () async -> Void = {}
 
     static let disconnectedLine = "Slack: disconnected."

@@ -99,9 +99,10 @@ final class SecretList: Sendable {
 
 // A stand-in for the CLI of module jobs. It adds its arguments to claude-args, one a line, reads
 // its stdin, writes its pid to claude-pid, then prints a result, or sleeps as itself until it's
-// killed. Every fake shares the one script (SharedScript), linked into the test's folder as
-// bin/claude, so the Mac's endpoint scanner checks it once rather than once a test. It takes its
-// folder from the path it was started through, and sleeps when claude-sleeps is there.
+// killed. For --version it only prints one. Every fake shares the one script (SharedScript),
+// linked into the test's folder as bin/claude, so the Mac's endpoint scanner checks it once rather
+// than once a test. It takes its folder from the path it was started through, and sleeps when
+// claude-sleeps is there.
 struct FakeJobClaude {
     let path: String
     let runner: ClaudeRunner
@@ -143,6 +144,7 @@ struct FakeJobClaude {
             text: """
                 #!/bin/sh
                 [ "$1" = --warm ] && exit 0
+                [ "$1" = --version ] && echo '2.1.318 (Claude Code)' && exit 0
                 folder=${0%/bin/claude}
                 printf '%s\\n' "$@" >> "$folder/claude-args"
                 /bin/cat > /dev/null
@@ -164,6 +166,8 @@ struct CoreRig {
     // Every line the core writes to the Event log.
     let lines = Recorder<String>()
     let claude: FakeJobClaude
+    // The core's own Slack account, or nil for a core with no Slack.
+    let account: SlackAccount?
     let core: HeimdallCore
     // The other cores the rig made, whose stores save into its folder too.
     let others = Recorder<HeimdallCore>()
@@ -171,16 +175,19 @@ struct CoreRig {
     let work: URL
 
     // A sleeping CLI holds every job until it's killed.
-    init(sleepingCLI: Bool = false) throws {
+    // slack connects the core to the example workspace, once account has opened.
+    init(sleepingCLI: Bool = false, slack: Bool = false) throws {
         let folder = try TemporaryFolder()
         let claude = try FakeJobClaude(in: folder, sleeps: sleepingCLI)
         links.claude = claude.runner
         self.folder = folder
         self.claude = claude
         let lines = lines
+        account = try slack ? Self.account(in: folder.url.appending(path: "slack"), clock) : nil
         core = HeimdallCore(
             supportFolder: Self.support(of: folder), jobsRoot: Self.jobsRoot(of: folder),
-            links: links.links, clock: clock, log: { lines.record($0) })
+            links: links.links, slack: account.map { SlackParts(account: $0) }, clock: clock,
+            log: { lines.record($0) })
         work = folder.url.appending(path: "work", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
     }
@@ -263,10 +270,10 @@ struct CoreRig {
     }
 
     // Saves the channels in the picker that shows, or with nil cancels it, or gives false when
-    // no picker shows.
+    // no picker shows. They're saved for the example workspace.
     func save(_ channels: [String]?) -> Bool {
         guard let item = core.desk.current, case .channels = item.kind else { return false }
-        core.desk.answerPick(channels, item: item.id)
+        core.desk.answerPick(channels.map { PickedChannels($0) }, item: item.id)
         return true
     }
 
@@ -280,7 +287,13 @@ struct CoreRig {
     // A Slack account connected to the example workspace from a slack.json of its own, in the
     // folder of that name, which holds no token, as Bifrost would read it at a launch.
     func connectedAccount(in name: String = "slack") async throws -> SlackAccount {
-        let slackFolder = folder.url.appending(path: name, directoryHint: .isDirectory)
+        let account = try Self.account(in: folder.url.appending(path: name), clock)
+        await account.waitForOpen()
+        return account
+    }
+
+    // The same account before it's opened.
+    private static func account(in slackFolder: URL, _ clock: ManualClock) throws -> SlackAccount {
         try FileManager.default.createDirectory(at: slackFolder, withIntermediateDirectories: true)
         let connection = SlackConnection(
             teamID: SlackFixtures.teamID, teamName: SlackFixtures.teamName,
@@ -289,12 +302,10 @@ struct CoreRig {
         try JSONFile.write(
             JSONFile.encode(SlackConnectionFile(connection: connection)),
             to: SlackConnectionFile.url(in: slackFolder))
-        let account = SlackAccount(
+        return SlackAccount(
             variant: .development, support: slackFolder, store: MemorySecretStore(),
             web: FakeSlackWeb(), openInBrowser: { _ in false }, clock: clock,
             now: { Date(timeIntervalSince1970: 1_800_000_000) }, log: { _ in })
-        await account.waitForOpen()
-        return account
     }
 
     // A core of its own on Slack's parts, in folders of its own. The test stops it.
@@ -367,8 +378,8 @@ struct SlackBed {
     let router: any CallRouter
     let lines = Recorder<String>()
     let updates = Recorder<[String]>()
-    // The updates for a change of connection: Slack connecting, or a Disconnect or sign-out.
-    let connections = Recorder<[String]>()
+    // The workspace of each change of connection: Slack connecting, or a Disconnect or sign-out.
+    let connections = Recorder<String?>()
 
     init(
         _ rig: CoreRig, named name: String = "reads", chosen: [String] = [SlackFixtures.channel],
@@ -394,10 +405,8 @@ struct SlackBed {
             clock: rig.clock, log: { lines.record($0) })
         rig.others.record(core)
         let (updates, connections) = (updates, connections)
-        core.slackService.onUpdate = { channels, connection in
-            updates.record(channels)
-            if connection { connections.record(channels) }
-        }
+        core.slackService.onUpdate = { updates.record($0) }
+        core.slackService.onConnection = { connections.record($0) }
         let demo = rig.module("demo", asks: [.slackRead])
         self.demo = demo
         core.listed = { $0 == "demo" ? demo : nil }
@@ -878,15 +887,15 @@ struct HeimdallCoreTests {
         let valid = (0..<23).map { String(format: "C0TEST%04d", $0) }
         let given = ["D0123ABCD", valid[2], "G0123ABCD", "c0123abcd", valid[2], "#general"] + valid
         core.setChannels(given, module: "demo")
-        #expect(core.channels(of: "demo") == [valid[2], valid[0], valid[1]] + valid[3..<20])
-        #expect(core.channels(of: "demo").count == 20)
+        #expect(core.kept("demo") == [valid[2], valid[0], valid[1]] + valid[3..<20])
+        #expect(core.kept("demo").count == 20)
         core.setChannels([], module: "demo")
-        #expect(core.channels(of: "demo") == [])
-        #expect(core.channels(of: "other") == [])
+        #expect(core.kept("demo") == [])
+        #expect(core.kept("other") == [])
     }
 
-    // heimdall.json holds each module's channels as ids, with nothing else about them, and a
-    // later launch reads them back.
+    // heimdall.json holds each module's channels as ids under their workspace's, with nothing else
+    // about them, and a later launch reads them back.
     @Test func channelsAreKeptAsIDsOnly() async throws {
         let rig = try CoreRig()
         defer { rig.remove() }
@@ -900,13 +909,16 @@ struct HeimdallCoreTests {
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
         let modules = (object as? [String: Any])?["modules"] as? [String: Any]
         let record = try #require(modules?["demo"] as? [String: Any])
-        let settings = try #require(record["settings"] as? [String: [String: [String]]])
-        #expect(settings == ["slack-read": ["channels": ["C0TEST0001", "C0TEST0002"]]])
+        let settings = try #require(record["settings"] as? [String: [String: [String: [String]]]])
+        #expect(
+            settings == [
+                "slack-read": ["workspaces": ["T0EXAMPLE1": ["C0TEST0001", "C0TEST0002"]]]
+            ])
         #expect(Set(record.keys) == ["grants", "settings", "jobDay", "jobsToday"])
         let next = rig.anotherCore()
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.channels(of: "demo") == ["C0TEST0001", "C0TEST0002"])
+        #expect(next.kept("demo") == ["C0TEST0001", "C0TEST0002"])
     }
 
     // A version that no longer asks for slack-read loses its channels with the grant, so a
@@ -922,12 +934,12 @@ struct HeimdallCoreTests {
         core.setChannels(["C0TEST0001"], module: "demo")
         core.setPermission(.slackRead, on: false, module: "demo")
         #expect(await core.approve(rig.module("demo", asks: [.notify]), kind: .reload))
-        #expect(core.channels(of: "demo") == ["C0TEST0001"])
+        #expect(core.kept("demo") == ["C0TEST0001"])
 
         #expect(await rig.allow(other))
         core.setChannels(["C0TEST0002"], module: "other")
         #expect(await core.approve(rig.module("other", asks: [.notify]), kind: .reload))
-        #expect(core.channels(of: "other") == [])
+        #expect(core.kept("other") == [])
     }
 
     // Only a module that's listed or running and asks for slack-read gets channels, so a picker's
@@ -944,7 +956,7 @@ struct HeimdallCoreTests {
         core.setChannels(["C0TEST0001"], module: "quiet")
         #expect(await rig.allow(demo))
         core.setChannels(["C0TEST0001"], module: "demo")
-        #expect(core.channels(of: "demo") == ["C0TEST0001"])
+        #expect(core.kept("demo") == ["C0TEST0001"])
         let forgetting = core.startForget("demo")
         core.setChannels(["C0TEST0002"], module: "demo")
         await forgetting.value
@@ -1009,11 +1021,12 @@ struct HeimdallCoreTests {
     // MARK: The channel picker
 
     // An Allow that gives slack-read to a module with no channels chosen puts the picker up
-    // after the approval, with the module's name and source and nothing ticked, and Save keeps
+    // after the approval, with the module's name and source, and Save keeps
     // the channels and tells the module.
     @Test func allowingSlackReadOpensThePicker() async throws {
-        let rig = try CoreRig()
+        let rig = try CoreRig(slack: true)
         defer { rig.remove() }
+        await rig.account?.waitForOpen()
         let core = rig.core
         let told = rig.told()
         let demo = rig.module("demo", asks: [.notify, .slackRead])
@@ -1026,11 +1039,10 @@ struct HeimdallCoreTests {
         #expect(
             pick
                 == ChannelPick(
-                    module: "demo", moduleName: "Demo", source: demo.source, chosen: [],
-                    ownApp: false))
+                    module: "demo", moduleName: "Demo", source: demo.source, ownApp: false))
         #expect(core.desk.held == 1)
         #expect(rig.save(["C0TEST0002", "C0TEST0001"]))
-        #expect(await waitUntil { core.channels(of: "demo") == ["C0TEST0002", "C0TEST0001"] })
+        #expect(await waitUntil { core.kept("demo") == ["C0TEST0002", "C0TEST0001"] })
         #expect(told.values == ["demo: C0TEST0002,C0TEST0001"])
         #expect(core.desk.current == nil)
     }
@@ -1053,7 +1065,7 @@ struct HeimdallCoreTests {
         let picking = core.chooseChannels(for: "demo")
         #expect(rig.save(nil))
         await ended(picking)
-        #expect(core.channels(of: "demo") == [])
+        #expect(core.kept("demo") == [])
         #expect(await core.approve(demo, kind: .reload))
         #expect(core.desk.current == nil)
         let asked = Task { await core.approve(more, kind: .reload) }
@@ -1074,9 +1086,11 @@ struct HeimdallCoreTests {
     }
 
     // Cancel keeps the channels the module had, and the module hears nothing.
+    // Slack is connected, as a module hears nothing about its channels without it.
     @Test func cancelKeepsTheOldChannels() async throws {
-        let rig = try CoreRig()
+        let rig = try CoreRig(slack: true)
         defer { rig.remove() }
+        await rig.account?.waitForOpen()
         let core = rig.core
         let demo = rig.module("demo", asks: [.slackRead])
         rig.list(demo)
@@ -1086,10 +1100,10 @@ struct HeimdallCoreTests {
         #expect(core.desk.current == nil)
         let told = rig.told()
         let choosing = core.chooseChannels(for: "demo")
-        #expect(rig.picker?.chosen == ["C0TEST0001"])
+        #expect(rig.picker?.module == "demo")
         #expect(rig.save(nil))
         await ended(choosing)
-        #expect(core.channels(of: "demo") == ["C0TEST0001"])
+        #expect(core.kept("demo") == ["C0TEST0001"])
         #expect(told.values.isEmpty)
     }
 
@@ -1106,7 +1120,7 @@ struct HeimdallCoreTests {
         #expect(await rig.allow(quiet))
         #expect(await rig.allow(demo))
         #expect(rig.save(["C0TEST0001"]))
-        #expect(await waitUntil { core.channels(of: "demo") == ["C0TEST0001"] })
+        #expect(await waitUntil { core.kept("demo") == ["C0TEST0001"] })
         let first = core.chooseChannels(for: "demo")
         let second = core.chooseChannels(for: "demo")
         #expect(first == second)
@@ -1166,8 +1180,8 @@ struct HeimdallCoreTests {
         await core.forget("demo")
         #expect(core.desk.current == nil)
         await ended(choosing)
-        core.desk.answerPick(["C0TEST0001"], item: item)
-        #expect(core.channels(of: "demo") == [])
+        core.desk.savePick(["C0TEST0001"], item: item)
+        #expect(core.kept("demo") == [])
         #expect(core.record("demo") == ModuleRecord())
     }
 
@@ -1175,17 +1189,18 @@ struct HeimdallCoreTests {
     // channels it can't read now. Turned back on with channels kept, the module hears it has
     // them again, and with none the picker comes up after the Allow.
     @Test func slackReadOffTakesThePickerAndOnBringsItBack() async throws {
-        let rig = try CoreRig()
+        let rig = try CoreRig(slack: true)
         defer { rig.remove() }
+        await rig.account?.waitForOpen()
         let core = rig.core
         let demo = rig.module("demo", asks: [.slackRead])
         rig.list(demo)
         #expect(await rig.allow(demo))
         #expect(rig.save(["C0TEST0001"]))
-        #expect(await waitUntil { core.channels(of: "demo") == ["C0TEST0001"] })
+        #expect(await waitUntil { core.kept("demo") == ["C0TEST0001"] })
         let told = rig.told()
         let choosing = core.chooseChannels(for: "demo")
-        #expect(rig.picker?.chosen == ["C0TEST0001"])
+        #expect(rig.picker?.module == "demo")
         core.setPermission(.slackRead, on: false, module: "demo")
         #expect(core.desk.current == nil)
         await ended(choosing)
@@ -1235,14 +1250,19 @@ struct HeimdallCoreTests {
         #expect(await ended(approval))
         let item = try #require(core.desk.current?.id)
         #expect(core.isSlackConnected)
-        let list = await core.publicChannels()
+        let list = await core.channelChoices(for: "demo")
+        let listed = [
+            SlackChannel(id: "C0TEST0001", name: "general"),
+            SlackChannel(id: "C0TEST0002", name: "random"),
+        ]
         #expect(
             list
-                == .success([
-                    SlackChannel(id: "C0TEST0001", name: "general"),
-                    SlackChannel(id: "C0TEST0002", name: "random"),
-                ]))
-        core.desk.answerPick(["C0TEST0001"], item: item)
+                == .success(
+                    ChannelChoices(
+                        workspace: SlackWorkspace(
+                            id: SlackFixtures.teamID, name: SlackFixtures.teamName),
+                        channels: listed, chosen: [])))
+        core.desk.savePick(["C0TEST0001"], item: item)
         #expect(await waitUntil { core.channelName("C0TEST0001") == "general" })
         #expect(core.channelName("C0TEST0002") == nil)
         await account.onDisconnect()
@@ -1252,9 +1272,9 @@ struct HeimdallCoreTests {
         let next = rig.slackCore(SlackParts(account: account, reader: reader))
         defer { next.stopAll() }
         await next.waitForOpen()
-        #expect(next.channels(of: "demo") == ["C0TEST0001"])
+        #expect(next.kept("demo") == ["C0TEST0001"])
         #expect(next.channelName("C0TEST0001") == nil)
-        #expect(await rig.core.publicChannels() == .failure(.notConnected))
+        #expect(await rig.core.channelChoices(for: "demo") == .failure(.notConnected))
         #expect(web.calls(.conversationsList).count == 1)
     }
 
@@ -1271,8 +1291,10 @@ struct HeimdallCoreTests {
         try StoreText.writeGrants(
             [
                 "demo": #"{"grants":{"allowed":["llm-jobs","open-links","slack-read"]},"#
-                    + #""channels":["\#(kept)","\#(unticked)"],"hosts":["old.example.com"],"#
-                    + #""dailyCap":500,"model":"opus"}"#
+                    + #""settings":{"llm-jobs":{"dailyCap":500,"model":"opus"},"#
+                    + #""open-links":{"hosts":["old.example.com"]},"#
+                    + #""slack-read":{"workspaces":{"T0EXAMPLE1":["#
+                    + #""\#(kept)","\#(unticked)"]}}}}"#
             ], in: support)
         let store = await HeimdallStore.open(folder: support, steps: FailingSaves().steps)
         await ended(store.update("demo") { $0.channels = [kept] })
@@ -1298,11 +1320,11 @@ struct HeimdallCoreTests {
         #expect(approval.jobs == JobTerms(demo.manifest.suggests, standardCap: 20))
         core.desk.answer(true, item: item.id)
         #expect(await ended(ask))
-        guard let picker = core.desk.current, case .channels(let pick) = picker.kind else {
+        guard let picker = core.desk.current, case .channels = picker.kind else {
             Issue.record("No picker followed the Allow.")
             return
         }
-        #expect(pick.chosen.isEmpty)
+        #expect(core.kept("demo").isEmpty)
         let router = core.router(for: demo, isOn: { true })
         let read = { (channel: String) in
             await rig.call(router, "slack.history", ["channel": .string(channel)])
@@ -1314,8 +1336,8 @@ struct HeimdallCoreTests {
         #expect(policy.cap == 5 && policy.model == .standard)
         #expect(core.record("demo").allowedHosts(in: demo.manifest) == ["example.com"])
 
-        core.desk.answerPick([kept], item: picker.id)
-        #expect(await waitUntil { core.channels(of: "demo") == [kept] })
+        core.desk.savePick([kept], item: picker.id)
+        #expect(await waitUntil { core.kept("demo") == [kept] })
         guard case .value = await read(kept) else {
             Issue.record("The channel that was ticked can't be read.")
             return
@@ -1332,7 +1354,7 @@ struct HeimdallCoreTests {
         defer { core.stopAll() }
         let item = try #require(
             await rig.allowing(rig.module("demo", asks: [.slackRead]), on: core))
-        guard case .success = await core.publicChannels() else {
+        guard case .success = await core.channelChoices(for: "demo") else {
             Issue.record("The picker's list didn't load.")
             return
         }
@@ -1340,8 +1362,8 @@ struct HeimdallCoreTests {
         #expect(!core.isSlackConnected)
         account.onConnect()
         #expect(core.isSlackConnected)
-        core.desk.answerPick(["C0TEST0001"], item: item.id)
-        #expect(await waitUntil { core.channels(of: "demo") == ["C0TEST0001"] })
+        core.desk.savePick(["C0TEST0001"], item: item.id)
+        #expect(await waitUntil { core.kept("demo") == ["C0TEST0001"] })
         #expect(core.channelName("C0TEST0001") == nil)
     }
 
@@ -1360,15 +1382,15 @@ struct HeimdallCoreTests {
         defer { core.stopAll() }
         let item = try #require(
             await rig.allowing(rig.module("demo", asks: [.slackRead]), on: core))
-        let loading = Task { await core.publicChannels() }
+        let loading = Task { await core.channelChoices(for: "demo") }
         #expect(await gate.waitUntilHolding(1))
         await account.onDisconnect()
         gate.open()
         #expect(await ended(loading) == .failure(.notConnected))
-        #expect(await core.publicChannels() == .failure(.notConnected))
+        #expect(await core.channelChoices(for: "demo") == .failure(.notConnected))
         #expect(web.calls(.conversationsList).count == 1)
-        core.desk.answerPick(["C0TEST0001"], item: item.id)
-        #expect(await waitUntil { core.channels(of: "demo") == ["C0TEST0001"] })
+        core.desk.savePick(["C0TEST0001"], item: item.id)
+        #expect(await waitUntil { core.kept("demo") == ["C0TEST0001"] })
         account.onConnect()
         #expect(core.channelName("C0TEST0001") == nil)
     }
@@ -1389,7 +1411,7 @@ struct HeimdallCoreTests {
         let choosing = core.chooseChannels(for: "demo")
         let item = try #require(core.desk.current?.id)
         #expect(core.channelName("C0TEST0001") == nil)
-        guard case .success = await core.publicChannels() else {
+        guard case .success = await core.channelChoices(for: "demo") else {
             Issue.record("The picker's list didn't load.")
             return
         }
@@ -1398,7 +1420,7 @@ struct HeimdallCoreTests {
         core.desk.answerPick(nil, item: item)
         await ended(choosing)
         #expect(core.channelName("C0TEST0001") == "general")
-        #expect(core.channels(of: "demo") == ["C0TEST0001"])
+        #expect(core.kept("demo") == ["C0TEST0001"])
     }
 
     // An approval that asks for slack-read says whether Slack's connected, so it can say what

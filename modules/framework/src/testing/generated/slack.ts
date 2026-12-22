@@ -34,6 +34,7 @@ export const slackRefusalTexts = Object.freeze({
   'slack-not-connected':
     'Slack isn\'t connected, so ask the user to connect it in Settings > Modules.',
   'channel-not-chosen': 'The user hasn\'t chosen this channel for this module.',
+  'channel-not-readable': 'This channel is no longer accessible.',
 })
 
 // Reads a call of slack.json as Bifrost does: unknown-call for a name it doesn't know, matched

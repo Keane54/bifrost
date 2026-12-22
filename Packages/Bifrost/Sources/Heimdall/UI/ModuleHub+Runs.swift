@@ -232,7 +232,7 @@ extension ModuleHub {
         runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
         if let name = focusedName(of: session, in: module.manifest) { _ = runtime.focus(name) }
         session.runtime = runtime
-        session.sampleChannels = Set(sample?.slackChannels?.map(\.id) ?? [])
+        session.sampleChannels = Set(sample?.chosenChannels?.map(\.id) ?? [])
         session.attached = false
         session.notice = nil
         session.lastOverflow = nil

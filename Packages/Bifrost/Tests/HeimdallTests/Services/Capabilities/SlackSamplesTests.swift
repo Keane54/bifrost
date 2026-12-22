@@ -107,4 +107,20 @@ struct SlackSamplesTests {
         let history: [String: WireValue] = ["channel": .string("C0123ABCD")]
         #expect(await unlisted.call("slack.history", history) == notChosen)
     }
+
+    // A direct or a group message's id has a channel's form, but no user could have chosen one, so
+    // a file that lists one gets what a real run would: it isn't in the list and isn't read.
+    @Test(arguments: ["D0123ABCD", "G0123ABCD"])
+    func aDirectMessageInTheSampleIsNotChosen(id: String) async {
+        let data = SampleData(
+            slackChannels: [general, SlackChannel(id: id, name: "direct")],
+            slackHistory: [id: [parent]],
+            slackThreads: [SampleData.threadKey(channel: id, ts: parent.ts): [parent, reply]])
+        let rig = SampleRig(asks: [.slackRead], data: data)
+        let notChosen = CallRefusal.channelNotChosen.outcome
+        #expect(await rig.call("slack.channels") == .value(.array([general.wire])))
+        #expect(await rig.call("slack.history", ["channel": .string(id)]) == notChosen)
+        let thread: [String: WireValue] = ["channel": .string(id), "ts": .string(parent.ts)]
+        #expect(await rig.call("slack.thread", thread) == notChosen)
+    }
 }

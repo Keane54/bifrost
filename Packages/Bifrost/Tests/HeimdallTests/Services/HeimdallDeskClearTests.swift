@@ -77,7 +77,7 @@ extension HeimdallDeskTests {
         let offer = await rig.offer("ideas")
         let item = try #require(rig.desk.current?.id)
         rig.desk.answer(true, item: item)
-        rig.desk.answerPick(["C0123ABCD"], item: item)
+        rig.desk.savePick(["C0123ABCD"], item: item)
         rig.desk.answerLink(true, item: item)
         #expect(rig.shows == ask("ideas"))
         rig.desk.answerClear(false, item: item)

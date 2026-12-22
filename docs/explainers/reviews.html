@@ -123,8 +123,8 @@ that reaches GitHub or git, through a small set of closed types that no other co
   <div><b>The rounds</b>A click on Review, or new comments on your PR once you've allowed Claude to handle them,
   puts a <a class="g" href="#g-round">round</a> in the queue. Each round runs a Claude Code background session, a
   <a class="g" href="#g-prsession">PR session</a>, in Bifrost's own clone of the repository.</div>
-  <div><b>The writes</b>The session only writes <code>result.json</code>. Bifrost checks it strictly, then leaves a
-  <a class="g" href="#g-pending">pending review</a>, or commits, pushes and replies, through
+  <div><b>The writes</b>The session only writes <code>result.json</code>. Bifrost checks it strictly, then keeps a review
+  on your Mac until you send it, or commits, pushes and replies on your own PRs, through
   <a class="g" href="#g-closed">closed types</a> that only it can use.</div>
 </div>
 
@@ -299,7 +299,7 @@ only the field or the limit, never text from the file. The result must also hand
 <a class="g" href="#g-token">token</a>, so a file written by any other session never counts.</p>
 
 <div class="fig">
-<svg viewBox="0 0 1000 300" role="img" aria-label="The ten steps of a review round, from the click to the pending review and the poll">
+<svg viewBox="0 0 1000 300" role="img" aria-label="The ten steps of a review round, from the click to the saved result and the poll">
   <rect class="node" x="10" y="30" width="170" height="86" rx="4"/>
   <text x="24" y="56" class="n">1</text><text x="40" y="56" class="h">Review click</text>
   <text x="24" y="78" class="d">your click, never</text><text x="24" y="96" class="d">a timer</text>
@@ -333,24 +333,22 @@ only the field or the limit, never text from the file. The result must also hand
   <text x="420" y="218" class="d">the token, the head,</text><text x="420" y="236" class="d">every field and limit</text>
   <line class="ln" x1="406" y1="213" x2="380" y2="213"/>
   <rect class="node" x="208" y="170" width="170" height="86" rx="4"/>
-  <text x="222" y="196" class="n">9</text><text x="238" y="196" class="h">Posting saved</text>
-  <text x="222" y="218" class="d">before the first write,</text><text x="222" y="236" class="d">so none goes twice</text>
-  <line class="ln gr" x1="208" y1="213" x2="182" y2="213"/>
-  <rect class="node write" x="10" y="170" width="170" height="86" rx="4"/>
-  <text x="24" y="196" class="n">10</text><text x="46" y="196" class="h gt">Pending review</text>
-  <text x="24" y="218" class="d">only you can see it;</text><text x="24" y="236" class="d">then a poll at once</text>
-  <text x="24" y="286" class="d">Only step 10 writes to GitHub: a new review with no event, so GitHub keeps it pending until you send it.</text>
+  <text x="222" y="196" class="n">9</text><text x="238" y="196" class="h">Result saved</text>
+  <text x="222" y="218" class="d">on your Mac, beside</text><text x="222" y="236" class="d">the earlier ones</text>
+  <line class="ln" x1="208" y1="213" x2="182" y2="213"/>
+  <rect class="node" x="10" y="170" width="170" height="86" rx="4"/>
+  <text x="24" y="196" class="n">10</text><text x="46" y="196" class="h">The row</text>
+  <text x="24" y="218" class="d">shows the result, and</text><text x="24" y="236" class="d">a poll runs at once</text>
+  <text x="24" y="286" class="d">No step writes to GitHub. A review only goes when you click Comment, Request changes or Approve.</text>
 </svg>
 </div>
-<p class="cap">If you already have a <a class="g" href="#g-pending">pending review</a> of your own on that
-commit, Claude's comments go into it instead, and a fresh read just before each write checks that it's still
-pending and still yours. When Claude recommends approval and has no summary and no comments,
-the round posts nothing at all.</p>
+<p class="cap">If you already have a <a class="g" href="#g-pending">pending review</a> on GitHub, the round
+leaves it alone, and nothing goes from Bifrost until you've submitted or deleted it.</p>
 
 <div class="grid2">
   <div class="card win"><h3>After a review round</h3><p>The row shows Claude's suggestion: Draft ready, Changes
-  required or Approval recommended. Approve, and every change to Claude's draft in the Review panel, needs your
-  click (a <a class="g" href="#g-userclick">user click</a>), and each one reads the PR again first, so a second
+  required or Approval recommended. In the Review panel you edit, dismiss and tick what it found, and sending it
+  or approving needs your click (a <a class="g" href="#g-userclick">user click</a>), and each one reads the PR again first, so a second
   click never does anything twice.</p></div>
   <div class="card win"><h3>After a request round</h3><p>Bifrost commits only the files the result lists, with
   your git identity, and pushes as a fast-forward, or as a merge when someone pushed meanwhile; never a force push,
@@ -369,7 +367,7 @@ stops any other code from building its own.</p>
   <tr><td>Change GitHub from a read</td><td>A read is a <code>GitHubQuery</code>; <code>GHRunner</code> refuses one
   whose text holds the word <code>mutation</code> before <code>gh</code> starts</td></tr>
   <tr><td>Dismiss, close, reopen or edit a PR, or edit or delete anyone's comment</td><td>No case of the
-  closed <code>GitHubWrite</code> enum does any of these; the only edits touch Claude's own pending draft</td></tr>
+  closed <code>GitHubWrite</code> enum does any of these; the only delete is of your own pending review, after you confirm it</td></tr>
   <tr><td>Approve, merge or submit by itself</td><td>Those writes need a <code>UserClick</code>, which only the
   buttons of the Reviews panels can make, and a merge asks in a dialog first</td></tr>
   <tr><td>Force-push, push to a fork, or sign a commit</td><td><code>GitCommand</code> has one push form, with no
@@ -395,7 +393,7 @@ stops any other code from building its own.</p>
 <p>The tests follow the same rules: none reaches the network, GitHub or a real repository. The unit tests use an
 in-process fake GitHub and real git on local repositories, and the smoke test runs the Debug app in a
 <a class="g" href="#g-testhome">test home</a> against <code>scripts/fake-gh</code> and a local bare repository, where
-a review round must leave exactly one pending review and nothing else.</p>
+a review round must leave its result on the Mac and write nothing at all.</p>
 
 <h2 id="code-map">Where the code lives</h2>
 <div class="scroll"><table>
@@ -412,7 +410,7 @@ a review round must leave exactly one pending review and nothing else.</p>
   <code>Model/Review/RoundEnd.swift</code>, <code>PRSessionArgs.swift</code>,
   <code>Model/Request/RequestSandbox.swift</code></td></tr>
   <tr><td>The rounds and the writes</td><td><code>Services/ReviewRounds.swift</code>, <code>ReviewRound.swift</code>,
-  <code>PendingReviewWrites.swift</code>, <code>RequestRounds.swift</code>, <code>RequestRound.swift</code>, <code>RequestSessionTurn.swift</code>,
+  <code>RequestRounds.swift</code>, <code>RequestRound.swift</code>, <code>RequestSessionTurn.swift</code>,
   <code>ConflictRounds.swift</code>, <code>ConflictRound.swift</code>, <code>CIRounds.swift</code>, <code>CIRound.swift</code>,
   <code>RoundWrites.swift</code>, <code>Pusher.swift</code>, <code>SignedPusher.swift</code></td></tr>
   <tr><td>The clicks that write</td><td><code>Services/ApproveFlow.swift</code>, <code>DraftFlow.swift</code>,

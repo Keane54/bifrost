@@ -16,16 +16,16 @@ socket is `<test home>/.bifrost/live.sock`.
 
 The code is in `BifrostLive/Model` (`LiveLine.swift`, `HTTPRequestParser.swift`,
 `PluginText.swift`, `LiveNotice.swift`), `BifrostLive/Services` (`LiveServer.swift`,
-`LiveControl.swift`, `LiveLog.swift`, `ClaudeVersion.swift`, `PluginCLI.swift`, `SerialLock.swift`,
-`LiveRetry.swift`) and `BifrostFoundation/Services` (`UnixSocketListener.swift`,
-`SocketProbe.swift`). The Settings section, the model behind it and the Setup dialog are in
-`BifrostSettings/UI` (`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the
-native app deliberately differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md`
-explains how and why.
+`LiveControl.swift`, `LiveLog.swift`, `PluginCLI.swift`, `SerialLock.swift`, `LiveRetry.swift`),
+`BifrostSessions/Services` (`ClaudeVersion.swift`, which the ticket jobs use as well) and
+`BifrostFoundation/Services` (`UnixSocketListener.swift`, `SocketProbe.swift`). The Settings
+section, the model behind it and the Setup dialog are in `BifrostSettings/UI`
+(`LiveSection.swift`, `LiveModel.swift`, `SetupDialog.swift`). Where the native app deliberately
+differs from the Electron app, `docs/ports/live/DELIBERATE-DIFFERENCES.md` explains how and why.
 
 Further down, "Settings > Live details" covers what you see and press in Settings, "The warning
 dot" covers the small square on the Settings button when something needs attention, and "The
-Setup dialog" covers the steps at the first start. The last sections cover the clean-up that
+Setup dialog" covers the panel of the first start. The last sections cover the clean-up that
 comes with Live details: taking the old hook install out of Claude Code's settings file, and
 removing the files the old hooks left in `~/.bifrost`.
 
@@ -254,17 +254,22 @@ the mod sends one simple request.
 
 Live details needs Claude Code 2.1.290 or later (`ClaudeVersionCheck.liveMinimum`), so before it
 installs the mod Bifrost asks Claude Code for its version. A feature passes its own minimum to the
-check, and Bifrost as a whole needs 2.1.281 or later (`ClaudeVersionCheck.appMinimum`), which is
+check, and Bifrost as a whole needs 2.1.299 or later (`ClaudeVersionCheck.appMinimum`), which is
 the version that Settings warns about.
 
-- The check runs `claude --version` with a 5 s limit and takes the first version number in the
-  output, which is three groups of ASCII digits joined by dots, such as `2.1.290` in
-  `2.1.290 (Claude Code)`.
+- The check runs `claude --version` with a 5 s limit and takes the number right before
+  ` (Claude Code)` in the output, which is three groups of ASCII digits joined by dots, such as
+  `2.1.290` in `2.1.290 (Claude Code)`. Any other number is left alone, because a wrapper of your
+  own around claude can print another program's version first.
+- A version manager can pick a claude by the folder, so a job that depends on the version runs the
+  check in its own folder.
 - It compares the versions part by part as whole numbers, so `2.10.0` is newer than `2.9.9`, and
   a zero at the start of a part changes nothing. The minimums are typed values in the code, so
   there's no minimum that the check can't read.
 - A run that doesn't end with code 0, or output with no version number, gives no version, and no
-  version is never OK. A part too large for a 64-bit whole number gives no version either.
+  version is never OK. A part too large for a 64-bit whole number gives no version either. The
+  check also says whether claude was there at all (`missing`), so the texts don't call a claude
+  that runs "not found".
 
 ## The plugin commands
 
@@ -434,7 +439,7 @@ Sessions that run already pick up a change after `/reload-plugins` or a restart
 | When | The message |
 | --- | --- |
 | No claude | `claude was not found.` |
-| Claude Code is too old | `Live details needs Claude Code 2.1.290 or later. This Mac has <version>.`, or `... claude was not found.` with no version |
+| Claude Code is too old | `Live details needs Claude Code 2.1.290 or later. This Mac has <version>.`, or `... Bifrost couldn't read the version of Claude Code.` with no version, or `... claude was not found.` when it didn't start |
 | Turn on with no plugin | `Live details is not installed.` |
 | Another program's marketplace | `A marketplace with the name bifrost-local already exists at <path or source>. Bifrost did not change it.` |
 | Settings that can't be read, before any change | `Bifrost can't read ~/.claude/settings.json, so it didn't change anything. <reason>` |
@@ -493,14 +498,14 @@ again. The buttons are greyed out while an action or a read of the section runs.
   failed, and then shows its text in an error line with a close button. The error, and the list of
   Install steps, go away when you close them or when the section goes away.
 
-Two more notes can show under the buttons: "Bifrost found its old hooks in
-~/.claude/settings.json. Install or Turn on removes them first and saves a backup." while the
-old hook install is there, and "Live details needs Claude Code 2.1.290 or later." when the
-installed Claude Code is too old for Live details. Below the top part, the section shows
-"Claude Code <version>" (or "Checking Claude Code..." until the check ends) and the general
-version notice when there is one: "Claude Code <version> is older than 2.1.281, which Bifrost
-needs. Please update Claude Code.", or "Bifrost can't find Claude Code. Check that the claude
-command works in a terminal." when the check found no version.
+Two more notes can show under the buttons: "Bifrost found its old hooks in ~/.claude/settings.json.
+Install or Turn on removes them first and saves a backup." while the old hook install is there, and
+"Live details needs Claude Code 2.1.290 or later." when the installed Claude Code is too old for
+Live details. Below the top part, the section shows "Claude Code <version>" (or "Checking Claude
+Code..." until the check ends) and the general version notice when there is one: "Claude Code
+<version> is older than 2.1.299, which Bifrost needs. Please update Claude Code.", "Bifrost couldn't
+read the version of Claude Code." when claude ran and gave no version, or "Bifrost can't find Claude
+Code. Check that the claude command works in a terminal." when there's none.
 
 The section reads its status, with the buttons greyed out, once each time you open Settings: the
 first time it shows, whether through its tab or as a search result. A search that keeps showing it
@@ -511,8 +516,16 @@ started in the meantime, because that one brings a newer status. If you open Set
 controls exist, the section's read waits for them and takes the place of that first read.
 
 With no claude there's no control at all, and the section says `claude was not found.` with Try
-again, which can't change anything until the app starts again with claude. The version notice
-then says that Bifrost can't find Claude Code.
+again. The version notice then says that Bifrost can't find Claude Code. Try again, here, in Skills
+or in the Setup dialog, looks for claude again the way the start does, and the buttons wait while it
+looks:
+
+- If claude is there by now, Bifrost does the rest of its start (`AppServices.findClaudeAgain`), so
+  both sections show what you can do next, your sessions load and nothing needs a restart.
+- If it still isn't, both sections say `Bifrost looked again, but claude still wasn't found.`, so
+  you can see the press did something.
+
+Bifrost never looks by itself in between, as each look runs a login shell.
 
 The search finds the section by its title, the word "plugin", the state line, the button labels
 and the Claude Code line.
@@ -529,7 +542,7 @@ reader hears the same text as the button's hint. The dot shows when any of these
 - the old hook install is still in the settings;
 - the general version notice shows;
 - the plugin is installed, on or off, and Claude Code is too old for Live details. A plugin that
-  isn't installed doesn't count, because after Skip, Live details off is your choice.
+  isn't installed doesn't count, because leaving Live details out is your choice.
 
 The first read at the start can fail for a moment, so while the dot shows Bifrost reads the
 status again on a back-off (`LiveRetry`), and every read runs `claude plugin list`:
@@ -547,11 +560,13 @@ After the last step the dot stays until a focus read, a read of Settings or an a
 
 ## The Setup dialog
 
-The first time Bifrost starts, it asks whether you'd like Live details and the Bifrost skills, and
-it shows exactly what each one would change before anything happens. This is the Setup dialog,
-titled "Set up Bifrost". It's a box in the same dialog layer as the confirmations (`DialogHost`,
-see "The dialogs" in `actions.md`), 440 units wide, and its texts match the Electron app word for
-word. The rules are in `BifrostSettings/UI/SetupDialog.swift` and the box is in
+The first time Bifrost starts, it offers its three optional features in one panel: Live details,
+the Bifrost skills and Account usage. They used to be steps that came one after the other, and one
+panel shows the choices together, so you can see what's on offer and pick what you want (user
+decision, 2026-12-22). Nothing is on until you turn it on, and each row can show what it would
+change first. It's a box in the same dialog layer as the confirmations (`DialogHost`, see "The
+dialogs" in `actions.md`), 640 units wide. The rules and the texts are in
+`BifrostSettings/UI/SetupDialog.swift` and the box is in
 `BifrostWindows/UI/Actions/SetupDialogView.swift`.
 
 ### When it opens
@@ -559,47 +574,82 @@ word. The rules are in `BifrostSettings/UI/SetupDialog.swift` and the box is in
 Once the start has read both the Live details status and the skills status, the dialog opens if
 you haven't made a choice yet (`setupDone` is false in the settings) and the Live details plugin
 is either not installed or in a state Bifrost can't read (`LiveRules.shouldShowSetup`). An
-installed plugin, on or off, already counts as your choice, so Bifrost saves `setupDone` and shows
-nothing.
+installed plugin, on or off, already counts as your choice, so Bifrost saves `setupDone`.
+
+People who already use Bifrost, so with a choice made, get the panel once too, because it offers
+things the older dialogs didn't (user decision, 2026-12-22). It shows everything as it is and
+changes nothing by itself: what's on shows as on, what you turned down stays off, and Account usage
+stays off until you turn it on.
+
+That it has shown is kept in an empty file of its own, `setup-panel-seen` in the support folder
+(`SetupSeen`), whichever way it opened:
+
+- `setupDone` can't say it, as it's already true for the people who only saw the older dialogs. And
+  two copies of Bifrost each write the whole of `settings.json`, so one could undo the other's note.
+- For somebody who already uses Bifrost the file comes first and the panel second, so quitting or a
+  crash while it's open doesn't bring it back. If the file can't be made, the panel doesn't open
+  and the reason goes to the log, as otherwise it would come back at every start. The next start
+  tries again.
+- Only one copy of Bifrost can make the file, so when two start at once only one shows the panel.
+- An older Bifrost doesn't know the file and leaves it alone, so going back to one and forward again
+  doesn't bring the panel back.
+- Before you've made a choice the file changes nothing: the panel opens at each start until you
+  press Done or install Live details, as it always has.
 
 If another dialog is open at that moment, the Setup dialog waits and opens as soon as that one
-closes. It opens by itself at most once in each run of the app, and not at all once you've opened
-it from Settings. With a test home it never opens by itself unless the environment has
-`BIFROST_TEST_SETUP=1` (`SetupDialog.opensAtStart`), so it can't cover the window of a test that
-doesn't ask for it.
+closes. It opens by itself at most once in each run of the app, and not at all once you've opened it
+from Settings. After an update, What's new can come first, and the panel follows when you close it.
+With a test home it never opens by itself unless the environment has `BIFROST_TEST_SETUP=1`
+(`SetupDialog.opensAtStart`), so it can't cover the window of a test that doesn't ask for it.
 
 ### What it shows
 
-| View | What it shows | Buttons |
+The title is "Welcome to Bifrost" at the first start, and "Get started with Bifrost" when you open
+the panel from Settings or already use Bifrost, and everything else is the same. Under it is "Make
+the most of Bifrost with these optional features. You can change them at any time in Settings.",
+then a row for each feature, and Done at the bottom.
+
+| Row | Its text | The part that opens |
 | --- | --- | --- |
-| Ask | "Live details lets Bifrost see each session as it happens: ... Bifrost makes these changes only if you turn it on:", the numbered Install steps of Live details, the version notes when they apply, the status problem with Try again when there is one, and the dim "Without Live details, ..." line | Skip, Turn on Live details |
-| Skills | "Bifrost skills give Claude tested steps for common jobs: ... Bifrost makes these changes only if you install them:", the two Install steps of the skills, and the dim "You can install the skills later in Settings > Skills. The Hand over button works without them." | Skip, Install skills |
-| Done | What you installed in this open of the dialog: "Live details: On. ..." and "Skills: On." (or the problem text of either), then the reload note | Done |
-| Installed | Only when you open it again from Settings with the plugin installed: the text about Live details, its state line, such as "Live details: Off.", and the dim "You can change this in Settings > Live details." | Done |
+| Live details | "See when Claude finishes or needs your attention, alongside live model, context usage and cost information." | What this changes: the numbered Install steps of Live details |
+| Bifrost skills | "Give Claude additional skills for reviewing pull requests, resolving comments, refining plans and handing over sessions." | What this changes: the two Install steps of the skills |
+| Account usage | "Track your Claude plan usage across all your devices, even when you have no active sessions.", with the dim line "Uses your existing Claude Code credentials from Keychain. macOS may ask for permission." always under it | How this works: what the token is used for, how often, what Allow and Always Allow mean when macOS asks, and where the values come from when it's off |
 
-### How it moves on
+The control at the right of a row shows its state, so there's no "On." or "Off." beside it:
 
-- Turn on Live details installs the plugin exactly as Install in Settings does, with the same busy
-  state and the same reload note in the section, and then saves `setupDone`.
-- Skip at the first start saves `setupDone`, so the dialog doesn't come back at the next start.
-  If that save fails, the dialog still moves on, and it shows again at the next start. When
-  you've opened the dialog again from Settings, Skip moves on and saves nothing.
-- After the Live details step, the skills step comes next only while the skills plugin isn't
-  installed (`SkillsNotice.nextSetupPhase`). After that, the done view shows if you installed
-  anything in this open of the dialog, and otherwise the dialog closes.
-- A step that fails shows its reason in the dialog, just above the buttons, and keeps its buttons,
-  so you can try again or skip. The Settings section doesn't get that error. The reason stays
-  until the next step, Skip, Turn on Live details or Install skills, and Try again keeps it, as in
-  the Electron app.
-- The buttons of a step are greyed out while a plugin change of that part runs, wherever it
-  started. The skills buttons are also greyed out while Live details changes, because only one
-  plugin change runs at a time (`LiveModel.isBusy`), and Turn on Live details also waits until
-  the first status read has ended.
-- Esc and a click on the dimmed canvas do nothing. Only Skip and Done close the dialog.
+- Install, while the plugin isn't installed.
+- A switch, once it is. It turns the plugin on and off as the buttons in Settings do and never
+  removes it, because Settings has Remove for that. Account usage is a setting with nothing to
+  install, so it always has the switch.
+- Try again, when Bifrost can't read the state of the plugin.
+- A small spinner, while Bifrost reads that state for the first time or a change runs.
 
-The last row of Settings > General, Introduction, has a "Show introduction" button. Each press
-opens the dialog again, and the open changes no setting by itself. With the plugin installed it
-starts at the installed view, so it never offers an install that has already happened.
+The switches are the native ones, where Settings has check boxes, because a switch shows its state
+without a word beside it and takes the place of Install in the same column.
+
+### How it behaves
+
+- Each row stands alone. A change that fails shows its reason under its own row, and the section in
+  Settings doesn't get that error. It stays until you press that row's control again. A change that
+  fails after you've pressed Done shows its reason in the section instead. The problem of a plugin's
+  status and the version notes of Live details show in the same place, and so does the reason that
+  account usage gets no updates ([usage.md](usage.md), "What each answer does").
+- Only one plugin change runs at a time, wherever it started, so the other plugin's control is
+  greyed out until it ends. Account usage and Done always work.
+- "Sessions that run now get the change after /reload-plugins or a restart." shows once, beside
+  Done, after you've changed either plugin.
+- Done closes the panel and saves `setupDone`, whatever's on or off, so the panel doesn't come back
+  at the next start unless that save fails. A change that's still running carries on, as it does
+  when you close Settings.
+- Esc and a click on the dimmed canvas do nothing.
+- Nothing moves when a row changes state: the controls share a column of one size, and the top of
+  the box stays where it is, so an error or an open part only pushes down what's below it. With
+  everything closed the panel fits the smallest window. When it doesn't fit, the rows scroll,
+  with no scroll bar, and the title and Done stay in view. They scroll to a new line under a row,
+  so it's never out of sight.
+
+The last row of Settings > General, Introduction, has a "Show introduction" button that opens the
+same panel with everything as it is now. Opening it changes no setting.
 
 ## Live state is a hint, not an authority
 

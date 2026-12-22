@@ -20,6 +20,11 @@ export function threadKey(channel: string, ts: string): string {
   return `${channel}/${ts}`
 }
 
+// Whether a module may read the conversation, as Bifrost says for a real run and for its own sample
+// mode (SlackEligibility.mayRead). A direct or a group message's id has the wire's form too, but no
+// user could have chosen one. Whoever lets modules read more has to change both.
+export const mayRead = (channel: string): boolean => channel.startsWith('C')
+
 // The answers of one run: the channels the sample lists, as ids, and the answer to a call for the
 // channels the user chose, or undefined when the sample has none for it, which the caller turns
 // down with no-sample-data. The answer is as the revision of Slack given has it, or the newest with

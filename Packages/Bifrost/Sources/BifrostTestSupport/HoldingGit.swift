@@ -1,11 +1,12 @@
 import Foundation
 
 // A git program for the tests of the clones of Reviews: a shell script that holds each clone. A
-// clone adds its pid and its real folder to the log, then sleeps until SIGKILL ends it: it
-// ignores SIGTERM, and the sleep keeps the pid and the ignored signal of the script. So only the
-// SIGKILL at the end of the grace of a stop ends it. Each other command runs the real git
-// (testGit). The script and its log are in the temporary folder of the test, so a test can
-// check that a stop ended the git that it started.
+// clone ignores SIGTERM, adds its pid and its real folder to the log, then sleeps until SIGKILL
+// ends it. The sleep keeps the pid and the ignored signal of the script, so only the SIGKILL at
+// the end of the grace of a stop ends it. The log comes after the ignore, as a test stops the
+// clone as soon as it's in there, and a SIGTERM before the ignore would end it with no grace. Each
+// other command runs the real git (testGit). The script and its log are in the temporary folder of
+// the test, so a test can check that a stop ended the git that it started.
 package struct HoldingGit: Sendable {
     // One clone that runs or ran: its pid and its real folder.
     package struct Clone: Sendable, Equatable {
@@ -25,8 +26,8 @@ package struct HoldingGit: Sendable {
             #!/bin/sh
             for arg in "$@"; do
                 if [ "$arg" = clone ]; then
-                    printf '%s %s\\n' "$$" "$(pwd -P)" >>'\(log)'
                     trap '' TERM
+                    printf '%s %s\\n' "$$" "$(pwd -P)" >>'\(log)'
                     exec /bin/sleep 600
                 fi
             done

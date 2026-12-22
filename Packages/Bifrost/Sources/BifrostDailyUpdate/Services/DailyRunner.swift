@@ -233,6 +233,11 @@ enum RunFolders {
         }
     }
 
+    // Remove the folder of a run that never started. One that can't go is pruned later.
+    @concurrent static func remove(_ folder: URL) async {
+        await BlockingExecutor.run { try? FileManager.default.removeItem(at: folder) }
+    }
+
     // The real path of a folder that's there, such as the skills folder.
     @concurrent static func real(_ folder: URL) async throws(FileError) -> URL {
         try await BlockingExecutor.run { () throws(FileError) -> URL in try realFolder(folder) }

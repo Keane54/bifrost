@@ -356,8 +356,10 @@ final class CIRound {
     // A round that was posting its fix when Bifrost quit. The push may have landed, so the branch
     // comes first, before CI, the gate or a closed PR can end the round:
     // - The fix is on the branch: the round ends as pushed, and nothing goes.
-    // - It isn't: it's a finished fix like any other (need), which is pushed, held, kept as unused
-    //   or dropped. The save before the push counted it, so nothing counts it again.
+    // - It isn't: it never got there, or it did and somebody took it off again, which nothing can
+    //   tell apart. So it's never pushed again from here. One that's still needed, or may be, is
+    //   held for a click and joins the chain, and else it's kept as unused or dropped (need). The
+    //   save before the push counted it, so nothing counts it again.
     // - Bifrost can't read the PR or can't fetch the branch: the fix is held and joins the chain,
     //   as it may be there. Its Apply looks on the branch first too.
     // As for resume, the round has the key of its head and no key before it, so an end with no text
@@ -390,8 +392,8 @@ final class CIRound {
         let need = try await need(read, head: head)
         let posted = try await postedFix(fix, head: head)
         switch need {
-        case .needed: return try await push(posted, read: read)
-        case .unclear(let why): return try await hold(posted, as: .waiting(why))
+        case .needed: return try await hold(posted, as: .waiting(.notOnBranch))
+        case .unclear(let why): return try await hold(posted, as: .waiting(.notOnBranch, and: why))
         case .over(let why): return try await hold(posted, as: .unused(why))
         }
     }
@@ -849,7 +851,13 @@ final class CIRound {
             }
             if !fix.counted { ci.fixes += 1 }
             if ci.question?.answer != nil { ci.question = nil }
-            if case .maybePushed(let text) = kept {
+            let (reached, text): (Bool, String?) =
+                switch kept {
+                case .maybePushed(let text): (true, text)
+                case .waiting(.notOnBranch, _): (true, nil)
+                case .waiting, .unused: (false, nil)
+                }
+            if reached {
                 if !ci.chain.contains(fix.commit) { ci.chain.append(fix.commit) }
                 if let text {
                     ci.question = CIQuestion(

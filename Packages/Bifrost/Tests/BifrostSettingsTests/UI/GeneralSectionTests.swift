@@ -302,6 +302,21 @@ struct GeneralSectionTests {
         #expect(section.loginItemNote == nil)
     }
 
+    // Account usage says under its row why it gets no updates.
+    @Test(arguments: [AccountUsageProblem.notAllowed, .noLogin])
+    func theProblemOfAccountUsageShowsUnderItsRow(problem: AccountUsageProblem) async throws {
+        let p = try await SettingsParts()
+        let section = GeneralSection(model: p.model)
+        UITestApp.prepare()
+        let plain = NSHostingView(rootView: section).fittingSize
+        let links = LinkValues()
+        p.model.links.accountUsageProblem = { links.usageProblem }
+        links.usageProblem = problem
+        #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
+        links.usageProblem = nil
+        #expect(NSHostingView(rootView: section).fittingSize.height == plain.height)
+    }
+
     // The last line of General is the version of the app, or "Bifrost" with no version. The
     // notice of the Claude Code version (phase 4d gives its text) shows above the rows. Both
     // show only with no search.
@@ -392,6 +407,7 @@ struct GeneralSectionTests {
     @MainActor
     private final class LinkValues {
         var problem: LoginItemError?
+        var usageProblem: AccountUsageProblem?
         var opened = 0
         var modes: [DisplayMode] = []
         var layouts: [LayoutMode] = []

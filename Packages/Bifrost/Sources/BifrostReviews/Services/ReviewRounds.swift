@@ -135,9 +135,12 @@ package final class ReviewRounds {
     // The time of the last failed full read of a request round of each PR. The poll waits
     // WorkRule.readRetry after it before it queues the PR again (waitsAfterReadFailure).
     var readFailures: [PRKey: Duration] = [:]
-    // The time of the last state read of each own PR that the search left out and that GitHub
-    // said is open. The poll does not read the PR again for WorkRule.readRetry (dropIfClosed).
-    var openReads: [PRKey: Duration] = [:]
+    // The time of the last state read of each own PR that the poll no longer lists. The poll does
+    // not read the PR again for WorkRule.readRetry, or for WorkRule.keptRetry once only its cards
+    // are left (dropIfClosed).
+    var leftOutReads: [PRKey: Duration] = [:]
+    // The PRs of the user that the last poll listed (clearLeftOut).
+    private var listedMine: Set<PRKey> = []
     // The pair of the poll of each PR whose last automatic conflict round ended with no text, and
     // the time of that end. The poll waits WorkRule.readRetry after it (waitsAfterQuietEnd).
     var quietPairs: [PRKey: (pair: ConflictRound.Pair, at: Duration)] = [:]
@@ -326,13 +329,14 @@ package final class ReviewRounds {
     }
 
     // A good poll: the rounds that waited for the viewer can start, the review work of each PR
-    // whose request went goes, the work of each PR of the user that merged or closed goes, each
-    // PR of the user with new work gets a request round while the automatic rounds are on, each
-    // PR of the user with conflicts gets a conflict round while the automatic conflict rounds are
-    // on, and each PR of the user with a new failure of GitHub Actions gets a CI round while the
-    // CI work is on. The marks in doubt settle first (queueConflicts), and a queued entry of the
-    // PR stops the CI rule. Only a complete answer shows that a request went or a PR closed. An
-    // Apply that a quit cut off goes on before any of the PR's automatic work (checkApplies).
+    // whose request went goes, the work of each PR of the user that merged goes (dropIfClosed has
+    // the rule for one that closed), each PR of the user with new work gets a request round while
+    // the automatic rounds are on, each PR of the user with conflicts gets a conflict round while
+    // the automatic conflict rounds are on, and each PR of the user with a new failure of GitHub
+    // Actions gets a CI round while the CI work is on. The marks in doubt settle first
+    // (queueConflicts), and a queued entry of the PR stops the CI rule. Only a complete answer
+    // shows that a request went or a PR closed. An Apply that a quit cut off goes on before any of
+    // the PR's automatic work (checkApplies).
     // Last, each PR of the user reads the texts of its ticket proposals that still need them.
     package func afterPoll(_ poll: PollAnswer) {
         guard !removing, !stopped else { return }
@@ -353,15 +357,18 @@ package final class ReviewRounds {
     // A poll that lists an own PR ends the time that the search left it out.
     private func clearLeftOut(_ poll: PollAnswer) {
         let listed = Set(poll.mine.map(\.key))
-        for pr in listed { openReads[pr] = nil }
+        listedMine = listed
+        for pr in listed { leftOutReads[pr] = nil }
         let marked = store.state.prs.filter {
-            listed.contains($0.key) && $0.value.leftOutSince != nil
+            listed.contains($0.key)
+                && ($0.value.leftOutSince != nil || $0.value.keptSince != nil)
         }
         guard !marked.isEmpty else { return }
         store.change { state in
             for pr in marked.keys {
                 state.prs[pr]?.leftOutSince = nil
                 state.prs[pr]?.leftOutNoted = false
+                state.prs[pr]?.keptSince = nil
             }
         }
     }
@@ -379,9 +386,8 @@ package final class ReviewRounds {
         for (pr, prState) in state.prs {
             let work =
                 mine
-                ? prState.requestSession != nil || !prState.questions.isEmpty
-                    || !prState.held.isEmpty || prState.outbox != nil || prState.conflict != nil
-                    || prState.ci != nil || prState.resolveNow
+                ? prState.hasCards || prState.requestSession != nil || prState.outbox != nil
+                    || prState.resolveNow
                 : prState.reviewSession != nil
             if work { keys.insert(pr) }
         }
@@ -412,17 +418,19 @@ package final class ReviewRounds {
         }
     }
 
-    // The search did not list the PR of the user. One read gives its state. A merged, closed or
-    // not found PR loses its work: the work of a round that runs stops first, and the next poll
-    // drops the PR. After a failed read, the work stays and the next poll reads again. An open PR
-    // keeps its work for now, and Bifrost reads it again only after WorkRule.readRetry. The first
-    // read that says open stores the time (leftOutSince). When WorkRule.leftOutLimit has passed
-    // since that time, the work of a clean copy goes (leftOutDrop), as for a merged PR. A copy
-    // that is not clean stays. A round that runs, or a session that a person uses, only defers
-    // that drop, and it never stops a round of an open PR. When the worktree of a closed PR has
-    // changes that no round made, one line of the Event log names them.
+    // The poll did not list the PR of the user. One read gives its state, and only a merge ends its
+    // work at once (dropMerged), as nobody can go on with a merged PR. A closed PR can open again,
+    // GitHub also says not found when the signed-in account just can't see the PR, and the search
+    // can leave out an open one. So those three keep everything for WorkRule.leftOutLimit, then
+    // lose a clean copy (leftOutDrop), and lose their cards after WorkRule.keptLimit. A poll that
+    // lists the PR again ends both times (clearLeftOut).
+    // After a failed read all the work stays, and the next poll reads again. A merge and a close
+    // stop the round that runs. Not found and open don't: they prove nothing about the round, whose
+    // own reads stop its writes. A session that a person uses puts off every drop.
     private func dropIfClosed(_ pr: PRKey) async {
-        if let last = openReads[pr], timeline.now() - last < WorkRule.readRetry { return }
+        let kept = store.state.prs[pr]?.keptSince
+        let wait = kept == nil ? WorkRule.readRetry : WorkRule.keptRetry
+        if let last = leftOutReads[pr], timeline.now() - last < wait { return }
         let lifecycle: PRLifecycle?
         do throws(GitHubError) {
             lifecycle = try await RequestQueries.stateOrGone(pr, client: github)
@@ -435,57 +443,53 @@ package final class ReviewRounds {
             return
         }
         guard !removing, !stopped, !Task.isCancelled else { return }
-        let isOpen = lifecycle == .open
-        if isOpen {
-            openReads[pr] = timeline.now()
-            let since = noteLeftOut(pr)
-            guard now().timeIntervalSince(since) >= leftOutSeconds else { return }
-        }
+        // A poll that ended during the read lists the PR again, so this answer can be old.
+        if listedMine.contains(pr) { return }
+        leftOutReads[pr] = timeline.now()
+        let merged = lifecycle == .merged
+        let ended = merged || lifecycle == .closed
+        let since = merged ? now() : kept ?? noteLeftOut(pr)
         // A round that posts, an own request or an Apply ends its writes first.
         if store.state.prs[pr]?.round?.phase == .posting || ownRuns[pr] != nil
             || applies[pr] != nil || discards[pr] != nil
         {
-            openReads[pr] = nil
+            leftOutReads[pr] = nil
             return
         }
         if let job = queue.runningJob(of: pr) {
-            // An open PR keeps its round: the next read after the round ends does the drop.
-            if !isOpen {
-                if job.kind.isMine { halt(pr, .requestGone) }
-                openReads[pr] = nil
+            // Any other PR keeps its round: a read after the round ends does the drop.
+            if ended {
+                if job.kind.isMine { halt(pr, merged ? .requestGone : .prClosed) }
+                leftOutReads[pr] = nil
             }
             return
         }
-        if isOpen {
-            // A person works in the session: the next read looks again.
-            if sessions.requestInUse(pr) { return }
-        } else {
-            queue.cancel(pr)
+        // A queued round would only find the PR closed, and drop writes that could still go after
+        // a reopen.
+        if ended, store.state.queue.contains(where: { $0.pr == pr && $0.kind.isMine }) {
+            await dropQueued(pr)
         }
-        let (files, unread) = await changesOfNoRound(pr)
-        if isOpen {
-            await leftOutDrop(pr, files: files, unread: unread)
+        // A person works in the session: the next read looks again.
+        if sessions.requestInUse(pr) { return }
+        if merged {
+            if await sessions.requestInUseNow(pr) { return }
+            await dropMerged(pr)
             return
         }
-        await dropRequest(pr)
-        if unread {
-            eventLine(
-                "Reviews: Bifrost deleted its copy of \(pr.text), but git didn't show the changes "
-                    + "in it first, so some may not be on GitHub.")
-        }
-        if !files.isEmpty {
-            let names = files.prefix(3).joined(separator: ", ")
-            let more = files.count > 3 ? ", and more" : ""
-            eventLine(
-                "Reviews: Bifrost deleted its copy of \(pr.text) with \(files.count) "
-                    + "\(files.count == 1 ? "change" : "changes") that no round made and that "
-                    + "are not on GitHub: \(names)\(more).")
+        let away = now().timeIntervalSince(since)
+        if kept != nil {
+            if away >= Self.seconds(WorkRule.keptLimit) { await dropOldCards(pr, lifecycle) }
+        } else if away >= Self.seconds(WorkRule.leftOutLimit) {
+            await leftOutDrop(pr, lifecycle, since: since)
         }
     }
 
-    private var leftOutSeconds: TimeInterval { Double(WorkRule.leftOutLimit.components.seconds) }
+    private static func seconds(_ limit: Duration) -> TimeInterval {
+        Double(limit.components.seconds)
+    }
 
-    // The first poll that left the open PR out stores its time. The result is that time.
+    // The first poll that left the PR out stores its time. The result is that time.
+    @discardableResult
     private func noteLeftOut(_ pr: PRKey) -> Date {
         if let since = store.state.prs[pr]?.leftOutSince { return since }
         let time = now()
@@ -496,9 +500,58 @@ package final class ReviewRounds {
         return time
     }
 
-    // The search left the open PR out for WorkRule.leftOutLimit. A clean copy goes. A copy with
-    // changes that are not on GitHub stays, and one line of the Event log says so one time.
-    private func leftOutDrop(_ pr: PRKey, files: [String], unread: Bool) async {
+    // The PR of the user merged: its cards and held changes go, and so does its copy. A copy with
+    // a commit that GitHub lacks stays, and so does one that git can't read. Files that nobody
+    // committed go with the copy, and the Event log names them.
+    private func dropMerged(_ pr: PRKey) async {
+        let proposals = proposalCount(pr)
+        let (files, unread) = await changesOfNoRound(pr)
+        let hasCopy = await repos.hasWorktree(pr)
+        let ownCommit = hasCopy ? await hasOwnCommit(pr) : false
+        if unread || ownCommit {
+            if let kind = store.state.prs[pr]?.round?.kind, kind.isMine {
+                await closeRound(pr, kind)
+            }
+            await dropCards(pr)
+            if proposals > 0 { eventLine(Self.goneLine(pr, .merged, proposals: proposals)) }
+            noteLeftOut(pr)
+            noteKeptCopy(pr, .merged)
+            return
+        }
+        await dropRequest(pr)
+        if !files.isEmpty {
+            let names = files.prefix(3).joined(separator: ", ")
+            let more = files.count > 3 ? ", and more" : ""
+            eventLine(
+                "Reviews: Bifrost deleted its copy of \(pr.text) with \(files.count) "
+                    + "\(files.count == 1 ? "change" : "changes") that no round made and that "
+                    + "are not on GitHub: \(names)\(more).")
+        }
+        let copy = hasCopy && files.isEmpty
+        if copy || proposals > 0 {
+            eventLine(Self.goneLine(pr, .merged, copy: copy, proposals: proposals))
+        }
+    }
+
+    // True when the copy of the PR is at a commit of a person that GitHub may not have. The merge
+    // with the markers that a conflict round starts from is Bifrost's own. A failed read counts as
+    // true.
+    private func hasOwnCommit(_ pr: PRKey) async -> Bool {
+        guard await repos.hasUnpublishedCommit(pr) else { return false }
+        return await repos.worktreeCommit(pr)?.conflictHead == nil
+    }
+
+    // The PR of the user stayed away for WorkRule.leftOutLimit. A clean copy goes, and the cards
+    // stay (dropCopy). A copy with changes that are not on GitHub stays, and one line of the Event
+    // log says so one time. The cards of a closed or missing PR go after WorkRule.keptLimit even
+    // while its copy stays.
+    private func leftOutDrop(_ pr: PRKey, _ lifecycle: PRLifecycle?, since: Date) async {
+        if lifecycle != .open, store.state.prs[pr]?.hasCards == true,
+            now().timeIntervalSince(since) >= Self.seconds(WorkRule.keptLimit)
+        {
+            await dropOldCards(pr, lifecycle)
+        }
+        let (files, unread) = await changesOfNoRound(pr)
         let hasCopy = await repos.hasWorktree(pr)
         let unpublished = hasCopy ? await repos.hasUnpublishedCommit(pr) : false
         let clean =
@@ -506,20 +559,64 @@ package final class ReviewRounds {
         // The git reads above wait, and the rows of the registry are old: a fresh poll shows a
         // turn that a person started in the meantime.
         if clean, await sessions.requestInUseNow(pr) { return }
+        // A poll that listed the PR again during these waits ended its time.
+        guard store.state.prs[pr]?.leftOutSince == since else { return }
         if clean {
             queue.cancel(pr)
-            await dropRequest(pr)
-            if hasCopy {
-                eventLine(
-                    "Reviews: GitHub's search hasn't listed \(pr.text) for a day, so Bifrost "
-                        + "deleted its copy.")
-            }
-        } else if store.state.prs[pr]?.leftOutNoted != true {
-            store.change { state in state.prs[pr]?.leftOutNoted = true }
+            await dropCopy(pr)
+            if hasCopy { eventLine(Self.goneLine(pr, lifecycle, copy: true)) }
+        } else {
+            noteKeptCopy(pr, lifecycle)
+        }
+    }
+
+    // The cards, held changes and marks of a PR that stayed away for WorkRule.keptLimit go.
+    private func dropOldCards(_ pr: PRKey, _ lifecycle: PRLifecycle?) async {
+        let proposals = proposalCount(pr)
+        await dropCards(pr)
+        store.change { $0.prs[pr]?.keptSince = nil }
+        if proposals > 0 {
             eventLine(
-                "Reviews: GitHub's search hasn't listed \(pr.text) for a day. Bifrost kept its "
-                    + "copy, because it has changes that aren't on GitHub. Remove all clones "
-                    + "deletes it.")
+                Self.goneLine(
+                    pr, lifecycle, after: WorkRule.keptLimit, proposals: proposals))
+        }
+    }
+
+    private func proposalCount(_ pr: PRKey) -> Int {
+        store.state.prs[pr]?.questions.values.count(where: \.ask.isProposal) ?? 0
+    }
+
+    // One line of the Event log for each time that the PR goes away with changes in its copy.
+    private func noteKeptCopy(_ pr: PRKey, _ lifecycle: PRLifecycle?) {
+        guard store.state.prs[pr]?.leftOutNoted != true else { return }
+        store.change { state in state.prs[pr]?.leftOutNoted = true }
+        eventLine(
+            "Reviews: \(Self.whereItWent(pr, lifecycle, after: WorkRule.leftOutLimit)). Bifrost "
+                + "kept its copy, because it has changes that aren't on GitHub. Remove all clones "
+                + "deletes it.")
+    }
+
+    private static func goneLine(
+        _ pr: PRKey, _ lifecycle: PRLifecycle?, after limit: Duration = WorkRule.leftOutLimit,
+        copy: Bool = false, proposals: Int = 0
+    ) -> String {
+        var gone = copy ? ["its copy"] : []
+        if proposals > 0 { gone.append(proposals == 1 ? "1 proposal" : "\(proposals) proposals") }
+        return "Reviews: \(whereItWent(pr, lifecycle, after: limit)), so Bifrost deleted "
+            + gone.joined(separator: " and ") + "."
+    }
+
+    // What GitHub said about a PR that the poll no longer lists. nil: GitHub didn't find it.
+    private static func whereItWent(
+        _ pr: PRKey, _ lifecycle: PRLifecycle?, after limit: Duration
+    ) -> String {
+        let days = Int(seconds(limit)) / (24 * 60 * 60)
+        let span = days == 1 ? "a day" : "\(days) days"
+        return switch lifecycle {
+        case .merged: "\(pr.text) was merged"
+        case .closed: "\(pr.text) has been closed for \(span)"
+        case .open: "GitHub's search hasn't listed \(pr.text) for \(span)"
+        case nil: "GitHub hasn't found \(pr.text) for \(span)"
         }
     }
 
@@ -815,8 +912,7 @@ package final class ReviewRounds {
     }
 
     // Run the steps of the review round, then end it by how they stopped: a good end notifies
-    // once and polls at once; a failure shows its reason, and polls when GitHub can hold a part
-    // of the writes.
+    // once and polls at once, and a failure shows its reason.
     private func settle(
         _ job: QueuedJob, _ round: ReviewRound,
         _ steps: () async throws(ReviewRound.Stop) -> ReviewRound.Ended
@@ -834,7 +930,6 @@ package final class ReviewRounds {
             switch stop {
             case .failed(let failure):
                 await fail(pr, failure)
-                if round.posting { ended() }
             case .waitForTrust(let refused): await waitForTrust(job, refused: refused)
             // The task of the round is cancelled, so the clean-up runs in a task of its own:
             // its git, its session commands and its file calls must not stop at the cancel.
@@ -869,9 +964,10 @@ package final class ReviewRounds {
         queue.add(job)
     }
 
-    // A cancelled round. The user stop fails it; the request that went (or the PR that closed)
-    // drops the PR; the clones that went clear it. A request round holds its items (chosen, else
-    // the items of its state). With no reason (Watch GitHub off, the quit), the state keeps it.
+    // A cancelled round. The user stop fails it; the request that went (or the PR that merged)
+    // drops the PR; a PR that closed ends the round and keeps its cards; the clones that went clear
+    // it. A request round holds its items (chosen, else the items of its state). With no reason
+    // (Watch GitHub off, the quit), the state keeps it.
     func halted(_ job: QueuedJob, chosen: [NodeID]) async {
         let pr = job.pr
         let saved = Self.ordered(store.state.prs[pr]?.round?.items ?? [:])
@@ -881,35 +977,18 @@ package final class ReviewRounds {
             await repos.resetWorktree(pr)
             await fail(pr, .stopped)
         case (.userStop?, .request):
-            // The worktree keeps a fix that the outbox has not committed yet. Before the turn of
-            // the round started (no session ID), the worktree holds only the work of a person in
-            // the session, so it stays too.
-            let prState = store.state.prs[pr]
-            if prState?.round?.sessionID != nil,
-                prState?.outbox.map(OutboxRules.commitOpen) != true
-            {
-                // A change of a person in the turn (an own request file) stays.
-                await repos.resetIfKnown(pr)
-            }
+            await resetStopped(pr, .request)
             await failRequest(pr, .stopped, hold: items)
         case (.userStop?, .conflict):
             // A conflict round keeps its failures in its mark, never in lastError: the mark gets
-            // the text of the stop, so no automatic round tries the pair again. The worktree goes
-            // back to the head; a change that no round made stays (resetIfKnown).
-            let prState = store.state.prs[pr]
-            if let head = prState?.round?.headSHA ?? Self.working(prState?.conflict)?.head {
-                await repos.resetIfKnown(pr, to: head)
-            }
+            // the text of the stop, so no automatic round tries the pair again.
+            await resetStopped(pr, .conflict)
             await failConflict(pr, .session(.stopped), pair: conflictPair(pr))
         case (.userStop?, .ci):
             // A CI round keeps its failures in its CI question, never in lastError: the question
             // of its head gets the text of the stop, so no automatic round starts on that head.
-            // After the start of the turn the worktree goes back to the head; a change that no
-            // round made stays (resetIfKnown).
+            await resetStopped(pr, .ci)
             let round = store.state.prs[pr]?.round
-            if round?.sessionID != nil, let head = round?.headSHA {
-                await repos.resetIfKnown(pr, to: head)
-            }
             let time = now()
             await store.update { state in
                 guard var prState = state.prs[pr] else { return }
@@ -921,7 +1000,9 @@ package final class ReviewRounds {
         case (.requestGone?, .review):
             await drop(pr)
         case (.requestGone?, .request), (.requestGone?, .conflict), (.requestGone?, .ci):
-            await dropRequest(pr)
+            await dropMerged(pr)
+        case (.prClosed?, let kind):
+            await closeRound(pr, kind)
         case (.clonesRemoved?, let kind):
             // A request round holds its items, and its click goes, as the clicks of the queue do.
             // A conflict round loses its click and its working mark: the clone of its merge went.
@@ -946,6 +1027,53 @@ package final class ReviewRounds {
         case (nil, _):
             break
         }
+    }
+
+    // The worktree of a round of the user's PR that stopped goes back to the head. A change that no
+    // round made stays (RepoStore.resetIfKnown), such as one a person made in the turn.
+    private func resetStopped(_ pr: PRKey, _ kind: PRSessionKind) async {
+        let prState = store.state.prs[pr]
+        let round = prState?.round
+        switch kind {
+        case .review: break
+        case .request:
+            // The worktree keeps a fix that the outbox has not committed yet. Before the turn of
+            // the round started (no session ID), the worktree holds only the work of a person in
+            // the session, so it stays too.
+            if round?.sessionID != nil, prState?.outbox.map(OutboxRules.commitOpen) != true {
+                await repos.resetIfKnown(pr)
+            }
+        case .conflict:
+            if let head = round?.headSHA ?? Self.working(prState?.conflict)?.head {
+                await repos.resetIfKnown(pr, to: head)
+            }
+        case .ci:
+            if round?.sessionID != nil, let head = round?.headSHA {
+                await repos.resetIfKnown(pr, to: head)
+            }
+        }
+    }
+
+    // The PR of the user closed while its round ran. The round ends with nothing posted and no
+    // failure: its items aren't held, and its conflict or its failed CI counts as not tried, so a
+    // PR that opens again gets the round again. The session stops, as Claude would go on with the
+    // turn in it, and stays with the copy and the cards (dropIfClosed ends those). A commit that a
+    // person made in the copy stays too, as the reset would move the copy off it.
+    private func closeRound(_ pr: PRKey, _ kind: PRSessionKind) async {
+        if store.state.prs[pr]?.round?.sessionID != nil { await sessions.stop(pr, .request) }
+        if await !hasOwnCommit(pr) { await resetStopped(pr, kind) }
+        await store.update { state in
+            state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
+            guard var prState = state.prs[pr] else { return }
+            if prState.round?.kind == .ci {
+                prState.ci = Self.untriedKey(prState.ci, head: prState.round?.headSHA)
+            }
+            prState.conflict = Self.withoutWorking(prState.conflict)
+            prState.clearClicks()
+            if prState.round?.kind.isMine == true { prState.round = nil }
+            state.prs[pr] = prState
+        }
+        changed()
     }
 
     // The request of the PR went: its review session, worktree, input folder and queue entry go,

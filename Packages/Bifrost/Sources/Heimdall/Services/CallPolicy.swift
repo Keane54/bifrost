@@ -39,18 +39,18 @@ extension CallPolicy {
     // A sample mode run's. A call gets what the manifest asks for, whatever the user allowed, as
     // there's no real data here to guard, so an author can try every permission without being
     // asked, and one the manifest doesn't ask for is still refused, as the real router would. The
-    // channels the file's slack.channels lists are the ones the module counts as having chosen,
-    // and nothing else has a target. None of Bifrost's secrets ever reaches a sample run, so
-    // there's nothing to mask. The hub hands over the run's own entry, so a sample sees the
-    // module as the real service would. Without one, as in the tests, the entry carries only the
-    // manifest, which is enough, as a sample run is always a dev module's and no sample reads its
-    // folder or hashes.
+    // channels the file's slack.channels lists are the ones the module counts as having chosen, as
+    // far as a user could, and nothing else has a target. None of Bifrost's secrets ever reaches a
+    // sample run, so there's nothing to mask. The hub hands over the run's own entry, so a sample
+    // sees the module as the real service would. Without one, as in the tests, the entry carries
+    // only the manifest, which is enough, as a sample run is always a dev module's and no sample
+    // reads its folder or hashes.
     package static func sample(
         manifest: ModuleManifest, data: SampleData, entry: ModuleEntry? = nil,
         isOn: @escaping @MainActor @Sendable () -> Bool
     ) -> CallPolicy {
         let asks = Set(manifest.permissions.map(\.permission))
-        let chosen = Set(data.slackChannels?.map(\.id) ?? [])
+        let chosen = Set(data.chosenChannels?.map(\.id) ?? [])
         let entry =
             entry
             ?? ModuleEntry(
