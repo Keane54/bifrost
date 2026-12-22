@@ -51,6 +51,16 @@ struct ThreadMarkTests {
                 == [try Rows.node("PRRT_1"): Self.question(mark: .resolved)])
     }
 
+    // Only a conversation can be resolved, so GitHub isn't asked about a PR comment.
+    @Test func aPRCommentWaitsForNoConversation() throws {
+        var state = PRState()
+        state.questions[try Rows.node("PRRT_1")] = Self.question()
+        var comment = Self.question()
+        comment.kind = .comment
+        state.questions[try Rows.node("IC_1")] = comment
+        #expect(state.unresolvedItems == [try Rows.node("PRRT_1")])
+    }
+
     // An answer that doesn't list a conversation, or doesn't say whether it's resolved, changes
     // nothing: a pending one stays pending and a quiet one quiet.
     @Test func anAnswerThatDoesntSayChangesNothing() throws {

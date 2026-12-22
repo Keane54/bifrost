@@ -476,9 +476,12 @@ package struct PRState: Sendable, Equatable, StoredValue {
 
     // The items that wait on what GitHub says about their conversations: the questions that aren't
     // resolved as far as Bifrost knows, and what a failed round held while its reason shows.
-    // Nothing waits for a quiet question or one the user brought back.
+    // Nothing waits for a quiet question or one the user brought back, and a comment outside a
+    // conversation is never resolved.
     package var unresolvedItems: Set<NodeID> {
-        let open = questions.filter { $0.value.thread == nil || $0.value.thread == .reopened }.keys
+        let open = questions.filter {
+            $0.value.kind != .comment && ($0.value.thread == nil || $0.value.thread == .reopened)
+        }.keys
         return Set(open).union(lastError == nil ? [] : held).subtracting([CIHold.item])
     }
 

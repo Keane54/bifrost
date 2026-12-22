@@ -313,6 +313,9 @@ package final class ReviewsWatcher {
         }
     }
 
+    // The IDs that GitHub gave no conversation for (completed).
+    @ObservationIgnored private var noConversation: Set<NodeID> = []
+
     private func fetch() async -> Result<PollAnswer, GitHubError> {
         do throws(GitHubError) {
             return .success(await completed(try await github.poll()))
@@ -324,17 +327,20 @@ package final class ReviewsWatcher {
     // The answer with the conversations that something waits on (PRState.unresolvedItems) and that
     // a cut list left out, asked for by their IDs in one small call for all the PRs. Without such a
     // conversation there's no call, and one that fails leaves the answer as it is, so nothing
-    // changes until the next poll.
+    // changes until the next poll. An ID that GitHub has no conversation for isn't asked for again:
+    // a failed round also holds comments, and nothing says which they are.
     private func completed(_ answer: PollAnswer) async -> PollAnswer {
         guard let store else { return answer }
         var missing: [PRKey: Set<NodeID>] = [:]
         for pr in answer.mine where pr.truncatedThreads {
             let listed = pr.threads.map(\.id) + pr.comments.map(\.id) + pr.reviews.map(\.id)
             missing[pr.key] = store.state.prs[pr.key]?.unresolvedItems.subtracting(listed)
+                .subtracting(noConversation)
         }
         let ids = missing.values.flatMap(\.self)
         guard !ids.isEmpty, let read = try? await ThreadQueries.resolved(ids, client: github)
         else { return answer }
+        noConversation.formUnion(Set(ids.prefix(ThreadQueries.limit)).subtracting(read.keys))
         var answer = answer
         for index in answer.mine.indices {
             for id in missing[answer.mine[index].key] ?? [] {

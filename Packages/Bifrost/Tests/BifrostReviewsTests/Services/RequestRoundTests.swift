@@ -4453,6 +4453,15 @@ extension RequestRoundTests.Proposals {
     // A round that settles an item with no action keeps its question's sentFrom mark aside, as I'll
     // handle it does, so a later question of the item still looks on GitHub before it posts.
     @Test func aNoActionKeepsTheSentFromAside() async throws {
+        // A failed round held a PR comment. GitHub has no conversation for it, so one call is all.
+        let comment = try f.node("IC_9")
+        await f.store.update { state in
+            state.prs[pr]?.lastError = "The session ended."
+            state.prs[pr]?.held = [comment]
+        }
+        await f.poll(watcher)
+        await f.poll(watcher)
+        #expect(asked() == 4 && f.store.state.prs[pr]?.held == [comment])
         let f = try await RequestFixture()
         _ = try await f.heldRound()
         let (pr, item) = (f.pr, try f.node("PRRT_1"))
