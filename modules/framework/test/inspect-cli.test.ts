@@ -84,7 +84,9 @@ const cases: readonly { args: string[]; status: number; outcome: string }[] = [
   { args: ['Math.sumPrecise'], status: 1, outcome: 'needs-newer-macos' },
   { args: ['slack.react'], status: 1, outcome: 'not-in-sdk' },
   { args: ['notify'], status: 1, outcome: 'ambiguous' },
-  { args: ['guide.testing'], status: 1, outcome: 'not-covered' },
+  { args: ['TS2304'], status: 1, outcome: 'not-covered' },
+  { args: ['guide'], status: 0, outcome: 'listed' },
+  { args: ['guide', 'testing'], status: 0, outcome: 'found' },
   { args: ['BF-CAP-001'], status: 0, outcome: 'found' },
   {
     args: ['Capability', 'checks', 'skipped', 'for', 'this', 'file.'],

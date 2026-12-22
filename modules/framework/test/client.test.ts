@@ -772,7 +772,7 @@ test('limitsSaysHowMuchOneSetTakes', async () => {
 
 // The guide's own sample, word for word, as the last one kept showing a refusal that had passed.
 test('theGuidesSampleRecoversFromARefusal', async () => {
-  const path = join(import.meta.dirname, '..', '..', '..', 'docs', 'writing-modules.md')
+  const path = join(import.meta.dirname, '..', 'guides', 'data.md')
   const sample = /```tsx\n([^`]*\bfunction SessionCount\b[\s\S]*?)\n```/.exec(
     readFileSync(path, 'utf8'),
   )?.[1]
@@ -794,7 +794,7 @@ test('theGuidesSampleRecoversFromARefusal', async () => {
     },
   })
   const shown = () => run.find('Text').children.join('')
-  assert.equal(shown(), 'Loading…')
+  assert.equal(shown(), 'Loading...')
   await run.settle()
   assert.equal(shown(), "Couldn't read the sessions (too-fast).")
   refusing = false

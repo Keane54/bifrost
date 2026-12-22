@@ -30,6 +30,7 @@
   },
   "files": [
     "lib",
+    "guides",
     "tsconfig.module.json",
     "AGENTS.md",
     "README.md"

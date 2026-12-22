@@ -1,0 +1,120 @@
+# Testing a module
+
+How to run a module in a test, play the user and Bifrost, and what a test can't show.
+
+`pnpm test` builds the module and runs its tests with Vitest. There's no config to write, and one of
+your own isn't read. `pnpm exec bifrost-module test` runs them without the build, and takes what
+Vitest takes, such as a file's name or `--watch`.
+
+```ts
+const run = runModule(await bundle({ root }), {
+  manifest: readJSON('bifrost-module.json'),
+  answer: sampleAnswers(readJSON('sample-data.json')),
+})
+await run.settle()
+expect(run.errors).toEqual([])
+run.press(run.find('Button', 'Save'))
+await run.settle()
+run.find('Text', 'Saved')
+expect(run.refusals).toEqual([])
+```
+
+`inspect runModule` has the options, and `inspect ModuleRun --full` everything on `run`. Check
+`errors` first, as a module that fails while it loads just draws nothing. `refusals` says why
+Bifrost would pause the module, naming the block and the prop.
+
+## Sample data
+
+`sample-data.json` answers the module's calls, in tests and with Use sample data on in Bifrost:
+
+```json
+{
+  "version": 1,
+  "storage": { "note": "Try Summarise on this note." },
+  "calls": {
+    "sessions.list": [{ "branch": null, "folder": "/tmp/x", "name": "One", "state": "idle" }],
+    "usage.get": null,
+    "serviceStatus.get": [],
+    "llm.job": { "text": "A sample answer.", "json": { "items": [1, 2] } }
+  }
+}
+```
+
+Slack's answers are keyed by channel, by thread and by person:
+
+```json
+{
+  "version": 1,
+  "calls": {
+    "slack.channels": [{ "id": "C0123ABCD", "name": "team-chat" }],
+    "slack.history": {
+      "C0123ABCD": [
+        { "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello <@U0123ABCD>",
+          "threadTs": null, "replies": 0, "edited": false }
+      ]
+    },
+    "slack.user": { "U0123ABCD": "user-a" }
+  }
+}
+```
+
+A thread goes under `slack.thread`, by its channel and `ts` with a `/` between. The channels listed
+count as the ones the user chose. Everything but `version` can be left out, and a call with no
+answer gets `no-sample-data`. The build names any key that's missing or that Bifrost doesn't know.
+Make the data up, with no real names or messages, as it ships with the module's source.
+
+## Refusals, and the user saying no
+
+Wrap the sample's answers to refuse a call, or to give a page that's `pending`:
+
+```ts
+const sample = sampleAnswers(readJSON('sample-data.json'))
+const answer: Answer = (name, args, context) => {
+  if (name === 'llm.job') {
+    throw { code: 'job-cap-reached', message: refusalTexts['job-cap-reached'] }
+  }
+  return sample(name, args, context)
+}
+```
+
+An answer has to be one Bifrost could give, or the test would only show that the module agrees with
+the test, so a made-up field or code throws. `laterValues` lets through a value that a later Bifrost
+might add, to see that the module copes.
+
+`denied: ['slack-read']` plays a user who said no to that permission.
+
+## Time
+
+Move the module's clock with `await run.advance(60_000)`, which runs the timers due in that time.
+Vitest's fake timers don't reach the module, and throw here.
+
+## Closing the panel
+
+`run.signal('panels', [])` closes the last panel, which ends the run as Bifrost would: the timers
+stop and nothing the module does afterwards counts. Call `runModule` again to play the user opening
+it.
+
+## An older Bifrost
+
+```ts
+const older = runModule(code, {
+  manifest: readJSON('bifrost-module.json'),
+  inventory: inventoryAt({ storage: 1, jobs: 1 }),
+})
+```
+
+A capability you don't name isn't there. If the manifest needs one that's missing the module never
+starts, and `run.logs` has the line Bifrost would show.
+
+## What a test can't show
+
+- **How it looks.** Try it in Bifrost Dev, narrow and wide, in light and dark.
+- **How fast it can ask.** None of Bifrost's rate limits apply here, and a job answers at once where
+  a real one waits for Refresh.
+- **A field's length.** `edit` sends all of the text, where Bifrost stops the user at `maxLength`.
+- **Slack being slow.** A page is never pending unless your answer says so.
+- **JavaScriptCore.** Tests run in Node, so something can pass here and fail on the user's Mac.
+  `pnpm typecheck` keeps out what it hasn't got.
+- **Another time zone.** Set `TZ` for that, as in `TZ=Asia/Tokyo pnpm test`.
+
+`runModule` isn't a sandbox, so don't give it a `module.js` you don't trust.

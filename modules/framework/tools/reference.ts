@@ -9,9 +9,10 @@
 // ever runs in the build: nothing in src reaches it, and npm gets what it writes and never the tool
 // (reference.test.ts, module-compiler.test.ts and test/packages.test.ts hold that).
 //
-// It covers part of the SDK until the guides are in too, so the file says it's partial. An export
-// with no doc comment has a null summary and is listed under coverage, so a reader can tell what
-// nobody has described yet from what the SDK hasn't got.
+// It says it's partial while anything is left out. An export with no doc comment has a null summary
+// and is listed under coverage, so a reader can tell what nobody has described yet from what the
+// SDK hasn't got. The guides, the recipes, the codes and the commands are kept beside it
+// (src/reference/knowledge.ts).
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -46,8 +47,8 @@ export interface Source {
   readonly dirty: boolean | null
 }
 
-// What it doesn't cover yet.
-const missing = ['guides']
+// What it doesn't cover yet, which is nothing since the guides came in.
+const missing: readonly string[] = []
 
 // What the specs' half holds, as far as this file reads it.
 interface Documented {

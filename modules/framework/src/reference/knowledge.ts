@@ -1,7 +1,7 @@
 // Everything `bifrost-module inspect` answers from: the reference the build wrote, with what's
-// kept beside it: the boundaries, the built-ins the runtime lacks, the BF codes, the commands and
-// the recipes. It reads files of the package's own and nothing else, and loads neither TypeScript,
-// Vite nor Vitest.
+// kept beside it: the boundaries, the built-ins the runtime lacks, the BF codes, the commands, the
+// recipes and the guides. It reads files of the package's own and nothing else, and loads neither
+// TypeScript, Vite nor Vitest.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -10,6 +10,8 @@ import { frameworkCatalogue } from '../build/compiler/sdk.ts'
 import { boundaries } from './boundaries.ts'
 import type { Entry, Reference } from './format.ts'
 import { referenceVersion } from './format.ts'
+import type { Guide } from './guides.ts'
+import { readGuides } from './guides.ts'
 import { commandEntries, diagnosticEntries } from './printed.ts'
 import type { Recipe } from './recipes.ts'
 import { RecipeError, readRecipes } from './recipes.ts'
@@ -20,6 +22,7 @@ export interface Knowledge
   readonly catalogue: Catalogue
   readonly recipes: readonly Recipe[]
   readonly recipesFolder: string
+  readonly guides: readonly Guide[]
   // Whether the package's own declarations export a name, for one the reference hasn't got.
   exports(name: string): boolean
 }
@@ -45,12 +48,15 @@ class ReferenceUnreadable extends Error {
 export function shippedKnowledge({
   reference = join(root, 'lib', 'reference', 'reference.json'),
   recipes = join(root, 'recipes'),
+  guides = join(root, 'guides'),
 }: {
   readonly reference?: string
   readonly recipes?: string
+  readonly guides?: string
 } = {}): Knowledge {
   const { sdk, coverage, anyCallRefusals, entries, aliases } = readReference(reference)
   const made = readRecipes(recipes)
+  const written = readGuides(guides)
   for (const { name, uses } of made) {
     const unknown = uses.find(id => !Object.hasOwn(entries, id))
     if (unknown !== undefined) throw new RecipeError(name, `its uses has no entry ${unknown}.`)
@@ -66,11 +72,13 @@ export function shippedKnowledge({
       ...diagnosticEntries,
       ...commandEntries,
       ...Object.fromEntries(made.map(recipeEntry)),
+      ...Object.fromEntries(written.map(guideEntry)),
     },
     aliases,
     catalogue: frameworkCatalogue,
     recipes: made,
     recipesFolder: recipes,
+    guides: written,
     exports: exported,
   }
 }
@@ -96,6 +104,11 @@ function boundaryEntry({ id, ...boundary }: (typeof boundaries)[number]): [strin
 function recipeEntry({ name, summary, title, uses, covers }: Recipe): [string, Entry] {
   const sources = [`modules/framework/recipes/${name}/README.md`]
   return [`recipe.${name}`, { kind: 'recipe', summary, title, covers, related: uses, sources }]
+}
+
+function guideEntry({ name, summary, title, sections }: Guide): [string, Entry] {
+  const sources = [`modules/framework/guides/${name}.md`]
+  return [`guide.${name}`, { kind: 'guide', summary, title, sections, related: [], sources }]
 }
 
 // Read from the declarations rather than the reference, so a name the reference missed is never

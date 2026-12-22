@@ -1,0 +1,74 @@
+# What the build checks
+
+What stops a build, what each code means, and what to do about it.
+
+`pnpm build` checks the manifest and the sample data the way Bifrost will, type checks the module,
+bundles it into `module.js` and checks that Bifrost can run it. If anything stops it, `dist` stays
+as it was. Each thing it finds reads `<file>:<line>:<column> - <code>: <message>`, with what to do
+about it underneath.
+
+`inspect` explains any of them. Give it the code, or paste the line in quotes:
+
+```sh
+pnpm exec bifrost-module inspect BF-CAP-001
+```
+
+A `TS` code is TypeScript's own, and any other that doesn't start with BF- comes from the bundler.
+
+## The codes
+
+<!-- codes -->
+| Code | What it's about |
+| --- | --- |
+| BF-CAP-001 | A call that not every Bifrost the module runs on has, made without testing for it. |
+| BF-CAP-002 | Something in the manifest's requires that this version of the framework can't meet. |
+| BF-CAP-003 | A setting the capability checks can't do without, turned off in the tsconfig. |
+| BF-CAP-004 | A file the type check couldn't look at, so nothing in it has been checked. It builds with `--allow-unchecked`. |
+| BF-CAP-005 | Types for APIs that Bifrost may not have, brought in by a package or a setting. Only a warning. |
+| BF-CAP-006 | An API the module runtime hasn't got, though a declaration says it's there. |
+| BF-INP-001 | A file outside the module's folder and the packages it declares. |
+| BF-INP-002 | A package that whatever imports it doesn't declare. |
+| BF-INP-003 | A second copy of a package, reached some other way than the module's own. |
+| BF-INP-004 | A package that's only in devDependencies, imported by the module's code. |
+| BF-INP-005 | A build or test tool, imported by the module's code. |
+| BF-INP-006 | A file in dist, which the build writes, imported by the module's code. |
+| BF-INP-007 | One of Node's own modules, such as node:fs. |
+| BF-INP-008 | A stylesheet. |
+| BF-INP-009 | A worker. |
+| BF-INP-010 | A file named in new URL(..., import.meta.url), which Vite would read into the bundle. |
+| BF-SYN-001 | A form macOS 26.0's JavaScript engine can't run, such as a decorator or import.meta. |
+| BF-SYN-002 | A regular expression macOS 26.0's JavaScript engine can't run. |
+| BF-SYN-003 | Newer syntax that macOS 26.0's JavaScript engine doesn't know. |
+| BF-SYN-004 | A module.js that isn't a script Bifrost could run at all. |
+| BF-SYN-005 | A package that uses something modules don't have in Bifrost, such as process or URL. Only a warning. |
+| BF-LIM-001 | A module.js over the 4 MiB Bifrost takes. |
+| BF-PUB-001 | A dist that another build, or bifrost-module dev, is using. |
+| BF-PUB-002 | A dist that couldn't be written. |
+<!-- /codes -->
+
+With `--json` the build puts one JSON document on stdout, with everything it found under
+`diagnostics`. Each has its `code`, `message` and place, `blocks` for whether it stops this build,
+`remedies` for what to do and fields of its own, so a script or an agent never has to read the text.
+It exits with 0 when it built, 1 when it refused, 2 for a usage it doesn't take and 3 when the tools
+went wrong rather than the module.
+
+## What it can't see
+
+The type check covers your own code, and any other source the module imports from outside
+`node_modules`. A few things get past it:
+
+- A call by a name worked out as the module runs, such as `bifrost.slack[name]`, or through a cast
+  one step away. Bifrost still refuses it if it isn't there.
+- What's wrong inside a `.d.ts` file. A misspelt type in one turns into `any` without a word, so
+  keep your types in `.ts` files.
+- A dependency's code. BF-SYN-005 warns about what it can see there, so test the part that needs the
+  package.
+
+The tests run in Node, which has things JavaScriptCore on the user's Mac may not. The type check
+keeps those out, so run it before you trust a test. `inspect` with a name, such as `fetch` or
+`Math.sumPrecise`, says whether a module has it, and `inspect list runtime` lists what it hasn't.
+
+## When module.js gets big
+
+`pnpm exec bifrost-module analyze` shows its size against the limit and roughly how much of it each
+package takes, largest first. Only the total is exact.

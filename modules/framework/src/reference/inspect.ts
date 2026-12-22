@@ -16,6 +16,7 @@ import { card, fieldRow, propRow, refusalCard, summaryOf } from './cards.ts'
 import type { CallFacts, Module, PermissionFact } from './context.ts'
 import { callFacts, moduleIn, permissionFact } from './context.ts'
 import type { Entry } from './format.ts'
+import { printed } from './guides.ts'
 import type { Knowledge } from './knowledge.ts'
 import type { Row } from './layout.ts'
 import { ascii, listed, rows, table, wrap } from './layout.ts'
@@ -48,6 +49,8 @@ export function answer(asked: Inspect, knowledge: Knowledge, root: string): Answ
     }
     case 'list':
       return list(asked.kind, knowledge)
+    case 'guide':
+      return guide(asked.guide, knowledge)
     case 'recipe':
       return recipe(asked.recipe, asked.file, knowledge)
     case 'entry':
@@ -108,6 +111,7 @@ function look(name: string, full: boolean, knowledge: Knowledge, root: string): 
   if (id === undefined || entry === undefined) {
     return beside(name, bare, knowledge) ?? missing(name, bare, knowledge)
   }
+  if (entry.kind === 'guide') return guide(id.slice('guide.'.length), knowledge)
   if (entry.kind === 'recipe') return recipe(id.slice('recipe.'.length), undefined, knowledge)
   if (entry.kind === 'boundary' || entry.kind === 'runtime') {
     const outcome =
@@ -263,17 +267,12 @@ function aboutProp(asked: string, answered: PropAnswer, knowledge: Knowledge): A
   return reply('not-in-sdk', 1, knowledge, fields, text)
 }
 
-// What the reference says it hasn't got to, by how those names start.
-const uncovered: Readonly<Record<string, RegExp>> = {
-  guides: /^guide\./i,
-}
-
 // A name nothing here has. It's only said to be missing from the SDK when the SDK is known not to
 // have it: a call the catalogue, which is complete, hasn't got, or a name shaped like an export
 // that none of the package's declarations have. Any other word is just one to search for.
 function missing(name: string, plain: string, knowledge: Knowledge): Answer {
-  const kind = knowledge.coverage.missing.find(each => uncovered[each]?.test(plain))
-  if (kind !== undefined || knowledge.exports(plain)) {
+  if (/^guide\./i.test(plain)) return guide(plain.slice('guide.'.length), knowledge)
+  if (knowledge.exports(plain)) {
     const text = `${name} isn't covered by this reference yet, so this says nothing either way.`
     return reply('not-covered', 1, knowledge, { requested: name }, ascii(wrap(text, '')))
   }
@@ -425,6 +424,7 @@ function overview(knowledge: Knowledge): Answer {
     ['inspect find <words>', 'what the SDK has for an idea'],
     ['inspect <name>', 'one call, hook, block, type, permission or refusal'],
     ['inspect list <kind>', 'every entry of a kind'],
+    ['inspect guide', 'how to go about something, such as testing or releasing'],
     ['inspect recipe', 'working examples to build on'],
     ['inspect <BF code>', 'what a build said, by its code or the sentence itself'],
   ]
@@ -477,6 +477,26 @@ function recipe(name: string | undefined, file: string | undefined, knowledge: K
   }
   const text = readFileSync(join(recipesFolder, wanted.name, file), 'utf8')
   return reply('found', 0, knowledge, { recipe: wanted, file: { path: file, text } }, text)
+}
+
+// A guide as it's written, or which there are. Each is on one job, so it's printed whole.
+function guide(name: string | undefined, knowledge: Knowledge): Answer {
+  const { guides, entries } = knowledge
+  if (name === undefined) {
+    const text = table(guides.map(each => [each.name, each.summary]))
+    const listing = guides.map(each => brief(`guide.${each.name}`, knowledge))
+    return reply('listed', 0, knowledge, { kind: 'guide', entries: listing }, ascii(text))
+  }
+  const wanted = guides.find(each => each.name === name.toLowerCase())
+  if (wanted === undefined) {
+    const names = guides.map(each => each.name)
+    const text = `There's no guide called ${name}. There are ${listed(names)}.`
+    const fields = { requested: name, guides: names }
+    return reply('no-match', 1, knowledge, fields, ascii(wrap(text, '')))
+  }
+  const id = `guide.${wanted.name}`
+  const fields = { entry: { id, ...entries[id] }, text: wanted.text }
+  return reply('found', 0, knowledge, fields, ascii(printed(wanted)))
 }
 
 const needs = ({ permissions }: Recipe) =>

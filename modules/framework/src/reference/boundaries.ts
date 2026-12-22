@@ -18,8 +18,8 @@ export interface Boundary {
   readonly settled: { readonly path: string; readonly heading: string; readonly says: string }
 }
 
-// When a module runs, which people get wrong more than anything else about one. The guide and the
-// SDK's AGENTS.md say it in these same words, and agents.test.ts holds them to it.
+// When a module runs, which people get wrong more than anything else about one. The panels guide
+// and the SDK's AGENTS.md say it in these same words, and agents.test.ts holds them to it.
 export const lifetime = {
   rule: 'Bifrost only runs a module while one of its panels is open.',
   detail:
@@ -40,7 +40,7 @@ export const boundaries: readonly Boundary[] = [
       'the panel that it only covers those channels and their newest messages.',
     related: ['bifrost.slack.history', 'useSlack', 'useSlackChannels'],
     settled: {
-      path: 'docs/writing-modules.md',
+      path: 'modules/framework/guides/slack.md',
       heading: 'Reading Slack',
       says:
         "a module reads the public Slack channels the user ticked for it in Heimdall's channel " +
@@ -87,8 +87,8 @@ export const boundaries: readonly Boundary[] = [
       'open the page.',
     related: ['SourceLink', 'permission.open-links', 'runtime.fetch'],
     settled: {
-      path: 'docs/writing-modules.md',
-      heading: "What a module can and can't do",
+      path: 'modules/framework/guides/permissions.md',
+      heading: 'Permissions',
       says: 'use the network or read files on the Mac',
     },
   },

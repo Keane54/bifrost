@@ -156,6 +156,7 @@ Without a name it says what the SDK has. Instead of a name it also takes:
 
   find <words>               Searches by name or by what you want to do. So does search.
   list [<kind>]              Lists every entry of a kind, such as hook.
+  guide [<name>]             Lists the guides, or prints one.
   recipe [<name> [<file>]]   Shows the recipes, one recipe or one of its files.
 
 It works in any folder, and in a module's it also says what the module is missing.`,

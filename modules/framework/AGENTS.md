@@ -24,6 +24,8 @@ These answer from the SDK that's installed, and from any folder. Add `--json` to
 - `pnpm exec bifrost-module inspect find <words>` searches by what you want to do.
 - `pnpm exec bifrost-module inspect <name>` shows one hook, block, call, type, permission or
   refusal: what it needs, its limits, what it's refused with and what refreshes by itself.
+- `pnpm exec bifrost-module inspect guide` lists short guides to jobs such as reading Slack, testing
+  or releasing, and a name after it prints one.
 - `pnpm exec bifrost-module inspect recipe` lists the working modules that ship with the SDK. Start
   from the nearest one.
 

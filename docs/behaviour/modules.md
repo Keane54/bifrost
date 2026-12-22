@@ -292,7 +292,7 @@ it unless it's working.
 
 A release has to follow three rules (user decision, 2026-12-07), and the release workflow that
 `pnpm create @bifrost-modules/module` gives a new module follows them for its author
-(`docs/writing-modules.md`):
+(`modules/framework/guides/releasing.md`):
 
 - Its tag names the manifest's version, as `v1.2.0` or `1.2.0` and nothing else, so Bifrost can see
   an update from the tag alone, without downloading anything.
@@ -1429,9 +1429,9 @@ an `update` signal that names the channels it reads among those that changed, su
 
 The flags are there because the framework's hooks stop asking after `call-failed` until you press
 Refresh, and only an update that says what the module can read has changed wakes them before that
-(`docs/writing-modules.md`). A module in sample mode never hears an update, and one that a full
-outbox turns away isn't sent again, which is why the framework asks again by itself while a page
-is pending.
+(`modules/framework/guides/slack.md`). A module in sample mode never hears an update, and one that a
+full outbox turns away isn't sent again, which is why the framework asks again by itself while a
+page is pending.
 
 ### The Event log
 
@@ -1734,7 +1734,7 @@ These are known and left as they are for now.
 - A module that draws a `SourceLink` from a URL it found in a message pauses itself when that URL
   isn't a link Heimdall opens, as the `href` is refused like any other bad prop. The framework's
   harness refuses it the same way, so a test with such a message finds it
-  (`docs/writing-modules.md`).
+  (`modules/framework/guides/panels.md`).
 - macOS gives `bifrost-dev://` to one Bifrost Dev, and every work tree's Debug build registers
   itself, so a sign-in in one copy can come back to another, which ignores a callback it didn't
   start, and the sign-in waiting in the first copy times out.

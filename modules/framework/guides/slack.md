@@ -1,0 +1,64 @@
+# Reading Slack
+
+How to show messages from the user's Slack channels, and why a page is often late.
+
+With `slack-read`, a module reads the public Slack channels the user ticked for it in Heimdall's
+channel picker, and nothing else in Slack. Bifrost does the reading through a connection the user
+makes once in Settings > Modules, so your module never sees a token. It can't search, post, or see
+direct messages and private channels.
+
+Start from `useSlackChannels` for the picker and `useSlack` for the messages. `inspect` has a card
+for each, and the slack-reader recipe has them together.
+
+## Write for the slow case
+
+Until Bifrost is on the Slack Marketplace, Slack lets its app read one channel a minute in a
+workspace, and every Bifrost connected there shares that. So a page often comes back with
+`pending: true` and whatever Bifrost already holds, which can be nothing at first.
+
+- **Show what's there and say it's waiting.** An empty pending page isn't an empty channel.
+- **Let the hook fill it in.** `useSlack` reads again by itself once Bifrost has the messages.
+- **Don't poll.** Asking more than once a minute gets the same page back. Nothing watches Slack, so
+  a new message shows when the user presses Refresh, when you call `reload()` or when another module
+  reads the channel.
+- **Give a thread an `every`.** `useCall` doesn't hear when a pending thread has been read:
+
+  ```tsx
+  const { value } = useCall(() => bifrost.slack.thread(channel, ts), {
+    deps: [channel, ts],
+    every: 60_000,
+  })
+  ```
+
+## What to say when it can't read
+
+| Code | What to do |
+| --- | --- |
+| `slack-not-connected` | Point the user to Settings > Modules, where they connect it |
+| `channel-not-chosen` | Offer the channels from `useSlackChannels` instead |
+| `not-allowed` | Say the module isn't allowed to read Slack |
+| `call-failed` | Keep what's on screen and offer a retry with `reload()` |
+
+After `call-failed` the hook waits for Refresh, `reload()` or another channel, as asking again by
+itself would keep a failing Slack busy.
+
+## Showing a message
+
+A message's `text` is in Slack's own markup and its `user` is an id. `useSlackUser` gives the name,
+and `slackText` turns the markup into plain text:
+
+```tsx
+function Message({ channel, message }: { channel: string; message: SlackMessage }) {
+  const name = useSlackUser(message.user) ?? 'Someone'
+  return (
+    <Stack gap={4}>
+      <Text tone="dim">{name}</Text>
+      <Text>{slackText(message.text)}</Text>
+      <SourceLink label="Open in Slack" slack={{ channel, ts: message.ts }} />
+    </Stack>
+  )
+}
+```
+
+Keep channel ids and a message's `ts` in storage if you need to find it again, and never its text or
+who wrote it.

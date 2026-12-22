@@ -80,5 +80,6 @@ Where to start on something new:
 - A block: by hand in both languages for now, in `Heimdall/Model/Blocks.swift`, a view in
   `Heimdall/UI/Blocks` and the framework's `src/blocks`.
 - A diagnostic: `src/build/compiler/index.ts` for the type check or `src/build/inputs.ts` for the
-  bundle, then its words in `src/format.ts` and its row in `docs/writing-modules.md`.
+  bundle, then its words in `src/build/diagnostics.ts`, which every message and `inspect` read. Then
+  run `node modules/framework/tools/tables.ts`, which writes its row in the build guide.
 - A remedy: a file in `src/eir`, its request in `src/eir/index.ts` and its flag in `src/cli.ts`.

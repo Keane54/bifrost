@@ -180,8 +180,8 @@ and the sign-in times out.
   [Live details and skills](docs/explainers/live-and-skills.html),
   [Reviews](docs/explainers/reviews.html) and
   [Heimdall and modules](docs/explainers/heimdall.html).
-- [`docs/writing-modules.md`](docs/writing-modules.md) walks through writing a module, from the
-  scaffold to a release.
+- [`docs/writing-modules.md`](docs/writing-modules.md) is the way in to writing a module, and
+  [`docs/module-framework.md`](docs/module-framework.md) to changing the framework it's built with.
 - [`docs/release.md`](docs/release.md) explains releases.
 - [`PRIVACY.md`](PRIVACY.md) says what Bifrost keeps and sends, Slack included.
 - [`docs/WRITING.md`](docs/WRITING.md) explains how to write the docs.

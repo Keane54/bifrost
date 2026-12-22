@@ -22,7 +22,6 @@ import type {
   UnavailableDiagnostic,
 } from '../src/build/compiler/index.ts'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
-import { floorLimited, hostExcluded } from '../src/build/module-runtime.ts'
 import type { ProjectChanges } from './module-compiler-fixture.ts'
 import { catalogue, nodeTypes, project, sdk, withRealReact } from './module-compiler-fixture.ts'
 
@@ -786,39 +785,4 @@ test('aConsoleMethodTheModuleDeclaresThroughItsOwnBaseIsAllowed', async t => {
   assert.deepEqual(inFile('src/own.ts', result), [])
   assert.deepEqual(inRuntime(result), [never('console.table', 2, 9)])
   assert.ok(!warnings(result).some(each => each.names?.includes('console.group')))
-})
-
-// The module guide's compatibility reference lists exactly what the two tables hold: each API
-// macOS 26.0 hasn't got yet with the macOS that brings it, in a table, and everything a module
-// can't use on any macOS 26, after the colon in each item of the list that follows it. So a table
-// entry added or taken away has to be in the guide too.
-test('theGuidesCompatibilityReferenceListsBothTables', () => {
-  const guide = readFileSync(
-    join(import.meta.dirname, '..', '..', '..', 'docs', 'writing-modules.md'),
-    'utf8',
-  )
-  const start = guide.indexOf('\n### Compatibility reference\n')
-  assert.ok(start >= 0, 'the guide has no compatibility reference')
-  const after = guide.slice(start + 1)
-  const end = after.slice(1).search(/\n#{1,3} /)
-  const section = (end < 0 ? after : after.slice(0, end + 1)).split('\n')
-  const names = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map(match => match[1])
-
-  const rows = section.flatMap(line => {
-    const row = /^\| `([^`]+)` \| ([\d.]+) \|$/.exec(line)
-    return row === null ? [] : [{ name: row[1], macOS: row[2] }]
-  })
-  assert.deepEqual(
-    rows,
-    floorLimited.map(({ name, macOS }) => ({ name, macOS })),
-  )
-
-  const items: string[] = []
-  for (const line of section) {
-    if (line.startsWith('- ')) items.push(line.slice(2))
-    else if (line.startsWith('  ') && items.length > 0) items[items.length - 1] += ` ${line.trim()}`
-  }
-  const listed = items.flatMap(item => names(item.slice(item.indexOf(': ') + 2)))
-  assert.deepEqual([...listed].sort(), [...hostExcluded].sort())
-  assert.equal(new Set(listed).size, listed.length)
 })

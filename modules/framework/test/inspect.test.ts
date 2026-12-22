@@ -210,7 +210,7 @@ test('aGrantIsAlwaysUnknown', () => {
 
 test('everyEntryHasACardInTextAndJSON', () => {
   for (const [id, entry] of Object.entries(knowledge.entries)) {
-    if (['boundary', 'runtime', 'recipe'].includes(entry.kind)) continue
+    if (['boundary', 'runtime', 'recipe', 'guide'].includes(entry.kind)) continue
     for (const full of ['', ' --full']) {
       const { code, json, text } = ask(`${id}${full}`)
       assert.equal(code, 0, id)
@@ -297,13 +297,13 @@ describe('theAnswersThatSayNo', () => {
     assert.deepEqual([outcome, code], ['unsupported', 1])
     assert.equal(json.requested, 'slack.search')
     assert.equal(json.entry.id, 'boundary.slack-search')
-    assert.equal(json.entry.settled.path, 'docs/writing-modules.md')
+    assert.equal(json.entry.settled.path, 'modules/framework/guides/slack.md')
     assert.match(text, /^A module can't search Slack\./)
     assert.match(text, /Instead +\S/)
-    // An author with only the package can't open it, so the short card leaves it out.
-    assert.doesNotMatch(text, /docs\//)
+    // Where it's settled is a file of the repo, so the short card leaves it out.
+    assert.doesNotMatch(text, /Settled|\.md/)
     const full = ask('slack.search --full').text
-    assert.match(full, /Settled +docs\/writing-modules\.md, Reading Slack/)
+    assert.match(full, /Settled +modules\/framework\/guides\/slack\.md, Reading Slack/)
   })
 
   test('everythingTheRuntimeLacksSaysWhich', () => {
@@ -373,17 +373,8 @@ describe('theAnswersThatSayNo', () => {
   })
 })
 
-// The reference is partial, so what it hasn't got to is never the same answer as what the SDK
-// hasn't got.
+// What the reference missed is never the same answer as what the SDK hasn't got.
 describe('notCoveredYetIsNeverNotSupported', () => {
-  test.each(['guide.testing'])('%s', name => {
-    const { outcome, code, json, text } = ask(name)
-    assert.deepEqual([outcome, code], ['not-covered', 1])
-    assert.equal(json.requested, name)
-    assert.match(text, /isn't covered by this reference yet/)
-    assert.doesNotMatch(text, /isn't in SDK|can't/)
-  })
-
   test('anExportTheReferenceMissed', () => {
     const { useSlack: _, ...entries } = knowledge.entries
     const aliases = Object.fromEntries(
@@ -531,11 +522,11 @@ describe('findAndList', () => {
   test('onItsOwnItSaysWhatThereIsAndWhereToStart', () => {
     const { outcome, code, json, text } = ask('')
     assert.deepEqual([outcome, code], ['listed', 0])
-    assert.deepEqual(json.coverage.missing, ['guides'])
+    assert.deepEqual([json.coverage.partial, json.coverage.missing], [false, []])
     assert.match(text, /^Bifrost module SDK \S+/)
     assert.match(text, /12 calls {2}11 hooks {2}19 blocks/)
     assert.match(text, /inspect find <words>/)
-    assert.match(text, /doesn't cover guides yet/)
+    assert.match(text, /inspect guide +how to go about something/)
   })
 })
 

@@ -85,7 +85,7 @@ test('theModulesFilePointsAtTheSDKs', () => {
 // whether they mean the same thing.
 test('theLifetimeRuleIsInTheSameWordsEverywhere', () => {
   const { rule, detail } = lifetime
-  assert.ok(flat(read('docs/writing-modules.md')).includes(`${rule} ${detail}`))
+  assert.ok(flat(read('modules/framework/guides/panels.md')).includes(`${rule} ${detail}`))
   assert.ok(flat(read(sdk)).includes(`${rule} ${detail}`))
   assert.ok(flat(read(own)).includes(rule))
   const asked = { form: 'entry', name: 'background', full: false } as const

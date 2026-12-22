@@ -1,9 +1,8 @@
-// The parts of the module guide (docs/writing-modules.md) an author copies: the manifests and
-// sample data it shows pass the build's own checks, and the step from 1.7.0 names the versions, the
-// Node and the settings a new module has, so an author who follows it ends up where the scaffold
-// starts.
+// The parts of the framework's guides an author copies: the manifests and sample data they show
+// pass the build's own checks, and the steps from 1.7.0 name the versions, the Node and the
+// settings a new module has, so an author who follows them ends up where the scaffold starts.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -14,10 +13,8 @@ import { FRAMEWORK, versions } from '../create-module/src/versions.ts'
 import { checkManifest } from '../framework/src/build/manifest.ts'
 import { checkSampleData } from '../framework/src/build/sample-data.ts'
 
-const guide = readFileSync(
-  join(import.meta.dirname, '..', '..', 'docs', 'writing-modules.md'),
-  'utf8',
-)
+const guides = join(import.meta.dirname, '..', 'framework', 'guides')
+const read = (name: string) => readFileSync(join(guides, name), 'utf8')
 
 // Each JSON block in the text. One that shows a single member of a file has no braces of its own.
 function jsonBlocks(text: string): Record<string, unknown>[] {
@@ -27,8 +24,9 @@ function jsonBlocks(text: string): Record<string, unknown>[] {
   })
 }
 
-test('theManifestsAndSampleDataTheGuideShowsPassTheBuildsChecks', () => {
-  const blocks = jsonBlocks(guide)
+test('theManifestsAndSampleDataTheGuidesShowPassTheBuildsChecks', () => {
+  const steps = 'releasing.md'
+  const blocks = readdirSync(guides).flatMap(name => (name === steps ? [] : jsonBlocks(read(name))))
   const base = moduleManifest('my-module', 'My module')
   const manifests = blocks.filter(each => 'framework' in each)
   const permissions = blocks.flatMap(each => {
@@ -50,7 +48,8 @@ test('theStepsFrom170EndWhereANewModuleStarts', async t => {
   const made = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
   const release = readFileSync(join(folder, '.github', 'workflows', 'release.yml'), 'utf8')
 
-  const start = guide.indexOf('\n### Moving a module on from 1.7.0\n')
+  const guide = read('releasing.md')
+  const start = guide.indexOf('\n## Moving a module on from 1.7.0\n')
   assert.ok(start >= 0, 'the guide has no steps from 1.7.0')
   const steps = guide.slice(start, guide.indexOf('\nTwo things in your own code', start))
   const [changes, settings] = jsonBlocks(steps)

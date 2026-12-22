@@ -48,9 +48,8 @@ test('itSaysWhichSdkItsFor', () => {
     revision: 'a'.repeat(40),
     dirty: false,
   })
-  // The codes and the commands are kept beside it, and the guides aren't in yet.
-  assert.equal(coverage.partial, true)
-  assert.deepEqual(coverage.missing, ['guides'])
+  // everyPublicExportHasAnEntry and everythingInItIsDescribed are what make this true.
+  assert.deepEqual(coverage, { partial: false, missing: [], undescribed: [] })
 })
 
 // The Release workflow writes the version in before it builds, which also leaves the checkout

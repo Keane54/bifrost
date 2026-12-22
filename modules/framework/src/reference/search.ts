@@ -115,6 +115,7 @@ const worth: Readonly<Record<string, number>> = {
   permission: 0.8,
   capability: 0.75,
   type: 0.7,
+  guide: 0.7,
   refusal: 0.6,
   signal: 0.6,
   class: 0.6,
@@ -137,13 +138,14 @@ interface Indexed {
 // An entry's name words, and what's said about it. A hook has the names of the calls it makes as
 // well, and until somebody describes it, what's said about them.
 function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
-  const { title, summary, detail, calls, props, covers, names } = entry
+  const { title, summary, detail, calls, props, covers, sections, names } = entry
   const called = Array.isArray(calls) ? calls : []
   const said = [
     title,
     summary,
     detail,
     ...(Array.isArray(covers) ? covers : []),
+    ...(Array.isArray(sections) ? sections : []),
     ...(summary === null ? called.map(call => knowledge.entries[call]?.summary) : []),
     ...(typeof props === 'object' && props !== null ? Object.keys(props) : []),
   ]
