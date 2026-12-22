@@ -10,9 +10,13 @@ import type { Op } from '../renderer/tree.ts'
 export type Shown = string | ShownNode
 /** A block on screen in a test, which `run.press` and `run.edit` take. */
 export interface ShownNode {
+  /** Bifrost's own number for it, which a test has no use for. */
   id: number
+  /** Which block it is, such as `Button`. */
   type: BlockType
+  /** Its props as Bifrost has them. A handler is a number of Bifrost's own, so press it instead. */
   props: Record<string, Json>
+  /** The texts and blocks inside it, in order. */
   children: Shown[]
 }
 

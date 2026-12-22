@@ -354,33 +354,35 @@ function changeFinding(
   }
 }
 
+/** Which module to build, and how. Everything but `root` can be left out. */
 export interface BuildModuleOptions extends BundleOptions {
-  // The manifest, bifrost-module.json when it's left out.
+  /** The manifest, bifrost-module.json when it's left out. */
   manifest?: string
-  // The sample data, sample-data.json when the module has one. A file named here has to be there.
+  /**
+   * The sample data, sample-data.json when the module has one. A file named here has to be there.
+   */
   sampleData?: string
-  // The folder the build writes, dist when it's left out.
+  /** The folder the build writes, dist when it's left out. */
   out?: string
-  // The tsconfig the type check reads, tsconfig.json when it's left out.
+  /** The tsconfig the type check reads, tsconfig.json when it's left out. */
   tsconfig?: string
-  // Lets a module with files the type check can't look at (BF-CAP-004) build all the same, as a
-  // module with JavaScript it doesn't want checked can, so it's only partially validated.
+  /** Builds all the same when there are files the type check can't look at (BF-CAP-004). */
   allowUnchecked?: boolean
 }
 
+/** What a build made. */
 export interface Built {
-  // The folder it wrote, as a full path.
+  /** The folder it wrote, as a full path. */
   out: string
-  // The SHA-256 of module.js in lower-case hex, as the built manifest gives it.
+  /** The SHA-256 of module.js in lower-case hex, as the built manifest gives it. */
   codeSha256: string
-  // The size of module.js.
+  /** The size of module.js. */
   bytes: number
-  // partial when the build allowed files the type check couldn't look at, which diagnostics names.
+  /** `partial` when it let through files the type check couldn't look at. */
   validation: Validation
-  // What the type check found that didn't stop the build, such as warnings, or the unchecked
-  // files a build that allows them lets through.
+  /** What the type check found that didn't stop it, such as warnings and unchecked files. */
   diagnostics: readonly ModuleDiagnostic[]
-  // What the bundler said that didn't stop the build, such as Rolldown's warnings.
+  /** What the bundler said that didn't stop it. */
   findings: readonly Finding[]
 }
 

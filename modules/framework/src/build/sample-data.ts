@@ -42,7 +42,9 @@ export const sampleRefusals = Object.freeze({
 
 export type SampleRefusal = keyof typeof sampleRefusals
 
+/** Sample data Bifrost would refuse, with Bifrost's own words as its message. */
 export class SampleDataError extends Error {
+  /** Which rule it broke. */
   readonly refusal: SampleRefusal
 
   constructor(refusal: SampleRefusal, key = '') {
@@ -70,8 +72,11 @@ function refuseUnknownKey(fields: Fields, known: readonly string[], path: string
   if (first !== undefined) throw new SampleDataError('unknownKey', shown(path, first))
 }
 
-// The module's sample data, as the build reads it from the module's folder: the file's bytes as
-// they are, once Bifrost would take them, or null when the module has none. That's fine for
+/**
+ * Reads a module's `sample-data.json` from its folder, as the file's bytes, or `null` when it has
+ * none. It throws a `SampleDataError` for one Bifrost would refuse.
+ */
+// A module with none is fine for
 // sample-data.json, but a file named here has to be there.
 export function readSampleData(root: string, name?: string): Buffer | null {
   const file = name ?? buildDefaults.sampleData
@@ -85,8 +90,8 @@ export function readSampleData(root: string, name?: string): Buffer | null {
   return bytes
 }
 
-// Throws a SampleDataError with Bifrost's text when it wouldn't take the file, which is the value
-// JSON.parse gives. The version goes first, so a file for a later Bifrost hears that rather than
+/** Checks sample data you've already parsed, and throws a `SampleDataError` if it's wrong. */
+// The version goes first, so a file for a later Bifrost hears that rather than
 // something about a key it doesn't know yet.
 export function checkSampleData(value: unknown): void {
   if (!isObject(value)) throw new SampleDataError('notJSON')

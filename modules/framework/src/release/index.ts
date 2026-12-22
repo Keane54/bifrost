@@ -19,19 +19,22 @@ import type { Built } from '../build/index.ts'
 import { readManifest, sha256 } from '../build/index.ts'
 import { checkTag, parseVersion } from '../build/version.ts'
 
+/** Which module to release, and how. Everything but `root` can be left out. */
 export interface ReleaseOptions {
-  // The module's folder.
+  /** The module's folder. */
   root: string
-  // The gh to run, gh on the PATH when it's left out.
+  /** The gh to run, gh on the PATH when it's left out. */
   gh?: string
-  // How long one gh call can take before it's stopped, in milliseconds: 30 seconds to read a
-  // release and 2 minutes to create one or upload to it, when they're left out.
+  /**
+   * How long one gh call can take before it's stopped, in milliseconds: 30 seconds to read a
+   * release and 2 minutes to create one or upload to it, when they're left out.
+   */
   timeouts?: { read?: number; write?: number }
-  // Lets the build go ahead with files its type check can't look at, as buildModule's does.
+  /** Builds all the same when there are files the type check can't look at (BF-CAP-004). */
   allowUnchecked?: boolean
 }
 
-// A release that didn't go up, or went up wrong, with the reason in plain words.
+/** A release that didn't go up, or went up wrong, with the reason as its message. */
 export class ReleaseError extends Error {
   constructor(message: string) {
     super(message)
@@ -51,7 +54,12 @@ interface Release {
   assets: Asset[]
 }
 
-// Checks the manifest and that the tag is its version before anything else, so a wrong tag
+/**
+ * Builds a module and adds its files to the tag's GitHub release, as `bifrost-module release` does.
+ * It publishes, so it's for the module's release workflow. It throws a `ReleaseError` when the tag
+ * isn't the manifest's version or the release has files already.
+ */
+// It checks the manifest and that the tag is its version before anything else, so a wrong tag
 // builds nothing, then builds the module into dist and checks the tag again against the manifest
 // that build published, as the file can change while it builds. Then it creates the release with
 // the two files the build published or uploads them to one that's there but hasn't got them, and

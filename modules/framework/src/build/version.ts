@@ -4,11 +4,15 @@
 // and no "+" build part. An identifier can't be empty, and one that's all digits can't have a
 // leading zero either, so each version has only one way to be written.
 
+/** A module's version, taken apart. */
 export interface Version {
+  /** The first number. */
   readonly major: number
+  /** The second. */
   readonly minor: number
+  /** The third. */
   readonly patch: number
-  // Empty for a release.
+  /** What's after the `-`, split at each dot, and empty for a release. */
   readonly prerelease: readonly string[]
 }
 
@@ -18,6 +22,7 @@ export const versionRules = Object.freeze({ maxLength: 40, maxPartDigits: 6 })
 // Digits only, and no leading zero unless it's the one digit 0.
 const isNumber = (part: string) => /^(?:0|[1-9][0-9]*)$/.test(part)
 
+/** Takes a version apart, or gives `null` for one Bifrost wouldn't take. */
 export function parseVersion(text: string): Version | null {
   // Every character is plain ASCII, so the length is the Swift's byte count.
   if (text.length > versionRules.maxLength || !/^[0-9A-Za-z.-]*$/.test(text)) return null
@@ -37,9 +42,10 @@ export function parseVersion(text: string): Version | null {
   return { major, minor, patch, prerelease }
 }
 
-// True when the tag names this version as v<version> or <version>, and nothing else, which is how
-// Bifrost reads a release's tag (ModuleVersion.fromTag). A version has only one way to be written,
-// so that's the same as the tag's version being equal to this one.
+/** Whether a release's tag is the version, with or without a `v` in front. */
+// Nothing else will do, which is how Bifrost reads a release's tag (ModuleVersion.fromTag). A
+// version has only one way to be written, so that's the same as the tag's version being equal to
+// this one.
 export function checkTag(tag: string, version: string): boolean {
   return parseVersion(version) !== null && (tag === version || tag === `v${version}`)
 }

@@ -1,7 +1,7 @@
 // Everything `bifrost-module inspect` answers from: the reference the build wrote, with what's
 // kept beside it: the boundaries, the built-ins the runtime lacks, the BF codes, the commands and
-// the recipes. It reads files
-// of the package's own and nothing else, and loads neither TypeScript, Vite nor Vitest.
+// the recipes. It reads files of the package's own and nothing else, and loads neither TypeScript,
+// Vite nor Vitest.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -28,6 +28,11 @@ export interface Knowledge
 // root is the same way up from either.
 const root = join(import.meta.dirname, '..', '..')
 const entryPoints = ['index', 'testing/index', 'build/index', 'release/index']
+const declared = (entry: string) => exportsOf(join(root, 'lib', `${entry}.d.ts`))
+
+// Every name an author can import, for a test to hold the reference to.
+export const publicNames = (): readonly string[] =>
+  entryPoints.flatMap(entry => [...declared(entry)])
 
 // The reference is part of the SDK, so one that isn't there or can't be read is the SDK's fault.
 class ReferenceUnreadable extends Error {
@@ -96,7 +101,7 @@ function recipeEntry({ name, summary, title, uses, covers }: Recipe): [string, E
 // Read from the declarations rather than the reference, so a name the reference missed is never
 // taken for one the SDK hasn't got.
 function exported(name: string): boolean {
-  return entryPoints.some(entry => exportsOf(join(root, 'lib', `${entry}.d.ts`)).has(name))
+  return entryPoints.some(entry => declared(entry).has(name))
 }
 
 // The names a declaration file exports, those it passes on from another file included. It only
@@ -106,9 +111,9 @@ function exportsOf(path: string, seen = new Set<string>()): Set<string> {
   if (seen.has(path) || !existsSync(path)) return names
   seen.add(path)
   const code = readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-  const declared =
+  const declarations =
     /^export (?:declare )?(?:abstract )?(?:const|function|class|interface|type|enum) ([\w$]+)/gm
-  for (const [, name = ''] of code.matchAll(declared)) names.add(name)
+  for (const [, name = ''] of code.matchAll(declarations)) names.add(name)
   for (const [, list = ''] of code.matchAll(/^export (?:type )?\{([^}]*)\}/gm)) {
     for (const each of list.split(',')) {
       const name = each.trim().split(/\s+/).at(-1)

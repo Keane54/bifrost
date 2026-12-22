@@ -52,11 +52,16 @@ export async function bundle(options: BundleOptions): Promise<string> {
   return code
 }
 
-// Checks the manifest and the sample data, type checks the module, bundles the code, refusing what
-// the bundle shouldn't hold or JavaScriptCore can't run, and only then publishes exactly module.js,
-// bifrost-module.json with codeSha256, and sample-data.json when there's one, with the record
-// Bifrost checks them against, so a build that's refused leaves the last one as it was and Bifrost
-// never takes a build that's only part way in. A type error, a capability call the manifest
+/**
+ * Builds a module as `bifrost-module build` does, for a script of your own. It throws a
+ * `CheckError` when the type check stops it, and a `BuildError` when the bundle has something
+ * Bifrost can't run, and a build that's refused leaves the last one as it was.
+ */
+// It checks the manifest and the sample data, type checks the module, bundles the code, refusing
+// what the bundle shouldn't hold or JavaScriptCore can't run, and only then publishes exactly
+// module.js, bifrost-module.json with codeSha256, and sample-data.json when there's one, with the
+// record Bifrost checks them against, so a build that's refused leaves the last one as it was and
+// Bifrost never takes a build that's only part way in. A type error, a capability call the manifest
 // doesn't guarantee or a file the check can't look at throws a CheckError with the diagnostics,
 // unless allowUnchecked lets the last of those through, and a bundle it refuses throws a BuildError
 // with the findings.

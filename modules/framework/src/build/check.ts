@@ -35,16 +35,19 @@ import { blocks } from './severity.ts'
 
 export type { ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
 
-// How much of a built module the check could vouch for: all of it, or all but the files
-// BF-CAP-004 names, which a build that allows unchecked files lets through.
+/** How much of a build the type check could look at: all of it, or all but some files. */
+// Those are the files BF-CAP-004 names, which a build that allows unchecked files lets through.
 export type Validation = 'full' | 'partial'
 
-// A build the check stopped. The message names the folder it left as it was, the diagnostics are
+/** A build the type check stopped. */
+// The message names the folder it left as it was, the diagnostics are
 // every one the check gave that can show, the ones that stopped it among them, and the findings
 // are the refusals of the files outside the module's view that the check read, for the command to
 // show.
 export class CheckError extends Error {
+  /** What the type check found, with a code and a place for each. */
   readonly diagnostics: readonly ModuleDiagnostic[]
+  /** The files outside the module that it had to read. */
   readonly findings: readonly Finding[]
 
   constructor(

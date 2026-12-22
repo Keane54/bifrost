@@ -20,9 +20,9 @@ export const buildDefaults = Object.freeze({
   out: 'dist',
 })
 
-// A module the build won't make, with the reason in plain words, and for a bundle it refused, what
-// it found, a finding each.
+/** A module the build won't make, with the reason as its message. */
 export class BuildError extends Error {
+  /** For a bundle it refused, each thing that's wrong with it. */
   readonly findings: readonly Finding[]
 
   constructor(message: string, findings: readonly Finding[] = []) {
@@ -39,6 +39,7 @@ export function readModuleFile(root: string, name: string): Buffer {
   return readFileSync(path)
 }
 
+/** The SHA-256 of a file's bytes, in lower-case hex, as Bifrost and GitHub write one. */
 export function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }

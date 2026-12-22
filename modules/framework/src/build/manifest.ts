@@ -15,27 +15,32 @@
 import type { IconName } from '../blocks/schema.ts'
 import { icons } from '../blocks/schema.ts'
 import { hasStackedMarks } from '../testing/call-args.ts'
-import { callLimits, permissionIds } from '../testing/generated/index.ts'
+import { callLimits, permissionIds as ids } from '../testing/generated/index.ts'
 import { openLinksTarget } from '../testing/generated/links.ts'
 import { isHidden } from '../text.ts'
 import { buildDefaults, readModuleFile } from './files.ts'
 import { parseVersion } from './version.ts'
 
-// What a module can ask for, in the order Bifrost lists them (ModulePermission), from the specs.
-export { permissionIds }
+/** Every permission a manifest can ask for, in the order Bifrost lists them. */
+export const permissionIds = ids
 
+/** The name of a permission, such as `slack-read`. */
 export type PermissionId = (typeof permissionIds)[number]
 
-// One permission the manifest asks for, with the reason the user reads. It's only ever a request:
-// the user decides whether the module gets it, and can take it away again. A module can't run
-// without one that isn't optional, so only a Bifrost that knows it starts the module. An optional
-// one is left out of that: a Bifrost that doesn't know it still starts the module, which has to
-// check each call the permission is for. optional is only ever true, and left out otherwise. hosts
-// goes only on open-links, as the sites whose links open without asking.
+/** One permission a manifest asks for. */
+// It's only ever a request: the user decides whether the module gets it, and can take it away
+// again. A module can't run without one that isn't optional, so only a Bifrost that knows it starts
+// the module. An optional one is left out of that: a Bifrost that doesn't know it still starts the
+// module, which has to check each call the permission is for. optional is only ever true, and left
+// out otherwise. hosts goes only on open-links, as the sites whose links open without asking.
 export interface RequestedPermission {
+  /** Which permission it is. */
   readonly id: PermissionId
+  /** What the user reads when they decide. */
   readonly reason: string
+  /** Lets a Bifrost that doesn't know the permission run the module without it. */
   readonly optional?: true
+  /** For `open-links`, the sites whose links open without asking. */
   readonly hosts?: readonly string[]
 }
 
@@ -43,19 +48,28 @@ export interface RequestedPermission {
 // without its empty default).
 export const models = ['opus', 'sonnet', 'haiku'] as const
 
-// What requires holds once checkRequires has taken it: each capability the module can't do
-// without, mapped to the lowest revision it works with.
+/** Each capability a module can't do without, with the lowest revision it works with. */
 export type Requires = Record<string, number>
 
+/** What `bifrost-module.json` holds. */
 export interface Manifest {
+  /** How Bifrost knows the module, so a new one is a new module. */
   id: string
+  /** What the user sees it called. */
   name: string
+  /** `MAJOR.MINOR.PATCH`, which every release needs a new one of. */
   version: string
+  /** The version of the contract between a module and Bifrost, which is 1. */
   framework: number
+  /** The module's panels, one to eight. */
   panels: { id: string; title: string; icon?: IconName }[]
+  /** What it asks the user to allow. */
   permissions?: RequestedPermission[]
+  /** The model and the daily cap its jobs start with, which the user can change. */
   suggests?: { model?: (typeof models)[number]; dailyCap?: number }
+  /** The capabilities it can't do without. */
   requires?: Requires
+  /** The SHA-256 of `module.js`, which the build writes and nobody else does. */
   codeSha256?: string
 }
 
@@ -178,10 +192,12 @@ export const manifestRefusals = Object.freeze({
   badRequiresRevision: '{path} must be an integer from 1 to 9999.',
 })
 
+/** Which rule a manifest broke, for a script to branch on. */
 export type ManifestRefusal = keyof typeof manifestRefusals
 
-// A manifest Bifrost would refuse. The message is Bifrost's own text, and refusal names which one.
+/** A manifest Bifrost would refuse, with Bifrost's own words as its message. */
 export class ManifestError extends Error {
+  /** Which rule it broke. */
   readonly refusal: ManifestRefusal
 
   constructor(refusal: ManifestRefusal, shown = '') {
@@ -203,8 +219,11 @@ const field = (fields: Fields, key: string): unknown =>
 const within = (length: number, range: { min: number; max: number }) =>
   length >= range.min && length <= range.max
 
-// The module's manifest, read from its folder and checked as Bifrost's Load checks it. Bifrost
-// reads any file name as bifrost-module.json, so its texts name that one.
+/**
+ * Reads a module's `bifrost-module.json` from its folder and checks it as Bifrost would. It throws
+ * a `ManifestError` for one Bifrost would refuse.
+ */
+// Bifrost reads any file name as bifrost-module.json, so its texts name that one.
 export function readManifest(root: string, name: string = buildDefaults.manifest): Manifest {
   return parseManifest(readModuleFile(root, name))
 }
@@ -275,8 +294,11 @@ function isWellFormedJSON(value: unknown): boolean {
   return Object.entries(value).every(([key, each]) => !lone.test(key) && isWellFormedJSON(each))
 }
 
-// Gives back the manifest as it was when Bifrost would take it, and throws a ManifestError with
-// Bifrost's text when it wouldn't. The framework goes first, so a module built for another
+/**
+ * Checks a manifest you've already parsed, and gives it back as it was. It throws a `ManifestError`
+ * for one Bifrost would refuse.
+ */
+// The framework goes first, so a module built for another
 // version hears that rather than something about a key whose shape has moved on.
 export function checkManifest(value: unknown): Manifest {
   if (!isObject(value)) throw new ManifestError('notJSON')
@@ -609,8 +631,11 @@ function checkSuggests(fields: Fields) {
   }
 }
 
-// Gives back requires as it was when Bifrost would take it, and throws a ManifestError with
-// Bifrost's text when it wouldn't: an object with 1 to 32 entries, each a capability named in the
+/**
+ * Checks only a manifest's `requires`, and gives it back as it was. It throws a `ManifestError` for
+ * one Bifrost would refuse, and takes a capability this SDK doesn't know.
+ */
+// What it takes is an object with 1 to 32 entries, each a capability named in the
 // id shape with a whole number from 1 to 9999. A name Bifrost doesn't know isn't wrong here, as a
 // newer module can need a capability an older Bifrost has never heard of: whether this SDK knows
 // it is a question for the compiler, and whether a host has it is the host's. The count goes

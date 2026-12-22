@@ -124,6 +124,7 @@ export function readReference(
     api.close()
   }
   const { entries, aliases } = book.finish()
+  const undescribed = Object.keys(entries).filter(id => entries[id]?.summary === null)
   // Every copy in the repo is 0.0.0, and only the Release workflow writes a real version in, which
   // leaves its checkout changed, so whether one was dirty only says something about a local build.
   const local = manifest.version === '0.0.0'
@@ -140,9 +141,9 @@ export function readReference(
       ...(local ? { dirty: source.dirty } : {}),
     },
     coverage: {
-      partial: true,
+      partial: missing.length > 0 || undescribed.length > 0,
       missing,
-      undescribed: Object.keys(entries).filter(id => entries[id]?.summary === null),
+      undescribed,
     },
     anyCallRefusals: protocol.anyCallRefusals,
     entries,
@@ -511,9 +512,11 @@ class Declarations {
   }
 
   // The fields the package itself gives a type, so an error class doesn't list what it has from
-  // Error.
+  // Error. A class with members of its own to keep has them in its declaration as one #private.
   #fields(checker: Checker, type: Type): object[] {
-    const own = checker.getPropertiesOfType(type).filter(each => this.#fileOf(each) !== undefined)
+    const own = checker
+      .getPropertiesOfType(type)
+      .filter(each => !each.name.startsWith('#') && this.#fileOf(each) !== undefined)
     return own.map(property => {
       const doc = checker.getDocumentationCommentOfSymbol(property)
       return {

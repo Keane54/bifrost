@@ -79,9 +79,9 @@ const isWhole = (value: unknown, min: number, max: number): value is number =>
  * finds in `run.refusals`, so it's only for updates you got some other way.
  */
 export class BatchChecker {
-  private readonly panels: ReadonlySet<string>
-  private readonly limits: ClientLimits
-  private tree: Tree = {
+  readonly #panels: ReadonlySet<string>
+  readonly #limits: ClientLimits
+  #tree: Tree = {
     nodes: new Map([[0, { content: { kind: 'root' }, parent: null, children: [], hidden: false }]]),
     loose: new Set(),
     panelNodes: new Map(),
@@ -92,14 +92,16 @@ export class BatchChecker {
   // goes by them. The caps on the tree itself, such as its nodes and depth, are the same on every
   // Bifrost, as ui.json can't change one yet.
   constructor(panels: readonly string[], limits: ClientLimits = ownLimits) {
-    this.panels = new Set(panels)
-    this.limits = limits
+    this.#panels = new Set(panels)
+    this.#limits = limits
   }
 
-  // Checks one batch against the tree the batches before it built, and keeps it when it passes.
-  // Gives no lines for a batch Heimdall would take, and otherwise the one line that says why it
-  // wouldn't, with the tree left as it was. The batch goes through JSON first, as it does on its
-  // way to Bifrost.
+  /**
+   * Checks one update against what the ones before it drew. It gives an empty list for one Bifrost
+   * would take, and otherwise one line that says why it wouldn't.
+   */
+  // A batch that passes is kept, and one that doesn't leaves the tree as it was. The batch goes
+  // through JSON first, as it does on its way to Bifrost.
   check(ops: readonly unknown[]): string[] {
     let batch: unknown
     try {
@@ -115,10 +117,10 @@ export class BatchChecker {
       const cap = count(moduleLimits.opsPerBatch)
       return [`The batch has ${count(batch.length)} ops, over Heimdall's cap of ${cap}`]
     }
-    const tree = structuredClone(this.tree)
+    const tree = structuredClone(this.#tree)
     try {
       batch.forEach((op, index) => {
-        this.apply(tree, op, index)
+        this.#apply(tree, op, index)
       })
       const left = Math.min(...tree.loose)
       if (Number.isFinite(left)) {
@@ -135,11 +137,11 @@ export class BatchChecker {
       if (error instanceof Refused) return [error.line]
       throw error
     }
-    this.tree = tree
+    this.#tree = tree
     return []
   }
 
-  private apply(tree: Tree, op: unknown, index: number) {
+  #apply(tree: Tree, op: unknown, index: number) {
     const fields = Array.isArray(op) ? (op as unknown[]) : []
     const [name, first, second, third] = fields
     const id = (value: unknown, root = false) => nodeID(value, root, index)
@@ -151,12 +153,12 @@ export class BatchChecker {
         fail(`op ${index} makes a ${shown(second)}, which isn't a block Heimdall knows`)
       }
       if (!isObject(third)) throw badOp(op, index)
-      this.create(tree, made, second as BlockType, third, index)
+      this.#create(tree, made, second as BlockType, third, index)
     } else if ((name === 'text' || name === 'setText') && shape(3)) {
       const node = id(first)
       if (typeof second !== 'string') throw badOp(op, index)
-      if (name === 'text') makeText(tree, node, second, index, this.limits)
-      else setText(tree, node, second, index, this.limits)
+      if (name === 'text') makeText(tree, node, second, index, this.#limits)
+      else setText(tree, node, second, index, this.#limits)
     } else if ((name === 'append' && shape(3)) || (name === 'insert' && shape(4))) {
       const parent = id(first, true)
       const child = id(second)
@@ -167,7 +169,7 @@ export class BatchChecker {
     } else if (name === 'update' && shape(3)) {
       const node = id(first)
       if (!isObject(second)) throw badOp(op, index)
-      this.update(tree, node, second, index)
+      this.#update(tree, node, second, index)
     } else if ((name === 'hide' || name === 'unhide') && shape(2)) {
       nodeAt(tree, id(first), index).hidden = name === 'hide'
     } else {
@@ -177,24 +179,24 @@ export class BatchChecker {
 
   // A new node needs an id nothing else has and room under the node cap. Its props are checked in
   // the order of their names, and a null one is left out, as it would be on the way to the screen.
-  private create(tree: Tree, id: number, type: BlockType, props: Props, index: number) {
+  #create(tree: Tree, id: number, type: BlockType, props: Props, index: number) {
     makeRoom(tree, id, index)
     const where = `${type} node ${id}`
     const kept: Props = {}
     for (const key of Object.keys(props).sort()) {
       const value = props[key]
       if (value === null || value === undefined) continue
-      checkProp(type, key, value, where, this.limits)
+      checkProp(type, key, value, where, this.#limits)
       kept[key] = value
     }
     checkRequired(type, kept, where)
-    if (type === 'Panel') this.claimPanel(tree, kept, id, null)
+    if (type === 'Panel') this.#claimPanel(tree, kept, id, null)
     tree.nodes.set(id, { content: { kind: 'block', type, props: kept }, ...unplaced() })
     tree.loose.add(id)
   }
 
   // A null change takes that prop away, and the block still has to have every prop it needs.
-  private update(tree: Tree, id: number, changes: Props, index: number) {
+  #update(tree: Tree, id: number, changes: Props, index: number) {
     const node = nodeAt(tree, id, index)
     if (node.content.kind !== 'block') {
       throw new Refused(`op ${index} changes the props of ${describe(tree, id)}, which has none`)
@@ -208,22 +210,22 @@ export class BatchChecker {
         checkKnown(type, key, where)
         delete props[key]
       } else {
-        checkProp(type, key, change, where, this.limits)
+        checkProp(type, key, change, where, this.#limits)
         props[key] = change
       }
     }
     checkRequired(type, props, where)
-    if (type === 'Panel') this.claimPanel(tree, props, id, old)
+    if (type === 'Panel') this.#claimPanel(tree, props, id, old)
     node.content = { kind: 'block', type, props }
   }
 
   // A Panel draws one of the manifest's panels, and no two Panels can draw the same one. An update
   // can move a Panel to another panel, which frees the one it had.
-  private claimPanel(tree: Tree, props: Props, id: number, old: Props | null) {
+  #claimPanel(tree: Tree, props: Props, id: number, old: Props | null) {
     const panel = props.id
     if (typeof panel !== 'string') return
-    if (!this.panels.has(panel)) {
-      const named = this.panels.size === 0 ? 'none' : either([...this.panels])
+    if (!this.#panels.has(panel)) {
+      const named = this.#panels.size === 0 ? 'none' : either([...this.#panels])
       throw new Refused(
         `Panel node ${id}: the manifest has no panel ${shown(panel)}, only ${named}`,
       )

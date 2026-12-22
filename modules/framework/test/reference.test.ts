@@ -15,6 +15,7 @@ import { hookCalls, hooksGivenACall } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import * as client from '../src/index.ts'
 import type { Entry, Reference } from '../src/reference/format.ts'
+import { publicNames } from '../src/reference/knowledge.ts'
 import * as testing from '../src/testing/index.ts'
 import { readReference, referenceText, sourceOf } from '../tools/reference.ts'
 
@@ -76,9 +77,11 @@ test('everyPublicExportHasAnEntry', () => {
   // What the code exports, and the types, which only the declarations show.
   for (const name of Object.keys(client)) assert.ok(covered(name), name)
   for (const name of Object.keys(testing)) assert.ok(covered(name), name)
+  const names = publicNames()
   for (const name of ['SlackPage', 'SourceLinkProps', 'CallState', 'ModuleRun', 'Manifest']) {
-    assert.ok(covered(name), name)
+    assert.ok(names.includes(name), name)
   }
+  for (const name of names) assert.ok(covered(name), name)
   assert.equal(entry('testing.runModule').from, '@bifrost-modules/module-framework/testing')
   assert.equal(entry('build.buildModule').from, '@bifrost-modules/module-framework/build')
   assert.equal(entry('release.attachRelease').from, '@bifrost-modules/module-framework/release')
@@ -167,7 +170,7 @@ test('aNameWithoutItsPrefixFindsItsEntry', () => {
 })
 
 test('everyLinkGoesSomewhere', () => {
-  const { entries, aliases, coverage } = reference()
+  const { entries, aliases } = reference()
   for (const [id, { related }] of Object.entries(entries)) {
     for (const other of related) {
       assert.ok(Object.hasOwn(entries, other), `${id} links to ${other}`)
@@ -178,15 +181,23 @@ test('everyLinkGoesSomewhere', () => {
     assert.ok(!Object.hasOwn(entries, name), `${name} is an entry and an alias`)
     for (const id of ids) assert.ok(Object.hasOwn(entries, id), `${name} leads to ${id}`)
   }
-  const undescribed = Object.keys(entries).filter(id => entries[id]?.summary === null)
-  assert.deepEqual(coverage.undescribed, undescribed)
-  // Only hand-written exports wait for their docs, as every spec gives its own.
-  for (const id of undescribed) {
-    const { from, sources = [] } = entries[id] ?? {}
-    assert.ok(from !== undefined && sources.every(path => !path.includes('protocol')), id)
-  }
   // A limit with no doc still says how much.
   assert.equal(entry('limit.slackHistory').summary, '1 to 50')
+})
+
+// With everyPublicExportHasAnEntry, this is what lets the reference say it's whole: an author can
+// look up anything they can import, and read what it does. A type of the specs says what its fields
+// mean in its own doc.
+test('everythingInItIsDescribed', () => {
+  const { entries, coverage } = reference()
+  assert.deepEqual(coverage.undescribed, [])
+  for (const [id, { summary, fields, sources }] of Object.entries(entries)) {
+    assert.match(summary ?? '', /\S/, id)
+    if (sources.some(path => path.includes('protocol'))) continue
+    for (const { name, doc } of (fields ?? []) as { name: string; doc?: string }[]) {
+      assert.ok(doc, `${id}.${name}`)
+    }
+  }
 })
 
 test('itsTheSameEveryTimeAndPlainAscii', () => {
