@@ -110,6 +110,8 @@ package enum GitCommand: Sendable, Equatable {
     case diff(CommitID, CommitID)
     // The same diff of only these paths. A path is a literal path, never a pattern.
     case pathDiff(CommitID, CommitID, [String])
+    // The patch of a merge against both of its parents. "++" starts a line that neither had.
+    case mergeDiff(CommitID)
     // The path of each entry that changed from the first commit to the second one, with no
     // rename (a rename gives both paths) and with each submodule entry.
     case changedPaths(CommitID, CommitID)
@@ -207,6 +209,12 @@ package enum GitCommand: Sendable, Equatable {
         // The flags of diff end with "--", so the paths come after it.
         case .pathDiff(let from, let to, let paths):
             ["--literal-pathspecs"] + Self.diff(from, to).arguments + paths
+        case .mergeDiff(let merge):
+            [
+                "-c", "core.quotePath=false", "diff-tree", "--no-commit-id", "--cc", "-p",
+                "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                "--ignore-submodules=all", merge.hex, "--",
+            ]
         case .changedPaths(let from, let to):
             [
                 "diff", "--no-ext-diff", "--no-textconv", "--no-renames",

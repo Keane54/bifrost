@@ -361,7 +361,7 @@ final class RequestRound {
         }
         let (accepted, blocked) = (ended.accepted, ended.blocked)
         try checkHalt()
-        let outcome: RequestOutcome
+        var outcome: RequestOutcome
         do throws(RoundFailure) {
             if hooks.stopRequested() || store.state.prs[pr]?.round?.stoppedByUser == true {
                 throw .stopped
@@ -384,6 +384,11 @@ final class RequestRound {
             await end(full, spent: false)
             return .closed
         }
+        // Whatever the last check stops waits for the user from here on, as a held reply or change.
+        let check = shared.outgoing()
+        outcome = outcome.holding(
+            await commitHit(outcome.commit, check, head: input.headSHA), check)
+        try checkHalt()
         // The held changes come first, while the worktree still has every file of the session.
         // Each held change sits in a commit of its own now, or Bifrost couldn't keep it, so the
         // files of the round's changes go back to the head straight away, even while a person
@@ -391,7 +396,7 @@ final class RequestRound {
         // Apply, and after a restart they don't look like a person's changes. Both steps run in a
         // task of their own, as the record at the end of the turn does, so a Stop can't cut their
         // git short and leave the held files behind.
-        let (held, left) = await Task {
+        let (held, left) = await Task { [outcome] in
             let (held, putBack) = await self.holdChanges(outcome, head: input.headSHA)
             return (held, await self.repos.putBack(self.pr, paths: putBack, to: input.headSHA))
         }.value
@@ -458,6 +463,26 @@ final class RequestRound {
             else { return false }
         }
         return true
+    }
+
+    // What the outgoing check finds in the fix: its message, or the lines it adds, from a commit of
+    // the listed paths that goes nowhere (pruneHeld drops its ref). A patch Bifrost can't read is
+    // a hit too. A commit that git or the rules refuse goes on, as the fix's own commit then fails
+    // with the reason.
+    private func commitHit(_ plan: CommitPlan?, _ check: OutgoingCheck, head: CommitID) async
+        -> OutgoingCheck.Hit?
+    {
+        guard let plan else { return nil }
+        if let hit = check.hit(plan.message) { return hit }
+        let owner = NodeID.outgoingCheck
+        let trial = HeldPlan(owner: owner, message: plan.message, paths: plan.paths)
+        let made = await HeldChanges(git: repos.git).snapshot([trial], head: head, pr: pr)
+        guard case .success(let change)? = made[owner] else { return nil }
+        guard
+            let patch = try? await repos.diff(
+                pr.repo, from: head, to: change.commit, paths: plan.paths)
+        else { return .unread }
+        return check.hit(patch: patch)
     }
 
     // Step 8, first part: a held commit of each change of the outcome on the round's head, by the

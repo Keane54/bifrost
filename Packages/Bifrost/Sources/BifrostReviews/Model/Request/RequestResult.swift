@@ -133,6 +133,45 @@ package struct RequestOutcome: Sendable, Equatable {
         return outcome
     }
 
+    // The outcome with each text that the outgoing check stopped held for the user instead of sent
+    // (docs/behaviour/reviews.md, "The check on what goes out"). commit: what the check found in
+    // the fix, its message or the lines it adds. The first item the fix handles holds the change
+    // and the others share it, so one Apply sends it for all of them.
+    package func holding(_ commitHit: OutgoingCheck.Hit?, _ check: OutgoingCheck)
+        -> RequestOutcome
+    {
+        var outcome = self
+        var owner: NodeID?
+        outcome.items = items.map { item in
+            let plan: ProposalPlan
+            switch item.outcome {
+            case .noFix(let reply):
+                guard let hit = check.hit(reply) else { return item }
+                plan = ProposalPlan(
+                    summary: ProposalTexts.checkedReply, line: ProposalTexts.checkFirst(hit),
+                    kind: .reply(reply))
+            case .fixed(nil):
+                guard let commitHit, let commit else { return item }
+                plan = ProposalPlan(
+                    summary: ProposalTexts.checkedFix, line: ProposalTexts.checkFirst(commitHit),
+                    kind: owner.map { .sameChange(as: $0) } ?? .change(commit))
+                owner = owner ?? item.id
+            case .proposal(var held):
+                guard case .reply(let reply) = held.kind, let hit = check.hit(reply) else {
+                    return item
+                }
+                held.line = (ProposalTexts.checkFirst(hit) + " " + held.line)
+                    .cut(utf16: RequestResult.maxLine)
+                plan = held
+            case .fixed, .noAction, .needsYou:
+                return item
+            }
+            return ItemResult(id: item.id, outcome: .proposal(plan))
+        }
+        if commitHit != nil { outcome.commit = nil }
+        return outcome
+    }
+
     // The changes Bifrost holds for the round's proposals, in item order. A sameAs has none of
     // its own, since the change it names covers it.
     package var heldPlans: [HeldPlan] {

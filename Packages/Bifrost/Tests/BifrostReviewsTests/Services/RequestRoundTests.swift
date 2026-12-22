@@ -874,6 +874,58 @@ extension RequestRoundTests.Rounds {
         await f.end()
     }
 
+    // A reply that may hold a token waits for the user as a held reply, and nothing is posted.
+    @Test func aReplyThatMayHoldATokenWaits() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        let reply = "It's set to ghp_" + String(repeating: "a", count: 36) + "."
+        try await f.endTurn(
+            result: f.result([["id": "PRRT_1", "outcome": "no-fix", "reply": .string(reply)]]))
+        await ended(round)
+        #expect(f.writes.isEmpty)
+        let question = try #require(f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")])
+        #expect(question.ask == .reply(reply))
+        #expect(question.line == "Check this before it's posted, as it may contain a token.")
+        await f.end()
+    }
+
+    // A fix that adds a line with a token, or a path of the home, waits as a held change that both
+    // of its comments share: nothing reaches the branch, and the reply that's fine still goes.
+    @Test(arguments: [false, true])
+    func aFixThatMayHoldATokenWaits(inMessage: Bool) async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2", "PRRT_3"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        let secret = "ghp_" + String(repeating: "a", count: 36)
+        try (inMessage ? "fixed\n" : "let a = \"\(secret)\"\n").write(
+            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let message = "fix: use the new name" + (inMessage ? "\n\nIt was \(secret)." : "")
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"], ["id": "PRRT_2", "outcome": "fixed"],
+                    ["id": "PRRT_3", "outcome": "no-fix", "reply": "It's fine as it is."],
+                ],
+                commit: ["message": .string(message), "paths": ["src/a.swift"]], checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        let state = try #require(f.store.state.prs[f.pr])
+        guard case .change(let change)? = state.questions[try f.node("PRRT_1")]?.ask,
+            case .change(let shared)? = state.questions[try f.node("PRRT_2")]?.ask
+        else {
+            Issue.record("The fix isn't held.")
+            return await f.end()
+        }
+        #expect(change.commit == shared.commit && change.paths == ["src/a.swift"])
+        #expect(state.heldCommits == [change.commit])
+        let reply = GitHubWrite.replyToThread(
+            thread: try f.node("PRRT_3"), body: "It's fine as it is.")
+        let fixed = try f.node("PRRT_1")
+        #expect(f.writes.first == reply && !f.writes.contains(.resolveThread(fixed)))
+        await f.end()
+    }
+
     // Two questions of one round give one notification. Each question has the place of its item
     // and the quote of the request, and the row needs the user. A later poll notifies nothing
     // more and starts no round while the questions wait.
@@ -2879,7 +2931,7 @@ extension RequestRoundTests.Edits {
         let round = try await f.poll()
         await f.sessionWorks()
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
-        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n")
+        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n", before: 2)
         try await f.endTurn(
             result: f.result(
                 [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
@@ -3096,7 +3148,7 @@ extension RequestRoundTests.Edits {
         let round = try await f.poll()
         await f.sessionWorks()
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
-        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n")
+        runner.arm(file: f.worktree + "/src/a.swift", text: "person\n", before: 2)
         runner.failMixedReset()
         try await f.endTurn(
             result: f.result(

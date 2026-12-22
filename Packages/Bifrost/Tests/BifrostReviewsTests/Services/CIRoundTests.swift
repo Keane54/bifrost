@@ -2112,6 +2112,20 @@ extension CIRoundTests.People {
 extension CIRoundTests.Held {
     // MARK: - Fixes that wait for the user
 
+    // A test fix that would go by itself waits when a line it adds may hold a token.
+    @Test func aFixThatMayHoldATokenWaits() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix("ghp_" + String(repeating: "a", count: 36))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(f.held?.line == "Pending review - may contain a token")
+        #expect(f.heldChange?.paths == [CIFixture.file])
+        await f.end()
+    }
+
     // A fix that changes app code waits as a held change on the head: nothing reaches the branch,
     // the commit sits under its held ref, the question names the first file that isn't a test,
     // the fix counts in the chain, the row says a proposal waits and the worktree is back at the

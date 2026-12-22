@@ -15,6 +15,8 @@ package enum CIHoldReason: Sendable, Equatable {
     case changesBehaviour
     // Bifrost couldn't read the patch, so it can't tell whether the tests got weaker.
     case unchecked
+    // The outgoing check found something in the message or in a line the fix adds.
+    case mayHold(OutgoingCheck.Hit)
     // The first test file the fix weakens (CIFixRule.weakened).
     case weakensTests(String)
     // The fix would go out by itself, but a fresh read doesn't say it's still needed

@@ -1,6 +1,7 @@
 // Why a conflict round put no merge on GitHub (docs/behaviour/reviews.md, "Merging the base
-// branch"). The row shows the message. A message holds no path and no text of git: detail gives the
-// line of git or of the push for the Event log. R is the end " Choose Resolve now to try again.".
+// branch"). The row shows the message. A message holds no text of git, and a path only for
+// mayHold, since the user has to know where to look: detail gives the line of git or of the push
+// for the Event log. R is the end " Choose Resolve now to try again.".
 import BifrostFoundation
 
 package enum ConflictFailure: Error, Sendable, Equatable {
@@ -22,6 +23,8 @@ package enum ConflictFailure: Error, Sendable, Equatable {
     case otherFiles
     // A file of the merge breaks a rule of a commit.
     case commitRefused(CommitFileRefusal)
+    // The outgoing check found something in a line of the merge that neither side had.
+    case mayHold(OutgoingCheck.Hit, path: String)
     // A git command failed. The text is the line of git, for the Event log.
     case git(String)
     // The session of the round failed.
@@ -71,6 +74,10 @@ package enum ConflictFailure: Error, Sendable, Equatable {
                 + "merge." + again
         case .commitRefused(let refusal):
             return "Bifrost didn't commit Claude's merge. \(refusal.message)" + again
+        case .mayHold(let hit, let path):
+            let place = path.isEmpty ? "" : " in \(ProposalTexts.ciPath(path))"
+            return "Nothing was pushed, as the merge may contain \(hit.words)\(place). Resolve it "
+                + "yourself, or choose Resolve now to try again."
         case .git:
             return "Bifrost couldn't make the merge. The Event log has the details." + again
         case .session(let failure): return Self.message(failure, again)

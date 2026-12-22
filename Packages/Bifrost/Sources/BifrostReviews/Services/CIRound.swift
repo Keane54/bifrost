@@ -691,10 +691,11 @@ final class CIRound {
         }
         try checkHalt()
         let need = try await need(of: head)
-        let (choice, paths) = try await route(fix, head: head, changesBehaviour: changesBehaviour)
+        let message = parts.writes.commitMessage(plan.message)
+        let (choice, paths) = try await route(
+            fix, message: message, head: head, changesBehaviour: changesBehaviour)
         var ready = MadeFix(
-            commit: fix, head: head, message: parts.writes.commitMessage(plan.message),
-            paths: paths, summary: summary)
+            commit: fix, head: head, message: message, paths: paths, summary: summary)
         let read: HeadRead
         switch (need, choice) {
         case (.needed(let fresh), .push): read = fresh
@@ -770,7 +771,8 @@ final class CIRound {
     // the head and their patch, as git gives them in the clone, never from the result. A patch git
     // can't hand over is nil, so a test-only fix waits. git failing to list the paths stops the
     // fix, and the worktree goes back to the head.
-    private func route(_ fix: CommitID, head: CommitID, changesBehaviour: Bool)
+    // A fix that would go still waits when the outgoing check finds something in it.
+    private func route(_ fix: CommitID, message: String, head: CommitID, changesBehaviour: Bool)
         async throws(Stop) -> (CIFixRoute, [String])
     {
         let listed = await repos.git.run(.changedPaths(head, fix), in: .clone(pr.repo))
@@ -788,6 +790,10 @@ final class CIRound {
         try checkHalt()
         let choice = CIFixRule.route(
             paths: paths, patch: patch, changesBehaviour: changesBehaviour)
+        let check = shared.outgoing()
+        if choice == .push, let hit = check.hit(message) ?? check.hit(patch: patch ?? "") {
+            return (.hold(.mayHold(hit)), paths)
+        }
         return (choice, paths)
     }
 

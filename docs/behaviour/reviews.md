@@ -1786,6 +1786,28 @@ through a function, as nvm can, isn't on the `PATH` that Bifrost walks. And a ro
 write outside its own folders, so a tool that needs its cache there, such as Go, SwiftPM or Xcode,
 can't finish its check in a round.
 
+#### The check on what goes out
+
+Just before a round sends something that nobody has looked at, Bifrost looks through it for the
+known forms of tokens, for the values of the variables that the round's commands didn't get, and
+for a path in your home folder (`OutgoingCheck`). A hit makes it wait for you:
+
+| Round | What it looks at | What a hit does |
+| --- | --- | --- |
+| Comments | A No fix reply | The reply waits in the Proposals panel |
+| Comments | The commit message and the lines the fix adds | The fix waits as a held change that all of its comments share |
+| CI | The commit message and the lines the fix adds | The fix waits as a held CI fix |
+| Conflicts | The lines of the merge that neither side had | Nothing is pushed, and the row names the file. Bifrost can't hold a merge yet |
+
+The card says why, such as "Check this before it's posted, as it may contain a token." Lines that
+Bifrost can't read count as a hit. Apply sends the text as it is, since you've seen it by then, and
+Apply all does too.
+
+It's one more layer and not a guarantee. Text that's reworded, encoded or split up gets past it, and
+so does anything private that isn't a token, such as a name or a sentence from a file. It doesn't
+look in binary files, or at the requests you type into the session yourself. A test with a made-up
+token can trip it, and then the fix only waits for a click.
+
 ### The result and the outcome
 
 The result check is as strict as a review's: if one rule fails, Bifrost refuses the whole file,

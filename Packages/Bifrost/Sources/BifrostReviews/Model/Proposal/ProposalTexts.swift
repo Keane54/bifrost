@@ -301,6 +301,13 @@ package enum ProposalTexts {
             + "\(ciWhy(why)). The fix is pending your review."
     }
 
+    // The card of a reply or a fix that the outgoing check held.
+    static let checkedReply = "A reply to this comment is ready."
+    static let checkedFix = "A fix for this comment is ready."
+    static func checkFirst(_ hit: OutgoingCheck.Hit) -> String {
+        "Check this before it's posted, as it may contain \(hit.words)."
+    }
+
     private static func ciWhy(_ why: CIHoldReason) -> String {
         switch why {
         case .notTestsOnly(let first, let others):
@@ -311,6 +318,7 @@ package enum ProposalTexts {
                 default: " and \(others) more files"
                 }
             return "changes \(ciPath(first))\(more)"
+        case .mayHold(let hit): return "may contain \(hit.words)"
         case .changesBehaviour: return "marked as a behaviour change"
         case .unchecked: return "Bifrost couldn't read the whole change"
         case .weakensTests(let path): return "removes or skips tests in \(ciPath(path))"
@@ -345,7 +353,7 @@ package enum ProposalTexts {
     // its last ciPathLength characters after an ellipsis when it's longer.
     package static let ciPathLength = 100
 
-    private static func ciPath(_ path: String) -> String {
+    package static func ciPath(_ path: String) -> String {
         let clean = String(
             String.UnicodeScalarView(path.unicodeScalars.filter { !$0.isControlOrDirection }))
         guard clean.count > ciPathLength else { return clean }

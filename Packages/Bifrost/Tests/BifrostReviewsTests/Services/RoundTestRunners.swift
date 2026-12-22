@@ -21,15 +21,17 @@ final class RewritingRunner: CommandRunner {
     }
 }
 
-// The runner of git of the round tests that writes a file right before the first git add after
-// arm: the edit of a person in the seconds between the last check and the fix commit.
+// The runner of git of the round tests that writes a file right before a git add after arm: the
+// edit of a person in the seconds between the last check and the fix commit. In a round that
+// commits a fix, the check on what goes out adds the files once before the fix's own add.
 final class EditBeforeAddRunner: CommandRunner {
     private let real = ProcessRunner()
-    private let edit = Mutex<(file: String, text: String)?>(nil)
+    private let edit = Mutex<(file: String, text: String, adds: Int)?>(nil)
     private let failsReset = Mutex(false)
 
-    func arm(file: String, text: String) {
-        edit.withLock { $0 = (file, text) }
+    // adds: which add from now on the edit comes before.
+    func arm(file: String, text: String, before adds: Int = 1) {
+        edit.withLock { $0 = (file, text, adds) }
     }
 
     // From now on git fails each reset that moves the index back (the move of a commit back to
@@ -42,7 +44,12 @@ final class EditBeforeAddRunner: CommandRunner {
         if command.arguments.contains("--mixed"), failsReset.withLock({ $0 }) {
             return ExecResult(.exited(1), stderr: "fatal: the reset failed")
         }
-        if command.arguments.contains("add"), let job = edit.withLock({ $0.take() }) {
+        let job = edit.withLock { edit -> (file: String, text: String, adds: Int)? in
+            guard command.arguments.contains("add"), let next = edit else { return nil }
+            edit = next.adds > 1 ? (next.file, next.text, next.adds - 1) : nil
+            return next.adds > 1 ? nil : next
+        }
+        if let job {
             try? job.text.write(toFile: job.file, atomically: false, encoding: .utf8)
         }
         return await real.run(command)
