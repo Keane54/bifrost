@@ -1372,15 +1372,15 @@ export class CompilerSession {
   // there. That takes a declaration that can't bring the global with it, so not one from a package
   // with code, which may well set it, and a bare name that's read in code that's bundled. A module
   // that asks whether the global's there, such as with typeof, in or a property of globalThis, may
-  // have an answer for when it isn't, and one that imports a package for nothing but what it does
-  // may be setting it, so those are left to the warning. toString and the like are there whatever
-  // declares them, as globalThis is an object.
+  // have an answer for when it isn't, so that's left to the warning. One that imports a package for
+  // nothing but what it does may be setting it, so its leaks say which imports could be. toString
+  // and the like are there whatever declares them, as globalThis is an object.
   //
   // A global the module's own declaration files name is there because the module says so. That
   // goes by the name, as TypeScript keeps the first of two declarations that don't go together,
   // such as the DOM's var and a class of the module's, and skipLibCheck hides that it did.
   #leaks(program: Program, scan: Scan): FoundDiagnostic[] {
-    const { files } = this.#require()
+    const { files, binding } = this.#require()
     const only = scan.extras.length === 0 ? 'process' : undefined
     const wanted = (name: string) => only === undefined || name === only
     const places: { file: SourceFile; node: Node }[] = []
@@ -1491,12 +1491,14 @@ export class CompilerSession {
     if (missing.size > 0) {
       const running = filesRun(program, checker, files)
       const run = new Set<string>(running.map(({ fileName }) => fileName))
-      const sets = running.some(file => importsForEffect(program, file, files.root))
+      const imports = running.flatMap(file => importsForEffect(program, file, files.root, binding))
+      const [first, ...rest] = new Set(imports)
       found.forEach((each, index) => {
         const { leak, file = '' } = each
         if (leak === undefined || !missing.has(each) || asked.has(leak.api)) return
-        if (sets || !run.has(file)) return
-        found[index] = { ...each, leak: { ...leak, absent: true } }
+        if (!run.has(file)) return
+        const sets = first === undefined ? { absent: true as const } : { imports: [first, ...rest] }
+        found[index] = { ...each, leak: { ...leak, ...sets } }
       })
     }
     return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
@@ -2015,16 +2017,35 @@ function namesAsked(node: Node): string[] {
   })
 }
 
-// Whether a file imports a package without taking anything from it, as import 'some-polyfill'
-// does.
-function importsForEffect(program: Program, file: SourceFile, root: string): boolean {
-  return file.imports.some(specifier => {
+// The packages a file imports without taking anything from them, as import 'some-polyfill' does,
+// by the import as it's written, for the ones that could set a global. JSON and the SDK can't, and
+// the bundler leaves out a package whose own package.json has sideEffects false, whatever one
+// further inside it says. A sideEffects list counts, as only the bundler matches it. Code of the
+// module's own is read for what it sets instead.
+function importsForEffect(
+  program: Program,
+  file: SourceFile,
+  root: string,
+  sdk: SdkBinding,
+): string[] {
+  const packageIn = (specifier: string) => /^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier
+  return file.imports.flatMap(specifier => {
     const { parent } = specifier
-    if (parent === undefined || !isImportDeclaration(parent)) return false
-    if (parent.importClause !== undefined || !isStringLiteral(specifier)) return false
-    if (/^[./]/.test(specifier.text)) return false
-    const to = program.getResolvedModuleFromModuleSpecifier(specifier, file.fileName)
-    return to === undefined || !isModuleCode(root, to.resolvedFileName)
+    if (parent === undefined || !isImportDeclaration(parent)) return []
+    if (parent.importClause !== undefined || !isStringLiteral(specifier)) return []
+    const { text } = specifier
+    if (/^[./]/.test(text) || packageIn(text) === packageIn(sdk.specifier)) return []
+    const to = program.getResolvedModuleFromModuleSpecifier(
+      specifier,
+      file.fileName,
+    )?.resolvedFileName
+    if (to !== undefined) {
+      if (to.endsWith('.json')) return []
+      const read = isModuleCode(root, to) && !isDeclaration(to)
+      if (read && program.getSourceFile(to) !== undefined) return []
+    }
+    const folder = installedAt(packageIn(text), dirname(file.fileName))
+    return folder !== undefined && packageJson(folder).sideEffects === false ? [] : [text]
   })
 }
 
@@ -2804,15 +2825,16 @@ class PackageLookup {
     const typed = /^@types\/(.+)$/.exec(this.name(folder) ?? '')?.[1]
     if (typed === undefined) return !hasCode(folder)
     const name = typed.includes('__') ? `@${typed.replace('__', '/')}` : typed
-    return ![root, folder].some(from => isInstalled(name, from))
+    return [root, folder].every(from => installedAt(name, from) === undefined)
   }
 }
 
-// Whether a package is in a node_modules folder that code in the given folder can import from.
-function isInstalled(name: string, from: string): boolean {
+// The folder of the package that code in the given folder gets by the name, if there is one.
+function installedAt(name: string, from: string): string | undefined {
   for (let at = from; ; at = dirname(at)) {
-    if (existsSync(join(at, 'node_modules', name))) return true
-    if (dirname(at) === at) return false
+    const folder = join(at, 'node_modules', name)
+    if (existsSync(folder)) return folder
+    if (dirname(at) === at) return undefined
   }
 }
 

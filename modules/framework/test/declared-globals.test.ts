@@ -5,11 +5,20 @@
 // well set. module-runtime.test.ts has the names in the table. Vitest runs this file as it is:
 // pnpm exec vitest run framework/test/declared-globals.test.ts, from modules/.
 import assert from 'node:assert/strict'
+import { cpSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { describe, onTestFinished, test } from 'vitest'
 
-import { formatText } from '../src/format.ts'
+import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
+import { frameworkCatalogue, frameworkSdk, ModuleCompiler } from '../src/build/compiler/index.ts'
+import { buildModule } from '../src/build/index.ts'
+import { blocks } from '../src/build/severity.ts'
+import { plan } from '../src/eir/index.ts'
+import { formatText, machineReport } from '../src/format.ts'
 import { checked, linkedModule } from './linked-module.ts'
+import { catalogue, project, sdk } from './module-compiler-fixture.ts'
+import { tempModule } from './temp-module.ts'
 
 const t = { onTestFinished }
 
@@ -196,18 +205,6 @@ describe('whatStaysAWarning', () => {
     assert.deepEqual(await refused(code, { ...needs, ...files }), [])
   })
 
-  // A package imported for nothing but what it does is most likely there to set something, and the
-  // name can come from the DOM's types as well as its own.
-  test('anyGlobalOnceAPackageIsImportedForWhatItDoes', async () => {
-    const files = {
-      ...web,
-      'node_modules/raf-poly/package.json': '{ "name": "raf-poly", "main": "index.js" }',
-      'node_modules/raf-poly/index.js': 'globalThis.requestAnimationFrame = () => 0\n',
-    }
-    const code = `${usesWeb}import 'raf-poly'\nrequestAnimationFrame(() => {})`
-    assert.deepEqual(await refused(code, files), [])
-  })
-
   // The way through for a package that really sets it, which BF-CAP-006's advice names.
   // Any kind of declaration will do, whichever the DOM's own is, as TypeScript doesn't say when the
   // two don't go together. AbortController is one the runtime's own table has.
@@ -240,5 +237,213 @@ describe('whatStaysAWarning', () => {
         'src/module.tsx:3:1 requestAnimationFrame',
       ])
     })
+  })
+})
+
+// What the check can't follow, so it refuses it though it may well run, as guides/build.md says,
+// and the declare var that lets each through.
+describe('whatIsRefusedUntilTheModuleDeclaresIt', () => {
+  const use = "alert('Hi')"
+  const poly = {
+    'node_modules/poly/package.json': '{ "name": "poly", "main": "index.js" }',
+    'node_modules/poly/index.js': 'globalThis.alert = () => {}\nexport const on = true\n',
+    'node_modules/poly/index.d.ts': 'export declare const on: boolean\n',
+  }
+  test.each([
+    ['a constant that holds globalThis', `const all = globalThis as any\nif (all.alert) ${use}`],
+    [
+      'an Object.assign with a variable',
+      `const own = { alert: () => {} }\nObject.assign(globalThis, own)\n${use}`,
+    ],
+    ['a package imported by name', `import { on } from 'poly'\nif (on) ${use}`],
+    ['a package imported as it runs', `// @ts-ignore\nawait import('poly')\n${use}`],
+    ['a try', `try {\n  ${use}\n} catch {}`],
+  ])('%s', async (_, code) => {
+    const files = { ...web, ...poly }
+    const declared = { ...files, 'src/globals.d.ts': 'declare var alert: (text: string) => void' }
+    assert.equal((await refused(`${usesWeb}${code}`, files)).length, 1)
+    assert.deepEqual(await refused(`${usesWeb}${code}`, declared), [])
+  })
+})
+
+// A package imported for nothing but what it does is how a polyfill comes in, and its name can come
+// from the DOM's types as well as its own. Whether it sets one can't be seen, so a use builds with
+// BF-CAP-009, which says what it rests on.
+describe('aGlobalOnlyABareImportCouldSet', () => {
+  type Conditional = Extract<ModuleDiagnostic, { code: 'BF-CAP-009' }>
+  const uses = 'requestAnimationFrame(() => {})'
+  const poly = (name: string, json: object = {}) => ({
+    [`node_modules/${name}/package.json`]: JSON.stringify({ name, main: 'index.js', ...json }),
+    [`node_modules/${name}/index.js`]: 'globalThis.requestAnimationFrame = () => 0\n',
+  })
+  // What the module's found out, apart from the package that brings the DOM's types: BF-CAP-006 or
+  // the names of the imports in each BF-CAP-009.
+  async function rests(imports: string, files: Readonly<Record<string, string>>) {
+    const found = await check(`${usesWeb}${imports}\n${uses}`, { ...web, ...files })
+    return found.flatMap(each => {
+      if (each.code === 'BF-CAP-005') return []
+      return [each.code === 'BF-CAP-009' ? each.imports.join() : each.code]
+    })
+  }
+
+  test('isAWarningAtTheUse', async () => {
+    const files = { ...web, ...poly('raf-poly') }
+    const found = await check(`${usesWeb}import 'raf-poly'\n${uses}`, files)
+    const conditional = found.filter((each): each is Conditional => each.code === 'BF-CAP-009')
+    const message =
+      "Bifrost doesn't have requestAnimationFrame, " +
+      'so this only works if importing raf-poly sets it.'
+    const place = { file: 'src/module.tsx', line: 4, column: 1 }
+    const api = 'requestAnimationFrame'
+    const warning = { code: 'BF-CAP-009', category: 'warning', ...place, message, api } as const
+    assert.deepEqual(conditional, [{ ...warning, imports: ['raf-poly'] }])
+    const report = { diagnostics: conditional }
+    assert.equal(
+      formatText(report),
+      `src/module.tsx:4:1 - BF-CAP-009: ${message}\n  See bifrost-module inspect BF-CAP-009`,
+    )
+    assert.deepEqual(machineReport(report).diagnostics, [
+      { ...warning, imports: ['raf-poly'], blocks: false, reference: 'BF-CAP-009' },
+    ])
+    assert.ok(found.every(each => !blocks(each, false)))
+  })
+
+  test.each([
+    { names: ['a', 'b'], ending: 'importing a or 1 other sets it.' },
+    { names: ['a', 'b', 'c'], ending: 'importing a or 2 others sets it.' },
+  ])('namesTheFirstAndCountsTheRest: $ending', async ({ names, ending }) => {
+    const files = Object.assign({ ...web }, ...names.map(name => poly(name)))
+    const imports = [...names, 'a'].map(name => `import '${name}'`).join('\n')
+    const [found] = (await check(`${usesWeb}${imports}\n${uses}`, files)).filter(
+      (each): each is Conditional => each.code === 'BF-CAP-009',
+    )
+    assert.ok(found?.message.endsWith(ending), found?.message)
+    assert.deepEqual(found.imports, names)
+  })
+
+  test.each<[string, string, Record<string, string>]>([
+    ['a package', 'raf-poly', poly('raf-poly')],
+    ['a file in one', 'raf-poly/index.js', poly('raf-poly')],
+    ['a scoped package', '@some/poly', poly('@some/poly')],
+    ['a sideEffects list', 'raf-poly', poly('raf-poly', { sideEffects: ['*.css'] })],
+    // The bundler only goes by the package's own package.json, whatever one inside it says.
+    [
+      'false only in an inner package.json',
+      'raf-poly',
+      {
+        ...poly('raf-poly', { main: 'esm/index.js' }),
+        'node_modules/raf-poly/esm/package.json': '{ "sideEffects": false }',
+        'node_modules/raf-poly/esm/index.js': 'globalThis.requestAnimationFrame = () => 0\n',
+      },
+    ],
+  ])('counts %s', async (_, name, files) => {
+    assert.deepEqual(await rests(`import '${name}'`, files), [name])
+  })
+
+  test('countsAPackageThatsALinkToAFolderOfItsOwn', async () => {
+    const root = linkedModule(t, {
+      files: { ...web, 'src/module.tsx': `${usesWeb}import 'raf-poly'\n${uses}\nexport {}\n` },
+    })
+    const elsewhere = tempModule(t, {
+      'package.json': '{ "name": "raf-poly", "main": "index.js", "types": "index.d.ts" }',
+      'index.js': 'globalThis.requestAnimationFrame = () => 0\n',
+      'index.d.ts': 'export {}\n',
+    })
+    symlinkSync(elsewhere, join(root, 'node_modules', 'raf-poly'))
+    const codes = (await checked(root))
+      .map(({ code }) => code)
+      .filter(code => code !== 'BF-CAP-005')
+    assert.deepEqual(codes, ['BF-CAP-009'])
+  })
+
+  test.each<[string, string, Record<string, string>]>([
+    [
+      'JSON',
+      'data/words.json',
+      {
+        'node_modules/data/package.json': '{ "name": "data" }',
+        'node_modules/data/words.json': '{}',
+      },
+    ],
+    [
+      'JSON a package exports',
+      'data',
+      {
+        'node_modules/data/package.json': '{ "name": "data", "exports": "./words.json" }',
+        'node_modules/data/words.json': '{}',
+      },
+    ],
+    ['a package with no side effects', 'raf-poly', poly('raf-poly', { sideEffects: false })],
+    [
+      'one whose inner package.json says otherwise',
+      'raf-poly',
+      {
+        ...poly('raf-poly', { main: 'esm/index.js', sideEffects: false }),
+        'node_modules/raf-poly/esm/package.json': '{ "sideEffects": true }',
+        'node_modules/raf-poly/esm/index.js': 'globalThis.requestAnimationFrame = () => 0\n',
+      },
+    ],
+    ['a file of its own', './own.ts', { 'src/own.ts': 'export const own = 1\n' }],
+  ])('leavesOut %s', async (_, name, files) => {
+    assert.deepEqual(await rests(`import '${name}'`, files), ['BF-CAP-006'])
+  })
+
+  test.each(['linked', 'installed'])('leavesOutTheSDK %s', async how => {
+    const code = `import '${sdk.specifier}'\n${usesWeb}${uses}\n`
+    const root = project(t, { slack: null, files: { ...web, 'src/module.tsx': code } })
+    if (how === 'installed') {
+      const at = join(root, 'node_modules', sdk.specifier)
+      const from = realpathSync(at)
+      unlinkSync(at)
+      cpSync(from, at, { recursive: true })
+    }
+    const compiler = new ModuleCompiler({ catalogue, sdk })
+    onTestFinished(() => compiler.close())
+    const codes = (await compiler.check({ root })).diagnostics.map(each => each.code)
+    assert.deepEqual(codes, ['BF-CAP-005', 'BF-CAP-006'])
+  })
+
+  // The table's names stay refused whatever's imported.
+  test('leavesTheRuntimesOwnTableAlone', async () => {
+    const files = { ...web, ...poly('raf-poly') }
+    const found = await check(`${usesWeb}import 'raf-poly'\nnew AbortController()`, files)
+    assert.deepEqual(
+      found.map(({ code }) => code).filter(code => code !== 'BF-CAP-005'),
+      ['BF-CAP-006'],
+    )
+  })
+
+  // The advice for one that really does set it.
+  test('saysNothingOnceTheModuleDeclaresTheName', async () => {
+    const own = { 'src/globals.d.ts': 'declare var requestAnimationFrame: any\n' }
+    assert.deepEqual(await rests("import 'raf-poly'", { ...poly('raf-poly'), ...own }), [])
+  })
+
+  // The build carries it in its JSON, and Eir in the plan it gives.
+  test('isInWhatTheBuildAndEirGive', async () => {
+    const dependencies = { react: '*', [frameworkSdk.specifier]: '*', web: '*', 'raf-poly': '*' }
+    const panel =
+      `import { Panels, render, Text } from '${frameworkSdk.specifier}'\n` +
+      'render(<Panels panels={{ main: () => <Text>Hi</Text> }} />)\n'
+    const root = linkedModule(t, {
+      files: {
+        ...web,
+        ...poly('raf-poly'),
+        'package.json': JSON.stringify({ name: 'linked', type: 'module', dependencies }),
+        'src/module.tsx': `${usesWeb}import 'raf-poly'\n${uses}\n${panel}`,
+      },
+    })
+    const built = await buildModule({ root })
+    const isConditional = (each: { code: string }) => each.code === 'BF-CAP-009'
+    assert.equal(built.diagnostics.filter(isConditional).length, 1)
+    // Without the baselines, so there's a minimum to raise.
+    const capabilities = frameworkCatalogue.capabilities.map(each => ({ ...each, baseline: 0 }))
+    const planned = await plan(
+      { root },
+      { remedy: 'raise-minimum', capability: 'slack', revision: 1 },
+      { catalogue: { ...frameworkCatalogue, capabilities } },
+    )
+    assert.ok(planned.outcome === 'planned', planned.outcome)
+    assert.equal(planned.diagnostics.filter(isConditional).length, 1)
   })
 })

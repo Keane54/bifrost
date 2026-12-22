@@ -385,6 +385,8 @@ function render(record: ModuleDiagnostic, options: FormatOptions): Words {
       }
     // The message says who asks for what, and whether to ask for it is the author's to decide.
     case 'BF-CAP-007':
+    // And whether a package sets a global is the author's to know.
+    case 'BF-CAP-009':
       return { message: record.message, remedies: [] }
     case 'BF-CAP-008':
       return { message: record.message, remedies: [remedy(record.code, 'blocks', {})] }
