@@ -29,13 +29,16 @@ Bifrost has already read from the channel, with `replies` over 0, so take its `t
 `useSlack` gave you. Any other is `bad-input`.
 
 A thread waits its turn as a channel does, but `useCall` doesn't fill in a pending one by itself.
-Bifrost sends `update` once the read has ended, whether it worked or not, so ask again then:
+Bifrost sends `update` once the read has ended, whether it worked or not, so ask again then. It can
+drop that `update` while your module's busy, so ask once a minute as well for as long as it's
+pending:
 
 ```tsx
 function Thread({ channel, ts }: { channel: string; ts: string }) {
-  const { value: page, error, reload } = useCall(() => bifrost.slack.thread(channel, ts), {
-    deps: [channel, ts],
-  })
+  const { value: page, loading, error, reload } = useCall(
+    () => bifrost.slack.thread(channel, ts),
+    { deps: [channel, ts] },
+  )
   useEffect(
     () =>
       onSignal('update', () => {
@@ -43,13 +46,19 @@ function Thread({ channel, ts }: { channel: string; ts: string }) {
       }),
     [page, reload],
   )
+  useEffect(() => {
+    if (loading || error || !page?.pending) return
+    const timer = setTimeout(reload, 60_000)
+    return () => clearTimeout(timer)
+  }, [page, loading, error, reload])
   if (error) return <ErrorLine>Couldn't read this thread ({error.code}).</ErrorLine>
   if (!page || page.pending) return <Loading label="Waiting for Slack" />
   return page.messages.map(message => <Text key={message.ts}>{slackText(message.text)}</Text>)
 }
 ```
 
-It needs no `every`, which would only ask Bifrost for the page it already has.
+The timer stops once the thread's there or a read is refused. An `every` would go on asking after
+that, for a page Bifrost already has.
 
 ## What to say when it can't read
 
@@ -82,4 +91,4 @@ function Message({ channel, message }: { channel: string; message: SlackMessage 
 ```
 
 Keep channel ids and a message's `ts` in storage if you need to find it again, and never its text or
-who wrote it.
+who wrote it. A channel's id is only a name for it, so don't read anything into its first letter.

@@ -9,6 +9,7 @@ import { tsBlockRules, tsBlocks } from './emit-blocks.ts'
 import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
 import { protocolReferenceText } from './emit-reference.ts'
+import { laterSignals, tsSignals } from './emit-signals.ts'
 import { swiftBlocks, swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
@@ -112,10 +113,23 @@ export function outputs(
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
+  // The release table's baseline whatever baseline the client is made against, as it's about which
+  // Bifrosts there are.
+  const supported = releases.baselines[framework] ?? lockBaseline(lock)
+  for (const spec of specs.specs) {
+    for (const name of laterSignals(spec, lock, supported).keys()) {
+      if (Object.hasOwn(spec.signalsWithout, name)) continue
+      throw new OutputError(
+        `capabilities/${spec.capability}.json: ${name}\nSay in "signalsWithout" what a module ` +
+          "does on a Bifrost that never sends it. If it can't do without, give it a call.",
+      )
+    }
+  }
+  files.set(`${client}/signals.ts`, tsSignals(specs, lock, supported))
   files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline, released))
   files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases, released))
   files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases, released))
-  files.set(`${reference}/protocol.json`, protocolReferenceText(specs, lock))
+  files.set(`${reference}/protocol.json`, protocolReferenceText(specs, lock, supported))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)

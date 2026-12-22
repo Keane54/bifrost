@@ -171,7 +171,7 @@ struct LinkRuleTests {
                     channel: "C0123ABCD", ts: "1733740000.000100", thread: "1733739000.000001"))
         for bad: [String: WireValue] in [
             ref.merging(["team": .string("T0123ABCD")]) { $1 }, ["channel": .string("C0123ABCD")],
-            ref.merging(["channel": .string("D0123ABCD")]) { $1 },
+            ref.merging(["channel": .string("general")]) { $1 },
             ref.merging(["ts": .number(1_733_740_000)]) { $1 },
             ref.merging(["thread": .string("soon")]) { $1 },
         ] {

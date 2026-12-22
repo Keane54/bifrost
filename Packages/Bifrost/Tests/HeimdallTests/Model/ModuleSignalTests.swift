@@ -5,7 +5,7 @@ import Testing
 
 @testable import Heimdall
 
-// What Swift sends a module for each signal, held to the shapes ui.json gives the SDK, so a name
+// What Swift sends a module for each signal, held to the shapes the specs give the SDK, so a name
 // or a value can't change on one side alone.
 @Suite("Module signals")
 struct ModuleSignalTests {
@@ -18,24 +18,32 @@ struct ModuleSignalTests {
         .update(slack: ["C0123ABCD"], connection: true, chosen: true),
     ]
 
+    // Each signal's shape, from whichever spec has it. The generator holds a name to one spec.
     static func shapes() throws -> [String: WireValue] {
-        let file = try Repo.root().appending(path: "modules/protocol/capabilities/ui.json")
-        guard
-            case .object(let spec) = try JSONDecoder().decode(
-                WireValue.self, from: Data(contentsOf: file)),
-            case .object(let signals)? = spec["signals"], !signals.isEmpty
-        else { throw ManifestCases.Unreadable(what: "ui.json's signals") }
-        return signals
+        let folder = try Repo.root().appending(path: "modules/protocol/capabilities")
+        let files = try FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil)
+        var shapes: [String: WireValue] = [:]
+        for file in files where file.pathExtension == "json" {
+            guard
+                case .object(let spec) = try JSONDecoder().decode(
+                    WireValue.self, from: Data(contentsOf: file)),
+                case .object(let signals) = spec["signals"] ?? .object([:])
+            else { throw ManifestCases.Unreadable(what: "\(file.lastPathComponent)'s signals") }
+            shapes.merge(signals) { first, _ in first }
+        }
+        guard !shapes.isEmpty else { throw ManifestCases.Unreadable(what: "the specs' signals") }
+        return shapes
     }
 
     @Test(arguments: sent)
-    func eachSignalHasUIJsonsShape(_ signal: ModuleSignal) throws {
-        let shape = try #require(try Self.shapes()[signal.name], "\(signal.name) isn't in ui.json")
+    func eachSignalHasItsSpecsShape(_ signal: ModuleSignal) throws {
+        let shape = try #require(try Self.shapes()[signal.name], "no spec has \(signal.name)")
         #expect(Self.fits(signal.value, shape), "\(signal) sends \(signal.value)")
     }
 
-    // Every signal and every field ui.json lists is one Swift sends.
-    @Test func uiJsonListsNothingSwiftDoesntSend() throws {
+    // Every signal and every field the specs list is one Swift sends.
+    @Test func theSpecsListNothingSwiftDoesntSend() throws {
         let shapes = try Self.shapes()
         #expect(Set(shapes.keys) == Set(Self.sent.map(\.name)))
         for (name, shape) in shapes {
@@ -63,7 +71,7 @@ struct ModuleSignalTests {
         }
     }
 
-    // ui.json's shapes: "null" and "string", {"list": shape}, {"only": value}, and an object of
+    // A spec's shapes: "null" and "string", {"list": shape}, {"only": value}, and an object of
     // fields, where one with "optional": true may be left out.
     static func fits(_ value: WireValue, _ shape: WireValue) -> Bool {
         switch shape {

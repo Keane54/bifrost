@@ -42,6 +42,20 @@ private func entry(_ asks: [String], fields: String? = nil) throws -> ModuleEntr
     return DevModule(manifest: manifest, folder: "/tmp/demo", sha256: "").entry
 }
 
+// A setting's fields by the names the file has for them, and how far an entry of it reaches.
+private protocol SettingFields {
+    var names: Set<String> { get }
+    func reach(of entry: String) throws -> SettingReach
+}
+
+extension PlaceOf: SettingFields {
+    fileprivate var names: Set<String> { Set(Setting.Keys.allCases.map(\.stringValue)) }
+
+    fileprivate func reach(of entry: String) throws -> SettingReach {
+        try JSONDecoder().decode(Setting.self, from: Data(entry.utf8)).reach(on: true)
+    }
+}
+
 @MainActor
 @Suite("Permission settings", .testTimeLimit, .waitsForCleanup)
 struct PermissionSettingsTests {
@@ -306,8 +320,9 @@ struct PermissionSettingsTests {
     // An entry that can't be read takes the strict end and never the generous one, whether it's
     // the whole of the settings, one permission's or a value inside one.
     @Test(arguments: [
-        #""settings":[]"#, #""settings":"none""#,
+        #""settings":[]"#, #""settings":"none""#, #""settings":null"#,
         settings(#""llm-jobs":7,"open-links":"any","slack-read":["C0123ABCD"]"#),
+        settings(#""llm-jobs":null,"open-links":null,"slack-read":null"#),
         settings(
             #""llm-jobs":{"dailyCap":"no"},"open-links":{"hosts":"any"},"#
                 + #""slack-read":{"channels":{"a":1}}"#),
@@ -335,6 +350,60 @@ struct PermissionSettingsTests {
         case .slackRead: { $0.channels = ["C0123ABCD"] }
         case .openLinks: { $0.hosts = ["example.com"] }
         case .notify, .readSessions, .readUsage, .readServiceStatus, .jobsAuto, .discuss: nil
+        }
+    }
+
+    // For each field of a permission's setting, entries before and after a change to that field
+    // alone that leaves the module less than it had. A field that has no say in what a module may
+    // reach has none, with a comment that says why.
+    private static func narrowed(_ permission: ModulePermission)
+        -> [String: [(before: String, after: String)]]
+    {
+        switch permission {
+        case .jobs:
+            [
+                "suggests": [
+                    (#"{"suggests":{"dailyCap":20}}"#, #"{"suggests":{"dailyCap":5}}"#),
+                    (#"{"suggests":{"model":"opus"}}"#, #"{"suggests":{"model":"haiku"}}"#),
+                ],
+                "model": [(#"{"model":"opus"}"#, #"{"model":"haiku"}"#)],
+                "dailyCap": [(#"{"dailyCap":20}"#, #"{"dailyCap":5}"#)],
+            ]
+        case .slackRead:
+            [
+                "channels": [
+                    (#"{"channels":["C0123ABCD","C0456EFGH"]}"#, #"{"channels":["C0123ABCD"]}"#)
+                ]
+            ]
+        case .openLinks:
+            [
+                "hosts": [
+                    (#"{"hosts":["example.com","b.example"]}"#, #"{"hosts":["example.com"]}"#)
+                ]
+            ]
+        case .notify, .readSessions, .readUsage, .readServiceStatus, .jobsAuto, .discuss: [:]
+        }
+    }
+
+    // The stamp only goes when a setting's reach says there's less, so a field reach forgets could
+    // come back after a full disk. Every field has to be in the list above, which a new one isn't
+    // until somebody has said whether it's part of the reach, and then the reach has to agree.
+    @Test(arguments: ModulePermission.allCases)
+    func everyFieldOfASettingIsInItsReachOrSaysWhyNot(permission: ModulePermission) throws {
+        let narrowed = Self.narrowed(permission)
+        guard let place = permission.setting else {
+            #expect(narrowed.isEmpty)
+            return
+        }
+        let fields = try #require(place as? any SettingFields)
+        #expect(Set(narrowed.keys) == fields.names)
+        for (name, changes) in narrowed {
+            for change in changes {
+                let (before, after) = (
+                    try fields.reach(of: change.before), try fields.reach(of: change.after)
+                )
+                #expect(after.isLess(than: before), "\(name)")
+            }
         }
     }
 

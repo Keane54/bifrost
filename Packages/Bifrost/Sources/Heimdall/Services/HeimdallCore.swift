@@ -416,12 +416,11 @@ package final class HeimdallCore {
             update(id, told: told) { record in
                 record.grants.allow(manifest, choice: choice)
                 if !record.grants.removed.contains(.jobs) { record.suggests = manifest.suggests }
-                if record.grants.allowed.contains(.jobs), !had.contains(.jobs) {
-                    record.allowJobs(on: self.jobTerms(manifest))
-                }
                 if !record.grants.removed.contains(.openLinks) {
                     record.hosts = manifest.linkHosts
                 }
+                record.allowAfresh(
+                    record.grants.allowed.subtracting(had), on: self.jobTerms(manifest))
                 record.dropUnansweredSettings()
             }
             let now = store.record(id)
@@ -429,6 +428,23 @@ package final class HeimdallCore {
                 desk.drop(module: id, only: .clearData)
                 storageService.dropOffer(module: id)
                 if now.channels.isEmpty { startPicking(module) }
+            }
+        }
+    }
+
+    // Takes away what the user switched off in an approval of another version of a module that
+    // holds it. It goes as they answer, ahead of everything that can still keep that version out,
+    // so neither a save that fails nor a crash on the way leaves the module with it.
+    func takeAway(_ choice: PermissionChoice, asked module: ModuleEntry) {
+        let id = module.id
+        let optional = Set(module.manifest.permissions.filter(\.optional).map(\.permission))
+        whenOpen { [weak self] store in
+            guard let self else { return }
+            let off = choice.declined.intersection(optional)
+                .intersection(store.record(id).grants.allowed)
+            guard !off.isEmpty else { return }
+            update(id, told: { self.lost(off, module: id) }) { record in
+                for permission in off { record.grants.set(permission, on: false) }
             }
         }
     }
@@ -901,7 +917,7 @@ package final class HeimdallCore {
     ) {
         changes += 1
         guard before?.state != now?.state else { return }
-        // A channel or a lower cap leaves its permission on.
+        // A channel, a lower cap or another model leaves its permission on.
         let permissions = (now ?? before)?.permissions ?? []
         let on = !permissions.isEmpty && permissions.isSubset(of: record(id).grants.allowed)
         switch now?.state {
@@ -960,11 +976,9 @@ package final class HeimdallCore {
         else { return }
         update(id) { record in
             record.grants.set(permission, on: true)
-            if permission == .jobs {
-                record.suggests = manifest.suggests
-                record.allowJobs(on: jobTerms(manifest))
-            }
+            if permission == .jobs { record.suggests = manifest.suggests }
             if permission == .openLinks { record.hosts = manifest.linkHosts }
+            record.allowAfresh([permission], on: jobTerms(manifest))
         }
         if permission == .jobsAuto { jobsService.refresh(id) }
         if permission == .slackRead {
@@ -977,7 +991,7 @@ package final class HeimdallCore {
 }
 
 // The Event log's lines about something taken from a module: a permission, or, while the
-// permission itself is still on, a channel or part of its daily cap.
+// permission itself is still on, a channel, part of its daily cap or the model it had.
 private enum TakenText {
     static func unsaved(on: Bool, afterRestart: Bool) -> String {
         switch (on, afterRestart) {
@@ -988,7 +1002,7 @@ private enum TakenText {
             "Bifrost couldn't save a permission that was taken away, so it may be on again after a "
                 + "restart. Bifrost is still trying."
         case (true, false):
-            "Bifrost couldn't save a change that lets this module do less. It still applies, and "
+            "Bifrost couldn't save a change to what this module may do. It still applies, and "
                 + "Bifrost is trying again."
         case (true, true):
             "Bifrost couldn't save a change that lets this module do less, so it may be undone "

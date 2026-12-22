@@ -111,6 +111,15 @@ test('aCallHasItsSpecAndItsSignature', () => {
   for (const path of Object.keys(catalogue.calls)) assert.ok(entry(path).signature, path)
 })
 
+test('aSignalNamesTheSpecItCameFrom', () => {
+  const from = (name: string) => [
+    entry(`signal.${name}`).capability,
+    entry(`signal.${name}`).sources,
+  ]
+  assert.deepEqual(from('update'), ['slack', ['modules/protocol/capabilities/slack.json']])
+  assert.deepEqual(from('refresh'), ['ui', ['modules/protocol/capabilities/ui.json']])
+})
+
 test('aHookHasItsCallsAndWhatTheyNeed', () => {
   const useSlack = entry('useSlack')
   assert.equal(useSlack.kind, 'hook')

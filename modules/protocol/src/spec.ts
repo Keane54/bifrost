@@ -311,14 +311,18 @@ export interface Spec {
   calls: Record<string, Call>
   samples: Record<string, { [key: string]: Json }>
   examples: Example[]
-  // The building blocks, the icons they can name and the signals a module hears, which only
-  // ui.json has.
+  // The building blocks and the icons they can name, which only ui.json has.
   blocks: Record<string, Block>
   icons: string[]
+  // The signals Bifrost sends about this capability. A module hears one by its name alone, so no
+  // two specs can have the same one.
   signals: Record<string, SignalForm>
   // What each signal says, for the module's author. It's apart from signals as the lock keeps those
   // whole, and rewording a doc is no change to the wire.
   signalDocs: Record<string, string[]>
+  // What a module does on a Bifrost that never sends it, for each signal that came after the
+  // framework baseline, and each key that did as signal.key, such as update.slack.
+  signalsWithout: Record<string, string[]>
   // Only the docs read caps, so a spec with none can leave it out.
   caps?: CapRow[]
 }

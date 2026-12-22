@@ -91,10 +91,10 @@ jobs:
     # Only a run by hand on main can sign, as the "release" environment allows only main, so a run
     # from another branch, a pull request or a push stops here before any runner starts.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -150,14 +150,14 @@ jobs:
     needs: build
     # The build job's check again, so the secrets never depend on that job alone.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: xcode-27
     # The signing secrets live only in this environment, and it allows only main. This job builds
     # nothing and restores no cache, and it runs nothing inside the app: only GitHub's own
     # actions, the repo's scripts and Apple's tools.
     environment: release
     env:
       # The pinned Xcode, as in ci.yml. notarytool and stapler come from it.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -286,10 +286,11 @@ jobs:
       # One image failing shouldn't hide what the others found.
       fail-fast: false
       matrix:
-        # macos-26 is the only image for now, and a newer macOS image goes into this list when
-        # GitHub offers one. The job pins no Xcode, as stapler from the image's default one is all
-        # it needs, so that's the only line to change.
-        image: [macos-26]
+        # The oldest macOS Bifrost runs on, and macOS 27, which GitHub's image named after Xcode 27
+        # has. A newer macOS image goes into this list when GitHub offers one. The job pins no
+        # Xcode, as stapler from the image's default one is all it needs, so that's the only line
+        # to change.
+        image: [macos-26, xcode-27]
     runs-on: ${{ matrix.image }}
 
     steps:
@@ -395,11 +396,11 @@ jobs:
     concurrency:
       group: module-host-check-contract-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code

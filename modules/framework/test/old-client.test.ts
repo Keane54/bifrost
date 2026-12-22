@@ -10,13 +10,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { test } from 'vitest'
+import { describe, test } from 'vitest'
 
 import { moduleLimits } from '../src/blocks/schema.ts'
 import type { Json } from '../src/client/calls.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import { parseCall } from '../src/testing/call-args.ts'
 import { callLimits } from '../src/testing/generated/index.ts'
+import { runModule, sampleAnswers } from '../src/testing/index.ts'
 
 interface OldClient {
   readonly limits: Readonly<Record<string, number>>
@@ -124,4 +125,48 @@ test.each(Object.entries(sent))('%s is still taken as 1.7.0 sends it', (name, tr
     const parsed = parseCall(name, args)
     assert.ok(typeof parsed === 'object', `${name} ${Object.keys(args).join(', ')}: ${parsed}`)
   }
+})
+
+// The two compiled modules OldClientTests.swift runs, each sent what a later Bifrost could send it.
+// They can't be built again with a client that knows better, so nothing here may throw, draw or
+// make a call. The signals go straight to the module's own hook, as runModule only sends what the
+// Bifrost it plays would.
+describe('aCompiledModuleHearsALaterBifrostsSignals', () => {
+  const fixtures = join(
+    import.meta.dirname,
+    '../../../Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients',
+  )
+  const later: [string, Json][] = [
+    ['closing', null],
+    ['slackPosted', { channel: 'C0123ABCD' }],
+    ['__proto__', { slack: [] }],
+    ['update', { slack: ['C0123ABCD'], users: ['U0123ABCD'] }],
+    ['update', { slack: [], github: ['a/b'] }],
+    ['update', { github: ['a/b'] }],
+    ['update', { slack: [], chosen: 'later' }],
+    ['update', null],
+    ['focus', 'later'],
+    ['focus', { panel: 'main' }],
+    ['panels', { open: ['main'] }],
+    ['refresh', { why: 'later' }],
+  ]
+  test.each(['v1.7.0', 'eb0222a9'])('%s', async version => {
+    const read = (name: string) => readFileSync(join(fixtures, version, 'built', name), 'utf8')
+    const send = `for (const [name, value] of ${JSON.stringify(later)}) {
+      globalThis.__bifrostOnSignal(name, value)
+    }
+    console.log('sent')`
+    const run = runModule(`${read('module.js')}\n;setTimeout(() => {${send}}, 600_000)`, {
+      manifest: JSON.parse(read('bifrost-module.json')),
+      answer: sampleAnswers(JSON.parse(read('sample-data.json'))),
+    })
+    await run.settle()
+    assert.match(run.logs.at(-1) ?? '', /"step":"done"/)
+    const before = [run.logs.length, run.batches.length, run.calls.length]
+    const shown = run.tree()
+    await run.advance(600_000)
+    assert.equal(run.logs.at(-1), 'sent')
+    assert.deepEqual([run.logs.length - 1, run.batches.length, run.calls.length], before)
+    assert.deepEqual([run.tree(), run.errors], [shown, []])
+  })
 })

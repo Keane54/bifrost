@@ -353,6 +353,12 @@ struct SameBundleRun: Sendable {
 struct SameBundleRealHostTests {
     private static let history = #"slack.history {"channel":"C0123ABCD","limit":10}"#
 
+    // What the client sees on this build, with Slack at the revision this build has.
+    private static func clientWithSlack() throws -> String {
+        let slack = try #require(HostInventory.current.capabilities["slack"])
+        return #"{"history":true,"listed":true,"revision":\#(slack.revision)}"#
+    }
+
     // On a Bifrost whose inventory has no Slack, the client leaves history off bifrost.slack
     // altogether, so the module falls back to the messages it already loaded, kept in its
     // storage, and the panel says that's all it searched. Only that storage read crosses the
@@ -379,7 +385,7 @@ struct SameBundleRealHostTests {
     @Test func withSlackOneHistoryReachesTheSampleService() async throws {
         let run = try await SameBundleRun.run(on: .current, host: RealModuleHost.require())
         run.checkRan("read")
-        run.check("client", is: #"{"history":true,"listed":true,"revision":\#(slackNow)}"#)
+        run.check("client", is: try Self.clientWithSlack())
         run.check("read", is: #"{"ok":true,"count":4}"#)
         #expect(run.names == ["slack.history", "storage.set"])
         #expect(run.crossed.first == Self.history)
@@ -400,7 +406,7 @@ struct SameBundleRealHostTests {
         let run = try await SameBundleRun.run(
             on: .current, grant: .refused, host: RealModuleHost.require())
         run.checkRan("read")
-        run.check("client", is: #"{"history":true,"listed":true,"revision":\#(slackNow)}"#)
+        run.check("client", is: try Self.clientWithSlack())
         run.check("read", is: #"{"ok":false,"code":"not-allowed","callError":true}"#)
         #expect(run.crossed == [Self.history])
         #expect(run.slack.isEmpty)

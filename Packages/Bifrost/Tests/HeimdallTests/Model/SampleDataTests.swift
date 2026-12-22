@@ -252,11 +252,11 @@ struct SampleDataTests {
             + #""ts":"1733740000.000100","user":null}"#
         let noTs = #"{"edited":false,"replies":0,"text":"Hi","threadTs":null,"user":null}"#
         let rows: [(String, String)] = [
-            (#""slack.channels":[{"id":"D0123ABCD","name":"dm"}]"#, "slack.channels"),
+            (#""slack.channels":[{"id":"general","name":"general"}]"#, "slack.channels"),
             (#""slack.channels":[{"id":"C0123ABCD"}]"#, "slack.channels"),
             (#""slack.channels":[{"id":"C0123ABCD","name":" "}]"#, "slack.channels"),
             (#""slack.channels":{"C0123ABCD":"general"}"#, "slack.channels"),
-            (#""slack.history":{"D0123ABCD":[\#(message)]}"#, "slack.history"),
+            (#""slack.history":{"C0123":[\#(message)]}"#, "slack.history"),
             (#""slack.history":{"general":[\#(message)]}"#, "slack.history"),
             (#""slack.history":{"C0123ABCD":[\#(noTs)]}"#, "slack.history"),
             (#""slack.history":{"C0123ABCD":\#(message)}"#, "slack.history"),

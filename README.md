@@ -73,7 +73,7 @@ settings.
 
 ## Build and test
 
-You need Xcode 26.6 or later. On a new Mac, also install the Metal Toolchain once:
+You need Xcode 27.3 or later. On a new Mac, also install the Metal Toolchain once:
 
     xcodebuild -downloadComponent MetalToolchain
 

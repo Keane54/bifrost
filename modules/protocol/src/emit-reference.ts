@@ -9,11 +9,12 @@
 // Text is a list of lines, as the specs' own docs are, because a JSON string can't wrap at the
 // repo's 100 columns. Whoever reads them joins them with a space.
 import { limitText } from './emit-docs.ts'
+import { laterSignals, signalDoc } from './emit-signals.ts'
 import { sampleEntry, timeUnit, tsType } from './emit-ts.ts'
 import { reflow } from './layout.ts'
 import type { Lock } from './lock.ts'
 import { generatedBy } from './lock.ts'
-import type { ArgModel, CallModel, CapabilityModel, Form, LaterFields } from './model.ts'
+import type { ArgModel, Baseline, CallModel, CapabilityModel, Form, LaterFields } from './model.ts'
 import {
   clientLimits,
   clientOrder,
@@ -27,7 +28,7 @@ import {
   sdkPath,
   typeDoc,
 } from './model.ts'
-import type { CapRow, Json, Limit, Refusal, Specs } from './spec.ts'
+import type { CapRow, Json, Limit, Refusal, SignalForm, Specs } from './spec.ts'
 
 // The form of this file, which goes up when a reader of an older one would misread it.
 export const protocolReferenceVersion = 1
@@ -39,7 +40,8 @@ const textRoom = 80
 
 const text = (lines: readonly string[]): string[] => reflow(lines, textRoom)
 
-export function protocolReference(specs: Specs, lock: Lock): Obj {
+// baseline is the oldest Bifrost there is, so what came after it says so.
+export function protocolReference(specs: Specs, lock: Lock, baseline: Baseline): Obj {
   const capabilities: Obj = {}
   const operations: Obj = {}
   const permissions: Obj = {}
@@ -116,12 +118,13 @@ export function protocolReference(specs: Specs, lock: Lock): Obj {
       }
     }
     Object.assign(types, typeEntries(model, introduced, later))
+    const laterSignal = laterSignals(spec, lock, baseline)
     for (const [signal, form] of Object.entries(spec.signals)) {
       signals[signal] = {
         capability: name,
         since: introduced.signals?.[signal] ?? 1,
-        value: form as Json,
-        doc: text(spec.signalDocs[signal] ?? []),
+        value: signalValue(signal, form, laterSignal),
+        doc: text(signalDoc(spec, signal, laterSignal)),
       }
     }
   }
@@ -139,10 +142,23 @@ export function protocolReference(specs: Specs, lock: Lock): Obj {
   }
 }
 
+// What a signal hands a module, as its spec has it, with each key that came later marked optional
+// and with the revision that brought it, as an older Bifrost leaves it out.
+function signalValue(name: string, form: SignalForm, later: ReadonlyMap<string, number>): Json {
+  if (typeof form === 'string') return form
+  const keys = Object.entries(form).map(([key, inner]): [string, Json] => {
+    const since = later.get(`${name}.${key}`)
+    if (since === undefined) return [key, inner as Json]
+    const given = typeof inner === 'string' ? { type: inner } : inner
+    return [key, { ...given, optional: true, since }]
+  })
+  return Object.fromEntries(keys)
+}
+
 // reference/generated/protocol.json, for the framework's reference tool, with anything outside
 // ASCII as an escape, which JSON reads back as it was.
-export const protocolReferenceText = (specs: Specs, lock: Lock): string =>
-  `${JSON.stringify(protocolReference(specs, lock), null, 2)}\n`.replace(
+export const protocolReferenceText = (specs: Specs, lock: Lock, baseline: Baseline): string =>
+  `${JSON.stringify(protocolReference(specs, lock, baseline), null, 2)}\n`.replace(
     /[\x80-\uffff]/g,
     unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )

@@ -1,0 +1,19 @@
+{
+  "id": "kept-release",
+  "name": "Kept release",
+  "version": "1.0.0",
+  "framework": 1,
+  "requires": { "storage": 1 },
+  "panels": [{ "id": "main", "title": "Kept release", "icon": "check" }],
+  "permissions": [
+    { "id": "read-sessions", "reason": "Reads the sample's sessions." },
+    { "id": "read-usage", "reason": "Reads the sample's usage." },
+    { "id": "read-service-status", "reason": "Reads the sample's service status." },
+    { "id": "notify", "reason": "Sends a notification, which only goes to the log." },
+    { "id": "llm-jobs", "reason": "Runs a job, which the sample answers." },
+    { "id": "discuss", "reason": "Suggests a session, which only goes to the log." },
+    { "id": "slack-read", "reason": "Reads the sample's messages.", "optional": true },
+    { "id": "open-links", "reason": "Draws two links.", "optional": true }
+  ],
+  "suggests": { "model": "haiku", "dailyCap": 10 }
+}

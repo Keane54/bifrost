@@ -57,8 +57,8 @@ private func state(of folder: URL) async -> PublicationState? {
     return snapshot.state
 }
 
-// Records a later SDK could write. They're here with a type, as the compiler gives up on them inside
-// the Test macro.
+// Records a later SDK could write. They're here with a type, as the compiler gives up on them
+// inside the Test macro.
 private let laterRecords: [(String, String)] = [
     ("a key", String(record().dropLast()) + #","note":1}"#),
     ("a file", record().replacing(#""files":{"#, with: #""files":{"styles.css":"\#(hash("a"))","#)),

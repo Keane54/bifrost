@@ -52,6 +52,13 @@ function accessChanged(value: Json): boolean {
   return value.connection === true || value.chosen === true
 }
 
+// Whether an update is one to list the channels or look a name up again for: it names a channel, or
+// it says that what the module can read has changed, which is all that counts once a read has
+// ended. One that does neither is about a key a later Bifrost has added, and costs no call.
+function asksAgain(value: Json, stopped: boolean): boolean {
+  return accessChanged(value) || (!stopped && updatedChannels(value).length > 0)
+}
+
 // What useSlack holds, with the channel it's for, so a new channel never shows the last one's page,
 // even in the render before its load starts.
 type PageState = { channel: string | null; page: SlackPage | null } & CallState
@@ -69,8 +76,8 @@ type PageState = { channel: string | null; page: SlackPage | null } & CallState
  * A pending page fills in by itself once Bifrost has read it. After that nothing watches Slack, so
  * a new message only shows once something asks again: the user's Refresh, your `reload()` or
  * another module's read. Asking more than once a minute gets the same page back. For a thread, use
- * `useCall` with `bifrost.slack.thread`, and `reload()` on `update` while it's pending, as
- * `inspect guide slack` shows.
+ * `useCall` with `bifrost.slack.thread` and ask again while it's pending, as `inspect guide slack`
+ * shows.
  *
  * `slack-not-connected` means the user has to connect Slack in Settings > Modules, and
  * `channel-not-chosen` that they haven't ticked this channel. Those two and `not-allowed` clear
@@ -201,8 +208,8 @@ export function useSlack(
  * your `reload()`. `slack-not-connected` and `not-allowed` empty the list, and any other refusal
  * keeps it.
  */
-// The channels the user chose for the module, which load at first and again on every update, as
-// Bifrost sends one when the user changes the channels, and when the user presses Refresh. An
+// The channels the user chose for the module, which load at first, again on every update that
+// names a channel, as Bifrost sends one when the user changes them, and on the user's Refresh. An
 // access refusal clears them and a passing one keeps them. too-fast and too-many-calls never
 // reached the reader, and Bifrost answers too-fast while it waits its turn for the channels'
 // names, which sends no update, so the list asks again by itself after 10 seconds, six times at
@@ -257,7 +264,7 @@ export function useSlackChannels(): CallState & {
     load(false)
     const offRefresh = onSignal('refresh', () => load(false))
     const offUpdate = onSignal('update', value => {
-      if (!stopped || accessChanged(value)) load(false)
+      if (asksAgain(value, stopped)) load(false)
     })
     return () => {
       live = false
@@ -352,7 +359,7 @@ export function useSlackUser(id: string | null): string | null {
     look()
     const offRefresh = onSignal('refresh', look)
     const offUpdate = onSignal('update', value => {
-      if (!stopped || accessChanged(value)) look()
+      if (asksAgain(value, stopped)) look()
     })
     return () => {
       live = false

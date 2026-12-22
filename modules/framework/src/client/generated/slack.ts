@@ -5,7 +5,10 @@ import type { Json } from '../calls.ts'
 // Reads the public Slack channels the user chose for the module, through Bifrost's own connection,
 // so a module never holds a token.
 
-/** A public channel the user chose, by its id and its name without the #. */
+/**
+ * A public channel the user chose, by its id and its name without the #. A channel's id is only a
+ * name for it, so don't read anything into its first letter.
+ */
 export interface SlackChannel {
   readonly id: string
   readonly name: string

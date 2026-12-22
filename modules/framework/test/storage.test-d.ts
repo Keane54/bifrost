@@ -3,6 +3,7 @@
 // as any string and a count that starts at 0 as any number, and an object keeps its shape. A type
 // named in the call stays exactly as it's named. Every line marked to expect an error has to fail
 // the check, or the test it's in fails.
+import { useState } from 'react'
 import { expectTypeOf, test } from 'vitest'
 
 import type { Json } from '../src/index.ts'
@@ -73,14 +74,48 @@ test('aSaveSaysWhetherBifrostTookIt', async () => {
   expectTypeOf(all).toEqualTypeOf<boolean[]>()
 })
 
-// In 1.7.0 a save gave a Promise<void>, and a module that types the set function so still compiles.
-test('aSetFunctionTypedAs1Point7HadItStillCompiles', () => {
+// In 1.7.0 a save gave a Promise<void>, so a module's own functions can be declared to give one,
+// and a save still fits wherever 1.7.0's did.
+test('aSaveFitsWhereAPromiseOfNothingIsWanted', () => {
   const stored: [string, (value: string) => Promise<void>, unknown] = useStorage('note', '')
-  const [, save] = useStorage<string>('note', '')
-  const props: { readonly onSave: (value: string) => Promise<void> } = { onSave: save }
-  const press: () => void = () => save('pressed')
-  const wait = async (): Promise<void> => {
-    await save('waited')
+  const [note, save] = useStorage<string>('note', '')
+  function returned(value: string): Promise<void> {
+    return save(value.trim())
   }
-  expectTypeOf([stored, props, press, wait]).not.toBeAny()
+  async function returnedFromAsync(): Promise<void> {
+    return save('')
+  }
+  const either = (): Promise<void> => (note ? save('') : Promise.resolve())
+  const chained = (): Promise<void> => save('a').then(() => save('b'))
+  const props: {
+    readonly onSave: (value: string) => Promise<void>
+    readonly onChange: (value: string) => void | Promise<void>
+    readonly onPress: () => void
+  } = { onSave: save, onChange: value => save(value), onPress: () => save('pressed') }
+  expectTypeOf([stored, returned, returnedFromAsync, either, chained, props]).not.toBeAny()
+})
+
+// The boolean is there wherever nothing asks for less, however the save gets there.
+test('aSaveGivesABooleanWhereNothingAsksForLess', async () => {
+  const [, save] = useStorage('note', '')
+  const trimmed = (value: string) => save(value.trim())
+  expectTypeOf(await trimmed('a')).toEqualTypeOf<boolean>()
+  expectTypeOf(await save('a').catch(() => false)).toEqualTypeOf<boolean>()
+  expectTypeOf(await Promise.all(['a', 'b'].map(save))).toEqualTypeOf<boolean[]>()
+  expectTypeOf(await Promise.all([save('a'), save('b')])).toEqualTypeOf<[boolean, boolean]>()
+  const [shown, setShown] = useStorage('shown', false)
+  setShown(!shown && (await save('a')))
+  const typed: (value: string) => Promise<boolean> = save
+  const [, setDone] = useState<boolean | null>(null)
+  setDone(await save('a'))
+  // @ts-expect-error A save can be refused, so it's never only true.
+  const kept: Promise<true> = save('a')
+  // @ts-expect-error The same goes for one that's been awaited.
+  const taken: true = await save('a')
+  const [, setTaken] = useState<true | null>(null)
+  // @ts-expect-error And for a state that only holds true.
+  setTaken(await save('a'))
+  // @ts-expect-error A save never gives a string.
+  const text: Promise<string> = save('a')
+  expectTypeOf([typed, kept, taken, text]).not.toBeAny()
 })
