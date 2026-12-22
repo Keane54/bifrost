@@ -9,6 +9,7 @@ import BifrostFoundation
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import BifrostReviews
@@ -725,6 +726,8 @@ struct RequestRoundTests {
     struct DropDetails: DropTests {}
     @MainActor @Suite("a PR that closed, merged or can't be found", .serialized)
     struct Gone: DropTests {}
+    @MainActor @Suite("the look at the copy of a PR that went", .serialized)
+    struct Looks: DropTests {}
     @MainActor @Suite("edits of a person and the fix commit", .serialized)
     struct Edits {}
     @MainActor @Suite("proposals from a round", .serialized)
@@ -2967,7 +2970,7 @@ extension RequestRoundTests.Gone {
     }
 
     // A close stops the round that runs, and nothing else goes: the card of an earlier round, the
-    // session and the copy stay, and what the round wrote in the copy goes. After a reopen the
+    // session and the copy stay, with everything in it. After a reopen the
     // round's comment is work again.
     @Test func aCloseStopsTheRoundAndKeepsTheCards() async throws {
         let f = try await RequestFixture()
@@ -2977,8 +2980,6 @@ extension RequestRoundTests.Gone {
         try f.write("half.txt", "half\n")
         goes(f, "CLOSED")
         await leaveOut(f)
-        await f.parkWaitStarted()
-        f.deps.clock.advance(by: SessionActions.parkWait)
         await ended(round)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.round == nil && state.lastError == nil && state.held.isEmpty)
@@ -2986,7 +2987,7 @@ extension RequestRoundTests.Gone {
         #expect(try f.held("PRRT_1") == held)
         #expect(await f.heldRefs().count == 1)
         #expect(FileManager.default.fileExists(atPath: f.worktree))
-        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/half.txt"))
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/half.txt"))
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
         #expect(f.writes.isEmpty && f.store.state.queue.isEmpty)
         goes(f, "OPEN")
@@ -3009,8 +3010,6 @@ extension RequestRoundTests.Gone {
         #expect(local != f.head)
         goes(f, kind)
         await leaveOut(f)
-        await f.parkWaitStarted()
-        f.deps.clock.advance(by: SessionActions.parkWait)
         await ended(round)
         #expect(await f.worktreeHead() == local)
         #expect(f.store.state.prs[f.pr]?.round == nil && f.store.state.queue.isEmpty)
@@ -4379,6 +4378,127 @@ extension RequestRoundTests.Credit {
         #expect(
             await f.sourceGit(["log", "-1", "--format=%B", pushed.hex])
                 == "refactor: rename line 11\n\n" + CoAuthor(.standard).trailer)
+        await f.end()
+    }
+}
+
+// What Bifrost sees, and what can happen, while it looks at the copy of a PR that merged or closed.
+extension RequestRoundTests.Looks {
+    private func goes(_ f: RequestFixture, _ state: String) {
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(state))
+    }
+
+    // Run the step once: before or after the command number `at` that holds the word.
+    private func once(
+        _ runner: StepRunner, _ word: String, at: Int = 1, ended: Bool,
+        _ step: @escaping @MainActor @Sendable () async -> Void
+    ) {
+        let seen = Mutex(0)
+        runner.onCommand { arguments, done in
+            guard arguments.contains(word), done == ended,
+                seen.withLock({ $0 += 1; return $0 == at })
+            else { return }
+            await step()
+        }
+    }
+
+    private func commit(_ f: RequestFixture, _ path: String) async throws {
+        try await f.repos.setup(["add", path], in: f.worktree)
+        try await f.repos.setup(["commit", "-q", "-m", "local"], in: f.worktree)
+    }
+
+    // The round of the PR ended. A round that doesn't end fails the test here.
+    private func stopped(_ f: RequestFixture) async throws {
+        await waitUntil { f.store.state.prs[f.pr]?.round == nil }
+        try #require(f.store.state.prs[f.pr]?.round == nil)
+    }
+
+    private func keepsEverything(_ f: RequestFixture) {
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/src/a.swift"))
+        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
+    }
+
+    // The PR closes in the middle of a turn, and one more file arrives before the session has
+    // stopped. Nobody can tell the agent's files from yours, so both stay. After a reopen the next
+    // round doesn't reset them away either: the row asks what to do with them.
+    @Test func aCloseKeepsWhatTheStoppedRoundLeft() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("half.txt", "half\n")
+        let late = f.worktree + "/late.txt"
+        f.deps.calls.answerClaude { arguments in
+            if arguments.first == "stop" {
+                try? "late\n".write(toFile: late, atomically: false, encoding: .utf8)
+            }
+            return ExecResult(.exited(0))
+        }
+        goes(f, "CLOSED")
+        await leaveOut(f)
+        try await stopped(f)
+        await ended(round)
+        keepsEverything(f)
+        #expect(await f.repos.store.unknownChanges(f.pr) == ["half.txt", "late.txt"])
+        #expect(f.events.values.isEmpty)
+        await f.show(.idle)
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        goes(f, "OPEN")
+        await ended(try await f.poll())
+        #expect(f.store.state.prs[f.pr]?.waiting?.files == ["half.txt", "late.txt"])
+        #expect(FileManager.default.fileExists(atPath: late))
+        await f.end()
+    }
+
+    // A merge stops the round, but the stop fails or the process is still there after it, so the
+    // agent may go on writing. The copy stays, clean as it is, and so do the session and the cards.
+    @Test(arguments: ["fails", "runs"])
+    func aStopWithNoProofKeepsTheCopy(_ kind: String) async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        if kind == "fails" {
+            f.deps.calls.answerClaude { arguments in
+                ExecResult(.exited(arguments.first == "stop" ? 1 : 0))
+            }
+        } else {
+            f.deps.calls.answerAlive { _ in true }
+        }
+        goes(f, "MERGED")
+        await leaveOut(f)
+        if kind == "runs" {
+            await waitUntil {
+                f.deps.clock.nextDeadline?.offset
+                    == f.deps.clock.now.offset + SessionActions.deleteEndWait
+            }
+            f.deps.clock.advance(by: SessionActions.deleteEndWait)
+        }
+        try await stopped(f)
+        await ended(round)
+        keepsEverything(f)
+        #expect(f.events.values.isEmpty)
+        await f.end()
+    }
+
+    // A merge stops a round whose copy has a file that you saved. Bifrost can't tell it from the
+    // agent's, so the copy stays and the line names the file.
+    @Test func aMergeKeepsTheFilesOfAStoppedRound() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("mine.txt", "mine\n")
+        goes(f, "MERGED")
+        await leaveOut(f)
+        try await stopped(f)
+        await ended(round)
+        keepsEverything(f)
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.store.state.queue.isEmpty)
+        #expect(
+            f.events.values == [
+                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy in \(f.worktree), with 1 "
+                    + "change that isn't on GitHub: mine.txt."
+            ])
         await f.end()
     }
 }

@@ -509,9 +509,6 @@ package final class ReviewRounds {
         let ownCommit = hasCopy ? await hasOwnCommit(pr) : false
         let changed = hasCopy && !files.isEmpty ? await repos.changedPaths(pr) : []
         if unread || ownCommit || changed.map({ !$0.isDisjoint(with: files) }) ?? true {
-            if let kind = store.state.prs[pr]?.round?.kind, kind.isMine {
-                await closeRound(pr, kind)
-            }
             await dropCards(pr)
             if proposals > 0 { eventLine(Self.goneLine(pr, .merged, proposals: proposals)) }
             noteLeftOut(pr)
@@ -1004,9 +1001,14 @@ package final class ReviewRounds {
         case (.requestGone?, .review):
             await drop(pr)
         case (.requestGone?, .request), (.requestGone?, .conflict), (.requestGone?, .ci):
-            await dropMerged(pr)
-        case (.prClosed?, let kind):
-            await closeRound(pr, kind)
+            // With no proof that the session stopped, the agent can still write in the copy, so
+            // it stays, and the next poll looks again.
+            let ended = await endTurn(pr)
+            await clearRound(pr)
+            if ended { await dropMerged(pr) }
+        case (.prClosed?, _):
+            _ = await endTurn(pr)
+            await clearRound(pr)
         case (.clonesRemoved?, let kind):
             // A request round holds its items, and its click goes, as the clicks of the queue do.
             // A conflict round loses its click and its working mark: the clone of its merge went.
@@ -1058,14 +1060,21 @@ package final class ReviewRounds {
         }
     }
 
-    // The PR of the user closed while its round ran. The round ends with nothing posted and no
-    // failure: its items aren't held, and its conflict or its failed CI counts as not tried, so a
-    // PR that opens again gets the round again. The session stops, as Claude would go on with the
-    // turn in it, and stays with the copy and the cards (dropIfClosed ends those). A commit that a
-    // person made in the copy stays too, as the reset would move the copy off it.
-    private func closeRound(_ pr: PRKey, _ kind: PRSessionKind) async {
-        if store.state.prs[pr]?.round?.sessionID != nil { await sessions.stop(pr, .request) }
-        if await !hasOwnCommit(pr) { await resetStopped(pr, kind) }
+    // The PR of the user closed or merged while its round ran. The session stops first, as the
+    // agent goes on writing until then. What's in the copy stays, all of it, as a file that a
+    // person saved there during the round looks the same as one of the agent's. A PR that opens
+    // again shows them as changes to settle. True when the process of the session is gone.
+    private func endTurn(_ pr: PRKey) async -> Bool {
+        guard store.state.prs[pr]?.round?.sessionID != nil else { return true }
+        let ended = await sessions.end(pr)
+        repos.forgetLeftovers(pr)
+        return ended
+    }
+
+    // The round of a PR of the user that closed or merged ends with nothing posted and no failure:
+    // its items aren't held, and its conflict or its failed CI counts as not tried, so a PR that
+    // opens again gets the round again. The session, the copy and the cards are for dropIfClosed.
+    private func clearRound(_ pr: PRKey) async {
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
             guard var prState = state.prs[pr] else { return }

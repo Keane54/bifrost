@@ -1801,8 +1801,11 @@ doesn't keep it.
 
 Nothing goes while a session is in use, whatever GitHub says, and Bifrost looks again at the next
 read. A merge or a close does stop the PR's running or queued round, with nothing more posted. A PR
-that's open or not found keeps its round. If you made a commit in the copy while that round ran, the
-copy stays as it is.
+that's open or not found keeps its round. The session stops first, as the agent goes on writing
+until its process has gone, and if there's no proof of that within 15 seconds nothing is deleted.
+Whatever is in the copy then stays there, because a file you saved during the round looks the same as
+one of the agent's. A merged PR's copy stays with it, with the line above, and a PR that's reopened
+shows the files as changes that aren't on GitHub, for you to push or discard.
 
 Each deletion gets one line in the Event log, with the proposals that went: "Reviews: owner/repo#7
 was merged, so Bifrost deleted its copy and 2 proposals." There's no line when there was neither a

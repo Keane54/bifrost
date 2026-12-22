@@ -422,6 +422,10 @@ package final class RepoStore {
         known[pr] = record
     }
 
+    // A turn that something else stopped has no record: nobody can tell what the agent left from
+    // what a person saved in the meantime, so each change counts as a change of a person.
+    package func forgetLeftovers(_ pr: PRKey) { known[pr] = [:] }
+
     // The changes in the worktree of the PR that no round made, sorted: each changed path that
     // Bifrost does not know (markLeftovers, a reset), or whose file changed since then. None when
     // the worktree is not in its place. nil when git fails.

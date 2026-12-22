@@ -6,6 +6,9 @@
 package enum SessionCommand: Sendable, Equatable {
     case create(NewSessionSpec)
     case stop(String)
+    // Stop, and done only once the process of the session has gone, so nothing writes in its folder
+    // any more. Stop itself is done when claude stop worked.
+    case end(String)
     case resume(String)
     case resumeAll
     // Delete. confirmed is true only after the user accepted the confirmation. seen is the check

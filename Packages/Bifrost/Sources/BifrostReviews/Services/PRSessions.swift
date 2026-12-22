@@ -947,6 +947,28 @@ package final class PRSessions {
         }
     }
 
+    // Stop the request session of the PR and prove that its process went. False when the stop
+    // failed or took too long: the agent may still write in the copy then. With no row, a fresh
+    // poll of the active list has to show that no session runs.
+    package func end(_ pr: PRKey) async -> Bool {
+        guard ref(pr, .request) != nil else { return true }
+        if row(pr, .request) == nil {
+            guard case .applied = await registry.checkActive() else { return false }
+        }
+        guard let row = row(pr, .request) else { return true }
+        do throws(ActionRefusal) {
+            _ = try await actions.run(.end(row.sessionId))
+        } catch {
+            Self.logger.error(
+                """
+                Bifrost couldn't prove that the PR session of \(pr.text, privacy: .private) \
+                stopped. \(error.message, privacy: .private)
+                """)
+            return false
+        }
+        return true
+    }
+
     // Stop and delete the session of the PR and kind, then the registry forgets its name and
     // the state forgets the session. A session with no row has nothing to delete.
     package func remove(_ pr: PRKey, _ kind: PRSessionKind) async {
