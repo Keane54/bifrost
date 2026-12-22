@@ -144,6 +144,15 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         settings.withdraw()
     }
 
+    // True while there's something in the record that withdraw would take back, so it needs a stamp
+    // to vouch for it. A module with everything turned off still does when it keeps channels, hosts
+    // or job terms, as turning the permission back on gives those again.
+    var needsStamp: Bool {
+        var bare = self
+        bare.withdraw()
+        return bare != self
+    }
+
     // Drops the settings of every permission the user no longer has an answer about, which an
     // Allow leaves behind when its manifest doesn't ask for one any more.
     mutating func dropUnansweredSettings() {

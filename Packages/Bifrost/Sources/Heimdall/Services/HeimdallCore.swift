@@ -901,7 +901,7 @@ package final class HeimdallCore {
     ) {
         changes += 1
         guard before?.state != now?.state else { return }
-        // A channel or a lower cap leaves its permission on.
+        // A channel, a lower cap or another model leaves its permission on.
         let permissions = (now ?? before)?.permissions ?? []
         let on = !permissions.isEmpty && permissions.isSubset(of: record(id).grants.allowed)
         switch now?.state {
@@ -977,7 +977,7 @@ package final class HeimdallCore {
 }
 
 // The Event log's lines about something taken from a module: a permission, or, while the
-// permission itself is still on, a channel or part of its daily cap.
+// permission itself is still on, a channel, part of its daily cap or the model it had.
 private enum TakenText {
     static func unsaved(on: Bool, afterRestart: Bool) -> String {
         switch (on, afterRestart) {

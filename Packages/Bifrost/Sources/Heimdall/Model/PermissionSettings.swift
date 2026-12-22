@@ -27,8 +27,8 @@ extension PermissionSetting {
     var withdrawn: Self { Self() }
 }
 
-// How far a permission's settings let a module go: the channels, hosts or other targets they
-// name, and a number that's a limit, or nil while there's nothing to limit.
+// How far a permission's settings let a module go: the channels, hosts, model or other targets
+// they name, and a number that's a limit, or nil while there's nothing to limit.
 struct SettingReach: Sendable, Equatable {
     var targets: Set<String> = []
     var cap: Int?
@@ -84,7 +84,14 @@ struct JobSettings: PermissionSetting {
 
     var cap: Int { dailyCap ?? suggests?.dailyCap ?? CallLimits.standard.dailyCap }
 
-    func reach(on: Bool) -> SettingReach { SettingReach(cap: on ? cap : nil) }
+    // The model its jobs run on.
+    private var runsOn: ModelChoice { model ?? suggests?.model?.choice ?? .standard }
+
+    // The model is a target, so any change of it counts as leaving the module less than it had. A
+    // model costs what it costs whichever way it changes, as JobTerms.raises has it.
+    func reach(on: Bool) -> SettingReach {
+        on ? SettingReach(targets: [runsOn.rawValue], cap: cap) : SettingReach()
+    }
 
     // The cap the user picked, as an Allow drops one that's higher than its ask shows
     // (ModuleRecord.allowJobs).
