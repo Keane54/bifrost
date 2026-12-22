@@ -78,16 +78,27 @@ package struct PRComment: Sendable, Equatable {
     package var body: String
     package var createdAt: Date
     package var url: URL?
+    // When somebody last edited it, which only the full read asks for.
+    package var editedAt: Date?
+
+    // When it came to say what it says now.
+    package var changedAt: Date { max(createdAt, editedAt ?? createdAt) }
 }
 
 package struct PRThread: Sendable, Equatable {
     package var id: NodeID
-    package var isResolved: Bool
+    // What GitHub says about the conversation, or nil when the answer doesn't say.
+    package var resolved: Bool?
     package var path: String
     package var line: Int?
     // The review of the first comment of the thread.
     package var reviewID: NodeID?
     package var comments: [PRComment]
+    // True when the thread has comments that comments doesn't hold.
+    package var commentsCut = false
+
+    // A thread is open until GitHub says otherwise.
+    package var isResolved: Bool { resolved ?? false }
 }
 
 package struct PRReview: Sendable, Equatable {
@@ -99,6 +110,8 @@ package struct PRReview: Sendable, Equatable {
     package var submittedAt: Date?
     package var commit: String?
     package var url: URL?
+    // As PRComment.editedAt.
+    package var editedAt: Date?
 }
 
 // A review of the viewer, for the Approve button: its state, its commit and its time.

@@ -37,6 +37,7 @@ extension ReviewRounds {
         guard state.allowsAutoFix(config.autoFix) else { return }
         let fixFrom = state.fixFrom ?? state.turnedOnAt
         let baseline = Set(state.baseline)
+        let posted = Set(state.posted.map(\.id))
         let time = now()
         let keys = poll.mine.filter { pr in
             let prState = state.prs[pr.key] ?? PRState()
@@ -45,7 +46,8 @@ extension ReviewRounds {
                 && !state.queue.contains { $0.pr == pr.key && $0.kind.isMine }
                 && !waitsAfterReadFailure(pr.key, prState)
                 && WorkRule.startsRound(
-                    pr, prState, fixFrom: fixFrom, viewer: poll.viewer, baseline: baseline)
+                    pr, prState, fixFrom: fixFrom, viewer: poll.viewer, baseline: baseline,
+                    posted: posted)
         }.map(\.key)
         guard !keys.isEmpty else { return }
         var added: [PRKey] = []
@@ -100,6 +102,7 @@ extension ReviewRounds {
         let own = own
         ownRuns[pr] = Task {
             await own.run(pr)
+            if let head = CommitID(polled.headSHA) { await own.endWaiting(pr, head: head) }
             ownRuns[pr] = nil
             queue.wake()
         }
@@ -277,7 +280,7 @@ extension ReviewRounds {
     // the user's own option for choices, or I'll handle it. Each answer names an open question,
     // a text has from 1 to Question.maxAnswer characters after the trim, and a text only goes
     // to a card that takes an answer now (ProposalRules.takesAnswer), so a round or an Apply
-    // never loses it, and never to one whose thread the last poll shows resolved, which no round
+    // never loses it, and never to one whose thread is resolved (resolvedThreads), which no round
     // would take; else nothing changes and the result is false. An item that the user
     // handles is handled with the time of the question as its reply time, its sentFrom mark
     // waits for its next question (PRState.keptSentFrom), and the held ref of its change goes
@@ -292,9 +295,11 @@ extension ReviewRounds {
         var texts: [NodeID: String] = [:]
         let resolved = resolvedThreads(pr)
         for (id, answer) in answers {
-            guard let question = prState.questions[id], question.answer == nil else {
-                return false
-            }
+            // Clear also takes a quiet question that the user had answered.
+            guard let question = prState.questions[id],
+                question.answer == nil || (question.isQuiet && answer == .handleMyself),
+                !question.isQuiet || canClear(id, prState, pr)
+            else { return false }
             if case .text(let raw) = answer {
                 // A held CI fix only goes back through Ask for changes or Redo it (reworkCI).
                 guard id != CIHold.item else { return false }
@@ -308,11 +313,16 @@ extension ReviewRounds {
         let time = now()
         let queued = store.state.queue.contains { $0.pr == pr && $0.kind == .request }
         let applying = applyItems[pr] ?? []
+        let writing = isWriting(pr)
         var (dropped, refused): (Set<CommitID>, Bool) = ([], false)
         await store.update { state in
             guard var prState = state.prs[pr],
-                texts.keys.allSatisfy({
-                    ProposalRules.takesAnswer($0, in: prState, applying: applying)
+                answers.keys.allSatisfy({
+                    if texts[$0] != nil {
+                        return ProposalRules.takesAnswer($0, in: prState, applying: applying)
+                    }
+                    return prState.questions[$0]?.isQuiet != true
+                        || ProposalRules.canClear($0, in: prState, applying: applying)
                 })
             else {
                 refused = true
@@ -320,8 +330,19 @@ extension ReviewRounds {
             }
             for (id, answer) in answers {
                 guard let question = prState.questions[id] else { continue }
+                // Clear on a quiet card ends its kept Apply for good, so neither Try again nor a
+                // start sends it. Another card it was for keeps its proposal.
+                if answer == .handleMyself, question.isQuiet, !writing,
+                    ProposalRules.isKept(id, in: prState)
+                {
+                    prState.dropOutbox(now: time, hold: false)
+                    prState.lastError = nil
+                }
                 switch answer {
-                case .text: prState.questions[id]?.answer = texts[id]
+                case .text:
+                    prState.questions[id]?.answer = texts[id]
+                    // The user has seen what happened to the conversation, so this answer counts.
+                    prState.questions[id]?.thread = nil
                 case .handleMyself where id == CIHold.item:
                     // The user takes the failed CI of that head over, as I'll handle it on the CI
                     // card does, so no CI round starts on it. A fix that's out of date by now is
@@ -417,6 +438,7 @@ extension ReviewRounds {
             for id in items {
                 prState.questions[id]?.answer = answer
                 prState.questions[id]?.outOfDate = false
+                prState.questions[id]?.thread = nil
             }
             for id in left {
                 prState.keepSentFrom(id, now: time)
@@ -447,11 +469,37 @@ extension ReviewRounds {
         ProposalRules.takesAnswer(item, in: prState, applying: applyItems[pr] ?? [])
     }
 
-    // The threads of the PR that the last poll shows resolved. A thread the poll doesn't list
-    // counts as open. The panel reads it too, so a card on one offers no Ask for changes.
+    // The same for Clear, which also waits for whatever could be sending a kept Apply.
+    private func canClear(_ item: NodeID, _ prState: PRState, _ pr: PRKey) -> Bool {
+        if ProposalRules.isKept(item, in: prState), isWriting(pr) { return false }
+        return ProposalRules.canClear(item, in: prState, applying: applyItems[pr] ?? [])
+    }
+
+    private func isWriting(_ pr: PRKey) -> Bool {
+        store.state.prs[pr]?.round != nil || queue.runningJob(of: pr) != nil
+            || ownRuns[pr] != nil || applies[pr] != nil
+    }
+
+    // The threads of the PR that are resolved on GitHub: the ones the last poll shows, and the ones
+    // a question remembers, since the poll only lists the newest (Question.thread). The panel reads
+    // it too, so a card on one offers no Ask for changes.
     package func resolvedThreads(_ pr: PRKey) -> Set<NodeID> {
         let polled = answer()?.mine.first { $0.key == pr }
-        return Set(polled?.threads.filter(\.isResolved).map(\.id) ?? [])
+        let marked = (store.state.prs[pr]?.questions ?? [:]).filter {
+            $0.value.thread == .resolved || $0.value.thread == .broughtBack
+        }
+        return Set(polled?.threads.filter(\.isResolved).map(\.id) ?? []).union(marked.keys)
+    }
+
+    // The items of the PR whose conversations the last poll shows the user has answered since their
+    // round (ProposalRules.answered). Their cards say so and stay out of Apply all.
+    package func answeredThreads(_ pr: PRKey) -> Set<NodeID> {
+        guard let answer = answer(), let polled = answer.mine.first(where: { $0.key == pr }) else {
+            return []
+        }
+        return ProposalRules.answered(
+            polled.threads, store.state.prs[pr]?.questions ?? [:], viewer: answer.viewer,
+            posted: store.state.posted)
     }
 
     // Queue one request round of a PR of the user of the last poll that has no round and no
@@ -480,7 +528,8 @@ extension ReviewRounds {
             state.queue.append(QueueEntry(pr: pr, kind: .request, at: time))
         }
         changed()
-        queue.add(QueuedJob(pr: pr, kind: .request, since: time, trigger: trigger))
+        queue.add(
+            QueuedJob(pr: pr, kind: .request, since: time, trigger: trigger, isClick: true))
     }
 
     // MARK: - The jobs
@@ -531,7 +580,7 @@ extension ReviewRounds {
             parts: RequestRound.Parts(
                 store: store, github: github, repos: repos, setup: setup, sessions: sessions,
                 writes: writes, own: own, skills: skills, userHome: userHome, now: now),
-            trigger: job.trigger ?? Self.requestTrigger(store.state.prs[pr]),
+            trigger: job.trigger ?? Self.requestTrigger(store.state.prs[pr]), isClick: job.isClick,
             model: config.requestModel, signed: config.signedCommits, coAuthor: config.coAuthor,
             autoFix: { [weak self] in self?.config.autoFix ?? false },
             hooks: roundHooks(pr),
@@ -652,15 +701,15 @@ extension ReviewRounds {
     }
 
     // The ticket proposals of the PR whose texts Bifrost still needs, oldest first: no texts yet,
-    // no failed read, and a field the board can edit now. A field that can't be edited is left
-    // alone, so its card points at Settings, and a later read takes it once it's set up.
+    // no failed read, not quiet, and a field the board can edit now. A field that can't be edited
+    // is left alone, so its card points at Settings, and a later read takes it once it's set up.
     static func ticketsToPrepare(_ prState: PRState?, board: any TicketBoard)
         -> [(id: NodeID, edit: TicketEdit)]
     {
         var waiting: [(id: NodeID, edit: TicketEdit, at: Date)] = []
         for (id, question) in prState?.questions ?? [:] {
             guard case .ticket(let edit) = question.ask, edit.texts == nil, !edit.prepareFailed,
-                board.canEdit(edit.field)
+                !question.isQuiet, board.canEdit(edit.field)
             else { continue }
             waiting.append((id, edit, question.at))
         }

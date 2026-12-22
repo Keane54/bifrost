@@ -142,6 +142,61 @@ struct RequestQueriesTests {
         #expect(full.request(of: try ReviewData.node("IC_gone")) == nil)
     }
 
+    // The full read has when a thread's comment, a PR comment and a review were last edited, and
+    // the round has read them as of then. The small read before a write doesn't ask.
+    @Test func theFullReadHasTheTimeOfAnEdit() async throws {
+        let edited = "2026-11-12T09:30:00Z"
+        func edit(_ name: String, _ list: String, _ change: (inout [String: Any]) -> Void) throws
+            -> Data
+        {
+            try FixtureFiles.edited(name) { root in
+                var data = root["data"] as? [String: Any] ?? [:]
+                var repository = data["repository"] as? [String: Any] ?? [:]
+                var pull = repository["pullRequest"] as? [String: Any] ?? [:]
+                var page = pull[list] as? [String: Any] ?? [:]
+                var nodes = page["nodes"] as? [[String: Any]] ?? []
+                for index in nodes.indices { change(&nodes[index]) }
+                page["nodes"] = nodes
+                pull[list] = page
+                repository["pullRequest"] = pull
+                data["repository"] = repository
+                root["data"] = data
+            }
+        }
+        let github = AnsweringGitHub(pages: [
+            RequestQueries.contextName: [
+                try edit("request-context-1", "reviews") { $0["lastEditedAt"] = edited }
+            ],
+            RequestQueries.threadsName: [
+                try edit("request-threads-1", "reviewThreads") { thread in
+                    var comments = thread["comments"] as? [String: Any] ?? [:]
+                    var nodes = comments["nodes"] as? [[String: Any]] ?? []
+                    if !nodes.isEmpty { nodes[0]["lastEditedAt"] = edited }
+                    comments["nodes"] = nodes
+                    thread["comments"] = comments
+                },
+                try FixtureFiles.data("request-threads-2"),
+            ],
+            RequestQueries.threadCommentsName: [try FixtureFiles.data("thread-comments-1")],
+            RequestQueries.commentsName: [
+                try edit("request-comments-1", "comments") { $0["lastEditedAt"] = edited }
+            ],
+        ])
+        let full = try await RequestQueries.full(
+            try ReviewData.pr("owner-a/repo-a#9"), client: GitHubClient(access: github))
+        let time = try Date(edited, strategy: .iso8601)
+        for id in ["PRRT_user-a1", "PRR_user-a1", "IC_member1"] {
+            #expect(full.times(of: try ReviewData.node(id)).first == time)
+        }
+        for text in [
+            RequestQueries.contextText, RequestQueries.threadsText,
+            RequestQueries.threadCommentsText, RequestQueries.commentsText,
+        ] {
+            #expect(text.contains("lastEditedAt"))
+        }
+        #expect(!RequestQueries.stateInThreadText.contains("lastEditedAt"))
+    }
+
     // A list stops after 10 pages, and a list with more items but no cursor stops too: either
     // way the read is cut.
     @Test func aListOfMoreThanTenPagesIsCut() async throws {
@@ -177,6 +232,39 @@ struct RequestQueriesTests {
         }
         let cut = try await RequestQueries.full(pr, client: GitHubClient(access: noCursor))
         #expect(cut.truncated && noCursor.queries.count == 3)
+    }
+
+    // A list that's missing, or has an entry or its page info missing, isn't a short list. Taken
+    // for one, a conversation would look deleted and a write would go on the strength of it.
+    @Test(arguments: WritesData.Lacking.allCases)
+    func aPageWithAPartMissingIsABadAnswer(_ lacking: WritesData.Lacking) async throws {
+        let github = WritesData.github(head: try ReviewData.commit(), threads: [])
+        github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1")], lacking: lacking))
+        await #expect(throws: GitHubError.badAnswer) {
+            _ = try await RequestQueries.full(
+                try ReviewData.pr(), client: GitHubClient(access: github))
+        }
+    }
+
+    // The same for the first page: the reviews, the decisions, the people asked, the user's draft
+    // and whether the PR comes from a fork.
+    @Test(arguments: [
+        "reviews", "latestOpinionatedReviews", "reviewRequests", "pending", "isCrossRepository",
+        "comments",
+    ])
+    func aMissingListOfThePRIsABadAnswer(_ key: String) async throws {
+        let github = WritesData.github(head: try ReviewData.commit(), threads: [])
+        let name = key == "comments" ? RequestQueries.commentsName : RequestQueries.contextName
+        let whole = try #require(github.answers[name]).get()
+        let text = String(decoding: whole, as: UTF8.self)
+        #expect(text.contains("\"\(key)\""))
+        github.answers[name] = .success(
+            Data(text.replacingOccurrences(of: "\"\(key)\"", with: "\"gone\"").utf8))
+        await #expect(throws: GitHubError.badAnswer) {
+            _ = try await RequestQueries.full(
+                try ReviewData.pr(), client: GitHubClient(access: github))
+        }
     }
 
     // The long threads share what is left of 200 calls after the main lists, so a busy PR costs
