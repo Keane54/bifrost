@@ -167,8 +167,9 @@ package struct SlackChannel: Sendable, Equatable {
     }
 }
 
-// One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is null for a
-// message with no user, and threadTs is null outside a thread.
+// One message. text is in Slack's markup, cleaned and cut at 4,000 units, and it's empty for a
+// message that's only a file. user is null for a message with no user, and threadTs is null outside
+// a thread.
 package struct SlackMessage: Sendable, Equatable {
     package let ts: String
     package let user: String?

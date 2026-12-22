@@ -91,7 +91,9 @@ export function fieldRow(field: Fields, full = true): string {
   const values = strings(field.values)
   const which = values.length === 0 ? '' : `, ${listed(values, 'or')}`
   const name = `${String(field.name)}${field.optional === true ? '?' : ''}`
-  return `${name}: ${String(field.type)}${which}${full ? noted(field) : ''}`
+  const said = [String(field.type), ...bounds(field)]
+  if (typeof field.unit === 'string') said.push(field.unit)
+  return `${name}: ${said.join(', ')}${which}${full ? noted(field) : ''}`
 }
 
 function targetText(target: Fields): string {

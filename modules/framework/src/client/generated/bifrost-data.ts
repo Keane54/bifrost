@@ -20,6 +20,7 @@ export interface Session {
  */
 export interface UsageWindow {
   readonly usedPercent: number
+  /** In milliseconds since 1970. */
   readonly resetsAt: number | null
 }
 
@@ -29,6 +30,7 @@ export interface UsageWindow {
  */
 export interface Usage {
   readonly source: UsageSource
+  /** In milliseconds since 1970. */
   readonly updatedAt: number
   readonly fiveHour: UsageWindow | null
   readonly sevenDay: UsageWindow | null
@@ -39,6 +41,7 @@ export interface Incident {
   readonly name: string
   readonly impact: ServiceLevel
   readonly status: string
+  /** In milliseconds since 1970. */
   readonly startedAt: number | null
 }
 
@@ -50,7 +53,9 @@ export interface ServiceStatus {
   readonly id: string
   readonly name: string
   readonly level: ServiceLevel
+  /** In milliseconds since 1970. */
   readonly since: number | null
+  /** In milliseconds since 1970. */
   readonly checkedAt: number | null
   readonly incidents: Incident[]
 }

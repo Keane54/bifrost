@@ -941,7 +941,8 @@
           "name": "savedAt",
           "type": "number",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         },
         {
           "name": "pinned",
@@ -1142,7 +1143,8 @@
           "name": "fetchedAt",
           "type": "number | null",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         },
         {
           "name": "pending",
@@ -1192,7 +1194,8 @@
           "name": "movedAt",
           "type": "number | null",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         }
       ]
     }

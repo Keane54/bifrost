@@ -34,8 +34,8 @@ function reference(specs: Specs, lock: Lock, releases: Releases) {
 const fixture = () => reference(loadSpecs(good), lockIn(good), loadReleases(good))
 const whole = () => reference(loadSpecs(real), lockIn(real), loadReleases(real))
 
-// What an author has to know to write the call's sample: where it goes, its shape, with what a map is
-// keyed by, and a short value that passes. A list in the example has one item.
+// What an author has to know to write the call's sample: where it goes, its shape, with what a map
+// is keyed by, and a short value that passes. A list in the example has one item.
 test('aSampleSaysItsShapeAndGivesAnExample', () => {
   const { operations } = whole()
   const samples = Object.values(operations as Record<string, { sample: Json }>)
@@ -59,6 +59,17 @@ test('aSampleSaysItsShapeAndGivesAnExample', () => {
   assert.equal(operations['bifrost.slack.user'].sample.takes, 'string for each user')
   assert.equal(operations['bifrost.sessions'].sample.takes, 'Session[]')
   assert.equal(operations['bifrost.sessions'].sample.example.length, 1)
+})
+
+test('aTimeSaysItsUnitAndASignalSaysWhoseItIs', () => {
+  const { signals, types } = whole()
+  type Field = { name: string; unit?: string }
+  const units = Object.values(types as Record<string, { fields?: Field[] }>)
+    .flatMap(({ fields = [] }) => fields)
+    .filter(field => /At$|^since$/.test(field.name))
+  assert.equal(units.length, 6)
+  for (const { name, unit } of units) assert.equal(unit, 'milliseconds since 1970', name)
+  assert.deepEqual([signals.panels.capability, signals.refresh.capability], ['ui', 'ui'])
 })
 
 test('anOperationHoldsWhatItsSpecSays', () => {

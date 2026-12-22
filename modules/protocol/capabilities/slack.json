@@ -28,8 +28,9 @@
       "fields": { "id": "channel", "name": { "kept": 80, "trim": true } }
     },
     "SlackMessage": {
-      "doc": ["One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is",
-              "null for a message with no user, and threadTs is null outside a thread."],
+      "doc": ["One message. text is in Slack's markup, cleaned and cut at 4,000 units, and it's",
+              "empty for a message that's only a file. user is null for a message with no user,",
+              "and threadTs is null outside a thread."],
       "fields": { "ts": "ts", "user": { "nullable": "user" },
                   "text": { "kept": 4000, "lines": true, "ellipsis": true },
                   "threadTs": { "nullable": "ts" }, "replies": { "int": [0, 1000000] },

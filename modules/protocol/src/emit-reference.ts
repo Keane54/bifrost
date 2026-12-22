@@ -9,7 +9,7 @@
 // Text is a list of lines, as the specs' own docs are, because a JSON string can't wrap at the
 // repo's 100 columns. Whoever reads them joins them with a space.
 import { limitText } from './emit-docs.ts'
-import { sampleEntry, tsType } from './emit-ts.ts'
+import { sampleEntry, timeUnit, tsType } from './emit-ts.ts'
 import { reflow } from './layout.ts'
 import type { Lock } from './lock.ts'
 import { generatedBy } from './lock.ts'
@@ -118,6 +118,7 @@ export function protocolReference(specs: Specs, lock: Lock): Obj {
     Object.assign(types, typeEntries(model, introduced, later))
     for (const [signal, form] of Object.entries(spec.signals)) {
       signals[signal] = {
+        capability: name,
         since: introduced.signals?.[signal] ?? 1,
         value: form as Json,
         doc: text(spec.signalDocs[signal] ?? []),
@@ -269,6 +270,8 @@ function rules(model: CapabilityModel, form: Form): Obj {
     }
     case 'nullable':
       return rules(model, form.inner)
+    case 'time':
+      return { unit: timeUnit }
     default:
       return {}
   }

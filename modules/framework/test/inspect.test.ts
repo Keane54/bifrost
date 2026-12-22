@@ -216,10 +216,23 @@ test('everyEntryHasACardInTextAndJSON', () => {
       assert.equal(code, 0, id)
       assert.equal(json.entry.id, id)
       assert.ok(text.startsWith(`${id}  ${entry.kind}`), text)
+      assert.doesNotMatch(text.split('\n')[0] ?? '', /undefined|null/)
       // It holds the whole doc of anything but a call, so this is what keeps a doc short.
       if (full === '') assert.ok(text.split('\n').length <= 34, `${id}\n${text}`)
     }
   }
+})
+
+test('aFieldSaysItsUnitAndItsRange', () => {
+  const { text } = ask('type.UsageWindow')
+  assert.match(text, /usedPercent: number, 0 to 100$/m)
+  assert.match(text, /resetsAt: number \| null, milliseconds since 1970$/m)
+  assert.match(ask('type.Usage').text, /updatedAt: number, milliseconds since 1970$/m)
+  // What useSlack's messages have for one that's only a picture.
+  assert.match(
+    ask('type.SlackMessage').text,
+    /empty\s+for\s+a\s+message\s+that's\s+only\s+a\s+file/,
+  )
 })
 
 test('namesAreFoundHoweverTheyAreWritten', () => {

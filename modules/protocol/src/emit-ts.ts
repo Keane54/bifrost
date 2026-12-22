@@ -194,6 +194,11 @@ export function tsType(form: Form, call?: CallModel): string {
   }
 }
 
+// What every time a call answers is counted in, as Date.now() and new Date() have it.
+export const timeUnit = 'milliseconds since 1970'
+const isTime = (form: Form): boolean =>
+  form.kind === 'time' || (form.kind === 'nullable' && isTime(form.inner))
+
 // What sample-data.json gives the call: the key it's under, the type and the words for its shape
 // when the spec gives one, and an example of it. The refusal of a wrong sample and the call's card
 // both show the words and the example.
@@ -507,11 +512,12 @@ function interfaceLines(
     `export interface ${type.name} {`,
     ...type.fields.flatMap(({ name, form }) => {
       const since = later.get(name)
-      if (since === undefined) return [`  readonly ${name}: ${tsType(form)}`]
-      return [
-        ...docComment([`Since ${capability} ${since}, so an older Bifrost leaves it out.`], '  '),
-        `  readonly ${name}?: ${tsType(form)}`,
-      ]
+      const unit = isTime(form) ? [`In ${timeUnit}.`] : []
+      if (since === undefined) {
+        return [...docComment(unit, '  '), `  readonly ${name}: ${tsType(form)}`]
+      }
+      const from = `Since ${capability} ${since}, so an older Bifrost leaves it out.`
+      return [...docComment([...unit, from], '  '), `  readonly ${name}?: ${tsType(form)}`]
     }),
     '}',
   ]

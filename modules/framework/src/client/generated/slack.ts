@@ -12,8 +12,9 @@ export interface SlackChannel {
 }
 
 /**
- * One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is null for a
- * message with no user, and threadTs is null outside a thread.
+ * One message. text is in Slack's markup, cleaned and cut at 4,000 units, and it's empty for a
+ * message that's only a file. user is null for a message with no user, and threadTs is null outside
+ * a thread.
  */
 export interface SlackMessage {
   readonly ts: string
@@ -30,6 +31,7 @@ export interface SlackMessage {
  */
 export interface SlackPage {
   readonly messages: SlackMessage[]
+  /** In milliseconds since 1970. */
   readonly fetchedAt: number | null
   readonly pending: boolean
 }

@@ -1250,7 +1250,8 @@
           "name": "resetsAt",
           "type": "number | null",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         }
       ]
     },
@@ -1276,7 +1277,8 @@
           "name": "updatedAt",
           "type": "number",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         },
         {
           "name": "fiveHour",
@@ -1329,7 +1331,8 @@
           "name": "startedAt",
           "type": "number | null",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         }
       ]
     },
@@ -1371,13 +1374,15 @@
           "name": "since",
           "type": "number | null",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         },
         {
           "name": "checkedAt",
           "type": "number | null",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         },
         {
           "name": "incidents",
@@ -1520,8 +1525,9 @@
     "SlackMessage": {
       "capability": "slack",
       "doc": [
-        "One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is",
-        "null for a message with no user, and threadTs is null outside a thread."
+        "One message. text is in Slack's markup, cleaned and cut at 4,000 units, and it's",
+        "empty for a message that's only a file. user is null for a message with no user,",
+        "and threadTs is null outside a thread."
       ],
       "fields": [
         {
@@ -1589,7 +1595,8 @@
           "name": "fetchedAt",
           "type": "number | null",
           "since": 1,
-          "later": false
+          "later": false,
+          "unit": "milliseconds since 1970"
         },
         {
           "name": "pending",
@@ -1624,6 +1631,7 @@
   },
   "signals": {
     "refresh": {
+      "capability": "ui",
       "since": 1,
       "value": "null",
       "doc": [
@@ -1631,6 +1639,7 @@
       ]
     },
     "panels": {
+      "capability": "ui",
       "since": 1,
       "value": {
         "list": "string"
@@ -1642,6 +1651,7 @@
       ]
     },
     "focus": {
+      "capability": "ui",
       "since": 1,
       "value": "string",
       "doc": [
@@ -1650,6 +1660,7 @@
       ]
     },
     "update": {
+      "capability": "ui",
       "since": 1,
       "value": {
         "slack": {

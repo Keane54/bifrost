@@ -9,7 +9,8 @@ export interface SampleShape {
 }
 
 export function sampleSays({ under, takes, example }: SampleShape): string {
-  return `${under} takes ${takes === undefined ? 'a value' : `${takes},`} such as ${spaced(example)}`
+  const what = takes === undefined ? 'a value' : `${takes},`
+  return `${under} takes ${what} such as ${spaced(example)}`
 }
 
 // JSON on one line, spaced as people write it so there's somewhere to wrap it.
