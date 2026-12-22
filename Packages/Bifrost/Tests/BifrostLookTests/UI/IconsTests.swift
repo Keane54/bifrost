@@ -8,7 +8,7 @@ import Testing
 // Bifrost menu, the Selected Item panel and the Reviews panel: the lucide icon of each panel kind,
 // the ellipsis of the Panel menu, the layout grid, the mic, the two glyphs of a row icon, the copy
 // and close buttons of Show Info, the check mark and the submenu arrow of a menu, the lock glyph of
-// a locked frame, the action buttons of the Selected Item panel, and the
+// a locked frame, the action buttons of the Selected Item panel, the notice of extra usage, and the
 // loader of an approval of a Reviews row.
 
 // True when the image has a pixel that is not transparent.
@@ -39,7 +39,7 @@ struct IconsTests {
     init() { UITestApp.prepare() }
 
     @Test func eachIconLoadsAsATemplateImage() {
-        #expect(IconName.allCases.count == 44)
+        #expect(IconName.allCases.count == 45)
         for name in IconName.allCases {
             let image = Icons.image(name)
             #expect(image.isTemplate, "\(name)")
@@ -101,7 +101,7 @@ struct IconsTests {
     // the drag handle and the arrow of the Tab picker of the Overview, the New Overview button of
     // the side bar, the copy and close buttons of Show Info, the check mark and the submenu arrow
     // of the Bifrost menu, the New session and the Resume all buttons of the side bar, then the
-    // action buttons of the Selected Item panel, then the page button of
+    // action buttons of the Selected Item panel, the notice of extra usage, then the page button of
     // Service status, the Refresh button of the Reviews panel and the loader of an approval.
     @Test func theNamesAreTheLucideFileNames() {
         #expect(
@@ -113,7 +113,8 @@ struct IconsTests {
                 "lock-glyph", "mic", "hexagon", "square-terminal", "plus", "grip-vertical",
                 "chevron-down", "list-plus", "copy", "x", "check", "chevron-right",
                 "square-plus", "rotate-ccw", "shrink", "arrow-right-left", "hand", "app-window",
-                "slash", "power", "eye-off", "external-link", "refresh-cw", "loader",
+                "slash", "power", "eye-off", "circle-alert", "external-link", "refresh-cw",
+                "loader",
             ])
     }
 }
