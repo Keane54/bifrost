@@ -26,12 +26,17 @@ instead.
 ## Or require it
 
 ```sh
-pnpm exec bifrost-module fix --require slack@3 --dry-run
+pnpm exec bifrost-module fix --require slack@1 --dry-run
 ```
 
-That shows the change to `requires` in the manifest and what the check would find afterwards, and
-`--apply` makes it. The call is always there after that, but a Bifrost older than that won't start
-the module, so only do it when the module makes no sense without the call.
+```text
+Every Bifrost that runs modules has Slack 1.
+```
+
+That's the answer for everything there is so far. For a later revision it shows the change to
+`requires` in the manifest and what the check would find afterwards, and `--apply` makes it. The
+call is always there after that, but a Bifrost older than that won't start the module, so only do it
+when the module makes no sense without the call.
 
 A script or an agent can apply exactly what it previewed: `--dry-run --json` gives a `planId`, and
 `--apply --plan <planId>` refuses if anything it rests on has changed since. A build never changes

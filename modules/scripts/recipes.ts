@@ -36,10 +36,7 @@ export async function checkRecipe(recipe: string): Promise<void> {
   const name = basename(recipe)
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-recipe-')))
   try {
-    const { folder } = await scaffold({ folder: join(temp, name), framework: 'workspace' })
-    for (const each of ['src', 'test']) rmSync(join(folder, each), { recursive: true })
-    cpSync(recipe, folder, { recursive: true })
-    linkPackages(folder)
+    const folder = await moduleFrom(recipe, join(temp, name))
     await run(name, ['build'], folder)
     const results = join(temp, 'results.json')
     await run(name, ['test', '--reporter=json', `--outputFile=${results}`], folder)
@@ -52,6 +49,15 @@ export async function checkRecipe(recipe: string): Promise<void> {
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }
+}
+
+// The recipe as a module of its own in the folder, which is new, and the folder's full path.
+export async function moduleFrom(recipe: string, to: string): Promise<string> {
+  const { folder } = await scaffold({ folder: to, framework: 'workspace' })
+  for (const each of ['src', 'test']) rmSync(join(folder, each), { recursive: true })
+  cpSync(recipe, folder, { recursive: true })
+  linkPackages(folder)
+  return folder
 }
 
 // Every package the module's package.json names, from wherever the workspace has it.
