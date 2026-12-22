@@ -26,12 +26,12 @@ import type { Json } from '../client/calls.ts'
 import type { CatalogueInventory } from '../client/generated/catalogue.ts'
 import type { SignalName } from '../client/signals.ts'
 import type { Op } from '../renderer/tree.ts'
-import { channelOf, parseCall } from './call-args.ts'
+import { channelOf, readCall } from './call-args.ts'
 import { BatchChecker } from './check-batch.ts'
 import { hostInventory } from './generated/index.ts'
 import { checkCall, isWellFormed, prelude } from './host.ts'
 import type { PlayedHost } from './inventory.ts'
-import { incompatibleLine, playedHost, unknownTo, unmetOf } from './inventory.ts'
+import { answerHost, incompatibleLine, playedHost, unknownTo, unmetOf } from './inventory.ts'
 import type { Shown, ShownNode } from './replay.ts'
 import { replay } from './replay.ts'
 import type { Answer, AnswerContext } from './sample.ts'
@@ -41,6 +41,7 @@ export type { Json } from '../client/calls.ts'
 export type { SignalName } from '../client/signals.ts'
 export type { Op } from '../renderer/tree.ts'
 export { BatchChecker } from './check-batch.ts'
+export type { AnswerHost } from './inventory.ts'
 export { inventoryAt } from './inventory.ts'
 export type { Shown, ShownNode } from './replay.ts'
 export { replay } from './replay.ts'
@@ -74,10 +75,12 @@ export interface RunOptions {
   // The Bifrost the run plays, by the inventory its code line hands the module on
   // __bifrostEnvironment. Left out, it's the framework's own, and inventoryAt makes an older one.
   // That Bifrost answers only the calls its inventory lists, so any other gets unknown-call and an
-  // arg key it doesn't list for the call gets bad-input, and a module whose requires it can't
-  // meet, or that needs a permission it doesn't know, never starts: logs holds the line Bifrost's
-  // Event log gets, and none of the module's code runs. An optional permission it doesn't know
-  // doesn't stop the module. A listed call the framework doesn't know goes to the answer unchecked.
+  // arg key it doesn't list for the call gets bad-input, as does an arg over that Bifrost's own
+  // limit, though one it takes above this framework's still gets bad-input here. A module whose
+  // requires it can't meet, or that needs a permission it doesn't know, never starts: logs holds
+  // the line Bifrost's Event log gets, and none of the module's code runs. An optional permission
+  // it doesn't know doesn't stop the module. A listed call the framework doesn't know goes to the
+  // answer unchecked.
   //
   // 'none' plays a Bifrost from before the inventory: the module gets none and every call the
   // framework knows is answered, but that Bifrost doesn't know the requires key either, or optional
@@ -158,7 +161,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   const host = inventory === 'none' ? null : playedHost(inventory)
   // Why that Bifrost wouldn't start the module, when it wouldn't.
   const unstarted = whyNotStarted(options.manifest, permissions, inventory, host)
-  const checker = new BatchChecker(panels)
+  const about = answerHost(inventory, host)
+  const checker = new BatchChecker(panels, about.limits)
   const batches: Op[][] = []
   // The batches Heimdall took, which are what it shows.
   const taken: Op[][] = []
@@ -178,7 +182,11 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     activity += 1
   }
   const chosen = options.slackChannels === undefined ? undefined : [...options.slackChannels]
-  const context: AnswerContext = chosen === undefined ? { log } : { log, slackChannels: chosen }
+  const context: AnswerContext = {
+    log,
+    host: about,
+    ...(chosen === undefined ? {} : { slackChannels: chosen }),
+  }
 
   // Whatever the module throws back into the host is logged, as the host's exception handler does.
   const deliver = (run: () => void) => {
@@ -236,13 +244,13 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   // the router's order: a name it doesn't know, then a permission the user hasn't allowed,
   // then args in the wrong shape, then a Slack channel the run doesn't name as chosen. The names
   // Bifrost knows are the ones its inventory lists, and the args it takes for each are the keys
-  // listed for it, as well as what the framework's own parse takes. An answer that throws without
-  // a code turns the call down as call-failed, with what it threw as the message, and one that
-  // can't be sent as JSON is bad-answer.
+  // listed for it, as well as what the framework's own parse takes within that Bifrost's limits. An
+  // answer that throws without a code turns the call down as call-failed, with what it threw as the
+  // message, and one that can't be sent as JSON is bad-answer.
   const answerCall = async (id: number, name: string, args: Json) => {
     await new Promise(resolve => setImmediate(resolve))
     let outcome: object
-    const parsed = parseCall(name, args)
+    const parsed = readCall(name, args, about.limits)
     const takes = host?.calls.get(name)
     const known = host === null ? parsed !== 'unknown-call' : takes !== undefined
     const needs = permissionFor(name)

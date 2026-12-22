@@ -7,9 +7,11 @@
 // Incompatibility.logLine). A test holds them to the case table the Swift reads too.
 import type { RequestedPermission } from '../build/manifest.ts'
 import { byCodePoint, printableID } from '../build/manifest.ts'
-import type { CapabilityName } from '../client/generated/baseline.ts'
+import type { CapabilityName, ClientLimits } from '../client/generated/baseline.ts'
+import { baseline } from '../client/generated/baseline.ts'
 import type { Catalogue, CatalogueInventory } from '../client/generated/catalogue.ts'
 import { catalogue } from '../client/generated/catalogue.ts'
+import { readLimits } from '../client/support.ts'
 
 // The revision of each capability a host has. A capability left out is one it doesn't have.
 export type Revisions<Name extends string = string> = { readonly [name in Name]?: number }
@@ -103,6 +105,24 @@ export function playedHost(inventory: unknown): PlayedHost | null {
     }
   }
   return { calls, revisions }
+}
+
+// What an answer can go by to answer as the Bifrost a run plays would: its revision of a
+// capability, or undefined when it doesn't have it, and the limits it keeps.
+export interface AnswerHost {
+  revision(capability: string): number | undefined
+  readonly limits: ClientLimits
+}
+
+// That for the inventory a run hands its module, with what playedHost made of it. One with nothing
+// to go by has the baseline's revisions and limits, and a limit it doesn't give is the baseline's,
+// both as the module's own client takes them.
+export function answerHost(inventory: unknown, host: PlayedHost | null): AnswerHost {
+  return Object.freeze({
+    revision: (capability: string) =>
+      host === null ? baseline[capability]?.revision : host.revisions.get(capability),
+    limits: readLimits({ inventory }),
+  })
 }
 
 // A requirement the host can't meet (UnmetRequirement): the capability as the manifest names it,

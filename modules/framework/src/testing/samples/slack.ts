@@ -20,43 +20,51 @@ export function threadKey(channel: string, ts: string): string {
   return `${channel}/${ts}`
 }
 
+type SlackCheck = (
+  key: string,
+  value: unknown,
+  revision?: number,
+) => { readonly value: unknown } | null
+
 // The answers of one run: the channels the sample lists, as ids, and the answer to a call for the
 // channels the user chose, or undefined when the sample has none for it, which the caller turns
-// down with no-sample-data.
+// down with no-sample-data. The answer is as the revision of Slack given has it, or the newest with
+// none, and the generated check doesn't read the revision until an answer has a later field.
 export function slackSampleAnswers(calls: { readonly [key: string]: unknown }): {
   readonly channels: readonly string[] | null
-  answer(call: SlackParsedCall, chosen: readonly string[]): Json | undefined
+  answer(call: SlackParsedCall, chosen: readonly string[], revision?: number): Json | undefined
 } {
   // The sample's answer to the call as Bifrost reads it, or null when it has none.
-  const read = <T>(key: string): T | null =>
-    Object.hasOwn(calls, key) ? ((checkSlackSample(key, calls[key])?.value as T) ?? null) : null
-  const channels = read<SlackChannel[]>('slack.channels')
-  const history = read<Record<string, SlackMessage[]>>('slack.history')
-  const threads = read<Record<string, SlackMessage[]>>('slack.thread')
-  const users = read<Record<string, string>>('slack.user')
+  const check: SlackCheck = checkSlackSample
+  const read = <T>(key: string, revision?: number): T | null =>
+    Object.hasOwn(calls, key)
+      ? ((check(key, calls[key], revision)?.value as T | undefined) ?? null)
+      : null
   const messages = (from: Record<string, SlackMessage[]> | null, key: string) =>
     from !== null && Object.hasOwn(from, key) ? from[key] : undefined
 
   return {
-    channels: channels?.map(channel => channel.id) ?? null,
-    answer(call, chosen) {
+    channels: read<SlackChannel[]>('slack.channels')?.map(channel => channel.id) ?? null,
+    answer(call, chosen, revision) {
       switch (call.name) {
         // The chosen channels the sample lists, in the order they were chosen, as Bifrost gives
         // the chosen channels Slack still has.
         case 'slack.channels': {
+          const channels = read<SlackChannel[]>(call.name, revision)
           if (channels === null) return undefined
           const named = (id: string) => channels.filter(channel => channel.id === id)
-          return chosen.flatMap(named).map(({ id, name }) => ({ id, name }))
+          return chosen.flatMap(named).map(channel => ({ ...channel }))
         }
         case 'slack.history': {
-          const page = messages(history, call.channel)
+          const page = messages(read(call.name, revision), call.channel)
           return page === undefined ? undefined : fitted(page.slice(0, call.limit), false)
         }
         case 'slack.thread': {
-          const page = messages(threads, threadKey(call.channel, call.ts))
+          const page = messages(read(call.name, revision), threadKey(call.channel, call.ts))
           return page === undefined ? undefined : fitted(page, true)
         }
         case 'slack.user': {
+          const users = read<Record<string, string>>(call.name, revision)
           if (users === null) return undefined
           return Object.hasOwn(users, call.id) ? { id: call.id, name: users[call.id] ?? '' } : null
         }

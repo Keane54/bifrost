@@ -974,15 +974,16 @@ const older = runModule(code, {
 ```
 
 That Bifrost turns down a call it hasn't got with `unknown-call`, and one that came after the
-framework baseline isn't on `bifrost` at all there, so your fallback runs without a call. If your
-manifest's `requires` asks for more than it has, the module never starts and `logs` holds the line
-Bifrost's Event log would get, such as
+framework baseline isn't on `bifrost` at all there, so your fallback runs without a call. That
+Bifrost keeps its own limits too, and `sampleAnswers` leaves out any field it didn't have yet. If
+your manifest's `requires` asks for more than it has, the module never starts and `logs` holds the
+line Bifrost's Event log would get, such as
 `finder 1.5.0 incompatible. Requires slack@2 (available: 1).` It's the same for a permission your
 module needs that it doesn't know, which reads `Asks for slack-read (unavailable).`, but an optional
 one doesn't stop the module, so that's how to try the fallback. Pass `inventory: 'none'` to play a
-Bifrost that sends no inventory, and your module's client assumes the baseline. That Bifrost
-doesn't know `requires` or `optional` either, so a module whose manifest has one never starts there,
-and `logs` holds the text its Load turns the manifest down with.
+Bifrost that sends no inventory, and your module's client assumes the baseline. That Bifrost doesn't
+know `requires` or `optional` either, so a module whose manifest has one never starts there, and
+`logs` holds the text its Load turns the manifest down with.
 
 ### Where the harness differs from Bifrost
 
