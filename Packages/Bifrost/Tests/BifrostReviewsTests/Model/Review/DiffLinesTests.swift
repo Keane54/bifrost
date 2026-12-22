@@ -49,6 +49,32 @@ struct DiffLinesTests {
         #expect(files[2].binary)
     }
 
+    // A file with "\r\n" endings keeps its later hunks, and so does the file after it. Swift takes
+    // "\r\n" for one character, so a split on "\n" alone would pass over all of those lines.
+    @Test func windowsLineEndings() {
+        let text = [
+            "diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,2 +1,2 @@",
+            "-one\r", "+1\r", " two\r", "@@ -20 +20 @@", "-x\r", "+\u{301}y\r",
+            "diff --git a/b.txt b/b.txt", "--- a/b.txt", "+++ b/b.txt", "@@ -3 +3 @@", "-c\r",
+            "+d\r", "",
+        ].joined(separator: "\n")
+        let files = DiffLines.parse(text)
+        #expect(files.map(\.path) == ["a.txt", "b.txt"])
+        #expect(
+            files.map(\.hunks) == [
+                [Hunk(left: 1...2, right: 1...2), Hunk(left: 20...20, right: 20...20)],
+                [Hunk(left: 3...3, right: 3...3)],
+            ])
+        func line(_ path: String, _ line: Int, _ side: DiffSide, start: Int? = nil) -> String? {
+            DiffLines.text(
+                text, at: FindingPlace(path: path, line: line, side: side, startLine: start))
+        }
+        #expect(line("a.txt", 2, .right, start: 1) == "1\ntwo")
+        #expect(line("a.txt", 20, .right) == "\u{301}y")
+        #expect(line("a.txt", 20, .left) == "x")
+        #expect(line("b.txt", 3, .left) == "c")
+    }
+
     // A comment counts only on lines of one hunk of its side; a range needs its first line in
     // the same hunk, below its line.
     @Test func aCommentMustBeOnTheLinesOfAHunk() {
