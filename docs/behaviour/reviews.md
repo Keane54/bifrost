@@ -758,9 +758,19 @@ review.
 A file that Bifrost can't make sense of is never written over. It moves aside as
 `12.json.unreadable-` and a few letters, the Reviews log says so, and the panel does too: "Bifrost
 couldn't read the text it had saved for this pull request, so it kept the file as *name*. If you
-sent a review from here, check GitHub before you send it again." A file that can't be read or moved,
-or one of a newer Bifrost, stays as it is. Nothing is saved for that PR then, so a Comment, which
-needs its record first, isn't sent either. A field this Bifrost doesn't know survives a save, in the
+sent a review from here, check GitHub before you send it again."
+
+A file that can't be read or moved, or one of a newer Bifrost, stays as it is. It may hold a review
+that's on its way, so no approval or review goes for that PR, from the row or from the panel, and
+what you type there is only kept until Bifrost quits. A line above the panel's buttons says so as
+soon as the panel opens, and a click on the row's Approve says it in the error line, with Open on
+GitHub next to it: "A newer Bifrost saved something for this pull request that this version can't
+read, so it can't keep what you type or send anything. Update Bifrost, or review on GitHub.", or
+"Bifrost can't read what it saved for this pull request, so it can't keep what you type or send
+anything. Reopen Bifrost to try again, or review on GitHub." If the folder itself can't be listed,
+that's true of every PR.
+
+A field this Bifrost doesn't know survives a save, in the
 submission and its operations too, and an operation of an unknown kind or state keeps the buttons of
 that PR off. A file with nothing left in it goes at the next start.
 

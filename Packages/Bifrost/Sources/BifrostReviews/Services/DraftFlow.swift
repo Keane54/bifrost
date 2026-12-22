@@ -244,6 +244,7 @@ package final class DraftFlow {
         guard store.isOpen, let pr, let viewer = viewer(), let mark = offeredMark(pr),
             mark == self.mark, opened?.review == mark.reviewID
         else { throw .notOffered }
+        if let shut = store.files.shut(pr) { throw .shut(shut) }
         if writes.waitsForPoll(pr) { throw .waitsForPoll }
         return (pr, mark, viewer)
     }

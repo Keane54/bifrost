@@ -283,6 +283,7 @@ package final class FindingsFlow {
         guard store.isOpen, let pr, let viewer = viewer(), let mark, offeredMark(pr) == mark,
             !writes.commented(pr, on: mark.headSHA.hex)
         else { throw .notOffered }
+        if let shut = store.files.shut(pr) { throw .shut(shut) }
         if writes.waitsForPoll(pr) { throw .unknown }
         return (pr, mark, viewer)
     }

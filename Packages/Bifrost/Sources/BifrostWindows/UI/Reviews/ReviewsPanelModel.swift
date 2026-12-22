@@ -743,7 +743,7 @@ package final class ReviewsPanelModel {
                 try await approver.approve(pr, click: click)
             } catch {
                 self?.error = error.message
-                if error.isAboutChecks { self?.errorPR = pr }
+                if error.linksToGitHub { self?.errorPR = pr }
             }
         }
     }

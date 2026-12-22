@@ -162,6 +162,9 @@ package enum DraftRefusal: Error, Sendable, Equatable {
     // A review write of the findings form of the PR may have gone, and no poll after it has
     // shown the true state on GitHub (ReviewWrites.waitsForPoll). Nothing was sent.
     case waitsForPoll
+    // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
+    // Nothing was sent.
+    case shut(SavedReview.Shut)
     // gh is signed in to another account than the one the last poll was for.
     case otherAccount
     case closed
@@ -211,10 +214,11 @@ package enum DraftRefusal: Error, Sendable, Equatable {
         }
     }
 
-    // True when it's about the checks, so the error line links to the PR on GitHub.
-    package var isAboutChecks: Bool {
+    // True when the next step is on GitHub, so the error line links to the PR.
+    package var linksToGitHub: Bool {
         switch self {
-        case .approveRefused(let refusal), .insteadFailed(let refusal): refusal.isAboutChecks
+        case .shut: true
+        case .approveRefused(let refusal), .insteadFailed(let refusal): refusal.linksToGitHub
         default: false
         }
     }
@@ -225,6 +229,7 @@ package enum DraftRefusal: Error, Sendable, Equatable {
             "You can't change this draft right now. The row in the Reviews panel shows why."
         case .busy: "Bifrost is still working on this draft. Wait for it to finish, then try again."
         case .waitsForPoll: FindingsRefusal.unknown.message
+        case .shut(let shut): shut.message
         case .otherAccount: ApproveRefusal.otherAccount.message
         case .closed:
             "This pull request is closed or merged, so Bifrost didn't change the draft."

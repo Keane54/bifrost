@@ -221,12 +221,18 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         return links.writes()?.waitsForPoll(pr) == true
     }
 
-    // What the strip above the footer says while the PR waits for a poll, or nil. It shows in both
+    // Why nothing can be sent or kept for the PR (ReviewFiles.shut), or nil.
+    private var shut: SavedReview.Shut? { pr.flatMap { files?.shut($0) } }
+
+    // What the strip above the footer says while the PR waits for a poll, or while Bifrost has to
+    // leave its saved file alone, or nil. It shows in both
     // forms, also after a close and a new open or when the wait started elsewhere, but not while
     // the error line is about a write that GitHub may have acted on: that line already explains
     // the wait, and two takes on it would only disagree.
     package var waitText: String? {
-        guard waitsForPoll, flow?.shown != nil || findings?.shown != nil else { return nil }
+        guard flow?.shown != nil || findings?.shown != nil else { return nil }
+        if let shut { return error == shut.message ? nil : shut.message }
+        guard waitsForPoll else { return nil }
         if error != nil && errorMayHaveChanged { return nil }
         return FindingsRefusal.unknown.message
     }
@@ -235,7 +241,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     // review write of the PR waits for a poll.
     package var canDiscard: Bool {
         guard let flow, flow.shown != nil, !flow.busy else { return false }
-        return !isLocked && !waitsForPoll
+        return !isLocked && !waitsForPoll && shut == nil
     }
 
     // Send review and Approve instead also need the reviewed commit as the head of the PR.
@@ -286,7 +292,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     // is not locked, no review write of the PR runs and none waits for a poll.
     package var canPost: Bool {
         guard let findings, findings.shown != nil, !findings.busy else { return false }
-        return !findingsLocked && !findings.waitsForPoll && posting == nil
+        return !findingsLocked && !findings.waitsForPoll && posting == nil && shut == nil
     }
 
     // The review of the write of the PR while it runs and the findings form shows, or nil
@@ -475,7 +481,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             if let refusal {
                 error = refusal.message
                 errorMayHaveChanged = refusal.mayHaveChanged
-                errorLinks = refusal.isAboutChecks
+                errorLinks = refusal.linksToGitHub
                 errorReloads = refusal == .edited
             } else {
                 links.closePanel(.reviewDraft)
@@ -503,7 +509,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             if let refusal {
                 error = refusal.message
                 errorMayHaveChanged = refusal.mayHaveChanged
-                errorLinks = refusal.isAboutChecks
+                errorLinks = refusal.linksToGitHub
             } else {
                 links.closePanel(.reviewDraft)
             }

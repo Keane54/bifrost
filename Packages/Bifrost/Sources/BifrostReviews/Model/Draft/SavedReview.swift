@@ -34,6 +34,27 @@ package struct SavedReview: Sendable, Equatable {
         typed = nil
     }
 
+    // Why Bifrost leaves the file of a PR alone. It may hold a review that's on its way, so nothing
+    // goes for the PR, and what you type there is kept only until Bifrost quits.
+    package enum Shut: Sendable, Equatable {
+        // A later version of Bifrost wrote it.
+        case later
+        // Bifrost can't read it, or can't move it out of the way.
+        case unreadable
+
+        package var message: String {
+            switch self {
+            case .later:
+                "A newer Bifrost saved something for this pull request that this version can't "
+                    + "read, so it can't keep what you type or send anything. Update Bifrost, or "
+                    + "review on GitHub."
+            case .unreadable:
+                "Bifrost can't read what it saved for this pull request, so it can't keep what "
+                    + "you type or send anything. Reopen Bifrost to try again, or review on GitHub."
+            }
+        }
+    }
+
     // MARK: - The file
 
     package enum Read: Sendable, Equatable {

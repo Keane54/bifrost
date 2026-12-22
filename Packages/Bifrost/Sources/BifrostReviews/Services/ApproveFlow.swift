@@ -13,6 +13,8 @@
 //   ticked in the Review panel with the approval (ApproveGuard.write).
 // - While a review write of the findings form of the PR may have gone and no poll after it has
 //   shown the true state (ReviewWrites.waitsForPoll), nothing goes. The click asks for a poll.
+// - Nothing goes either for a PR whose saved file Bifrost has to leave alone (ReviewFiles.shut),
+//   as the file may hold a review that's on its way.
 // - An approval of the Review panel that GitHub can have saved starts that wait before it asks
 //   for its poll (ReviewWrites.mayHaveGone), so the answer of that poll ends the wait.
 // - An approval of the Review panel (PanelApproval) goes only for the mark that the panel showed.
@@ -66,6 +68,7 @@ package final class ApproveFlow {
             return
         }
         guard store.isOpen, let viewer = viewer() else { throw .notReady }
+        if let shut = store.files.shut(pr) { throw .shut(shut) }
         if writes.waitsForPoll(pr) {
             ended()
             throw .waitsForPoll

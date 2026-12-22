@@ -58,6 +58,9 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
     // sent.
     case notSaved
+    // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
+    // Nothing was sent.
+    case shut(SavedReview.Shut)
     // GitHub refused the write; the Event log has its line.
     case refusedByGitHub
     // GitHub can have saved the review. Bifrost never sends it again by itself.
@@ -78,9 +81,13 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
         }
     }
 
-    // True when it's about the checks, so the error line links to the PR on GitHub.
-    package var isAboutChecks: Bool {
-        if case .approveRefused(let refusal) = self { refusal.isAboutChecks } else { false }
+    // True when the next step is on GitHub, so the error line links to the PR.
+    package var linksToGitHub: Bool {
+        switch self {
+        case .shut: true
+        case .approveRefused(let refusal): refusal.linksToGitHub
+        default: false
+        }
     }
 
     package var message: String {
@@ -108,6 +115,7 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
         case .notSaved:
             "Bifrost couldn't save a record of this review, so it wasn't sent. Check that your "
                 + "Mac has free space, then try again."
+        case .shut(let shut): shut.message
         case .refusedByGitHub: "GitHub rejected the review, check the Event log for details."
         case .unknown:
             "Bifrost can't tell whether GitHub saved your review, so click Refresh to check."

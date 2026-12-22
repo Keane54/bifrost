@@ -81,6 +81,23 @@ struct ReviewDraftPanelTests {
         await f.end()
     }
 
+    // A newer Bifrost has a file for the PR. Both forms say that nothing you type is kept, also
+    // before you type, and none of their buttons act.
+    @Test(arguments: [false, true])
+    func aFileOfANewerBifrostTurnsTheButtonsOff(_ draft: Bool) async throws {
+        let f = try await DraftPanelFixture(
+            draft ? .comment : .approve, draft: draft, saved: "{\"version\": 2}")
+        if draft { await f.open() } else { f.draft.openFindings(f.pr) }
+        #expect(
+            f.draft.waitText
+                == "A newer Bifrost saved something for this pull request that this version can't "
+                + "read, so it can't keep what you type or send anything. Update Bifrost, or "
+                + "review on GitHub.")
+        #expect(!f.draft.canPost && !f.draft.canSend && !f.draft.canDiscard)
+        #expect(f.draft.unreadableText == nil && f.written.isEmpty)
+        await f.end()
+    }
+
     // A draft that changed on GitHub while the panel was closed: your text is there again, a send
     // is refused, and Load new draft shows the new one with your text above it, until you delete
     // it.

@@ -39,14 +39,14 @@ package final class ReviewFiles {
         // The name that each file Bifrost couldn't make sense of has now.
         var movedAside: [PRKey: String] = [:]
         // The PRs whose file Bifrost leaves alone.
-        var shut: Set<PRKey> = []
+        var shut: [PRKey: SavedReview.Shut] = [:]
         // True when the folder couldn't be listed, so any PR may have a file nobody has read.
         var allShut = false
     }
 
     private var reviews: [PRKey: SavedReview]
     private var movedAside: [PRKey: String]
-    @ObservationIgnored private let shut: Set<PRKey>
+    @ObservationIgnored private let shut: [PRKey: SavedReview.Shut]
     @ObservationIgnored private let allShut: Bool
     @ObservationIgnored private let layout: ReviewsLayout
     @ObservationIgnored private let log: any StoreLog
@@ -81,9 +81,14 @@ package final class ReviewFiles {
     // open, or nil.
     package func unreadable(_ pr: PRKey) -> String? { movedAside[pr] }
 
+    // Why Bifrost leaves the file of the PR alone, or nil. No review of the PR goes then.
+    package func shut(_ pr: PRKey) -> SavedReview.Shut? {
+        shut[pr] ?? (allShut ? .unreadable : nil)
+    }
+
     // Change what's saved of the PR now, and its file within a second.
     package func type(_ pr: PRKey, _ change: (inout SavedReview) -> Void) {
-        guard apply(pr, change), canSave(pr) else { return }
+        guard apply(pr, change), shut(pr) == nil else { return }
         let timer = timers[pr] ?? TimerSlot(clock: clock)
         timers[pr] = timer
         if !timer.isRunning {
@@ -94,7 +99,7 @@ package final class ReviewFiles {
     // Change what's saved of the PR, and wait until its file holds it. False when the file doesn't:
     // the write failed, Reviews closed, or the file is one Bifrost leaves alone.
     package func save(_ pr: PRKey, _ change: (inout SavedReview) -> Void) async -> Bool {
-        guard !closed, canSave(pr) else { return false }
+        guard !closed, shut(pr) == nil else { return false }
         apply(pr, change)
         timers[pr]?.stop()
         guard let queue = queue(pr) else { return false }
@@ -117,8 +122,6 @@ package final class ReviewFiles {
     }
 
     // MARK: - The steps
-
-    private func canSave(_ pr: PRKey) -> Bool { !allShut && !shut.contains(pr) }
 
     // True when the change changed something.
     @discardableResult
@@ -171,7 +174,7 @@ package final class ReviewFiles {
             } catch {
                 let failure = FileError(error, call: .read, path: path)
                 log.record(.readFailed(file: path, what: what, error: failure))
-                opened.shut.insert(pr)
+                opened.shut[pr] = .unreadable
                 continue
             }
             switch SavedReview.read(data) {
@@ -183,12 +186,12 @@ package final class ReviewFiles {
                     opened.reviews[pr] = review
                 }
             case .later:
-                opened.shut.insert(pr)
+                opened.shut[pr] = .later
             case .unreadable:
                 if let name = moveAside(file, log: log) {
                     opened.movedAside[pr] = name
                 } else {
-                    opened.shut.insert(pr)
+                    opened.shut[pr] = .unreadable
                 }
             }
         }

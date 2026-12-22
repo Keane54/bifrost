@@ -144,6 +144,9 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     // A review write of the findings form of the PR may have gone, and no poll after it has
     // shown the true state on GitHub (ReviewWrites.waitsForPoll). Nothing was sent.
     case waitsForPoll
+    // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
+    // Nothing was sent.
+    case shut(SavedReview.Shut)
     // GitHub refused the write; the Event log has its line.
     case refusedByGitHub
     // The write didn't go, for a reason of gh (not installed, not logged in, ...).
@@ -161,10 +164,10 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         }
     }
 
-    // True when it's about the checks, so GitHub shows more: the error line then links to the PR.
-    package var isAboutChecks: Bool {
+    // True when the next step is on GitHub, as for the checks: the error line then links to the PR.
+    package var linksToGitHub: Bool {
         switch self {
-        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread: true
+        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .shut: true
         default: false
         }
     }
@@ -206,6 +209,7 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
                 + error.message
         case .busy: "This pull request is still being approved, so try again once it's done."
         case .waitsForPoll: FindingsRefusal.unknown.message
+        case .shut(let shut): shut.message
         case .refusedByGitHub:
             "GitHub didn't accept the approval. The Event log has the details."
         case .notSent(let error): "Bifrost couldn't approve this pull request. \(error.message)"

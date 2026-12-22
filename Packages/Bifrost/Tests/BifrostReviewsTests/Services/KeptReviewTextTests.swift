@@ -282,6 +282,61 @@ struct KeptReviewTextTests {
         await f.end()
     }
 
+    // A file Bifrost has to leave alone may hold a review that's on its way, so nothing goes for
+    // its PR from any button, with a reason that's true: neither from the findings form nor from
+    // the row, nor by an edit of a draft. GitHub isn't even asked.
+    @Test(arguments: [false, true])
+    func aFileBifrostLeavesAloneStopsEverySend(_ later: Bool) async throws {
+        let shut: SavedReview.Shut = later ? .later : .unreadable
+        var f = try await FlowFixture()
+        await f.setMark(f.findingsMark())
+        let file = f.layout.reviewFile(f.pr)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if later {
+            try Data("{\"version\": 2, \"submission\": 3}".utf8).write(to: file)
+        } else {
+            // A folder in its place can't be read as a file.
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        }
+        f = try await f.restart()
+        f.answerFresh(pending: .some(nil))
+        let flow = f.findingsFlow()
+        try flow.open(f.pr)
+        flow.summary = "Two points."
+        func review(_ event: ReviewEvent) throws -> GitHubWrite {
+            .reviewCommit(
+                pr: try ReviewData.node("PR_node7"), commit: f.head, event: event,
+                body: flow.post.body, threads: flow.post.threads, click: UserClick())
+        }
+        f.answerWrite(try review(.comment), state: "COMMENTED")
+        f.answerWrite(try review(.requestChanges), state: "CHANGES_REQUESTED")
+        f.answerWrite(try review(.approve), state: "APPROVED")
+        for event in [DraftEvent.comment, .requestChanges] {
+            #expect(await refusal { () async throws(FindingsRefusal) in
+                try await flow.send(event, click: UserClick())
+            } == .shut(shut))
+        }
+        #expect(await refusal { () async throws(FindingsRefusal) in
+            try await flow.approve(click: UserClick())
+        } == .shut(shut))
+        await #expect(throws: ApproveRefusal.shut(shut)) {
+            try await f.approver.approve(f.pr, click: UserClick())
+        }
+        #expect(f.github.calls.isEmpty)
+        await f.setMark(try f.mark(.comment))
+        f.answerFresh()
+        f.answerDraft(body: "Claude's.", comments: comments)
+        let draft = f.draftFlow()
+        try await draft.open(f.pr)
+        draft.summary = "My summary."
+        #expect(await refusal { () async throws(DraftRefusal) in
+            try await draft.send(.comment, click: UserClick())
+        } == .shut(shut))
+        #expect(f.written.isEmpty)
+        await f.end()
+    }
+
     // The record of a Comment is on disk before it goes, so a crash in the middle can't forget it.
     // When it can't be saved, nothing goes.
     @Test func aCommentGoesOnlyOnceItsRecordIsSaved() async throws {

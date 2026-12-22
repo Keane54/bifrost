@@ -84,11 +84,19 @@ final class DraftPanelFixture {
     // GitHub; the row offers the Review panel. For an Approve mark, the row offers Approve: on
     // Claude's old Approve draft it opens that draft, and with draft false (no draft) it approves
     // at once.
-    init(_ value: Recommendation = .comment, draft: Bool = true) async throws {
+    init(_ value: Recommendation = .comment, draft: Bool = true, saved: String? = nil)
+        async throws
+    {
         UITestApp.prepare()
         folder = try TemporaryFolder()
         let layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
+        if let saved {
+            let file = layout.reviewFile(try #require(PRKey(text: "owner-a/repo-a#7")))
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(saved.utf8).write(to: file)
+        }
         store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
         client = GitHubClient(access: github)
         pr = try #require(PRKey(text: "Owner-A/Repo-A#7"))
