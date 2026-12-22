@@ -185,19 +185,27 @@ These are separate facts, and only the last one ever counts as use:
 | The spend went up between two polls | Credits were used recently |
 
 **When the spend counts as gone up.** `AccountPoller` compares each good answer with the one before,
-and keeps the times of the two in the account values. They have to be at most 30 minutes apart, in
-the same currency, with the 7-day reset (or the 5-hour one on a plan without it) within 15 minutes
-of the earlier one. Any other answer is only a new starting point:
+and keeps the times of the two in the account values. They have to be at most 30 minutes apart and
+in the same currency, and each window that both answers have must reset within 15 minutes of where
+it did before. A 7-day window in only one of them doesn't match, and neither does a pair with no
+window in common. Any other answer is only a new starting point:
 
 - In a new billing period the spend starts again, so it goes down.
-- Another account nearly always resets its week at another time, so its spend isn't compared with
-  the last account's. That needs no look at who's signed in, though two accounts could reset
-  together by chance. An expired login clears the values too.
+- The first poll after a window resets can't show a rise, so the notice goes until the next rise and
+  then starts from a new time.
+- Another account nearly always resets at other times, so its spend isn't compared with the last
+  account's. That needs no look at who's signed in, though two accounts could reset together by
+  chance. An expired login clears the values too.
 - After a restart, a long sleep or a long run of failed polls, the first answer has nothing close
   enough before it. Whatever was used in the meantime is in the spend, but doesn't count as recent.
 
 A rise counts as recent for 15 minutes after the poll that showed it. Failed polls don't change
-that, and once it's older the next poll takes it away.
+that, and once it's older the next poll takes it away. While the spend keeps going up, "since" stays
+at the poll before the first rise.
+
+The time can be wrong when the provider corrects an amount or reports it late. An amount that's
+corrected upwards counts as a rise, and credits that show up late were used before the time in the
+text. Bifrost can't tell either from new use.
 
 With Account usage off there are no polls, so Bifrost knows nothing about the spend. The same goes
 for an answer without an amount, which may be what you get with no spending limit set. Bifrost also
@@ -206,10 +214,10 @@ can't say which sessions run on an API key or a cloud provider, as nothing it re
 ### What you see
 
 - **The notice** sits at the top of the Usage HUD while a rise is recent, in an amber box: "Extra
-  usage credits used since 14:05", and under it "On your account, from any device.". The time is
-  that of the earlier poll.
+  usage credits used since 14:05", and under it "On your account, from any device.".
 - **Under the bars** is "Extra usage is on." or "Extra usage is off or used up.", as the account
   says off in both cases. "Manage usage" next to it opens the provider's usage page in your browser.
+  With Keyboard navigation on in macOS, Tab reaches it and Space opens the page.
 - **The spend** has its own plain line, such as "Spent this billing period: US$12.34 of US$50.00,
   US$37.66 left". It isn't a warning, as it may be from weeks ago. With no spending limit in the
   answer the line stops after the first amount, and it never says "unlimited".
@@ -232,13 +240,15 @@ a limit that gets close (below).
 
 One stretch gives one notification, however many sessions there are and however long it lasts:
 
-- Every rise sets a quiet time of five hours from that rise, or until a window at 100% resets when
-  that's later. It only ever moves on, and a rise that showed nothing moves it too, also with
+- Every rise sets a quiet time of five hours from that rise, or until the 7-day window resets when
+  that one's at 100%. It only ever moves on, and a rise that showed nothing moves it too, also with
   Notifications off.
 - The next notification needs a rise whose earlier poll came more than 15 minutes after the quiet
   time, so spend that the provider reports late doesn't count as a new stretch.
 - The quiet time is `extraUsageQuietUntil` in `usage-alerts.json`, so a restart doesn't repeat the
   notification, and failed polls don't touch it.
+- The quiet time belongs to this Mac and not to an account. After a change of account in that time,
+  the first use on the new one shows the notice and the dot but gives no notification.
 
 ## The Usage HUD
 
@@ -268,8 +278,8 @@ above.
 
 You open the HUD from its button in the side bar, with its key (Cmd+U by default), or by clicking
 a usage notification, which brings the window forward first. It's an ordinary panel, 360 by 180
-units when it first opens. "Manage usage" is its only control, and it never takes the keyboard
-focus. When the frame is too low for everything, the HUD scrolls. The
+units when it first opens. "Manage usage" is its only control and can take the keyboard focus, but
+the panel itself never does. When the frame is too low for everything, the HUD scrolls. The
 panel lives in `BifrostSessions/UI/Usage/`: `UsageHUDPanels` makes its body and keeps its values,
 and `UsageHUDPanel` lays them out.
 

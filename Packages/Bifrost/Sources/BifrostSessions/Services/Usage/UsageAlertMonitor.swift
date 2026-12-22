@@ -8,14 +8,14 @@ import Observation
 // the monitor and gives it the values with follow(session:account:).
 //
 // The monitor takes no focus input: unlike the box alerts, the usage notification shows also
-// while the window has the focus. It gives the title and the body of each notification to
-// notify, and the shell gives them to the notifier.
+// while the window has the focus. It gives each notification to notify, and the shell gives it to
+// the notifier.
 @MainActor
 package final class UsageAlertMonitor {
     private let store: UsageAlertStore
     private let home: URL
     private let enabled: @MainActor () -> Bool
-    private let notify: @MainActor (String, String) -> Void
+    private let notify: @MainActor (AlertNote) -> Void
     private let now: () -> Date
     private let zone: TimeZone
     private let readFlag: @Sendable (URL) async -> Bool
@@ -41,7 +41,7 @@ package final class UsageAlertMonitor {
     // in the home, and a test can give a fake.
     package init(
         store: UsageAlertStore, home: URL, enabled: @escaping @MainActor () -> Bool,
-        notify: @escaping @MainActor (String, String) -> Void, now: @escaping () -> Date,
+        notify: @escaping @MainActor (AlertNote) -> Void, now: @escaping () -> Date,
         zone: TimeZone = .autoupdatingCurrent,
         readFlag: @escaping @Sendable (URL) async -> Bool = { home in
             await ClaudeJSON.extraUsageFlag(home: home)
@@ -117,7 +117,7 @@ package final class UsageAlertMonitor {
         }
         guard enabled(), ExtraUsageRules.isNewStretch(rise, quietUntil: kept) else { return }
         let text = ExtraUsageRules.text(rise, now: now, zone: zone)
-        notify(text.title, text.body)
+        notify(AlertNote(title: text.title, body: text.body, source: .extraUsage))
     }
 
     private func check() {
@@ -165,7 +165,7 @@ package final class UsageAlertMonitor {
     private func show(_ alerts: [UsageAlert], extraUsage: Bool, now: Int) {
         for alert in alerts {
             let text = UsageAlertRules.text(alert, extraUsage: extraUsage, now: now, zone: zone)
-            notify(text.title, text.body)
+            notify(AlertNote(title: text.title, body: text.body, source: .usageLimit))
         }
     }
 }

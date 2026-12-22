@@ -2,8 +2,9 @@
 // there is one, one bar for each limit window, the extra usage lines, then the source line at the
 // bottom. SwiftUI in one NSHostingView (UsageHUDPanels). Each text and each value comes from
 // UsageView.of and ExtraUsageView.of through UsageHUD, so the view only lays them out. Its one
-// control is the Manage usage link, and the HUD takes no focus. In a frame that's too low for
-// everything the HUD scrolls, and the notice is at the top so it still shows.
+// control is the Manage usage link, which can take the keyboard focus. The HUD itself takes none.
+// In a frame that's too low for everything the HUD scrolls, and the notice is at the top so it
+// still shows.
 //
 // The sizes are in layout units at the interface scale: a padding of 12, 12 between the bars, a
 // text of 12 for the label and the percent, a bar of 6 with 4 above and below it, and a text of
@@ -129,17 +130,11 @@ private struct ExtraUsageLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.points(4)) {
-            HStack(alignment: .firstTextBaseline, spacing: metrics.points(8)) {
+            HStack(spacing: metrics.points(8)) {
                 if let status = extra.status { Text(status) }
                 Spacer(minLength: 0)
-                Button(action: manage) {
-                    Text(ExtraUsageView.manage)
-                        .underline()
-                        .fixedSize()
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressTintStyle())
-                .accessibilityAddTraits(.isLink)
+                ManageUsageLink(
+                    font: Fonts.ui(metrics.points(11), weight: .regular), action: manage)
             }
             if let spent = extra.spent {
                 Text(spent).fixedSize(horizontal: false, vertical: true)
@@ -147,6 +142,55 @@ private struct ExtraUsageLines: View {
         }
         .font(UsageHUDPanel.font(11, metrics))
     }
+}
+
+private struct ManageUsageLink: NSViewRepresentable {
+    let font: NSFont
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> ManageUsageButton { ManageUsageButton() }
+
+    func updateNSView(_ button: ManageUsageButton, context: Context) {
+        button.show(font: font, action: action)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize, nsView button: ManageUsageButton, context: Context
+    ) -> CGSize? {
+        button.intrinsicContentSize
+    }
+}
+
+// The Manage usage link: an AppKit button with the look of a link. The host of the HUD takes no
+// focus, so a SwiftUI button in it can't have it either. An AppKit button takes it as any other
+// one does, so with Keyboard navigation on in macOS, Tab reaches it and Space presses it.
+package final class ManageUsageButton: NSButton {
+    private var onPress: () -> Void = {}
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        target = self
+        action = #selector(pressed)
+        setAccessibilityRole(.link)
+        setAccessibilityLabel(ExtraUsageView.manage)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func show(font: NSFont, action: @escaping () -> Void) {
+        onPress = action
+        attributedTitle = NSAttributedString(
+            string: ExtraUsageView.manage,
+            attributes: [
+                .font: font, .foregroundColor: ThemeTokens.text.nsColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ])
+        invalidateIntrinsicContentSize()
+    }
+
+    @objc private func pressed() { onPress() }
 }
 
 extension UsageBar {

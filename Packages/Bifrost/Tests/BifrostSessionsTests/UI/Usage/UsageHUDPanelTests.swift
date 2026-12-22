@@ -72,6 +72,13 @@ private final class FakeFetcher: UsageFetcher {
     }
 }
 
+// The first Manage usage link below the view, or nil.
+@MainActor
+private func manageLink(in view: NSView) -> ManageUsageButton? {
+    if let link = view as? ManageUsageButton { return link }
+    return view.subviews.lazy.compactMap { manageLink(in: $0) }.first
+}
+
 // What a click on a usage notification asked of the shell.
 private enum ShellCall: Equatable {
     case showWindow
@@ -245,8 +252,8 @@ struct UsageHUDPanelTests {
     }
 
     // The first answer shows the spend with no notice, and a higher one after it brings the notice.
-    // The HUD lays out in the usual frame. Manage usage opens the provider's page, and a test opens
-    // no browser.
+    // Manage usage can take the keyboard focus, though the host can't, and a press opens the
+    // provider's page. A test opens no browser.
     @Test func theHUDShowsTheSpendAndTheNoticeOfARise() async throws {
         let f = HUDFixture(answers: [spent(1000), spent(1234)])
         defer { f.close() }
@@ -267,8 +274,16 @@ struct UsageHUDPanelTests {
                 == "Spent this billing period: US$12.34 of US$50.00, US$37.66 left")
         f.frame.addSubview(host)
         host.frame = f.frame.bounds
-        host.layoutSubtreeIfNeeded()
-        f.hud.manageUsage()
+        await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return manageLink(in: host) != nil
+        }
+        let link = try #require(manageLink(in: host))
+        #expect(!host.acceptsFirstResponder)
+        #expect(link.acceptsFirstResponder)
+        #expect(f.window.makeFirstResponder(link))
+        #expect(f.window.firstResponder === link)
+        link.performClick(nil)
         #expect(f.opened.values.map(\.absoluteString) == ["https://claude.ai/settings/usage"])
     }
 

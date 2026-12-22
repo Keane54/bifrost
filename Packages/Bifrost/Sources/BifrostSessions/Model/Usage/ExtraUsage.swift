@@ -22,7 +22,8 @@ package struct ExtraUsageCredits: Sendable, Equatable {
     }
 }
 
-// The spend went up between these two reads, in milliseconds since 1970.
+// The spend went up between these two reads, in milliseconds since 1970. While it keeps going up,
+// from stays at the read before the first rise.
 package struct CreditsRise: Sendable, Equatable {
     package var from: Int
     package var to: Int
@@ -49,10 +50,11 @@ package enum ExtraUsageRules {
         guard let old, let before = old.credits?.used, let after = new.credits?.used,
             after >= before, comparable(old, new)
         else { return next }
+        let last = old.rise.flatMap { isRecent($0, now: new.fetchedAt) ? $0 : nil }
         if after > before {
-            next.rise = CreditsRise(from: old.fetchedAt, to: new.fetchedAt)
-        } else if let rise = old.rise, isRecent(rise, now: new.fetchedAt) {
-            next.rise = rise
+            next.rise = CreditsRise(from: last?.from ?? old.fetchedAt, to: new.fetchedAt)
+        } else {
+            next.rise = last
         }
         return next
     }
@@ -68,21 +70,20 @@ package enum ExtraUsageRules {
         return .milliseconds(rise.from) > .milliseconds(quietUntil) + UsageAlertRules.samePeriod
     }
 
-    // How long to stay quiet after a rise: five hours, or until a full window resets when that's
-    // later. Every rise moves it on, so a stretch of use gives one notification however long it
-    // lasts. A full window only sets the length here, it never counts as a sign of spending.
+    // How long to stay quiet after a rise: five hours, or until the 7-day window resets when that's
+    // full. A 5-hour window always resets within the five hours. Every rise moves it on, so a
+    // stretch of use gives one notification however long it lasts. A full window only sets the
+    // length here, it never counts as a sign of spending.
     package static func quietUntil(after rise: CreditsRise, _ limits: RateLimits, kept: Int?)
         -> Int
     {
         let furthest = Duration.milliseconds(rise.to) + UsageAlertRules.maxKeptAhead
-        let resets = [limits.fiveHour, limits.sevenDay].compactMap { window -> Int? in
-            guard let window, window.usedPercent.rounded() >= 100,
-                .milliseconds(window.resetsAt) <= furthest
-            else { return nil }
-            return window.resetsAt
-        }
         let least = rise.to + Int(quietAfterRise / .milliseconds(1))
-        return max(least, resets.max() ?? least, kept ?? least)
+        let quiet = max(least, kept ?? least)
+        guard let week = limits.sevenDay, week.usedPercent.rounded() >= 100,
+            .milliseconds(week.resetsAt) <= furthest
+        else { return quiet }
+        return max(quiet, week.resetsAt)
     }
 
     // The title and the body of the notification.
@@ -97,25 +98,24 @@ package enum ExtraUsageRules {
     }
 
     // Two reads can be compared when they're close together, in one currency and in the same
-    // window. Another account almost always resets its week at another time, so the window tells a
-    // change of account apart without a look at who's signed in.
+    // windows. Another account almost always resets at other times, so the windows tell a change of
+    // account apart without a look at who's signed in. A rise across a reset waits for the next
+    // read.
     private static func comparable(_ old: AccountUsage, _ new: AccountUsage) -> Bool {
         let gap = Duration.milliseconds(new.fetchedAt) - .milliseconds(old.fetchedAt)
         guard gap > .zero, gap <= maxGap, old.credits?.currency == new.credits?.currency else {
             return false
         }
-        switch (old.limits.sevenDay, new.limits.sevenDay) {
-        case (let before?, let after?): return sameReset(before, after)
-        case (nil, nil):
-            guard let before = old.limits.fiveHour, let after = new.limits.fiveHour else {
-                return false
-            }
-            return sameReset(before, after)
-        default: return false
-        }
+        let week = sameReset(old.limits.sevenDay, new.limits.sevenDay)
+        let fiveHours = sameReset(old.limits.fiveHour, new.limits.fiveHour)
+        // A plan can have no 7-day window, and then the 5-hour one has to match.
+        if old.limits.sevenDay == nil, new.limits.sevenDay == nil { return fiveHours == true }
+        return week == true && fiveHours != false
     }
 
-    private static func sameReset(_ a: RateWindow, _ b: RateWindow) -> Bool {
+    // Whether the two windows reset together, or nil when one of them is missing.
+    private static func sameReset(_ a: RateWindow?, _ b: RateWindow?) -> Bool? {
+        guard let a, let b else { return nil }
         let step = Duration.milliseconds(a.resetsAt) - .milliseconds(b.resetsAt)
         return max(step, Duration.zero - step) <= UsageAlertRules.samePeriod
     }

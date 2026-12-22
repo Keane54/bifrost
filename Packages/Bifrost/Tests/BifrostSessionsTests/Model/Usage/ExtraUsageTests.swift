@@ -61,10 +61,40 @@ struct ExtraUsageTests {
         #expect(rise(read(101, after: 10), after: old) == firstRise)
         #expect(rise(read(101, after: 20), after: old) == firstRise)
         #expect(rise(read(101, after: 21), after: old) == nil)
-        // A newer rise takes its place.
+    }
+
+    // While the spend keeps going up, the time in the texts stays at the start of it. Once the last
+    // rise is old, the next one starts a new time.
+    @Test func aStretchOfRisesKeepsItsFirstTime() {
+        var last = read(100)
+        for step in 1...12 {
+            last = ExtraUsageRules.next(read(100 + Double(step), after: step * 5), after: last)
+            #expect(last.rise == CreditsRise(from: start, to: start + step * 5 * minute))
+        }
+        // One poll with the same spend doesn't end it.
+        last = ExtraUsageRules.next(read(112, after: 65), after: last)
+        last = ExtraUsageRules.next(read(113, after: 70), after: last)
+        #expect(last.rise == CreditsRise(from: start, to: start + 70 * minute))
+        for minutes in [75, 80, 85, 90] {
+            last = ExtraUsageRules.next(read(113, after: minutes), after: last)
+        }
+        #expect(last.rise == nil)
         #expect(
-            rise(read(102, after: 10), after: old)
-                == CreditsRise(from: start + 5 * minute, to: start + 10 * minute))
+            rise(read(114, after: 95), after: last)
+                == CreditsRise(from: start + 90 * minute, to: start + 95 * minute))
+    }
+
+    // Two accounts can have the same week, so a 5-hour window in both answers has to match as well.
+    // A new one that starts with the use, or one that's gone, leaves it to the week.
+    @Test func theFiveHourWindowHasToMatchWhenBothAnswersHaveOne() {
+        func both(_ fiveReset: Int) -> RateLimits {
+            RateLimits(fiveHour: five(resetsAt: fiveReset).fiveHour, sevenDay: week().sevenDay)
+        }
+        let old = read(100, both(start + hour))
+        #expect(rise(read(101, after: 5, both(start + hour)), after: old) == firstRise)
+        #expect(rise(read(101, after: 5, both(start + 3 * hour)), after: old) == nil)
+        #expect(rise(read(101, after: 5), after: old) == firstRise)
+        #expect(rise(read(101, after: 5, both(start + hour)), after: read(100)) == firstRise)
     }
 
     // Each of these only sets a new starting point: a new billing period, another account (its week
@@ -90,7 +120,7 @@ struct ExtraUsageTests {
         #expect(rise(read(101, after: 5, next), after: read(100, five())) == nil)
     }
 
-    @Test func aRiseKeepsQuietForFiveHoursOrUntilAFullWindowResets() {
+    @Test func aRiseKeepsQuietForFiveHoursOrUntilAFullWeekResets() {
         func quiet(_ limits: RateLimits, kept: Int? = nil) -> Int {
             ExtraUsageRules.quietUntil(after: firstRise, limits, kept: kept)
         }

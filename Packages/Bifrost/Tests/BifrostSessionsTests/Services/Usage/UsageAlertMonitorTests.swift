@@ -84,6 +84,7 @@ private final class Inputs {
     var now = start
     var enabled = true
     var shown: [Shown] = []
+    var sources: [AlertNote.Source] = []
 }
 
 // A monitor with a real store in a temporary folder. The home is a folder of that folder.
@@ -122,8 +123,9 @@ private final class MonitorFixture {
         _ store: UsageAlertStore, home: URL, inputs: Inputs, flag: FakeFlag?
     ) -> UsageAlertMonitor {
         let enabled: @MainActor () -> Bool = { inputs.enabled }
-        let notify: @MainActor (String, String) -> Void = { title, body in
-            inputs.shown.append(Shown(title: title, body: body))
+        let notify: @MainActor (AlertNote) -> Void = { note in
+            inputs.shown.append(Shown(title: note.title, body: note.body))
+            inputs.sources.append(note.source)
         }
         let now = { date(inputs.now) }
         guard let flag else {
@@ -224,6 +226,7 @@ struct UsageAlertMonitorTests {
                         body: "Your account has used extra usage credits since 11:55. Click to "
                             + "see your usage.")
                 ])
+            #expect(f.inputs.sources == [.extraUsage])
             #expect(f.store.periods.extraUsageQuietUntil == start + 5 * hour)
             #expect(f.writes.writes == 1)
         }
@@ -279,6 +282,7 @@ struct UsageAlertMonitorTests {
                     credits: ExtraUsageCredits(used: 4000, limit: 5000, currency: "USD")))
             await f.settle()
             #expect(f.shown.map(\.title) == [warning])
+            #expect(f.inputs.sources == [.usageLimit])
             #expect(f.store.periods.extraUsageQuietUntil == nil)
         }
     }
