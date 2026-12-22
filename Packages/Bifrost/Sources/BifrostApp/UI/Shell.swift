@@ -587,8 +587,9 @@ public final class Shell {
         canvas.overviews = overviews
         canvas.dialogLayer = dialogs.view
         // The dots of the side bar: the warning of the live model on Settings, the attention of
-        // the watcher on Reviews, the marker of the service on Daily update and the level of the
-        // monitor on Performance. Each reads an observed value, so the buttons follow each change.
+        // the watcher on Reviews, a recent rise of the extra usage spend on the Usage HUD, the
+        // marker of the service on Daily update and the level of the monitor on Performance. Each
+        // reads an observed value, so the buttons follow each change.
         sideBar = SideBarModel(
             layout: layout, store: uiStore,
             dot: { [weak services] panel in
@@ -598,6 +599,11 @@ public final class Shell {
                 case .reviews:
                     services?.reviews?.attention == true
                         ? SideBarDot(text: SideBarView.reviewsAttention) : nil
+                case .usageHud:
+                    services?.poller?.value?.rise != nil
+                        ? SideBarDot(
+                            text: SideBarView.usageAttention, colour: ThemeTokens.usageRaised)
+                        : nil
                 case .dailyUpdate:
                     dailyUpdate.marker ? SideBarDot(text: SideBarView.dailyUpdateAttention) : nil
                 case .performance:

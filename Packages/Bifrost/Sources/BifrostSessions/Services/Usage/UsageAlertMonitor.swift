@@ -66,6 +66,7 @@ package final class UsageAlertMonitor {
     package func update(session: UsageSnapshot?, account: AccountUsage?) {
         self.session = session
         take(account)
+        checkExtraUsage()
         check()
     }
 
@@ -97,6 +98,26 @@ package final class UsageAlertMonitor {
     private func take(_ value: AccountUsage?) {
         account = value
         if let flag = value?.extraUsage { lastAccountFlag = flag }
+    }
+
+    // Notify once when the account starts to use extra usage credits. Each rise moves the quiet
+    // time on, also one that shows nothing or comes while the setting is off, so the same stretch
+    // of use never notifies later. The same rise again changes nothing.
+    private func checkExtraUsage() {
+        let now = self.now().millisecondsSince1970
+        guard let account, let rise = account.rise, ExtraUsageRules.isRecent(rise, now: now) else {
+            return
+        }
+        let kept = store.periods.extraUsageQuietUntil
+        let quiet = ExtraUsageRules.quietUntil(after: rise, account.limits, kept: kept)
+        if quiet != kept {
+            var next = store.periods
+            next.extraUsageQuietUntil = quiet
+            save = store.set(next)
+        }
+        guard enabled(), ExtraUsageRules.isNewStretch(rise, quietUntil: kept) else { return }
+        let text = ExtraUsageRules.text(rise, now: now, zone: zone)
+        notify(text.title, text.body)
     }
 
     private func check() {

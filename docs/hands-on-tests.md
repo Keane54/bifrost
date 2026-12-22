@@ -621,6 +621,10 @@ one. What opens can depend on the default apps of your Mac.
   titled like "5-hour limit at 92%" should show once for that period, also while the Bifrost
   window has the focus. With extra usage on for your account, the title should be "Warning: extra
   usage is on". Click it: the window should come to the front with the Usage HUD.
+- [ ] Before a release: with extra usage on for your account and something spent, compare "Spent
+  this billing period" in the Usage HUD with the amounts on the provider's usage page. If they're
+  out by a hundred, or nobody can check, make `ExtraUsageView.amount` return nil, which leaves the
+  amounts out and changes nothing else.
 
 ## Event log
 
