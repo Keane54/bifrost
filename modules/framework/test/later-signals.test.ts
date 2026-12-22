@@ -82,6 +82,9 @@ describe('runModuleSendsWhatItsBifrostWould', () => {
         `${before}.`,
     )
     assert.equal(await heard('update', { slack: [channel] }, at), `update {"slack":["${channel}"]}`)
+    // A key with nothing in it never reaches a module, as JSON leaves it out.
+    const unsaid = { slack: [channel], users: undefined } as unknown as Json
+    assert.equal(await heard('update', unsaid, at), `update {"slack":["${channel}"]}`)
   })
 
   test('oneWithoutSlackSaysSo', async () => {

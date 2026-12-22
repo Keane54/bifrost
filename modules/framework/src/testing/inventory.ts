@@ -145,7 +145,7 @@ export function neverSent(host: PlayedHost | null, name: string, value: unknown)
       `${has === 0 ? `no ${title}` : has}.`
     if (missing(since)) return say(`"${name}"`, since)
     const late = Object.entries(keys).find(
-      ([key, came]) => missing(came) && isObject(value) && Object.hasOwn(value, key),
+      ([key, came]) => missing(came) && isObject(value) && value[key] !== undefined,
     )
     return late === undefined ? null : say(`${late[0]} in "${name}"`, late[1])
   }

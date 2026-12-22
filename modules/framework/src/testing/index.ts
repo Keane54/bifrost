@@ -208,7 +208,7 @@ export interface ModuleRun {
   /**
    * Sends one of Bifrost's signals, such as `run.signal('refresh', null)` for the user pressing
    * Refresh or `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that's landed. It
-   * throws for one the Bifrost you're playing never sends.
+   * throws for one that came later than the Bifrost you're playing.
    *
    * `run.signal('panels', [])` is the module's last panel closing, which ends the run as it ends
    * the module in Bifrost: the module isn't told, its timers and waiting calls are dropped, nothing
