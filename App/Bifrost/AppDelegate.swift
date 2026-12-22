@@ -190,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             temporaryFolder: FileManager.default.temporaryDirectory, identity: identity)
         // The one-time import of the Electron data runs first, then the two UI stores open. Both
         // run off the main actor (openUIStores). Then the window shows. Then the services start.
-        Task {
+        Task { [self] in
             await services.openUIStores()
             guard let uiStore = services.uiState, let windowStore = services.windowState else {
                 return
