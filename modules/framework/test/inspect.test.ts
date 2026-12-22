@@ -265,7 +265,7 @@ test('theShortCardHasTheWholeDoc', () => {
   assert.match(text, /\n\n {2}`slack-not-connected` means/)
   assert.match(
     ask('Button').text,
-    /label: string, up to 200, one line\. Only read out, never shown/,
+    /label: string, up to 200, one line\. What's read out, and what shows/,
   )
   assert.match(ask('runModule').text, /Related +.*type\.ModuleRun/)
   // A list has one line of it, without the example.

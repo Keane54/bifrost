@@ -394,9 +394,10 @@ Bifrost repo), and the rules behind them in `blocks/schema.ts` beside it. Icons 
 Bifrost's own twelve: `check`, `x`, `copy`, `plus`, `info`, `list`, `eye`, `activity`, `gauge`,
 `puzzle`, `message-square` and `chevron-right`.
 
-The `label` of a Button, a Segmented, a Select or a TextField is only read out, by VoiceOver, and
-never shown. So put a Button's words inside it, `<Button onPress={save}>Save</Button>`, as one with
-only a `label` draws blank, and give a button that's only an icon a `label`.
+The `label` of a Button, a Segmented, a Select or a TextField is what VoiceOver reads out. Put a
+Button's words inside it, `<Button onPress={save}>Save</Button>`, as its `label` only shows when
+there's nothing else, and an older Bifrost draws a blank button then. Give a button that's only an
+icon a `label` too.
 
 A TextField owns its text while it has the focus, so typing never waits on your module. Give it a
 `value` and an `onChange` as you would in React, and the framework sends what Bifrost needs to tell

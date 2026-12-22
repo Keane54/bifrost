@@ -94,8 +94,8 @@ export const Stat = block<StatProps>('Stat')
 /**
  * A button the user presses to do something: `<Button onPress={save}>Save</Button>`.
  *
- * The words go inside it. `label` is only read out, by VoiceOver, so a button with a `label` and
- * nothing inside is blank unless it has an `icon`. Give an icon on its own a `label`.
+ * The words go inside it. `label` is what VoiceOver reads out, and what shows if there's nothing
+ * else, though an older Bifrost shows a blank button then. Give an icon on its own a `label`.
  *
  * `onPress` gets no event. To open a link use `SourceLink`, as a module can't open one itself, and
  * to suggest a session use `DiscussButton`.
