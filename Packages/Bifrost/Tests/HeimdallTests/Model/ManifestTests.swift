@@ -456,11 +456,8 @@ struct ManifestTests {
     // whose entries come back as whole numbers. The table's texts are the ones both give, word for
     // word, each in pieces so no line of the file gets too long, with the path in place of {path}.
     @Test func requiresTakesWhatTheSharedCasesSay() throws {
-        let file = try Repo.root()
-            .appending(path: "modules/framework/test/fixtures/manifest-requires-cases.json")
-        let table = try JSONDecoder().decode(WireValue.self, from: Data(contentsOf: file))
-        guard case .object(let top) = table, case .array(let cases)? = top["cases"],
-            case .object(let texts)? = top["texts"]
+        let table = try ManifestCases.table()
+        guard case .array(let cases)? = table["cases"], case .object(let texts)? = table["texts"]
         else {
             Issue.record("manifest-requires-cases.json has no cases or no texts")
             return

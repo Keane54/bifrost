@@ -215,8 +215,9 @@ struct HeldEntriesTests {
         let saved = try StoreText.json(grants)
         #expect(saved.object?["allowed"] == ["notify", "calendar-read", "zoo"])
         #expect(saved.object?["removed"] == ["contacts"])
-        let entries = [PermissionCase.entry("calendar-read", PermissionCase.optional)]
-        let manifest = try ModuleManifest.parse(ReadingCase.json(entries: entries)).get()
+        let list = "[\(PermissionCase.entry("calendar-read", PermissionCase.optional))]"
+        let manifest = try ModuleManifest.parse(OptionalPermissionTests.json(permissions: list))
+            .get()
         grants.allow(manifest)
         #expect(grants.unknownAllowed == ["calendar-read"] && grants.unknownRemoved.isEmpty)
         #expect(grants.allowed.isEmpty)
@@ -243,8 +244,9 @@ struct HeldEntriesTests {
         let up = await HeimdallStore.open(folder: support, log: Recorder<StoreEvent>())
         let grants = up.record("demo").grants
         #expect(grants.removed == [.notify])
-        let entries = [PermissionCase.entry("notify", PermissionCase.optional)]
-        let manifest = try ModuleManifest.parse(ReadingCase.json(entries: entries)).get()
+        let list = "[\(PermissionCase.entry("notify", PermissionCase.optional))]"
+        let manifest = try ModuleManifest.parse(OptionalPermissionTests.json(permissions: list))
+            .get()
         #expect(!grants.has(.notify, in: manifest) && grants.unapproved(in: manifest).isEmpty)
     }
 

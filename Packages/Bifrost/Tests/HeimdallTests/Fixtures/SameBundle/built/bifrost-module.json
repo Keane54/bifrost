@@ -12,7 +12,8 @@
   "permissions": [
     {
       "id": "slack-read",
-      "reason": "Searches the newest messages in the channel you choose."
+      "reason": "Searches the newest messages in the channel you choose.",
+      "optional": true
     }
   ],
   "version": "1.0.0",

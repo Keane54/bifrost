@@ -48,20 +48,10 @@ function range(name: string, environment: Environment = {}) {
 
 test('theManifestRulesMatchHeimdall', () => {
   const sorted = (list: readonly string[]) => [...list].sort()
-  // The host's side of optional permissions is a change of its own. Until this tree has it, all
-  // that can differ is the one key and the one count, and from then on nothing can.
-  const pending = !/\bpermissionsMost\b/.test(manifestSwift.text)
-  const swiftKeys = (name: string) => [
-    ...readStrings(manifestSwift, name),
-    ...(pending && name === 'permissionKeys' ? ['optional'] : []),
-  ]
   for (const name of ['topKeys', 'panelKeys', 'permissionKeys', 'suggestsKeys'] as const) {
-    assert.deepEqual(sorted(manifestRules[name]), sorted(swiftKeys(name)), name)
+    assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
-  assert.equal(
-    manifestRules.permissionsMost,
-    pending ? 32 : findLet(manifestSwift, 'permissionsMost'),
-  )
+  assert.equal(manifestRules.permissionsMost, findLet(manifestSwift, 'permissionsMost'))
   for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }

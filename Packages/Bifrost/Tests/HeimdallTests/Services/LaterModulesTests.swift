@@ -10,8 +10,8 @@ import Testing
 // A permission no Bifrost has, which a later one might.
 let laterPermission = "calendar-read"
 
-func laterEntry(optional: Bool = false) -> String {
-    #"{"id":"\#(laterPermission)","reason":"Shows today's meetings.""#
+func laterEntry(optional: Bool = false, id: String = laterPermission) -> String {
+    #"{"id":"\#(id)","reason":"Shows today's meetings.""#
         + (optional ? #","optional":true}"# : "}")
 }
 
