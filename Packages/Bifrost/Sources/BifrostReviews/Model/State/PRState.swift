@@ -290,6 +290,9 @@ package struct PRState: Sendable, Equatable, StoredValue {
     package var conflict: ConflictMark?
     // The budget, the handled failure and the question of the CI rounds. File: ci.
     package var ci: CIMark?
+    // What the user should know about the checks of the last round's turn. File: checksNote, only
+    // when there's one.
+    package var checksNote: ChecksNote?
     // A Resolve now click that waits for its conflict round, until the round ends. File:
     // resolveNow.
     package var resolveNow = false
@@ -354,6 +357,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
         checkedAt = object.read("checkedAt", &lost, \.time)
         conflict = object.read("conflict", &lost, ConflictMark.init(stored:dropped:))
         ci = object.read("ci", &lost, CIMark.init(stored:dropped:))
+        checksNote = object.read("checksNote", &lost, ChecksNote.init(stored:dropped:))
         resolveNow = object.flag("resolveNow", &lost)
         // Bifrost never writes null here, so a null is a mark that something damaged.
         for key in ["conflict", "ci"] where object.fields[key] == .null {
@@ -395,6 +399,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
         }
         if let conflict { fields["conflict"] = conflict.stored }
         if let ci { fields["ci"] = ci.stored }
+        if let checksNote { fields["checksNote"] = checksNote.stored }
         if markInDoubt { fields["markInDoubt"] = .bool(true) }
         if resolveNow { fields["resolveNow"] = true }
         if reworkOnly { fields["reworkOnly"] = true }

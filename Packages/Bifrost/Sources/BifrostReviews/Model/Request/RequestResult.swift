@@ -197,7 +197,8 @@ package enum RequestResult {
         guard let fields = value.object else {
             throw ResultRefusal("the result is not a JSON object")
         }
-        if fields.keys.contains(where: { !order.contains($0) }) {
+        // The checks that couldn't run are for a note only (ChecksClaim), which reads them itself.
+        if fields.keys.contains(where: { !order.contains($0) && $0 != ChecksClaim.field }) {
             throw ResultRefusal("an unknown field")
         }
         if let missing = order.first(where: { fields[$0] == nil }) {

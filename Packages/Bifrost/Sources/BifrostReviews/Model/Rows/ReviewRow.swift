@@ -248,6 +248,9 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var notes: [String]
     package var since: RowLabel?
     package var status: RowLabel
+    // My PRs: the amber note of checks that couldn't run in the last round, with the reasons as its
+    // tip, or nil. CI that passed on the head answers it, so the row drops it then.
+    package var checks: RowLabel?
     // True when a review round can start on the row (To review): no round runs or waits, CI does
     // not fail, and the pending review of the user is not Claude's draft, which a new round would
     // fill a second time.
@@ -291,7 +294,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package init(
         id: PRKey, state: RowState, repo: String, title: String, dot: RowTone? = nil,
         tag: RowLabel? = nil, review: RowLabel? = nil, reviewers: [Reviewer] = [],
-        notes: [String] = [], since: RowLabel? = nil, status: RowLabel, reviewable: Bool = false,
+        notes: [String] = [], since: RowLabel? = nil, checks: RowLabel? = nil, status: RowLabel,
+        reviewable: Bool = false,
         approve: ApproveOffer? = nil, draft: DraftEvent? = nil, approveCheck: ApproveCheck? = nil,
         findingsPanel: Bool = false, nits: Int = 0, ci: CIState? = nil, waiting: Int = 0,
         laterCopilot: Int = 0, questions: Int = 0, unusedFixes: Int = 0,
@@ -307,6 +311,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.reviewers = reviewers
         self.notes = notes
         self.since = since
+        self.checks = checks
         self.status = status
         self.reviewable = reviewable
         self.approve = approve

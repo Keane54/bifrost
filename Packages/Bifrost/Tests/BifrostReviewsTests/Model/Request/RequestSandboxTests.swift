@@ -31,7 +31,8 @@ struct RequestSandboxTests {
         try #require(value?.array?.compactMap { $0.string })
     }
 
-    // The sandbox is on with no way out, its network allows no host, and neither Bash nor Edit nor Write can change the .git folder of the clone.
+    // The sandbox is on with no way out, its network allows no host, and neither Bash nor Edit nor
+    // Write can change the .git folder of the clone.
     // The writes stay in the working folders, and the session runs no hook and no statusline.
     @Test func theSandboxBlocksGitHubAndTheGitFolder() throws {
         let settings = try Self.settings()
@@ -104,6 +105,19 @@ struct RequestSandboxTests {
         #expect(try Self.strings(filesystem["allowRead"]).last == tools)
         #expect(try Self.strings(filesystem["denyRead"]).contains(tools + "/credentials"))
         #expect(filesystem["allowWrite"] == nil)
+    }
+
+    // The other copies of a closed tool are closed too, so none of them steps in for it.
+    @Test func theOtherCopiesOfAClosedToolAreClosed() throws {
+        let access = RoundAccess(
+            closedTools: [ClosedTool(name: "npm", folder: "/Users/me/tools")],
+            closedCopies: ["/opt/homebrew/bin/npm"])
+        let text = try #require(RequestSandbox.settings(Self.paths, access: access))
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        let files = value.object?["sandbox"]?.object?["filesystem"]?.object
+        #expect(files?["denyRead"]?.array?.contains("/opt/homebrew/bin/npm") == true)
+        let deny = value.object?["permissions"]?.object?["deny"]?.array
+        #expect(deny?.contains("Bash(npm:*)") == true)
     }
 
     // The commands don't get the secret variables, and the settings hold only their names, since

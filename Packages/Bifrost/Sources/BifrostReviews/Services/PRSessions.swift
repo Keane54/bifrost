@@ -122,6 +122,28 @@ package final class PRSessions {
     // The environment that claude starts with, and so the one that the commands of a session get.
     package var environment: [String: String] { claude.environment }
 
+    // The folders that the user added in Settings for rounds to read (ReviewsConfig.folders).
+    package var addedFolders: [String] = []
+
+    // The places that the last round of the PR was refused, for the next one.
+    func refusedBefore(_ pr: PRKey) -> [String] {
+        store.state.prs[pr]?.checksNote?.refused ?? []
+    }
+
+    // What the user should know about the checks of the turn that ended, or nil for nothing.
+    func keepNote(_ note: ChecksNote?, for pr: PRKey) async {
+        guard store.state.prs[pr]?.checksNote != note else { return }
+        await store.update { state in
+            guard state.prs[pr] != nil else { return }
+            state.prs[pr]?.checksNote = note
+        }
+    }
+
+    // The row of a session by its ID, also of one that stopped.
+    func anyRow(id: String) -> SessionRow? {
+        registry.rows.first { $0.sessionId == id }
+    }
+
     // The text input that a turn gets now. A test reads it.
     package var currentInput: (any PromptInput)? { input() }
 

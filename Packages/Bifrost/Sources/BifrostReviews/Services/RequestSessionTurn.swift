@@ -122,7 +122,7 @@ struct RequestSessionTurn {
             resultFile.deletingLastPathComponent().plainPath,
             repos.layout.folder.plainPath, userHome.plainPath
         )
-        let environment = sessions.environment
+        let (environment, added) = (sessions.environment, sessions.addedFolders)
         let found = await BlockingExecutor.run { () -> (SessionPaths, RoundAccess)? in
             guard let clone = RealPath.of(clonePath), let tree = RealPath.of(treePath),
                 let folder = RealPath.of(folderPath), let reviews = RealPath.of(reviewsPath),
@@ -130,12 +130,25 @@ struct RequestSessionTurn {
             else { return nil }
             let paths = SessionPaths(
                 clone: clone, worktree: tree, inputFolder: folder, reviews: reviews, home: home)
-            return (paths, RoundAccessFinder(home: home, environment: environment).find())
+            let finder = RoundAccessFinder(home: home, environment: environment, added: added)
+            return (paths, finder.find())
         }
         guard let (paths, access) = found else { throw .startFailed }
         guard paths.canCloseHome else { throw .homeStaysOpen }
         guard let settings = RequestSandbox.settings(paths, access: access) else {
             throw .startFailed
+        }
+        // The session reads what it can't use before it runs a check.
+        let round = Self.roundID(resultFile)
+        let before = sessions.refusedBefore(pr)
+        guard let file = access.file(refusedBefore: before, home: paths.home) else {
+            throw .inputFailed
+        }
+        do throws(RepoError) {
+            try await repos.writeInput(pr, [("access-\(round).json", file)])
+        } catch {
+            Self.logger.error("\(error.message, privacy: .private)")
+            throw .inputFailed
         }
         let folder = paths.inputFolder
         return MineTurn(
@@ -200,10 +213,12 @@ struct RequestSessionTurn {
             let ownRequest = await afterTurn()
             switch end {
             case .ended(let answer):
+                if answer != nil { await noteChecks(session: session, resultFile: resultFile) }
                 return TurnEnded(accepted: answer, blocked: false, ownRequest: ownRequest)
             case .blocked(let answer):
                 // A session of a round must never ask. Its result counts only when it is good.
                 await sessions.stop(id: session)
+                if answer != nil { await noteChecks(session: session, resultFile: resultFile) }
                 return TurnEnded(accepted: answer, blocked: true, ownRequest: ownRequest)
             }
         } catch .timeout {
@@ -216,6 +231,56 @@ struct RequestSessionTurn {
             await reset(false)
             throw .stopped
         }
+    }
+
+    // The most of Claude Code's record of a session that Bifrost reads for one turn, from its end.
+    private static let recordLimit = 16 * 1024 * 1024
+
+    // The ID of the round in the names of its files (RoundFiles).
+    private static func roundID(_ resultFile: URL) -> String {
+        String(resultFile.deletingPathExtension().lastPathComponent.dropFirst("result-".count))
+    }
+
+    // What the user should know about the checks of the turn (ChecksNote), from the result file and
+    // from Claude Code's own record of the session. It reads the result again only for this note,
+    // and nothing it finds changes what the round does with a fix.
+    private func noteChecks(session: String, resultFile: URL) async {
+        let limit = RequestResult.maxBytes
+        guard case .data(let data) = await repos.readResult(at: resultFile, limit: limit) else {
+            return
+        }
+        let claim = ChecksClaim(data)
+        let text = await record(of: session)
+        let (environment, added) = (sessions.environment, sessions.addedFolders)
+        let (homePath, marker) = (userHome.plainPath, "input-\(Self.roundID(resultFile)).json")
+        let note = await BlockingExecutor.run { () -> ChecksNote? in
+            guard let home = RealPath.of(homePath) else { return nil }
+            let access = RoundAccessFinder(home: home, environment: environment, added: added)
+                .find()
+            let record = text.flatMap {
+                RoundRecord($0, marker: marker, access: access, home: home) {
+                    FileManager.default.fileExists(atPath: $0)
+                }
+            }
+            return ChecksNote(claim, record: record, access: access, home: home)
+        }
+        await sessions.keepNote(note, for: pr)
+    }
+
+    // The end of Claude Code's record of the session, or nil when Bifrost can't read it.
+    private func record(of session: String) async -> String? {
+        let projects = userHome.appending(path: ".claude/projects", directoryHint: .isDirectory)
+        guard let row = sessions.anyRow(id: session),
+            let file = await TranscriptReader.transcript(of: row, projects: projects),
+            let size = await TranscriptReader.size(of: file)
+        else {
+            Self.logger.notice("Bifrost couldn't find the record of a round's session.")
+            return nil
+        }
+        // The file can grow a little between the two reads.
+        let start = max(size - Self.recordLimit, 0)
+        return try? await TranscriptReader.tail(of: file, after: start, limit: Self.recordLimit * 2)
+            .text
     }
 
     // At the end of the turn, each change of the worktree (of the conflicted files only, for a

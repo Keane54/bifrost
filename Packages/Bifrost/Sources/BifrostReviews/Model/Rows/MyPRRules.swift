@@ -200,6 +200,7 @@ enum MyPRRules {
                     waiting == 0 ? nil : RowText.older(waiting),
                     unused == 0 ? nil : RowText.unusedFixes(unused),
                 ].compactMap { $0 },
+                checks: pr.ci == .passed ? nil : prState.checksNote.map(RowText.checksNote),
                 status: RowText.claude(claude), waiting: waiting, laterCopilot: later,
                 questions: asks.proposals + asks.questions, unusedFixes: unused,
                 unsentUpdates: Self.hasUnsentUpdates(prState),

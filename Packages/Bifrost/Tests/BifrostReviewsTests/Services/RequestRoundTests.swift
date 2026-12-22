@@ -373,6 +373,12 @@ private final class RequestFixture {
         return try #require(try JSONDecoder().decode(JSONValue.self, from: data).object)
     }
 
+    // The file that says what the round can't use.
+    func accessFile() throws -> [String: JSONValue] {
+        let data = try Data(contentsOf: try files().file("access", "json"))
+        return try #require(try JSONDecoder().decode(JSONValue.self, from: data).object)
+    }
+
     // A result file of the round with the items, the commit and the checks. The token of the
     // round comes from its input file, as the session reads it. head: the head of the round, by
     // default the head of the PR at the start of the test.
@@ -429,7 +435,10 @@ private final class RequestFixture {
     // The names of the files of the round, with the full diff.
     func names(of files: RoundFiles) -> Set<String> {
         let id = files.id
-        return ["input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md"]
+        return [
+            "input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md",
+            "access-\(id).json",
+        ]
     }
 
     // A person works in the session: a change of a file that git tracks, and a new file.
@@ -764,7 +773,10 @@ extension RequestRoundTests.Rounds {
         #expect(start.args.last == prompt)
         #expect(
             f.inputNames
-                == ["input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md"])
+                == [
+                    "input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md",
+                    "access-\(id).json",
+                ])
         #expect(try String(contentsOf: files.file("mode", "md"), encoding: .utf8) == "The mode.\n")
         let input = try f.inputFile()
         let round1 = try #require(f.store.state.prs[f.pr]?.round)
@@ -798,6 +810,67 @@ extension RequestRoundTests.Rounds {
         #expect(f.notices.values.isEmpty && f.polls.values.count == 1)
         f.rounds.afterPoll(f.answer)
         #expect(f.store.state.queue.isEmpty && f.rounds.queue.task(of: f.pr) == nil)
+        await f.end()
+    }
+
+    // A check that a closed folder stopped never stops a good fix, but the row says so, with the
+    // folder that Claude Code's own record of the session shows. The next round of the PR hears of
+    // that folder before it runs anything, and a round with nothing to say clears the note.
+    @Test func aCheckThatCouldNotRunGoesOnTheRow() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        let files = try f.files()
+        #expect(try f.accessFile()["refusedBefore"] == [])
+        let folder = f.home.plainPath + "/.claude/projects/a-project"
+        try FileManager.default.createDirectory(
+            atPath: folder, withIntermediateDirectories: true)
+        let refused = "cat: \(f.home.plainPath)/.foo/a: Operation not permitted"
+        let lines: [JSONValue] = [
+            ["type": "user", "message": ["content": .string("input-\(files.id).json")]],
+            [
+                "type": "user",
+                "message": ["content": [["type": "tool_result", "content": .string(refused)]]],
+            ],
+        ]
+        try lines.map { String(decoding: ReviewData.json($0), as: UTF8.self) + "\n" }.joined()
+            .write(
+                toFile: folder + "/\(RequestFixture.id).jsonl", atomically: false, encoding: .utf8)
+        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        var fields = try #require(
+            try JSONDecoder().decode(
+                JSONValue.self,
+                from: f.result(
+                    [["id": "PRRT_1", "outcome": "fixed"]],
+                    commit: ["message": "fix: use the new name", "paths": ["src/a.swift"]],
+                    checks: "blocked")
+            ).object)
+        fields["couldNotRun"] = [
+            ["check": "make test", "path": .string(f.home.plainPath + "/.foo/a")]
+        ]
+        try await f.endTurn(result: ReviewData.json(.object(fields)))
+        await ended(round)
+        #expect(try await f.branch() != f.head)
+        #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        let note = try #require(f.store.state.prs[f.pr]?.checksNote)
+        #expect(note.refused == ["~/.foo"])
+        #expect(
+            note.tip == "\"make test\" couldn't run, as ~/.foo is closed to rounds. You can open a "
+                + "folder in Settings > Reviews.")
+        let row = try #require(Rows.mine(f.answer, f.store.state).first)
+        #expect(row.checks == RowLabel(text: "Checks incomplete", tone: .amber, tip: note.tip))
+        try await f.followBranch()
+        let second = try await f.newThreads(["PRRT_1", "PRRT_2"])
+        await f.typedTurnWorks(sends: 1)
+        #expect(try f.accessFile()["refusedBefore"] == ["~/.foo"])
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_2", "outcome": "no-action"]], head: try await f.branch()))
+        await ended(second)
+        #expect(f.store.state.prs[f.pr]?.checksNote == nil)
+        // A folder that the user adds counts from the next turn on.
+        f.rounds.apply(ReviewsConfig(folders: ["~/.foo"]))
+        #expect(f.rounds.sessions.addedFolders == ["~/.foo"])
         await f.end()
     }
 
@@ -1353,7 +1426,10 @@ extension RequestRoundTests.Session {
         let id = two.id
         #expect(
             f.inputNames
-                == ["input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md"])
+                == [
+                    "input-\(id).json", "full-\(id).diff", "mode-\(id).md", "rules-\(id).md",
+                    "access-\(id).json",
+                ])
         #expect(try f.inputFile()["items"]?.array?.compactMap { $0.object?["id"] } == ["PRRT_2"])
         #expect(f.store.state.prs[f.pr]?.requestSession?.rounds == 2)
         try await f.endTurn(result: f.result([["id": "PRRT_2", "outcome": "no-action"]]))

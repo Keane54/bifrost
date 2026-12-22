@@ -172,6 +172,7 @@ struct ReviewRowView: View {
             ForEach(row.notes, id: \.self) { note in
                 Text(note).lineLimit(1).fixedSize()
             }
+            if let checks = row.checks { amberNote(checks) }
             Spacer(minLength: 0)
             HStack(spacing: style.points(6)) {
                 if case .mine(_, let claude) = row.state, claude.needsTheUser {
@@ -208,17 +209,19 @@ struct ReviewRowView: View {
         HStack(alignment: .center, spacing: style.points(10)) {
             if let review = row.review { squared(review) }
             notes
-            if let since = row.since {
-                Text(since.text)
-                    .foregroundStyle(since.tone.colour)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .tip(since.tip)
-            }
+            if let since = row.since { amberNote(since) }
             Spacer(minLength: 0)
             label(row.status).fixedSize()
         }
         .foregroundStyle(ThemeTokens.textDim.color)
+    }
+
+    private func amberNote(_ note: RowLabel) -> some View {
+        Text(note.text)
+            .foregroundStyle(note.tone.colour)
+            .lineLimit(1)
+            .fixedSize()
+            .tip(note.tip)
     }
 
     // A label with the square of its colour before it: the review status of a My PRs row, or

@@ -284,6 +284,43 @@ struct ReviewsSectionTests {
         #expect(p.model.draftText(ReviewsSection.ignoreDraftID) == "owner-b/*")
     }
 
+    // The folders that rounds may read work like the ignore list: a place with logins, a path that
+    // leads nowhere and a copy show why on the row, and a good one saves and can be removed.
+    @Test func aFolderThatCannotBeOpenedShowsWhy() async throws {
+        let p = try await SettingsParts()
+        p.model.showTab(.reviews)
+        // A made-up home with a folder, and a link to the place that keeps the SSH keys.
+        let home = try #require(RealPath.of(p.folder.path)) + "/home"
+        for name in [".foo", ".ssh"] {
+            try FileManager.default.createDirectory(
+                atPath: home + "/" + name, withIntermediateDirectories: true)
+        }
+        try FileManager.default.createSymbolicLink(
+            atPath: home + "/link", withDestinationPath: home + "/.ssh")
+        p.model.links.reviews.userHome = { URL(filePath: home, directoryHint: .isDirectory) }
+        let section = ReviewsSection(model: p.model)
+        let row = ReviewsSettingsRow.folders.row
+        for (text, why) in [
+            ("~/.ssh", AddedFolder.secret), ("~", AddedFolder.tooWide),
+            ("~/link", AddedFolder.secret), ("~/gone", AddedFolder.missing),
+        ] {
+            section.editFolder(text)
+            #expect(section.addFolder() == nil)
+            #expect(p.model.error(of: row) == why)
+        }
+        #expect(p.store.settings.reviewsFolders.isEmpty)
+        section.editFolder(" \(home)/.foo/ ")
+        let saving = try #require(section.addFolder())
+        #expect(await saving.value)
+        #expect(p.store.settings.reviewsFolders == ["~/.foo"])
+        #expect(await waitUntil { p.model.draftText(ReviewsSection.folderDraftID).isEmpty })
+        section.editFolder("~/.foo")
+        #expect(section.addFolder() == nil)
+        #expect(p.model.error(of: row) == AddedFolder.copy)
+        #expect(await section.removeFolder("~/.foo").value)
+        #expect(p.store.settings.reviewsFolders.isEmpty)
+    }
+
     // Ticket edits (docs/behaviour/reviews.md, "Ticket edits"): the acceptance criteria and the
     // description are ticked by default and the title isn't. Each tick and each write tool saves
     // at once in the Daily update block, next to the board, and "No tool" takes a tool away.

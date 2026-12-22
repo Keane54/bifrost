@@ -428,6 +428,7 @@ struct ReviewsStateTests {
             handledHead: try commit("d"), handled: [try job(101), try job(135_562_930_272)],
             retrying: try commit("d"), question: question, userHandles: try commit("e"))
         prState.resolveNow = true
+        prState.checksNote = ChecksNote(tip: "Some checks couldn't run.", refused: ["~/.foo"])
         prState.round = ActiveRound(
             phase: .running, startedAt: at, at: at, headSHA: try commit("a"),
             baseSHA: try commit("b"), kind: .conflict, token: "t1", startSHA: try commit("f"))

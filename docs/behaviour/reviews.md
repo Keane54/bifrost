@@ -1708,6 +1708,7 @@ Inside them a command can still read:
   pnpm's, Cargo's registry, Go's modules and Maven's repository. A variable that moves one, such
   as `NVM_DIR`, is followed, unless it points at your home, at a place that holds logins or at a
   folder as wide as `~/Library`;
+- the folders you add in Settings > Reviews, "Folders that rounds may read", also for reading only;
 - your global git settings and the files they name, and the parts of `~/.claude` that commands
   need, such as skills. Claude Code opens those itself.
 
@@ -1715,6 +1716,16 @@ mise's own settings are opened only when they set no variables and have no word 
 them, since its shims need them to pick a version. Xcode's DerivedData stays closed, as it holds
 pieces of your other projects, and so do the files in which build tools keep logins, such as
 `~/.cargo/credentials.toml` and `~/.m2/settings.xml`, whatever else is opened.
+
+Only you can add a folder, and only there: nothing in a repository, a comment or a result opens one.
+The setting takes up to 20 folders that exist, and it refuses your home itself, folders as wide as
+`~/Library` or `~/.config`, the places that hold logins and paths with a pattern character
+(`AddedFolder`). Each round checks the list again by the real path, so a link that leads to a closed
+place opens nothing (`RoundAccessFinder`).
+
+All of this is worked out again before each turn. When it has changed, say because you added a
+folder or installed another tool, the PR gets a new session, as a session keeps the settings it
+started with.
 
 A command doesn't get a variable when its name has a part such as `TOKEN`, `SECRET`, `PASSWORD`,
 `KEY` or `AUTH`, or when its value has the form of a known token or of a URL with a password in it
@@ -1732,6 +1743,48 @@ see that a closed file exists, though not what's in it. The makers of Claude Cod
 that its sandbox isn't a security boundary, so a hole in it undoes all of this. And a comment with
 hidden instructions can still make a round write a wrong reply, resolve the wrong thread or push a
 bad fix with what it can read.
+
+#### Checks that couldn't run
+
+A closed folder can stop a check, and that must never look like a check that failed or passed.
+
+- **No other toolchain steps in.** Before a round Bifrost walks the `PATH` of the sessions and finds
+  the first `npm`, `node`, `python3`, `cargo` and so on (`ToolNames`), the one your own shell would
+  start. If that one is in a closed folder, Bifrost refuses the command by its name and closes every
+  later copy as well, so it stops with an error rather than answering in another version. That stops
+  links and scripts, but macOS starts a program file even when it can't be read, so a script of the
+  project can still reach a copy such as a `/usr/local/bin/node` from an installer. When the output
+  shows that one ran, the note says so. The shims of mise count as closed while mise's settings
+  are. Bifrost runs no tool to find this out, since a tool started in the folder of a PR can run
+  the PR's code.
+- **The round hears it first.** `access-<round ID>.json`, next to the input file, lists the closed
+  tools and the places the last round of the PR was refused, so the session doesn't try them again.
+  The mode file tells it to run a refused command once only, and to put each check that couldn't
+  run in `couldNotRun` of the result, `{check, path}`, 10 at most. An entry Bifrost can't use is
+  left out, and never costs the fix.
+- **It isn't only the session's word.** At the end of the turn Bifrost reads Claude Code's own
+  record of the session, from the round's prompt on and at most its last 16 MB, and looks for the
+  paths in your home folder that the output of a command says were refused (`RoundRecord`). Node
+  and others call a closed file missing, so a path that's said to be missing but is on your disk
+  counts too. Bifrost only names a folder that's in that record.
+
+What comes out is the amber note "Checks incomplete" on the PR's row in My PRs, with the reasons as
+its tip (`ChecksNote`), such as:
+
+> "npm test" couldn't run, as ~/.foo is closed to rounds. You can open a folder in Settings >
+> Reviews.
+
+A round that says its checks passed or failed while a folder was refused gets a note too, since
+neither answer can be relied on. The note goes with the next round that has nothing to say, and the
+row doesn't show it once CI has passed. It never holds back a fix: the fix goes as before, and CI
+still runs the checks.
+
+It has limits. A program of the project can print a line that looks like a refusal, so the note is
+evidence and not proof, which is why it never opens a folder. A tool that swallows the error leaves
+nothing to find, and then only the session's own word is left. A tool that your shell only adds
+through a function, as nvm can, isn't on the `PATH` that Bifrost walks. And a round still can't
+write outside its own folders, so a tool that needs its cache there, such as Go, SwiftPM or Xcode,
+can't finish its check in a round.
 
 ### The result and the outcome
 
@@ -3334,7 +3387,7 @@ scope the watcher knows. `ReviewsPanelTests` and `ShellReviewsTests` cover it.
 ## Settings > Reviews
 
 Settings > Reviews has one row for each Reviews setting, with the labels of the Electron app plus
-four rows that are new to this app, and the Settings search finds each row by its label
+five rows that are new to this app, and the Settings search finds each row by its label
 (`ReviewsSettingsRow`):
 
 | Row | Control | Default |
@@ -3352,6 +3405,7 @@ four rows that are new to this app, and the Settings search finds each row by it
 | Model for request sessions | Claude Code default, Opus, Sonnet or Haiku | Claude Code default |
 | Model for review sessions | The same choices | Claude Code default |
 | Ticket edits | A check box and a Write tool picker for each of Acceptance criteria, Description and Title | Acceptance criteria and Description ticked, no tools |
+| Folders that rounds may read | A field with Add, and the list with a Remove button on each entry | Empty |
 | Repositories to ignore | A field with Add, and the list with a Remove button on each entry | Empty |
 | Remove all clones | A Remove button; it asks first | None |
 
@@ -3389,6 +3443,13 @@ Add an AI co-author line to commits sits under Sign commits through GitHub, with
 Co-Authored-By line for the model that made the change to each commit Bifrost pushes. Some teams
 want this shown, so you can turn it on." It saves straight away with no confirm either way, and
 "AI credit" covers what it adds and when a round takes it.
+
+Folders that rounds may read has the hint "Rounds can read these as well as the folders of your
+build tools. Places that hold logins always stay closed." Add checks the folder on your disk first
+and says on the row why it doesn't take one: "Type a full path, such as ~/.foo.", "There's no folder
+at that path.", "That's too much to open. Pick a folder inside it.", "That folder holds logins, so
+it stays closed.", "A path with * ? [ ] { or } can't be opened.", "That folder is already in the
+list." or "You can keep up to 20 folders." A change counts from the next round.
 
 Remove all clones asks first with the text of the Electron app, then deletes Bifrost's copies of
 your repositories and leaves the repos folder empty. A failure shows on its row.

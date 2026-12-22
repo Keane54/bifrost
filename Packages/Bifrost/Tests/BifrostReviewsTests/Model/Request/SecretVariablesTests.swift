@@ -26,7 +26,8 @@ struct SecretVariablesTests {
     @Test func aValueThatLooksLikeALogin() {
         let token = "ghp_" + String(repeating: "a", count: 36)
         #expect(SecretVariables.of(["EDITOR_THING": token]).count == 1)
-        #expect(SecretVariables.of(["DATABASE_URL": "postgres://me:" + "pw@localhost/a"]).count == 1)
+        let database = "postgres://me:" + "pw@localhost/a"
+        #expect(SecretVariables.of(["DATABASE_URL": database]).count == 1)
         #expect(SecretVariables.of(["GIT_CONFIG_VALUE_0": token]).count == 1)
         #expect(SecretVariables.of(["SITE": "https://example.com:80/a@b"]).isEmpty)
     }

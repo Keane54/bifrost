@@ -543,6 +543,7 @@ extension ConflictRoundTests.Rounds {
         #expect(
             Set(names) == [
                 "input-\(id).json", "mode-\(id).md", "ours-\(id).diff", "theirs-\(id).diff",
+                "access-\(id).json",
             ])
         try f.resolve()
         try await f.endTurn(result: f.result())

@@ -17,6 +17,8 @@
 //   The rest of the disk, such as /opt/homebrew and /tmp, stays readable.
 // - The folders of the other PRs, the Reviews folder and each secret path (SecretPath) are closed
 //   by name as well, so they stay closed inside a wider folder that RoundAccess opens.
+// - A tool whose own folder is closed is refused as a command, and every other copy of it is closed
+//   too (RoundAccess.closedCopies), so a check doesn't run with another version.
 // - Claude Code only closes the home when the path of the session has no pattern character, so
 //   settings gives nil for such a path (SessionPaths.canCloseHome).
 // - Without failIfUnavailable, Claude Code runs the commands with no sandbox when the sandbox
@@ -137,11 +139,12 @@ package enum RequestSandbox {
         let deny =
             deniedTools + fileSecrets.map { readRule($0, home: paths.home) }
             + ["Edit(/\(gitFolder)/**)", "Write(/\(gitFolder)/**)"]
+            + access.closedTools.map { "Bash(\($0.name):*)" }
         let denyRead =
             [
                 paths.reviews, paths.clone + "/" + ReviewsLayout.ioFolder,
                 paths.clone + "/" + ReviewsLayout.worktreesFolder,
-            ] + SecretPath.allCases.map { paths.home + "/" + $0.rawValue }
+            ] + SecretPath.allCases.map { paths.home + "/" + $0.rawValue } + access.closedCopies
         let allowRead = [paths.worktree, paths.inputFolder, gitFolder] + access.folders
         return [
             "statusLine": ["type": "command", "command": "true"],

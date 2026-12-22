@@ -723,6 +723,7 @@ extension ReviewRounds {
             prState.waiting = nil
             prState.conflict = nil
             prState.ci = nil
+            prState.checksNote = nil
             prState.leftOutSince = nil
             prState.leftOutNoted = false
             if prState.round == nil || prState.round?.kind.isMine == true {

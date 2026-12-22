@@ -831,6 +831,7 @@ extension CIRoundTests.Rounds {
         #expect(
             Set(names) == [
                 "input-\(id).json", "mode-\(id).md", "full-\(id).diff", "log-101-\(id).txt",
+                "access-\(id).json",
             ])
         let log = try String(
             contentsOf: CIInput.Files.log(files, job: try job(101)), encoding: .utf8)

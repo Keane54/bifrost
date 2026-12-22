@@ -93,4 +93,99 @@ struct RoundAccessFinderTests {
             #expect(home.opened().isEmpty, "\(text)")
         }
     }
+
+    // When the tool that the user's own shell starts is in a closed folder, every later copy of it
+    // is closed too, so a check stops with an error rather than running with another version.
+    @Test func anotherCopyOfAClosedToolNeverStepsIn() throws {
+        let home = try AccessHome()
+        try home.write("tools/bin/npm", "", runnable: true)
+        let other = try AccessHome()
+        try other.write("bin/npm", "#!/bin/sh\n", runnable: true)
+        try other.write("bin/node", "", runnable: true)
+        let path = "\(home.path)/tools/bin:\(other.path)/bin"
+        let access = home.access(["PATH": path])
+        #expect(access.closedTools == [ClosedTool(name: "npm", folder: home.path + "/tools")])
+        #expect(access.closedCopies == [other.path + "/bin/npm"])
+        // The user opened the folder, so the tool runs and nothing else is closed for it.
+        let opened = RoundAccessFinder(
+            home: home.path, environment: ["PATH": path], added: ["~/tools"]
+        ).find()
+        #expect(opened.closedTools.isEmpty && opened.closedCopies.isEmpty)
+    }
+
+    // macOS starts a program file even when it can't be read, so a copy like that is marked. A
+    // script and a link need reading.
+    @Test func aCopyThatCanStillStartIsKnown() throws {
+        let home = try AccessHome()
+        let other = try AccessHome()
+        for (name, text) in [("node", "\u{7F}program"), ("npm", "#!/bin/sh\n")] {
+            try home.write("tools/bin/" + name, "", runnable: true)
+            try other.write("bin/" + name, text, runnable: true)
+        }
+        try home.write("tools/bin/yarn", "", runnable: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: other.path + "/bin/yarn", withDestinationPath: other.path + "/bin/node")
+        let tools = home.access(["PATH": "\(home.path)/tools/bin:\(other.path)/bin"]).closedTools
+        #expect(tools.map(\.name) == ["node", "npm", "yarn"])
+        #expect(tools.filter(\.hasOtherCopy).map(\.name) == ["node"])
+    }
+
+    // A tool that isn't in the home is closed when it's a link to one that is.
+    @Test func aLinkToAClosedToolIsClosed() throws {
+        let home = try AccessHome()
+        try home.write("tools/bin/node", "", runnable: true)
+        let other = try AccessHome()
+        try other.make("bin")
+        try FileManager.default.createSymbolicLink(
+            atPath: other.path + "/bin/node", withDestinationPath: home.path + "/tools/bin/node")
+        let access = home.access(["PATH": other.path + "/bin"])
+        #expect(access.closedTools == [ClosedTool(name: "node", folder: home.path + "/tools")])
+        #expect(access.closedCopies == [other.path + "/bin/node"])
+    }
+
+    // A shim of mise starts another version when it can't read mise's settings, so it's closed as
+    // long as they are.
+    @Test func aShimOfMiseNeedsItsSettings() throws {
+        let home = try AccessHome()
+        let other = try AccessHome()
+        try other.write("bin/mise", "", runnable: true)
+        try home.make(".local/share/mise/shims")
+        let shims = home.path + "/.local/share/mise/shims"
+        try FileManager.default.createSymbolicLink(
+            atPath: shims + "/node", withDestinationPath: other.path + "/bin/mise")
+        try home.write(".config/mise/config.toml", "[tools]\nnode = \"26\"\n")
+        #expect(home.access(["PATH": shims]).closedTools.isEmpty)
+        try home.write(".config/mise/config.toml", "[env]\nA = \"b\"\n")
+        let access = home.access(["PATH": shims])
+        #expect(
+            access.closedTools == [ClosedTool(name: "node", folder: home.path + "/.config/mise")])
+        #expect(access.closedCopies == [shims + "/node"])
+    }
+
+    // What the user added in Settings goes through the same rule again, by its real path.
+    @Test func anAddedFolderIsOpened() throws {
+        let home = try AccessHome()
+        try home.make(".foo", ".ssh")
+        try FileManager.default.createSymbolicLink(
+            atPath: home.path + "/link", withDestinationPath: home.path + "/.ssh")
+        let access = RoundAccessFinder(
+            home: home.path, environment: [:], added: ["~/.foo", "~/link", "~/.ssh", "~/gone"]
+        ).find()
+        #expect(access.folders == [home.path + "/.foo"])
+    }
+
+    // The file for the session names what's closed, and leaves out a place that's open by now.
+    @Test func theFileForTheSession() throws {
+        let access = RoundAccess(
+            folders: ["/Users/me/.foo"],
+            closedTools: [ClosedTool(name: "npm", folder: "/Users/me/tools")])
+        let data = try #require(
+            access.file(refusedBefore: ["~/.foo", "~/.bar"], home: "/Users/me"))
+        #expect(
+            try JSONDecoder().decode(JSONValue.self, from: data)
+                == [
+                    "network": "none", "closedTools": [["name": "npm", "folder": "~/tools"]],
+                    "refusedBefore": ["~/.bar"],
+                ])
+    }
 }

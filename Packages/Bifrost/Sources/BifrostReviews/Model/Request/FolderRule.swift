@@ -57,13 +57,16 @@ package enum FolderRule {
         if isInside(home, path) || closedRoots.contains(where: { isInside($0, path) }) {
             return .tooWide
         }
-        if SecretPath.allCases.contains(where: { isInside(path, home + "/" + $0.rawValue) }) {
-            return .secret
-        }
+        if isSecret(path, home: home) { return .secret }
         if isInside(path, home), wide.contains(path.dropFirst(home.count + 1).lowercased()) {
             return .tooWide
         }
         return nil
+    }
+
+    // True for a place that holds logins, and for a path below one.
+    package static func isSecret(_ path: String, home: String) -> Bool {
+        SecretPath.allCases.contains { isInside(path, home + "/" + $0.rawValue) }
     }
 
     // True when the path is the folder or is below it.

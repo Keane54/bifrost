@@ -406,6 +406,10 @@ package enum RowText {
         "\(Self.count(count, "unused fix", "unused fixes"))"
     }
 
+    static func checksNote(_ note: ChecksNote) -> RowLabel {
+        RowLabel(text: ChecksTexts.label, tone: .amber, tip: note.tip)
+    }
+
     // "1 comment", "2 comments".
     private static func count(_ count: Int, _ one: String, _ many: String) -> String {
         "\(count) \(count == 1 ? one : many)"
