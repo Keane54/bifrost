@@ -750,6 +750,9 @@ package final class ReviewsParts {
         var (store, rounds): (ReviewsStore?, ReviewRounds?) = (nil, nil)
         switch old {
         case .on(let open):
+            // The end of a round can take most of the time a quit has, so what you typed goes
+            // to the disk first.
+            open.store.files.writeNow()
             open.rounds?.stop()
             open.watcher.stop()
             (store, rounds) = (open.store, open.rounds)

@@ -564,7 +564,7 @@ package final class ReviewsPanelModel {
         guard !row.findingsPanel, !row.offersDraft, let files = links.writes()?.files else {
             return false
         }
-        return !files[row.id].earlierTexts(besides: nil).isEmpty
+        return files[row.id].hasUnsentText
     }
 
     // The PRs you typed text for that have no row to reach it from, as after a merge or when the
@@ -576,7 +576,7 @@ package final class ReviewsPanelModel {
         else { return [] }
         let listed = Set((snapshot.toReview + snapshot.reviewed + snapshot.closed).map(\.id))
         return files.prs.filter {
-            !listed.contains($0) && !files[$0].earlierTexts(besides: nil).isEmpty
+            !listed.contains($0) && files[$0].hasUnsentText
         }
         .sorted { $0.text < $1.text }
     }
