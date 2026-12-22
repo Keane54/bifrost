@@ -9,11 +9,18 @@ import { comment, grouped, lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
 import { baselineInventory, baselineLimits, inventorySchema } from './model.ts'
+import type { Released } from './released.ts'
+import { nothingReleased } from './released.ts'
 import type { Specs } from './spec.ts'
 
-export function tsBaseline(specs: Specs, lock: Lock, baseline: Baseline): string {
+export function tsBaseline(
+  specs: Specs,
+  lock: Lock,
+  baseline: Baseline,
+  released: Released = nothingReleased,
+): string {
   const names = specs.specs.map(spec => tsString(spec.capability))
-  const limits = baselineLimits(specs, lock, baseline)
+  const limits = baselineLimits(specs, lock, baseline, released)
   const union = `export type CapabilityName = ${names.join(' | ')}`
   const lines = [
     ...header('every spec it lists and wire.lock.json'),

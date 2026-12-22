@@ -544,6 +544,16 @@ const badCases: BadCase[] = [
     path: 'limits.storageWriteStep.reviewOnly',
     message: 'can only be true, or left out',
   },
+  // A module that can read a limit counts on it, so it can't be one that's only for review.
+  {
+    name: 'a limit modules can read that is only for review',
+    change: files => {
+      storage(files).limits.storageWriteStep.client = true
+    },
+    file: 'capabilities/storage.json',
+    path: 'limits.storageWriteStep.reviewOnly',
+    message: "can't go with client, as a module that can read a limit counts on it",
+  },
   {
     name: "a bucket's limit that isn't there",
     change: files => {

@@ -2,6 +2,8 @@
 // resolved to what it is, each call's permission, client signature and Swift case settled, and
 // names worked out once. It assumes loadSpecs has passed the spec, so it trusts what it reads.
 import type { Lock } from './lock.ts'
+import type { Released } from './released.ts'
+import { shippedBy } from './released.ts'
 import type { Arg, Call, Core, Field, Json, Limit, Spec, Specs, ValueForm } from './spec.ts'
 
 // What a form is, with every name it uses resolved.
@@ -239,21 +241,30 @@ interface Baselines {
 }
 
 // Each limit a client can read, with its capability and its value at the baseline's revision, or
-// none for one that came after the baseline. Nothing has been released yet, so the value the spec
-// has is the baseline's.
+// none for one that came after the baseline. The value is the one the release with that revision
+// shipped, as the spec's can be higher by now, or the spec's own until a release has it.
 export function baselineLimits(
   specs: Specs,
   lock: Lock,
   baseline: Baseline,
+  released: Released,
 ): { name: string; capability: string; value?: number }[] {
   return specs.specs.flatMap(spec => {
     const { capability } = spec
     const { limits } = lock.capabilities[capability].introduced
-    return clientLimits(spec).map(([name, limit]) =>
-      limits[name] > (baseline[capability] ?? 0)
-        ? { name, capability }
-        : { name, capability, value: clientValue(limit) },
-    )
+    const revision = baseline[capability] ?? 0
+    const shipped = shippedBy(released, capability).find(each => each.revision === revision)
+    return clientLimits(spec).map(([name, now]) => {
+      if (shipped === undefined) {
+        return limits[name] > revision
+          ? { name, capability }
+          : { name, capability, value: clientValue(now) }
+      }
+      const limit = shipped.entry.policy.limits[name]
+      return limit?.client === true
+        ? { name, capability, value: clientValue(limit) }
+        : { name, capability }
+    })
   })
 }
 

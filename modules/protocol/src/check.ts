@@ -615,6 +615,11 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
     // Leaving it out is how a limit says modules count on it, so it's only ever true.
     if (has(limit, 'reviewOnly') && limit.reviewOnly !== true) {
       check.fail([...path, 'reviewOnly'], 'can only be true, or left out')
+    } else if (has(limit, 'reviewOnly') && limit.client === true) {
+      check.fail(
+        [...path, 'reviewOnly'],
+        "can't go with client, as a module that can read a limit counts on it",
+      )
     }
     if (kind === 'seconds' && has(limit, 'time')) {
       if (limit.time === 'allowed' || limit.time === 'wait') info.time = limit.time

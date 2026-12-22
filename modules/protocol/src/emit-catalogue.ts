@@ -11,7 +11,7 @@
 // the SDK, the host's inventory and the CLI's diagnostics all read one history.
 import { header, tsString } from './emit-ts.ts'
 import { comment, lineMost } from './layout.ts'
-import type { Lock } from './lock.ts'
+import type { Lock, LockEntry } from './lock.ts'
 import { generatedBy } from './lock.ts'
 import {
   clientLimits,
@@ -23,6 +23,8 @@ import {
   models,
   sdkPath,
 } from './model.ts'
+import type { Released, Shipped } from './released.ts'
+import { nothingReleased, shippedBy } from './released.ts'
 import type { Releases } from './releases.ts'
 import type { Json, Specs } from './spec.ts'
 
@@ -33,7 +35,12 @@ export const catalogueVersion = 1
 // calls, with each call's args in the order its client takes them, the inventory as the code
 // line carries it, with each call's arg keys sorted, and the release table as releases.json has
 // it.
-export function catalogue(specs: Specs, lock: Lock, releases: Releases): { [key: string]: Json } {
+export function catalogue(
+  specs: Specs,
+  lock: Lock,
+  releases: Releases,
+  released: Released = nothingReleased,
+): { [key: string]: Json } {
   const capabilities: { [name: string]: Json } = {}
   const calls: { [path: string]: Json } = {}
   for (const model of models(specs)) {
@@ -61,11 +68,10 @@ export function catalogue(specs: Specs, lock: Lock, releases: Releases): { [key:
         Object.keys(model.spec.permissions).map(id => [id, { since: introduced.permissions[id] }]),
       ),
       calls: model.calls.map(call => sdkPath(model.spec, call)),
-      // Nothing has been released yet, so the value the spec has is the only one there's been.
       limits: Object.fromEntries(
-        clientLimits(model.spec).map(([limit, value]) => [
+        clientLimits(model.spec).map(([limit]) => [
           limit,
-          [{ since: introduced.limits[limit], value: clientValue(value) }],
+          limitHistory(limit, lock.capabilities[name], shippedBy(released, name)),
         ]),
       ),
     }
@@ -86,9 +92,37 @@ export function catalogue(specs: Specs, lock: Lock, releases: Releases): { [key:
   }
 }
 
+// Each value a module could read for a limit, oldest first, with the revision that brought it: what
+// each release shipped, and what the lock has now. Revisions between releases are nobody's host, so
+// a value only one of those had isn't here.
+function limitHistory(
+  name: string,
+  now: LockEntry,
+  shipped: readonly Shipped<LockEntry>[],
+): { since: number; value: number }[] {
+  const history: { since: number; value: number }[] = []
+  let without = 0
+  for (const { revision, policy } of [...shipped.map(each => each.entry), now]) {
+    const limit = policy.limits[name]
+    if (limit?.client !== true) {
+      without = revision
+      continue
+    }
+    const value = clientValue(limit)
+    if (history.at(-1)?.value === value) continue
+    const came = now.introduced.limits[name]
+    history.push({ since: history.length === 0 && came > without ? came : revision, value })
+  }
+  return history
+}
+
 // client/generated/catalogue.json, for tools that don't read TypeScript.
-export const catalogueText = (specs: Specs, lock: Lock, releases: Releases): string =>
-  `${JSON.stringify(catalogue(specs, lock, releases), null, 2)}\n`
+export const catalogueText = (
+  specs: Specs,
+  lock: Lock,
+  releases: Releases,
+  released?: Released,
+): string => `${JSON.stringify(catalogue(specs, lock, releases, released), null, 2)}\n`
 
 // A TypeScript literal of a JSON value at indent, after lead and before tail, on one line when it
 // fits and with each item on a line of its own when it doesn't, as Prettier lays one out.
@@ -116,14 +150,19 @@ function inline(value: Json): string {
 }
 
 // client/generated/catalogue.ts: the same catalogue, typed, for the framework's own tools.
-export function tsCatalogue(specs: Specs, lock: Lock, releases: Releases): string {
+export function tsCatalogue(
+  specs: Specs,
+  lock: Lock,
+  releases: Releases,
+  released?: Released,
+): string {
   const {
     capabilities,
     calls,
     inventory: inventoried,
     baselines,
     releases: rows,
-  } = catalogue(specs, lock, releases)
+  } = catalogue(specs, lock, releases, released)
   const lines = [
     ...header('every spec it lists and wire.lock.json'),
     '',

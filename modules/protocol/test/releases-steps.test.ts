@@ -146,6 +146,8 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
   assert.deepEqual(refusals(join(ci.at, 'modules', 'protocol'), ci.at, withBase(base)), [
     'releases.json: 1.8.0 has notes at 1, but the lock at v1.8.0 has 2, so take out its row and ' +
       'run --record-release v1.8.0',
+    "released/notes/1.json: isn't there, though 1.8.0 shipped notes 1, so put it back, or take " +
+      "out 1.8.0's row and run --record-release v1.8.0",
   ])
 
   writeTable(protocol, tableOf(shipped, [row180, { ...row180, bifrost: '1.9.0' }]))

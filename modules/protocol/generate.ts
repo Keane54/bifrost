@@ -1,8 +1,10 @@
 // Works out the revision of core.json and of every capability spec it lists against the wire
 // lock at a base commit, then writes the Swift, the TypeScript, the tables in
 // docs/behaviour/modules.md, which has to be there, and the lock they describe. A change that
-// would break a module that's already installed writes nothing and fails, with --check or
-// without, and prints each thing it refuses once, by the spec file to edit. --check writes
+// would take something a release shipped away from a module that's already installed writes
+// nothing and fails, with --check or without, whatever the base has, and prints each thing it
+// refuses once, by the spec file to edit. What only the base has can still go, and shows as needing
+// review. --check writes
 // nothing either way and fails listing each file that's stale, which check.sh's capabilities step
 // runs. Both print what the change does to each revision first, and a plain run whose change adds a
 // call or a capability ends with the files that still need changing by hand.
@@ -10,19 +12,21 @@
 // The base is wire.lock.json as the --base commit has it, which CI sets to the PR's base or the
 // commit before the push, so a lock rewritten in the same change can't vouch for itself. In CI
 // (CI=true) --base is a must. Without it a local run uses origin/main where this branch left it,
-// and with no origin/main it says so and takes the checkout's lock as the base. A base that
+// or the main being merged in while a merge has stopped on a conflict, and with no origin/main it
+// says so and takes the checkout's lock as the base. A base that
 // really has no lock only stands for the lock's first commit, so the checkout's lock then has to
 // be the reviewed seed. A change that moves the protocol folder names where the base had the lock
 // with --base-lock, a path from the repo's root. When GitHub's GITHUB_STEP_SUMMARY is set,
 // anything refused or needing review, and a base without a lock, also go in the step summary
 // under headings of their own.
 //
-// The release table, releases.json, is checked with the specs, and a table that breaks its rules
-// writes nothing either, with each refusal saying what to do about it. --record-release <tag>
-// puts that release's row from its tag's lock in its place among the others and writes
-// everything made from it, which is the only way a row gets in. --check-release is the Release
-// workflow's check, run with the full history: it fails while any release tag that bundles the
-// module host has no row, giving the command that adds each, or while a later tag has no lock.
+// The release table, releases.json, and the snapshots of what each release shipped in released/
+// are checked with the specs, and one that breaks its rules writes nothing either, with each
+// refusal saying what to do about it. --record-release <tag> puts that release's row and its
+// snapshots in from its tag's lock and writes everything made from them, which is the only way
+// either gets in. --check-release is the Release workflow's check, run with the full history: it
+// fails while any release tag that bundles the module host has no row, giving the command that adds
+// each, while a later tag has no lock, or while the checkout takes away anything a tag shipped.
 // The workflow's dry run adds --dry-run, which shows the same refusals as warnings and doesn't
 // fail, as a dry run rehearses the build rather than releasing.
 //
@@ -33,7 +37,7 @@ import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { BaseError, chosenBase } from './src/base.ts'
+import { BaseError, chosenBase, mergedFrom } from './src/base.ts'
 import { SpecError } from './src/check.ts'
 import { OutputError } from './src/outputs.ts'
 import { stepSummary, summaryLines } from './src/plan.ts'
@@ -112,8 +116,9 @@ try {
   const base = chosenBase(repo, given, process.env.CI === 'true')
   const result = run(import.meta.dirname, repo, check, { base, baseLock, record })
   const short = result.base?.commit.slice(0, 12)
-  const named =
-    given === undefined ? `origin/main where this branch left it (${short})` : `${given} (${short})`
+  const merging = result.base !== undefined && result.base.commit === mergedFrom(repo)
+  const found = merging ? 'the main being merged in' : 'origin/main where this branch left it'
+  const named = `${given ?? found} (${short})`
   if (result.base === undefined) {
     console.log(
       "There's no origin/main to compare with, so this took the checkout's " +
@@ -145,8 +150,8 @@ try {
     // Each breach once, by the spec file to edit, as the summary above leaves them out.
     for (const breach of result.breaches) console.error(breach)
     console.error(
-      'Nothing was written. Undo these changes, or add the new call or limit ' +
-        'beside the old one.',
+      "Nothing was written. A release shipped these, so put them back, or add what's new beside " +
+        'them.',
     )
     process.exit(1)
   }

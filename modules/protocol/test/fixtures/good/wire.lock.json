@@ -65,7 +65,7 @@
   "capabilities": {
     "storage": {
       "revision": 1,
-      "sha256": "447d42ad6bdb3ed641de2bdaae3d6b3cbef7b089fb944e2daf740341d6d4dc86",
+      "sha256": "118ac4e0025f036cae10d97506d141c469dd426c10922036e94c3479a163285b",
       "surface": {
         "calls": {
           "storage.get": {
@@ -132,13 +132,15 @@
         "limits": {
           "storageBytes": {
             "value": 1048576,
-            "unit": "bytes"
+            "unit": "bytes",
+            "client": true
           },
           "storageKey": {
             "range": [
               1,
               64
-            ]
+            ],
+            "client": true
           },
           "storageWriteEvery": {
             "seconds": 1,
@@ -202,7 +204,7 @@
     },
     "notes": {
       "revision": 2,
-      "sha256": "eeaef8599649c7f1075cdbe76cedfe833c9697d4c7a9aa32c082b660be167295",
+      "sha256": "9930f5f9b03c72ae25169f3bfbad241fcb88892561e1e81d2194d1187d81887a",
       "surface": {
         "calls": {
           "notes.list": {
@@ -445,19 +447,23 @@
         },
         "limits": {
           "noteTitle": {
-            "value": 80
+            "value": 80,
+            "client": true
           },
           "noteBody": {
-            "value": 300
+            "value": 300,
+            "client": true
           },
           "notePrompt": {
-            "value": 8000
+            "value": 8000,
+            "client": true
           },
           "noteCards": {
             "value": 8
           },
           "noteLabel": {
-            "value": 40
+            "value": 40,
+            "client": true
           },
           "noteTopic": {
             "value": 40
@@ -473,10 +479,12 @@
             "range": [
               1,
               50
-            ]
+            ],
+            "client": true
           },
           "noteListDefault": {
-            "value": 30
+            "value": 30,
+            "client": true
           },
           "noteRows": {
             "value": 200
@@ -574,7 +582,7 @@
     },
     "slack": {
       "revision": 1,
-      "sha256": "0a0ca65a780fc6106c9a450a35797b56b21e6e9321e59d68ef3e681ae4a92da2",
+      "sha256": "2a9f8afe0e8fd8e6d1289ffc8de3bffb947ded211073954d135473774610d92b",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -773,10 +781,12 @@
             "range": [
               1,
               50
-            ]
+            ],
+            "client": true
           },
           "slackHistoryDefault": {
-            "value": 30
+            "value": 30,
+            "client": true
           }
         },
         "buckets": {}

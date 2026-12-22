@@ -13,6 +13,8 @@ import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
 import { aboveBaseline, hasService, laterArgs, lockBaseline, models } from './model.ts'
+import type { Released } from './released.ts'
+import { nothingReleased } from './released.ts'
 import type { Releases } from './releases.ts'
 import { framework } from './releases.ts'
 import type { Specs } from './spec.ts'
@@ -47,13 +49,15 @@ export class OutputError extends Error {}
 // the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the specs,
 // and a repo without the file, such as a test's own, gets no docs. baseline is the framework
 // baseline the client is made against: the release table's frozen one, or the lock's own
-// revisions while the table has none.
+// revisions while the table has none. released is what each release shipped, which gives the values
+// its limits had.
 export function outputs(
   specs: Specs,
   lock: Lock,
   releases: Releases,
   docs?: string,
   baseline: Baseline = releases.baselines[framework] ?? lockBaseline(lock),
+  released: Released = nothingReleased,
 ): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
@@ -85,9 +89,9 @@ export function outputs(
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
-  files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline))
-  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases))
-  files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases))
+  files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline, released))
+  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases, released))
+  files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases, released))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)

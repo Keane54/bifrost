@@ -12,10 +12,11 @@ import { afterAll, describe, test } from 'vitest'
 
 import { loadSpecs, problemLine, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
-import { lockText, readEntry, readLock } from '../src/lock.ts'
+import { contractSha, lockText, readEntry, readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import type { Specs } from '../src/spec.ts'
+import { planShipped } from './shipped.ts'
 
 // biome-ignore lint/suspicious/noExplicitAny: a case changes a spec into shapes its type rules out
 type Loose = any
@@ -93,10 +94,10 @@ function specsWith(change: (ui: Loose, slack: Loose) => void = () => {}): Specs 
   return loadSpecs(root)
 }
 
-const locked: Lock = readLock(lockText(planLock(readLock(goodLockText), specsWith()).lock))
+const locked: Lock = readLock(lockText(planShipped(readLock(goodLockText), specsWith()).lock))
 
 const planned = (change: (ui: Loose) => void) => {
-  const plan = planLock(locked, specsWith(change))
+  const plan = planShipped(locked, specsWith(change))
   const entry = plan.entries.find(each => each.name === 'ui')
   assert.ok(entry)
   return { plan, entry, breaches: plan.breaches.join('\n') }
@@ -376,21 +377,29 @@ describe('anOpenEnumGrowsAndAClosedOneDoesnt', () => {
     return specs
   }
   const base = (open: boolean) =>
-    readLock(lockText(planLock(readLock(goodLockText), withEnum(open)).lock))
+    readLock(lockText(planShipped(readLock(goodLockText), withEnum(open)).lock))
   test('open', () => {
-    const plan = planLock(base(true), withEnum(true, ['snoozed']))
+    const plan = planShipped(base(true), withEnum(true, ['snoozed']))
     assert.deepEqual(plan.breaches, [])
     const before = base(true).capabilities.notes.revision
     assert.equal(plan.lock.capabilities.notes.revision, before + 1)
   })
   test('closed', () => {
-    const plan = planLock(base(false), withEnum(false, ['snoozed']))
+    const plan = planShipped(base(false), withEnum(false, ['snoozed']))
     assert.match(plan.breaches.join('\n'), /gained the value snoozed/)
   })
   test('openThenClosedIsRefused', () => {
     assert.match(
-      planLock(base(true), withEnum(false)).breaches.join('\n'),
+      planShipped(base(true), withEnum(false)).breaches.join('\n'),
       /was open and is closed now/,
+    )
+  })
+  // A module that shipped against the closed one knew every value it could meet, and before a
+  // release has it nobody did.
+  test('closedThenOpenIsRefusedOnceItShipped', () => {
+    assert.match(
+      planShipped(base(false), withEnum(true)).breaches.join('\n'),
+      /NoteState is open now, so an answer can give a value/,
     )
   })
   test('closedThenOpenIsForReview', () => {
@@ -402,22 +411,33 @@ describe('anOpenEnumGrowsAndAClosedOneDoesnt', () => {
 })
 
 describe('formTwoLocksAndSnapshotsStillRead', () => {
-  const two = goodLockText.replace('"lockVersion": 3', '"lockVersion": 2')
+  // The fixture's lock as form 2 had it, which didn't say which limits a module gets, so each entry
+  // had another fingerprint.
+  const older = JSON.parse(goodLockText)
+  older.lockVersion = 2
+  for (const entry of Object.values<Loose>(older.capabilities)) {
+    entry.sha256 = contractSha(entry, 2)
+    for (const limit of Object.values<Loose>(entry.policy.limits)) delete limit.client
+  }
+  const two = JSON.stringify(older)
 
   test('aLock', () => {
-    assert.notEqual(two, goodLockText)
     const old = readLock(two)
-    assert.equal(old.lockVersion, 3)
-    assert.deepEqual(old, readLock(goodLockText))
-    // An entry nothing has touched keeps its revision, fingerprint and history as they were.
-    const plan = planLock(old, loadSpecs(good))
+    // It says it's form 2, as that's what tells the plan it couldn't have the marks.
+    assert.equal(old.lockVersion, 2)
+    // An entry nothing has touched keeps its revision and history, on a base and as a snapshot, and
+    // is written as form 3 has it, marks and all.
+    const plan = planShipped(old, loadSpecs(good))
     assert.deepEqual(plan.breaches, [])
-    assert.deepEqual(plan.lock.capabilities, JSON.parse(two).capabilities)
+    assert.equal(lockText(plan.lock), goodLockText)
+    // In form 3 the marks count, so gaining the same ones there takes a revision.
+    const unmarked = planLock({ ...old, lockVersion: 3 }, loadSpecs(good)).lock.capabilities
+    assert.equal(unmarked.slack.revision, old.capabilities.slack.revision + 1)
   })
 
   test('anEntryOnItsOwn', () => {
     const { slack } = JSON.parse(two).capabilities
-    assert.deepEqual(readEntry(slack, 2, 'snapshot.json'), locked.capabilities.slack)
+    assert.deepEqual(readEntry(slack, 2, 'snapshot.json'), slack)
     assert.throws(() => readEntry(slack, 1, 'snapshot.json'), /snapshot\.json: lockVersion/)
   })
 
