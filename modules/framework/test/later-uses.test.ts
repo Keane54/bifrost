@@ -230,6 +230,38 @@ export const b = <Badge tone="festive">x</Badge>
   })
 })
 
+// A global that rests on a bare import is worked out once, from what the module's sure of, so a
+// second look, or a higher minimum, neither loses its warning nor gives it twice.
+test('aSecondLookLeavesTheOtherWarningsAsTheyAre', async () => {
+  const root = module({
+    'src/module.tsx': `import 'raf-poly'
+import type { Web } from 'uses-web'
+${imports}export const web: Web | undefined = undefined
+requestAnimationFrame(() => {})
+export const a = <Card motto="x" />
+// @ts-ignore
+requestAnimationFrame(() => {})
+`,
+    'node_modules/raf-poly/package.json': '{ "name": "raf-poly", "main": "index.js" }',
+    'node_modules/raf-poly/index.js': 'globalThis.requestAnimationFrame = () => 0\n',
+    'node_modules/uses-web/package.json': '{ "name": "uses-web", "types": "index.d.ts" }',
+    'node_modules/uses-web/index.d.ts':
+      '/// <reference lib="dom" />\nexport type Web = typeof requestAnimationFrame\n',
+  })
+  using compiler = against()
+  const asked = laterChecks()
+  const globals = (found: readonly ModuleDiagnostic[]) =>
+    found.filter(each => each.code === 'BF-CAP-009')
+  const { diagnostics } = await compiler.check({ root })
+  const later = diagnostics.filter(each => each.code === 'BF-CAP-001').map(said)
+  expect(later).toEqual(['src/module.tsx:6 BF-CAP-001 2 Card.motto'])
+  expect(asked).toEqual([latest])
+  expect(globals(diagnostics).map(each => each.line)).toEqual([5, 8])
+  const raised = await compiler.simulate({ root }, { requires: { ui: latest } })
+  expect(globals(raised.diagnostics)).toEqual(globals(diagnostics))
+  expect(raised.diagnostics.filter(each => each.code === 'BF-CAP-001')).toEqual([])
+})
+
 // An author saves while a check runs, so the module on disk isn't the one the first look saw. If
 // the second read it again, a mistake put right in between would be gone from it, and so would look
 // like a later use.

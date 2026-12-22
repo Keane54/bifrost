@@ -1,16 +1,14 @@
 // Tests planning the specs against the lock a base commit has, which the change being checked can't
-// rewrite, and the base a plain local run picks for itself. Each case makes a git repo of its own
-// with the good fixture, and its lock, as its protocol package, generated and committed as the
-// base, and goes from there the way branches do. Vitest runs this file as it is:
+// rewrite, and the base a plain local run picks for itself. Each case gets a git repo of its own
+// from releases-repo.ts with the good fixture, and its lock, as its protocol package, generated and
+// committed as the base, and goes from there the way branches do. Vitest runs this file as it is:
 // pnpm exec vitest run protocol/test/base.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { afterAll, test } from 'vitest'
+import { test } from 'vitest'
 
 import { BaseError, chosenBase, defaultBase } from '../src/base.ts'
 import { loadSpecs, SpecError } from '../src/check.ts'
@@ -19,46 +17,21 @@ import { lockText, readLock } from '../src/lock.ts'
 import { planLock } from '../src/plan.ts'
 import { nothingReleased } from '../src/released.ts'
 import { releasesText } from '../src/releases.ts'
-import type { RunOptions, RunResult } from '../src/run.ts'
+import type { RunResult } from '../src/run.ts'
 import { run } from '../src/run.ts'
 import type { Spec } from '../src/spec.ts'
-
-const good = join(import.meta.dirname, 'fixtures', 'good')
-const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-base-'))
-afterAll(() => rmSync(scratch, { recursive: true, force: true }))
-
-// A test's own repo has no modules.md, so its runs write no tables.
-const noDocs: RunOptions = { noDocs: true }
-const withBase = (base: string): RunOptions => ({ ...noDocs, base })
-
-// The test's git, with no config but the repo's own and none of the GIT_ variables it was started
-// with, so nothing of the user's, such as a hook or a template, reaches the test's repo.
-const gitEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_AUTHOR_NAME: 'Test',
-  GIT_AUTHOR_EMAIL: 'test@example.invalid',
-  GIT_COMMITTER_NAME: 'Test',
-  GIT_COMMITTER_EMAIL: 'test@example.invalid',
-}
-
-function git(root: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd: root, env: gitEnv, encoding: 'utf8' }).trim()
-}
-
-// Commits everything in the repo and gives the commit.
-function commit(root: string, message: string): string {
-  git(root, 'add', '-A')
-  git(root, 'commit', '-q', '--no-verify', '-m', message)
-  return git(root, 'rev-parse', 'HEAD')
-}
-
-function newRepo(): string {
-  const root = mkdtempSync(join(scratch, 'repo-'))
-  git(root, 'init', '-q', '-b', 'main')
-  return root
-}
+import {
+  commit,
+  copies,
+  edit,
+  git,
+  good,
+  newRepo,
+  noDocs,
+  ownFolder,
+  save,
+  withBase,
+} from './releases-repo.ts'
 
 const lockPath = (protocol: string) => join(protocol, 'wire.lock.json')
 const readCheckoutLock = (protocol: string): Lock =>
@@ -97,19 +70,12 @@ function addProtocol(root: string, shipped = true): { protocol: string; base: st
   return { protocol, base: commit(root, 'the protocol with its lock') }
 }
 
-// Changes one spec file in the copy, writing it back as ASCII as a spec has to be.
-function edit(protocol: string, name: string, change: (spec: Spec) => void) {
-  const path = join(protocol, 'capabilities', `${name}.json`)
-  const spec = JSON.parse(readFileSync(path, 'utf8'))
-  change(spec)
-  writeFileSync(
-    path,
-    JSON.stringify(spec, null, 2).replace(
-      /[\x80-\uffff]/g,
-      char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
-    ),
-  )
+const repoOf = (shipped: boolean) => {
+  const root = newRepo()
+  return { root, ...addProtocol(root, shipped) }
 }
+const repo = copies(() => repoOf(true))
+const unshippedRepo = copies(() => repoOf(false))
 
 // Drops slack.user with its sample and examples, which takes a call away from installed modules.
 function dropSlackUser(spec: Spec) {
@@ -134,11 +100,10 @@ const userGoneFrom19 =
 const notesOf = (protocol: string) => readCheckoutLock(protocol).capabilities.notes
 
 test('aNarrowingCommittedWithARewrittenLockFailsAgainstTheBase', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root, false)
+  const { root, protocol, base } = unshippedRepo()
   edit(protocol, 'slack', dropSlackUser)
   rewriteLockToMatch(protocol, 'slack')
-  commit(root, 'drop slack.user with a lock to match')
+  save(root, 'drop slack.user with a lock to match')
   // The checkout's own lock vouches for the change, which is why the base has to be read.
   assert.deepEqual(reviewed(run(protocol, root, true, noDocs)), [])
   const result = run(protocol, root, true, withBase(base))
@@ -149,11 +114,10 @@ test('aNarrowingCommittedWithARewrittenLockFailsAgainstTheBase', () => {
 
 // What shipped needs no base to be held, so there a rewritten lock doesn't help even on its own.
 test('aNarrowingOfWhatShippedFailsWhateverLockItComesWith', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repo()
   edit(protocol, 'slack', dropSlackUser)
   rewriteLockToMatch(protocol, 'slack')
-  commit(root, 'drop slack.user with a lock to match')
+  save(root, 'drop slack.user with a lock to match')
   for (const options of [noDocs, withBase(base), withBase('HEAD')]) {
     assert.deepEqual(run(protocol, root, true, options).breaches, [userGoneFrom19])
     // A plain run writes nothing either.
@@ -162,13 +126,12 @@ test('aNarrowingOfWhatShippedFailsWhateverLockItComesWith', () => {
 })
 
 test('aDeletedLockEntryFailsAgainstTheBase', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root, false)
+  const { root, protocol, base } = unshippedRepo()
   edit(protocol, 'slack', dropSlackUser)
   const lock = readCheckoutLock(protocol)
   delete lock.capabilities.slack
   writeFileSync(lockPath(protocol), lockText(lock))
-  commit(root, 'drop slack.user and its lock entry')
+  save(root, 'drop slack.user and its lock entry')
   // Against its own lock slack looks new, so nothing is taken from it.
   assert.deepEqual(reviewed(run(protocol, root, true, noDocs)), [])
   const result = run(protocol, root, true, withBase('HEAD~1'))
@@ -178,8 +141,7 @@ test('aDeletedLockEntryFailsAgainstTheBase', () => {
 })
 
 test('aCapabilityTheBaseHasAndTheChangeDropsIsRefused', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repo()
   const core = JSON.parse(readFileSync(join(protocol, 'core.json'), 'utf8'))
   core.capabilities = core.capabilities.filter((name: string) => name !== 'board')
   writeFileSync(join(protocol, 'core.json'), JSON.stringify(core, null, 2))
@@ -197,12 +159,11 @@ test('aCapabilityTheBaseHasAndTheChangeDropsIsRefused', () => {
 // A branch that makes several changes to one capability, in several commits and several runs,
 // takes it up by one from the base, where its own lock alone would count each run.
 test('manyEditsOnOneBranchTakeOneRevision', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repo()
   edit(protocol, 'notes', addArg('pinned'))
   assert.deepEqual(run(protocol, root, false, withBase(base)).breaches, [])
   assert.equal(notesOf(protocol).revision, 3)
-  commit(root, 'pin notes')
+  save(root, 'pin notes')
   edit(protocol, 'notes', addArg('colour'))
   // The checkout's lock has notes at 3 already, so on its own it would make it 4.
   const alone = run(protocol, root, true, noDocs).plan.find(entry => entry.name === 'notes')
@@ -226,11 +187,10 @@ test('manyEditsOnOneBranchTakeOneRevision', () => {
 })
 
 test('takingTheWholeChangeBackGivesTheBaseLockBack', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repo()
   edit(protocol, 'notes', addArg('pinned'))
   run(protocol, root, false, withBase(base))
-  commit(root, 'pin notes')
+  save(root, 'pin notes')
   git(root, 'checkout', base, '--', 'modules/protocol/capabilities/notes.json')
   assert.deepEqual(run(protocol, root, false, withBase(base)).breaches, [])
   assert.equal(notesOf(protocol).revision, 2)
@@ -241,8 +201,7 @@ test('takingTheWholeChangeBackGivesTheBaseLockBack', () => {
 // the second, brought up to date, is planned against the new main: what landed keeps 3, and its
 // own addition moves to 4. Its old lock, picked to settle the conflict, is stale there.
 test('twoBranchesLandingInTurnGetTheirOwnRevisions', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repo()
   git(root, 'checkout', '-q', '-b', 'first')
   edit(protocol, 'notes', addArg('pinned'))
   run(protocol, root, false, withBase(base))
@@ -252,7 +211,7 @@ test('twoBranchesLandingInTurnGetTheirOwnRevisions', () => {
   run(protocol, root, false, withBase(base))
   assert.equal(notesOf(protocol).introduced.args['notes.write'].colour, 3)
   const secondLock = readFileSync(lockPath(protocol), 'utf8')
-  commit(root, 'colour notes')
+  save(root, 'colour notes')
 
   // The first lands, and the second is brought up to date with it.
   git(root, 'update-ref', 'refs/heads/main', first)
@@ -274,8 +233,7 @@ test('twoBranchesLandingInTurnGetTheirOwnRevisions', () => {
 // used. A run with no base takes the main being merged in, MERGE_HEAD, and once the merge is
 // committed it finds that main by itself and has nothing left to write.
 test('duringAConflictedMergeTheBaseIsMergeHead', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repo()
   edit(protocol, 'notes', addArg('pinned'))
   run(protocol, root, false, withBase(base))
   const main = commit(root, 'pin notes')
@@ -283,7 +241,7 @@ test('duringAConflictedMergeTheBaseIsMergeHead', () => {
   git(root, 'checkout', '-q', '-b', 'mine', base)
   edit(protocol, 'notes', addArg('colour'))
   run(protocol, root, false, withBase(base))
-  commit(root, 'colour notes')
+  save(root, 'colour notes')
 
   assert.throws(() => git(root, 'merge', '-q', 'origin/main'))
   const conflicted = git(root, 'diff', '--name-only', '--diff-filter=U').split('\n')
@@ -297,23 +255,22 @@ test('duringAConflictedMergeTheBaseIsMergeHead', () => {
   const { pinned, colour } = notes.introduced.args['notes.write']
   assert.deepEqual([pinned, colour], [3, 4])
 
-  commit(root, 'merge main')
+  save(root, 'merge main')
   assert.equal(defaultBase(root), main)
   assert.deepEqual(run(protocol, root, true, withBase(main)).stale, [])
 })
 
 // Merging another branch, or main as someone else has it, says nothing about what main has used.
 test('mergingAnythingButMainLeavesTheBaseAlone', () => {
-  const root = newRepo()
-  const { base } = addProtocol(root)
+  const { root, base } = repo()
   git(root, 'update-ref', 'refs/remotes/origin/main', base)
   const both = join(root, 'README.md')
   git(root, 'checkout', '-q', '-b', 'theirs')
   writeFileSync(both, 'Theirs.\n')
-  commit(root, 'theirs')
+  save(root, 'theirs')
   git(root, 'checkout', '-q', '-b', 'mine', base)
   writeFileSync(both, 'Mine.\n')
-  commit(root, 'mine')
+  save(root, 'mine')
   assert.throws(() => git(root, 'merge', '-q', 'theirs'))
   assert.equal(defaultBase(root), base)
 })
@@ -321,8 +278,7 @@ test('mergingAnythingButMainLeavesTheBaseAlone', () => {
 // The history the base has is the one that counts, so a marker taken out of the checkout's lock
 // only makes that lock stale, and the plain run puts it back.
 test('aMarkerTakenOutOfTheCheckoutsLockIsPutBack', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repo()
   const lock = JSON.parse(readFileSync(lockPath(protocol), 'utf8'))
   delete lock.capabilities.notes.introduced.refusals['note-locked']
   writeFileSync(lockPath(protocol), `${JSON.stringify(lock, null, 2)}\n`)
@@ -394,8 +350,7 @@ function moveProtocol(root: string): string {
 // without that it's an error rather than a second bootstrap, even with the checkout's lock still
 // byte for byte the seed, as the base's tree shows it isn't from before the lock.
 test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root, false)
+  const { root, protocol, base } = unshippedRepo()
   const seed = seedOf(protocol)
   const moved = moveProtocol(root)
   const from = { ...withBase(base), baseLock: 'modules/protocol/wire.lock.json' }
@@ -435,8 +390,7 @@ test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
 // the specs, so it isn't taken for one from before the lock, even when the checkout's lock is the
 // seed. A copy of a lock anywhere else in the base, such as a test's, shows the same.
 test('aLockTheBaseLostLaterIsAnError', () => {
-  const root = newRepo()
-  const { protocol } = addProtocol(root)
+  const { root, protocol } = repo()
   const seed = seedOf(protocol)
   const kept = readFileSync(lockPath(protocol), 'utf8')
   rmSync(lockPath(protocol))
@@ -458,8 +412,7 @@ test('aLockTheBaseLostLaterIsAnError', () => {
 })
 
 test('aBaseGitCantReadIsAnError', () => {
-  const root = newRepo()
-  const { protocol } = addProtocol(root)
+  const { root, protocol } = repo()
   for (const ref of ['no-such-ref', '--output=x']) {
     assert.throws(
       () => run(protocol, root, true, withBase(ref)),
@@ -469,7 +422,7 @@ test('aBaseGitCantReadIsAnError', () => {
     )
   }
   // A folder that isn't a repo can't have the base either.
-  const folder = mkdtempSync(join(scratch, 'plain-'))
+  const folder = ownFolder('plain-')
   cpSync(good, join(folder, 'modules', 'protocol'), { recursive: true })
   assert.throws(
     () => run(join(folder, 'modules', 'protocol'), folder, true, withBase('HEAD')),
@@ -491,12 +444,12 @@ test('aBaseGitCantReadIsAnError', () => {
 })
 
 // git failing to read the base is an error, never a base without a lock, which would plan
-// against the checkout's own lock.
+// against the checkout's own lock. This case and the next make their own repo, as each takes an
+// object's file out of it and a copy has them all in one pack.
 test('aBaseWhoseTreeGitCantReadIsAnErrorNotABaseWithoutALock', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repoOf(true)
   writeFileSync(join(root, 'README.md'), 'After.\n')
-  commit(root, 'after the protocol')
+  save(root, 'after the protocol')
   const tree = git(root, 'rev-parse', `${base}^{tree}`)
   rmSync(join(root, '.git', 'objects', tree.slice(0, 2), tree.slice(2)))
   assert.throws(
@@ -512,8 +465,7 @@ test('aBaseWhoseTreeGitCantReadIsAnErrorNotABaseWithoutALock', () => {
 // The tree can be fine and the lock's own blob missing, as a fetch that left objects out could
 // do, and that's an error too, never a base without a lock.
 test('aBaseWhoseLockGitCantReadIsAnErrorNotABaseWithoutALock', () => {
-  const root = newRepo()
-  const { protocol, base } = addProtocol(root)
+  const { root, protocol, base } = repoOf(true)
   const blob = git(root, 'rev-parse', `${base}:modules/protocol/wire.lock.json`)
   rmSync(join(root, '.git', 'objects', blob.slice(0, 2), blob.slice(2)))
   assert.throws(
@@ -562,5 +514,5 @@ test('aPlainRunComparesWithOriginMainWhereTheBranchLeftIt', () => {
   const orphan = git(root, 'commit-tree', `${first}^{tree}`, '-m', 'unrelated')
   git(root, 'update-ref', 'refs/remotes/origin/main', orphan)
   assert.equal(defaultBase(root), orphan)
-  assert.equal(defaultBase(mkdtempSync(join(scratch, 'plain-'))), undefined)
+  assert.equal(defaultBase(ownFolder('plain-')), undefined)
 })

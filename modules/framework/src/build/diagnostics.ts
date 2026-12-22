@@ -129,6 +129,18 @@ export const diagnostics = {
       'so only Bifrost refuses it. bifrost-module inspect list block has every block. A ' +
       'component of your own needs a name that starts with a capital letter.',
   },
+  'BF-CAP-009': {
+    about: "A global Bifrost doesn't have, in a module that imports a package that could set it.",
+    blocks: 'never',
+    says: {
+      conditional: "Bifrost doesn't have {api}, so this only works if importing {imports} sets it.",
+    },
+    instead:
+      "The build can't tell what an import such as import 'some-package' sets, so it doesn't " +
+      'refuse the use. If the package really does set it, say so with a declare var of that ' +
+      "name in a .d.ts file of the module's own, one with no imports or exports, and the warning " +
+      "goes. If it doesn't, the use stops the module as it runs, so do it another way.",
+  },
   'BF-INP-001': {
     about: "A file outside the module's folder and the packages it declares.",
     blocks: 'always',

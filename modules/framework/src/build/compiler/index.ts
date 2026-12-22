@@ -356,6 +356,20 @@ export interface PermissionDiagnostic {
   readonly manifest: string
 }
 
+// A use of a global that would be BF-CAP-006, but for an import of a package for nothing but what
+// it does, as a polyfill's is. Whether one of those sets it can't be seen, so it's only a warning.
+export interface ConditionalDiagnostic {
+  readonly code: 'BF-CAP-009'
+  readonly category: 'warning'
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly message: string
+  readonly api: string
+  // Each import that could be setting it, as the module writes it. The message names the first.
+  readonly imports: readonly string[]
+}
+
 // A lower-case JSX tag in the module's own code, such as <div>. React's types take it, as it's an
 // element of a web page to them, but Bifrost only draws the SDK's blocks and refuses it.
 export interface TagDiagnostic {
@@ -377,6 +391,7 @@ export type ModuleDiagnostic =
   | UnavailableDiagnostic
   | PermissionDiagnostic
   | TagDiagnostic
+  | ConditionalDiagnostic
   | TypeScriptDiagnostic
 
 export interface Diagnostics extends Provenance {
@@ -869,7 +884,9 @@ export class ModuleCompiler {
     if (found.leak !== undefined) {
       if (file === null || found.line === undefined || found.column === undefined) return undefined
       const place = { file, line: found.line, column: found.column }
-      return unavailable(place, found.leak.api, inputs.files.root, found.leak)
+      const { api, imports } = found.leak
+      const missing = unavailable(place, api, inputs.files.root, found.leak)
+      return missing ?? (imports === undefined ? undefined : conditional(place, api, imports))
     }
     if (
       found.api !== undefined &&
@@ -1000,6 +1017,19 @@ function tabled(found: FoundDiagnostic, api: string): string {
   const property = found.apiProperty
   if (property === undefined) return api
   return laterBuiltIns.has(property) || neverAvailable.has(property) ? property : api
+}
+
+// BF-CAP-009 for a use of a global that's only there if one of the imports sets it.
+function conditional(
+  place: { readonly file: string; readonly line: number; readonly column: number },
+  api: string,
+  imports: readonly string[],
+): ConditionalDiagnostic {
+  const [first, ...others] = imports
+  const named =
+    others.length > 1 ? `${first}, or one of ${others.length} others,` : imports.join(' or ')
+  const message = say('BF-CAP-009', 'conditional', { api, imports: named })
+  return { code: 'BF-CAP-009', category: 'warning', ...place, message, api, imports }
 }
 
 // BF-CAP-006 for a use of an API the table names, or of a global the compiler is certain isn't
