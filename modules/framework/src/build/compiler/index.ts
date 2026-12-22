@@ -321,6 +321,18 @@ export interface PermissionDiagnostic {
   readonly manifest: string
 }
 
+// A lower-case JSX tag in the module's own code, such as <div>. React's types take it, as it's an
+// element of a web page to them, but Bifrost only draws the SDK's blocks and refuses it.
+export interface TagDiagnostic {
+  readonly code: 'BF-CAP-008'
+  readonly category: 'error'
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly message: string
+  readonly tag: string
+}
+
 export type ModuleDiagnostic =
   | CapabilityDiagnostic
   | RequirementDiagnostic
@@ -329,6 +341,7 @@ export type ModuleDiagnostic =
   | ExtraDeclarationsDiagnostic
   | UnavailableDiagnostic
   | PermissionDiagnostic
+  | TagDiagnostic
   | TypeScriptDiagnostic
 
 export interface Diagnostics extends Provenance {
@@ -782,6 +795,12 @@ export class ModuleCompiler {
       const place = { file, line: found.line, column: found.column }
       const hidden = unavailable(place, tabled(found, found.api), inputs.files.root)
       return hidden === undefined ? undefined : { ...hidden, suppressedBy: found.suppressedBy }
+    }
+    if (found.tag !== undefined) {
+      const { tag, line, column } = found
+      if (file === null || line === undefined || column === undefined) return undefined
+      const message = say('BF-CAP-008', 'tag', { tag })
+      return { code: 'BF-CAP-008', category: 'error', file, line, column, message, tag }
     }
     if (found.leak !== undefined) {
       if (file === null || found.line === undefined || found.column === undefined) return undefined

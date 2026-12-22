@@ -50,7 +50,9 @@ import {
   isImportEqualsDeclaration,
   isInterfaceDeclaration,
   isJsxAttribute,
+  isJsxClosingElement,
   isJsxExpression,
+  isJsxNamespacedName,
   isJsxOpeningElement,
   isJsxSelfClosingElement,
   isNamedImports,
@@ -150,6 +152,8 @@ export interface FoundDiagnostic {
   // Set on a use in the module's own files of an API only extra declarations have, which
   // TypeScript took, so it has no code or message of TypeScript's.
   readonly leak?: Leak
+  // Set on a lower-case JSX tag in the module's own code, to the tag as it's written.
+  readonly tag?: string
 }
 
 export type Directive = 'ts-ignore' | 'ts-expect-error'
@@ -828,12 +832,68 @@ export class CompilerSession {
     // A program with no declarations beyond the config has nothing a use could leak through.
     const leaks = scan === undefined || scan.extras.length === 0 ? [] : this.#leaks(program, scan)
     const asserted = this.#asserted(program)
+    const all = merged(merged(merged(diagnostics, hidden), leaks), asserted)
     return {
-      diagnostics: merged(merged(merged(diagnostics, hidden), leaks), asserted),
+      diagnostics: this.#tagged(program, all),
       unchecked: uncheckedFiles(program, loaded),
       extras: scan?.extras ?? [],
       uses: wanted === undefined ? [] : this.#uses(program, wanted),
     }
+  }
+
+  // What was found, with the lower-case tags in the module's own code that runs, such as <div>.
+  // JSX makes one an element of a web page by its name alone, whatever the module has bound to the
+  // name, and Bifrost draws none, so there's nothing to ask the compiler. A tag the types haven't
+  // got is an error of TypeScript's too, at the opening tag and the closing one, and those go, as
+  // they're about the same thing. A file or a tsconfig that gives JSX to something other than React
+  // is left alone, as it can turn a tag into anything.
+  #tagged(program: Program, found: FoundDiagnostic[]): FoundDiagnostic[] {
+    const loaded = this.#require()
+    const { jsxImportSource } = loaded.options
+    if (jsxImportSource !== undefined && jsxImportSource !== 'react') return found
+    const tags: FoundDiagnostic[] = []
+    const elements = new Set<string>()
+    for (const name of program.getSourceFileNames()) {
+      if (!isModuleCode(loaded.files.root, name) || !/\.(?:[jt]sx|[cm]?js)$/.test(name)) continue
+      const file = program.getSourceFile(name)
+      if (file === undefined || !/<[a-z]|<[^\s>]*-/.test(file.text)) continue
+      if (/@jsx/.test(file.text)) continue
+      const at = (node: Node) => position(file, node.getStart(file))
+      const visit = (node: Node): void => {
+        if (
+          isJsxOpeningElement(node) ||
+          isJsxSelfClosingElement(node) ||
+          isJsxClosingElement(node)
+        ) {
+          const tag = elementTag(node.tagName)
+          if (tag !== undefined) {
+            const { line, column } = at(node)
+            elements.add(`${name}\0${line}\0${column}`)
+            if (!isJsxClosingElement(node)) {
+              const place = { file: name, ...at(node.tagName) }
+              tags.push({ code: 0, category: 'error', ...place, message: '', tag })
+            }
+          }
+        }
+        node.forEachChild(visit)
+      }
+      file.forEachChild(visit)
+    }
+    if (tags.length === 0 || program.getSyntacticDiagnostics().length > 0) return found
+    const unchecked = new Set(uncheckedFiles(program, loaded).map(({ file }) => file))
+    const running = new Set<string>(
+      filesRun(program, program.getProject().checker, loaded.files).flatMap(({ fileName }) =>
+        unchecked.has(fileName) ? [] : [fileName],
+      ),
+    )
+    const drawn = tags.filter(({ file = '' }) => running.has(file))
+    const others = found.filter(
+      ({ code, file = '', line, column }) =>
+        !noSuchProperty.has(code) ||
+        !running.has(file) ||
+        !elements.has(`${file}\0${line}\0${column}`),
+    )
+    return merged(others, drawn)
   }
 
   // Which of the SDK's calls, hooks and blocks the module's code certainly uses. It's certain only
@@ -1592,6 +1652,13 @@ function writtenName(node: ElementAccessExpression): Node | undefined {
   return isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)
     ? argument
     : undefined
+}
+
+// The name of a tag JSX takes for an element of a web page, as TypeScript and the bundler both read
+// one: it starts with a small letter or has a hyphen or a namespace in it.
+function elementTag(name: Node): string | undefined {
+  if (isJsxNamespacedName(name)) return name.getText()
+  return isIdentifier(name) && /^[a-z]|-/.test(name.text) ? name.text : undefined
 }
 
 // Whether an element certainly gives a prop: it's written out, nothing spread over the element can

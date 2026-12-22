@@ -38,6 +38,7 @@ code is right.
 | BF-CAP-005 | Types for APIs that Bifrost may not have, brought in by a package or a setting. Only a warning. |
 | BF-CAP-006 | A use of an API the module runtime hasn't got, even if a declaration says it's there. |
 | BF-CAP-007 | Something the module uses that needs a permission its manifest doesn't ask for. Only a warning. |
+| BF-CAP-008 | A lower-case JSX tag, such as a div, which Bifrost has no way to draw. |
 | BF-INP-001 | A file outside the module's folder and the packages it declares. |
 | BF-INP-002 | A package that whatever imports it doesn't declare. |
 | BF-INP-003 | A second copy of a package, reached some other way than the module's own. |

@@ -8,4 +8,8 @@ export async function find(query: string) {
 
 export const count: number = label
 
-export const view = <text>{label}</text>
+export const view = <Text>{label}</Text>
+
+function Text(_props: { readonly children?: unknown }): null {
+  return null
+}

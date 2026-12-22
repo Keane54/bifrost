@@ -110,6 +110,18 @@ export const diagnostics = {
       'Bifrost refuses it as it stands. If the module needs it, ask for the permission in ' +
       'bifrost-module.json, with a reason for the user to read, and otherwise take it out.',
   },
+  'BF-CAP-008': {
+    about: 'A lower-case JSX tag, such as a div, which Bifrost has no way to draw.',
+    blocks: 'always',
+    says: { tag: "Bifrost can't draw <{tag}>, as it isn't one of the SDK's blocks." },
+    remedies: {
+      blocks: "Use the SDK's blocks, such as Stack to lay things out and Text for words.",
+    },
+    instead:
+      'React takes a lower-case tag for part of a web page, and TypeScript has types for those, ' +
+      'so only Bifrost refuses it. bifrost-module inspect list block has every block. A ' +
+      'component of your own needs a name that starts with a capital letter.',
+  },
   'BF-INP-001': {
     about: "A file outside the module's folder and the packages it declares.",
     blocks: 'always',
