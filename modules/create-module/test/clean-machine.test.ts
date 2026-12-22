@@ -9,6 +9,7 @@
 // pnpm --dir modules seed-offline has to run first, with the network, which check.sh's install
 // step does. The test uses the real store and metadata cache on purpose, as they're what the
 // workspace's install and the seed fill, and an offline install can't get packages anywhere else.
+// The two tests of what an offline install needs give pnpm a store and a cache of their own.
 //
 // Every command runs with pnpm's proxy pointed at a closed port and no retries, so anything that
 // does reach for the network fails at once, which the second test proves. pnpm 12 takes its
@@ -22,7 +23,6 @@ import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -30,7 +30,6 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -42,12 +41,16 @@ import {
   attempt,
   couldntReachTheRegistry,
   environment,
+  holdsNoTools,
   lacksOfflineMetadata,
+  makeRoot,
+  removeRoot,
   run,
   scaffoldFrom,
   tarballs,
   tempRoot,
 } from './packed-module.ts'
+import { seedStore, seedVerdict } from './scratch-store.ts'
 
 const workspace = join(import.meta.dirname, '..', '..')
 
@@ -333,26 +336,6 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   await devBuildsAndRebuilds(folder, env)
 })
 
-// The compiler, inspect's reference and the recipes stay in the build tools: nothing of them
-// reaches the bundle the host runs.
-function holdsNoTools(folder: string): void {
-  const code = readFileSync(join(folder, 'dist', 'module.js'), 'utf8').toLowerCase()
-  const markers = ['typescript', 'useCaseSensitiveFileNames', 'referenceVersion', 'covers:']
-  for (const marker of markers) assert.equal(code.includes(marker.toLowerCase()), false, marker)
-}
-
-// The other starter, which the scaffold only gives when it's asked for by name.
-test('theNotesStarterTestsAndBuildsOutsideTheRepo', { timeout: 120_000 }, async t => {
-  const root = tempRoot(t)
-  const env = environment(root)
-  const folder = join(root, 'my-notes')
-  await scaffoldFrom(packedPackages(), root, folder, env, ['--starter', 'notes'])
-  await run('pnpm', ['install', '--offline'], folder, env)
-  await run('pnpm', ['lint'], folder, env)
-  assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}1 passed \(1\)/)
-  holdsNoTools(folder)
-})
-
 // Runs the module's bifrost-module dev with --json until it has built twice, the second time after
 // an edit to src/module.tsx, then stops it with SIGINT, as Ctrl-C does, which exits 0.
 async function devBuildsAndRebuilds(folder: string, env: NodeJS.ProcessEnv): Promise<void> {
@@ -423,6 +406,82 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
   assert.equal(existsSync(join(project, 'node_modules', 'react')), false)
 })
 
+// The second offline promise: a module with its lockfile installs, tests and builds with no network
+// on a machine that's installed it before. Three things make that work, and here each is all there
+// is of its kind: the lockfile, a store with just the packages it names, and pnpm's record that the
+// lockfile meets the release-age policy. The metadata cache isn't one of them. Without the record
+// pnpm wants the registry to check the versions' ages again, so a full store isn't enough.
+test('aModuleWithItsLockfileInstallsFromASeededStoreAlone', { timeout: 120_000 }, async t => {
+  const root = tempRoot(t)
+  const env = environment(root)
+  const folder = join(root, 'hello-module')
+  await scaffoldFrom(packedPackages(), root, folder, env)
+  // Only the lockfile, from the real cache, so everything that's installed comes from the scratch.
+  await run('pnpm', ['install', '--offline', '--lockfile-only'], folder, env)
+  assert.equal(existsSync(join(folder, 'node_modules')), false)
+  const lockfile = join(realpathSync(folder), 'pnpm-lock.yaml')
+  const locked = readFileSync(lockfile, 'utf8')
+
+  const [store, cache] = [join(root, 'store'), join(root, 'cache')]
+  const scratch = { ...env, pnpm_config_store_dir: store, pnpm_config_cache_dir: cache }
+  const install = ['install', '--offline', '--frozen-lockfile']
+
+  seedStore(lockfile, store, env)
+  const unchecked = await attempt('pnpm', install, folder, scratch)
+  assert.equal(unchecked.ok, false, "it installed a lockfile whose versions' ages it can't know")
+  assert.match(unchecked.output, /Lockfile failed supply-chain policy check/)
+  assert.ok(lacksOfflineMetadata(unchecked.output), unchecked.output)
+
+  seedVerdict(lockfile, cache)
+  const unstocked = await attempt('pnpm', install, folder, {
+    ...scratch,
+    pnpm_config_store_dir: join(root, 'empty-store'),
+  })
+  assert.equal(unstocked.ok, false, 'it installed from an empty store')
+  assert.match(unstocked.output, /ERR_PNPM_NO_OFFLINE_TARBALL/)
+
+  await run('pnpm', install, folder, scratch)
+  assert.equal(readFileSync(lockfile, 'utf8'), locked)
+  // Once it's installed the module has its own files, so its test and build do without the store.
+  rmSync(store, { recursive: true })
+  assert.match(await run('pnpm', ['test'], folder, scratch), /Test Files {2}1 passed \(1\)/)
+  await run('pnpm', ['build'], folder, scratch)
+  assert.ok(existsSync(join(folder, 'dist', 'module.js')))
+  assert.deepEqual(readdirSync(cache), ['lockfile-verified.jsonl'])
+})
+
+// The third is no promise at all: a brand-new module has no lockfile, so its first install needs
+// the registry's metadata for everything it might pick, as well as the packages. The tests above
+// have both from the seed. With neither, the first thing pnpm misses is the metadata for the pnpm
+// the module pins, before it gets to any of the module's own packages, and with only the metadata
+// it's the first package. Either way it's the install that fails, and it leaves nothing behind.
+test('aNewModulesFirstInstallNeedsTheRegistrysMetadataAndEveryPackage', {
+  timeout: 60_000,
+}, async t => {
+  const root = tempRoot(t)
+  const env = environment(root)
+  const folder = join(root, 'hello-module')
+  await scaffoldFrom(packedPackages(), root, folder, env)
+  const noPackages = { ...env, pnpm_config_store_dir: join(root, 'store') }
+  const nothing = { ...noPackages, pnpm_config_cache_dir: join(root, 'cache') }
+
+  const cold = await attempt('pnpm', ['install', '--offline'], folder, nothing)
+  assert.equal(cold.ok, false, 'it installed with an empty cache')
+  assert.ok(lacksOfflineMetadata(cold.output), cold.output)
+  const missing = cold.output.replace(/\s+/g, ' ')
+  assert.match(missing, new RegExp(`Failed to resolve pnpm@${versions.pnpm} in package mirror`))
+
+  const closed = await attempt('pnpm', ['install'], folder, nothing)
+  assert.equal(closed.ok, false, 'it installed with the network closed')
+  assert.ok(couldntReachTheRegistry(closed.output), closed.output)
+  assert.match(closed.output, /https:\/\/registry\.npmjs\.org\/pnpm\b/)
+
+  const warm = await attempt('pnpm', ['install', '--offline'], folder, noPackages)
+  assert.equal(warm.ok, false, 'it installed from an empty store')
+  assert.match(warm.output, /ERR_PNPM_NO_OFFLINE_TARBALL/)
+  assert.equal(existsSync(join(folder, 'node_modules', FRAMEWORK)), false)
+})
+
 // The pnpm a module pins waits a day before it takes a newly published version of anything, as
 // the module's own pnpm-workspace.yaml says rather than pnpm's default, and nothing is exempt from
 // the wait. It's read from a module made from the scaffold's source, with no install, so it needs
@@ -444,30 +503,22 @@ test('aScaffoldedModulesPinnedPnpmWaitsADayForEveryPackage', async t => {
 // workspace's packages take in its folder, and the outer workspace is left as it was. The outer
 // root pins pnpm, as a pnpm 12 workspace does.
 describe('inside another workspace', () => {
-  let root = ''
-  let env: NodeJS.ProcessEnv = {}
-  let packed = { framework: '', create: '' }
-  beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
-    env = environment(root)
-    packed = packedPackages()
-  }, 120_000)
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
-
-  test.each([
-    { glob: 'mods/*', takes: 'takes in', name: 'taking' },
-    { glob: 'packages/*', takes: 'leaves out', name: 'leaving' },
+  test.for([
+    { glob: 'mods/*', takes: 'takes in' },
+    { glob: 'packages/*', takes: 'leaves out' },
   ])(
     'a module whose folder the outer packages ($glob) $takes installs on its own',
     { timeout: 120_000 },
-    async ({ glob, name }) => {
-      const outer = join(root, name)
+    async ({ glob }, t) => {
+      const root = tempRoot(t)
+      const env = environment(root)
+      const outer = join(root, 'outer')
       mkdirSync(join(outer, 'mods'), { recursive: true })
       const manifest = { name: 'outer', private: true, packageManager }
       writeFileSync(join(outer, 'package.json'), JSON.stringify(manifest))
       writeFileSync(join(outer, 'pnpm-workspace.yaml'), `packages:\n  - '${glob}'\n`)
       const folder = join(outer, 'mods', 'hello-module')
-      await scaffoldFrom(packed, root, folder, env)
+      await scaffoldFrom(packedPackages(), root, folder, env)
       await run('pnpm', ['install', '--offline'], folder, env)
       assert.ok(existsSync(join(folder, 'pnpm-lock.yaml')), 'the module has no lockfile')
       assert.ok(existsSync(join(folder, 'node_modules', FRAMEWORK, 'package.json')))
@@ -506,7 +557,7 @@ describe("a dependency's own declarations", () => {
     return { ok: done.ok, outcome: report.outcome, validation: report.validation, found }
   }
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+    root = makeRoot()
     env = environment(root)
     folder = join(root, 'with-dependency')
     await scaffoldFrom(packedPackages(), root, folder, env)
@@ -516,7 +567,7 @@ describe("a dependency's own declarations", () => {
     const entry = join(folder, 'src', 'module.tsx')
     writeFileSync(entry, `import './dependency-check'\n${readFileSync(entry, 'utf8')}`)
   }, 180_000)
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  afterAll(() => removeRoot(root))
 
   test('a module that uses one naming URL type-checks and builds', {
     timeout: 60_000,
@@ -586,7 +637,7 @@ describe('every packed entry point', () => {
   let folder = ''
   let env: NodeJS.ProcessEnv = {}
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+    root = makeRoot()
     env = environment(root)
     folder = join(root, 'entry-points')
     await scaffoldFrom(packedPackages(), root, folder, env)
@@ -600,7 +651,7 @@ describe('every packed entry point', () => {
       ].join('\n'),
     )
   }, 180_000)
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  afterAll(() => removeRoot(root))
 
   const programmatic = [
     `const { buildModule } = await import('${FRAMEWORK}/build')`,
