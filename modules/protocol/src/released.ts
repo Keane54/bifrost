@@ -263,15 +263,17 @@ export function snapshotsUnlikeBase(
   return [...base].flatMap(([path, id]) => {
     const text = snapshots.get(path)
     if (text === undefined) return [`${inFolder(path)}: is gone, so put it back as the base has it`]
-    if (blobId(text, id.length === 64 ? 'sha256' : 'sha1') === id) return []
+    if (hasBlobId(text, id)) return []
     return [`${inFolder(path)}: changed, so put it back as the base has it`]
   })
 }
 
-// The id git gives a file with this text, so a whole folder is compared from one listing.
-function blobId(text: string, algorithm: 'sha1' | 'sha256'): string {
+// Whether id is the one git gives a file with this text, so a whole folder is compared from one
+// listing.
+export function hasBlobId(text: string, id: string): boolean {
   const bytes = Buffer.from(text, 'utf8')
-  return createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
+  const hash = createHash(id.length === 64 ? 'sha256' : 'sha1')
+  return hash.update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === id
 }
 
 // One way the contract now takes away something that shipped. name is core or the capability, and

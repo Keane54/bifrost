@@ -48,6 +48,7 @@ import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.t
 import type { EntryPlan } from './plan.ts'
 import { planLock, specFile } from './plan.ts'
 import {
+  hasBlobId,
   loadSnapshots,
   readReleased,
   releasedFolder,
@@ -136,7 +137,8 @@ export function run(
   let baseLock: Lock | undefined
   let baseTable: Releases | undefined
   let baseSnapshots: Map<string, string> | undefined
-  // A capability's spec as the base has it, or undefined where it has none.
+  // A capability's spec as the base has it, or undefined where it has none or has this very text,
+  // which leaves nothing to compare.
   let baseSpec: (name: string) => OldClient | undefined = () => undefined
   const moved =
     options.baseLock !== undefined && options.baseLock !== lockFile ? options.baseLock : undefined
@@ -158,7 +160,12 @@ export function run(
       if (table !== undefined) baseTable = readReleases(table, `${at} at ${short}`)
       const folder = join(dirname(at), releasedFolder)
       baseSnapshots = filesAt(repo, found.commit, folder, '--base')
+      const specsFolder = dirname(specFile('any'))
+      const baseSpecs = filesAt(repo, found.commit, join(dirname(at), specsFolder), '--base')
       baseSpec = name => {
+        const id = baseSpecs.get(`${name}.json`)
+        const now = readFileSync(join(protocol, specFile(name)), 'utf8')
+        if (id === undefined || hasBlobId(now, id)) return undefined
         const file = join(dirname(at), specFile(name))
         const text = fileAt(repo, found.commit, file, '--base')
         return text === undefined ? undefined : readOldClient(text, `${file} at ${short}`)
