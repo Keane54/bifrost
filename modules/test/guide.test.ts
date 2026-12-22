@@ -9,13 +9,13 @@ import { join } from 'node:path'
 
 import { test } from 'vitest'
 
-import { checkManifest } from '../../framework/src/build/manifest.ts'
-import { checkSampleData } from '../../framework/src/build/sample-data.ts'
-import { moduleManifest, scaffold } from '../src/scaffold.ts'
-import { FRAMEWORK, versions } from '../src/versions.ts'
+import { moduleManifest, scaffold } from '../create-module/src/scaffold.ts'
+import { FRAMEWORK, versions } from '../create-module/src/versions.ts'
+import { checkManifest } from '../framework/src/build/manifest.ts'
+import { checkSampleData } from '../framework/src/build/sample-data.ts'
 
 const guide = readFileSync(
-  join(import.meta.dirname, '..', '..', '..', 'docs', 'writing-modules.md'),
+  join(import.meta.dirname, '..', '..', 'docs', 'writing-modules.md'),
   'utf8',
 )
 
