@@ -1,6 +1,6 @@
 ---
 title: Usage monitor
-summary: Checks plan usage every minute while its panel is open, and warns at a level the user picks.
+summary: Checks plan usage every minute while its panel is open, and warns at a level you pick.
 uses:
   - useCall
   - bifrost.usage
