@@ -34,8 +34,9 @@ package struct RepoGit: Sendable {
     // The limit of stdout and of stderr. The status of a worktree with many new files can be long.
     package static let outputLimit = 16 * 1_048_576
     // The limit of the two listings of the submodule check (the whole index and the whole tree of
-    // HEAD). Their size grows with the number of files, and a listing that passes the limit
-    // would make each commit of a large repository refused as unchecked.
+    // HEAD) and of the review window's list of files. Their size grows with the number of files. A
+    // listing that passes the limit would make each commit of a large repository refused as
+    // unchecked, and a very large pull request unreadable.
     package static let listingLimit = 256 * 1_048_576
 
     // The GIT_ variables that stay in the env. A test home sets them, so that git reads no config
@@ -149,10 +150,14 @@ package struct RepoGit: Sendable {
         case .clone, .worktreeAdd: limit = Self.cloneTimeout
         default: limit = Self.timeout
         }
-        let keepsBytes = if case .blob = command { true } else { false }
+        let keepsBytes =
+            switch command {
+            case .blob, .find: true
+            default: false
+            }
         let output =
             switch command {
-            case .headTree, .lsFilesStage([]): Self.listingLimit
+            case .headTree, .lsFilesStage([]), .fileList: Self.listingLimit
             default: Self.outputLimit
             }
         return await runner.run(

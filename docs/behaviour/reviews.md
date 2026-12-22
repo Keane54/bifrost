@@ -182,7 +182,9 @@ can also list just the names of the conflicted files) and `commit-tree`, `write-
 of a conflict round, `update-ref` and `for-each-ref` for the held refs and the refs of the commits
 you reviewed, a handful of reads (`rev-parse`, `cat-file`, `config --get-all`, `remote get-url`,
 `ls-files --stage`, `ls-tree`, `check-attr`, `hash-object`, `diff` of two commits or of some paths
-of them, `merge-base --is-ancestor`, `rev-list`) and the push.
+of them, `merge-base --is-ancestor`, `rev-list`) and the push. The review window reads the clone
+with a few more, a `diff` of its own and `grep` among them, and [The diff of a pull
+request](review-diff.md) says what they're for.
 
 A held commit is a change that a request session keeps back for you, and it waits unpushed in the
 PR's clone under `refs/bifrost/held/<number>/<commit>` until you apply it. Bifrost keeps that ref
@@ -230,7 +232,7 @@ session can't write.
 
 Submodules get the same care, because a session can write the folder of a submodule too, and git
 runs a submodule's own status inside that folder, with whatever config and filters the session put
-there. So `status` and `diff` pass `--ignore-submodules=all`, `reset` passes
+there. So `status` and the `diff` of a round pass `--ignore-submodules=all`, `reset` passes
 `--no-recurse-submodules`, and Bifrost never adds or commits in a worktree whose index or head holds
 a submodule: a commit with nothing staged would look inside it. A review round still works on such
 a repository; only a fix commit is refused.

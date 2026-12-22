@@ -106,20 +106,20 @@ package enum HeldPatch {
         }
     }
 
-    // MARK: - The scan
+    // MARK: - The scan, which the review's own diff reads too (PatchSection)
 
     // One line of the text: its bytes up to the newline.
-    private typealias Line = Substring.UTF8View
+    typealias Line = Substring.UTF8View
 
     // A file as the scan finds it, with slices of the text's lines, so nothing is copied until
     // files needs the strings.
-    private struct ScannedFile {
+    struct ScannedFile {
         var header: ArraySlice<Line>
         var binary: Bool
         var hunks: [ScannedHunk]
     }
 
-    private struct ScannedHunk {
+    struct ScannedHunk {
         var oldStart: Int
         var oldCount: Int
         var newStart: Int
@@ -128,7 +128,7 @@ package enum HeldPatch {
         var lines: ArraySlice<Line>
     }
 
-    private enum Byte {
+    enum Byte {
         static let newline = UInt8(ascii: "\n")
         static let space = UInt8(ascii: " ")
         static let plus = UInt8(ascii: "+")
@@ -151,7 +151,7 @@ package enum HeldPatch {
     // doesn't end in a newline or start with "diff --git", a header line git doesn't write, a bad
     // @@ line, or a hunk whose lines don't add up to its counts. The scan only walks the lines
     // there are, so absurd counts can't make it loop.
-    private static func scan(_ patch: String) -> [ScannedFile]? {
+    static func scan(_ patch: String) -> [ScannedFile]? {
         guard patch.utf8.last == Byte.newline else { return nil }
         var lines = patch.utf8.split(separator: Byte.newline, omittingEmptySubsequences: false)
         lines.removeLast()
@@ -289,7 +289,7 @@ package enum HeldPatch {
         text.unicodeScalars.contains("\u{FFFD}")
     }
 
-    private static func text(_ line: Line) -> String {
+    static func text(_ line: Line) -> String {
         String(decoding: line, as: UTF8.self)
     }
 }

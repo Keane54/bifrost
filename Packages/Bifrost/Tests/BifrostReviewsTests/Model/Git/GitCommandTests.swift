@@ -46,7 +46,10 @@ private func samples() throws -> [GitCommand] {
         .updateRef(HeldRef(number: 7, commit: try commit())),
         .deleteRef(HeldRef(number: 7, commit: try commit())), .seenRefs(number: 7),
         .keepSeen(SeenRef(number: 7, commit: try commit())),
-        .dropSeen(SeenRef(number: 7, commit: try commit())),
+        .dropSeen(SeenRef(number: 7, commit: try commit())), .fileList(from: head, to: other),
+        .patch(from: head, to: other, ["src/a.swift"]), .blobPatch(head, other), .blobSize(head),
+        .find(["-x"], in: head, ["src/a.swift"]), .generatedMarks(in: head, ["src/a.swift"]),
+        .isHere(try commit()),
     ]
 }
 
@@ -95,13 +98,20 @@ private func caseName(_ command: GitCommand) -> String {
     case .keepSeen: "keepSeen"
     case .dropSeen: "dropSeen"
     case .seenRefs: "seenRefs"
+    case .fileList: "fileList"
+    case .patch: "patch"
+    case .blobPatch: "blobPatch"
+    case .blobSize: "blobSize"
+    case .find: "find"
+    case .generatedMarks: "generatedMarks"
+    case .isHere: "isHere"
     }
 }
 
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 41)
+        #expect(Set(try samples().map(caseName)).count == 48)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -241,6 +251,16 @@ struct GitCommandTests {
     // never goes to git. commit-tree takes only an object ID as its tree.
     @Test func aCommandThatCouldReachOtherFilesIsRefused() throws {
         #expect(GitCommand.add([]).isRefused)
+        // A diff or a search takes object IDs only, and a search needs a text and a path.
+        for command: GitCommand in [
+            .fileList(from: "-x", to: head), .fileList(from: head, to: "HEAD"),
+            .patch(from: head, to: "--output=x", []), .blobPatch("-x", head), .blobSize("-x"),
+            .generatedMarks(in: "HEAD", ["a"]), .find(["a"], in: "HEAD", ["a"]),
+            .find([], in: head, ["a"]), .find(["a"], in: head, []), .find([""], in: head, ["a"]),
+            .find(["a\nb"], in: head, ["a"]),
+        ] {
+            #expect(command.isRefused, "\(command)")
+        }
         let refused = ["-A", ".github/workflows/ci.yml", ".claude/x", ".git/config", "../x"]
         for path in refused + [".gitmodules"] {
             #expect(GitCommand.add(["ok.txt", path]).isRefused, "\(path)")

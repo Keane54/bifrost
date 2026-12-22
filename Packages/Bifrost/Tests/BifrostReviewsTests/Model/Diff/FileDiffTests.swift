@@ -1,0 +1,135 @@
+// The rows of a file and the joining of git's list with its patch (docs/behaviour/review-diff.md).
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import BifrostReviews
+
+@Suite("the rows of a diff", .testTimeLimit)
+struct FileDiffTests {
+    // Twenty lines, with line 10 changed into two and line 12 gone.
+    private func sample() throws -> FileDiff {
+        var new = (1...20).map { "\($0)" }
+        new.replaceSubrange(9...11, with: ["ten", "ten and a half", "11"])
+        return try #require(
+            FileDiff(
+                old: (1...20).map { "\($0)" }, new: new,
+                changes: [
+                    LineChange(old: 10..<11, new: 10..<12), LineChange(old: 12..<13, new: 13..<13),
+                ]))
+    }
+
+    @Test func theRowsOfBothLayouts() throws {
+        let diff = try sample()
+        // The gaps and the unchanged lines round the changes are the same in both.
+        func whole(_ middle: [DiffRow]) -> [DiffRow] {
+            func same(_ lines: ClosedRange<Int>) -> [DiffRow] {
+                lines.map { .line(old: $0, new: $0, changed: false) }
+            }
+            var rows: [DiffRow] = [.gap(old: 1..<7, new: 1..<7)]
+            rows += same(7...9)
+            rows += middle
+            rows += same(13...15)
+            rows.append(.gap(old: 16..<21, new: 16..<21))
+            return rows
+        }
+        let unified: [DiffRow] = [
+            .line(old: 10, new: nil, changed: true), .line(old: nil, new: 10, changed: true),
+            .line(old: nil, new: 11, changed: true), .line(old: 11, new: 12, changed: false),
+            .line(old: 12, new: nil, changed: true),
+        ]
+        #expect(diff.rows(.unified) == whole(unified))
+        let sideBySide: [DiffRow] = [
+            .line(old: 10, new: 10, changed: true), .line(old: nil, new: 11, changed: true),
+            .line(old: 11, new: 12, changed: false), .line(old: 12, new: nil, changed: true),
+        ]
+        #expect(diff.rows(.sideBySide) == whole(sideBySide))
+    }
+
+    // An opened part of a gap leaves a gap on each side of it, and opening twice, over an edge or
+    // where nothing's hidden shows no line twice.
+    @Test func openingAGap() throws {
+        let diff = try sample()
+        let rows = diff.rows(.unified, opened: [3..<5, 4..<5, 18..<99, 8..<11])
+        #expect(
+            rows.prefix(5) == [
+                .gap(old: 1..<3, new: 1..<3), .line(old: 3, new: 3, changed: false),
+                .line(old: 4, new: 4, changed: false), .gap(old: 5..<7, new: 5..<7),
+                .line(old: 7, new: 7, changed: false),
+            ])
+        #expect(
+            rows.suffix(5) == [
+                .line(old: 15, new: 15, changed: false), .gap(old: 16..<18, new: 16..<18),
+                .line(old: 18, new: 18, changed: false), .line(old: 19, new: 19, changed: false),
+                .line(old: 20, new: 20, changed: false),
+            ])
+        let all = diff.rows(.unified, opened: [1..<21])
+        #expect(all.count == 22)
+    }
+
+    // Changes that don't fit the text would make every number after them wrong.
+    @Test func changesThatDontFitAreRefused() {
+        let lines = ["a", "b"]
+        #expect(FileDiff(old: lines, new: lines, changes: []) != nil)
+        for change in [
+            LineChange(old: 1..<2, new: 1..<3), LineChange(old: 2..<3, new: 1..<2),
+            LineChange(old: 3..<4, new: 3..<4),
+        ] {
+            #expect(FileDiff(old: lines, new: lines, changes: [change]) == nil)
+        }
+    }
+
+    // A line keeps the bytes of its ending apart, and only a newline ends one.
+    @Test func theTextOfALine() {
+        let text = FileText(Data("a\r\nb\u{2028}c\rd\n\n\u{FEFF}é".utf8) + Data([0xFF]))
+        #expect(text.count == 4)
+        #expect((1...5).map(text.text) == ["a", "b\u{2028}c\rd", "", "\u{FEFF}é\u{FFFD}", ""])
+        #expect((1...5).map(text.ending) == ["\r\n", "\n", "\n", "", ""])
+        #expect(FileText().count == 0)
+        #expect(FileText(Data("a\n".utf8)).count == 1)
+    }
+
+    // The list and the patch go together by their blobs. Anything else is no answer at all, as the
+    // lines of one file would show under the name of another.
+    @Test func aPatchOfOtherFilesIsRefused() throws {
+        let (a, b) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40))
+        let entries = try #require(RawEntry.parse(":100644 100644 \(a) \(b) M\0x b/y.txt\0"))
+        #expect(entries.map(\.path) == ["x b/y.txt"])
+        func patch(_ old: String, _ new: String) -> String {
+            """
+            diff --git a/x b/y.txt b/x b/y.txt
+            index \(old)..\(new) 100644
+            --- a/x b/y.txt
+            +++ b/x b/y.txt
+            @@ -1 +1 @@
+            -a
+            +b
+
+            """
+        }
+        #expect(ComparedFile.join(entries, patch(a, b))?.count == 1)
+        #expect(ComparedFile.join(entries, patch(b, a)) == nil)
+        #expect(ComparedFile.join(entries, "") == nil)
+        #expect(ComparedFile.join(entries, patch(a, b) + patch(a, b)) == nil)
+        #expect(ComparedFile.join([], "") == [])
+        #expect(RawEntry.parse(":100644 100644 \(a) \(b) R100\0only one\0") == nil)
+        #expect(RawEntry.parse("fatal: no\0") == nil)
+    }
+
+    @Test func whyAFileIsGenerated() {
+        let named: [(String, String?)] = [
+            ("Package.resolved", "Lockfile"), ("web/pnpm-lock.yaml", "Lockfile"),
+            ("dist/app.min.js", "Minified"), ("app.js.map", "Source map"),
+            ("a/node_modules/b/index.js", "Installed package"),
+            ("api/user.pb.go", "Protocol Buffers"),
+            ("src/lock.swift", nil), ("node_modules", nil), ("package.json", nil), ("", nil),
+        ]
+        for (path, reason) in named {
+            #expect(GeneratedFile.reason(path, marked: nil) == reason, "\(path)")
+            #expect(GeneratedFile.reason(path, marked: false) == nil, "\(path)")
+            #expect(
+                GeneratedFile.reason(path, marked: true) == reason ?? "Set in .gitattributes",
+                "\(path)")
+        }
+    }
+}
