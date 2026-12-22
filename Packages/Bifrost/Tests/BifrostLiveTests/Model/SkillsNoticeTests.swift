@@ -3,7 +3,7 @@ import Testing
 
 @testable import BifrostLive
 
-// The texts and the rules of Settings > Skills and of the skills step of the Setup dialog
+// The texts and the rules of Settings > Skills and of the skills row of the Setup dialog
 // (docs/behaviour/skills.md, "Settings > Skills").
 
 // A status of a skills plugin that is on and reads the folder of the app.
@@ -16,15 +16,6 @@ private func status(
 @Suite("the skills notice and rules")
 struct SkillsNoticeTests {
     @Test func theTextsAreTheTextsOfTheElectronApp() {
-        #expect(
-            SkillsNotice.about
-                == "Bifrost skills give Claude tested steps for common jobs: review a PR, resolve "
-                + "PR comments, humanise text, grill a plan and hand over a session. Start one by "
-                + "typing its name in a chat, for example /bifrost-review. They're a small Claude "
-                + "Code plugin that Bifrost keeps up to date.")
-        #expect(
-            SkillsNotice.setupIntro
-                == SkillsNotice.about + " Bifrost makes these changes only if you install them:")
         #expect(
             SkillsNotice.steps == [
                 "Copy the skills plugin files to the folder ~/.bifrost/skills.",
@@ -87,11 +78,6 @@ struct SkillsNoticeTests {
         #expect(SkillsNotice.of(status(folderCurrent: false, error: error)) == .problem(error))
     }
 
-    @Test func theDoneLineNamesTheSkillsExceptInAProblem() {
-        #expect(SkillsNotice.on.doneLine == "Skills: On.")
-        #expect(SkillsNotice.problem("bad").doneLine == "bad")
-    }
-
     @Test func theButtonsFollowTheTableOfLiveDetails() {
         #expect(SkillsNotice.actions(nil) == [])
         #expect(SkillsNotice.actions(status(plugin: .unknown)) == [.retry])
@@ -99,46 +85,5 @@ struct SkillsNoticeTests {
         #expect(SkillsNotice.actions(status(plugin: .disabled)) == [.enable, .remove])
         #expect(SkillsNotice.actions(status()) == [.disable, .remove])
         #expect(SkillsNotice.actions(status(folderCurrent: false)) == [.disable, .enable, .remove])
-    }
-
-    @Test func theSkillsStepIsNeededOnlyWhenThePluginIsNotInstalled() {
-        #expect(SkillsNotice.stepNeeded(status(plugin: .notInstalled)))
-        for plugin in [LivePluginState.enabled, .disabled, .unknown] {
-            #expect(!SkillsNotice.stepNeeded(status(plugin: plugin)), "\(plugin)")
-        }
-        #expect(!SkillsNotice.stepNeeded(nil))
-    }
-
-    @Test func fromLiveTheSetupGoesToTheSkillsStepWhenTheSkillsAreNotInstalled() {
-        let missing = status(plugin: .notInstalled)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .live, missing, installed: (false, false)) == .skills)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .live, missing, installed: (true, false)) == .skills)
-    }
-
-    @Test func fromLiveTheSetupGoesToDoneAfterAnInstallElseItCloses() {
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .live, status(), installed: (true, false)) == .done)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .live, status(), installed: (false, false))
-                == .close)
-        let unknown = status(plugin: .unknown)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .live, unknown, installed: (false, false)) == .close)
-        #expect(SkillsNotice.nextSetupPhase(from: .live, nil, installed: (false, false)) == .close)
-    }
-
-    @Test func fromSkillsTheSetupGoesToDoneAfterAnInstallElseItCloses() {
-        let missing = status(plugin: .notInstalled)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .skills, missing, installed: (false, false))
-                == .close)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .skills, missing, installed: (true, false)) == .done)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .skills, status(), installed: (false, true)) == .done)
-        #expect(
-            SkillsNotice.nextSetupPhase(from: .skills, status(), installed: (true, true)) == .done)
     }
 }

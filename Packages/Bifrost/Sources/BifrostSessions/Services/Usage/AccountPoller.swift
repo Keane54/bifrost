@@ -10,7 +10,8 @@ import Observation
 // Keychain, gives it to the fetcher and drops it. The poller never keeps it in a property, never
 // logs it and never sends it to another URL. It never refreshes a token: after no token, a 401
 // or a 403 it reads the Keychain again at the next poll, because Claude Code refreshes the token
-// itself.
+// itself. When the user refuses the Keychain read, or leaves the question of macOS unanswered, the
+// poller stops until its next start, so the question doesn't come back every 5 minutes.
 //
 // One poll runs at a time, as one task. Its request runs in a second task, so a request that
 // hangs cannot hold the poll past its deadline: at the deadline the poll ends, and the request
@@ -25,14 +26,18 @@ package final class AccountPoller {
     nonisolated package static let hudGap = Duration.seconds(60)
     nonisolated package static let rateLimitWait = Duration.seconds(900)
     nonisolated package static let requestTimeout = Duration.seconds(10)
-    // A poll ends at this time, also when its request does not.
-    nonisolated package static let deadline = Duration.seconds(25)
+    // A poll ends at this time, also when its request does not. It leaves room for the longest
+    // Keychain read (AccessToken.timeout) and the request.
+    nonisolated package static let deadline = Duration.seconds(145)
 
-    // The values of the last good answer. nil before it, and after a stop, an expired login or a
-    // bad answer.
+    // The values of the last good answer. nil before it, and after a stop, a refused Keychain read,
+    // an expired login or a bad answer.
     package private(set) var value: AccountUsage?
     // The result of the last poll. nil before the first poll and after a stop.
     package private(set) var lastResult: PollResult?
+
+    // The problem that the last poll found, until the next poll or a stop.
+    package private(set) var problem: AccountUsageProblem?
 
     private enum Phase {
         case stopped
@@ -40,6 +45,8 @@ package final class AccountPoller {
         case waiting
         // On, and this poll runs.
         case polling(Task<Void, Never>)
+        // On, but the Keychain read was not allowed. Nothing polls until a stop and a start.
+        case notAllowed
     }
 
     // What one request gave: new values, or the reason that it gave none.
@@ -113,6 +120,7 @@ package final class AccountPoller {
         timer.stop()
         lastPollAt = nil
         lastResult = nil
+        problem = nil
         value = nil
     }
 
@@ -141,8 +149,12 @@ package final class AccountPoller {
         // A stop cancelled this poll, so it changes nothing.
         guard !Task.isCancelled else { return }
         apply(outcome ?? .problem(.pastDeadline))
-        phase = .waiting
-        schedule()
+        if problem == .notAllowed {
+            phase = .notAllowed
+        } else {
+            phase = .waiting
+            schedule()
+        }
     }
 
     // The outcome of the request, or nil when the deadline comes first or a stop cancels the
@@ -164,8 +176,13 @@ package final class AccountPoller {
     nonisolated private static func request(
         runner: any CommandRunner, fetcher: any UsageFetcher, now: @Sendable () -> Date
     ) async -> Outcome {
-        guard let token = await AccessToken.read(runner, now: now()) else {
-            return .problem(.noToken)
+        let token: String
+        switch await AccessToken.read(runner, now: now) {
+        case .token(let read): token = read
+        case .noLogin: return .problem(.noLogin)
+        case .noToken: return .problem(.noToken)
+        case .denied: return .problem(.denied)
+        case .unanswered: return .problem(.unanswered)
         }
         // A stop or the deadline during the Keychain read: drop the token and send nothing.
         guard !Task.isCancelled else { return .problem(.pastDeadline) }
@@ -191,11 +208,13 @@ package final class AccountPoller {
         switch outcome {
         case .values(let usage):
             value = usage
+            problem = nil
             result = .ok
         case .problem(let event):
             log.record(event)
             if event == .rateLimited { waitUntil = timeline.now() + Self.rateLimitWait }
             if event.clearsValues { value = nil }
+            problem = event.problem
             result = event.result
         }
         lastResult = result

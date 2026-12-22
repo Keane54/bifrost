@@ -1,7 +1,7 @@
 import BifrostSessions
 
 // The state of the Bifrost skills for the user, with the texts and the rules of Settings > Skills
-// and of the skills step of the Setup dialog (docs/behaviour/skills.md, "Settings > Skills"). The
+// and of the skills row of the Setup dialog (docs/behaviour/skills.md, "Settings > Skills"). The
 // rules are pure, so the tests can check each one. A status that Bifrost has not read yet is
 // loading.
 package enum SkillsNotice: Sendable, Equatable {
@@ -34,20 +34,8 @@ package enum SkillsNotice: Sendable, Equatable {
         }
     }
 
-    // The line of the done view of the Setup dialog. A problem text names the skills itself.
-    package var doneLine: String {
-        if case .problem(let message) = self { return message }
-        return "Skills: \(stateLine)"
-    }
-
     // MARK: - The texts
 
-    package static let about =
-        "Bifrost skills give Claude tested steps for common jobs: review a PR, resolve PR "
-        + "comments, humanise text, grill a plan and hand over a session. Start one by typing its "
-        + "name in a chat, for example /bifrost-review. They're a small Claude Code plugin that "
-        + "Bifrost keeps up to date."
-    package static let setupIntro = about + " Bifrost makes these changes only if you install them:"
     // The changes of Install, in the order that Install makes them.
     package static let steps = [
         "Copy the skills plugin files to the folder ~/.bifrost/skills.",
@@ -90,28 +78,4 @@ package enum SkillsNotice: Sendable, Equatable {
         case .enabled: return of(status) == .on ? [.disable, .remove] : [.disable, .enable, .remove]
         }
     }
-
-    // The Setup dialog offers the skills only when the plugin is not installed.
-    package static func stepNeeded(_ status: SkillsStatus?) -> Bool {
-        status?.plugin == .notInstalled
-    }
-
-    // What comes after the Live details step or the skills step of the Setup dialog. installed
-    // holds what the user installed in this open of the dialog. close: the dialog closes.
-    package static func nextSetupPhase(
-        from step: SetupStep, _ skills: SkillsStatus?, installed: (live: Bool, skills: Bool)
-    ) -> SetupNext {
-        if step == .live && stepNeeded(skills) { return .skills }
-        return installed.live || installed.skills ? .done : .close
-    }
-}
-
-// A step of the Setup dialog that can end: the Live details step or the skills step.
-package enum SetupStep: Sendable {
-    case live, skills
-}
-
-// What comes after a step of the Setup dialog: the skills step, the done view, or the close.
-package enum SetupNext: Sendable {
-    case skills, done, close
 }

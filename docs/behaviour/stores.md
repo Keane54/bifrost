@@ -12,7 +12,8 @@ and each store lives with its module: `SettingsStore` and `Settings` in `Bifrost
 `BifrostWindows`, and `DevModuleStore`, `InstalledModuleStore`, `HeimdallStore`, `ModuleStorage` and
 Slack's `SlackConnectionFile` in `Heimdall`. Slack's tokens are the one thing kept outside the
 support folder, in a keychain item (`SystemKeychain`). The registry's own file, `registry.json`, has
-its rules in `docs/behaviour/registry.md`.
+its rules in `docs/behaviour/registry.md`. `setup-panel-seen` isn't a store: it's an empty file that
+only says the Setup panel has shown (`docs/behaviour/live.md`, "When it opens").
 
 ## The safe write
 

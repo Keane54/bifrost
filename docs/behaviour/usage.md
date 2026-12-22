@@ -70,32 +70,69 @@ five-minute timer.
 Each poll reads the token again, then sends one request:
 
 - The token is the access token of your Claude Code login, which Bifrost reads from the macOS
-  Keychain with `/usr/bin/security find-generic-password -s "Claude Code-credentials" -w` and a
-  10-second limit. The login must have a `claudeAiOauth` object with a non-empty `accessToken` and
+  Keychain with `/usr/bin/security find-generic-password -s "Claude Code-credentials" -w`. macOS
+  may ask you to allow that, so the read has a 2-minute limit, which leaves you time to answer. The
+  login must have a `claudeAiOauth` object with a non-empty `accessToken` and
   a numeric `expiresAt`. A token that expires within the next minute counts as no token, because
-  it could expire during the request.
+  it could expire during the request. That minute counts from the end of the read, as the question
+  can wait longer than that for its answer.
 - Bifrost uses only the access token: it never keeps the refresh token, and it never refreshes
   the login. Claude Code does that itself, and the next poll picks up the new token.
 - The request is a GET to `https://api.anthropic.com/api/oauth/usage` with the token as a bearer
   token, the header `anthropic-beta: oauth-2025-04-20` and `User-Agent: Bifrost`, and it has a
-  10-second limit. The whole poll ends after 25 seconds, even when the request hangs.
+  10-second limit. The whole poll ends after 145 seconds, even when the request hangs.
 
 ### What each answer does
 
 Every poll ends with one of three results, ok, no data or failed, which the poller keeps for health
 reporting. Most problems keep the last good values on screen, because they say nothing about your
-usage, while an expired login or an unusable answer clears them.
+usage. A no to the Keychain question, an expired login or an unusable answer clears them, and what
+your sessions report shows straight away.
 
 | What happens | The values | Result |
 | --- | --- | --- |
 | A good answer | Replaced | ok |
-| No token | Kept | no data |
+| No Claude Code login in the Keychain | Kept | no data |
+| A login with no usable token, such as an expired one | Kept | no data |
+| You refuse the Keychain read | Cleared, and the polling stops | no data |
+| Nobody answers the Keychain question within 2 minutes | Kept, and the polling stops | no data |
 | 401 or 403: the login has expired | Cleared | no data |
 | 429: rate limited | Kept, and the next poll waits 15 minutes | no data |
 | Another status that isn't 2xx, including a redirect | Kept | failed |
 | No answer at all, or the body can't be read | Kept | failed |
 | A body over 1,000,000 bytes, not JSON, or with no usable window | Cleared | failed |
-| No end within 25 seconds | Kept | failed |
+| No end within 145 seconds | Kept | failed |
+
+When you say no to the Keychain question or leave it unanswered, Bifrost doesn't ask again every
+five minutes. It reads nothing more until you turn Account usage off and on again or restart
+Bifrost, and opening the Usage HUD doesn't read either. After a no, the session values take over at
+once, even when the last account values are only minutes old (user decision, 2026-12-22). No answer
+isn't a no, as you may just be away, so then the account values stay until they're 15 minutes old.
+`security` ends with 51 or 128 after a refusal (the low byte of `errSecAuthFailed` and of
+`errSecUserCanceled`), and with 44 when there's no Claude Code login.
+
+Two of these need something from you, so a line under Account usage says so, in Settings > General
+and in the Setup dialog (`AccountPoller.problem`):
+
+| Problem | Text | How it ends |
+| --- | --- | --- |
+| The read wasn't allowed: a Deny, or no answer, at the first question or at a later one, such as after you took the access away in Keychain Access | Bifrost didn't get permission to read your Claude Code login, so updates have stopped until you turn this off and on again. | Turning the setting off clears it, and turning it on reads again |
+| There's no login, such as after you sign out of Claude Code | Bifrost can't find a Claude Code login, so there are no updates until you sign in to Claude Code. | The polls carry on, so the next one after you sign in clears it. Turning the setting off and on, or opening the Usage HUD, gets there sooner |
+
+An expired login needs nothing from you, as Claude Code renews it, so it shows no line and the next
+poll tries again.
+
+### Allow and Always Allow
+
+macOS keeps a list of programs that may read each Keychain item. When it asks, it names `security`
+and not Bifrost, because that's the program that does the reading.
+
+- **Allow** covers one read. Bifrost starts `security` afresh for every poll, so macOS can ask again
+  at the next one, five minutes later or when you open the Usage HUD.
+- **Always Allow** puts `security` on the item's list, so the question stops. The list doesn't know
+  who started `security`, so any program you run can then read this login with it.
+
+"How this works" in the Setup dialog says the same in short, and recommends neither.
 
 ### Reading the answer
 

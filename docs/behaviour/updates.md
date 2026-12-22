@@ -70,7 +70,7 @@ Only the release app opens What's new by itself, and Bifrost Dev never does. The
 once at the start, when the settings have opened, and follows the rule below. The app writes the
 current version to `release-notes.json` (in the support folder) before the dialog opens, so a
 failed load never brings the dialog back for the same version. The dialog itself waits until the
-Setup dialog is done and no other dialog is showing.
+setup is done and no other dialog is showing.
 
 | Stored version | Setup done | Result |
 | --- | --- | --- |

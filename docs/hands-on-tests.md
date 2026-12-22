@@ -603,6 +603,17 @@ one. What opens can depend on the default apps of your Mac.
   With account usage on, minimise the HUD, wait over a minute and bring it back from the side bar:
   the source line should soon say "updated 0 s ago". Then close the window and reopen it a minute
   later: the source line should again soon say "updated 0 s ago".
+- [ ] This one needs your own login, and only works if macOS asks about the Keychain. Turn on
+  Account usage from Anthropic. If macOS asks to let `security` use "Claude Code-credentials", press
+  Deny: a line under the row should say that updates have stopped, both there and in Show
+  introduction, and it shouldn't ask again in the next ten minutes, or when you open the Usage HUD.
+  Turn the setting off and on, wait half a minute before you press Allow, and the line should stay
+  away while the source line of the HUD names your Anthropic account. Then wait six minutes, so
+  another read comes, and note whether macOS asks again. Last, press Always Allow, then take
+  `security` off the item's Access Control list in Keychain Access: macOS should ask again at the
+  next read, and a Deny there should bring the line back, with the HUD showing what your sessions
+  report straight away.
+  ([usage US12](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] With VoiceOver on, move through the Usage HUD. Each bar should read as one item, with its
   label, percent and reset text together.
   ([usage US10](ports/usage/DELIBERATE-DIFFERENCES.md))
@@ -1121,18 +1132,21 @@ tests can't: how the tabs look, and what real GitHub does.
   can't be written, and press Install in Settings > Skills. The error line should show the native
   text of the failed copy, such as `Cannot create the folder <path>: Permission denied.`, with a
   close button. ([skills K4](ports/skills/DELIBERATE-DIFFERENCES.md))
-- [ ] Start Bifrost Dev with a new test home (the fake
-  plugins not installed) and `BIFROST_TEST_SETUP=1`. "Set up Bifrost" should open over the
-  canvas, with the side bar not dimmed, listing the two Live details changes with Skip and Turn on
-  Live details. Esc, Enter and a click on the dimmed canvas should do nothing. Turn on should move
-  to the skills step, Install skills should end with "Live details: On. ...", "Skills: On." and
-  the reload note, and Done should close it. Start again with the same test home: no dialog. With
-  another new test home, Skip and Skip should close it, and the next start shouldn't show it
-  either. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
-- [ ] Scroll to the end of Settings > General and press
-  "Show introduction". With Live details installed, the dialog should show its state, such as
-  "Live details: Off.", with "You can change this in Settings > Live details." and Done. A search
-  for "introduction" should find the row. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Start Bifrost Dev with a new test home (the fake plugins not installed) and
+  `BIFROST_TEST_SETUP=1`. "Welcome to Bifrost" should open over the canvas, with the side bar not
+  dimmed, Install on Live details and the skills, and Account usage switched off. Esc, Enter and a
+  click on the dimmed canvas should do nothing. Open each "What this changes" and "How this works",
+  then press Install on Live details: a small spinner should show in its place while the skills'
+  Install is greyed out, and then a switch that's on, with nothing above it moving. The reload note
+  should show beside Done. Turn it off and on with the switch, then press Done. Start again with the
+  same test home: no dialog. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Start Bifrost Dev with a test home whose `settings.json` has `"setupDone": true` and that has
+  no `setup-panel-seen`, with `BIFROST_TEST_SETUP=1`. "Get started with Bifrost" should open once,
+  with everything as it is. Quit without pressing Done and start again: no dialog.
+  ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Scroll to the end of Settings > General and press "Show introduction". The same panel should
+  open as "Get started with Bifrost", with the switches as things are now. A search for
+  "introduction" should find the row. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Open Settings with the gear at the bottom of the side bar, then with Cmd+, and with Esc, and
   close it with Esc. Compare the panel with the Electron app: the search field, the tabs, the rows
   with their check boxes, menus and fields, the error line under a refused value and the Save button
