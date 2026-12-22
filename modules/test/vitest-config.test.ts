@@ -165,7 +165,11 @@ test('everyTestFileInATestFolderIsFound', async () => {
 // takes them from it with Vitest's inject, in a project that names that set-up. The check looks for
 // a test that builds pack.ts's path, or has pnpm run pack-all or build, which rebuilds lib/ too. A
 // module's own pnpm build is fine, and the clean-machine test runs it in the module's folder.
-const readers = ['create-module/test/clean-machine.test.ts', 'test/packages.test.ts']
+const readers = [
+  'create-module/test/clean-machine.test.ts',
+  'create-module/test/discovery.test.ts',
+  'test/packages.test.ts',
+]
 const packSetUp = join(workspace, 'test', 'pack-first.ts')
 
 test('onlyTheGlobalSetUpRunsPackTs', async () => {
