@@ -101,6 +101,24 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
             hosts: Set(hosts ?? []))
     }
 
+    // Takes back what was allowed when nothing vouches for the record, so the module asks again.
+    // The Allow that follows can only give what its ask shows, so the channels go too, as the ask
+    // doesn't list them and the picker comes up when there are none. The hosts and the suggestion
+    // can stay, as the ask shows the manifest's and the Allow puts those in their place, and so
+    // can the picks for its jobs, which allowJobs sees to.
+    mutating func withdraw() {
+        grants.withdraw()
+        channels = []
+    }
+
+    // What an Allow that gives llm-jobs afresh, or turns it back on, leaves of the picks made in
+    // Settings, as it only gives the terms it showed: a cap above theirs goes, one at or below it
+    // stays, and so does the model only when it's theirs.
+    mutating func allowJobs(on terms: JobTerms) {
+        if let dailyCap, dailyCap > terms.cap { self.dailyCap = nil }
+        if model != terms.model { model = nil }
+    }
+
     // The channels the user chose, as Heimdall keeps them: channel ids only, so never a direct or
     // a group message, each once, and the first 20 in the order given.
     package static func chosen(_ ids: [String]) -> [String] {
@@ -126,34 +144,35 @@ extension ModuleRecord {
         case model, dailyCap
     }
 
-    // A missing key gets its default. A model this version doesn't know, from a later Bifrost,
-    // reads as nil rather than losing the module's grants, as an unknown permission does, so at
-    // worst a Reload asks again. A channel or a host that Heimdall itself would never keep is
+    // Only grants that can't be read throw, so no other field can cost the user their answers. A
+    // missing key gets its default, and a value this version can't use takes the strict end and
+    // never the generous one: a cap past the range is the top of it, any other bad cap the bottom,
+    // a count or its day that can't be read is a cap that's reached today, and channels or hosts
+    // that can't be read are none. A channel or a host that Heimdall itself would never keep is
     // dropped, and so is any past the caps, so a hand-edited file can't widen what a module
-    // reaches. Any other value of the wrong type, a cap Settings wouldn't take or a count below 0
-    // throws, so the store drops the entry on its own.
+    // reaches. A model this version doesn't know reads as nil, so at worst a Reload asks again.
     package init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         // One with no JSON form can't be kept, and isn't worth the module's grants.
         unknown =
             (try? UnknownFields(from: decoder, known: CodingKeys.self)) ?? UnknownFields()
         grants = try container.decodeIfPresent(ModuleGrants.self, forKey: .grants) ?? ModuleGrants()
-        suggests = try Self.suggestion(in: container)
-        model = try container.decodeIfPresent(String.self, forKey: .model)
-            .flatMap(ModelChoice.init(rawValue:))
-        dailyCap = try container.decodeIfPresent(Int.self, forKey: .dailyCap)
-        jobDay = try container.decodeIfPresent(String.self, forKey: .jobDay)
-        jobsToday = try container.decodeIfPresent(Int.self, forKey: .jobsToday) ?? 0
-        channels = Self.chosen(
-            try container.decodeIfPresent([String].self, forKey: .channels) ?? [])
-        hosts = try container.decodeIfPresent([String].self, forKey: .hosts).map(Self.kept)
-        if let dailyCap, !CallLimits.standard.dailyCapRange.contains(dailyCap) {
-            throw DecodingError.dataCorruptedError(
-                forKey: .dailyCap, in: container, debugDescription: "The cap is out of range.")
+        suggests = Self.suggestion(in: container)
+        model = Self.model(in: container, .model)
+        dailyCap = Self.cap(in: container, .dailyCap)
+        if let counted = Self.count(in: container) {
+            (jobDay, jobsToday) = counted
+        } else {
+            (jobDay, jobsToday) = (JobsService.today(), JobsInAll.most)
         }
-        if jobsToday < 0 {
-            throw DecodingError.dataCorruptedError(
-                forKey: .jobsToday, in: container, debugDescription: "The count is below 0.")
+        channels = []
+        if Self.holdsValue(container, .channels) {
+            channels = Self.chosen(
+                (try? container.decode([String].self, forKey: .channels)) ?? [])
+        }
+        hosts = nil
+        if Self.holdsValue(container, .hosts) {
+            hosts = Self.kept((try? container.decode([String].self, forKey: .hosts)) ?? [])
         }
     }
 
@@ -171,19 +190,60 @@ extension ModuleRecord {
         try unknown.encode(to: encoder)
     }
 
-    private static func suggestion(in container: KeyedDecodingContainer<CodingKeys>) throws
+    // One that isn't an object is read as the lowest cap, as nil would be the standard one.
+    private static func suggestion(in container: KeyedDecodingContainer<CodingKeys>)
         -> JobSuggestion?
     {
-        guard container.contains(.suggests) else { return nil }
-        if try container.decodeNil(forKey: .suggests) { return nil }
-        let fields = try container.nestedContainer(keyedBy: SuggestionKeys.self, forKey: .suggests)
-        let model = try fields.decodeIfPresent(String.self, forKey: .model)
-            .flatMap(ModelChoice.init(rawValue:))
-        let cap = try fields.decodeIfPresent(Int.self, forKey: .dailyCap)
-        if let cap, !CallLimits.standard.dailyCapRange.contains(cap) {
-            throw DecodingError.dataCorruptedError(
-                forKey: .dailyCap, in: fields, debugDescription: "The cap is out of range.")
+        guard holdsValue(container, .suggests) else { return nil }
+        guard
+            let fields = try? container.nestedContainer(
+                keyedBy: SuggestionKeys.self, forKey: .suggests)
+        else { return JobSuggestion(dailyCap: CallLimits.standard.dailyCapRange.lowerBound) }
+        return JobSuggestion(model: model(in: fields, .model), dailyCap: cap(in: fields, .dailyCap))
+    }
+
+    private static func model<Key>(in container: KeyedDecodingContainer<Key>, _ key: Key)
+        -> ModelChoice?
+    {
+        (try? container.decode(String.self, forKey: key)).flatMap(ModelChoice.init(rawValue:))
+    }
+
+    private static func cap<Key>(in container: KeyedDecodingContainer<Key>, _ key: Key) -> Int? {
+        guard holdsValue(container, key) else { return nil }
+        let range = CallLimits.standard.dailyCapRange
+        if let cap = try? container.decode(Int.self, forKey: key) {
+            return min(max(cap, range.lowerBound), range.upperBound)
         }
-        return JobSuggestion(model: model, dailyCap: cap)
+        // A number too big for an Int is still one past the range.
+        let number = try? container.decode(Double.self, forKey: key)
+        return number.map { $0 > Double(range.upperBound) } == true
+            ? range.upperBound : range.lowerBound
+    }
+
+    // The day and its count, or nil when either can't be read.
+    private static func count(in container: KeyedDecodingContainer<CodingKeys>)
+        -> (day: String?, count: Int)?
+    {
+        var (day, count): (String?, Int) = (nil, 0)
+        if holdsValue(container, .jobDay) {
+            guard let read = try? container.decode(String.self, forKey: .jobDay),
+                JobsInAll.isDay(read)
+            else { return nil }
+            day = read
+        }
+        if holdsValue(container, .jobsToday) {
+            guard let read = try? container.decode(Int.self, forKey: .jobsToday),
+                (0...JobsInAll.most).contains(read)
+            else { return nil }
+            count = read
+        }
+        return (day, count)
+    }
+
+    // True when the key is there with something other than null.
+    private static func holdsValue<Key>(_ container: KeyedDecodingContainer<Key>, _ key: Key)
+        -> Bool
+    {
+        container.contains(key) && (try? container.decodeNil(forKey: key)) == false
     }
 }

@@ -278,7 +278,7 @@ test('oneLineSaysEverythingTheBifrostLacks', async () => {
 // The harness's line is the one Bifrost writes, held to the shared cases straight from what each
 // manifest holds, as the build refuses the ones with something it doesn't know before a run.
 test('theLineIsBifrostsForEverySharedCase', () => {
-  const host = playedHost(inventoryAt({ storage: 1, notify: 1 }))
+  const host = playedHost(inventoryAt({ storage: 1, notify: 1, links: 1 }))
   assert.ok(host !== null)
   const lines = readingCases.filter(each => each.logLine !== undefined)
   assert.ok(lines.length >= 8)

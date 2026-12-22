@@ -79,11 +79,11 @@ export const manifestRules = Object.freeze({
   frameworks: { min: 1, max: 1 },
   idLength: { min: 2, max: 40 },
   nameLength: { min: 1, max: 40 },
-  panelCount: { min: 1, max: 8 },
+  // From core.json, as the two counts below are (CallLimits.manifestPanels).
+  panelCount: callLimits.manifestPanels,
   panelIDLength: { min: 1, max: 30 },
   reasonLength: { min: 1, max: 200 },
-  // The most permissions a manifest can ask for, comfortably more than there are.
-  permissionsMost: 32,
+  permissionsMost: callLimits.manifestPermissions,
   // The daily caps a manifest can suggest, from jobs.json (CallLimits.dailyCapRange).
   dailyCaps: callLimits.dailyCapRange,
   // The most hosts open-links can name, from links.json (LinkHost.most).
@@ -91,7 +91,7 @@ export const manifestRules = Object.freeze({
   hashLength: 64,
   // The revisions a requires entry can name, and the most entries it can have.
   requiresRevisions: { min: 1, max: 9999 },
-  requiresMost: 32,
+  requiresMost: callLimits.manifestRequires,
   // The longest an unknown key's path gets in a refusal, and an unknown permission id.
   pathLength: 60,
   idShown: 40,

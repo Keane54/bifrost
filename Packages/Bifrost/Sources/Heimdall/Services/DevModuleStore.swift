@@ -8,10 +8,12 @@ private struct DevModulesFile: ModuleStoreFile {
     var modules: [DevModule] = []
     var entries = KeptEntries<DevModule>()
     var unknown = UnknownFields()
-    // Only set by the decode: the entries it doesn't trust, for the log, and the version of a file
-    // a later app wrote (a number above 1), which the store copies before the first save over it.
+    // Only set by the decode: the entries it doesn't trust, for the log, the version of a file a
+    // later app wrote (a number above 1), which the store copies before the first save over it,
+    // and whether it read a version 1 list.
     var dropped: [String] = []
     var laterVersion: Double?
+    var listed = false
 
     init(
         modules: [DevModule] = [], entries: KeptEntries<DevModule> = KeptEntries(),
@@ -37,7 +39,7 @@ extension DevModulesFile {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
         let version = try? container.decode(Double.self, forKey: .version)
-        guard version == 1 else {
+        guard version == Double(ModuleStoreFiles.version) else {
             laterVersion = version.flatMap { $0 > 1 ? $0 : nil }
             return
         }
@@ -49,6 +51,7 @@ extension DevModulesFile {
             dropped = ["modules"]
             return
         }
+        listed = true
         var found = KeptEntries<DevModule>.Found()
         entries = KeptEntries(elements, found: &found)
         modules = found.modules
@@ -57,7 +60,7 @@ extension DevModulesFile {
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
-        try container.encode(1, forKey: .version)
+        try container.encode(ModuleStoreFiles.version, forKey: .version)
         var list = container.nestedUnkeyedContainer(forKey: .modules)
         try entries.encode(modules, to: &list)
         try unknown.encode(to: encoder)
@@ -90,8 +93,13 @@ package final class DevModuleStore {
     private let unknown: UnknownFields
     // nil when the file or its folder couldn't be read or made private, so nothing is saved.
     private let queue: SaveQueue<DevModulesFile>?
+    let state: ModuleListState
 
-    private init(_ file: DevModulesFile, saver: FileSaver?, inventory: HostInventory) {
+    private init(
+        _ file: DevModulesFile, saver: FileSaver?, state: ModuleListState,
+        inventory: HostInventory
+    ) {
+        self.state = state
         modules = file.modules
         entries = file.entries
         held = file.entries.heldModules(on: inventory)
@@ -119,8 +127,9 @@ package final class DevModuleStore {
         folder: URL, inventory: HostInventory = .current, log: any StoreLog = SystemStoreLog(),
         steps: WriteSteps = .system
     ) async -> DevModuleStore {
-        let opened = await openFile(file(in: folder), log: log, steps: steps)
-        return DevModuleStore(opened.value, saver: opened.saver, inventory: inventory)
+        let (opened, state) = await openFile(file(in: folder), log: log, steps: steps)
+        return DevModuleStore(
+            opened.value, saver: opened.saver, state: state, inventory: inventory)
     }
 
     // Sets the list at once and saves it. The task ends after the write of the newest list, or
@@ -145,8 +154,11 @@ package final class DevModuleStore {
     // The Modules folder is made private before the read (ModuleStoreFiles.openPrivate).
     @concurrent private static func openFile(
         _ file: URL, log: any StoreLog, steps: WriteSteps
-    ) async -> FileSaver.Opened<DevModulesFile> {
-        ModuleStoreFiles.openPrivate(
+    ) async -> (FileSaver.Opened<DevModulesFile>, ModuleListState) {
+        let opened = ModuleStoreFiles.openPrivate(
             file, default: DevModulesFile(), what: what, log: log, steps: steps)
+        let state = ModuleListState(
+            saves: opened.saver != nil, listed: opened.value.listed, file: file)
+        return (opened, state)
     }
 }

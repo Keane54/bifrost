@@ -1,3 +1,5 @@
+import BifrostFoundation
+
 // What the user made of an approval's optional permissions besides pressing Allow: the ones they
 // switched off, and the ones they'd turned off before and switched on again there.
 package struct PermissionChoice: Sendable, Equatable {
@@ -22,12 +24,16 @@ package struct ModuleGrants: Codable, Sendable, Equatable {
     package var removed: Set<ModulePermission>
     package private(set) var unknownAllowed: Set<String>
     package private(set) var unknownRemoved: Set<String>
+    // The fields only a later Bifrost knows, which each save writes back, as one of them could
+    // narrow what's allowed.
+    private(set) var unknownFields: UnknownFields
 
     package init() {
         allowed = []
         removed = []
         unknownAllowed = []
         unknownRemoved = []
+        unknownFields = UnknownFields()
     }
 
     // True while the manifest asks for the permission and the user allowed it and hasn't removed
@@ -91,6 +97,9 @@ extension ModuleGrants {
     // True while the module may do anything, here or on a later Bifrost.
     var allowsAnything: Bool { !allowed.isEmpty || !unknownAllowed.isEmpty }
 
+    // True once the user has allowed or turned off anything, here or on a later Bifrost.
+    var holdsAnswer: Bool { allowsAnything || !removed.isEmpty || !unknownRemoved.isEmpty }
+
     // Takes back everything that was allowed, with no answer in its place, so the module asks
     // again. What the user turned off stays off.
     mutating func withdraw() {
@@ -109,6 +118,9 @@ extension ModuleGrants {
         allowed = Self.known(on).subtracting(removed)
         unknownRemoved = Self.unknown(off)
         unknownAllowed = Self.unknown(on).subtracting(unknownRemoved)
+        // One with no JSON form can't be kept, and isn't worth the user's answers.
+        unknownFields =
+            (try? UnknownFields(from: decoder, known: CodingKeys.self)) ?? UnknownFields()
     }
 
     // Each list goes out in the order the approval lists them, with the unknown ones sorted after
@@ -117,6 +129,7 @@ extension ModuleGrants {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.ids(allowed, unknownAllowed), forKey: .allowed)
         try container.encode(Self.ids(removed, unknownRemoved), forKey: .removed)
+        try unknownFields.encode(to: encoder)
     }
 
     private static func known(_ ids: [String]) -> Set<ModulePermission> {

@@ -350,7 +350,7 @@ struct InstalledModuleStoreTests {
         for text in texts {
             let file = try writeStore(support, Data(text.utf8))
             let store = await openInstalledStore(support)
-            #expect(store.modules == [] && !store.canSave)
+            #expect(store.modules == [] && store.state == .closed)
             #expect(FileManager.default.fileExists(atPath: folder))
             #expect(await store.save([notes]).value == false)
             await ended(store.replace([demo]))

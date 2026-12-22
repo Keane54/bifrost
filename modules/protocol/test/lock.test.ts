@@ -25,7 +25,6 @@ import { afterAll, describe, test } from 'vitest'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
 import {
-  contractSha,
   coreFingerprint,
   fingerprint,
   limitText,
@@ -1141,6 +1140,165 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
   )
 })
 
+// What an older Bifrost would refuse, or do differently, with nothing to tell a module so: an arg
+// that takes more, unless it's by a limit the module can read, and an optional arg that gains a
+// default. They're allowed, with a line each.
+describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
+  const turnedDown = ', so an older Bifrost turns down a call that uses it'
+  const rows: [string, string, (spec: Loose) => void, string[]][] = [
+    [
+      'aLineBreak',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.title.lines = '\n'
+      },
+      [`notes.write's arg title takes more than it did${turnedDown}`],
+    ],
+    [
+      'null',
+      'slack',
+      s => {
+        s.calls['slack.thread'].args.ts = { nullable: 'ts' }
+      },
+      [`slack.thread's arg ts takes more than it did${turnedDown}`],
+    ],
+    [
+      'aLimitOnlyBifrostKnows',
+      'notes',
+      s => {
+        s.limits.noteCards.value = 12
+      },
+      [`notes.write's arg cards takes more than it did${turnedDown}`],
+    ],
+    [
+      'aLimitAModuleReads',
+      'notes',
+      s => {
+        s.limits.noteTitle.value = 100
+      },
+      [],
+    ],
+    [
+      'aFieldOnlyArgsHave',
+      'notes',
+      s => {
+        s.types.NoteCard.fields.label = { nullable: { text: 'noteLabel' } }
+      },
+      [`NoteCard's field label takes more than it did${turnedDown}`],
+    ],
+    [
+      'anArgThatCanBeLeftOut',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.title.default = 'Untitled'
+      },
+      ["notes.write's arg title can be left out now"],
+    ],
+    [
+      'aNewDefault',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.parent = { format: 'noteId', default: 'N000001' }
+      },
+      ["notes.write's arg parent has a default now"],
+    ],
+    [
+      'aNewArg',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.pinned = { type: 'bool', default: false }
+        s.calls['notes.write'].client = 'write(title, body, { cards, parent, topic, pinned })'
+      },
+      [],
+    ],
+  ]
+  test.each(rows)('%s', (_kind, name, change, wanted) => {
+    const plan = planShipped(locked, changed(name, change))
+    assert.deepEqual(plan.breaches, [])
+    assert.deepEqual(plan.entries.find(each => each.name === name)?.review, wanted)
+  })
+})
+
+// A manifest over a cap is a later Bifrost's to one that has the old cap, so raising any of them is
+// listed, as a person has to see that a module over the old one says so in requires, and so is
+// lowering a minimum, as nothing in requires helps a module under the old one. These are the
+// real specs, as the caps are only worth anything if the ones a manifest is held to are marked.
+describe('aManifestCapThatMovedNeedsReview', () => {
+  const real = loadSpecs(join(import.meta.dirname, '..'))
+  const base = planLock(locked, real).lock
+  const raise = (change: (specs: Specs) => void) => {
+    const specs = structuredClone(real)
+    change(specs)
+    const plan = planLock(base, specs)
+    assert.deepEqual(plan.breaches, [])
+    return plan.entries.flatMap(each => each.review.map(line => `${each.name}: ${line}`))
+  }
+  const limitOf = (specs: Specs, name: string): Loose =>
+    [specs.core, ...specs.specs].flatMap(each => (each.limits as Loose)[name] ?? [])[0]
+  const already = raise(() => {})
+  const revision =
+    ", and some capability has to take a new revision with it, as requires can't name core"
+  const malformed = ', and every older Bifrost calls that malformed, whatever the module requires'
+  const rows: [string, (specs: Specs) => void, string][] = [
+    [
+      'noPanels',
+      specs => {
+        limitOf(specs, 'manifestPanels').range[0] = 0
+      },
+      `core: a manifest can go lower: manifestPanels went from 1\u20138 to 0\u20138${malformed}`,
+    ],
+    [
+      'noDailyCap',
+      specs => {
+        limitOf(specs, 'dailyCapRange').range[0] = 0
+      },
+      `jobs: a manifest can go lower: dailyCapRange went from 1\u2013500 to 0\u2013500${malformed}`,
+    ],
+    [
+      'panels',
+      specs => {
+        limitOf(specs, 'manifestPanels').range[1] = 12
+      },
+      `core: a manifest can hold more: manifestPanels went from 1\u20138 to 1\u201312${revision}`,
+    ],
+    [
+      'permissions',
+      specs => {
+        limitOf(specs, 'manifestPermissions').value = 40
+      },
+      `core: a manifest can hold more: manifestPermissions went from 32 to 40${revision}`,
+    ],
+    [
+      'requires',
+      specs => {
+        limitOf(specs, 'manifestRequires').value = 33
+      },
+      `core: a manifest can hold more: manifestRequires went from 32 to 33${revision}`,
+    ],
+    [
+      'hosts',
+      specs => {
+        const links = specs.specs.find(each => each.capability === 'links') as Loose
+        links.permissions['open-links'].target.most = 12
+      },
+      "links: a manifest can hold more: open-links's hosts went from 10 to 12",
+    ],
+    [
+      'dailyCap',
+      specs => {
+        limitOf(specs, 'dailyCapRange').range[1] = 1000
+      },
+      'jobs: a manifest can hold more: dailyCapRange went from 1\u2013500 to 1\u20131000',
+    ],
+  ]
+  test.each(rows)('%s', (_name, change, line) => {
+    assert.deepEqual(
+      raise(change).filter(each => !already.includes(each)),
+      [line],
+    )
+  })
+})
+
 // A target is what a saved grant holds, so anything about it but a higher limit changes what the
 // grants already saved mean, and needs a migration of its own first.
 test('aTargetThatChangesOtherThanByAHigherLimitIsRefused', () => {
@@ -1445,17 +1603,22 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
     'the limit storageBytes is gone',
   )
 
-  // The other way each allows more, which takes the next revision with nothing to review.
-  const widens = (name: string, change: (spec: Loose) => void) => {
+  // The other way each allows more, which takes the next revision with nothing to review, unless
+  // it's a cap a manifest is held to.
+  const widens = (name: string, change: (spec: Loose) => void, review: string[] = []) => {
     const result = plan(name, change)
     assert.deepEqual(result.breaches, [])
     const entry = result.entries.find(each => each.name === name)
     assert.equal(entry?.to, (entry?.from ?? 0) + 1)
-    assert.deepEqual(entry?.review, [])
+    assert.deepEqual(entry?.review, review)
   }
-  widens('jobs', spec => {
-    spec.limits.dailyCapRange.range = [1, 600]
-  })
+  widens(
+    'jobs',
+    spec => {
+      spec.limits.dailyCapRange.range = [1, 600]
+    },
+    ['a manifest can hold more: dailyCapRange went from 1\u2013500 to 1\u2013600'],
+  )
   widens('storage', spec => {
     spec.limits.storageBytes.value = 2097152
   })
@@ -1576,8 +1739,8 @@ test('theSummarySaysWhatChanged', () => {
     ["NoteCard's field label takes more than it did"],
   )
 
-  // The summary puts each under its name line, and says so when nothing is at hand, as for an
-  // arg that can be left out now.
+  // The summary puts each under its name line, and says so when nothing is at hand, as for a new
+  // format, which no module can name.
   const lines = summaryLines(
     planShipped(
       locked,
@@ -1587,7 +1750,7 @@ test('theSummarySaysWhatChanged', () => {
           spec.limits.storageBytes.value = 2097152
         },
         changed('notes', spec => {
-          spec.calls['notes.write'].args.title.optional = true
+          spec.formats.spare = 'S[0-9]'
         }),
       ),
     ).entries,
@@ -1929,16 +2092,10 @@ test('aMissingOrBrokenLockIsAnError', () => {
   const whole = JSON.parse(lockedText)
   delete whole.lockVersion
   writeFileSync(path, JSON.stringify(whole))
-  fails(
-    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
-      'reads',
-  )
+  fails('wire.lock.json: lockVersion: needs to be 3, the form of the lock this generator reads')
   whole.lockVersion = 1
   writeFileSync(path, JSON.stringify(whole))
-  fails(
-    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
-      'reads',
-  )
+  fails('wire.lock.json: lockVersion: needs to be 3, the form of the lock this generator reads')
   whole.lockVersion = 3
   delete whole.core
   writeFileSync(path, JSON.stringify(whole))
@@ -2032,9 +2189,7 @@ test('theRealLockKeepsTheSeed', () => {
   for (const [, name, revision, sha256] of rows) {
     const entry = name === 'core' ? lock.core : lock.capabilities[name]
     assert.ok(entry !== undefined, name)
-    // The seed is form 2, which didn't say which limits a module gets, so it's compared as that.
-    const now = 'policy' in entry ? contractSha(entry, 2) : entry.sha256
-    if (now === sha256) assert.equal(entry.revision, Number(revision), name)
+    if (entry.sha256 === sha256) assert.equal(entry.revision, Number(revision), name)
     else assert.ok(entry.revision > Number(revision), name)
   }
   const jobs = lock.capabilities.jobs.introduced

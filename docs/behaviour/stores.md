@@ -221,14 +221,46 @@ one loads.
   can list.
 - The list saves through one save task, as the UI state does, and a quit waits for its last save.
 
+### When a list can't be read
+
+Heimdall keeps what you allowed a module and what it stored by its id alone, and a Load or an
+install forgets both before it asks, as the id is free. When `dev-modules.json` or `installed.json`
+opens empty over a file with something in it, Bifrost can't tell whether the id is free
+(`ModuleListState`), and what it does depends on whether it will ever save over that file. The same
+goes for a Reload whose folder now holds another id.
+
+- A list Bifrost won't save over refuses all three before anything's asked or forgotten: either file
+  when it or the `Modules` folder can't be read or made private, and `installed.json` when it's of
+  another version or its `modules` isn't a list.
+- A list it will save over can't refuse, or nothing could ever be added again: either file when it
+  doesn't parse, and `dev-modules.json` when it's of another version or its `modules` isn't a list.
+  There the module asks for everything afresh, but what the id has stored stays, even if you answer
+  Don't allow. That lasts until Bifrost quits, as by then the file names only what's been added
+  since.
+
+### What never changes in these files
+
+An older Bifrost can come back to any of these files, and there are two changes it can't meet
+without losing something. So neither is ever made.
+
+- The `version` of `heimdall.json`, `installed.json`, `dev-modules.json` and each module's
+  `storage.json` stays 1. An older Bifrost opens a later version empty and saves its own over it,
+  with only a backup that nothing reads again, or in the case of `installed.json` shows no modules
+  at all. A new field does the job instead, at the top of the file, a record or an entry, as every
+  Bifrost keeps the ones it doesn't know there.
+- The format of a module's id never widens from 2 to 40 lower-case letters, digits and hyphens,
+  starting with a letter. An older Bifrost drops an entry with any other id and deletes its folder.
+  A new kind of name, such as one with an owner in it, goes in a new field beside the id.
+
 ### Entries Bifrost can't use
 
 These rules hold for `dev-modules.json` and `installed.json` alike (`KeptEntries`), so going back to
 an older Bifrost for a while loses nothing of what a later one wrote.
 
 - An entry nothing has changed goes back exactly as it was read, down to the fields this Bifrost
-  doesn't know. One that has changed, as an update or a Reload changes it, is written fresh with its
-  own unknown fields still in it.
+  doesn't know. One that has changed, as an update or a Reload changes it, is written fresh with the
+  unknown fields at its top still in it, but not those further down, so that's where a later
+  Bifrost puts any new field.
 - An entry that doesn't decode, or that Bifrost couldn't have written, is held. It's never one of
   the modules, so nothing can start it, and every save writes it back as it was, in its place. The
   manifest is checked as the file has it, so a key this Bifrost doesn't know is always noticed.
@@ -276,7 +308,7 @@ module host opens it, and it follows the rules of `dev-modules.json` above.
   save this module's files." before it asks anything, and the file and every folder under
   `installed` stay as they were. A save that named only this build's modules would let the next
   open's tidy take all the others, which is why there's no backup copy here as the other files
-  have.
+  have. A Load is refused too (see "When a list can't be read" above).
 - A file that doesn't parse at all opens with no modules too, and its folders stay through that
   open, but it is saved over: it's copied to `installed.json.unreadable` before the first save,
   and the open after that save tidies away every folder the new record doesn't name.
@@ -343,9 +375,19 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   still names it.
 - Each record and each session id is read on its own, and the log names one that can't be used as
   `modules.<id>` or `discussSessions[<index>]`. A record nothing has changed goes back exactly as it
-  was read, and one that has changed keeps the fields this version doesn't know. A record that
-  doesn't decode allows the module nothing and stays in the file until the module gets a new one or
-  is removed, while a record under an id Load wouldn't take goes.
+  was read, and one that has changed keeps the fields this version doesn't know at its top and
+  inside `grants`, where a later Bifrost could narrow a permission. Nowhere else below the top is
+  kept, so any other new field goes at the top of a record, or of an entry in `installed.json` or
+  `dev-modules.json`, and never inside `suggests`, `source`, `current` or `previous`. Only `grants`
+  that can't be read makes a record unreadable. It then allows the module nothing and stays in the
+  file until the module gets a new one or is removed, while a record under an id Load wouldn't take
+  goes.
+- Any other field of a record this version can't use takes the strict end and never the generous
+  one, so it can't cost you what you'd turned off. A daily cap over the range reads as the top of
+  it, and one under it or of the wrong type as the bottom, in `suggests` too. A `jobsToday` or
+  `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and
+  `channels` or `hosts` that can't be read are none. The file keeps the record as it was until
+  something in it changes, so a later Bifrost with a wider range finds its own number again.
 - A permission id this version doesn't know gives the module nothing here and stays in its list,
   after the known ones, so what you answered on a later Bifrost still stands once you're back on
   it. An Allow keeps only the ones the manifest still asks for. An id in both lists counts as
@@ -370,15 +412,24 @@ you'd just turned off. Deleting a file usually still works on a full disk, so ea
 anything allowed has a stamp, an empty file at `module-grants/<id>` in the support folder, and a
 record only counts for what it allows while its stamp is there (`GrantStamps`).
 
-- When the store opens, a record with no stamp keeps what you turned off, the channels and the
-  hosts, but allows nothing until you allow it again, which the module's next start asks you ("What
-  a module's start asks" in `docs/behaviour/modules.md`). Only a plain file counts as a stamp, and
-  stamps that can't be read count as none.
+- When the store opens, a record that allows something with no stamp keeps what you turned off, but
+  allows nothing until you allow it again, which the module's next start asks you ("What a module's
+  start asks" in `docs/behaviour/modules.md`). That Allow never gives anything the ask didn't show,
+  so the Slack channels go as well and you pick them again, as the ones on file may include one you
+  unticked. The Allow also drops a daily cap you'd picked that's higher than the one the ask shows,
+  and a model that isn't the one it shows, but a lower cap stays. The hosts stay until then, as the
+  ask lists the ones you'd be allowing and the Allow puts those in their place. Only a plain file
+  counts as a stamp, and stamps that can't be read count as none.
+- A module with everything turned off has no stamp and doesn't need one, so it keeps its channels
+  and picks for when you turn something back on.
 - Taking anything away deletes the stamp first and saves the record after, in that order. That
   covers a permission's switch, a Slack channel you untick, a host, a Remove and a permission an
   update or a Reload no longer asks for, as `HeimdallStore` works out for itself that the module
   may do less than before. The stamp only comes back once a write that has the change in it has
   landed, and an older write that lands meanwhile doesn't count.
+- When the stamps can't be read at the open they may all still be there, so the first answer about a
+  module that was withdrawn for it counts as taking something away too. Its stamp goes first and its
+  row says so until the answer's saved.
 - An Allow saves the record first and makes the stamp after, so a stamp never stands for something
   the file doesn't say.
 - So a write that fails, a crash or a quit between the two leaves the module with nothing allowed

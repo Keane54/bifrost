@@ -724,6 +724,33 @@ struct HeimdallCoreTests {
         #expect(core.policy(raised).cap == 400)
     }
 
+    // Turning llm-jobs back on gives what its approval shows, as an Allow does, so a higher cap or
+    // another model picked in Settings before goes. A lower cap and the model it shows stay.
+    @Test func turningJobsBackOnGivesOnlyWhatTheAskShows() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let core = rig.core
+        let demo = rig.module("demo", asks: [.jobs], suggests: JobSuggestion(dailyCap: 5))
+        #expect(await rig.allow(demo))
+        _ = core.router(for: demo, isOn: { true })
+        let picks: [(cap: Int, model: ModelChoice, gives: Int)] = [
+            (500, .opus, 5), (3, .standard, 3),
+        ]
+        for pick in picks {
+            core.setDailyCap(pick.cap, module: "demo")
+            core.setModel(pick.model, module: "demo")
+            #expect(core.policy(demo).cap == pick.cap && core.policy(demo).model == pick.model)
+            core.setPermission(.jobs, on: false, module: "demo")
+            let switched = core.setPermission(.jobs, on: true, module: "demo")
+            #expect(await waitUntil { rig.approval != nil })
+            #expect(rig.approval?.jobs == JobTerms(demo.manifest.suggests, standardCap: 20))
+            #expect(rig.answer(true))
+            await ended(switched)
+            let policy = core.policy(demo)
+            #expect(policy.allowed && policy.cap == pick.gives && policy.model == .standard)
+        }
+    }
+
     // MARK: Slack's channels and open-links' hosts
 
     // An Allow keeps the hosts the approval showed: the ones open-links names, none when it names
@@ -1233,6 +1260,71 @@ struct HeimdallCoreTests {
         #expect(next.channelName("C0TEST0001") == nil)
         #expect(await rig.core.publicChannels() == .failure(.notConnected))
         #expect(web.calls(.conversationsList).count == 1)
+    }
+
+    // A channel the user unticked whose save failed doesn't come back with the Allow after the
+    // restart. Nothing the ask doesn't show does: the approval says a choice of channels follows,
+    // the picker comes up with nothing ticked, the old list reads nothing, the jobs run on the cap
+    // and the model the approval showed rather than the ones picked before, and the hosts are the
+    // ones it listed.
+    @Test func anAllowAfterAFailedSaveGivesOnlyWhatTheAskShows() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let (kept, unticked) = (SlackFixtures.channel, SlackFixtures.otherChannel)
+        let support = rig.folder.url.appending(path: "connected", directoryHint: .isDirectory)
+        try StoreText.writeGrants(
+            [
+                "demo": #"{"grants":{"allowed":["llm-jobs","open-links","slack-read"]},"#
+                    + #""channels":["\#(kept)","\#(unticked)"],"hosts":["old.example.com"],"#
+                    + #""dailyCap":500,"model":"opus"}"#
+            ], in: support)
+        let store = await HeimdallStore.open(folder: support, steps: FailingSaves().steps)
+        await ended(store.update("demo") { $0.channels = [kept] })
+        #expect(store.taken["demo"]?.state == .unsaved)
+
+        let web = FakeSlackWeb()
+        web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(3)]))
+        web.always(.usersInfo, SlackFixtures.user(SlackFixtures.author, display: "user-a"))
+        let (core, _) = try await rig.readingCore(web)
+        defer { core.stopAll() }
+        let demo = rig.module(
+            "demo", asks: [.jobs, .openLinks, .slackRead], suggests: JobSuggestion(dailyCap: 5),
+            hosts: ["example.com"])
+        core.listed = { $0 == "demo" ? demo : nil }
+        await core.waitForOpen()
+        let ask = Task { await core.askAtStart(demo) }
+        #expect(await waitUntil { core.desk.current != nil })
+        guard let item = core.desk.current, case .approval(let approval) = item.kind else {
+            Issue.record("The start didn't ask.")
+            return
+        }
+        #expect(approval.slackConnected == true)
+        #expect(approval.jobs == JobTerms(demo.manifest.suggests, standardCap: 20))
+        core.desk.answer(true, item: item.id)
+        #expect(await ended(ask))
+        guard let picker = core.desk.current, case .channels(let pick) = picker.kind else {
+            Issue.record("No picker followed the Allow.")
+            return
+        }
+        #expect(pick.chosen.isEmpty)
+        let router = core.router(for: demo, isOn: { true })
+        let read = { (channel: String) in
+            await rig.call(router, "slack.history", ["channel": .string(channel)])
+        }
+        #expect(await read(kept) == CallRefusal.channelNotChosen.outcome)
+        #expect(await read(unticked) == CallRefusal.channelNotChosen.outcome)
+        #expect(web.calls(.conversationsHistory).isEmpty)
+        let policy = core.policy(demo)
+        #expect(policy.cap == 5 && policy.model == .standard)
+        #expect(core.record("demo").allowedHosts(in: demo.manifest) == ["example.com"])
+
+        core.desk.answerPick([kept], item: picker.id)
+        #expect(await waitUntil { core.channels(of: "demo") == [kept] })
+        guard case .value = await read(kept) else {
+            Issue.record("The channel that was ticked can't be read.")
+            return
+        }
+        #expect(await read(unticked) == CallRefusal.channelNotChosen.outcome)
     }
 
     // A Disconnect or a sign-out forgets the list the picker loaded as well as the names, so a

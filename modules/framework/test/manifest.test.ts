@@ -22,6 +22,7 @@ import {
   permissionIds,
 } from '../src/build/manifest.ts'
 import { checkTag, parseVersion, versionRules } from '../src/build/version.ts'
+import { callLimits } from '../src/testing/generated/index.ts'
 import { manifestCases, permissionCases, readingBase, readingCases } from './manifest-cases.ts'
 import type { Environment } from './swift-source.ts'
 import {
@@ -51,7 +52,6 @@ test('theManifestRulesMatchHeimdall', () => {
   for (const name of ['topKeys', 'panelKeys', 'permissionKeys', 'suggestsKeys'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
-  assert.equal(manifestRules.permissionsMost, findLet(manifestSwift, 'permissionsMost'))
   for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
@@ -66,7 +66,6 @@ test('theManifestRulesMatchHeimdall', () => {
     'frameworks',
     'idLength',
     'nameLength',
-    'panelCount',
     'panelIDLength',
     'reasonLength',
     'requiresRevisions',
@@ -74,7 +73,6 @@ test('theManifestRulesMatchHeimdall', () => {
     assert.deepEqual(manifestRules[name], range(name), name)
   }
   assert.equal(manifestRules.hashLength, findLet(manifestSwift, 'hashLength'))
-  assert.equal(manifestRules.requiresMost, findLet(manifestSwift, 'requiresMost'))
   assert.equal(manifestRules.pathLength, findLet(manifestSwift, 'pathLength'))
   const [shown] = matchesBetween(
     manifestSwift,
@@ -84,15 +82,20 @@ test('theManifestRulesMatchHeimdall', () => {
     'how much of an id printableID shows',
   )
   assert.equal(manifestRules.idShown, Number(shown?.[1]))
-  const [hosts] = matchesBetween(
-    manifestSwift,
-    'private static func hosts',
-    '\n    }',
-    /\((\d+)\.\.\.LinkHost\.most\)/g,
-    'how many hosts open-links can name',
-  )
-  const most = findLet(linkHostSwift, 'most')
-  assert.deepEqual(manifestRules.hostCount, { min: Number(hosts?.[1]), max: most })
+  // Heimdall takes the counts from CallLimits.standard, which comes from the same specs.
+  for (const [name, limit] of [
+    ['panelCount', 'manifestPanels'],
+    ['permissionsMost', 'manifestPermissions'],
+    ['dailyCaps', 'dailyCapRange'],
+    ['requiresMost', 'manifestRequires'],
+  ] as const) {
+    assert.ok(
+      manifestSwift.text.includes(`private static let ${name} = CallLimits.standard.${limit}\n`),
+      name,
+    )
+    assert.deepEqual(manifestRules[name], callLimits[limit], name)
+  }
+  assert.deepEqual(manifestRules.hostCount, { min: 1, max: findLet(linkHostSwift, 'most') })
 
   const version = readSwift('Heimdall/Model/ModuleVersion.swift')
   assert.equal(versionRules.maxLength, findLet(version, 'maxLength'))

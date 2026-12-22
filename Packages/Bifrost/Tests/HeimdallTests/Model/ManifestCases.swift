@@ -55,7 +55,9 @@ enum ManifestCases {
         case "badPanels": return .badPanels
         case "badIcon": return .badIcon
         case "badPermissions": return .badPermissions
+        case "badHosts": return .badHosts
         case "badSuggests": return .badSuggests
+        case "tooManyRequires": return .tooManyRequires
         case "badVersion": return .badVersion
         case "badCodeHash": return .badCodeHash
         case "unknownPermission": return .unknownPermission(try text(row["shown"], "shown"))

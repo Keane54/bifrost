@@ -50,7 +50,7 @@ extension InstalledModulesFile {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
         let version = try? container.decode(Double.self, forKey: .version)
-        guard version == 1 else {
+        guard version == Double(ModuleStoreFiles.version) else {
             laterVersion = version.flatMap { $0 > 1 ? $0 : nil }
             readOnly = true
             return
@@ -74,7 +74,7 @@ extension InstalledModulesFile {
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
-        try container.encode(1, forKey: .version)
+        try container.encode(ModuleStoreFiles.version, forKey: .version)
         var list = container.nestedUnkeyedContainer(forKey: .modules)
         try entries.encode(modules, to: &list)
         try unknown.encode(to: encoder)
@@ -156,8 +156,13 @@ package final class InstalledModuleStore {
     // nil when the file or its folder couldn't be read or made private, or the file is of a
     // version other than 1 or its list didn't decode, so nothing is saved.
     private let queue: SaveQueue<InstalledModulesFile>?
+    let state: ModuleListState
 
-    private init(_ file: InstalledModulesFile, saver: FileSaver?, inventory: HostInventory) {
+    private init(
+        _ file: InstalledModulesFile, saver: FileSaver?, state: ModuleListState,
+        inventory: HostInventory
+    ) {
+        self.state = state
         modules = file.modules
         entries = file.entries
         held = file.entries.heldModules(on: inventory)
@@ -189,17 +194,15 @@ package final class InstalledModuleStore {
         folder: URL, inventory: HostInventory = .current, log: any StoreLog = SystemStoreLog(),
         steps: WriteSteps = .system
     ) async -> InstalledModuleStore {
-        let (opened, tidies) = await openFile(file(in: folder), log: log, steps: steps)
-        if tidies {
+        let (opened, state) = await openFile(file(in: folder), log: log, steps: steps)
+        if state == .whole {
             let record = opened.value
             await InstallFolders.tidy(
                 keeping: keeping(record), leaving: record.leaving, in: folder)
         }
-        return InstalledModuleStore(opened.value, saver: opened.saver, inventory: inventory)
+        return InstalledModuleStore(
+            opened.value, saver: opened.saver, state: state, inventory: inventory)
     }
-
-    // False when the store never saves, so an install refuses before it asks.
-    var canSave: Bool { queue != nil }
 
     // Sets the list at once and saves it. The task ends after the write of the newest list, or
     // at once when the store doesn't save.
@@ -252,16 +255,16 @@ package final class InstalledModuleStore {
 
     // The Modules folder is made private before the read (ModuleStoreFiles.openPrivate). A file
     // of another version, or whose list didn't decode, opens with no saver, as a read error does,
-    // so this build reads it but never writes over it. The second value says whether the record
-    // is complete enough to tidy the folders by.
+    // so this build reads it but never writes over it. Only a whole record is complete enough to
+    // tidy the folders by.
     @concurrent private static func openFile(
         _ file: URL, log: any StoreLog, steps: WriteSteps
-    ) async -> (FileSaver.Opened<InstalledModulesFile>, Bool) {
+    ) async -> (FileSaver.Opened<InstalledModulesFile>, ModuleListState) {
         var opened = ModuleStoreFiles.openPrivate(
             file, default: InstalledModulesFile(), what: what, log: log, steps: steps)
         if opened.value.readOnly { opened.saver = nil }
-        var info = stat()
-        let missing = lstat(file.path(percentEncoded: false), &info) != 0 && errno == ENOENT
-        return (opened, opened.saver != nil && (opened.value.listed || missing))
+        let state = ModuleListState(
+            saves: opened.saver != nil, listed: opened.value.listed, file: file)
+        return (opened, state)
     }
 }

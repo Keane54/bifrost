@@ -94,7 +94,71 @@ struct HeimdallStoreTests {
         #expect(await openStore(support).record("ideas").jobsToday == 1)
     }
 
-    // A record of the wrong shape, with a count below 0 or under an id Load wouldn't take goes
+    // Only grants that can't be read cost the user their answers. Any other field this build can't
+    // use takes the strict end: a cap over the range is the top of it and one under it or of the
+    // wrong type the bottom, a count or its day that can't be read is a cap that's reached, and
+    // channels or hosts that can't be read are none. The record goes back as it came until
+    // something in it changes.
+    @Test func aFieldThatCantBeReadTakesTheStrictEnd() async throws {
+        let range = CallLimits.standard.dailyCapRange
+        let (top, bottom) = (range.upperBound, range.lowerBound)
+        let caps: [(String, Int)] = [
+            ("800", top), ("1e30", top), ("0", bottom), ("-3", bottom), ("2.5", bottom),
+            (#""200""#, bottom), ("{}", bottom),
+        ]
+        let full = { (record: ModuleRecord) in
+            record.usedToday(JobsService.today()) == JobsInAll.most
+        }
+        var cases: [(String, (ModuleRecord) -> Bool)] = []
+        for (cap, read) in caps {
+            cases.append((#""dailyCap":\#(cap)"#, { $0.dailyCap == read }))
+            cases.append(
+                (
+                    #""suggests":{"dailyCap":\#(cap),"model":"opus"}"#,
+                    { $0.suggests == JobSuggestion(model: .opus, dailyCap: read) }
+                ))
+        }
+        cases += [
+            (#""suggests":5"#, { $0.suggests == JobSuggestion(dailyCap: bottom) }),
+            (
+                #""suggests":{"dailyCap":5,"model":7}"#,
+                { $0.suggests == JobSuggestion(dailyCap: 5) }
+            ),
+            (#""model":7"#, { $0.model == nil }),
+            (#""jobDay":"2026-12-01","jobsToday":-1"#, full), (#""jobsToday":"3""#, full),
+            (#""jobsToday":1e30"#, full), (#""jobDay":7,"jobsToday":3"#, full),
+            (#""jobDay":"yesterday","jobsToday":3"#, full),
+            (#""channels":"C0123ABCD""#, { $0.channels.isEmpty }),
+            (#""channels":["C0123ABCD",7]"#, { $0.channels.isEmpty }),
+            (#""hosts":"example.com""#, { $0.hosts == [] }),
+            (#""hosts":{"example.com":true}"#, { $0.hosts == [] }),
+        ]
+        let grants = #""grants":{"allowed":["llm-jobs","notify"],"removed":["discuss"]}"#
+        let records = Dictionary(
+            uniqueKeysWithValues: cases.enumerated().map { index, each in
+                ("case-\(index)", "{\(grants),\(each.0)}")
+            })
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        try StoreText.writeGrants(records, in: folder.url)
+        let store = await openStore(folder)
+        for (index, (text, reads)) in cases.enumerated() {
+            let record = store.record("case-\(index)")
+            #expect(record.grants.allowed == [.jobs, .notify], "\(text)")
+            #expect(record.grants.removed == [.discuss], "\(text)")
+            #expect(reads(record), "\(text): \(record)")
+        }
+        await ended(store.addDiscussSession("session"))
+        for (id, text) in records {
+            #expect(
+                try StoreText.record(id, in: folder.url) == StoreText.json(text), "\(text)")
+        }
+        await ended(store.update("case-0") { $0.grants.set(.notify, on: false) })
+        let saved = try StoreText.record("case-0", in: folder.url)
+        #expect(saved?.object?["dailyCap"] == .int(top))
+    }
+
+    // A record of the wrong shape, with grants it can't read or under an id Load wouldn't take goes
     // on its own, as does a session id that isn't text, so the next save doesn't lose the
     // others. A model or a permission from a later version isn't bad: it reads as nil, or gives
     // nothing.
@@ -104,7 +168,7 @@ struct HeimdallStoreTests {
         let good = #"{"grants":{"allowed":["notify"],"removed":[]},"jobsToday":2}"#
         let later = #"{"grants":{"allowed":["notify","later-thing"]},"model":"later-model","#
             + #""suggests":{"dailyCap":5,"model":"later-model"}}"#
-        let modules = #""../up":\#(good),"Ideas":\#(good),"bad":{"jobsToday":-1},"#
+        let modules = #""../up":\#(good),"Ideas":\#(good),"bad":{"grants":[]},"#
             + #""good":\#(good),"later":\#(later),"worse":5"#
         let text = #"{"discussSessions":["s1",7,"s2"],"modules":{\#(modules)},"version":1}"#
         let file = try writeStore(support, text)

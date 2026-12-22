@@ -177,20 +177,36 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
 // remote and fetches the tag of each release since the first row, a patch to an older one included,
 // or the newest release's while there's no row. That's what lets --check refuse a change that takes
 // something away before the release has its record. A tag that isn't a release's, or that came
-// before the first row, isn't fetched.
-test('ciFetchesEachReleaseTheTableMayBeMissing', () => {
+// before the first row, isn't fetched. It's a test for each of the three, as each starts dozens of
+// git processes.
+const afterCIFetches = (root: string) => {
+  const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
+  const ci = ciClone(root)
+  const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
+  assert.equal(step.status, 0, String(step.stderr))
+  return { ci, tags: git(ci.at, 'tag', '--list').split('\n').sort() }
+}
+
+// The shipped repo, with two releases and three other tags the table hasn't got.
+const repoMissingRows = () => {
   const at = shippedRepo()
   for (const tag of ['v1.9.0', 'v1.10.0', 'v2.0.0-beta.1', 'nightly', 'v1.6.0']) {
     git(at.root, 'tag', tag)
   }
-  const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
-  const fetched = (root: string) => {
-    const ci = ciClone(root)
-    const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
-    assert.equal(step.status, 0, String(step.stderr))
-    return { ci, tags: git(ci.at, 'tag', '--list').split('\n').sort() }
-  }
-  const { ci, tags } = fetched(at.root)
+  return at
+}
+
+// A patch to an older release comes before the newest row, and can be missed all the same. This one
+// goes first, as the first to use the shipped repo makes it, and the next is the longest.
+test('ciFetchesAReleaseMissedBeforeTheNewestRow', () => {
+  const at = repoMissingRows()
+  writeTable(at.protocol, tableOf(shipped, [row180, { ...row180, bifrost: '1.10.0' }]))
+  commit(at.root, 'a record that misses 1.9.0')
+  assert.deepEqual(afterCIFetches(at.root).tags, ['v1.10.0', 'v1.8.0', 'v1.9.0'])
+})
+
+test('ciFetchesEachReleaseSinceTheFirstRow', () => {
+  const { ci, tags } = afterCIFetches(repoMissingRows().root)
   assert.deepEqual(tags, ['v1.10.0', 'v1.8.0', 'v1.9.0'])
   // Main has a limit of 60 that no row has, where 1.8.0 shipped 50, and either release could have
   // it.
@@ -208,17 +224,14 @@ test('ciFetchesEachReleaseTheTableMayBeMissing', () => {
     unrecorded.map(line => line.split(' ')[0]),
     ['v1.9.0', 'v1.10.0'],
   )
+})
 
-  // A patch to an older release comes before the newest row, and can be missed all the same.
-  writeTable(at.protocol, tableOf(shipped, [row180, { ...row180, bifrost: '1.10.0' }]))
-  commit(at.root, 'a record that misses 1.9.0')
-  assert.deepEqual(fetched(at.root).tags, ['v1.10.0', 'v1.8.0', 'v1.9.0'])
-
-  // With no row, the newest release says whether any has the module host.
+// With no row, the newest release says whether any has the module host.
+test('ciFetchesTheNewestReleaseWhileThereIsNoRow', () => {
   const { root } = repo()
-  assert.deepEqual(fetched(root).tags, ['v1.7.0'])
+  assert.deepEqual(afterCIFetches(root).tags, ['v1.7.0'])
   git(root, 'tag', 'v1.8.0')
-  assert.deepEqual(fetched(root).tags, ['v1.8.0'])
+  assert.deepEqual(afterCIFetches(root).tags, ['v1.8.0'])
 })
 
 // The step reads releases.json where the protocol folder keeps it, so a change that takes the

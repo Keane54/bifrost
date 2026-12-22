@@ -314,6 +314,19 @@ struct StartAskTests {
         await quit(hub)
     }
 
+    // A module with an answer on record isn't said to have none because the answer was to turn
+    // everything off. Its start asks about the permission this version can now give.
+    @Test func everythingTurnedOffIsAnAnswer() async throws {
+        let rig = try await rig(
+            [PermissionCase.entry("notify"), optionalUsage],
+            record: record([], removed: [.notify]))
+        defer { rig.remove() }
+        let (hub, core) = try await launch(rig)
+        #expect(await waitUntil { shown(core)?.approval.new == [.readUsage] })
+        #expect(shown(core)?.approval.kind == .newPermissions)
+        await quit(hub)
+    }
+
     // While the start's question is up, the switch in Settings for the same permission asks
     // nothing more, as that question is the answer to it.
     @Test func aSwitchTurnedOnMeanwhileAsksNothingMore() async throws {
@@ -367,5 +380,30 @@ struct StartAskTests {
         #expect(await ended(reload) == nil)
         #expect(core.record("ideas").grants.allowed == [.notify, .readUsage])
         #expect(core.desk.current == nil)
+    }
+
+    // A panel opened while a Reload still asks starts the module, whose own question goes behind
+    // the Reload's. The Allow answers both, so nothing's left asking for what was just allowed.
+    @Test func anAllowTakesTheStartsAskWithIt() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid)
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder("ideas", asks: [.notify], code: "draw()")
+        #expect(try await rig.loadAllowing(folder) == nil)
+        rig.hub.stopAll()
+        await rig.hub.waitForWrites()
+        try GrantStamps(support: HubRig.support(of: rig.folder)).delete("ideas")
+
+        let hub = rig.anotherHub(installs: true)
+        defer { hub.stopAll() }
+        await hub.waitForOpen()
+        let core = try #require(hub.core)
+        let reload = Task { await hub.reload("ideas") }
+        #expect(await waitUntil { shown(core)?.approval.kind == .reload })
+        hub.panelOpened(PanelID.module(id: "ideas", panel: "main"))
+        #expect(await waitUntil { core.desk.held == 2 })
+        core.desk.answer(true, item: try #require(shown(core)).id)
+        #expect(await ended(reload) == nil)
+        #expect(core.desk.current == nil && core.desk.held == 0)
+        #expect(core.record("ideas").grants.allowed == [.notify])
     }
 }

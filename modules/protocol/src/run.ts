@@ -11,8 +11,9 @@
 // and checked with them: a table or a snapshot that breaks its rules writes nothing either, and
 // --record-release adds a tag's row, and a snapshot of whatever that release is the first to ship,
 // before anything is made, so they land with everything made from them. A change is refused for
-// taking away what a snapshot has, and one that takes away anything the base has, or touches the
-// record, first has to show that no release tag is missing from it.
+// taking away what a snapshot has, opening an enum it has closed or growing the ui it has, and one
+// that does any of that to the base, or touches the record, first has to show that no release tag
+// is missing from it.
 //
 // The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
 // lock is then just another output. Only the commit that brings the lock in has a base without
@@ -37,14 +38,23 @@ import { basename, dirname, join, relative } from 'node:path'
 
 import { BaseError, fileAt, filesAt, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
+import type { OldClient } from './client.ts'
+import { clientChanges, readOldClient } from './client.ts'
 import { docsPath } from './emit-docs.ts'
 import { handEdits } from './hand-edits.ts'
 import type { Lock } from './lock.ts'
 import { lockText, readLock } from './lock.ts'
 import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
 import type { EntryPlan } from './plan.ts'
-import { planLock } from './plan.ts'
-import { loadSnapshots, readReleased, releasedFolder, snapshotsUnlikeBase } from './released.ts'
+import { planLock, specFile } from './plan.ts'
+import {
+  hasBlobId,
+  loadSnapshots,
+  readReleased,
+  releasedFolder,
+  shippedBy,
+  snapshotsUnlikeBase,
+} from './released.ts'
 import type { ReleaseRow, Releases } from './releases.ts'
 import {
   loadReleases,
@@ -77,7 +87,7 @@ export interface RunOptions {
 
 // The SHA-256 of wire.lock.json as the commit that brings it in has it, the reviewed lock whose
 // digest and history the README records.
-export const seedSha256 = '75faf8b0d512755e482023b0ebcc00b941d6a1f2cc3e5feff23bc62a42855406'
+export const seedSha256 = '75c8dffbe3ac6ae465c7b8a19580912c14ada7d62eff2a63a2057abac8075baf'
 
 export interface RunResult {
   // How many specs core.json lists.
@@ -127,6 +137,9 @@ export function run(
   let baseLock: Lock | undefined
   let baseTable: Releases | undefined
   let baseSnapshots: Map<string, string> | undefined
+  // A capability's spec as the base has it, or undefined where it has none or has this very text,
+  // which leaves nothing to compare.
+  let baseSpec: (name: string) => OldClient | undefined = () => undefined
   const moved =
     options.baseLock !== undefined && options.baseLock !== lockFile ? options.baseLock : undefined
   if (options.base !== undefined) {
@@ -147,6 +160,16 @@ export function run(
       if (table !== undefined) baseTable = readReleases(table, `${at} at ${short}`)
       const folder = join(dirname(at), releasedFolder)
       baseSnapshots = filesAt(repo, found.commit, folder, '--base')
+      const specsFolder = dirname(specFile('any'))
+      const baseSpecs = filesAt(repo, found.commit, join(dirname(at), specsFolder), '--base')
+      baseSpec = name => {
+        const id = baseSpecs.get(`${name}.json`)
+        const now = readFileSync(join(protocol, specFile(name)), 'utf8')
+        if (id === undefined || hasBlobId(now, id)) return undefined
+        const file = join(dirname(at), specFile(name))
+        const text = fileAt(repo, found.commit, file, '--base')
+        return text === undefined ? undefined : readOldClient(text, `${file} at ${short}`)
+      }
     } else if (moved !== undefined) {
       throw new BaseError(`--base-lock: ${moved} isn't at ${short}.`)
     } else {
@@ -216,6 +239,12 @@ export function run(
     removed: [],
   }
   if (result.breaches.length > 0) return result
+  for (const spec of specs.specs) {
+    const [name, list] = [spec.capability, shippedBy(shipped.released, spec.capability)]
+    const old = list.length === 0 ? undefined : baseSpec(name)
+    const entry = plan.entries.find(each => each.name === name)
+    if (old !== undefined) entry?.review.push(...clientChanges(old, spec, list))
+  }
   result.byHand = handEdits(specs, plan.lock, plan.entries)
   const atTag = tagReader(repo, lockFile, releasesName)
   // A row or a snapshot the base doesn't have needs its tag here to show it's what shipped.

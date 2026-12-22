@@ -120,7 +120,7 @@ is the smallest that still has a bit of everything.
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
 | `enums` | Named lists of strings, such as a service's levels. One that can gain values is `{"values": [...], "open": true}`, such as a session's states: its TypeScript type takes any string beside the known ones, so a module has to handle one it doesn't know, and only an answer can hold it, never an arg |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits` and the host's inventory, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough. `"manifest": true` marks a cap a manifest is held to, whose raise is listed for review |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each with its `fields`, a map of names to values, and a `sample` with a value for each field that came later (see "Samples and examples") |
@@ -291,11 +291,10 @@ a new one comes in at the new revision, which is where the docs' "since" notes c
 running the generator again changes nothing, taking the whole change back gives the base's lock
 back byte for byte, and a branch that's behind is planned against where it left main.
 
-The lock's own form is its `lockVersion`, 3 today. The generator still reads form 2, which had no
-blocks, icons, signals or open enums and didn't say which limits a module can read. An entry that
-hasn't changed since form 2 is compared without those marks, so it keeps its revision and gets the
-marks and a new fingerprint. An older form is turned into today's as data, and nothing from an old
-commit is ever run.
+The lock's own form is its `lockVersion`, 3 today, and the generator reads no other, as no base and
+no tag has one. A later form has to go on reading this one once a release has shipped it, as data
+and without running anything from an old commit, and an entry nobody has changed has to keep its
+revision.
 
 ### What earns a revision
 
@@ -355,7 +354,40 @@ measures in its own way, whatever the unit says, so no module can tell, but the 
 docs say the limit counts. Such a limit can't change its kind on its own, as the checker holds each
 form to a value or a range limit, so it only changes with the forms that name it, which are compared
 like any other. A rate or limit that only allows more, such as a bigger burst, a call moved to a
-more generous bucket of its own or a wider range, needs no review.
+more generous bucket of its own or a wider range, needs no review, apart from these, each of which
+gets a line:
+
+- An arg, or a field of a type only args have, that takes more than it did, or an arg that can be
+  left out now, as an older Bifrost refuses what's new and a module can't ask. An arg that only
+  takes more through a limit marked `client` isn't listed, as a module can read that one.
+- An arg that could be left out and has a default now, as leaving it out can mean something else.
+- A call a release has shipped that an author has to write another way: another name or place on
+  `bifrost`, args in another order, or an arg that moved into the `{ }` group. Modules that are
+  installed don't notice, but an author's code does when they update the framework. What it was
+  comes from the base's own specs, as the lock doesn't hold it.
+- A cap a manifest is held to that went up: a limit marked `manifest`, or the target of a permission
+  whose manifest names it, such as the hosts `open-links` can have. For one of the core's, the line
+  says some capability has to take a new revision too, as the next section explains.
+- A minimum a manifest is held to that went down, such as `manifestPanels` from 1 to 0, as every
+  older Bifrost calls a manifest under the old one malformed.
+
+### A manifest and an older Bifrost
+
+An older Bifrost holds a manifest to what it knew. A key, icon or model it doesn't know, or more
+panels, permissions, hosts, `requires` entries or daily jobs than it has room for, reads as a later
+Bifrost's when the manifest also has something in `requires` that it can't meet, and then the user
+hears that the module is incompatible. With everything in `requires` met it's taken for a mistake,
+and the user hears that the module is broken. So a new manifest key, icon or model, or anything over
+a cap that went up, always comes with a revision in `requires` that the older Bifrost hasn't got.
+There's no key an older one just ignores. What only describes a module has a home already: its
+description and home page come from its GitHub release, and what built it can go in `module.js`,
+which Bifrost doesn't read into.
+
+`requires` names capabilities, never `core`, so a change that raises one of the core's three
+(`manifestPanels`, `manifestPermissions` and `manifestRequires`) has to go out in a Bifrost that
+gives some capability a new revision too, or there's nothing for such a module to require. Only the
+most can go up this way. A lower minimum, a longer id, name or reason, or a `requires` revision
+over 9999 is malformed to every Bifrost from before it, whatever the manifest requires.
 
 The base is the lock at a base commit, the one `--base` names, or `origin/main` where your branch
 left it, or the main you're merging in while a merge has stopped on a conflict, rather than the
@@ -403,19 +435,20 @@ and where each runs:
 | Each revision a row names has its file, no file is there without a row, and each one's fingerprint is what its contents give | Every run, with nothing but the checkout |
 | Every row and file the base has is still there, byte for byte | Every run with a base, so CI's and a local `--check` |
 | Each row and file says what the lock at its release's tag says | Every run, for the tags that are here. A new row needs its tag here |
-| No release is missing its row | Every run that takes something away from the base or changes the table, for the tags that are here, and `--check-release` for all of them |
+| No release is missing its row | Every run that takes something away from the base, opens an enum, grows `ui` while it can't grow, or changes the table, for the tags that are here, and `--check-release` for all of them |
 | The specs keep everything any release tag's lock has, with or without a row | `--check-release` |
 
 A record that's missing or altered stops the run rather than leaving a promise out. In a shallow
-clone, a change that takes something away needs the newest row's tag, or any release's while there's
-no row, and stops when it isn't there, saying to fetch the tags.
+clone, any of those changes needs the newest row's tag, or any release's while there's no row, and
+stops when it isn't there, saying to fetch the tags.
 
 There's a gap between a release's tag and the PR that records it. CI closes it: its base step asks
-GitHub which release tags there are and fetches any the table hasn't got, so a PR that takes
-something away meanwhile is refused, the push to main is checked the same way, and `--check-release`
-checks every tag before the next release starts. The one thing a local run can't see is a tag nobody
-has fetched, so there it can say a change is unreleased when it isn't, and CI, the push run and
-`--check-release` are what catch that.
+GitHub which release tags there are and fetches any the table hasn't got. A PR that takes something
+away meanwhile, opens an enum or adds to `ui` while it can't grow waits for the record, the push to
+main is checked the same way, and `--check-release` checks every tag before the next release starts.
+Those are all the changes a release refuses, so nothing else has to wait. The one thing a local run
+can't see is a tag nobody has fetched, so there it can say a change is unreleased when it isn't, and
+CI, the push run and `--check-release` are what catch that.
 
 ### The seed and the one bootstrap
 
@@ -434,24 +467,26 @@ moved the core's fingerprint too. Each time the fingerprints changed while every
 every item's history stayed as they were.
 
 On 22 December 2026, with the lock still not on main, the reviewed lock moved on to the one step 2
-ended with. It's lock version 3, and it adds `ui` at 1 and takes `bifrost-data` to 2, which opened
-two of its enums, while every other revision stayed as it was. This is its SHA-256, which
+ended with. It's lock version 3, and it adds `ui` at 1, takes `bifrost-data` to 2, which opened two
+of its enums, and takes the core to 2, which gave it the most panels, permissions and `requires`
+entries a manifest can have, while every other revision stayed as it was. This is its SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`75faf8b0d512755e482023b0ebcc00b941d6a1f2cc3e5feff23bc62a42855406`
+`75c8dffbe3ac6ae465c7b8a19580912c14ada7d62eff2a63a2057abac8075baf`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
-reviewed. These are the entries of the seed as 17 December left it, by revision and fingerprint:
+reviewed. These are the entries of the seed as 17 December left it, by revision and by the
+fingerprint the lock gives them in its form today:
 
 | Entry | Revision | Fingerprint |
 | --- | --- | --- |
 | core | 1 | `bbd0c6ee225fa40a1bbeb50ee3efd2d9b27352681abd72397667f376eea5280d` |
-| storage | 1 | `447d42ad6bdb3ed641de2bdaae3d6b3cbef7b089fb944e2daf740341d6d4dc86` |
-| notify | 1 | `776aa928b5e864ed4d7263138a44ddf294d16163499e73ab08c5625535213bfa` |
+| storage | 1 | `118ac4e0025f036cae10d97506d141c469dd426c10922036e94c3479a163285b` |
+| notify | 1 | `69d7b2c14a51e6a142649b4a2429d3e4ebd655ad4ad3709dbe75bf039a4a45d3` |
 | bifrost-data | 1 | `bc80815e8d7d972bce0063ca48f1b503ec344cb05266d5fa30718e582ccdfe7d` |
-| jobs | 2 | `9496f0c8aeea4167cf7baadcc6c0282e5586e04c718c4e6b19b0a946befef99c` |
-| discuss | 1 | `c3bf97b0685b1a54a79502d646ffcc2252bac8f438d6f1e77112a5dec6c5179d` |
-| slack | 1 | `87cd3f6ed50e9bb2e1c555e5218edf63184c0718e144dcb600a8a59befd51740` |
+| jobs | 2 | `1d09014b82db9535912127fcefef8586544d3e6973d4fb3782fc85d2720f4654` |
+| discuss | 1 | `7d956e961fbcdef8793d7f6606258649a038d115fc1cce644b7f2de6c7227920` |
+| slack | 1 | `b1f99028cbd76f0f3fbc8c6d89c7b4f8d7335431e7b41123971e3665971c290a` |
 | links | 1 | `a4619a1f8fd2c6fdb994a0ca748e163148cdbd3d49d7f0c1396248340148db74` |
 
 A test holds the lock to this table for good: an entry whose fingerprint is still the seed's still

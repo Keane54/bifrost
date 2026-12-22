@@ -62,6 +62,8 @@ const { page } = useSlack(loading ? null : picked)
   wrote elsewhere, a close paraphrase included, or anyone's name. Fetch it again when you show it,
   so an edit or a deletion shows up as it really is. What the user types into your own panel is
   theirs, so that's fine to keep.
+- Save as things change rather than after a pause. Nothing tells the module its panel is closing, so
+  anything it was still waiting to save is lost.
 - One value stops at about 32 KiB, so give a list that grows a key for each day, such as
   `log.2026-12-22`, and drop the old ones by setting them to `null`.
 - Name the type for a union, an empty array or `null`, as in the example, and in a generic hook of

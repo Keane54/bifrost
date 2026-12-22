@@ -372,7 +372,7 @@ package final class HeimdallCore {
         let outcome = await desk.outcome(
             of: approval(
                 module, new: Set(unapproved(in: manifest)),
-                kind: grants.allowed.isEmpty ? .askAgain : .newPermissions))
+                kind: store.hasAnswer(id) ? .newPermissions : .askAgain))
         guard mayAsk() else { return false }
         switch outcome {
         case .allowed(let choice):
@@ -392,7 +392,9 @@ package final class HeimdallCore {
     // permission off, when the module asked them nothing about it and the switch's own approval
     // takes the manifest's once they turn it back on. A manifest that no longer asks for
     // open-links leaves no hosts, and one that no longer asks for slack-read leaves no channels,
-    // so a later version that asks again starts from nothing, as its grant does.
+    // so a later version that asks again starts from nothing, as its grant does. One that gives
+    // llm-jobs to a module that didn't have it gives the terms it showed, so a higher cap or
+    // another model picked before goes.
     //
     // An Allow that gives slack-read to a module that didn't have it, with no channels chosen,
     // puts the channel picker on the desk after the approval. It's only for that move, as every
@@ -403,10 +405,11 @@ package final class HeimdallCore {
     // it from a module that held it just as the switch in Settings does (lost), so each service
     // hears so, which for slack-read stops the reader for it and offers to clear what it stored,
     // and a later one that asks for that again takes the offer away, as the switch turned back on
-    // does.
+    // does. The question the module's start still has waiting goes, as this has answered it.
     func allow(_ module: ModuleEntry, choice: PermissionChoice = PermissionChoice()) {
         let manifest = module.manifest
         let id = manifest.id
+        desk.dropStartAsk(of: id)
         let reads = manifest.permissions.contains { $0.permission == .slackRead }
         whenOpen { [weak self] store in
             guard let self else { return }
@@ -415,6 +418,9 @@ package final class HeimdallCore {
             update(id, told: told) { record in
                 record.grants.allow(manifest, choice: choice)
                 if !record.grants.removed.contains(.jobs) { record.suggests = manifest.suggests }
+                if record.grants.allowed.contains(.jobs), !had.contains(.jobs) {
+                    record.allowJobs(on: self.jobTerms(manifest))
+                }
                 if !record.grants.removed.contains(.openLinks) {
                     record.hosts = manifest.linkHosts
                 }
@@ -433,22 +439,23 @@ package final class HeimdallCore {
     // channel picker go, its Reload and switch approvals are answered No, its record is deleted,
     // and each service forgets it, which deletes its storage and, once the module's jobs have
     // ended, empties its job folder, as a run empties its folder again at its end, so nothing can
-    // bring it back. A call that needs the storage meanwhile waits for all of this.
-    package func forget(_ id: String) async {
-        await startForget(id).value
+    // bring it back. A call that needs the storage meanwhile waits for all of this. keepingStorage
+    // leaves what the module stored, for an id whose module may have been on a list that's lost.
+    package func forget(_ id: String, keepingStorage: Bool = false) async {
+        await startForget(id, keepingStorage: keepingStorage).value
     }
 
     // The forget, started now: everything in memory goes at once, each service hears the run's
     // end in this turn, which cancels the module's jobs, and the services' forgets and the files
     // follow in the task, which ends once they've gone.
-    func startForget(_ id: String) -> Task<Void, Never> {
+    func startForget(_ id: String, keepingStorage: Bool = false) -> Task<Void, Never> {
         for service in everyService { service.runEnded(module: id) }
         desk.drop(module: id)
         desk.refuseChanges(of: id)
         modules[id] = nil
         whenOpen { [weak self] store in self?.forgetRecord(id, in: store) }
         let previous = forgetting[id]
-        let services = everyService
+        let services = everyService.filter { !keepingStorage || $0 !== storageService }
         let work = Task {
             await previous?.value
             // The newest save holds the forget, whether it ran now or once the store opened.
@@ -748,7 +755,7 @@ package final class HeimdallCore {
         return ApprovalRequest(
             module: manifest.id, name: manifest.name, source: module.source, tier: manifest.tier,
             permissions: manifest.permissions, new: new, kind: kind,
-            jobs: jobs ? JobTerms(manifest.suggests, standardCap: limits.dailyCap) : nil,
+            jobs: jobs ? jobTerms(manifest) : nil,
             version: versioned ? manifest.version.text : nil, fromVersion: update?.from,
             notes: update?.notes, slackConnected: reads ? isSlackConnected : nil,
             fromName: update?.fromName,
@@ -849,6 +856,11 @@ package final class HeimdallCore {
         changes += 1
     }
 
+    // The job terms an approval shows for the manifest, which are what its Allow gives.
+    private func jobTerms(_ manifest: ModuleManifest) -> JobTerms {
+        JobTerms(manifest.suggests, standardCap: limits.dailyCap)
+    }
+
     private func openedStore() async -> HeimdallStore {
         if let store { return store }
         let store = await opening.value
@@ -916,7 +928,8 @@ package final class HeimdallCore {
     }
 
     // The Allow of llm-jobs allows the job terms the approval showed too, and the Allow of
-    // open-links the hosts it showed, so hosts from before the switch went off never come back.
+    // open-links the hosts it showed, so a higher cap or another model picked before the switch
+    // went off never comes back, nor do hosts from then.
     // slack-read back on reads the channels it kept, and the module hears so, or with none
     // chosen the picker comes up, as the approval said it would. It also takes the offer to clear
     // the module's data off the desk, and calls off a check for one, as the user wants the module
@@ -938,7 +951,10 @@ package final class HeimdallCore {
         else { return }
         update(id) { record in
             record.grants.set(permission, on: true)
-            if permission == .jobs { record.suggests = manifest.suggests }
+            if permission == .jobs {
+                record.suggests = manifest.suggests
+                record.allowJobs(on: jobTerms(manifest))
+            }
             if permission == .openLinks { record.hosts = manifest.linkHosts }
         }
         if permission == .jobsAuto { jobsService.refresh(id) }

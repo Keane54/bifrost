@@ -105,7 +105,8 @@ const older = runModule(code, {
 ```
 
 A capability you don't name isn't there. If the manifest needs one that's missing the module never
-starts, and `run.logs` has the line Bifrost would show.
+starts, and `run.logs` has the line Bifrost would show. A run with no `inventory` plays the newest
+Bifrost your framework knows, so a field an older one leaves out only shows up missing here.
 
 ## What a test can't show
 

@@ -13,6 +13,12 @@ package enum LoadRefusal: Error, Sendable, Equatable {
     // Another loaded module already has this id.
     case duplicate(String)
     case unreadable, folderGone
+    // installed.json can't be saved, so Bifrost can't tell which ids it holds, and a new one could
+    // be an installed module's, whose answers and storage a Load would then delete.
+    case installedListUnreadable
+    // The same for dev-modules.json and the ids of the modules loaded from a folder, which stops
+    // an install as well.
+    case loadedListUnreadable
     // The user answered Don't allow: notAllowed to a Load, and moreNotAllowed to a Reload that
     // asked for more, which then shows on the module's row.
     case notAllowed, moreNotAllowed
@@ -60,6 +66,10 @@ package enum LoadRefusal: Error, Sendable, Equatable {
         case .duplicate(let id): "A module with the id \(id) is already loaded."
         case .unreadable: "Bifrost couldn't read that folder."
         case .folderGone: "Bifrost couldn't find this module's folder."
+        case .installedListUnreadable:
+            "Bifrost can't read its list of installed modules, so it can't load a new one."
+        case .loadedListUnreadable:
+            "Bifrost can't read its list of loaded modules, so it can't add a new one."
         case .notAllowed: "This module didn't load, as its permissions were denied."
         case .moreNotAllowed:
             "This version asked for permissions you denied, so the module wasn't reloaded."

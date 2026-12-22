@@ -519,4 +519,54 @@ struct ModuleHubInstalledTests {
         #expect(hub.modules.map(\.id) == ["demo", "plans", "ideas"])
         #expect(core.record("plans").grants.allowed == [.notify])
     }
+
+    // While installed.json can't be saved, here as a later version's, the hub can't tell which
+    // ids it holds. So a Load is refused before anything's forgotten, and so is a Reload whose
+    // folder now holds another id, and the installed module keeps its answers and what it stored
+    // for when its Bifrost is back. A Reload of the module that's listed goes on as before.
+    @Test func aLoadIsRefusedWhileTheInstalledListCantBeRead() async throws {
+        let rig = try HubRig(installs: true)
+        defer { rig.remove() }
+        #expect(try await rig.install(prepared(asks: [.notify])) == nil)
+        let router = try rig.core.router(
+            for: try #require(rig.hub.entry("demo")), isOn: { true })
+        let set = await router.answer(
+            name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
+        #expect(set == .value(.null))
+        let ideas = try rig.moduleFolder("ideas", code: "b()")
+        #expect(await rig.hub.load(folder: ideas) == nil)
+        rig.hub.stopAll()
+        await rig.hub.waitForWrites()
+        let support = HubRig.support(of: rig.folder)
+        let later = try StoreText.read(StoreText.installed, in: support)
+            .setting(["version"], to: 2)
+        try StoreText.write(later, as: StoreText.installed, in: support)
+        let storage = try #require(ModuleStorage.folder(for: "demo", in: support))
+            .path(percentEncoded: false)
+
+        let hub = rig.anotherHub(installs: true)
+        await hub.waitForOpen()
+        let core = try #require(hub.core)
+        #expect(hub.modules.map(\.id) == ["ideas"])
+        let refused = { (operation: @escaping @MainActor @Sendable () async -> LoadRefusal?) in
+            let task = Task { await operation() }
+            let end = TaskEnd(task)
+            #expect(await waitUntil { end.ended || core.desk.current != nil })
+            if let item = core.desk.current { core.desk.answer(false, item: item.id) }
+            return await task.value == .installedListUnreadable
+        }
+        let copy = try rig.moduleFolder("demo-copy", id: "demo", asks: [.notify], code: "a()")
+        #expect(await refused { await hub.load(folder: copy) })
+        try rig.writeManifest(id: "demo", asks: [.notify], in: ideas)
+        #expect(await refused { await hub.reload("ideas") })
+        #expect(hub.problem(of: "ideas") == .installedListUnreadable)
+        await hub.waitForWrites()
+        #expect(core.record("demo").grants.allowed == [.notify])
+        #expect(fileExists(storage))
+        #expect(try StoreText.read(StoreText.installed, in: support) == later)
+
+        try rig.writeManifest(id: "ideas", in: ideas)
+        #expect(await hub.reload("ideas") == nil)
+        #expect(hub.problem(of: "ideas") == nil)
+    }
 }

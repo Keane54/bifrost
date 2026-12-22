@@ -583,6 +583,15 @@ const badCases: BadCase[] = [
     message: 'can only be true, or left out',
   },
   {
+    name: "a manifest mark that isn't true",
+    change: files => {
+      storage(files).limits.storageWriteStep.manifest = false
+    },
+    file: 'capabilities/storage.json',
+    path: 'limits.storageWriteStep.manifest',
+    message: 'can only be true, or left out',
+  },
+  {
     name: "a sample value for a field the type hasn't got",
     change: files => {
       notes(files).types.Note.sample = { colour: 'red' }

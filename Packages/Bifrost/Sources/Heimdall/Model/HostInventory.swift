@@ -25,8 +25,9 @@ package struct HostInventory: Sendable, Equatable {
         }
     }
 
-    // The shape of wire. A field added later keeps it, and only a change an older SDK would misread
-    // moves it on, as an SDK takes a schema it doesn't know for no inventory at all.
+    // The shape of wire. Never raise it, add keys to wire instead: an SDK takes a schema it doesn't
+    // know for no inventory at all, so every module built with today's would drop to the framework
+    // baseline for good.
     package static let schema = 1
 
     package let capabilities: [String: Capability]

@@ -88,6 +88,104 @@ private struct FixedAnswer: CallRouter {
     }
 }
 
+// The module's own storage on a test folder, behind the real router. The first call to ask finds a
+// forget that's still running, held at the gate, and every later one finds none, as happens when
+// the forget ends between the two. So the first call really waits, and nothing in storage itself
+// holds up the calls behind it.
+@MainActor
+private final class HeldStorage {
+    let support: TemporaryFolder
+    let gate = TestGate()
+    var isOn = true
+    private(set) var asked = 0
+    private var made: StorageService?
+
+    init() throws { support = try TemporaryFolder() }
+
+    var service: StorageService {
+        if let made { return made }
+        let service = StorageService(
+            supportFolder: support.url, limits: .standard, clock: ManualClock(),
+            isForgetting: { [weak self] _ in self?.forgetting() })
+        made = service
+        return service
+    }
+
+    func router() -> HeimdallRouter {
+        sampleRouter(storage: service, isOn: { self.isOn })
+    }
+
+    func remove() {
+        gate.openAll()
+        support.remove()
+    }
+
+    private func forgetting() -> Task<Void, Never>? {
+        asked += 1
+        guard asked == 1 else { return nil }
+        let gate = gate
+        return Task { await gate.pass() }
+    }
+}
+
+// Storage in memory whose first call waits at the gate, for the real host's tests, which run
+// outside the test sandbox and so write no files.
+@MainActor
+private final class HeldSamples: StorageCalls {
+    let gate = TestGate()
+    private let samples = StorageSamples(SampleStorage([:], limits: .standard))
+    private var asked = 0
+
+    func get(key: String, for module: CallingModule) async -> Result<WireValue, CallRefusal> {
+        await firstWaits()
+        return await samples.get(key: key, for: module)
+    }
+
+    func set(key: String, value: WireValue, for module: CallingModule) async
+        -> Result<Void, CallRefusal>
+    {
+        await firstWaits()
+        return await samples.set(key: key, value: value, for: module)
+    }
+
+    private func firstWaits() async {
+        asked += 1
+        if asked == 1 { await gate.pass() }
+    }
+}
+
+// The real router over the storage given, with a sample for everything else, for a module that
+// may show notifications.
+@MainActor
+private func sampleRouter(
+    storage: any StorageCalls, isOn: @escaping @MainActor @Sendable () -> Bool = { true }
+) -> HeimdallRouter {
+    let asking = ModuleManifest(
+        id: manifest.id, name: manifest.name, framework: 1, panels: manifest.panels,
+        permissions: [PermissionRequest(permission: .notify, reason: "To try it.")])
+    let samples = CapabilityServices.samples(
+        data: SampleData(), limits: .standard, clock: ManualClock(), log: { _ in })
+    return HeimdallRouter(
+        policy: .sample(manifest: asking, data: SampleData(), isOn: isOn),
+        services: CapabilityServices(
+            storage: storage, notify: samples.notify, bifrostData: samples.bifrostData,
+            jobs: samples.jobs, discuss: samples.discuss, slack: samples.slack,
+            links: samples.links),
+        limits: .standard, clock: ManualClock())
+}
+
+private func storageLine(_ id: Int, set value: String) -> String {
+    #"{"args":{"key":"draft","value":\#(value)},"id":\#(id),"name":"storage.set","type":"call"}"#
+}
+
+private func storageGetLine(_ id: Int) -> String {
+    #"{"args":{"key":"draft"},"id":\#(id),"name":"storage.get","type":"call"}"#
+}
+
+private func resultLine(_ id: Int, _ value: String = "null") -> String {
+    #"{"id":\#(id),"type":"result","value":\#(value)}"#
+}
+
 private let helloLine =
     #"{"protocol":3,"selfTest":{"fds":"closed","lookup":"denied","read":"denied","#
     + #""socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}"#
@@ -531,6 +629,84 @@ struct ModuleRuntimeTests {
         #expect(await ended(rig.start()) == .protocolFault("too-many-calls"))
     }
 
+    // A module's storage calls are handled in the order they came, whatever the first one waits
+    // for, so the newest save of a key is the one that stays, and a get sees every set and remove
+    // before it. A call to anything else goes past them. The host sends the rest only once the
+    // first call waits, so without an order they'd all overtake it.
+    @Test func storageCallsAreHandledInTheOrderTheyCame() async throws {
+        let storage = try HeldStorage()
+        defer { storage.remove() }
+        let notify =
+            #"{"args":{"title":"Saved"},"id":7,"name":"notify","type":"call"}"#
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines([storageLine(1, set: #""ab""#)])
+                + FakeModuleHost.waitForFile("go")
+                + FakeModuleHost.lines([
+                    storageLine(2, set: "null"), storageGetLine(3),
+                    storageLine(4, set: #""abc""#), storageGetLine(5), notify,
+                ]),
+            router: storage.router())
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await storage.gate.waitUntilHolding())
+        #expect(rig.make("go"))
+        #expect(await waitUntil { rig.received(resultLine(7)) })
+
+        storage.gate.open()
+        let results = [
+            resultLine(7), resultLine(1), resultLine(2), resultLine(3), resultLine(4),
+            resultLine(5, #""abc""#),
+        ]
+        #expect(await waitUntil { (1...5).allSatisfy { id in
+            (try? rig.fake.received())?.contains { $0.hasPrefix(#"{"id":\#(id),"#) } == true
+        } })
+        #expect(try rig.fake.received().filter { $0.contains(#""type":"result""#) } == results)
+        let kept = try #require(await storage.service.storage(for: manifest.id, while: { true }))
+        #expect(await kept.get("draft") == .string("abc"))
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A stop ends the run however many storage calls wait behind a held one, and none of them
+    // stores anything, as the module's off by then.
+    @Test func aStopDropsTheStorageCallsThatWait() async throws {
+        let storage = try HeldStorage()
+        defer { storage.remove() }
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines(
+                (1...5).map { storageLine($0, set: "\($0)") } + [FakeModuleHost.logLine("sent")]),
+            router: storage.router())
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await storage.gate.waitUntilHolding())
+        #expect(await waitUntil { rig.log.values.contains("sent") })
+
+        storage.isOn = false
+        await rig.runtime.stop()
+        storage.gate.open()
+        #expect(await ended(run) == .stopped)
+        #expect(await storage.service.hasData(module: manifest.id) == false)
+    }
+
+    // Only the first storage call reaches the router until it's answered, and once the run has
+    // ended the ones in line never do.
+    @Test func aStorageCallInLineNeverOutlivesTheRun() async throws {
+        let router = HeldCalls()
+        defer { router.gate.openAll() }
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines(
+                (1...5).map(callLine) + [FakeModuleHost.logLine("sent")]),
+            router: router)
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await router.gate.waitUntilHolding())
+        #expect(await waitUntil { rig.log.values.contains("sent") })
+        await rig.runtime.stop()
+        router.gate.openAll()
+        #expect(await ended(run) == .stopped)
+        #expect(router.calls.values == ["storage.get"])
+    }
+
     @Test func anEventGoesOutWithItsHandlerAndSeq() async throws {
         let rig = try Rig()
         defer { rig.folder.remove() }
@@ -689,6 +865,46 @@ struct ModuleRuntimeTests {
             #expect(await waitUntil { rig.received(refreshLine) })
             #expect(try rig.fake.received().suffix(2) == [panelsLine(["main"]), refreshLine])
         }
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A module that stops reading its answers still has every save it sent stored, as only the
+    // router's part of a storage call waits for the one before it. The host fills the outbox by
+    // reading nothing, so no answer can go out until it reads again, and then each goes in order.
+    @Test func aSaveNeverWaitsForAnAnswerToBeSent() async throws {
+        var limits = ModuleLimits.standard
+        limits.outboxLines = 1
+        let storage = try HeldStorage()
+        defer { storage.remove() }
+        storage.gate.openAll()
+        let rig = try Rig(
+            afterCode: FakeModuleHost.waitForFile("go")
+                + FakeModuleHost.lines((1...3).map { storageLine($0, set: "\($0)") })
+                + FakeModuleHost.waitForFile("read"),
+            limits: limits, router: storage.router())
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let events = try (1...3).map(eventAtTheCap)
+        var sent = 0
+        #expect(
+            await waitUntil {
+                while sent < 2, rig.runtime.send(events[sent]) { sent += 1 }
+                return sent == 2
+            })
+        #expect(!rig.runtime.send(events[2]))
+        #expect(rig.make("go"))
+        #expect(await waitUntil { storage.asked == 3 })
+        let kept = try #require(await storage.service.storage(for: manifest.id, while: { true }))
+        #expect(await kept.get("draft") == .number(3))
+        #expect(try rig.fake.received().filter { $0.contains(#""type":"result""#) }.isEmpty)
+
+        #expect(rig.make("read"))
+        #expect(await waitUntil { rig.received(resultLine(3)) })
+        #expect(
+            try rig.fake.received().filter { $0.contains(#""type":"result""#) }
+                == (1...3).map { resultLine($0) })
         await rig.runtime.stop()
         #expect(await ended(run) == .stopped)
     }
@@ -1216,13 +1432,29 @@ private let callFlood = Data(
     """
     let refused = 0;
     const calls = Array.from({ length: 33 }, (_, index) =>
-      __bifrostCall('storage.get', { key: 'k' }).catch((error) => {
+      __bifrostCall('sessions.list').catch((error) => {
         refused += 1;
         console.log(`refused ${index + 1} ${error.code}`);
       }));
     Promise.all(calls).then(() => {
       console.log(`settled ${calls.length - refused} answered, ${refused} refused`);
     });
+    """.utf8)
+
+// A module that saves, removes and saves one key again without waiting for any of them, then reads
+// it back, and says how each call went, in the order they settled. A notification it sends last
+// says so when it's been answered.
+private let quickSaves = Data(
+    """
+    const settled = [];
+    const note = (answer) => { settled.push(answer); };
+    const set = (value) => __bifrostCall('storage.set', { key: 'draft', value })
+      .then(() => note('set ' + JSON.stringify(value)), (error) => note(error.code));
+    const get = () => __bifrostCall('storage.get', { key: 'draft' })
+      .then((value) => note('got ' + JSON.stringify(value)), (error) => note(error.code));
+    Promise.all([set('ab'), get(), set(null), get(), set('abc'), get()])
+      .then(() => console.log('saves ' + JSON.stringify({ settled })));
+    __bifrostCall('notify', { title: 'Saved' }).then(() => console.log('notified'));
     """.utf8)
 
 // A user's locale, with the day a module should show for it and, where macOS versions agree on
@@ -1507,6 +1739,25 @@ struct ModuleRuntimeRealHostTests {
         }
     }
 
+    // Saves a module sends one after another without waiting are stored in that order, in the real
+    // host too, and each get sees what was saved before it, while a call to anything else is
+    // answered with the first save still held.
+    @Test func quickSavesAreStoredInOrder() async throws {
+        let storage = HeldSamples()
+        defer { storage.gate.openAll() }
+        let module = try start(quickSaves, router: sampleRouter(storage: storage))
+        let log = module.log
+        #expect(await waitUntil { log.values.contains("notified") })
+        #expect(await storage.gate.waitUntilHolding())
+        storage.gate.open()
+        #expect(await waitUntil { log.values.count == 2 })
+        #expect(
+            log.values.last
+                == #"saves {"settled":["set \"ab\"","got \"ab\"","set null","got null","#
+                + #""set \"abc\"","got \"abc\""]}"#)
+        await module.stop()
+    }
+
     // A module can have 32 calls waiting at once. The host turns the 33rd down itself with
     // too-many-calls, so Bifrost never sees it, and the 32 still get their answers.
     @Test func theThirtyThirdCallInFlightIsTurnedDown() async throws {
@@ -1518,7 +1769,7 @@ struct ModuleRuntimeRealHostTests {
         router.gate.openAll()
         await waitUntil { log.values.contains { $0.hasPrefix("settled") } }
         #expect(log.values == ["refused 33 too-many-calls", "settled 32 answered, 1 refused"])
-        #expect(router.calls.values == Array(repeating: "storage.get", count: 32))
+        #expect(router.calls.values == Array(repeating: "sessions.list", count: 32))
         await module.stop()
     }
 }

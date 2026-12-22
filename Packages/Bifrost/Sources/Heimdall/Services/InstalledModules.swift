@@ -36,6 +36,9 @@ package final class InstalledModules {
     // Waits until the dev modules' list has opened, which the hub sets, as isDevListed has nothing
     // to read before then. An install waits for it before it checks the id.
     @ObservationIgnored package var waitForDevList: @MainActor () async -> Void = {}
+    // What the dev modules' list opened as, which the hub sets, so an install never takes an id
+    // the list could have held.
+    @ObservationIgnored var devListState: @MainActor () -> ModuleListState = { .whole }
     // Hears each module that's been added, replaced or removed, once the record's saved.
     @ObservationIgnored package var changed: @MainActor (InstalledChange) -> Void = { _ in }
 
@@ -152,6 +155,9 @@ package final class InstalledModules {
             || store?.held.contains { $0.id == id } == true
     }
 
+    // What installed.json opened as. Unless it's whole, claims can't be relied on.
+    var listState: ModuleListState { store?.state ?? .whole }
+
     // Reads the latest release of the repo the user typed and checks its files, ready for
     // install. progress hears each step as it starts, for the install dialog to show.
     package func prepareFromRelease(
@@ -187,9 +193,11 @@ package final class InstalledModules {
     // while the user answers, so the id is checked before the approval, again after it and once
     // more after the files are copied, and nothing's granted until the record is saved. Anything
     // Heimdall still keeps for the id is left over from a Remove that didn't finish, so it's
-    // forgotten before the question, and the module asks for everything and starts empty. A
+    // forgotten before the question, and the module asks for everything and starts empty, though
+    // with either list lost it keeps what the id stored, as that could be this very module's. A
     // record the store never saves, such as a later Bifrost's, refuses it before anything's
-    // asked or written, as the module could never count as installed.
+    // asked or written, as the module could never count as installed, and so does a list of dev
+    // modules that can't be read (taken).
     package func install(_ prepared: PreparedInstall) async -> InstallRefusal? {
         let manifest = prepared.files.manifest
         let id = manifest.id
@@ -197,11 +205,11 @@ package final class InstalledModules {
         guard busy.insert(id).inserted else { return .busy }
         defer { busy.remove(id) }
         let store = await openedStore()
-        guard store.canSave else { return .couldntSave }
+        guard store.state != .closed else { return .couldntSave }
         await waitForDevList()
         await removing[id]?.value
         if let refusal = taken(prepared, in: store) { return refusal }
-        await core.forget(id)
+        await core.forget(id, keepingStorage: store.state == .lost || devListState() == .lost)
         // The entry an install asks with has no folder yet, and never starts.
         let entry = ModuleEntry(
             manifest: manifest, folder: "", codeSha256: prepared.files.codeSha256,
@@ -893,7 +901,8 @@ package final class InstalledModules {
     }
 
     // Why the module can't go in: an installed module already has its id or comes from the same
-    // repo, which GitHub reads whatever its case, or a dev module has its id.
+    // repo, which GitHub reads whatever its case, or a dev module has its id, or could have it, as
+    // the list of them can't be read.
     private func taken(_ prepared: PreparedInstall, in store: InstalledModuleStore)
         -> InstallRefusal?
     {
@@ -903,7 +912,8 @@ package final class InstalledModules {
             store.modules.first { $0.id == id }
             ?? store.modules.first { Self.sameRepo($0.source, prepared.source) }
         if let installed { return .alreadyInstalled(installed.id) }
-        return isDevListed(id) ? .load(.duplicate(id)) : nil
+        if isDevListed(id) { return .load(.duplicate(id)) }
+        return devListState() == .closed ? .load(.loadedListUnreadable) : nil
     }
 
     private static func sameRepo(_ one: InstallSource, _ other: InstallSource) -> Bool {

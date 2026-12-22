@@ -995,11 +995,15 @@ struct SlackServiceTests {
         let rig = try CoreRig()
         defer { rig.remove() }
         let bed = try await SlackBed(rig)
-        for index in 0..<1_000 {
-            // The call cap lets 100 through a second.
-            if index > 0, index % 100 == 0 { rig.clock.advance(by: .seconds(1)) }
-            let id = String(format: "U%09d", index)
-            #expect(await bed.call("slack.user", ["id": .string(id)]) == .value(.null))
+        // The call cap lets 100 through a second. They go together, as one after another each would
+        // wait for its own turn on the main actor behind every other test.
+        for second in 0..<10 {
+            if second > 0 { rig.clock.advance(by: .seconds(1)) }
+            let calls = (0..<100).map { index in
+                let id = String(format: "U%09d", second * 100 + index)
+                return Task { await bed.call("slack.user", ["id": .string(id)]) }
+            }
+            for call in calls { #expect(await call.value == .value(.null)) }
         }
         #expect(bed.web.calls(.usersInfo).isEmpty)
         #expect(bed.permissive == ["demo: looked up Slack users."])

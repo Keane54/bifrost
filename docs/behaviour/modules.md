@@ -129,11 +129,10 @@ Four more keys are optional:
   `{"slack": 3}`. It's an object with 1 to 32 entries, each named like an id (2 to 40 lower-case
   letters, digits and hyphens, starting with a letter) with a whole number from 1 to 9999, so `{}`
   is refused rather than read as nothing, and a module that runs on every Bifrost of its framework
-  leaves the key out. 32 is well past every capability there is, and it keeps the Event log line
-  that names each unmet one short. A name this Bifrost doesn't know isn't a mistake in the file, as
-  a newer module can need a capability an older Bifrost has never heard of. Too many entries is
-  said before any one entry is checked, and of two bad entries the first in sorted order is named,
-  with its key shown as an unknown key's is.
+  leaves the key out. 32 is well past every capability there is. A name this Bifrost doesn't know
+  isn't a mistake in the file, as a newer module can need a capability an older Bifrost has never
+  heard of. Too many entries is said before any one entry is checked, and of two bad entries the
+  first in sorted order is named, with its key shown as an unknown key's is.
 - `codeSha256`: the SHA-256 of `module.js` as 64 lower-case hex characters. When it's there,
   `module.js` has to hash to it. An install needs it, so every start can check Bifrost's copy, and a
   dev module can leave it out.
@@ -146,11 +145,12 @@ Of two unknown keys at one level the first in sorted order is named, and a top-l
 before one inside a panel, so the answer never changes from one read to the next.
 
 A module can come from a later Bifrost than this one, so a key, an icon or a model this Bifrost
-doesn't know is only a mistake once everything else has been looked at. The whole manifest is read
-first, and anything malformed in it is refused by name. If the only odd things are ones a later
-Bifrost could have added, and the module asks for something this build doesn't have, the module is
-incompatible rather than broken (see "What a module requires"), and otherwise the first odd thing
-is named as the table below says.
+doesn't know is only a mistake once everything else has been looked at, and so are more panels,
+permissions, hosts or `requires` entries, or a higher daily cap, than the most given above. The
+whole manifest is read first, and anything malformed in it is refused by name. If the only odd
+things are ones a later Bifrost could have added, and the module asks for something this build
+doesn't have, the module is incompatible rather than broken (see "What a module requires"), and
+otherwise the first odd thing is named as the table below says.
 
 The framework goes first, so a module built for another version hears that rather than something
 about a key it doesn't know yet. Then come the keys at every level, then the values in the order
@@ -229,8 +229,9 @@ release or tells you to update, as a build only knows the releases before it, wh
 more than it does. The Event log gets one line with the detail each time, every unmet requirement
 in name order as capability@revision with what this build has of it, such as "finder 1.5.0
 incompatible. Requires github@1 (unavailable), slack@3 (available: 2)." or "notes 2.0.0
-incompatible. Asks for calendar-read (unavailable)." The stores never check `requires` when they
-open, so a record a later Bifrost saved stays through a downgrade.
+incompatible. Asks for calendar-read (unavailable)." It names 32 of each at most and then says how
+many more there are. The stores never check `requires` when they open, so a record a later Bifrost
+saved stays through a downgrade.
 
 ### Going back to an older Bifrost
 
@@ -363,7 +364,9 @@ either installed on one complete version or not installed at all, and the next s
 whatever was left over.
 
 Anything Heimdall still keeps for the id, left from a Remove that didn't finish, is forgotten
-before the question, so a new install asks for everything and starts with empty storage. One
+before the question, so a new install asks for everything and starts with empty storage. The
+exception is storage when `installed.json` or `dev-modules.json` was damaged and opened empty
+(`docs/behaviour/stores.md`), as what's kept could be this very module's. One
 install, update or going back of a module runs at a time, and a second one is called off with
 nothing to say.
 
@@ -373,6 +376,7 @@ nothing to say.
 | The tag names another version than the manifest | The release tag \<tag\> doesn't match the module's version, \<version\>. |
 | An installed module has the id, or comes from the same repo, whatever its case | A module with the id \<id\> is already installed. |
 | A dev module has the id, even with Developer mode off | A module with the id \<id\> is already loaded. |
+| `dev-modules.json` can't be read, so Bifrost can't tell which ids it has, which is refused before anything's asked | Bifrost can't read its list of loaded modules, so it can't add a new one. |
 | You said Don't install, or closed Heimdall's panel | This module wasn't installed, as you didn't allow it. |
 | The files couldn't be written or didn't read back, the record didn't save, or `installed.json` is one Bifrost never saves over, such as a later version's, which is refused before anything's asked | Bifrost couldn't save this module's files. |
 
@@ -553,6 +557,8 @@ button: one of the refusals in "The manifest", or one of these.
 | Another listed module has the id, or an installed one does | A module with the id \<id\> is already loaded. |
 | You answered Don't allow when Load asked | This module didn't load, as its permissions were denied. |
 | The folder has gone | Bifrost couldn't find this module's folder. |
+| `installed.json` can't be saved, such as a later version's, so Bifrost can't tell which ids are installed | Bifrost can't read its list of installed modules, so it can't load a new one. |
+| `dev-modules.json` can't be read, so Bifrost can't tell which ids it has | Bifrost can't read its list of loaded modules, so it can't add a new one. |
 
 A module that asks for no permissions starts at once. One that asks for at least one shows the
 approval in Heimdall's panel first (see "Permissions and the approval"), and the module only joins
@@ -756,7 +762,7 @@ A module hears four signals on protocol 2's signal line, each as `{"name": …, 
   whose messages have changed or whose pending read has ended, and with `"chosen": true` or
   `"connection": true` when what it can read has changed (see "The update signal").
 
-### Events and text fields
+### Buttons, events and text fields
 
 A click or a choice goes back to the module as an event for the handler the module gave the block:
 a Button's `onPress` with no value, a Segmented or Select's `onChange` with the option's value, a
@@ -764,6 +770,12 @@ TextField's `onChange` with its text and `onSubmit` with its text on Return. Eve
 they happened, and only while the module runs with no notice. One that can't go, because 64 lines
 are already waiting for the host or the line would be over the host's cap, is dropped rather than
 end the host.
+
+A Button shows the words inside it and its icon, and its `label` only names it for accessibility.
+One with no words inside and no icon this version can draw would be blank, so it shows its `label`
+instead. Text that draws as nothing, such as a space or a zero-width joiner, counts as no words, as
+it does in a module's name, and an icon name this version doesn't know counts as no icon. One with
+no label either stays blank.
 
 A text field owns its text while it has the focus, so a slow round trip through the module can't
 lose a key press or put two in the wrong order (`FieldValueRule`).
@@ -907,7 +919,7 @@ buttons are Not now and Allow. The intro line depends on why it shows:
 | Update | You're on \<current\>. Here's what the release says is new: (then the notes, and "It asks for nothing new." or the line above) | The new ones, listed first |
 | You turn a permission back on in Settings | You turned the marked permission back on in Settings, so it needs your Allow again. | That permission |
 | A start, when Bifrost now knows a permission it asked for | This version of Bifrost can give \<name\> something it asked for before. It runs without these until you allow them, and Not now leaves them off. You can change any of them later in Settings > Modules. With one permission it ends "It runs without it until you allow it, and Not now leaves it off. You can change it later in Settings > Modules." | Nothing, as the list is only what's unanswered |
-| A start with nothing allowed on record | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without") | Nothing, for the same reason |
+| A start with no answer on record that Bifrost can trust, whether you allowed or turned off anything | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without") | Nothing, for the same reason |
 
 Two permissions get a line of Bifrost's own under the author's reason (user decisions, 2026-12-09
 and 2026-12-10). Under `slack-read`, when an Allow would give it to a module with no channels chosen
@@ -923,7 +935,9 @@ puts the channel picker up straight after it (see "The channel picker").
 One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every one
 of them No, apart from what a start asked and you never saw, and cancels a Discuss request. Turning
 a permission off in Settings > Modules works at once, and turning it back on shows an approval, so
-the switch only reads On once you've allowed it.
+the switch only reads On once you've allowed it. Turning `llm-jobs` back on gives the cap and model
+that approval shows, so a higher cap or another model you'd picked before goes, as it does with any
+Allow that gives `llm-jobs` afresh, and a lower cap stays.
 
 Bifrost deletes the module's stamp before it saves anything you take away (`module-grants` in
 `docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,
@@ -954,6 +968,8 @@ turned off, and its buttons are Not now and Allow:
 - Closing the panel while the question waits behind another, quitting, Remove, or a Reload, an
   update or a Go back that asks for itself takes it away unanswered, so a later start asks again if
   there's still something to ask.
+- An Allow in one of those answers for the start too, even when the start asked while it was already
+  up, so nothing's left asking for what you've just allowed.
 
 A higher job cap or a new link host isn't asked about at a start, as only a new version of the
 module brings one and that asks for itself. A module on sample data isn't asked about until it uses
@@ -1007,6 +1023,16 @@ before any of that.
 - An optional arg can be left out, but `null` doesn't count as leaving it out, so a notification's
   `body`, a job's `input` or `json`, a Discuss request's `cards` or Slack's `limit` sent as `null`
   is `bad-input`. Only `storage.set` takes `null`, as its `value`, to remove the key.
+- One run's storage calls are handled one at a time, in the order the module made them. So the last
+  of several quick saves is the one that stays, and a `storage.get` sees every set and remove the
+  module made before it, whether or not it waited for them. A module can only count on that for
+  storage. Every other call runs beside the rest, so a slow job or Slack read never holds up a save,
+  a save never holds up a notification, and two of them sent together can be handled in either
+  order, such as two notifications, two jobs or two Discuss requests. A module that needs one to
+  come after another waits for the first one's answer. Only the handling waits its turn, so a module
+  that's slow to read its answers still has every save it's sent stored, and the answers go out
+  behind them in the same order. When the module stops, the storage calls still waiting their turn
+  are dropped with every other call that hasn't been handled yet.
 - The answer to every call but `storage.get` goes through the secret filter on the way out, so a
   token in a session name, a job's answer or anywhere else reaches the module as `***`. Every text
   and key in it is cleaned of hidden characters first, all but tab and LF, so a module that shows

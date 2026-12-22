@@ -348,6 +348,12 @@
       "name": "an optional llm-jobs-auto with no llm-jobs",
       "permissions": [{ "id": "llm-jobs-auto", "reason": "To help.", "optional": true }],
       "refusal": "badPermissions"
+    },
+    {
+      "name": "one it needs that isn't known, then one with no reason",
+      "permissions": [{ "id": "calendar-read", "reason": "To help." }, { "id": "notify" }],
+      "refusal": "unknownPermission",
+      "shown": "calendar-read"
     }
   ],
   "readingBase": { "framework": 1, "id": "notes", "name": "Notes", "version": "2.0.0",
@@ -601,6 +607,472 @@
       "reads": "refused",
       "refusal": "unknownKey",
       "shown": "theme"
+    },
+    {
+      "name": "nine panels, nothing required",
+      "fields": {
+        "panels": [
+          { "id": "p1", "title": "P1" }, { "id": "p2", "title": "P2" },
+          { "id": "p3", "title": "P3" }, { "id": "p4", "title": "P4" },
+          { "id": "p5", "title": "P5" }, { "id": "p6", "title": "P6" },
+          { "id": "p7", "title": "P7" }, { "id": "p8", "title": "P8" },
+          { "id": "p9", "title": "P9" }
+        ]
+      },
+      "reads": "refused",
+      "refusal": "badPanels"
+    },
+    {
+      "name": "nine panels, requires met",
+      "fields": {
+        "panels": [
+          { "id": "p1", "title": "P1" }, { "id": "p2", "title": "P2" },
+          { "id": "p3", "title": "P3" }, { "id": "p4", "title": "P4" },
+          { "id": "p5", "title": "P5" }, { "id": "p6", "title": "P6" },
+          { "id": "p7", "title": "P7" }, { "id": "p8", "title": "P8" },
+          { "id": "p9", "title": "P9" }
+        ],
+        "requires": {"storage": 1}
+      },
+      "reads": "refused",
+      "refusal": "badPanels"
+    },
+    {
+      "name": "nine panels, requires unmet",
+      "fields": {
+        "panels": [
+          { "id": "p1", "title": "P1" }, { "id": "p2", "title": "P2" },
+          { "id": "p3", "title": "P3" }, { "id": "p4", "title": "P4" },
+          { "id": "p5", "title": "P5" }, { "id": "p6", "title": "P6" },
+          { "id": "p7", "title": "P7" }, { "id": "p8", "title": "P8" },
+          { "id": "p9", "title": "P9" }
+        ],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "badPanels",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "nine panels and a panel twice, requires unmet",
+      "fields": {
+        "panels": [
+          { "id": "p1", "title": "P1" }, { "id": "p2", "title": "P2" },
+          { "id": "p3", "title": "P3" }, { "id": "p4", "title": "P4" },
+          { "id": "p5", "title": "P5" }, { "id": "p6", "title": "P6" },
+          { "id": "p7", "title": "P7" }, { "id": "p8", "title": "P8" },
+          { "id": "p1", "title": "Again" }
+        ],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "badPanels"
+    },
+    {
+      "name": "33 optional permissions, nothing required",
+      "fields": {
+        "permissions": [
+          { "id": "later-1", "reason": "Yes.", "optional": true },
+          { "id": "later-2", "reason": "Yes.", "optional": true },
+          { "id": "later-3", "reason": "Yes.", "optional": true },
+          { "id": "later-4", "reason": "Yes.", "optional": true },
+          { "id": "later-5", "reason": "Yes.", "optional": true },
+          { "id": "later-6", "reason": "Yes.", "optional": true },
+          { "id": "later-7", "reason": "Yes.", "optional": true },
+          { "id": "later-8", "reason": "Yes.", "optional": true },
+          { "id": "later-9", "reason": "Yes.", "optional": true },
+          { "id": "later-10", "reason": "Yes.", "optional": true },
+          { "id": "later-11", "reason": "Yes.", "optional": true },
+          { "id": "later-12", "reason": "Yes.", "optional": true },
+          { "id": "later-13", "reason": "Yes.", "optional": true },
+          { "id": "later-14", "reason": "Yes.", "optional": true },
+          { "id": "later-15", "reason": "Yes.", "optional": true },
+          { "id": "later-16", "reason": "Yes.", "optional": true },
+          { "id": "later-17", "reason": "Yes.", "optional": true },
+          { "id": "later-18", "reason": "Yes.", "optional": true },
+          { "id": "later-19", "reason": "Yes.", "optional": true },
+          { "id": "later-20", "reason": "Yes.", "optional": true },
+          { "id": "later-21", "reason": "Yes.", "optional": true },
+          { "id": "later-22", "reason": "Yes.", "optional": true },
+          { "id": "later-23", "reason": "Yes.", "optional": true },
+          { "id": "later-24", "reason": "Yes.", "optional": true },
+          { "id": "later-25", "reason": "Yes.", "optional": true },
+          { "id": "later-26", "reason": "Yes.", "optional": true },
+          { "id": "later-27", "reason": "Yes.", "optional": true },
+          { "id": "later-28", "reason": "Yes.", "optional": true },
+          { "id": "later-29", "reason": "Yes.", "optional": true },
+          { "id": "later-30", "reason": "Yes.", "optional": true },
+          { "id": "later-31", "reason": "Yes.", "optional": true },
+          { "id": "later-32", "reason": "Yes.", "optional": true },
+          { "id": "later-33", "reason": "Yes.", "optional": true }
+        ]
+      },
+      "reads": "refused",
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "33 optional permissions, requires met",
+      "fields": {
+        "permissions": [
+          { "id": "later-1", "reason": "Yes.", "optional": true },
+          { "id": "later-2", "reason": "Yes.", "optional": true },
+          { "id": "later-3", "reason": "Yes.", "optional": true },
+          { "id": "later-4", "reason": "Yes.", "optional": true },
+          { "id": "later-5", "reason": "Yes.", "optional": true },
+          { "id": "later-6", "reason": "Yes.", "optional": true },
+          { "id": "later-7", "reason": "Yes.", "optional": true },
+          { "id": "later-8", "reason": "Yes.", "optional": true },
+          { "id": "later-9", "reason": "Yes.", "optional": true },
+          { "id": "later-10", "reason": "Yes.", "optional": true },
+          { "id": "later-11", "reason": "Yes.", "optional": true },
+          { "id": "later-12", "reason": "Yes.", "optional": true },
+          { "id": "later-13", "reason": "Yes.", "optional": true },
+          { "id": "later-14", "reason": "Yes.", "optional": true },
+          { "id": "later-15", "reason": "Yes.", "optional": true },
+          { "id": "later-16", "reason": "Yes.", "optional": true },
+          { "id": "later-17", "reason": "Yes.", "optional": true },
+          { "id": "later-18", "reason": "Yes.", "optional": true },
+          { "id": "later-19", "reason": "Yes.", "optional": true },
+          { "id": "later-20", "reason": "Yes.", "optional": true },
+          { "id": "later-21", "reason": "Yes.", "optional": true },
+          { "id": "later-22", "reason": "Yes.", "optional": true },
+          { "id": "later-23", "reason": "Yes.", "optional": true },
+          { "id": "later-24", "reason": "Yes.", "optional": true },
+          { "id": "later-25", "reason": "Yes.", "optional": true },
+          { "id": "later-26", "reason": "Yes.", "optional": true },
+          { "id": "later-27", "reason": "Yes.", "optional": true },
+          { "id": "later-28", "reason": "Yes.", "optional": true },
+          { "id": "later-29", "reason": "Yes.", "optional": true },
+          { "id": "later-30", "reason": "Yes.", "optional": true },
+          { "id": "later-31", "reason": "Yes.", "optional": true },
+          { "id": "later-32", "reason": "Yes.", "optional": true },
+          { "id": "later-33", "reason": "Yes.", "optional": true }
+        ],
+        "requires": {"storage": 1}
+      },
+      "reads": "refused",
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "33 optional permissions, requires unmet",
+      "fields": {
+        "permissions": [
+          { "id": "later-1", "reason": "Yes.", "optional": true },
+          { "id": "later-2", "reason": "Yes.", "optional": true },
+          { "id": "later-3", "reason": "Yes.", "optional": true },
+          { "id": "later-4", "reason": "Yes.", "optional": true },
+          { "id": "later-5", "reason": "Yes.", "optional": true },
+          { "id": "later-6", "reason": "Yes.", "optional": true },
+          { "id": "later-7", "reason": "Yes.", "optional": true },
+          { "id": "later-8", "reason": "Yes.", "optional": true },
+          { "id": "later-9", "reason": "Yes.", "optional": true },
+          { "id": "later-10", "reason": "Yes.", "optional": true },
+          { "id": "later-11", "reason": "Yes.", "optional": true },
+          { "id": "later-12", "reason": "Yes.", "optional": true },
+          { "id": "later-13", "reason": "Yes.", "optional": true },
+          { "id": "later-14", "reason": "Yes.", "optional": true },
+          { "id": "later-15", "reason": "Yes.", "optional": true },
+          { "id": "later-16", "reason": "Yes.", "optional": true },
+          { "id": "later-17", "reason": "Yes.", "optional": true },
+          { "id": "later-18", "reason": "Yes.", "optional": true },
+          { "id": "later-19", "reason": "Yes.", "optional": true },
+          { "id": "later-20", "reason": "Yes.", "optional": true },
+          { "id": "later-21", "reason": "Yes.", "optional": true },
+          { "id": "later-22", "reason": "Yes.", "optional": true },
+          { "id": "later-23", "reason": "Yes.", "optional": true },
+          { "id": "later-24", "reason": "Yes.", "optional": true },
+          { "id": "later-25", "reason": "Yes.", "optional": true },
+          { "id": "later-26", "reason": "Yes.", "optional": true },
+          { "id": "later-27", "reason": "Yes.", "optional": true },
+          { "id": "later-28", "reason": "Yes.", "optional": true },
+          { "id": "later-29", "reason": "Yes.", "optional": true },
+          { "id": "later-30", "reason": "Yes.", "optional": true },
+          { "id": "later-31", "reason": "Yes.", "optional": true },
+          { "id": "later-32", "reason": "Yes.", "optional": true },
+          { "id": "later-33", "reason": "Yes.", "optional": true }
+        ],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "badPermissions",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "33 optional permissions and one with no reason, requires unmet",
+      "fields": {
+        "permissions": [
+          { "id": "later-1", "reason": "Yes.", "optional": true },
+          { "id": "later-2", "reason": "Yes.", "optional": true },
+          { "id": "later-3", "reason": "Yes.", "optional": true },
+          { "id": "later-4", "reason": "Yes.", "optional": true },
+          { "id": "later-5", "reason": "Yes.", "optional": true },
+          { "id": "later-6", "reason": "Yes.", "optional": true },
+          { "id": "later-7", "reason": "Yes.", "optional": true },
+          { "id": "later-8", "reason": "Yes.", "optional": true },
+          { "id": "later-9", "reason": "Yes.", "optional": true },
+          { "id": "later-10", "reason": "Yes.", "optional": true },
+          { "id": "later-11", "reason": "Yes.", "optional": true },
+          { "id": "later-12", "reason": "Yes.", "optional": true },
+          { "id": "later-13", "reason": "Yes.", "optional": true },
+          { "id": "later-14", "reason": "Yes.", "optional": true },
+          { "id": "later-15", "reason": "Yes.", "optional": true },
+          { "id": "later-16", "reason": "Yes.", "optional": true },
+          { "id": "later-17", "reason": "Yes.", "optional": true },
+          { "id": "later-18", "reason": "Yes.", "optional": true },
+          { "id": "later-19", "reason": "Yes.", "optional": true },
+          { "id": "later-20", "reason": "Yes.", "optional": true },
+          { "id": "later-21", "reason": "Yes.", "optional": true },
+          { "id": "later-22", "reason": "Yes.", "optional": true },
+          { "id": "later-23", "reason": "Yes.", "optional": true },
+          { "id": "later-24", "reason": "Yes.", "optional": true },
+          { "id": "later-25", "reason": "Yes.", "optional": true },
+          { "id": "later-26", "reason": "Yes.", "optional": true },
+          { "id": "later-27", "reason": "Yes.", "optional": true },
+          { "id": "later-28", "reason": "Yes.", "optional": true },
+          { "id": "later-29", "reason": "Yes.", "optional": true },
+          { "id": "later-30", "reason": "Yes.", "optional": true },
+          { "id": "later-31", "reason": "Yes.", "optional": true },
+          { "id": "later-32", "reason": "Yes.", "optional": true }, { "id": "later-33" }
+        ],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "33 permissions it needs, nothing required",
+      "fields": {
+        "permissions": [
+          { "id": "later-1", "reason": "Yes." }, { "id": "later-2", "reason": "Yes." },
+          { "id": "later-3", "reason": "Yes." }, { "id": "later-4", "reason": "Yes." },
+          { "id": "later-5", "reason": "Yes." }, { "id": "later-6", "reason": "Yes." },
+          { "id": "later-7", "reason": "Yes." }, { "id": "later-8", "reason": "Yes." },
+          { "id": "later-9", "reason": "Yes." }, { "id": "later-10", "reason": "Yes." },
+          { "id": "later-11", "reason": "Yes." }, { "id": "later-12", "reason": "Yes." },
+          { "id": "later-13", "reason": "Yes." }, { "id": "later-14", "reason": "Yes." },
+          { "id": "later-15", "reason": "Yes." }, { "id": "later-16", "reason": "Yes." },
+          { "id": "later-17", "reason": "Yes." }, { "id": "later-18", "reason": "Yes." },
+          { "id": "later-19", "reason": "Yes." }, { "id": "later-20", "reason": "Yes." },
+          { "id": "later-21", "reason": "Yes." }, { "id": "later-22", "reason": "Yes." },
+          { "id": "later-23", "reason": "Yes." }, { "id": "later-24", "reason": "Yes." },
+          { "id": "later-25", "reason": "Yes." }, { "id": "later-26", "reason": "Yes." },
+          { "id": "later-27", "reason": "Yes." }, { "id": "later-28", "reason": "Yes." },
+          { "id": "later-29", "reason": "Yes." }, { "id": "later-30", "reason": "Yes." },
+          { "id": "later-31", "reason": "Yes." }, { "id": "later-32", "reason": "Yes." },
+          { "id": "later-33", "reason": "Yes." }
+        ]
+      },
+      "reads": "incompatible",
+      "refusal": "badPermissions",
+      "logLine": [
+        "notes 2.0.0 incompatible. Asks for later-1 (unavailable), ",
+        "later-2 (unavailable), later-3 (unavailable), later-4 (unavailable), ",
+        "later-5 (unavailable), later-6 (unavailable), later-7 (unavailable), ",
+        "later-8 (unavailable), later-9 (unavailable), later-10 (unavailable), ",
+        "later-11 (unavailable), later-12 (unavailable), later-13 (unavailable), ",
+        "later-14 (unavailable), later-15 (unavailable), later-16 (unavailable), ",
+        "later-17 (unavailable), later-18 (unavailable), later-19 (unavailable), ",
+        "later-20 (unavailable), later-21 (unavailable), later-22 (unavailable), ",
+        "later-23 (unavailable), later-24 (unavailable), later-25 (unavailable), ",
+        "later-26 (unavailable), later-27 (unavailable), later-28 (unavailable), ",
+        "later-29 (unavailable), later-30 (unavailable), later-31 (unavailable), ",
+        "later-32 (unavailable) and 1 more."
+      ]
+    },
+    {
+      "name": "eleven hosts, nothing required",
+      "fields": {
+        "permissions": [
+          { "id": "open-links", "reason": "To help.",
+            "hosts": [
+              "h1.example.com", "h2.example.com", "h3.example.com", "h4.example.com",
+              "h5.example.com", "h6.example.com", "h7.example.com", "h8.example.com",
+              "h9.example.com", "h10.example.com", "h11.example.com"
+            ] }
+        ]
+      },
+      "reads": "refused",
+      "refusal": "badHosts"
+    },
+    {
+      "name": "eleven hosts, requires met",
+      "fields": {
+        "permissions": [
+          { "id": "open-links", "reason": "To help.",
+            "hosts": [
+              "h1.example.com", "h2.example.com", "h3.example.com", "h4.example.com",
+              "h5.example.com", "h6.example.com", "h7.example.com", "h8.example.com",
+              "h9.example.com", "h10.example.com", "h11.example.com"
+            ] }
+        ],
+        "requires": {"storage": 1}
+      },
+      "reads": "refused",
+      "refusal": "badHosts"
+    },
+    {
+      "name": "eleven hosts, requires unmet",
+      "fields": {
+        "permissions": [
+          { "id": "open-links", "reason": "To help.",
+            "hosts": [
+              "h1.example.com", "h2.example.com", "h3.example.com", "h4.example.com",
+              "h5.example.com", "h6.example.com", "h7.example.com", "h8.example.com",
+              "h9.example.com", "h10.example.com", "h11.example.com"
+            ] }
+        ],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "badHosts",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "eleven hosts and a host twice, requires unmet",
+      "fields": {
+        "permissions": [
+          { "id": "open-links", "reason": "To help.",
+            "hosts": [
+              "h1.example.com", "h2.example.com", "h3.example.com", "h4.example.com",
+              "h5.example.com", "h6.example.com", "h7.example.com", "h8.example.com",
+              "h9.example.com", "h10.example.com", "h1.example.com"
+            ] }
+        ],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "badHosts"
+    },
+    {
+      "name": "a daily cap of 501, nothing required",
+      "fields": {
+        "suggests": {"dailyCap": 501}
+      },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "a daily cap of 501, requires met",
+      "fields": {
+        "suggests": {"dailyCap": 501},
+        "requires": {"storage": 1}
+      },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "a daily cap of 501, requires unmet",
+      "fields": {
+        "suggests": {"dailyCap": 501},
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "badSuggests",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "a daily cap of 501 and a model that is a number, requires unmet",
+      "fields": {
+        "suggests": {"dailyCap": 501, "model": 1},
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "a daily cap past any whole number, requires unmet",
+      "fields": {
+        "suggests": {"dailyCap": 1e300},
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "badSuggests",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "a daily cap of 501.5, requires unmet",
+      "fields": {
+        "suggests": {"dailyCap": 501.5},
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "33 capabilities required, 32 of them unmet",
+      "fields": {
+        "requires": {
+          "storage": 1, "later-01": 1, "later-02": 1, "later-03": 1, "later-04": 1,
+          "later-05": 1, "later-06": 1, "later-07": 1, "later-08": 1, "later-09": 1,
+          "later-10": 1, "later-11": 1, "later-12": 1, "later-13": 1, "later-14": 1,
+          "later-15": 1, "later-16": 1, "later-17": 1, "later-18": 1, "later-19": 1,
+          "later-20": 1, "later-21": 1, "later-22": 1, "later-23": 1, "later-24": 1,
+          "later-25": 1, "later-26": 1, "later-27": 1, "later-28": 1, "later-29": 1,
+          "later-30": 1, "later-31": 1, "later-32": 1
+        }
+      },
+      "reads": "incompatible",
+      "refusal": "tooManyRequires",
+      "logLine": [
+        "notes 2.0.0 incompatible. Requires later-01@1 (unavailable), ",
+        "later-02@1 (unavailable), later-03@1 (unavailable), later-04@1 (unavailable), ",
+        "later-05@1 (unavailable), later-06@1 (unavailable), later-07@1 (unavailable), ",
+        "later-08@1 (unavailable), later-09@1 (unavailable), later-10@1 (unavailable), ",
+        "later-11@1 (unavailable), later-12@1 (unavailable), later-13@1 (unavailable), ",
+        "later-14@1 (unavailable), later-15@1 (unavailable), later-16@1 (unavailable), ",
+        "later-17@1 (unavailable), later-18@1 (unavailable), later-19@1 (unavailable), ",
+        "later-20@1 (unavailable), later-21@1 (unavailable), later-22@1 (unavailable), ",
+        "later-23@1 (unavailable), later-24@1 (unavailable), later-25@1 (unavailable), ",
+        "later-26@1 (unavailable), later-27@1 (unavailable), later-28@1 (unavailable), ",
+        "later-29@1 (unavailable), later-30@1 (unavailable), later-31@1 (unavailable), ",
+        "later-32@1 (unavailable)."
+      ]
+    },
+    {
+      "name": "35 capabilities required, none of them met",
+      "fields": {
+        "requires": {
+          "later-01": 1, "later-02": 1, "later-03": 1, "later-04": 1, "later-05": 1,
+          "later-06": 1, "later-07": 1, "later-08": 1, "later-09": 1, "later-10": 1,
+          "later-11": 1, "later-12": 1, "later-13": 1, "later-14": 1, "later-15": 1,
+          "later-16": 1, "later-17": 1, "later-18": 1, "later-19": 1, "later-20": 1,
+          "later-21": 1, "later-22": 1, "later-23": 1, "later-24": 1, "later-25": 1,
+          "later-26": 1, "later-27": 1, "later-28": 1, "later-29": 1, "later-30": 1,
+          "later-31": 1, "later-32": 1, "later-33": 1, "later-34": 1, "later-35": 1
+        }
+      },
+      "reads": "incompatible",
+      "refusal": "tooManyRequires",
+      "logLine": [
+        "notes 2.0.0 incompatible. Requires later-01@1 (unavailable), ",
+        "later-02@1 (unavailable), later-03@1 (unavailable), later-04@1 (unavailable), ",
+        "later-05@1 (unavailable), later-06@1 (unavailable), later-07@1 (unavailable), ",
+        "later-08@1 (unavailable), later-09@1 (unavailable), later-10@1 (unavailable), ",
+        "later-11@1 (unavailable), later-12@1 (unavailable), later-13@1 (unavailable), ",
+        "later-14@1 (unavailable), later-15@1 (unavailable), later-16@1 (unavailable), ",
+        "later-17@1 (unavailable), later-18@1 (unavailable), later-19@1 (unavailable), ",
+        "later-20@1 (unavailable), later-21@1 (unavailable), later-22@1 (unavailable), ",
+        "later-23@1 (unavailable), later-24@1 (unavailable), later-25@1 (unavailable), ",
+        "later-26@1 (unavailable), later-27@1 (unavailable), later-28@1 (unavailable), ",
+        "later-29@1 (unavailable), later-30@1 (unavailable), later-31@1 (unavailable), ",
+        "later-32@1 (unavailable) and 3 more."
+      ]
+    },
+    {
+      "name": "33 capabilities required, one at revision 0",
+      "fields": {
+        "requires": {
+          "storage": 1, "later-01": 1, "later-02": 1, "later-03": 1, "later-04": 1,
+          "later-05": 1, "later-06": 1, "later-07": 1, "later-08": 1, "later-09": 1,
+          "later-10": 1, "later-11": 1, "later-12": 1, "later-13": 1, "later-14": 1,
+          "later-15": 1, "later-16": 1, "later-17": 1, "later-18": 1, "later-19": 1,
+          "later-20": 1, "later-21": 1, "later-22": 1, "later-23": 1, "later-24": 1,
+          "later-25": 1, "later-26": 1, "later-27": 1, "later-28": 1, "later-29": 1,
+          "later-30": 1, "later-31": 1, "later-32": 0
+        }
+      },
+      "reads": "refused",
+      "refusal": "tooManyRequires"
     }
   ]
 }
