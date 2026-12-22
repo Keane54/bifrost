@@ -33,6 +33,30 @@ workflow installs exactly what's in it. The module's own README covers its comma
 Bifrost and releasing, and Bifrost's module guide, `docs/writing-modules.md` in the Bifrost repo,
 covers the rest.
 
+## Installing with no network
+
+The first `pnpm install` on a machine needs the network. After that the module installs without it,
+as long as its `pnpm-lock.yaml` hasn't changed:
+
+```sh
+pnpm install --offline --frozen-lockfile
+```
+
+That uses the packages in pnpm's store and pnpm's own record that it has checked the lockfile, so
+if you clear pnpm's store or cache you'll need to go online once more. `pnpm test` and `pnpm build`
+don't need the network once it's installed.
+
+Don't count on that for a brand-new module. It has no lockfile yet, so pnpm needs the registry's
+details for everything it might pick, starting with the pnpm version the module pins, and stops with
+"Failed to resolve pnpm" when it hasn't got them. Run the first install before you go offline.
+
+pnpm also waits a day before it installs a newly published version of anything, so a framework
+version published today can't be installed for 24 hours, and pnpm stops with
+`ERR_PNPM_NO_MATURE_MATCHING_VERSION`. `pnpm create` picks a version that's old enough when there is
+one, so this mostly happens if you ask for the newest by number. Waiting is the way round it.
+
+## What it pins
+
 The new module pins `@bifrost-modules/module-framework` at this package's own version, so it starts
 on the framework it was released with, and pins React, Vite, Vitest, TypeScript and Biome exactly
 too.
