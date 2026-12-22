@@ -44,7 +44,14 @@ import {
 import { hostInventory } from './generated/index.ts'
 import { checkCall, isUsableLocale, isWellFormed, prelude } from './host.ts'
 import type { PlayedHost } from './inventory.ts'
-import { answerHost, incompatibleLine, playedHost, unknownTo, unmetOf } from './inventory.ts'
+import {
+  answerHost,
+  incompatibleLine,
+  neverSent,
+  playedHost,
+  unknownTo,
+  unmetOf,
+} from './inventory.ts'
 import type { Shown, ShownNode } from './replay.ts'
 import { replay } from './replay.ts'
 import type { Answer, AnswerContext } from './sample.ts'
@@ -200,7 +207,8 @@ export interface ModuleRun {
   edit(field: ShownNode, text: string): void
   /**
    * Sends one of Bifrost's signals, such as `run.signal('refresh', null)` for the user pressing
-   * Refresh or `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that's landed.
+   * Refresh or `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that's landed. It
+   * throws for one that came later than the Bifrost you're playing.
    *
    * `run.signal('panels', [])` is the module's last panel closing, which ends the run as it ends
    * the module in Bifrost: the module isn't told, its timers and waiting calls are dropped, nothing
@@ -558,6 +566,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     },
     signal(name, value) {
       running()
+      const never = neverSent(host, name, value)
+      if (never !== null) throw new Error(never)
       if (name === 'panels' && Array.isArray(value) && value.length === 0) ended = true
       deliver(() => hooks?.signal(name, JSON.stringify(value)))
     },

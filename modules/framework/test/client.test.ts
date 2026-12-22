@@ -1016,8 +1016,9 @@ test('limitsSaysHowMuchOneSetTakes', async () => {
 })
 
 // The guide's thread, word for word, against what Bifrost does: a thread waits its turn, an update
-// says its read has ended, and nothing's asked again once it's there.
-test('theGuidesThreadFillsInOnItsUpdate', async () => {
+// says its read has ended, and nothing's asked again once it's there. Bifrost can drop that update
+// and never sends it again, so the thread has to fill in without one too.
+test('theGuidesThreadFillsInWithItsUpdateOrWithoutIt', async () => {
   const path = join(import.meta.dirname, '..', 'guides', 'slack.md')
   const sample = /```tsx\n(function Thread\b[\s\S]*?)\n```/.exec(readFileSync(path, 'utf8'))?.[1]
   assert.ok(sample)
@@ -1046,7 +1047,6 @@ test('theGuidesThreadFillsInOnItsUpdate', async () => {
     })
     await run.settle()
     run.find('Loading', 'Waiting for Slack')
-    await run.advance(600_000)
     assert.equal(run.calls.length, 1)
     return run
   }
@@ -1061,14 +1061,32 @@ test('theGuidesThreadFillsInOnItsUpdate', async () => {
   await updated(run)
   run.find('Text', 'The reply')
   await updated(run)
+  await run.advance(600_000)
   assert.equal(run.calls.length, 3)
 
-  // A read that failed ends in an update as well, and the next ask says why.
+  // With every update lost it asks once a minute, and stops once the thread's there.
+  pending = true
+  const unheard = await start()
+  await unheard.advance(59_000)
+  assert.equal(unheard.calls.length, 1)
+  await unheard.advance(121_000)
+  assert.equal(unheard.calls.length, 4)
+  unheard.find('Loading', 'Waiting for Slack')
+  pending = false
+  await unheard.advance(60_000)
+  unheard.find('Text', 'The reply')
+  await unheard.advance(600_000)
+  assert.equal(unheard.calls.length, 5)
+
+  // A read that failed ends in an update as well, and the next ask says why. After that it's the
+  // user's Refresh, as asking again would keep a failing Slack busy.
   pending = true
   const failed = await start()
   failing = true
   await updated(failed)
   failed.find('ErrorLine', "Couldn't read this thread (call-failed).")
+  await failed.advance(600_000)
+  assert.equal(failed.calls.length, 2)
 })
 
 // The guide's own sample, word for word, as the last one kept showing a refusal that had passed.
@@ -1811,6 +1829,91 @@ test('slackConnectingOrGoingWakesAStoppedHook', async t => {
   )
   assert.deepEqual(asked(), [4, 4, 3])
   assert.deepEqual([slack().error, list().error], [null, null])
+})
+
+// What this client makes of a signal from a later Bifrost. Once it's built into somebody's module
+// it can't be changed, so anything it doesn't know has to do no more than what's here.
+describe('aLaterBifrostsSignalsDoNoHarm', () => {
+  test('oneItHasNeverHeardOfReachesNobody', t => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const heard: string[] = []
+    for (const name of ['refresh', 'panels', 'focus', 'update'] as const) {
+      t.onTestFinished(onSignal(name, () => heard.push(name)))
+    }
+    for (const name of ['closing', 'slackPosted', '__proto__', 'constructor', '']) {
+      for (const value of [null, 'main', ['main'], { slack: [channel] }]) signal(name, value)
+    }
+    assert.deepEqual([heard, errors.mock.calls], [[], []])
+  })
+
+  // One that trips over a key it doesn't know is only heard of in the log.
+  test('aListenerGetsTheValueWholeAndOneThatThrowsStopsNobody', t => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const heard: Json[] = []
+    const strict = onSignal('update', value => {
+      for (const key of Object.keys(value as object)) {
+        if (!['slack', 'connection', 'chosen'].includes(key)) throw new Error(`What's ${key}?`)
+      }
+    })
+    const other = onSignal('update', value => heard.push(value))
+    t.onTestFinished(() => {
+      strict()
+      other()
+    })
+    const later = { slack: [channel], users: ['U0USERE01'] }
+    signal('update', later)
+    assert.deepEqual(heard, [later])
+    assert.equal(errors.mock.calls.length, 1)
+  })
+
+  // The calls each one costs, as slack.history, slack.channels and slack.user, whose name is still
+  // to come, as one that's known is never asked for again. Today's Bifrost always names a channel,
+  // so an update that names none and doesn't say what the module can read has changed is about a
+  // key these hooks don't know, and costs nothing.
+  const cases: [string, string, Json, [number, number, number]][] = [
+    ['a signal it has never heard of', 'slackPosted', { channel }, [0, 0, 0]],
+    ["today's update", 'update', { slack: [channel] }, [1, 1, 1]],
+    ["today's update for another channel", 'update', { slack: [otherChannel] }, [0, 1, 1]],
+    ['a change of channels', 'update', { slack: [], chosen: true }, [0, 1, 1]],
+    ['a change of connection', 'update', { slack: [], connection: true }, [0, 1, 1]],
+    ['an update with a key more', 'update', { slack: [channel], users: [] }, [1, 1, 1]],
+    ['an update with another chosen', 'update', { slack: [], chosen: 'later' }, [0, 0, 0]],
+    ['an update about something else', 'update', { slack: [], github: ['a/b'] }, [0, 0, 0]],
+    ['an update with no slack', 'update', { github: ['a/b'] }, [0, 0, 0]],
+    ['a refresh with a value', 'refresh', { why: 'later' }, [1, 1, 1]],
+    ['panels of another type', 'panels', { open: ['main'] }, [0, 0, 0]],
+    ['a focus of another type', 'focus', { panel: 'main' }, [0, 0, 0]],
+  ]
+  for (const [what, name, value, extra] of cases) {
+    test(`theHooksGoOnAfter ${what}`, async t => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { calls } = standOrRefuse(args => {
+        if (args.channel !== undefined) return pageOf('First')
+        if (args.id === undefined) return [{ id: channel, name: 'team-chat' }]
+        throw refusal('too-fast', 'Slow down')
+      })
+      const slack = mount(t, () => useSlack(channel))
+      const list = mount(t, () => useSlackChannels())
+      mount(t, () => useSlackUser('U0USERF01'))
+      const read = () => !slack().loading && !list().loading
+      await waitFor(read, 'the first reads')
+      await settle()
+      const asked = () =>
+        ['slack.history', 'slack.channels', 'slack.user'].map(
+          each => calls.filter(([called]) => called === each).length,
+        )
+      const before = asked()
+      signal(name, value)
+      await settle()
+      await waitFor(read, 'the reads after it')
+      assert.deepEqual(
+        asked().map((count, index) => count - before[index]),
+        extra,
+      )
+      assert.equal(textOf(slack().page), 'First')
+      assert.deepEqual([slack().error, list().error, errors.mock.calls], [null, null, []])
+    })
+  }
 })
 
 // Unmounting, or moving to another channel, stops the retry that was waiting, so the old channel

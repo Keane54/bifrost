@@ -1,9 +1,9 @@
 {
   "capability": "ui",
   "title": "Blocks",
-  "doc": ["The building blocks a module draws with, the icons they can name, the signals Bifrost",
-          "sends it and the caps on what it draws. There are no calls and nothing to allow, so it",
-          "has no service."],
+  "doc": ["The building blocks a module draws with, the icons they can name, the signals about",
+          "its panels and the caps on what it draws. There are no calls and nothing to allow, so",
+          "it has no service."],
   "icons": ["check", "x", "copy", "plus", "info", "list", "eye", "activity", "gauge", "puzzle",
             "message-square", "chevron-right"],
   "limits": {
@@ -296,12 +296,7 @@
   "signals": {
     "refresh": "null",
     "panels": { "list": "string" },
-    "focus": "string",
-    "update": {
-      "slack": { "list": "string" },
-      "connection": { "only": true, "optional": true },
-      "chosen": { "only": true, "optional": true }
-    }
+    "focus": "string"
   },
   "signalDocs": {
     "refresh": ["The user pressed Refresh in the panel's title bar."],
@@ -309,9 +304,6 @@
                "included. It comes straight after the module's code runs, and again whenever they",
                "change."],
     "focus": ["The id of a panel that just got the focus, and again when the window comes back",
-              "to it."],
-    "update": ["The module's Slack channels, by id, with something new to read. chosen is there",
-               "when the user has just chosen or unticked them, or turned slack-read on or off,",
-               "and connection when Slack has just connected or gone."]
+              "to it."]
   }
 }

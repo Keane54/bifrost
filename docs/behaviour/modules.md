@@ -1164,7 +1164,8 @@ a sample run, so nothing a sample run calls can reach a real service. `CallLimit
 sample-data.json takes and the host inventory, `HostInventory.current`, are generated from the
 specs too, the inventory with each capability at the revision `wire.lock.json` gives it and its
 spec's limits. What Heimdall sends a module unasked, such as a refresh or a change to Slack's
-channels, is made by `ModuleSignal` alone, and a test holds each one's name and value to `ui.json`.
+channels, is made by `ModuleSignal` alone, and a test holds each one's name and value to the spec
+that has it.
 
 ### Storage
 

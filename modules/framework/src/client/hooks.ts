@@ -80,7 +80,7 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
  * It asks when the component appears, on Refresh, on `reload()` and, with `every`, that many
  * milliseconds after each answer while the component is on screen, 1,000 at the least. Nothing
  * tells a module when sessions, usage or service status change, so they need an `every` to stay
- * right. A `pending` Slack thread doesn't: `update` says it's been read (`inspect guide slack`).
+ * right. A `pending` Slack thread has to be asked for again too, as `inspect guide slack` shows.
  *
  * `value` is null until the first answer. `loading` is true for the first read, a Refresh and a
  * `reload()`, but not a poll, so a panel doesn't blink. A refusal goes in `error` until the next

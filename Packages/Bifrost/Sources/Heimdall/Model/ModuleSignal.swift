@@ -1,8 +1,8 @@
 import BifrostModuleHostCore
 
-// Every signal Bifrost sends a module, with the value each one carries. ui.json lists the same
-// ones for the SDK, and ModuleSignalTests holds these to it, names and values alike, so this is
-// the only place that makes one.
+// Every signal Bifrost sends a module, with the value each one carries. The specs list the same
+// ones for the SDK, each in the capability it's about, and ModuleSignalTests holds these to them,
+// names and values alike, so this is the only place that makes one.
 package enum ModuleSignal: Sendable, Equatable {
     // The title bar's Refresh.
     case refresh
