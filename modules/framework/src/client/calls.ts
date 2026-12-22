@@ -12,7 +12,7 @@ import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
 import type { ModuleClient } from './module-client.ts'
 import type { Host, Support } from './support.ts'
-import { hostFrom, limits, support } from './support.ts'
+import { hostFrom, support, limits as told } from './support.ts'
 
 // The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
 export type {
@@ -50,7 +50,22 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 // that every module together has used the day's cap for all of them. The caps are there for a
 // module to size what it sends; a call past one is refused with bad-input, or storage-full for
 // storage, rather than cut. Text counts UTF-16 units, as a string's length does.
-export { limits, refusalCodes }
+export { refusalCodes }
+
+/**
+ * The caps on what a call sends and a module draws, as the Bifrost the module runs on has them.
+ *
+ * `callArgsBytes` is the most one call's args take as JSON, in UTF-8 bytes, whatever the call. It's
+ * well under `storageBytes`, so one stored value stops at about 32 KiB, and a longer one is refused
+ * with `call-too-large`. Keep a list that grows under a key for each day or item.
+ */
+// callArgsBytes is the module host's own cap (HostLimits), which no inventory gives yet, so it's
+// written here and client.test.ts holds it to the harness's, which a test holds to the Swift. One
+// the inventory gave would take its place.
+export const limits: typeof told & { readonly callArgsBytes: number } = Object.freeze({
+  callArgsBytes: 32_768,
+  ...told,
+})
 
 export type RefusalCode = (typeof refusalCodes)[number]
 

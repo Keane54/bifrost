@@ -17,6 +17,7 @@ import { isAbsolute, resolve, sep } from 'node:path'
 
 import type { InlineConfig, Logger, Plugin, Rollup } from 'vite'
 
+import { checkVite } from './compiler/toolchain.ts'
 import type { BuiltinImport, InputRecord, RecordedModule, Resolve } from './inputs.ts'
 import { asksForWorker, standInIds } from './inputs.ts'
 import type { Parse, SourceMap } from './syntax.ts'
@@ -85,9 +86,13 @@ export interface Bundled<T> {
 type Vite = typeof import('vite')
 let loaded: Promise<Vite> | undefined
 
-// Vite as the module installed it: the framework's peer, which pnpm links to the module's own pin.
+// Vite as the module installed it: the framework's peer, which pnpm links to the module's own pin,
+// checked before it loads.
 const vite = (): Promise<Vite> => {
-  loaded ??= import('vite')
+  loaded ??= (async () => {
+    checkVite(import.meta.dirname)
+    return import('vite')
+  })()
   return loaded
 }
 

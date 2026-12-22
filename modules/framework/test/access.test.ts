@@ -12,7 +12,7 @@ import { describe, test } from 'vitest'
 
 import { blocks } from '../src/blocks/schema.ts'
 import type { BlockAccess } from '../src/client/access.ts'
-import { blockAccess, hookCalls } from '../src/client/access.ts'
+import { blockAccess, hookCalls, hooksGivenACall } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import * as client from '../src/client/index.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
@@ -21,6 +21,7 @@ import { readCases, readSwift } from './swift-source.ts'
 
 const framework = join(import.meta.dirname, '..')
 const {
+  useCall,
   useDiscuss,
   useFocus,
   useModuleJob,
@@ -40,6 +41,7 @@ const paths = new Map<string, string>(
 // Each hook used in full: what a component runs on every render, and then everything the hook
 // handed back that makes a call.
 const uses: Record<string, () => (() => unknown) | undefined> = {
+  useCall: () => useCall(client.bifrost.usage).reload,
   useDiscuss: () => {
     const { request } = useDiscuss()
     return () => request('Tidy up')
@@ -90,7 +92,7 @@ const answers: Record<string, unknown> = {
 
 test('everyPublicHookIsListed', () => {
   const hooks = Object.keys(client).filter(name => /^use[A-Z]/.test(name))
-  assert.deepEqual(Object.keys(hookCalls).sort(), hooks.sort())
+  assert.deepEqual([...Object.keys(hookCalls), ...hooksGivenACall].sort(), hooks.sort())
   assert.deepEqual(Object.keys(uses).sort(), hooks.sort())
 })
 
@@ -114,16 +116,18 @@ test.each(Object.keys(uses))('%s makes the calls listed for it', async name => {
   await act?.()
   await settle()
   root.render(null)
-  assert.deepEqual([...made].sort(), [...hookCalls[name as keyof typeof hookCalls]].sort())
+  // One that's given its call makes that one and no other.
+  const given = { ...hookCalls, useCall: ['bifrost.usage'] }
+  assert.deepEqual([...made].sort(), [...given[name as keyof typeof given]].sort())
 })
 
-// The test above can only see a call it makes happen, so every call the hooks' files name has to be
-// one of the listed ones too.
+// The test above can only see a call it makes happen, so every call the hooks' code names, comments
+// aside, has to be one of the listed ones too.
 test('noHookFileNamesACallThatIsntListed', () => {
-  const named = ['hooks.ts', 'panels.ts', 'slack.ts'].flatMap(file =>
+  const named = ['hooks.ts', 'panels.ts', 'slack.ts', 'stored-values.ts'].flatMap(file =>
     readFileSync(join(framework, 'src', 'client', file), 'utf8')
       .split('\n')
-      .filter(line => !line.trimStart().startsWith('//'))
+      .filter(line => !/^\s*(?:\/\/|\/?\*)/.test(line))
       .flatMap(line => [...line.matchAll(/\bbifrost\.\w+(?:\.\w+)?/g)].map(([path]) => path)),
   )
   assert.deepEqual([...new Set(named)].sort(), [...new Set(Object.values(hookCalls).flat())].sort())

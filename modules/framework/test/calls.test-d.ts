@@ -7,8 +7,8 @@
 import { assertType, expectTypeOf, test } from 'vitest'
 
 import type { catalogue } from '../src/client/generated/catalogue.ts'
-import type { Json } from '../src/index.ts'
-import { bifrost } from '../src/index.ts'
+import type { Json, Session, Usage } from '../src/index.ts'
+import { bifrost, useCall } from '../src/index.ts'
 import type { Note } from './fixtures/generated/notes.ts'
 import { notesCalls } from './fixtures/generated/notes.ts'
 
@@ -66,6 +66,25 @@ test('aGuaranteedCallIsCallableStraightAwayAndALaterOneOnlyOnceChecked', () => {
   const list = notes.list
   const listed = list ? list({ limit: 5 }) : Promise.resolve([])
   expectTypeOf(listed).toEqualTypeOf<Promise<Note[]>>()
+})
+
+// useCall takes a call that's there on every Bifrost, one that may not be, and one with its args
+// given once a constant has checked it, and the value keeps the call's own type.
+test('useCallTakesACallWhetherOrNotItMayBeAbsent', () => {
+  expectTypeOf(useCall(bifrost.sessions).value).toEqualTypeOf<Session[] | null>()
+  expectTypeOf(useCall(bifrost.usage, { every: 60_000 }).value).toEqualTypeOf<Usage | null>()
+  expectTypeOf(useCall(notes.list).value).toEqualTypeOf<Note[] | null>()
+  const list = notes.list
+  expectTypeOf(useCall(list && (() => list({ limit: 5 }))).value).toEqualTypeOf<Note[] | null>()
+  // @ts-expect-error A call that may not be there has to be checked before it's made.
+  useCall(() => notes.list({ limit: 5 }))
+  // @ts-expect-error A call that needs args goes in a function that gives them.
+  useCall(bifrost.slack.history)
+  expectTypeOf(useCall(bifrost.usage, { deps: ['a', 1] as const })).toHaveProperty('reload')
+  // @ts-expect-error deps is a list, even of one.
+  useCall(bifrost.sessions, { deps: 'channel' })
+  // @ts-expect-error every is a number of milliseconds.
+  useCall(bifrost.sessions, { every: '1m' })
 })
 
 test('onlyTheCallThatCamePastTheBaselineIsOptional', () => {

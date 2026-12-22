@@ -516,6 +516,26 @@ test.each(safeStyles)('the line under BF-CAP-001 clears $how', async ({ before, 
   assert.deepEqual(await check(after), [])
 })
 
+// useCall takes a later call in a constant that's checked, so the check has nothing to say about
+// it, while one it can't tell is safe still stops.
+test('useCallTakesALaterCallTheCheckIsHappyWith', async t => {
+  const check = async (...body: string[]) => {
+    const code = panel(...body).replace('{ Button,', '{ useCall, Button,')
+    const root = sdkProject(t, { code })
+    withRealReact(root)
+    return (await compiler(t, threadLater).check({ root })).diagnostics.map(each => each.code)
+  }
+  const guarded = [
+    'export function useThread(ts: string) {',
+    '  const thread = bifrost.slack.thread',
+    "  return useCall(thread && (() => thread('C1', ts)), { every: 60_000 }).value?.messages",
+    '}',
+  ]
+  assert.deepEqual(await check(...guarded), [])
+  const unguarded = "export const useThread = () => useCall(() => bifrost.slack.thread('C1', '1'))"
+  assert.deepEqual(await check(unguarded), ['BF-CAP-001'])
+})
+
 // The line reads right however the call was reached, as it names the call on bifrost rather than
 // what the module calls it, and storing it is no guard on its own. A ! or a cast has to go as well,
 // as one on the constant would hide the same thing again, and so does a directive.

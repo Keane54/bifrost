@@ -13,6 +13,9 @@
 // answers it, as Bifrost does with sample data or without. The run plays a user who allows every
 // permission the manifest asks for, optional or not, apart from the ones it names as denied.
 //
+// A run starts with its panels open and ends when the last of them closes, as Bifrost only runs a
+// module while one of its panels is open.
+//
 // A run plays one Bifrost, by the host inventory its code line hands the module: the framework's
 // own unless the test names another, such as an older one from inventoryAt. It answers only the
 // calls that inventory lists and holds the module's requires, and the permissions it needs, to it
@@ -27,7 +30,17 @@ import type { CatalogueInventory } from '../client/generated/catalogue.ts'
 import type { SignalName } from '../client/signals.ts'
 import type { Op } from '../renderer/tree.ts'
 import { channelOf, readCall } from './call-args.ts'
+import { checkedAnswer, checkRefusal } from './check-answer.ts'
 import { BatchChecker } from './check-batch.ts'
+import {
+  datePrelude,
+  losePatience,
+  pause,
+  RunClock,
+  refuseFakeTimers,
+  startWaiting,
+  turn,
+} from './clock.ts'
 import { hostInventory } from './generated/index.ts'
 import { checkCall, isUsableLocale, isWellFormed, prelude } from './host.ts'
 import type { PlayedHost } from './inventory.ts'
@@ -63,10 +76,23 @@ export interface RunOptions {
   // can't run it. Permissions or a requires that the build would refuse throw a ManifestError with
   // Bifrost's text, as the build does.
   manifest: unknown
-  // Bifrost's side of the module's calls, sampleAnswers of an empty sample when left out.
+  /**
+   * Bifrost's side of the module's calls, `sampleAnswers` of an empty sample when left out. What it
+   * gives has to be something Bifrost could: a field Bifrost doesn't have, one that's missing, a
+   * value of the wrong kind or a refusal with a made-up code stops the run, and `settle` and the
+   * rest throw, naming the call and what's wrong.
+   */
   answer?: Answer
-  // The panels Bifrost has open, every one in the manifest when left out. They go to the module
-  // in the manifest's order, as Bifrost sends them.
+  /**
+   * Values this Bifrost doesn't give that the answers give on purpose, to see what the module does
+   * with one a later Bifrost adds: a session's `state`, a usage's `source` or a refusal's `code`.
+   */
+  laterValues?: readonly string[]
+  /**
+   * The panels Bifrost has open, every one in the manifest when left out. They go to the module
+   * in the manifest's order, as Bifrost sends them. An empty list throws, as Bifrost only runs a
+   * module while one of its panels is open, minimised ones and back tabs included.
+   */
   openPanels?: readonly string[]
   // What __bifrostEnvironment holds, en-GB and UTC when left out. The locale is also what the
   // module's dates, numbers and sorting use by default, as in Bifrost.
@@ -113,10 +139,16 @@ export interface ModuleRun {
   // why: the Event log line for what Bifrost lacks that the module needs, or the text a Bifrost
   // from before the inventory turns the manifest down with.
   readonly logs: readonly string[]
+  /**
+   * The lines of `logs` for errors the module didn't catch, a render's included, such as
+   * `Uncaught ReferenceError: process is not defined`. A module that has one may draw nothing, so
+   * check it's empty before you look at the tree.
+   */
+  readonly errors: readonly string[]
   // Why Heimdall would refuse a batch, in plain words. Bifrost pauses a module at its first
   // refused batch, so the run stops there too: later batches aren't checked, the tree stays as it
   // was, and press, edit and signal throw. They throw for a module that never started too, and
-  // so does find, with why it never started.
+  // so does find, with why it never started. All of them throw once a module has stopped too.
   readonly refusals: readonly string[]
   // What Bifrost shows: the Panels at the root and everything in them, with hidden nodes left out.
   tree(): Shown[]
@@ -129,12 +161,26 @@ export interface ModuleRun {
   press(node: ShownNode, prop?: string, value?: Json): void
   // Types the text into a TextField, which sends it to onChange with the field's next seq.
   edit(field: ShownNode, text: string): void
-  // Sends one of Bifrost's signals, such as refresh or panels.
+  /**
+   * Sends one of Bifrost's signals, such as refresh or panels. A panels list with nothing in it is
+   * the module's last panel closing, which ends the run as it ends the module in Bifrost: the
+   * module isn't told, its timers and waiting calls are dropped, nothing it does after that counts
+   * and the tree is empty. Opening a panel again starts the module afresh, so play that as another
+   * runModule, with what the module had stored.
+   */
   signal(name: SignalName, value: Json): void
   // Waits until the module has had 20 ms with nothing to do: no batch, call, result or log. An
   // answer that's still running doesn't hold it up, so one that never comes can stand for a call
-  // that's still waiting. It throws if the module is still busy after 5 seconds.
+  // that's still waiting. It throws if the module is still busy after 5 seconds, or once an answer
+  // has given something Bifrost never could.
   settle(): Promise<void>
+  /**
+   * Moves the module's clock on by ms, its timers and its `Date` together, then settles. Each timer
+   * that comes due runs at the time it's due, with the calls and renders it sets off, so an hour of
+   * a poll runs every one of its reads. An answer that takes real time isn't waited for. It takes
+   * the place of `vi.useFakeTimers()`, which can't reach the module's `Date` and throws here.
+   */
+  advance(ms: number): Promise<void>
 }
 
 // The four hooks the prelude gives back, which the host calls into the module with.
@@ -151,6 +197,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 // Runs the module's bundled code, then sends the panels signal straight after it, as Bifrost
 // does, and gives back the run to look at and use.
 export function runModule(code: string, options: RunOptions): ModuleRun {
+  refuseFakeTimers()
   const panels = panelsOf(options.manifest)
   const permissions = permissionsOf(options.manifest)
   const granted = grantedOf(permissions, options.denied ?? [])
@@ -170,6 +217,11 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   const logs: string[] = []
   const refusals: string[] = []
   let paused: string | null = null
+  // The first answer Bifrost could never have given, which everything throws from then on, as
+  // nothing the module does after it says how it would do in Bifrost.
+  let wrong: Error | null = null
+  // Set once the module's last panel closes, which ends it for good.
+  let ended = false
   // The ids of the calls still waiting on a result, the last id given and each field's last seq.
   const waiting = new Set<number>()
   let lastCall = 0
@@ -178,18 +230,24 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   let activity = 0
 
   const log = (text: string) => {
+    if (ended) return
     logs.push(text)
     activity += 1
   }
+  // The host's own handler, the prelude and the renderer all start one the same way.
+  const uncaught = () => logs.filter(line => line.startsWith('Uncaught '))
   const chosen = options.slackChannels === undefined ? undefined : [...options.slackChannels]
   const context: AnswerContext = {
     log,
+    now: () => Math.floor(clock.now()),
     host: about,
     ...(chosen === undefined ? {} : { slackChannels: chosen }),
   }
 
   // Whatever the module throws back into the host is logged, as the host's exception handler does.
+  // Nothing goes to a module that's ended, so its timers never fire and its calls never answer.
   const deliver = (run: () => void) => {
+    if (ended) return
     try {
       run()
     } catch (error) {
@@ -201,12 +259,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   // which stay undefined for a module that never starts. A module's timers never keep the test
   // process running.
   let hooks: Hooks | undefined
-  const startTimer = (id: number, delay: number) => {
-    // The harness runs in Node, so the global setTimeout is Node's, whose timer has unref,
-    // whichever of the module's and Node's declarations of it a program happens to list first.
-    const nodeTimeout = setTimeout as (callback: () => void, delay: number) => NodeJS.Timeout
-    nodeTimeout(() => deliver(() => hooks?.fire(id)), delay).unref()
-  }
+  const clock = new RunClock(id => deliver(() => hooks?.fire(id)))
+  const startTimer = clock.start
   const sendBatch = (json: string): boolean => {
     let ops: unknown
     try {
@@ -215,6 +269,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
       return false
     }
     if (!Array.isArray(ops) || !isWellFormed(ops)) return false
+    if (ended) return true
     batches.push(ops)
     activity += 1
     if (paused === null) {
@@ -232,6 +287,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     lastCall = lastCall === maxWireID ? 1 : lastCall + 1
     const id = lastCall
     const args = checked.args as Json
+    if (ended) return id
     waiting.add(id)
     calls.push({ name, args: structuredClone(args) })
     activity += 1
@@ -248,7 +304,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   // answer that throws without a code turns the call down as call-failed, with what it threw as the
   // message, and one that can't be sent as JSON is bad-answer.
   const answerCall = async (id: number, name: string, args: Json) => {
-    await new Promise(resolve => setImmediate(resolve))
+    await turn()
     let outcome: object
     const parsed = readCall(name, args, about.limits)
     const takes = host?.calls.get(name)
@@ -267,10 +323,10 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     if (refused !== null) {
       outcome = { error: { code: refused, message: refusalTexts[refused] } }
     } else {
-      try {
-        outcome = { value: (await answer(name, args, context)) ?? null }
-      } catch (error) {
-        outcome = { error: refusalOf(error) }
+      outcome = await outcomeOf(name, args, parsed)
+      if (wrong !== null) {
+        activity += 1
+        return
       }
     }
     let json: string
@@ -283,6 +339,30 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     waiting.delete(id)
     activity += 1
     deliver(() => hooks?.result(id, json))
+  }
+
+  // What the answer gives a call Bifrost took, held to what Bifrost could give. A call only the
+  // played Bifrost knows goes unchecked, as there's nothing to hold it to.
+  const outcomeOf = async (name: string, args: Json, call: ReturnType<typeof readCall>) => {
+    const later = options.laterValues ?? []
+    let given: Json
+    try {
+      given = (await answer(name, args, context)) ?? null
+    } catch (error) {
+      const refusal = refusalOf(error)
+      if (typeof call !== 'string') isRight(() => checkRefusal(name, refusal.code, later))
+      return { error: refusal }
+    }
+    if (typeof call === 'string') return { value: given }
+    return { value: isRight(() => checkedAnswer(call, given, about, later)) }
+  }
+  const isRight = <T>(check: () => T): T | undefined => {
+    try {
+      return check()
+    } catch (error) {
+      wrong ??= error as Error
+      return undefined
+    }
   }
 
   // node:vm keeps the module apart from Node's globals, but it isn't a sandbox, so it's for testing
@@ -305,15 +385,23 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     // the real run after it puts everything but the built-ins' locale in its place.
     if (!isUsableLocale(environment[0])) start(startTimer, sendBatch, log, sendCall, 'en-US')
     hooks = start(startTimer, sendBatch, log, sendCall, ...environment)
+    vm.runInContext(datePrelude, sandbox)(clock.now)
     deliver(() => vm.runInContext(code, sandbox, { filename: 'module.js' }))
     deliver(() => hooks?.signal('panels', JSON.stringify(open)))
   } else {
     log(unstarted.line)
   }
 
-  const tree = () => replay(taken)
+  const tree = () => {
+    if (wrong !== null) throw wrong
+    return ended ? [] : replay(taken)
+  }
   const started = () => {
+    if (wrong !== null) throw wrong
     if (unstarted !== null) throw new Error(unstarted.error)
+    if (ended) {
+      throw new Error(`The module has stopped, as its last panel closed. ${onlyWhileOpen}`)
+    }
   }
   const running = () => {
     started()
@@ -339,10 +427,35 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     return handler
   }
 
+  const settle = async () => {
+    refuseFakeTimers()
+    const from = startWaiting()
+    for (;;) {
+      const before = activity
+      await pause(20)
+      if (wrong !== null) throw wrong
+      if (activity === before) return
+      losePatience(from, 'settle')
+    }
+  }
+  // Waits for the calls and renders one of the module's timers set off, which takes a few turns of
+  // the event loop and no time, so an hour of a poll doesn't take long.
+  const idle = async () => {
+    for (let quiet = 0; quiet < 3; quiet += 1) {
+      const before = activity
+      await turn()
+      if (wrong !== null) throw wrong
+      if (activity !== before) quiet = -1
+    }
+  }
+
   return {
     batches,
     calls,
     logs,
+    get errors() {
+      return uncaught()
+    },
     refusals,
     tree,
     find(type, match) {
@@ -352,7 +465,9 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
       const found = first(tree(), wanted)
       if (found !== null) return found
       const holding = match === undefined ? '' : ` holding ${JSON.stringify(match)}`
-      throw new Error(`There's no ${type}${holding} on screen`)
+      const [error] = uncaught()
+      const why = error === undefined ? '' : `. The module has an error it didn't catch: ${error}`
+      throw new Error(`There's no ${type}${holding} on screen${why}`)
     },
     press(node, prop = 'onPress', value = null) {
       running()
@@ -372,18 +487,15 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     },
     signal(name, value) {
       running()
+      if (name === 'panels' && Array.isArray(value) && value.length === 0) ended = true
       deliver(() => hooks?.signal(name, JSON.stringify(value)))
     },
-    async settle() {
-      const end = performance.now() + 5_000
-      for (;;) {
-        const before = activity
-        await new Promise(resolve => setTimeout(resolve, 20))
-        if (activity === before) return
-        if (performance.now() > end) {
-          throw new Error('The module was still busy after 5 seconds, so settle stopped waiting')
-        }
-      }
+    settle,
+    async advance(ms) {
+      refuseFakeTimers()
+      running()
+      await clock.advance(ms, idle)
+      await settle()
     },
   }
 }
@@ -461,8 +573,12 @@ function takesEvery(takes: readonly string[] | undefined, args: Json): boolean {
   return takes === undefined || Object.keys(args as object).every(key => takes.includes(key))
 }
 
+// The rule an empty openPanels breaks, and why a run ends with its last panel.
+const onlyWhileOpen = 'Bifrost only runs a module while one of its panels is open.'
+
 function openOf(panels: readonly string[], open: readonly string[] | undefined): string[] {
   if (open === undefined) return [...panels]
+  if (open.length === 0) throw new Error(`openPanels has no panels in it. ${onlyWhileOpen}`)
   for (const id of open) {
     if (!panels.includes(id)) {
       throw new Error(`openPanels names ${JSON.stringify(id)}, which the manifest doesn't have`)

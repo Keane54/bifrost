@@ -10,8 +10,9 @@ import { loadSpecs } from '../../protocol/src/check.ts'
 import type { PropForm } from '../../protocol/src/spec.ts'
 
 import * as components from '../src/blocks/blocks.ts'
-import type { BlockRule, BlockType, PropRule } from '../src/blocks/schema.ts'
+import type { BlockRule, BlockType } from '../src/blocks/schema.ts'
 import { blocks, icons, moduleLimits } from '../src/blocks/schema.ts'
+import { limits } from '../src/client/generated/index.ts'
 import type { SignalName } from '../src/client/signals.ts'
 import { cleanText, hiddenRanges, isHidden } from '../src/text.ts'
 import type { Environment, SwiftFile } from './swift-source.ts'
@@ -44,11 +45,22 @@ function environment(): Environment {
   }
 }
 
-// A block's rule as plain data, with the required props and the ones it needs exactly one of
-// sorted as the reader gives them.
-function plain(rule: BlockRule) {
+// A block's props as plain data, with each limit as its number and without the mark on a text the
+// renderer cuts, which Heimdall has no say in.
+function plainProps(rule: BlockRule) {
+  const props = Object.entries(rule.props).map(([key, prop]) => {
+    if (prop.kind !== 'text' && prop.kind !== 'line') return [key, prop]
+    const { cut: _cut, limit, ...rest } = prop
+    return [key, { ...rest, max: limits[limit] }]
+  })
+  return Object.fromEntries(props)
+}
+
+// A block's rule with the props given, and with the required ones and the ones it needs exactly one
+// of sorted as the reader gives them.
+function plain(rule: Omit<BlockRule, 'props'>, props: Record<string, unknown>) {
   return {
-    props: { ...rule.props },
+    props,
     required: [...rule.required].sort(),
     exactlyOne: [...(rule.exactlyOne ?? [])].sort(),
     children: rule.children,
@@ -62,7 +74,7 @@ test('theBlocksMatchHeimdall', () => {
   assert.deepEqual([...schemas.keys()].sort(), kinds.map(kind => kind.name).sort())
   for (const kind of kinds) {
     const rule: BlockRule = blocks[kind.value as BlockType]
-    assert.deepEqual(plain(rule), schemas.get(kind.name), kind.value)
+    assert.deepEqual(plain(rule, plainProps(rule)), schemas.get(kind.name), kind.value)
   }
 })
 
@@ -96,7 +108,7 @@ test('swiftAndTypeScriptMatchTheUISpec', () => {
     assert.ok(limit !== undefined && 'value' in limit, name)
     return limit.value
   }
-  const rule = (form: PropForm): PropRule => {
+  const rule = (form: PropForm) => {
     if (typeof form === 'string') return { kind: form }
     if ('text' in form) {
       return { kind: 'text', max: most(form.text), lines: form.lines === true }
@@ -108,14 +120,15 @@ test('swiftAndTypeScriptMatchTheUISpec', () => {
   }
   const wanted = Object.entries(ui.blocks).map(([name, block]) => [
     name,
-    plain({
-      ...block,
-      props: Object.fromEntries(
-        Object.entries(block.props).map(([prop, form]) => [prop, rule(form)]),
-      ),
-    }),
+    plain(
+      block,
+      Object.fromEntries(Object.entries(block.props).map(([prop, form]) => [prop, rule(form)])),
+    ),
   ])
-  const written = Object.entries<BlockRule>(blocks).map(([name, each]) => [name, plain(each)])
+  const written = Object.entries<BlockRule>(blocks).map(([name, each]) => [
+    name,
+    plain(each, plainProps(each)),
+  ])
   assert.deepEqual(Object.fromEntries(written), Object.fromEntries(wanted))
   assert.deepEqual([...icons], ui.icons)
   assert.deepEqual(

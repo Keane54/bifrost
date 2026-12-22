@@ -473,11 +473,11 @@ describe('findAndList', () => {
   test('listTakesAKind', () => {
     const all = ask('list')
     assert.equal(all.outcome, 'listed')
-    assert.equal(all.json.kinds.hook, 10)
+    assert.equal(all.json.kinds.hook, 11)
     for (const kind of ['hook', 'hooks']) {
       const { json } = ask(`list ${kind}`)
-      assert.equal(json.entries.length, 10)
-      assert.equal(json.entries[0].id, 'useDiscuss')
+      assert.equal(json.entries.length, 11)
+      assert.equal(json.entries[0].id, 'useCall')
     }
     assert.deepEqual([ask('list zebra').outcome, ask('list zebra').code], ['no-match', 1])
   })
@@ -487,7 +487,7 @@ describe('findAndList', () => {
     assert.deepEqual([outcome, code], ['listed', 0])
     assert.deepEqual(json.coverage.missing, ['diagnostics', 'commands', 'guides'])
     assert.match(text, /^Bifrost module SDK \S+/)
-    assert.match(text, /12 calls {2}10 hooks {2}19 blocks/)
+    assert.match(text, /12 calls {2}11 hooks {2}19 blocks/)
     assert.match(text, /inspect find <words>/)
     assert.match(text, /doesn't cover diagnostics, commands or guides yet/)
   })

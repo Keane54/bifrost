@@ -1,14 +1,20 @@
 // The building blocks' rules as data, the same ones Heimdall checks every batch against
 // (BlockSchema.of in Blocks.swift, with ModuleLimits.standard). The block types read them, and so
 // do the renderer's clean and the test harness, and a test reads the Swift to keep them in step.
-import { discussLimits } from '../client/generated/discuss.ts'
 import { uiLimits } from '../client/generated/ui.ts'
 
+// The limits that cap a text prop, by their names in the client's limits, so the renderer can go
+// by the ones the Bifrost it runs on keeps and the harness by the ones of the Bifrost it plays.
+export type TextLimit = 'shortText' | 'longText' | 'fieldMax' | 'discussTitle'
+
 // What a prop can hold. Text caps count UTF-16 units, as a string's length does. A text is on one
-// line unless lines lets LF and tab in, and a line is one line that can't be shorter than min.
+// line unless lines lets LF and tab in, and a line is one line that can't be shorter than min. cut
+// marks one that's only there for the user to read, which the renderer cuts to its limit rather
+// than have the module paused. An id, a value or anything else that means something to the module
+// or to Bifrost never has it, as a part of one isn't the same thing.
 export type PropRule =
-  | { kind: 'text'; max: number; lines: boolean }
-  | { kind: 'line'; min: number; max: number }
+  | { kind: 'text'; limit: TextLimit; lines: boolean; cut?: true }
+  | { kind: 'line'; min: number; limit: TextLimit; cut?: true }
   | { kind: 'int'; min: number; max: number }
   | { kind: 'bool' }
   | { kind: 'choice'; values: readonly string[] }
@@ -32,8 +38,8 @@ export interface BlockRule {
 
 // The caps Heimdall keeps on a module's tree (ModuleLimits.standard), from ui.json. They're this
 // SDK's own rather than those of the Bifrost a module runs on, which are the client's limits, as
-// the harness and the build check a module with them in Node. The renderer runs in a module, but it
-// only takes from a rule whether a text can hold lines.
+// the harness and the build check a module with them in Node. The renderer runs in a module, so it
+// finds the limit a rule names among the client's instead.
 export { uiLimits as moduleLimits } from '../client/generated/ui.ts'
 
 // The icons a block or a panel can name, each one of Bifrost's own (ModuleIcons.names).
@@ -58,9 +64,11 @@ export type IconName = (typeof icons)[number]
 // from 1 to it, and a field's valueSeq goes up to it too.
 export const maxWireID = 2_147_483_647
 
-const short = { kind: 'text', max: uiLimits.shortText, lines: false } as const
-const long = { kind: 'text', max: uiLimits.longText, lines: true } as const
-const field = { kind: 'text', max: uiLimits.fieldMax, lines: true } as const
+// An id or a value, and then the texts a block only shows, on one line or on many.
+const name = { kind: 'text', limit: 'shortText', lines: false } as const
+const short = { ...name, cut: true } as const
+const long = { kind: 'text', limit: 'longText', lines: true, cut: true } as const
+const field = { kind: 'text', limit: 'fieldMax', lines: true } as const
 const gap = { kind: 'int', min: 0, max: 32 } as const
 const handler = { kind: 'handler' } as const
 
@@ -68,7 +76,7 @@ const handler = { kind: 'handler' } as const
 // props interface come from it. It can only be checked as a record of strings, as a record of
 // BlockType would name its own keys, and the test against Blocks.swift holds the keys to BlockKind.
 export const blocks = {
-  Panel: { props: { id: short }, required: ['id'], children: 'blocks' },
+  Panel: { props: { id: name }, required: ['id'], children: 'blocks' },
   Stack: {
     props: { gap, align: { kind: 'choice', values: ['leading', 'center', 'trailing'] } },
     required: [],
@@ -112,7 +120,7 @@ export const blocks = {
   Segmented: {
     props: {
       options: { kind: 'options', min: 2, max: 8 },
-      value: short,
+      value: name,
       label: short,
       onChange: handler,
     },
@@ -122,7 +130,7 @@ export const blocks = {
   Select: {
     props: {
       options: { kind: 'options', min: 1, max: 50 },
-      value: short,
+      value: name,
       label: short,
       onChange: handler,
     },
@@ -156,7 +164,7 @@ export const blocks = {
   DiscussButton: {
     props: {
       label: short,
-      title: { kind: 'line', min: 1, max: discussLimits.discussTitle },
+      title: { kind: 'line', min: 1, limit: 'discussTitle', cut: true },
       cards: { kind: 'cards' },
       disabled: { kind: 'bool' },
     },
@@ -166,7 +174,7 @@ export const blocks = {
   // No handler either, as a press goes to Heimdall, which opens the link or asks first.
   SourceLink: {
     props: {
-      label: { kind: 'line', min: 1, max: uiLimits.shortText },
+      label: { kind: 'line', min: 1, limit: 'shortText', cut: true },
       href: { kind: 'link' },
       slack: { kind: 'slackRef' },
       disabled: { kind: 'bool' },

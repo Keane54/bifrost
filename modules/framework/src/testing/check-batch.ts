@@ -84,9 +84,9 @@ export class BatchChecker {
   }
 
   // panels are the ids of the manifest's panels, which are the only ones a Panel can draw. limits
-  // are those of the Bifrost a run plays, this SDK's own when left out, and what they change is a
-  // DiscussButton's title and cards, which are a Discuss request's. The caps on the tree itself are
-  // the same on every Bifrost, as ui.json can't change one yet.
+  // are those of the Bifrost a run plays, this SDK's own when left out, and every cap on a text
+  // goes by them. The caps on the tree itself, such as its nodes and depth, are the same on every
+  // Bifrost, as ui.json can't change one yet.
   constructor(panels: readonly string[], limits: ClientLimits = ownLimits) {
     this.panels = new Set(panels)
     this.limits = limits
@@ -151,8 +151,8 @@ export class BatchChecker {
     } else if ((name === 'text' || name === 'setText') && shape(3)) {
       const node = id(first)
       if (typeof second !== 'string') throw badOp(op, index)
-      if (name === 'text') makeText(tree, node, second, index)
-      else setText(tree, node, second, index)
+      if (name === 'text') makeText(tree, node, second, index, this.limits)
+      else setText(tree, node, second, index, this.limits)
     } else if ((name === 'append' && shape(3)) || (name === 'insert' && shape(4))) {
       const parent = id(first, true)
       const child = id(second)
@@ -280,24 +280,24 @@ function makeRoom(tree: Tree, id: number, index: number) {
 }
 
 // A text node holds up to longText, where LF and tab can go.
-function makeText(tree: Tree, id: number, text: string, index: number) {
+function makeText(tree: Tree, id: number, text: string, index: number, limits: ClientLimits) {
   makeRoom(tree, id, index)
-  checkNodeText(text, id)
+  checkNodeText(text, id, limits)
   tree.nodes.set(id, { content: { kind: 'text', text }, ...unplaced() })
   tree.loose.add(id)
 }
 
-function setText(tree: Tree, id: number, text: string, index: number) {
+function setText(tree: Tree, id: number, text: string, index: number, limits: ClientLimits) {
   const node = nodeAt(tree, id, index)
   if (node.content.kind !== 'text') {
     fail(`op ${index} sets the text of ${describe(tree, id)}, which isn't a text node`)
   }
-  checkNodeText(text, id)
+  checkNodeText(text, id, limits)
   node.content = { kind: 'text', text }
 }
 
-function checkNodeText(text: string, id: number) {
-  checkLength(text, 0, moduleLimits.longText, `the text node ${id}`)
+function checkNodeText(text: string, id: number, limits: ClientLimits) {
+  checkLength(text, 0, limits.longText, `the text node ${id}`)
   checkCharacters(text, true, `the text node ${id}`)
 }
 
@@ -444,12 +444,12 @@ function checkProp(type: BlockType, key: string, value: Json, where: string, lim
   switch (rule.kind) {
     case 'text':
       if (typeof value !== 'string') fail(`${prop} ${shown(value)} isn't text`)
-      checkLength(value, 0, rule.max, prop)
+      checkLength(value, 0, limits[rule.limit], prop)
       checkCharacters(value, rule.lines, prop)
       return
     case 'line':
       if (typeof value !== 'string') fail(`${prop} ${shown(value)} isn't text`)
-      checkLength(value, rule.min, type === 'DiscussButton' ? limits.discussTitle : rule.max, prop)
+      checkLength(value, rule.min, limits[rule.limit], prop)
       checkCharacters(value, false, prop)
       return
     case 'int':
@@ -472,7 +472,7 @@ function checkProp(type: BlockType, key: string, value: Json, where: string, lim
       }
       return
     case 'options':
-      checkOptions(value, rule.min, rule.max, key, where)
+      checkOptions(value, rule, key, where, limits)
       return
     case 'handler': {
       const only = isObject(value) && Object.keys(value).length === 1
@@ -571,7 +571,13 @@ function checkCharacters(text: string, lines: boolean, subject: string) {
 
 // An array of {value, label}, as many as the rule allows, each on one line within shortText, with
 // no value twice.
-function checkOptions(value: Json, min: number, max: number, key: string, where: string) {
+function checkOptions(
+  value: Json,
+  { min, max }: { readonly min: number; readonly max: number },
+  key: string,
+  where: string,
+  limits: ClientLimits,
+) {
   const prop = `${where}: ${key}`
   if (!Array.isArray(value)) return fail(`${prop} ${shown(value)} isn't a list of options`)
   if (value.length < min || value.length > max) {
@@ -585,14 +591,16 @@ function checkOptions(value: Json, min: number, max: number, key: string, where:
     if (typeof chosen !== 'string' || typeof label !== 'string') {
       fail(`${where}: ${option} ${shown(item)} isn't {value, label}, both text`)
     }
-    if (seen.has(chosen)) fail(`${where}: ${option} has the value ${shown(chosen)} again`)
-    seen.add(chosen)
+    // Composed, as Swift takes two ways to write the same accented letter for one text.
+    const same = chosen.normalize('NFC')
+    if (seen.has(same)) fail(`${where}: ${option} has the value ${shown(chosen)} again`)
+    seen.add(same)
     for (const [field, text] of [
       ['value', chosen],
       ['label', label],
     ] as const) {
       const subject = `${where}: ${option}.${field}`
-      checkLength(text, 0, moduleLimits.shortText, subject)
+      checkLength(text, 0, limits.shortText, subject)
       checkCharacters(text, false, subject)
     }
   })

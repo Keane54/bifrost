@@ -13,8 +13,11 @@ const h = React.createElement
 // The same function every render, or React would subscribe again each time.
 const subscribe = (changed: () => void) => onSignal('panels', changed)
 
-// The ids of the module's open panels in the manifest's order, minimised ones included, or null
-// until Bifrost sends the first list. A component draws again whenever the list changes.
+/**
+ * The ids of the module's open panels in the manifest's order, minimised ones included, or null
+ * until Bifrost sends the first list. A component draws again whenever the list changes. The list
+ * is never empty, as the module ends with its last panel.
+ */
 export function usePanels(): readonly string[] | null {
   return useSyncExternalStore(subscribe, lastPanels)
 }
@@ -38,10 +41,18 @@ export function useFocus(listener: (panel: string) => void): void {
   )
 }
 
-// Draws each entry as its own Panel, in the order they're written, while Bifrost has that panel
-// open. Until Bifrost's first list it draws them all, so a Bifrost that never sends one still
-// shows every panel. Only the record's own keys count, so an open id with no entry draws nothing,
-// even one such as "constructor" that every object inherits.
+/**
+ * Draws each entry as its own Panel, in the order they're written, while Bifrost has that panel
+ * open. Until Bifrost's first list it draws them all, so a Bifrost that never sends one still
+ * shows every panel.
+ *
+ * The module itself only runs while one of its panels is open, minimised ones and back tabs
+ * included. When the last one closes Bifrost ends the module without telling it, timers and
+ * waiting calls included, and the next one to open starts it again from the top. So nothing can
+ * work in the background, and anything to keep goes in storage as it changes.
+ */
+// Only the record's own keys count, so an open id with no entry draws nothing, even one such as
+// "constructor" that every object inherits.
 export function Panels({
   panels,
 }: {

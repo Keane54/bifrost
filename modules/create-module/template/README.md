@@ -5,6 +5,10 @@ can save, and a Summarise button that asks an AI model for a one-line summary of
 job. The code is in `src/module.tsx`, its test in `test/module.test.ts`, and `bifrost-module.json`
 says what it is and which permissions it asks for.
 
+Bifrost only runs the module while one of its panels is open, minimised ones and back tabs
+included. When the last one closes the module stops, timers and all, so it can't do anything in the
+background, and it starts again from the top when a panel opens.
+
 ## Commands
 
 - `pnpm install` fetches the framework and the tools. Commit `pnpm-lock.yaml` too, as the
@@ -40,6 +44,18 @@ watches its built files. With Use sample data on, Bifrost answers the module's c
 
 The module asks only for `llm-jobs`, so a Summarise waits until you press Refresh in the panel's
 title bar.
+
+## Installing it
+
+Once the module has a release, anyone with Bifrost can install it from this repo:
+
+1. In Bifrost, open Settings > Modules and choose Install from GitHub….
+2. Paste the repo's address, such as `github.com/owner/name`, and choose Install.
+3. Bifrost shows what the module asks for. Choose Install again if you're happy with it.
+
+Bifrost checks for a newer release every day and asks before it updates.
+
+If your repo is public, add the `bifrost-module` topic to it on GitHub, so people can find it there.
 
 ## Releasing
 

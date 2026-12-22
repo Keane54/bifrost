@@ -27,8 +27,9 @@ render(<Panels panels={{ main: () => <Counter /> }} />)
 ```
 
 `main` is a panel named in the module's `bifrost-module.json`, and `Panels` only draws a panel while
-it's open. Every block's props are typed from Heimdall's own rules, so your editor shows what each
-block takes. The module's `tsconfig.json` extends the framework's
+it's open. The module itself only runs while one of its panels is open, so it can't do anything in
+the background. Every block's props are typed from Heimdall's own rules, so your editor shows what
+each block takes. The module's `tsconfig.json` extends the framework's
 `@bifrost-modules/module-framework/tsconfig.module.json`, as the scaffold's does, which has the
 built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or Node, so `fetch`,
 `document` or `Math.sumPrecise` is a type error, since a module can't count on any of them. Keep
@@ -38,15 +39,16 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
 
 - `@bifrost-modules/module-framework` has the building blocks (`Stack`, `Row`, `Card`, `Text`,
   `Button`, `TextField`, `List`, `SourceLink` and the rest), `render` and `Panels`, the hooks
-  (`useStorage`, `useModuleJob`, `useRefresh`, `useDiscuss`, `useNotify`, `usePanels`, `useFocus`,
-  and `useSlack`, `useSlackChannels` and `useSlackUser` for Slack), `slackText` for Slack's markup,
-  `bifrost` for the calls themselves and `onSignal` for Bifrost's signals.
+  (`useStorage`, `useModuleJob`, `useCall`, `useRefresh`, `useDiscuss`, `useNotify`, `usePanels`,
+  `useFocus`, and `useSlack`, `useSlackChannels` and `useSlackUser` for Slack), `slackText` for
+  Slack's markup, `bifrost` for the calls themselves and `onSignal` for Bifrost's signals.
 - `@bifrost-modules/module-framework/testing` has `runModule`, which runs a bundled module in a
   `node:vm` context with only the globals Bifrost's host gives it, checks every batch it sends the
-  way Heimdall does and lets a test press buttons, type into fields and send signals. `node:vm`
-  isn't a sandbox, so it's for testing your own module, not for running code you don't trust. Its
-  `sampleAnswers` answers the module's calls from its sample data, and `inventoryAt` makes the host
-  inventory of an older Bifrost for a run to play.
+  way Heimdall does and lets a test press buttons, type into fields, send signals and move the
+  module's clock on. It throws for an answer Bifrost could never give. `node:vm` isn't a sandbox, so
+  it's for testing your own module, not for running code you don't trust. Its `sampleAnswers`
+  answers the module's calls from its sample data, and `inventoryAt` makes the host inventory of an
+  older Bifrost for a run to play.
 - `@bifrost-modules/module-framework/build` has `bundle` and `buildModule`, and the checks behind
   the command: `checkManifest`, `readManifest`, `readSampleData`, `parseVersion` and `checkTag`.
   `buildModule` throws a `CheckError` with the type check's diagnostics when the check stops it,

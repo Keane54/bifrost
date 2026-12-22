@@ -13,6 +13,7 @@ import { catalogue } from '../src/client/generated/catalogue.ts'
 import { limits } from '../src/client/generated/index.ts'
 import type { Answer, Json, Op, RunOptions } from '../src/testing/index.ts'
 import { BatchChecker, runModule, sampleAnswers } from '../src/testing/index.ts'
+import { plainAnswer } from './plain-answer.ts'
 
 type Limit = keyof typeof limitCapabilities
 
@@ -46,7 +47,7 @@ async function heard(
       value => console.log('answered', JSON.stringify(value)),
       error => console.log(error.code),
     )`
-  const run = runModule(code, { manifest, answer: () => null, ...options })
+  const run = runModule(code, { manifest, answer: plainAnswer, ...options })
   await run.settle()
   return run.logs.at(-1) ?? ''
 }
@@ -93,7 +94,7 @@ describe('anOlderHostsLimitsApplyInTheHarness', () => {
     '%s',
     async (name, call) => {
       const at = (value: number) => heard(call, { inventory: inventoryWith(name, value) })
-      assert.equal(await at(limits[name]), 'answered null')
+      assert.equal(await at(limits[name]), `answered ${JSON.stringify(plainAnswer(...call))}`)
       assert.equal(await at(limits[name] - 1), 'bad-input')
     },
   )
@@ -101,7 +102,10 @@ describe('anOlderHostsLimitsApplyInTheHarness', () => {
   // The prompt is measured once its hidden characters are out, as Bifrost measures it.
   test('aJobIsMeasuredOnceItsClean', async () => {
     const call = ['llm.job', { prompt: 'a\u200Bb\u200B' }] as const
-    assert.equal(await heard(call, { inventory: inventoryWith('jobPrompt', 2) }), 'answered null')
+    assert.equal(
+      await heard(call, { inventory: inventoryWith('jobPrompt', 2) }),
+      'answered {"text":""}',
+    )
     assert.equal(await heard(call, { inventory: inventoryWith('jobPrompt', 1) }), 'bad-input')
   })
 

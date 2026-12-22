@@ -21,6 +21,7 @@ import { incompatibleLine, playedHost, unknownTo, unmetOf } from '../src/testing
 import type { PermissionCase } from './manifest-cases.ts'
 import { permissionCases, readingBase, readingCases } from './manifest-cases.ts'
 import { project, sdk, catalogue as slackOnly } from './module-compiler-fixture.ts'
+import { plainAnswer } from './plain-answer.ts'
 
 // Where each permission would come in if none of them were in the baseline, which the real
 // catalogue can't show yet, with llm-jobs-auto after the llm-jobs it needs beside it.
@@ -101,7 +102,7 @@ const code = `
   }`
 
 async function logsOf(options: Omit<Parameters<typeof runModule>[1], 'answer'>) {
-  const run = runModule(code, { ...options, answer: () => null })
+  const run = runModule(code, { ...options, answer: plainAnswer })
   await run.settle()
   return [...run.logs].sort()
 }

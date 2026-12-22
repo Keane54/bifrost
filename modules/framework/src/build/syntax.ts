@@ -13,6 +13,7 @@
 // and 26.0's JavaScriptCore doesn't, such as a Unicode property newer than 26.0's ICU, nor any
 // other difference between the two engines' regular expression parsers.
 import type { Finding } from '../format.ts'
+import { withheldByHost } from './module-runtime.ts'
 
 // The parser the build passes in: Oxc's parseSync, as Vite carries it.
 export type Parse = (
@@ -111,6 +112,9 @@ export const syntaxCodes = Object.freeze({
   node: 'BF-SYN-003',
   // module.js doesn't parse as a classic script.
   parse: 'BF-SYN-004',
+  // A dependency's code that uses something the module host keeps from a module, such as process,
+  // which is a warning, as that code may never run.
+  host: 'BF-SYN-005',
 })
 
 // The sentence for a form, as the approved one for using declarations reads.
@@ -143,7 +147,20 @@ export interface SyntaxRefusal {
 // Everything in the code that JavaScriptCore 26.0 can't parse or the host can't run, in the order
 // it comes in the code.
 export function checkSyntax(code: string, parse: Parse): SyntaxRefusal[] {
+  return readSyntax(code, parse).refusals
+}
+
+// The same, with the names in the code that the module host hasn't got (hostNames), so the build
+// parses module.js once for both.
+export function readSyntax(
+  code: string,
+  parse: Parse,
+): { readonly refusals: SyntaxRefusal[]; readonly names: HostNames } {
   const parsed = parse('module.js', code, { lang: 'js', sourceType: 'script' })
+  return { refusals: refusalsOf(parsed), names: hostNames(parsed.program) }
+}
+
+function refusalsOf(parsed: ReturnType<Parse>): SyntaxRefusal[] {
   const refusals: SyntaxRefusal[] = parsed.errors.map(error => ({
     code: syntaxCodes.parse,
     offset: error.labels?.[0]?.start ?? 0,
@@ -212,6 +229,99 @@ export function checkSyntax(code: string, parse: Parse): SyntaxRefusal[] {
 
 const at = (refusal: SyntaxRefusal) => refusal.offset
 
+// A name the module host keeps from a module, and where it is in module.js.
+export interface HostName {
+  readonly name: string
+  readonly offset: number
+}
+
+// The names in module.js that the module host keeps from a module (withheldByHost), in the order
+// they come: each place one is used, and each place typeof asks whether it's there.
+export interface HostNames {
+  readonly used: readonly HostName[]
+  readonly tested: readonly HostName[]
+}
+
+const withheld = new Set(withheldByHost)
+
+// Reads them off the syntax tree. A name counts only where it's read as a global, so not as a
+// property, a key or a label, and not when anything in the code declares it. That last one takes
+// no account of scope, which can only miss a use, and the minifier renames locals anyway.
+export function hostNames(program: unknown): HostNames {
+  type Node = Record<string, unknown>
+  const isNode = (value: unknown): value is Node => typeof value === 'object' && value !== null
+  const used: HostName[] = []
+  const tested: HostName[] = []
+  const declared = new Set<string>()
+  // Identifiers that name something else, or that are already counted.
+  const passed = new Set<unknown>()
+  const declare = (pattern: unknown): void => {
+    if (!isNode(pattern)) return
+    if (Array.isArray(pattern)) pattern.forEach(declare)
+    else if (pattern.type === 'Identifier') {
+      declared.add(String(pattern.name))
+      passed.add(pattern)
+    } else if (pattern.type === 'ObjectPattern') declare(pattern.properties)
+    else if (pattern.type === 'ArrayPattern') declare(pattern.elements)
+    else if (pattern.type === 'Property') declare(pattern.value)
+    else if (pattern.type === 'AssignmentPattern') declare(pattern.left)
+    else if (pattern.type === 'RestElement') declare(pattern.argument)
+  }
+  // The withheld name an expression reads: a global's own, or one of a global's members, such as
+  // console.table.
+  const nameOf = (node: unknown): string | null => {
+    if (!isNode(node)) return null
+    if (node.type === 'Identifier')
+      return withheld.has(String(node.name)) ? String(node.name) : null
+    if (node.type !== 'MemberExpression' || node.computed === true) return null
+    const { object, property } = node
+    if (!isNode(object) || !isNode(property) || object.type !== 'Identifier') return null
+    const name = `${object.name}.${property.name}`
+    return withheld.has(name) ? name : null
+  }
+  // A stack, as refusalsOf has, and for the same reason. A node comes off it before its children.
+  const stack: unknown[] = [program]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (!isNode(node)) continue
+    if (Array.isArray(node)) {
+      for (const each of node) stack.push(each)
+      continue
+    }
+    const type = String(node.type)
+    if (type === 'UnaryExpression' && node.operator === 'typeof') {
+      const name = nameOf(node.argument)
+      if (name !== null) {
+        tested.push({ name, offset: Number(node.start) })
+        passed.add(node.argument)
+      }
+    } else if (type === 'MemberExpression') {
+      if (node.computed !== true) passed.add(node.property)
+    } else if (/^(?:Property|MethodDefinition|PropertyDefinition|AccessorProperty)$/.test(type)) {
+      if (node.computed !== true) passed.add(node.key)
+    } else if (/^(?:Labeled|Break|Continue)Statement$/.test(type)) {
+      passed.add(node.label)
+    } else if (type === 'VariableDeclarator' || /^Class(?:Declaration|Expression)$/.test(type)) {
+      declare(node.id)
+    } else if (/Function/.test(type)) {
+      declare(node.id)
+      declare(node.params)
+    } else if (type === 'CatchClause') {
+      declare(node.param)
+    }
+    const name = passed.has(node) ? null : nameOf(node)
+    if (name !== null) used.push({ name, offset: Number(node.start) })
+    for (const [key, child] of Object.entries(node)) {
+      if (key !== 'type' && typeof child === 'object') stack.push(child)
+    }
+  }
+  // A member's global is its first part, which is what a declaration would hide.
+  const free = (each: HostName) => !declared.has(each.name.split('.')[0] ?? '')
+  const inOrder = (names: HostName[]) =>
+    names.filter(free).sort((one, other) => one.offset - other.offset)
+  return { used: inOrder(used), tested: inOrder(tested) }
+}
+
 // Why a regular expression literal can't run on 26.0, or null when it can as far as Node can say.
 function regexpRefusal(regex: {
   pattern?: unknown
@@ -251,43 +361,57 @@ export interface Place {
 // mapping at or before the offset names, or the place in module.js itself when no mapping names a
 // source there, as for the bundler's own wrapper.
 export function whereIs(code: string, map: SourceMap | null, offset: number): Place {
-  const before = code.slice(0, offset)
-  const line = before.split('\n').length - 1
-  const column = offset - (before.lastIndexOf('\n') + 1)
-  const inModule = { file: 'module.js', line: line + 1, column: column + 1 }
-  if (map === null) return inModule
-  return sourcePlace(map, line, column) ?? inModule
+  return placesIn(code, map)(offset)
+}
+
+// The same for as many offsets as there are, reading the map once.
+export function placesIn(code: string, map: SourceMap | null): (offset: number) => Place {
+  const mapped = map === null ? [] : mappingsOf(map)
+  const starts = [0]
+  for (const { index } of code.matchAll(/\n/g)) starts.push(index + 1)
+  return offset => {
+    const line = starts.findLastIndex(start => start <= offset)
+    const column = offset - (starts[line] ?? 0)
+    const inModule = { file: 'module.js', line: line + 1, column: column + 1 }
+    return placeAt(mapped[line], column) ?? inModule
+  }
 }
 
 // The place in a source the map gives for a line and a column of the code it maps, both counted
 // from 0: the mapping at or before the column, or null when none there names a source.
 export function sourcePlace(map: SourceMap, line: number, column: number): Place | null {
-  let found: Place | null = null
+  return placeAt(mappingsOf(map)[line], column)
+}
+
+// One of a map's segments: the column it starts at in the code it maps, and the place it names.
+interface Mapping {
+  readonly column: number
+  readonly place: Place | null
+}
+
+const placeAt = (line: readonly Mapping[] = [], column: number): Place | null =>
+  line.findLast(each => each.column <= column)?.place ?? null
+
+// Every segment of the map, by the line of the code it maps.
+function mappingsOf(map: SourceMap): Mapping[][] {
   let source = 0
-  let sourceLine = 0
-  let sourceColumn = 0
-  const lines = map.mappings.split(';')
-  for (const [index, segments] of lines.entries()) {
-    if (index > line) break
+  let line = 0
+  let column = 0
+  return map.mappings.split(';').map(segments => {
     let generated = 0
-    for (const segment of segments.split(',')) {
-      if (segment === '') continue
+    return segments.split(',').flatMap(segment => {
+      if (segment === '') return []
       const [delta = 0, sourceDelta, lineDelta = 0, columnDelta = 0] = decodeSegment(segment)
       generated += delta
-      if (sourceDelta === undefined) {
-        if (index === line && generated <= column) found = null
-        continue
-      }
+      if (sourceDelta === undefined) return [{ column: generated, place: null }]
       source += sourceDelta
-      sourceLine += lineDelta
-      sourceColumn += columnDelta
-      if (index === line && generated <= column) {
-        const file = map.sources[source]
-        found = file === undefined ? null : { file, line: sourceLine + 1, column: sourceColumn + 1 }
-      }
-    }
-  }
-  return found
+      line += lineDelta
+      column += columnDelta
+      const file = map.sources[source]
+      const place = file === undefined ? null : { file, line: line + 1, column: column + 1 }
+      return [{ column: generated, place }]
+    })
+  })
 }
 
 const base64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'

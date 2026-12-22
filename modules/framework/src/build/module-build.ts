@@ -18,7 +18,7 @@
 // build outdated, and hears what the bundle read, and nothing about the order or what stops a
 // build.
 import { Buffer } from 'node:buffer'
-import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { moduleLimits } from '../blocks/schema.ts'
@@ -27,6 +27,7 @@ import { buildFailed, formatText, sizeAgainstLimit } from '../format.ts'
 import type { Checked, Diagnose, Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
+import { checkReact } from './compiler/toolchain.ts'
 import { BuildError, buildDefaults, sha256 } from './files.ts'
 import type { Declarations, InputRecord, Judged, Owner } from './inputs.ts'
 import { checkInputs, inputCodes } from './inputs.ts'
@@ -35,8 +36,8 @@ import type { HeldLock, PublicationFiles } from './publish.ts'
 import { publish } from './publish.ts'
 import { readSampleData } from './sample-data.ts'
 import { bytesBySource } from './sizes.ts'
-import type { SourceMap } from './syntax.ts'
-import { cantRun, checkSyntax, forms, syntaxCodes, syntaxFinding, whereIs } from './syntax.ts'
+import type { HostName, Place, SourceMap } from './syntax.ts'
+import { cantRun, forms, placesIn, readSyntax, syntaxCodes, syntaxFinding } from './syntax.ts'
 import type { BundlerLog, FixtureOverlay, SemanticChange } from './vite.ts'
 import { bundleWithVite, parser } from './vite.ts'
 
@@ -63,6 +64,8 @@ export interface FixtureOptions {
 export type BundleStepOptions = BundleOptions & {
   readonly out?: string
   readonly heading?: string
+  // Told every file the bundle read, as BuildSession's bundled is.
+  readonly read?: (files: readonly string[]) => void
 }
 
 // The code a limit of the build's own refuses with.
@@ -131,6 +134,11 @@ async function bundleStep(
   // The rule's verdict on what the bundle read, as far as it got, or on nothing at all for one
   // that stopped before the rule ran, which leaves only the module's own files to show.
   const judged = bundled.inspected ?? (await checkInputs(nothingRead, rule, async () => null))
+  options.read?.(filesRead(bundled.record, judged.owners))
+  // Ahead of everything else, as the wrong React can be why the rest went wrong.
+  for (const owner of judged.owners.values()) {
+    if (!owner.module && owner.name === 'react') checkReact(owner.version)
+  }
   // Rolldown's logs, its changes and the guard's refusals each say which file they're about, and
   // Rolldown's quote the code there, so one about a file the rule didn't let in is left out, and
   // the file is refused in its place, unless the rule already refused it.
@@ -152,13 +160,13 @@ async function bundleStep(
   if (bundled.code === null || bundled.inspected === null) {
     return refuse([...refused, ...unreported(logs, refused).map(log => logFinding(log, shown))])
   }
-  const { code, map, changes } = bundled
+  const { changes } = bundled
+  const { code, map } = stamped(bundled.code, bundled.map)
   const owners = judged.owners
   const parse = await parser()
-  const placed = checkSyntax(code, parse).map(refusal => ({
-    refusal,
-    place: whereIs(code, map, refusal.offset),
-  }))
+  const { refusals: unparsed, names } = readSyntax(code, parse)
+  const whereIs = placesIn(code, map)
+  const placed = unparsed.map(refusal => ({ refusal, place: whereIs(refusal.offset) }))
   const guarded = shownOnly(placed, ({ place }) => [place.file]).map(({ refusal, place }) => {
     const owner = owners.get(place.file) ?? null
     const file = isAbsolute(place.file) ? shown(place.file) : place.file
@@ -171,11 +179,82 @@ async function bundleStep(
   if (refusals.length > 0) {
     refuse([...refusals, ...unreported(logs, refusals).map(log => logFinding(log, shown))])
   }
-  const warnings = logs.map(log => logFinding(log, shown))
+  const missing = missingFromHost(names, whereIs, owners).map(each => ({
+    ...each,
+    file: shown(each.file),
+  }))
+  const warnings = [...logs.map(log => logFinding(log, shown)), ...missing]
   const inputs = Object.fromEntries(
     [...owners].map(([path, owner]) => [shown(path), owned(owner)] as const),
   )
   return { code, inputs, findings: warnings, map, owners }
+}
+
+// Every file the bundle read, or as far as it got when it was refused, by full path, with the
+// package.json of each package that's outside node_modules, as one linked from a workspace is. What
+// that declares decides what the package may import, and it's the author's own to change, where an
+// installed package only changes with an install.
+function filesRead(
+  record: InputRecord | null,
+  owners: ReadonlyMap<string, Owner>,
+): readonly string[] {
+  const files = (record?.modules ?? []).map(({ id }) => id.split('?')[0] ?? id).filter(isAbsolute)
+  const linked = [...owners.values()].flatMap(({ module, dir }) =>
+    module || dir.split(sep).includes('node_modules') ? [] : [join(dir, 'package.json')],
+  )
+  return [...new Set([...files, ...linked])]
+}
+
+// The framework's name and version, from its package.json, which is two folders up from src/build
+// and from the built lib/build alike.
+const framework: { readonly name: string; readonly version: string } = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+)
+
+// module.js with a first line that names the framework it was built with. The framework is in every
+// module.js, so a fault in one version is in every module built with it, and this is how to tell
+// which those are. It says nothing else, so the same code still builds to the same bytes. The map
+// gets a line with nothing in it to match.
+function stamped(code: string, map: SourceMap | null): { code: string; map: SourceMap | null } {
+  return {
+    code: `/*! ${framework.name} ${framework.version} */\n${code}`,
+    map: map === null ? null : { ...map, mappings: `;${map.mappings}` },
+  }
+}
+
+// A warning for each thing a dependency uses that the module host hasn't got, at the first place it
+// does. A package that asks typeof about one before it uses it knows it may not be there, so it's
+// left alone, but only for that name and only in that package. The module's own code is the type
+// check's to judge, as none of these are in a module's types.
+function missingFromHost(
+  { used, tested }: { readonly used: readonly HostName[]; readonly tested: readonly HostName[] },
+  whereIs: (offset: number) => Place,
+  owners: ReadonlyMap<string, Owner>,
+): (Finding & { readonly file: string })[] {
+  const placed = ({ name, offset }: HostName) => {
+    const place = whereIs(offset)
+    const owner = owners.get(place.file)
+    if (owner === undefined || owner.module) return []
+    const { name: dependency, version } = owner
+    return [{ name, place, dependency, version, key: JSON.stringify([dependency, version, name]) }]
+  }
+  const seen = new Set(tested.flatMap(placed).map(each => each.key))
+  return used.flatMap(placed).flatMap(({ name, place, dependency, version, key }) => {
+    if (seen.has(key)) return []
+    seen.add(key)
+    const who = version === null ? dependency : `${dependency} ${version}`
+    return [
+      {
+        code: syntaxCodes.host,
+        level: 'warn',
+        ...place,
+        message: `${who} uses ${name}, which modules don't have in Bifrost.`,
+        name,
+        package: dependency,
+        version,
+      },
+    ]
+  })
 }
 
 // Rolldown's warnings less the ones a refusal already says in its own words: an import the input
@@ -335,9 +414,9 @@ export interface BuildSession {
   // Whether the build is still the one wanted, asked before it bundles and again before it
   // publishes. Once it isn't, the build throws an OutdatedBuild and publishes nothing.
   readonly current?: () => boolean
-  // Told what the bundle step read as soon as it's done, whether or not the build goes on to
-  // publish, so the dev command can watch what a refused build read as well.
-  readonly bundled?: (inputs: Readonly<Record<string, OwnedBy | null>>) => void
+  // Told every file the bundle step read, by full path, as soon as it has read them all and before
+  // anything refuses it, so the dev command can watch what a refused build read as well.
+  readonly bundled?: (files: readonly string[]) => void
 }
 
 // A build a newer edit made outdated before it published, which says nothing, as the newer one's
@@ -372,12 +451,9 @@ export async function buildModuleWithInputs(
     if (session.current?.() === false) throw new OutdatedBuild()
   }
   const checking = timed(() => checkModule(module, { folder, allowUnchecked }, session.diagnose))
-  const bundle = () =>
-    timed(async () => {
-      const checkedBundle = await bundleChecked({ root, entry, out, heading })
-      session.bundled?.(checkedBundle.inputs)
-      return checkedBundle
-    })
+  const read = session.bundled
+  const step = { root, entry, out, heading, ...(read === undefined ? {} : { read }) }
+  const bundle = () => timed(() => bundleChecked(step))
   // A build's own check holds this thread while it runs, so its bundle waits for it.
   let bundling = session.diagnose === undefined ? null : bundle()
   bundling?.catch(() => {})

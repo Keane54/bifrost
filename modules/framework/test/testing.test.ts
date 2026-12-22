@@ -39,6 +39,7 @@ import { incompatibleLine, inventoryFrom, playedHost, unmetOf } from '../src/tes
 import { answerBytes, discussWait, permissionFor, refusalTexts } from '../src/testing/sample.ts'
 import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
+import { plainAnswer } from './plain-answer.ts'
 import { findLet, matchesBetween, readSwift, swiftFile } from './swift-source.ts'
 
 const repo = join(import.meta.dirname, '..', '..', '..')
@@ -98,6 +99,63 @@ test('runModuleSendsPanelsAfterTheCode', async () => {
   await all.settle()
   assert.deepEqual(all.logs, ['panels ["main","detail"]'])
   assert.throws(() => runModule(code, { manifest, openPanels: ['extra'] }), /extra/)
+})
+
+// Bifrost starts a module with its first open panel and ends it with its last, whatever it still
+// has to do, so a job that only works with every panel closed can't pass here. The module's own
+// timer goes on for as long as it runs, and its call is still waiting when the panels close.
+test('aModuleOnlyRunsWhileAPanelIsOpen', async () => {
+  const code = await bundle(`
+    import { bifrost, onSignal, Panels, render, Text } from '../src/index.ts'
+    onSignal('panels', panels => console.log('panels', JSON.stringify(panels)))
+    const tick = () => { console.log('tick'); setTimeout(tick, 5) }
+    tick()
+    bifrost.usage().then(() => console.log('answered'))
+    render(<Panels panels={{ main: () => <Text>Main</Text>, detail: () => <Text>Detail</Text> }} />)
+  `)
+  const only = /Bifrost only runs a module while one of its panels is open/
+  assert.throws(() => runModule(code, { manifest, openPanels: [] }), only)
+
+  let reply = () => {}
+  const usage = new Promise<null>(resolve => {
+    reply = () => resolve(null)
+  })
+  let say = (_text: string) => {}
+  const permissions = [{ id: 'read-usage', reason: 'Reads it.' }]
+  const run = runModule(code, {
+    manifest: { ...manifest, permissions },
+    answer: (_name, _args, context) => {
+      say = text => context?.log(text)
+      return usage
+    },
+  })
+  const wait = () => new Promise(resolve => setTimeout(resolve, 40))
+  await wait()
+  // One panel closing leaves the module running.
+  run.signal('panels', ['main'])
+  await wait()
+  assert.deepEqual(panelIds(run), ['main'])
+  const seen = run.logs.length
+  assert.ok(seen > 2)
+
+  // The module never hears the empty list, as Bifrost has ended it by then, and nothing it had
+  // going counts any more.
+  run.signal('panels', [])
+  const [batches, calls, logs] = [run.batches, run.calls, run.logs].map(each => [...each])
+  reply()
+  await wait()
+  say('late')
+  assert.deepEqual(run.logs, logs)
+  assert.equal(run.logs.includes('panels []'), false)
+  assert.equal(run.logs.includes('answered'), false)
+  assert.deepEqual(run.batches, batches)
+  assert.deepEqual(run.calls, calls)
+  assert.deepEqual(run.tree(), [])
+  const over = /The module has stopped, as its last panel closed/
+  assert.throws(() => run.find('Text'), over)
+  assert.throws(() => run.signal('refresh', null), over)
+  assert.throws(() => run.signal('panels', ['main']), over)
+  await run.settle()
 })
 
 // A note that loads from storage, a field that edits it and a Save that stores it, run against
@@ -1050,12 +1108,12 @@ test.each(lockedCalls)('$wire $needs', async ({ wire, permission }) => {
     error => console.log(error.code, error.message),
   )`
   const notAllowed = "not-allowed This module doesn't have the permission this call needs."
-  const without = runModule(code, { manifest, answer: () => null })
+  const without = runModule(code, { manifest, answer: plainAnswer })
   await without.settle()
   assert.equal(without.logs.length, 1)
   assert.equal(without.logs[0] === notAllowed, permission !== null, without.logs[0])
   const asking = { ...manifest, permissions: everyPermission }
-  const allowed = runModule(code, { manifest: asking, answer: () => null })
+  const allowed = runModule(code, { manifest: asking, answer: plainAnswer })
   await allowed.settle()
   assert.equal(allowed.logs.length, 1)
   assert.notEqual(allowed.logs[0], notAllowed)
@@ -1492,6 +1550,58 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   assert.throws(() => inventoryAt({ slack: newest + 1 }), { message })
 })
 
+// Swift takes two texts for the same when they'd read the same, however their accents are written,
+// so an option from outside, such as a file's name, can be a second one to Heimdall alone.
+test('twoOptionsWrittenDifferentlyThatReadTheSameAreRefused', async () => {
+  const option = (value: string) => ({ value, label: value })
+  const select = (options: Json) => [
+    ['create', 1, 'Panel', { id: 'main' }],
+    ['create', 2, 'Select', { value: null, options, onChange: { $fn: 1 } }],
+    ['append', 1, 2],
+    ['append', 0, 1],
+  ]
+  const refusalsOf = async (...values: string[]) => {
+    const run = runModule(`__bifrostSend(${JSON.stringify(select(values.map(option)))})`, {
+      manifest,
+    })
+    await run.settle()
+    return run.refusals
+  }
+  assert.deepEqual(await refusalsOf('caf\u00e9', 'cafe'), [])
+  assert.deepEqual(await refusalsOf('caf\u00e9', 'cafe\u0301'), [
+    'Select node 2: options[1] has the value "cafe\u0301" again',
+  ])
+})
+
+// A module that throws as it loads draws nothing, and an empty tree on its own never said why.
+test('anErrorTheModuleDidntCatchSaysWhatItWas', async () => {
+  const run = runModule("process.env.DEBUG; console.log('never')", { manifest })
+  await run.settle()
+  const uncaught = 'Uncaught ReferenceError: process is not defined'
+  assert.deepEqual(run.errors, [uncaught])
+  assert.throws(() => run.find('Panel'), {
+    message: `There's no Panel on screen. The module has an error it didn't catch: ${uncaught}`,
+  })
+
+  const code = await bundle(`
+    import { createElement } from 'react'
+    import { Panel, render } from '../src/index.ts'
+    const Broken = () => { throw new Error('No rows') }
+    render(createElement(Panel, { id: 'main' }, createElement(Broken)))
+  `)
+  const drawn = runModule(code, { manifest })
+  await drawn.settle()
+  assert.equal(drawn.errors.length, 1)
+  assert.match(drawn.errors[0] ?? '', /^Uncaught render error.*No rows/)
+
+  const fine = runModule("console.log('fine')", { manifest })
+  await fine.settle()
+  assert.deepEqual(fine.errors, [])
+  assert.throws(() => fine.find('Text', 'Hi'), {
+    message: 'There\'s no Text holding "Hi" on screen',
+  })
+})
+
 // The Bifrost a run plays answers only what its inventory lists. Its router reads the name first,
 // so a call it hasn't got is unknown-call before its permission is looked at, and an arg key it
 // doesn't list for the call is bad-input. A listed call the framework doesn't know goes to the
@@ -1777,7 +1887,7 @@ function playMatrix(
       const run = runModule(await code, {
         manifest: { ...manifest, permissions: everyPermission },
         inventory: inventoryFrom(source, revisions),
-        answer: () => null,
+        answer: plainAnswer,
       })
       await run.settle()
       return run

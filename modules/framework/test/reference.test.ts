@@ -11,7 +11,7 @@ import { join, sep } from 'node:path'
 import { test } from 'vitest'
 
 import { blocks } from '../src/blocks/schema.ts'
-import { hookCalls } from '../src/client/access.ts'
+import { hookCalls, hooksGivenACall } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import * as client from '../src/index.ts'
 import type { Entry, Reference } from '../src/reference/format.ts'
@@ -109,7 +109,11 @@ test('aHookHasItsCallsAndWhatTheyNeed', () => {
   assert.match(String(useSlack.signature), /^useSlack\(channel: string \| null, /)
   assert.deepEqual(entry('useStorage').permissions, [])
   const hooks = Object.entries(reference().entries).filter(([, each]) => each.kind === 'hook')
-  assert.deepEqual(hooks.map(([id]) => id).sort(), Object.keys(hookCalls).sort())
+  const known = [...Object.keys(hookCalls), ...hooksGivenACall].sort()
+  assert.deepEqual(hooks.map(([id]) => id).sort(), known)
+  // What it's given is what it calls, so it lists none, which isn't the same as calling nothing.
+  const { givenCall, calls, permissions } = entry('useCall')
+  assert.deepEqual([givenCall, calls, permissions], [true, undefined, undefined])
 })
 
 test('aBlockHasItsPropsAndWhatEachNeeds', () => {

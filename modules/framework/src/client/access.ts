@@ -6,9 +6,7 @@
 // the hooks to the calls they really make and the blocks to Bifrost's own Swift.
 import type { BlockType } from '../blocks/schema.ts'
 
-// Each hook by name, with every call it can make, or none for one that only listens to Bifrost. A
-// hook that's handed the call to make, as useCall will be, needs whatever that call needs, so it
-// goes in a list of its own beside this one rather than in here with a guess.
+// Each hook by name, with every call it can make, or none for one that only listens to Bifrost.
 export const hookCalls = {
   useDiscuss: ['bifrost.discuss'],
   useFocus: [],
@@ -21,6 +19,9 @@ export const hookCalls = {
   useSlackUser: ['bifrost.slack.user'],
   useStorage: ['bifrost.storage.get', 'bifrost.storage.set'],
 } as const satisfies Readonly<Record<string, readonly string[]>>
+
+// The hooks a module hands the call to make, which need whatever that call needs.
+export const hooksGivenACall = ['useCall'] as const
 
 // A permission a block needs, with the prop that brings the need, or no prop when the block always
 // has it.

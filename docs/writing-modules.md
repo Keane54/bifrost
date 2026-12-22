@@ -49,6 +49,13 @@ do, whatever it asks for, and every approval lists them: access secrets, use the
 files on the Mac, start, read, type into or change a session, change Bifrost's settings, skills,
 hooks or repo trust, or give itself more permissions.
 
+**Bifrost only runs a module while one of its panels is open.** It starts your code when the first
+one opens, and stops it when the last one closes, along with its timers and any call that's still
+waiting. A minimised panel or one in a back tab still counts as open. Nothing tells your module it's
+about to stop, so save what you want to keep as it changes, and expect to start from the top each
+time. That means a module can watch something and send a notification while its panel is open, but
+never in the background.
+
 Your code runs in JavaScriptCore with the language's own built-ins and only the few globals the
 host adds: `setTimeout`, `clearTimeout`, `queueMicrotask` and `console`, whose lines go to Bifrost's
 Event log with the module's id in front. There's no DOM, no Node and no network, so `fetch`,
@@ -230,8 +237,8 @@ includes, wherever it lives outside `node_modules`, so shared source in a worksp
 module counts as yours, and JavaScript too once `checkJs` is on or the file starts with
 `// @ts-check`. It checks each call to `bifrost` against what the manifest guarantees, so a call
 from a later revision has to be guarded or required, and neither a `// @ts-ignore` or
-`// @ts-expect-error` above one nor a `!` or a cast that takes its `undefined` away, through `any`
-or another cast included, hides it. It checks every API you use against what the module runtime
+`// @ts-expect-error` above one nor a `!` or a cast on the call itself hides it, through `any` or
+another cast included. It checks every API you use against what the module runtime
 has, as well as ordinary type errors.
 
 Some code it can't vouch for: JavaScript without `checkJs`, a file with `// @ts-nocheck`, and a
@@ -241,6 +248,9 @@ builds the module all the same and says it's only partially validated. The check
 dependencies' code and declarations to them, only trusts global declarations in the module's own
 folder, so a shared `.d.ts` beside it that declares Node's globals doesn't make them yours, and
 can't see a call through a name worked out while the module runs, such as `bifrost.slack[name]`.
+Nor does it follow a cast one step away from the call, such as `(bifrost.slack as any).search(q)`,
+or a `!` on a call you've copied into an object of your own. Those build, and then fail on a Bifrost
+that hasn't got the call, so guard the call rather than cast round it.
 It judges a `!` or a cast where it's written, so one you keep in a const and only call behind a
 guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
 still stops the build: leave the cast out and guard the call as it is. Whatever gets through,
@@ -288,8 +298,19 @@ apart from what Vite replaces as it builds: `import.meta.env`, where `MODE` read
 machine that builds it has in its environment, `import.meta.hot`, which is undefined, and
 `import.meta.glob`, which becomes ordinary imports the checks above judge. Regular expressions are
 checked with Node's own, which catches one that no engine takes but not every difference between
-the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001, in the output and
+the two.
+
+A dependency can also be written for a browser or Node and use something your module won't have,
+such as `process` or `URL`. The build warns you with BF-SYN-005, the package and the name, unless
+the package asks `typeof` about it first. It's only a warning, as your module may never run that
+code, but if it does it fails with a `ReferenceError`, so test the part that needs the package. Each
+of these has a code of its own, such as BF-INP-002 or BF-SYN-001, in the output and
 in `--json`, and none of them touches `dist`.
+
+The build needs the React, Vite and TypeScript the framework was made with, the same minor version
+and no older. pnpm only warns when one of them doesn't match, so the build stops and gives you the
+command that puts it right. Update all three when you update the framework. The first line of
+`module.js` names the framework's version, so you can tell what an older release was built with.
 
 `module.js` can be up to 4 MiB, and a build that's bigger is refused. `pnpm exec bifrost-module
 analyze` shows where the bytes go: it bundles the module as the build does, without the type check
@@ -320,6 +341,7 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, when a dependency's types or a declaration of your own say it's there, such as `fetch` once Node's types are in (see "Compatibility reference"). With nothing declaring it, a plain `fetch` is TypeScript's own TS2304 |
 | BF-INP-001 to 010 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet, a worker or a file named in `new URL(..., import.meta.url)`. `new Worker(new URL(...))` is refused for its `new URL`, so it gives BF-INP-010, with BF-SYN-001 for its `import.meta`, rather than a worker's BF-INP-009 |
 | BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
+| BF-SYN-005 | A dependency's code that uses something Bifrost's module host hasn't got, such as `process` or `URL`, which is a warning |
 | BF-LIM-001 | `module.js` over 4 MiB |
 | BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
 
@@ -383,11 +405,15 @@ call itself can't. The functions they hand back never reject, so a button can ca
 and a refusal lands in `error`, a `BifrostCallError` with a `code` that stays the same, so you can
 branch on it.
 
-- `useStorage(key, initial)` gives `[value, set, { loading, error }]`. The value is `initial` until
-  the stored one loads, and `set` shows the new value at once and goes back to the stored one if
-  Bifrost refuses it.
+- `useStorage(key, initial)` gives `[value, set, { loading, error }]`. `set` shows the new value at
+  once and goes back to the stored one if Bifrost refuses it. Every component that uses a key shares
+  its value, so what one saves the others show. The value is `initial` while the stored one loads,
+  so check `loading` before you act on it, say to read the Slack channel the user picked last time:
+  `useSlack(loading ? null : picked)`.
 - `useModuleJob()` gives `{ run, result, loading, error }`. `run({ prompt, input, json })` starts a
   job, and `result` is `{ text }`, or `{ json }` for a job with `json: true`.
+- `useCall(call, { every, deps })` reads something and gives `{ value, loading, error, reload }`,
+  which is how to show the session list, usage and service status (see below).
 - `useRefresh(listener)` runs the listener each time the user presses Refresh in the panel's title
   bar.
 - `useDiscuss()` gives `{ request, error }`, where `request(title, cards)` asks Bifrost to show a
@@ -398,26 +424,37 @@ branch on it.
 - `useSlack(channel, { limit })`, `useSlackChannels()` and `useSlackUser(id)` read Slack, and
   `slackText(text, names)` turns Slack's markup into plain text (see "Reading Slack").
 
-The session list, usage and service status have no hook, so call them from an effect and again
-from `useRefresh`, which is what Refresh is for:
+Nothing tells a module when the session list, usage or service status changes, so `useCall` reads
+them when the component appears, when the user presses Refresh, and again while it's on screen if
+you give it `every`, in milliseconds:
 
 ```tsx
-import { bifrost, Text, useRefresh } from '@bifrost-modules/module-framework'
-import type { BifrostCallError, Session } from '@bifrost-modules/module-framework'
-import { useEffect, useState } from 'react'
+import { bifrost, Text, useCall } from '@bifrost-modules/module-framework'
 
 function SessionCount() {
-  const [sessions, setSessions] = useState<Session[] | null>(null)
-  const [error, setError] = useState<BifrostCallError | null>(null)
-  const load = () => {
-    bifrost.sessions().then(setSessions, setError)
-  }
-  useEffect(load, [])
-  useRefresh(load)
+  const { value, error } = useCall(bifrost.sessions, { every: 60_000 })
+  if (value !== null) return <Text>{`${value.length} sessions`}</Text>
   if (error !== null) return <Text tone="dim">Couldn't read the sessions ({error.code}).</Text>
-  return <Text>{sessions === null ? 'Loading…' : `${sessions.length} sessions`}</Text>
+  return <Text>Loading…</Text>
 }
 ```
+
+The wait counts from each answer, and is a second at the least. A refusal doesn't end the polling:
+it shows in `error` until the next answer, with the last `value` still there unless the module isn't
+allowed to read it any more. After `too-fast` or `too-many-calls` the next poll is at least 10
+seconds away. `loading` is true for the first read, a Refresh and a `reload()`, but not for a poll,
+so a panel doesn't blink. `useCall` stops with its component, so nothing's read once the panel has
+closed.
+
+A call with args goes in a function, with what it reads with in `deps`:
+
+```tsx
+const { value, loading } = useCall(() => bifrost.slack.thread(channel, ts), { deps: [channel, ts] })
+```
+
+`deps` is compared as an effect's is. When one changes, the old `value` goes, `loading` is true and
+it asks again, and an answer to the earlier question is dropped. Without `deps`, a new `channel`
+would go on showing the old one's messages under the new one's name.
 
 `bifrost` holds every call, `limits` the caps on what each one sends and on what a panel draws, and
 `onSignal(name, listener)` Bifrost's raw signals, for when a hook doesn't fit. `limits` holds the
@@ -436,6 +473,9 @@ be, so test for it and fall back:
 const search = bifrost.slack.search
 const found = search ? await search(query) : searchLoadedMessages(query)
 ```
+
+In a component that's `useCall(search && (() => search(query)), { deps: [query] })`, whose `error`
+is `not-available-yet` on a Bifrost without the call.
 
 Keep that shape, with the call in a constant and the constant checked, as it's the one the type
 check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it
@@ -573,6 +613,12 @@ removed, or when the user clears it after your module loses Slack, which restart
 with nothing stored. A set that would go over the cap is refused with `storage-full` and changes
 nothing, and Bifrost writes the store a moment after a change, so a burst of sets writes once.
 
+One value stops a lot sooner, at about 32 KiB of JSON, as a set goes to Bifrost as a call and
+`limits.callArgsBytes` is the most a call's args can take. A longer one is refused with
+`call-too-large`, and `useStorage` goes back to the last value that fitted, so a list that keeps
+growing under one key stops saving. Give it a key for each day or item instead, such as
+`log.2026-12-22`, and drop the old ones by setting them to `null`.
+
 Keep what your module works out itself there, along with links and ids. Don't keep a copy of
 something someone wrote elsewhere, such as a message or a comment (a close paraphrase counts as a
 copy), or anyone's name. Keep the link or the id instead and fetch the text when you show it, so an
@@ -588,10 +634,12 @@ render(<Panels panels={{ main: () => <Notes />, detail: () => <Detail /> }} />)
 ```
 
 `render` can only be called once. `Panels` draws an entry only while Bifrost has that panel open,
-even if it's minimised or in a back tab, so nothing runs for a panel nobody has open. Each entry
-gets a component of its own, so its hooks belong to its panel. Until Bifrost's first list of open
-panels arrives it draws them all. Name each entry after a panel in the manifest, as a `Panel` the
-manifest doesn't have is refused.
+even if it's minimised or in a back tab, so an entry's timers and calls should start in an effect
+and stop in its clean-up. Whatever you put above `Panels` carries on when one panel closes, but not
+when they all have, as Bifrost only runs the module while one of them is open. Each entry gets a
+component of its own, so its hooks belong to its panel. Until Bifrost's first list of open panels
+arrives it draws them all. Name each entry after a panel in the manifest, as a `Panel` the manifest
+doesn't have is refused.
 
 `usePanels()` gives the ids of the open panels in the manifest's order, or `null` before the first
 list, and draws again whenever the list changes, for when you'd rather decide what to draw yourself.
@@ -645,20 +693,29 @@ character comes back cleaned in `onChange`, so compare against the cleaned value
 that differ only by a hidden character end up with the same value, which Heimdall refuses, as no two
 options can share one.
 
-Your module's text isn't cut to fit a cap for you, so keep each string within its cap. The one
-exception is what a user types into a TextField, which Bifrost cuts to `maxLength`. The caps are
-counted in UTF-16 units as a string's `length` counts them, and a module that goes over one is
-paused with "This module was paused because it sent more changes than Bifrost allows." and a line
-in the Event log that says what was wrong and where:
+A text that's only there to be read is then cut to its cap if it's over, so a long answer or name
+doesn't pause your module. The cut ends in "…", never splits an emoji or an accented letter, and
+goes by the caps of the Bifrost your module is running on. The first time it happens to a block's
+text or prop, the module's log gets a line such as "Cut the Card title from 250 to 200 units, the
+most Bifrost takes there. Shorten it yourself to choose what's kept.", which `run.logs` has in a
+test.
 
-| What | Cap |
-| --- | --- |
-| A label, title, placeholder, option, Stat or panel id | 200 units on one line, or 80 for a DiscussButton's title |
-| The text inside a block, and an EmptyState's detail | 8,000 units |
-| A TextField's value | 10,000 units, and `maxLength` is 1 to 10,000, 2,000 when you leave it out |
-| Every string in the module's tree together | 400,000 units |
-| Blocks and text nodes in the tree | 5,000, nested at most 24 deep |
-| Changes in one update of the screen | 20,000 |
+What means something to your module or to Bifrost is never cut, as part of an id, a value or a link
+isn't the same thing, so keep those within their caps yourself. The same goes for a DiscussButton's
+cards, which are what the user would be sending, and for the tree as a whole. The caps are counted
+in UTF-16 units as a string's `length` counts them, and a module that goes over one of these is
+paused with "This module was paused because it sent more changes than Bifrost allows." and a line in
+the Event log that says what was wrong and where:
+
+| What | Cap | Over it |
+| --- | --- | --- |
+| A label, title or placeholder, an option's label, and a Stat's value | 200 units on one line, or 80 for a DiscussButton's title | Cut |
+| The text inside a block, and an EmptyState's detail | 8,000 units | Cut |
+| A panel's id, and an option's value | 200 units on one line | Paused |
+| A TextField's value | 10,000 units, and `maxLength` is 1 to 10,000, 2,000 when you leave it out | Paused, though what the user types is cut to `maxLength` |
+| Every string in the module's tree together | 400,000 units | Paused |
+| Blocks and text nodes in the tree | 5,000, nested at most 24 deep | Paused |
+| Changes in one update of the screen | 20,000 | Paused |
 
 The calls work the other way round: their text is checked rather than cleaned, so Bifrost never
 shows something other than what you sent. A notification's title or body, or a Discuss request's
@@ -719,7 +776,7 @@ The hooks do most of the work:
   person's name from `names`, or `@someone`, `<#C…|name>` becomes `#name`, `<!here>` becomes
   `@here`, `<url|label>` its label, and `&amp;`, `&lt;` and `&gt;` their characters. `names` maps
   user and channel ids to names, such as the ones `useSlackUser` and `useSlackChannels` give. A
-  name can make the text longer than Bifrost sent it, so cut it to fit a `Text`'s 8,000 units.
+  name can make the text longer than Bifrost sent it, and a `Text` cuts what's over its cap.
 - `bifrost.slack.channels()`, `bifrost.slack.history(channel, { limit })`,
   `bifrost.slack.thread(channel, ts)` and `bifrost.slack.user(id)` are the calls underneath, for
   when a hook doesn't fit. A thread is read by its parent's `ts` and gives the parent, then its
@@ -890,7 +947,9 @@ build found as `pnpm build` does, once until it changes, though a build that wen
 so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
 long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
 so a `pnpm build` beside it waits up to ten seconds, then says what's using `dist` and stops with
-exit code 1, which is BF-PUB-001 in `--json`. dev keeps the framework it started with, so
+exit code 1, which is BF-PUB-001 in `--json`. An install starts a build too, at the root of a pnpm
+workspace as well as in the module, and so does a change to a workspace package your module is
+linked to, even when the last build was refused. dev keeps the framework it started with, so
 after you update the framework, TypeScript or Vite, stop it and start it again.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from
@@ -939,8 +998,19 @@ your own hears every channel. The run it gives back has:
 - `press(node)`, `edit(field, text)` and `signal(name, value)`, to act as the user and Bifrost
   would, such as `run.signal('refresh', null)` for a press of Refresh, or
   `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that has landed;
-- `calls`, `logs`, `batches` and `refusals`, to look at;
-- `settle()`, which waits until the module has had 20 ms with nothing to do.
+- `calls`, `logs`, `batches` and `refusals`, to look at, and `errors`, the errors your module didn't
+  catch. A module that fails as it loads draws nothing, so expect `errors` to be empty first;
+- `settle()`, which waits until the module has had 20 ms with nothing to do;
+- `advance(ms)`, which moves the module's clock on, its timers and its `Date` together, and then
+  settles. `await run.advance(3_600_000)` runs every read an hour of a poll makes.
+
+Use `advance` in place of `vi.useFakeTimers()`, which can't reach the module's `Date`. The harness
+throws while fake timers are on, and says so.
+
+A run needs at least one open panel, as Bifrost only runs a module while it has one, so an empty
+`openPanels` throws. `run.signal('panels', [])` closes the last panel and ends the run: the timers
+stop, nothing the module does afterwards counts, `tree()` is empty, and `press`, `edit`, `find` and
+`signal` throw. To play the user opening it again, call `runModule` again.
 
 `refusals` says in plain words why Heimdall would refuse an update, naming the block and the prop,
 such as `Stack node 3: gap 40 isn't a whole number from 0 to 32`. Bifrost pauses a module at its
@@ -957,6 +1027,25 @@ const answer: Answer = (name, args, context) => {
   return sample(name, args, context)
 }
 ```
+
+An answer has to be one Bifrost could give, or your test would only show that the module agrees with
+the test. A field Bifrost hasn't got, one that's missing, a value of the wrong kind or a refusal
+with a made-up code stops the run, and `settle()` and the rest throw with what's wrong:
+
+```text
+The test's answer to sessions.list isn't one Bifrost could give: [0].title isn't a field.
+The fields are name, state, folder and branch.
+```
+
+A later Bifrost may add a session `state`, a usage `source` or a refusal code, and a module should
+cope with one it doesn't know. To test that, name the value in `laterValues`:
+
+```ts
+const run = runModule(code, { manifest, answer, laterValues: ['paused'] })
+```
+
+Your answer's third argument has the module's time in `context.now()`, for an answer that says when
+something happened.
 
 Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
 answer sees it, as in Bifrost. A run allows every permission the manifest does ask for, optional or
@@ -1013,6 +1102,9 @@ The harness runs your module as the host does, but a few things can't be the sam
 - Bifrost's caps on the lines between it and the host aren't kept either, so a job's answer over
   64 KiB, which reaches a module in Bifrost as `call-too-large`, or an update over 1 MiB, which
   pauses it, goes through here.
+- `advance` doesn't wait for an answer that takes real time, such as one that waits on a timer of
+  its own, and a formatter such as `Intl.DateTimeFormat().format()` reads the real clock when you
+  give it no date.
 - `edit` sends the text as it is, where Bifrost cuts a field's text to its `maxLength`, so a test
   that types past it sees more than a user could.
 - Sizes are measured with `JSON.stringify`, which writes a few numbers differently from Bifrost, so

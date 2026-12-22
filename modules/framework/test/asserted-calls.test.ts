@@ -212,6 +212,17 @@ const cases: {
     ],
     found: [],
   },
+  // The rest of a cast's ways round are one step from the call, and the guide says these get past.
+  {
+    how: 'as a cast of the whole group, which gets past',
+    body: ['  return (bifrost.slack as any).search(query)'],
+    found: [],
+  },
+  {
+    how: 'on a call copied into an object, which gets past',
+    body: ['  const held = { search: bifrost.slack.search }', '  return held.search!(query)'],
+    found: [],
+  },
   {
     how: 'as a JSDoc cast to any in checked JavaScript',
     body: ['  return query'],

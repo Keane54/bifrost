@@ -213,6 +213,8 @@ export function card(asked: Asked, knowledge: Knowledge): string {
   if (kind === 'permission') put('Unlocks', strings(entry.operations).join('  '))
   if (kind === 'refusal') put('Given by', givenBy(entry, knowledge))
   put('Calls', strings(entry.calls).join('  '))
+  if (entry.givenCall === true)
+    put('Calls', 'the one you give it, and it needs what that call needs')
   if (kind === 'limit') put('Value', String(entry.value))
   const own = [...strings(entry.refusals), ...strings(entry.capabilityRefusals)]
   if (!full) put('Refusals', own.join('  '))

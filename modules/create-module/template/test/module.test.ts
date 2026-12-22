@@ -19,6 +19,7 @@ test('the note saves, and Summarise shows the answer', async () => {
     answer: sampleAnswers(readJSON('sample-data.json')),
   })
   await run.settle()
+  expect(run.errors).toEqual([])
   expect(run.refusals).toEqual([])
   expect(run.tree().map(panel => (typeof panel === 'string' ? panel : panel.props.id))).toEqual([
     'main',

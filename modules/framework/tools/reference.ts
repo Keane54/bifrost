@@ -30,7 +30,7 @@ import {
 import type { BlockRule, BlockType } from '../src/blocks/schema.ts'
 import { blocks } from '../src/blocks/schema.ts'
 import type { BlockAccess } from '../src/client/access.ts'
-import { blockAccess, hookCalls } from '../src/client/access.ts'
+import { blockAccess, hookCalls, hooksGivenACall } from '../src/client/access.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import type { Entry, Facts, Reference } from '../src/reference/format.ts'
 import { referenceVersion } from '../src/reference/format.ts'
@@ -374,6 +374,9 @@ class Declarations {
       this.#block(checker, name as BlockType, type, base)
     } else if (Object.hasOwn(hookCalls, name)) {
       this.#hook(checker, name as keyof typeof hookCalls, type, base)
+    } else if (hooksGivenACall.some(each => each === name)) {
+      const signature = this.#signature(checker, name, type)
+      this.#book.add(name, { kind: 'hook', ...base, signature, givenCall: true })
     } else if ((symbol.flags & SymbolFlags.Class) !== 0) {
       const made = checker.getDeclaredTypeOfSymbol(symbol)
       const fields = this.#fields(checker, made)
@@ -474,10 +477,19 @@ class Declarations {
     const shape =
       (symbol.flags & SymbolFlags.Interface) !== 0
         ? { fields: this.#fields(checker, type) }
-        : {
-            definition: checker.typeToString(type, undefined, whole | TypeFormatFlags.InTypeAlias),
-          }
+        : { definition: this.#definition(checker, type) }
     this.#book.add(id, { kind: 'type', ...base, ...shape }, [name])
+  }
+
+  // What an alias stands for, with the names a keyof comes to rather than the keyof itself, as the
+  // reader hasn't got the other type in front of them.
+  #definition(checker: Checker, type: Type): string {
+    const text = checker.typeToString(type, undefined, whole | TypeFormatFlags.InTypeAlias)
+    if (!text.startsWith('keyof ') || !isUnionType(type)) return text
+    return type
+      .getTypes()
+      .map(each => checker.typeToString(each, undefined, whole))
+      .join(' | ')
   }
 
   // The fields the package itself gives a type, so an error class doesn't list what it has from

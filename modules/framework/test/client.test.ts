@@ -18,8 +18,10 @@ import type { SlackPage } from '../src/client/index.ts'
 import {
   BifrostCallError,
   bifrost,
+  limits,
   onSignal,
   slackText,
+  useCall,
   useModuleJob,
   useRefresh,
   useSlack,
@@ -30,6 +32,7 @@ import {
 import { hostFrom, readLimits, readSupport } from '../src/client/support.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
 import { hostInventory } from '../src/testing/generated/index.ts'
+import { hostLimits } from '../src/testing/host.ts'
 import type { RunOptions } from '../src/testing/index.ts'
 import { runModule } from '../src/testing/index.ts'
 import { bundle } from './bundle.ts'
@@ -292,7 +295,7 @@ test('useStorageLoadsThenSets', async () => {
 test('useStorageKeepsTheStoredValueWhenASetBeatsTheLoad', async () => {
   const slow = 'Slow down'
   const calls = hold()
-  const counter = probe(() => useStorage<number>('count', 0))
+  const counter = probe(() => useStorage<number>('beaten', 0))
   await waitFor(() => calls.length === 1, 'the load')
 
   // A set made while the load waits shows at once, and the load's answer doesn't replace it.
@@ -323,7 +326,7 @@ test('useStorageKeepsTheStoredValueWhenASetBeatsTheLoad', async () => {
 test('useStorageGoesBackOnlyForTheNewestSet', async () => {
   const slow = () => refusal('too-fast', 'Slow down')
   const calls = hold()
-  const counter = probe(() => useStorage<number>('count', 0))
+  const counter = probe(() => useStorage<number>('newest', 0))
   await waitFor(() => calls.length === 1, 'the load')
   calls[0].answer(1)
   await waitFor(() => !counter()[2].loading, 'the load answer')
@@ -353,6 +356,217 @@ test('useStorageGoesBackOnlyForTheNewestSet', async () => {
   calls[5].refuse(slow())
   await waitFor(() => counter()[2].error !== null, 'the refusal')
   assert.equal(counter()[0], 5)
+})
+
+// Two components on one key read the same value, so what either saves shows in both. Until the load
+// lands each has its own initial, as it does for good when the key holds nothing.
+test('useStorageSharesOneValueForEachKey', async t => {
+  const calls = hold()
+  const first = mount(t, () => useStorage('shared', 'one'))
+  const second = mount(t, () => useStorage('shared', 'two'))
+  const other = mount(t, () => useStorage('unshared', 'three'))
+  const values = () => [first()[0], second()[0], other()[0]]
+  await waitFor(() => calls.length === 2, 'a load for each key')
+  assert.deepEqual(
+    calls.map(({ name, args }) => [name, args.key]),
+    [
+      ['storage.get', 'shared'],
+      ['storage.get', 'unshared'],
+    ],
+  )
+  assert.deepEqual(values(), ['one', 'two', 'three'])
+  calls[0].answer(null)
+  calls[1].answer(null)
+  await waitFor(() => !first()[2].loading && !second()[2].loading, 'the empty loads')
+  assert.deepEqual(values(), ['one', 'two', 'three'])
+
+  void first()[1]('saved')
+  await waitFor(() => second()[0] === 'saved', 'the save in the other component')
+  assert.deepEqual(values(), ['saved', 'saved', 'three'])
+  calls[2].answer(null)
+  await settle()
+
+  // A refusal goes back for both, and both can say so.
+  void second()[1]('refused')
+  await waitFor(() => first()[0] === 'refused', 'the save that will be refused')
+  calls[3].refuse(refusal('storage-full', 'Full.'))
+  await waitFor(() => first()[0] === 'saved', 'going back')
+  assert.deepEqual(values(), ['saved', 'saved', 'three'])
+  assert.deepEqual(
+    [first, second, other].map(each => each()[2].error?.code),
+    ['storage-full', 'storage-full', undefined],
+  )
+
+  // One that comes later has the value at once, with no load of its own.
+  const late = mount(t, () => useStorage('shared', 'four'))
+  await waitFor(() => late()[0] === 'saved', 'the late component')
+  assert.equal(late()[2].loading, false)
+  assert.equal(calls.length, 4)
+})
+
+// Whichever way the answers to two saves come back, what shows is the newest one Bifrost may still
+// take, and in the end the newest it took.
+test('useStorageSettlesSavesInOrder', async t => {
+  const refused = () => refusal('storage-full', 'Full.')
+  const calls = hold()
+  const first = mount(t, () => useStorage('order', 0))
+  const second = mount(t, () => useStorage('order', 0))
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer(1)
+  await waitFor(() => !first()[2].loading, 'the load answer')
+  const both = (value: number, what: string) =>
+    waitFor(() => first()[0] === value && second()[0] === value, what)
+
+  // The newer save is refused while the older one waits, so the older one shows, and stays.
+  void first()[1](2)
+  void second()[1](3)
+  await both(3, 'the newer save')
+  calls[2].refuse(refused())
+  await both(2, 'back to the older save')
+  calls[1].answer(null)
+  await settle()
+  assert.deepEqual([first()[0], second()[0]], [2, 2])
+
+  // The newer save is taken first, and the older one's late refusal changes nothing.
+  void second()[1](4)
+  void first()[1](5)
+  await both(5, 'the next two saves')
+  calls[4].answer(null)
+  await settle()
+  calls[3].refuse(refused())
+  await settle()
+  assert.deepEqual([first()[0], first()[2].error], [5, null])
+
+  // Both refused, the newer first, goes back to the last one taken.
+  void first()[1](6)
+  void second()[1](7)
+  await both(7, 'the last two saves')
+  calls[6].refuse(refused())
+  calls[5].refuse(refused())
+  await both(5, 'back to the last one taken')
+  assert.equal(second()[2].error?.code, 'storage-full')
+})
+
+// The value belongs to the key, so a component that changes key shows the new key's own at once,
+// and a save for the old one still lands there.
+test('useStorageFollowsItsKey', async t => {
+  const calls = hold()
+  const read = mount(t, () => {
+    const [key, setKey] = React.useState('day-1')
+    return { key, setKey, stored: useStorage(key, key) }
+  })
+  await waitFor(() => calls.length === 1, 'the first load')
+  const saveFirst = read().stored[1]
+  read().setKey('day-2')
+  await waitFor(() => calls.length === 2, 'the second load')
+  assert.equal(read().stored[0], 'day-2')
+  calls[0].answer('old')
+  await settle()
+  assert.deepEqual([read().stored[0], read().stored[2].loading], ['day-2', true])
+  void saveFirst('late')
+  await settle()
+  assert.deepEqual(calls[2].args, { key: 'day-1', value: 'late' })
+  assert.equal(read().stored[0], 'day-2')
+})
+
+// Once nothing shows a key its value goes, so the next component loads it afresh and hears about a
+// set the module made on its own. A save still on its way keeps it until Bifrost has answered.
+test('useStorageLoadsAgainOnceNothingHasShownIt', async () => {
+  const calls = hold()
+  const root = () => {
+    let latest = null as [string, (value: string) => Promise<void>, { loading: boolean }] | null
+    // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
+    function Note() {
+      latest = useStorage('gone', '')
+      return null
+    }
+    record()
+    const made = createRoot()
+    made.render(h(Note))
+    return {
+      unmount: () => made.render(null),
+      stored: () => {
+        assert.ok(latest)
+        return latest
+      },
+    }
+  }
+  const first = root()
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer('stored')
+  await waitFor(() => first.stored()[0] === 'stored', 'the stored value')
+  first.unmount()
+  await settle()
+
+  const second = root()
+  await waitFor(() => calls.length === 2, 'the next load')
+  assert.deepEqual([second.stored()[0], second.stored()[2].loading], ['', true])
+  calls[1].answer('changed')
+  await waitFor(() => second.stored()[0] === 'changed', 'what the module set itself')
+  void second.stored()[1]('leaving')
+  second.unmount()
+  await settle()
+  const third = root()
+  await waitFor(() => third.stored()[0] === 'leaving', 'the save still on its way')
+  assert.equal(calls.length, 3)
+  third.unmount()
+  await settle()
+  calls[2].answer(null)
+  await settle()
+
+  // A load that was refused is asked again by the next component to show the key.
+  const fourth = root()
+  await waitFor(() => calls.length === 4, 'the load after the save')
+  calls[3].refuse(refusal('too-fast', 'Slow down'))
+  await waitFor(() => !fourth.stored()[2].loading, 'the refused load')
+  const fifth = root()
+  await waitFor(() => calls.length === 5, 'the load again')
+  calls[4].answer('leaving')
+  await waitFor(() => fourth.stored()[0] === 'leaving', 'the value in both')
+  assert.deepEqual(fifth.stored()[2], { loading: false, error: null })
+  fourth.unmount()
+  fifth.unmount()
+})
+
+// A component that takes over from another in one render, as one with a new React key does, carries
+// on with the value rather than going back to its initial for a moment.
+test('useStorageCarriesOnThroughATakeover', async t => {
+  const calls = hold()
+  const seen: string[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
+  function Note() {
+    seen.push(useStorage('takeover', 'initial')[0])
+    return null
+  }
+  record()
+  const root = createRoot()
+  root.render(h(Note, { key: 'a' }))
+  t.onTestFinished(() => root.render(null))
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer('stored')
+  await waitFor(() => seen.includes('stored'), 'the stored value')
+  seen.length = 0
+  root.render(h(Note, { key: 'b' }))
+  await waitFor(() => seen.length > 0, 'the takeover')
+  await settle()
+  assert.deepEqual([...new Set(seen)], ['stored'])
+  assert.equal(calls.length, 1)
+})
+
+// An object written in the component is a new one each render, but the hook keeps handing back the
+// first until there's a stored one, so an effect that depends on the value doesn't run every time.
+test('useStorageKeepsTheSameInitialObject', async t => {
+  const calls = stand(() => null)
+  const read = mount(t, () => {
+    const [, draw] = React.useState(0)
+    return { draw, prefs: useStorage('prefs', { size: 1 })[0] }
+  })
+  await waitFor(() => calls.length === 1, 'the load')
+  await settle()
+  const before = read().prefs
+  read().draw(1)
+  await settle()
+  assert.equal(read().prefs, before)
 })
 
 // Each step waits for the component's own effects, which React runs in the order they're declared,
@@ -494,6 +708,336 @@ function mount<T>(t: TestContext, hook: () => T): () => T {
     return latest.value
   }
 }
+
+// The three reads of Bifrost's data go straight in. A refusal shows in error with the last value
+// still there, and the next answer clears it, whether Refresh or reload asked for it.
+test('useCallShowsAnAnswerAndClearsAPassedRefusal', async t => {
+  const { calls, state } = standOrRefuse(() => [{ name: `Session ${calls.length}` }])
+  state.code = 'too-fast'
+  const read = mount(t, () => useCall(bifrost.sessions))
+  assert.deepEqual([read().value, read().loading, read().error], [null, true, null])
+  await waitFor(() => read().error?.code === 'too-fast', 'the first refusal')
+  assert.deepEqual([read().value, read().loading], [null, false])
+
+  state.code = null
+  signal('refresh', null)
+  await waitFor(() => read().value !== null, 'the answer to Refresh')
+  assert.deepEqual(
+    [read().value?.[0]?.name, read().loading, read().error],
+    ['Session 2', false, null],
+  )
+  for (const code of passing) {
+    state.code = code
+    const before = read().value
+    read().reload()
+    await waitFor(() => read().error?.code === code, code)
+    assert.equal(read().value, before, code)
+  }
+  state.code = null
+  read().reload()
+  await waitFor(() => read().error === null, 'the answer to reload')
+  assert.equal(read().value?.[0]?.name, `Session ${calls.length}`)
+  assert.ok(calls.every(([name]) => name === 'sessions.list'))
+
+  // A module that can't read it any more doesn't go on showing it.
+  for (const code of access) {
+    state.code = null
+    read().reload()
+    await waitFor(() => read().error === null && read().value !== null, `before ${code}`)
+    state.code = code
+    read().reload()
+    await waitFor(() => read().error?.code === code, code)
+    assert.equal(read().value, null, code)
+  }
+})
+
+// Storage takes 1 MiB in all, but a set goes to Bifrost as a call, which takes far less, so limits
+// says how much. A list that grew past it used to stop saving with nothing in the guide to say why.
+test('limitsSaysHowMuchOneSetTakes', async () => {
+  const code = await bundle(`
+    import { bifrost, limits } from '../src/client/index.ts'
+    const room = limits.callArgsBytes - JSON.stringify({ key: 'log', value: '' }).length
+    const save = value => bifrost.storage.set('log', value).then(
+      () => console.log('saved'),
+      error => console.log(error.code),
+    )
+    save('a'.repeat(room)).then(() => save('a'.repeat(room + 1)))
+    console.log(limits.callArgsBytes < limits.storageBytes, Object.isFrozen(limits))
+  `)
+  const run = runModule(code, { manifest: { panels: [{ id: 'main' }] } })
+  await run.settle()
+  assert.deepEqual(run.logs, ['true true', 'saved', 'call-too-large'])
+  assert.equal(limits.callArgsBytes, hostLimits.callArgsBytes)
+})
+
+// The guide's own sample, word for word, as the last one kept showing a refusal that had passed.
+test('theGuidesSampleRecoversFromARefusal', async () => {
+  const path = join(import.meta.dirname, '..', '..', '..', 'docs', 'writing-modules.md')
+  const sample = /```tsx\n([^`]*\bfunction SessionCount\b[\s\S]*?)\n```/.exec(
+    readFileSync(path, 'utf8'),
+  )?.[1]
+  assert.ok(sample)
+  const code = await bundle(`
+    ${sample.replace('@bifrost-modules/module-framework', '../src/index.ts')}
+    import { Panels, render } from '../src/index.ts'
+    render(<Panels panels={{ main: () => <SessionCount /> }} />)
+  `)
+  let refusing = true
+  const run = runModule(code, {
+    manifest: {
+      panels: [{ id: 'main' }],
+      permissions: [{ id: 'read-sessions', reason: 'Counts your sessions.' }],
+    },
+    answer: () => {
+      if (refusing) throw refusal('too-fast', 'Slow down')
+      return []
+    },
+  })
+  const shown = () => run.find('Text').children.join('')
+  assert.equal(shown(), 'Loading…')
+  await run.settle()
+  assert.equal(shown(), "Couldn't read the sessions (too-fast).")
+  refusing = false
+  run.signal('refresh', null)
+  await run.settle()
+  assert.equal(shown(), '0 sessions')
+})
+
+// Only the newest ask's answer counts, whichever way the older ones come back.
+test('useCallDropsALateAnswer', async t => {
+  const calls = hold()
+  const read = mount(t, () => useCall(bifrost.usage))
+  await waitFor(() => calls.length === 1, 'the first ask')
+  read().reload()
+  read().reload()
+  await waitFor(() => calls.length === 3, 'two more')
+  calls[2].answer('newest')
+  await waitFor(() => !read().loading, 'the newest answer')
+  calls[0].answer('oldest')
+  calls[1].refuse(refusal('call-failed', 'Refused.'))
+  await settle()
+  assert.deepEqual([read().value, read().loading, read().error], ['newest', false, null])
+
+  // The last value stays while it reads again, and loading says it is.
+  read().reload()
+  await waitFor(() => read().loading, 'loading again')
+  assert.equal(read().value, 'newest')
+  calls[3].answer('later')
+  await waitFor(() => !read().loading, 'the later answer')
+  assert.equal(read().value, 'later')
+})
+
+// The wait counts from the answer, so a slow one never has another ask behind it, and a refusal of
+// any kind doesn't end it. A poll says nothing in loading, or a panel would blink each time.
+test('useCallAsksAgainEveryWhile', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const renders: boolean[] = []
+  const read = mount(t, () => {
+    const found = useCall(bifrost.serviceStatus, { every: 30_000 })
+    renders.push(found.loading)
+    return found
+  })
+  const asked = async (count: number, what: string) => {
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  await asked(1, 'the first ask')
+  vi.advanceTimersByTime(90_000)
+  await asked(1, 'while the first is waiting')
+  calls[0].answer([])
+  await asked(1, 'at the first answer')
+  renders.length = 0
+  for (const [index, code] of [...passing, ...access, null].entries()) {
+    // too-fast and too-many-calls are a wait of their own, which the 30 seconds already covers.
+    vi.advanceTimersByTime(29_999)
+    await asked(index + 1, `just before poll ${index + 1}`)
+    vi.advanceTimersByTime(1)
+    await asked(index + 2, `poll ${index + 1}`)
+    if (code === null) calls[index + 1].answer([])
+    else calls[index + 1].refuse(refusal(code, 'Refused.'))
+    await drain()
+    assert.equal(read().error?.code ?? null, code)
+  }
+  assert.ok(renders.length > 0 && !renders.includes(true), 'a poll never shows as loading')
+
+  // Refresh asks at once and the wait starts again from its answer.
+  const before = calls.length
+  vi.advanceTimersByTime(20_000)
+  signal('refresh', null)
+  await asked(before + 1, 'the Refresh')
+  vi.advanceTimersByTime(20_000)
+  calls[before].answer([])
+  await asked(before + 1, 'the old wait, which has gone')
+  vi.advanceTimersByTime(30_000)
+  await asked(before + 2, 'the wait after the Refresh')
+})
+
+// Bifrost says too-fast without saying for how long, so a quick poll backs off to the 10 seconds
+// the Slack hooks wait. A read that doesn't poll isn't asked again on its own.
+test('useCallWaitsLongerAfterTooFast', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { calls, state } = standOrRefuse(() => [])
+  const counted = async (wait: number, count: number, what: string) => {
+    vi.advanceTimersByTime(wait)
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  const shown = mount(t, () => {
+    const [every, setEvery] = React.useState<number | undefined>(2_000)
+    return { ...useCall(bifrost.sessions, every === undefined ? {} : { every }), setEvery }
+  })
+  await counted(0, 1, 'the first ask')
+  for (const code of ['too-fast', 'too-many-calls']) {
+    const before = calls.length
+    state.code = code
+    await counted(2_000, before + 1, `the poll ${code} answers`)
+    state.code = null
+    await counted(9_999, before + 1, `just before the wait after ${code} ends`)
+    await counted(1, before + 2, `the wait after ${code}`)
+  }
+
+  // A new every counts from now without asking at once, a second is the shortest there is, and
+  // nothing, or something that isn't a wait, stops the polling.
+  let count = calls.length
+  shown().setEvery(5_000)
+  await counted(0, count, 'at the change')
+  await counted(4_999, count, 'just before the new wait ends')
+  await counted(1, ++count, 'the new wait')
+  shown().setEvery(1)
+  await counted(0, count, 'at the change to 1')
+  await counted(999, count, 'just before the shortest wait ends')
+  await counted(1, ++count, 'the shortest wait')
+  for (const none of [undefined, 0, -1, Number.NaN]) {
+    shown().setEvery(none)
+    await counted(0, count, `at the change to ${none}`)
+    await counted(600_000, count, `with every ${none}`)
+  }
+  shown().setEvery(Number.POSITIVE_INFINITY)
+  await counted(0, count, 'at the change to Infinity')
+  await counted(600_000, count, 'with every Infinity')
+})
+
+// Nothing goes on once the component has gone: no poll, no Refresh, and nothing from a reload a
+// button still holds.
+test('useCallStopsWithItsComponent', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = stand(() => [])
+  let reload = () => {}
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
+  function Read() {
+    reload = useCall(bifrost.sessions, { every: 5_000 }).reload
+    return null
+  }
+  record()
+  const root = createRoot()
+  root.render(h(Read))
+  await drain()
+  vi.advanceTimersByTime(5_000)
+  await drain()
+  assert.equal(calls.length, 2)
+  root.render(null)
+  await drain()
+  vi.advanceTimersByTime(60_000)
+  signal('refresh', null)
+  reload()
+  await drain()
+  assert.equal(calls.length, 2)
+})
+
+// With deps, what the function reads can change: the old value is never drawn beside the new input,
+// not even in the render that changes it, and an answer to the earlier question changes nothing.
+test('useCallAsksAgainWhenItsDepsChange', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const drawn: [string, string | undefined, boolean, string | undefined][] = []
+  const read = mount(t, () => {
+    const [id, setId] = React.useState('A')
+    const [, draw] = React.useState(0)
+    const found = useCall(() => bifrost.slack.thread(id, '1'), {
+      every: 30_000,
+      deps: [id, Number.NaN],
+    })
+    drawn.push([id, textOf(found.value), found.loading, found.error?.code])
+    return { ...found, setId, draw }
+  })
+  const asked = async (count: number, what: string) => {
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  await asked(1, 'the first ask')
+  calls[0].answer(pageOf('In A'))
+  await asked(1, 'the first answer')
+  // A render with the same deps asks nothing, and NaN counts as the same, as it does for React.
+  read().draw(1)
+  await asked(1, 'another render')
+  assert.equal(textOf(read().value), 'In A')
+
+  // The poll for A is on its way when the input changes.
+  vi.advanceTimersByTime(30_000)
+  await asked(2, 'the poll')
+  drawn.length = 0
+  read().setId('B')
+  await asked(3, 'the new input')
+  assert.equal(calls[2].args.channel, 'B')
+  calls[1].answer(pageOf('Late, in A'))
+  await drain()
+  vi.advanceTimersByTime(60_000)
+  await asked(3, 'with B on its way, as the wait for A has gone')
+  assert.deepEqual(
+    new Set(drawn.map(each => JSON.stringify(each))),
+    new Set(['["B",null,true,null]']),
+  )
+  calls[2].refuse(refusal('call-failed', 'Refused.'))
+  await drain()
+  assert.deepEqual([read().value, read().error?.code], [null, 'call-failed'])
+
+  // Nor does a refusal stay for the next input, and going back asks again rather than remembering.
+  drawn.length = 0
+  read().setId('A')
+  await asked(4, 'going back')
+  assert.deepEqual(
+    new Set(drawn.map(each => JSON.stringify(each))),
+    new Set(['["A",null,true,null]']),
+  )
+  calls[3].answer(pageOf('In A again'))
+  await drain()
+  assert.equal(textOf(read().value), 'In A again')
+  vi.advanceTimersByTime(30_000)
+  await asked(5, 'the polling goes on')
+})
+
+// A function written in the component is a new one each render, which doesn't ask again on its own,
+// and the newest one is what the next ask makes. A call this Bifrost hasn't got is never made, and
+// polling for it would change nothing.
+test('useCallTakesAFunctionOrAnAbsentCall', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = stand(() => pageOf('First'))
+  const read = mount(t, () => {
+    const [ts, setTs] = React.useState('1')
+    return { ...useCall(() => bifrost.slack.thread(channel, ts)), setTs }
+  })
+  await drain()
+  assert.equal(textOf(read().value), 'First')
+  read().setTs('2')
+  await drain()
+  assert.equal(calls.length, 1)
+  read().reload()
+  await drain()
+  assert.deepEqual(
+    calls.map(([, args]) => args.ts),
+    ['1', '2'],
+  )
+
+  const none = stand(() => [])
+  const { list } = fixtureClient(environment(withoutList())).notes
+  const absent = mount(t, () => useCall(list, { every: 1_000 }))
+  await drain()
+  assert.deepEqual([absent().loading, absent().error?.code], [false, 'not-available-yet'])
+  vi.advanceTimersByTime(60_000)
+  await drain()
+  assert.deepEqual(none, [])
+})
 
 const channel = 'C0123ABCD'
 const otherChannel = 'C0456EFGH'
@@ -1407,7 +1951,8 @@ test('aRaisedLimitWorksInAModuleBuiltEarlier', async () => {
     const given = inventory === undefined ? {} : { inventory }
     const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, ...given })
     await run.settle()
-    assert.deepEqual(run.logs, [`${Object.keys(baselineLimits).length} true`])
+    // The baseline's and callArgsBytes, which the module host gives rather than an inventory.
+    assert.deepEqual(run.logs, [`${Object.keys(baselineLimits).length + 1} true`])
     const [made] = run.calls
     assert.ok(made)
     return (made.args as { body: string }).body.length
