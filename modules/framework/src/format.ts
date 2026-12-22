@@ -190,8 +190,8 @@ const referring = (record: ModuleDiagnostic | Finding) => {
   return reference === undefined ? {} : { reference }
 }
 
-// What bifrost-module inspect takes to say more about a diagnostic: the call, the hook, the block
-// or the runtime's API it's about, or its own code. An error of TypeScript's has one only when it's
+// What bifrost-module inspect takes to say more about a diagnostic: the call, the hook, the block,
+// the icons or the runtime's API it's about, or its own code. An error of TypeScript's has one only when it's
 // about the SDK's client, which the compiler gives.
 export function referenceOf(record: ModuleDiagnostic | Finding): string | undefined {
   const { code } = record
@@ -203,7 +203,7 @@ export function referenceOf(record: ModuleDiagnostic | Finding): string | undefi
   const hook = about.hook === 'useCall' ? undefined : about.hook
   const named =
     code === 'BF-CAP-001'
-      ? (about.call ?? about.block)
+      ? (about.call ?? about.block ?? (about.icon === undefined ? undefined : 'IconName'))
       : code === 'BF-CAP-006'
         ? runtimeEntry(String(about.api))
         : code === 'BF-CAP-007'

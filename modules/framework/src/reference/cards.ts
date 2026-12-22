@@ -2,6 +2,7 @@
 // needs, and what that means for the module it was asked in. The short card keeps to what someone
 // needs to use it, and --full adds the rest of what the reference has. Every kind goes through the
 // same rows, so a field one kind gains shows up without a card of its own.
+import { drawingRemedy } from '../build/diagnostics.ts'
 import type { SampleShape } from '../build/sample-shape.ts'
 import { sampleSays } from '../build/sample-shape.ts'
 import type { CallFacts, Module, PermissionFact } from './context.ts'
@@ -75,12 +76,20 @@ function argRow(arg: Fields, since: unknown): string {
   return `${String(name)}: ${said.join(', ')}`
 }
 
-export function propRow(name: string, prop: Fields): string {
+// The names that came later than the rest, each with the revision to ask for, such as "festive
+// since Blocks 3".
+const sinceEach = (since: unknown, title: string) =>
+  isRecord(since) ? Object.entries(since).map(([name, at]) => `${name} since ${title} ${at}`) : []
+
+// title is what a revision is of, for a prop or a choice that came later than its block.
+export function propRow(name: string, prop: Fields, title: string): string {
   const rule = isRecord(prop.rule) ? prop.rule : {}
   const said = [String(prop.type), ...bounds(rule)]
   if (rule.lines === false || rule.kind === 'line') said.push('one line')
   if (prop.required === true) said.push('required')
   if (typeof prop.permission === 'string') said.push(`needs ${prop.permission}`)
+  if (typeof prop.since === 'number') said.push(`since ${title} ${prop.since}`)
+  said.push(...sinceEach(prop.choicesSince, title))
   return `${name}: ${said.join(', ')}${noted(prop)}`
 }
 
@@ -138,7 +147,9 @@ function availabilityText(facts: CallFacts, { knowledge, module }: Context): str
   const name = operation.split('.').at(-1)
   return [
     `Not every Bifrost this module runs on has it (${minimum}).`,
-    `Test for it first: const ${name} = ${operation}, then if (${name}) call ${name}.`,
+    entry?.kind === 'block'
+      ? drawingRemedy('block', { block: operation })
+      : `Test for it first: const ${name} = ${operation}, then if (${name}) call ${name}.`,
     raising(String(entry?.capability), support.since).says,
   ]
 }
@@ -214,6 +225,7 @@ export function card(asked: Asked, knowledge: Knowledge): string {
     }
   }
 
+  const blocks = titleOf('ui', knowledge)
   const all: Row[] = []
   const put = (label: string, value: string | readonly string[]) => {
     if (value.length > 0) all.push([label, value])
@@ -236,12 +248,16 @@ export function card(asked: Asked, knowledge: Knowledge): string {
     const props = Object.entries(entry.props)
     put(
       'Props',
-      props.map(([name, prop]) => propRow(name, isRecord(prop) ? prop : {})),
+      props.map(([name, prop]) => propRow(name, isRecord(prop) ? prop : {}, blocks)),
     )
   }
   const one = strings(entry.exactlyOne)
   if (one.length > 0) put('', `Exactly one of ${listed(one)}.`)
-  if (typeof entry.children === 'string') put('Children', entry.children)
+  if (typeof entry.children === 'string') {
+    const since =
+      entry.childrenSince === undefined ? '' : `, since ${blocks} ${entry.childrenSince}`
+    put('Children', `${entry.children}${since}`)
+  }
   const fields = records(entry.fields)
   const some = full ? fields : fields.slice(0, 12)
   const more = fields.length - some.length
@@ -252,6 +268,7 @@ export function card(asked: Asked, knowledge: Knowledge): string {
   const definition = strings([entry.definition ?? entry.type]).join('')
   const cut = !full && definition.length > 300
   put('Type', cut ? `${definition.slice(0, 280)} ... the rest with --full` : definition)
+  put('Later', sinceEach(entry.choicesSince, blocks).join('  '))
   put('One of', strings(entry.oneOf).join('  '))
   if (isRecord(entry.target)) put('Target', targetText(entry.target))
   if (kind === 'permission') put('Unlocks', strings(entry.operations).join('  '))

@@ -31,7 +31,7 @@ code is right.
 <!-- codes -->
 | Code | What it's about |
 | --- | --- |
-| BF-CAP-001 | Something an older Bifrost may not have, such as a call or a block, used without checking for it. |
+| BF-CAP-001 | An optional call or a block, one an older Bifrost may not have, used without testing for it. |
 | BF-CAP-002 | Something in the manifest's requires that this version of the framework can't meet. |
 | BF-CAP-003 | A setting the capability checks can't do without, turned off in the tsconfig. |
 | BF-CAP-004 | A file the type check couldn't look at, so nothing in it has been checked. It builds with `--allow-unchecked`. |
