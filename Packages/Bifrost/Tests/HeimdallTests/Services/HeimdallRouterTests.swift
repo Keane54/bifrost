@@ -470,21 +470,24 @@ struct HeimdallRouterTests {
         #expect(!rig.services.events.contains("secrets"))
     }
 
-    // The clock stands still, so the 101st call comes back too-fast at once rather than waiting
-    // for room, and it reaches nothing. A second later there's room for 100 again.
+    // The clock stands still, so of 101 calls sent together one comes back too-fast at once rather
+    // than waiting for room, and it reaches nothing. A second later there's room for 100 again.
+    // They go together, as one after another each would wait for its own turn on the main actor
+    // behind every other test.
     @Test func aCallFloodIsRefusedNotQueued() async {
         let rig = Rig()
-        var outcomes: [CallOutcome] = []
-        for _ in 0..<101 { outcomes.append(await rig.call("storage.get", getArgs)) }
-        #expect(outcomes.prefix(100).allSatisfy { $0 == .value(.null) })
-        #expect(outcomes.last == refused(.tooFast))
-        #expect(rig.services.events.count { $0 == "storage.get k" } == 100)
-        #expect(rig.services.events.count { $0 == "isOn" } == 200)
-        rig.clock.advance(by: .seconds(1))
-        var again: [CallOutcome] = []
-        for _ in 0..<101 { again.append(await rig.call("storage.get", getArgs)) }
-        #expect(again.prefix(100).allSatisfy { $0 == .value(.null) })
-        #expect(again.last == refused(.tooFast))
+        for flood in 1...2 {
+            let calls = (0..<101).map { _ in
+                Task { await rig.call("storage.get", getArgs) }
+            }
+            var outcomes: [CallOutcome] = []
+            for call in calls { outcomes.append(await call.value) }
+            #expect(outcomes.count { $0 == .value(.null) } == 100)
+            #expect(outcomes.count { $0 == refused(.tooFast) } == 1)
+            #expect(rig.services.events.count { $0 == "storage.get k" } == 100 * flood)
+            #expect(rig.services.events.count { $0 == "isOn" } == 200 * flood)
+            rig.clock.advance(by: .seconds(1))
+        }
     }
 
     // Ten sets and ten notifications go at once, and the 11th of each is too-fast while other

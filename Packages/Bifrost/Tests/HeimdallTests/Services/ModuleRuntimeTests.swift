@@ -1772,4 +1772,31 @@ struct ModuleRuntimeRealHostTests {
         #expect(router.calls.values == Array(repeating: "sessions.list", count: 32))
         await module.stop()
     }
+
+    // Args can take 32 KB once they're on the call line, and the host turns down any over that
+    // itself with call-too-large, so the module carries on and Bifrost never sees the call. That's
+    // measured on the line and not on the module's own JSON, as Swift writes some numbers longer.
+    @Test func anOversizedCallIsTurnedDown() async throws {
+        let most = HostLimits.callArgsBytes
+        let probe = Data(
+            """
+            const around = JSON.stringify({ key: 'a', value: '' }).length;
+            const text = (length) => 'x'.repeat(length - around);
+            const numbers = Array(6000).fill(1e-7);
+            const set = (value) => __bifrostCall('storage.set', { key: 'a', value })
+              .then(() => 'went', (error) => error.code);
+            Promise.all([set(text(\(most))), set(text(\(most) + 1)), set(numbers)])
+              .then((answers) => console.log('sizes ' + JSON.stringify({
+                answers, own: JSON.stringify({ key: 'a', value: numbers }).length,
+              })));
+            """.utf8)
+        let router = RecordedCalls()
+        let seen = try await line("sizes ", from: probe, router: router)
+        #expect(
+            seen["answers"]
+                == .array(["went", "call-too-large", "call-too-large"].map(WireValue.string)))
+        guard case .number(let own)? = seen["own"] else { throw Unreadable() }
+        #expect(own < Double(most))
+        #expect(router.calls.values == ["storage.set"])
+    }
 }

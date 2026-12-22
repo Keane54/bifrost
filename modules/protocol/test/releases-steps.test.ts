@@ -3,7 +3,7 @@
 // is: pnpm exec vitest run protocol/test/releases-steps.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { describe, test } from 'vitest'
@@ -16,6 +16,7 @@ import {
   git,
   gitEnv,
   missingRow,
+  ownFolder,
   refusals,
   repo,
   row180,
@@ -120,7 +121,7 @@ describe('theGeneratorRefusesOptionsThatDontGoTogether', () => {
 
 // A shallow clone of root with no tags, as CI's checkout is, and an empty GITHUB_ENV file for it.
 function ciClone(root: string): { at: string; env: string } {
-  const folder = mkdtempSync(join(scratch, 'ci-'))
+  const folder = ownFolder('ci-')
   const at = join(folder, 'repo')
   git(scratch, 'clone', '-q', '--depth', '1', '--no-tags', `file://${root}`, at)
   const env = join(folder, 'github-env')
