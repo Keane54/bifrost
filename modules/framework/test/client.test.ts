@@ -1237,6 +1237,120 @@ test('useCallTakesAFunctionOrAnAbsentCall', async t => {
   assert.deepEqual(none, [])
 })
 
+// A slip in the function an author hands over is one more way for a read to fail, so it shows as a
+// refusal rather than taking the whole panel with it, and the next ask goes ahead.
+test('useCallShowsAnyErrorAsARefusal', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  stand(() => [])
+  let problem: unknown = null
+  const chosen = null as { id: string } | null
+  const throwing = mount(t, () =>
+    useCall<unknown>(
+      () => {
+        if (problem === null) return bifrost.sessions()
+        if (problem !== 'no channel') throw problem
+        // biome-ignore lint/style/noNonNullAssertion: the slip the test is for
+        return bifrost.slack.thread(chosen!.id, '1')
+      },
+      { every: 5_000 },
+    ),
+  )
+  const rejecting = mount(t, () =>
+    useCall(async () => {
+      await bifrost.sessions()
+      if (problem !== null) throw problem
+      return 'read'
+    }),
+  )
+  await drain()
+  const cases: [unknown, string, RegExp][] = [
+    ['no channel', 'call-failed', /null/],
+    [new TypeError('Not a function'), 'call-failed', /^Not a function$/],
+    [refusal('not-allowed', 'Not from Bifrost'), 'call-failed', /^Not from Bifrost$/],
+    ['a string', 'call-failed', /^a string$/],
+    [undefined, 'call-failed', /^undefined$/],
+    [new BifrostCallError('channel-not-chosen', 'Own'), 'channel-not-chosen', /^Own$/],
+  ]
+  for (const [thrown, code, message] of cases) {
+    problem = thrown
+    for (const read of [throwing, rejecting]) {
+      read().reload()
+      await drain()
+      const { error, loading } = read()
+      assert.ok(error instanceof BifrostCallError, String(thrown))
+      assert.deepEqual([error.code, loading], [code, false])
+      if (read === throwing || thrown !== 'no channel') assert.match(error.message, message)
+    }
+  }
+  problem = null
+  vi.advanceTimersByTime(5_000)
+  await drain()
+  assert.deepEqual([throwing().value, throwing().error], [[], null])
+})
+
+// null is for a question there's nothing to put in yet, as a null channel is for useSlack, so
+// nothing's asked and nothing's wrong. undefined is a call this Bifrost hasn't got.
+test('useCallAsksNothingUntilThereIsSomethingToAsk', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const idle = { value: null, loading: false, error: null }
+  const drawn: unknown[] = []
+  const read = mount(t, () => {
+    const [id, setId] = React.useState<string | null>(null)
+    const { reload, ...found } = useCall(id && (() => bifrost.slack.thread(id, '1')), {
+      every: 30_000,
+      deps: [id],
+    })
+    drawn.push(found)
+    return { found, reload, setId }
+  })
+  const quiet = async (count: number) => {
+    read().reload()
+    signal('refresh', null)
+    vi.advanceTimersByTime(600_000)
+    await drain()
+    assert.deepEqual([calls.length, read().found], [count, idle])
+  }
+  await quiet(0)
+  drawn.length = 0
+  read().setId('')
+  await quiet(0)
+  read().setId('A')
+  await drain()
+  assert.deepEqual([calls.length, read().found], [1, { ...idle, loading: true }])
+  assert.ok(drawn.every(each => (each as typeof idle).error === null))
+  calls[0].answer(pageOf('In A'))
+  await drain()
+  assert.equal(textOf(read().found.value), 'In A')
+
+  // Going back to nothing drops the answer it had and the one on its way, and the polling.
+  read().reload()
+  await drain()
+  drawn.length = 0
+  read().setId(null)
+  await drain()
+  calls[1].answer(pageOf('Late, in A'))
+  await quiet(2)
+  assert.deepEqual(new Set(drawn.map(each => JSON.stringify(each))).size, 1)
+
+  // It's the call that says so, whatever the deps are, and what came before never shows again.
+  const other = mount(t, () => {
+    const [ready, setReady] = React.useState(true)
+    const { reload: _, ...found } = useCall(ready && bifrost.usage)
+    return { found, setReady }
+  })
+  await drain()
+  calls[2].answer('first')
+  await drain()
+  assert.equal(other().found.value, 'first')
+  other().setReady(false)
+  await drain()
+  assert.deepEqual(other().found, idle)
+  other().setReady(true)
+  await drain()
+  assert.deepEqual([calls.length, other().found], [4, { ...idle, loading: true }])
+})
+
 const channel = 'C0123ABCD'
 const otherChannel = 'C0456EFGH'
 

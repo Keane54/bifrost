@@ -21,7 +21,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { DiscussCard, JobAnswer, JobRequest, Json } from './calls.ts'
-import { BifrostCallError, bifrost } from './calls.ts'
+import { BifrostCallError, bifrost, messageOf } from './calls.ts'
 import { losesAccess, retryWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
 import { saveStored, storedValue, watchStored } from './stored-values.ts'
@@ -34,8 +34,10 @@ export interface CallState {
   readonly error: BifrostCallError | null
 }
 
-// Every call rejects with a BifrostCallError, whatever went wrong.
-const refusalOf = (error: unknown) => error as BifrostCallError
+// Every call rejects with a BifrostCallError, whatever went wrong. The function an author hands
+// useCall can throw anything, and a slip in it is a read that failed like any other.
+const refusalOf = (error: unknown) =>
+  error instanceof BifrostCallError ? error : new BifrostCallError('call-failed', messageOf(error))
 
 // Bifrost's own text for not-available-yet, which core.json gives.
 const notAvailableText = "This call isn't available in this version of Bifrost."
@@ -77,8 +79,9 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
  *
  * It asks when the component appears, on Refresh, on `reload()` and, with `every`, that many
  * milliseconds after each answer while the component is on screen, 1,000 at the least. Nothing
- * tells a module when sessions, usage or service status change, or when a `pending` Slack thread
- * has been read, so without `every` the panel shows them as they were.
+ * tells a module when sessions, usage or service status change, so without `every` the panel shows
+ * them as they were. A `pending` Slack thread is different: `onSignal('update', ...)` hears when
+ * it's been read, so `reload()` then, as `inspect guide slack` shows.
  *
  * `value` is null until the first answer. `loading` is true for the first read, a Refresh and a
  * `reload()`, but not a poll, so a panel doesn't blink. A refusal goes in `error` until the next
@@ -86,21 +89,26 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
  * at least 10 seconds away. The last value stays, unless the module can't read it any more, as with
  * `not-allowed`.
  *
- * A call that may not be on this Bifrost can go in as it is, or as `list && (() => list(options))`,
- * and gives `not-available-yet` when it's not.
+ * With nothing to ask yet, give it `null`, as in `useCall(channel && (() => ...), { deps: [channel]
+ * })` with no `channel` picked: `value` and `error` are null, `loading` is false, and it asks once
+ * there's a function. `undefined` is a call this Bifrost hasn't got, which gives
+ * `not-available-yet`, so one that may not be there can go in as it is, or as
+ * `list && (() => list(options))`. Anything else your function throws is `call-failed`.
  */
 // Only the newest ask's answer counts, and the call and every come from the latest render.
+// '' and false are there with null for what a && gives before its function.
 export function useCall<T>(
-  call: (() => Promise<T>) | undefined,
+  call: (() => Promise<T>) | null | '' | false | undefined,
   options: { every?: number; deps?: readonly unknown[] } = {},
 ): CallState & { value: T | null; reload(): void } {
   const { every, deps = [] } = options
-  // Stands for what's being asked, a new object whenever one of the deps changes. What's held says
-  // which it's for, so nothing from an earlier question is ever drawn, even before the new one has
-  // been asked.
+  const nothing = !call && call !== undefined
+  // Stands for what's being asked, a new object whenever one of the deps changes, or there's
+  // something to ask after nothing. What's held says which it's for, so nothing from an earlier
+  // question is ever drawn, even before the new one has been asked.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caller gives the deps
-  const question = useMemo(() => ({}), deps)
-  const unanswered = { question, value: null, loading: true, error: null }
+  const question = useMemo(() => ({}), [...deps, nothing])
+  const unanswered = { question, value: null, loading: !nothing, error: null }
   const [state, setState] = useState<{ question: object; value: T | null } & CallState>(unanswered)
   const current = useRef({ call, every })
   useLayoutEffect(() => {
@@ -110,6 +118,7 @@ export function useCall<T>(
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new question starts again
   useEffect(() => {
+    if (nothing) return
     let latest = 0
     let asking = false
     let last: BifrostCallError | null = null
@@ -131,7 +140,8 @@ export function useCall<T>(
       clearTimeout(timer)
       asking = true
       const mine = ++latest
-      orAbsent(current.current.call)().then(
+      const made = async () => orAbsent(current.current.call || undefined)()
+      made().then(
         value =>
           settled(mine, null, () => setState({ question, value, loading: false, error: null })),
         refused => {

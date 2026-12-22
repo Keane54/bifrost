@@ -33,6 +33,10 @@ const { value } = useCall(() => bifrost.slack.thread(channel, ts), { deps: [chan
 ```
 
 Without `deps`, a new `channel` would go on showing the old one's messages under the new one's name.
+A thread can be `pending` at first, and `inspect guide slack` shows how to fill it in.
+
+When there's nothing to ask yet, such as before anyone has picked a channel, give it `null` in place
+of the function, which `channel && (() => ...)` does. It asks once there's a function.
 
 ## When a call is refused
 
