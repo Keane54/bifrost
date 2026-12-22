@@ -376,8 +376,9 @@ there, so both go in the same PR. Once both packages are on npm:
 
    It downloads the framework and the scaffold and holds each to the integrity npm lists for it.
    With those, outside the repo, it makes a module as an author would, from the source in
-   `modules/test/fixtures/released-client`, which uses every hook and call a release has. It builds
-   it twice, which has to give the same bytes, and runs it in the release's own test harness.
+   `modules/test/fixtures/released-client`, which makes every call and uses the storage, reading,
+   job and Discuss hooks. When a release has a new call, add it there first. It builds the module
+   twice, which has to give the same bytes, and runs it in the release's own test harness.
    Everything goes in `Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/v2.0.0`: `source`
    with its lockfile, `built`, the host inventory that release hands a module (`host.json`), what
    the module saw and drew (`seen.json`) and the integrities and digests (`kept.json`).

@@ -1,6 +1,6 @@
 // The module scripts/keep-release.ts builds with each SDK it keeps, so every later Bifrost can be
-// held to what that one's modules were told. It uses each hook and each call once, and logs a line
-// for each saying what the client gave back or threw, which the tests read from the log. A line
+// held to what that one's modules were told. It makes each call, some of them through their hooks,
+// and logs a line for each saying what came back, which the tests read from the log. A line
 // only holds what this module asked about, as a later Bifrost can add a field to an answer, and
 // nothing that changes from one Bifrost to the next, such as a revision.
 import type { Json, SlackRef } from '@bifrost-modules/module-framework'
