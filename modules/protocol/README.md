@@ -511,7 +511,7 @@ and `slack` to 2, where a channel's and a user's id can run to 31 characters rat
 framework 1 baseline moved with them. This is its SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`6261e2f1405f5e8f513ad96ef9ead8eb3bf50dff84de976004488f0c3e02b7f4`
+`8bb231e20539d178bc1fd981ab2a528cd73ace1beb68144bde13605d34a165c7`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the

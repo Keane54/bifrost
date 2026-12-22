@@ -582,16 +582,17 @@ export function widerCalls(old: Surface, now: Surface, policy: Policy): string[]
 
 // Each cap a manifest is held to that's higher than it was, and each minimum that's lower: the
 // limits marked manifest, in the base or now, so taking the mark away doesn't hide a move, and the
-// targets a manifest names. A value that's new to one of a manifest's enums is more too. A Bifrost
-// with the old cap takes a module over it for malformed unless its requires names a revision that
-// Bifrost hasn't got, so a person checks the module's build says so, and that there is one, as
-// requires can't name the core. One with the old minimum takes a module under it for malformed
-// whatever it requires, and so it does one over an old length.
+// targets a manifest names. A value that's new to one of a manifest's enums, by the same mark, is
+// more too. A Bifrost with the old cap takes a module over it for malformed unless its requires
+// names a revision that Bifrost hasn't got, so a person checks the module's build says so, and that
+// there is one, as requires can't name the core. One with the old minimum takes a module under it
+// for malformed whatever it requires, and so it does one over an old length.
 export function manifestCapsMoved(
   name: string,
   old: {
     limits: Record<string, CoreLimit>
     enums?: Surface['enums']
+    manifestEnums?: readonly string[]
     permissions?: Policy['permissions']
   },
   now: {
@@ -624,7 +625,7 @@ export function manifestCapsMoved(
       higher.push(`${id}'s ${target.kind} went from ${was.most} to ${target.most}`)
     }
   }
-  for (const name of now.manifestEnums ?? []) {
+  for (const name of new Set([...(old.manifestEnums ?? []), ...(now.manifestEnums ?? [])])) {
     const { [name]: was } = old.enums ?? {}
     for (const value of (now.enums?.[name] ?? []).filter(each => was?.includes(each) === false)) {
       higher.push(`${name} gained the value ${value}`)

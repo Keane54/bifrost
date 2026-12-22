@@ -605,7 +605,7 @@
     },
     "jobs": {
       "revision": 3,
-      "sha256": "7b08739ac2ea9bd9ec839d5564cc2158a3dd90a8fda732ff787e8e4c99af2dcb",
+      "sha256": "a436e25877fc0528ca6d4534fe2e4dabb4aad30c3eb49ac17e2e6ca1dcadf40a",
       "surface": {
         "calls": {
           "llm.job": {
@@ -746,7 +746,10 @@
             "unit": "bytes"
           }
         },
-        "buckets": {}
+        "buckets": {},
+        "manifestEnums": [
+          "JobModel"
+        ]
       },
       "introduced": {
         "calls": {
