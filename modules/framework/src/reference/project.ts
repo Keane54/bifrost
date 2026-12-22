@@ -5,7 +5,7 @@
 // words for it are the formatter's. All this adds is which one to start with. Without a check it
 // reads the manifest and nothing else, and it says so, so nobody takes a clean manifest for a clean
 // module. The check is the build's type check, without the bundle, and it writes nothing.
-import type { Uses } from '../build/compiler/index.ts'
+import type { Uses } from '../build/compiler/catalogue.ts'
 import type { Provenance } from '../build/compiler/requirements.ts'
 import { floorOf, provenanceOf, unmetIn } from '../build/compiler/requirements.ts'
 import { buildDefaults } from '../build/files.ts'

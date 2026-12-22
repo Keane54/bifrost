@@ -39,7 +39,8 @@
 // lacks. Declarations beyond the config that a dependency or the module's own settings bring in
 // are BF-CAP-005, a warning, as a package's types alone don't prove an API is missing. A use of an
 // API the table names is BF-CAP-006, whether TypeScript refused it, where its own advice to widen
-// lib or add Node's types would mislead, or only took it because of those extra declarations.
+// lib or add Node's types would mislead and "Cannot find name" says nothing of why, or only took it
+// because of those extra declarations.
 
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -52,7 +53,6 @@ import type { Manifest } from '../manifest.ts'
 import { byCodePoint, parseManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
-import type { Uses } from './access.ts'
 import { Access } from './access.ts'
 import type {
   CompilerSession,
@@ -63,7 +63,7 @@ import type {
   Overlay,
   ProjectFiles,
 } from './adapter.ts'
-import type { Catalogue, SdkAccess, SdkBinding } from './catalogue.ts'
+import type { Catalogue, SdkAccess, SdkBinding, Uses } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { callPath, clientDeclarations } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
@@ -80,7 +80,6 @@ import { checkTypeScript } from './toolchain.ts'
 import type { Cause, Extra, Leak, OwnSettings } from './widening.ts'
 
 export { ManifestError } from '../manifest.ts'
-export type { Uses } from './access.ts'
 export type { Input } from './adapter.ts'
 export type {
   Catalogue,
@@ -290,6 +289,8 @@ export interface UnavailableDiagnostic {
   // When a // @ts-ignore or // @ts-expect-error above the use hides TypeScript's error, which
   // directive it is. The API is still missing on the macOS it names.
   readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
+  // TypeScript's code for the error at this place, such as TS2304, when this took its place.
+  readonly typescript?: string
 }
 
 // A permission the module needs, as its code certainly uses a call, a hook or a block that does,
@@ -792,7 +793,7 @@ export class ModuleCompiler {
     ) {
       const place = { file, line: found.line, column: found.column }
       const replaced = unavailable(place, tabled(found, found.api), inputs.files.root)
-      if (replaced !== undefined) return replaced
+      if (replaced !== undefined) return { ...replaced, typescript: `TS${found.code}` }
     }
     return {
       code: `TS${found.code}`,

@@ -277,6 +277,7 @@ function fixtureCatalogue(unverified = false): string[] {
   const sdkStandIn = asModule(`
 export { catalogueFrom } from '${sdk}'
 export { catalogue as frameworkCatalogue, sdk as frameworkSdk } from '${fixture}'
+export const frameworkAccess = undefined
 `)
   const checkStandIn = asModule(`
 import { readFileSync } from 'node:fs'

@@ -18,6 +18,7 @@
 import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
 import { remedy, say } from './build/diagnostics.ts'
 import { byCodePoint } from './build/manifest.ts'
+import { networkApis } from './build/module-runtime.ts'
 import type { Category } from './build/severity.ts'
 import { blocks, categoryOf } from './build/severity.ts'
 
@@ -339,7 +340,11 @@ function render(record: ModuleDiagnostic, options: FormatOptions): Words {
     case 'BF-CAP-005':
       return { message: record.message, ...extraWords(record) }
     case 'BF-CAP-006':
-      return { message: record.message, details: unavailableDetails(record), remedies: [] }
+      return {
+        message: record.message,
+        details: unavailableDetails(record),
+        remedies: networkApis.includes(record.api) ? [remedy('BF-CAP-006', 'network', {})] : [],
+      }
     default:
       return { message: record.message, remedies: [] }
   }

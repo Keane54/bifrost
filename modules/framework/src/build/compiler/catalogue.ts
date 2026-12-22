@@ -85,3 +85,11 @@ export interface SdkAccess {
       | undefined
   }
 }
+
+// What of the SDK's a module's code uses, as far as the walk could follow it, each once and in code
+// point order.
+export interface Uses {
+  readonly calls: readonly string[]
+  readonly hooks: readonly string[]
+  readonly blocks: readonly string[]
+}

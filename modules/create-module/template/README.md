@@ -18,7 +18,7 @@ background, and it starts again from the top when a panel opens.
   which brings the framework's own Vitest config, so the module needs none. The test loads the
   module the way Bifrost does and answers its calls from `sample-data.json`.
 - `pnpm typecheck` checks the types. A module runs with no DOM and no Node, so `fetch`,
-  `document` or `process` is a type error.
+  `document` or `process` is a type error, which a build gives as `BF-CAP-006` and says what to do.
 - `pnpm lint` checks the code with Biome, using the rules in `biome.json`, and checks its
   formatting too. A non-null assertion (`value!`) or an explicit `any` is an error there, so
   handle the missing case or name the type instead. It never changes a file.

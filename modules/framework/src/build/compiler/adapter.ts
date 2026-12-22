@@ -34,6 +34,7 @@ import {
   getTrailingCommentRanges,
   isArrayLiteralExpression,
   isAsExpression,
+  isBinaryExpression,
   isBindingElement,
   isCallExpression,
   isClassDeclaration,
@@ -138,6 +139,8 @@ export interface FoundDiagnostic {
   // For a name that's the object of a property, such as Atomics in Atomics.waitAsync, the
   // property's full name, which the runtime's table can name in place of the object.
   readonly apiProperty?: string
+  // Set with api when TypeScript only said it can't find the name, with no advice.
+  readonly unresolved?: true
   // Set on a use in the module's own files of an API only extra declarations have, which
   // TypeScript took, so it has no code or message of TypeScript's.
   readonly leak?: Leak
@@ -213,6 +216,11 @@ const propertyAdvice = 2550
 // for Blob, FormData, EventTarget and Event. It's mapped the same way as the advice, so it only
 // becomes BF-CAP-006 for a name the runtime's table has.
 const typeOnly = 2693
+// TypeScript's errors for a name it can't find at all: "Cannot find name", the same with a guess at
+// another spelling, and the one a shorthand property such as { fetch } gets. The rest are what a
+// property of globalThis gets when it isn't there, by name and by a string.
+const unresolvedNames = new Set([2304, 2552, 18004])
+const unresolvedProperties = new Set([7017, 7053])
 
 // The disk as the compiler sees it: read as it is, apart from a file a preview puts other text in,
 // and never written to.
@@ -1359,6 +1367,9 @@ export class CompilerSession {
       const advised = new Set(found.map(apiCallOf))
       const hidden: FoundDiagnostic[] = []
       for (const each of this.#collect(project.program, scan)) {
+        // One TypeScript just can't find builds today with a directive over it, and the author
+        // wrote that directive knowing the name isn't there, so it goes on hiding it.
+        if (each.unresolved === true) continue
         const unseen =
           each.api !== undefined
             ? !advised.has(apiCallOf(each))
@@ -1490,6 +1501,8 @@ export class CompilerSession {
         const api = apiOf(program, checker, diagnostic, scan.globals, root ?? '')
         return api === undefined ? found : { ...found, ...api }
       }
+      const unresolved = unresolvedGlobal(program, checker, diagnostic, root ?? '')
+      if (unresolved !== undefined) return { ...found, api: unresolved, unresolved: true }
       const read = reads.get(spanOf(diagnostic))
       if (read !== undefined) return { ...found, member: read }
       const member = members.get(spanOf(diagnostic))
@@ -1967,6 +1980,48 @@ function apiOf(
   const container = checker.getTypeAtLocation(access.expression).getSymbol()
   const api = container === undefined ? undefined : jsName(container.name, name.text, globals)
   return api === undefined ? undefined : { api }
+}
+
+// The global a name in the module's own code would have to be, when TypeScript can't find it: one
+// used for its value that nothing in reach declares, or a property the code reads from globalThis
+// itself. A name in a type is gone once the module's built, and a property the code sets is how it
+// brings its own, so those stay as TypeScript has them.
+function unresolvedGlobal(
+  program: Program,
+  checker: Checker,
+  { code, fileName, pos, end }: Diagnostic,
+  root: string,
+): string | undefined {
+  const bare = unresolvedNames.has(code)
+  if (!bare && !unresolvedProperties.has(code)) return undefined
+  if (fileName === undefined || !isModuleCode(root, fileName) || isDeclaration(fileName)) return
+  const file = program.getSourceFile(fileName)
+  const node = file === undefined ? undefined : spanned(file, pos, end)
+  if (node === undefined || !isValueUse(node)) return undefined
+  if (bare) {
+    if (!isIdentifier(node) || isNodeEnv(node)) return undefined
+    const declared = checker.resolveName(node.text, SymbolFlags.Value, node)
+    return declared === undefined ? node.text : undefined
+  }
+  const access = isElementAccessExpression(node) ? node : node.parent
+  if (access === undefined) return undefined
+  if (!isPropertyAccessExpression(access) && !isElementAccessExpression(access)) return undefined
+  const name = isPropertyAccessExpression(access) ? access.name : writtenName(access)
+  const object = unasserted(access.expression)
+  if (name === undefined || !isIdentifier(object) || object.text !== 'globalThis') return undefined
+  // The real globalThis has no declaration, and one the module declares has.
+  const declarations = checker.getSymbolAtLocation(object)?.declarations ?? []
+  if (declarations.length > 0 || isAssigned(access)) return undefined
+  return (name as Node & { readonly text: string }).text
+}
+
+// Whether an expression is what an assignment sets.
+function isAssigned(node: Node): boolean {
+  const around = outside(node)
+  if (around === undefined || !isBinaryExpression(around)) return false
+  const { kind } = around.operatorToken
+  if (kind < SyntaxKind.FirstAssignment || kind > SyntaxKind.LastAssignment) return false
+  return sameNode(unasserted(around.left), unasserted(node))
 }
 
 // Whether two parses of a tsconfig give the same settings and files, whichever order the files

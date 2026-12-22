@@ -9,8 +9,8 @@
 // its "only refers to a type", which Blob, FormData, EventTarget and Event get as React's types
 // declare empty interfaces of those names, and where its advice is about the global an API is a
 // property of, as Atomics.waitAsync's is about Atomics, which the module config hides, at that
-// global. It leaves TypeScript's error as it is anywhere else, as for one that isn't advice, such
-// as fetch's "Cannot find name".
+// global. A name it only says it can't find, such as fetch, is BF-CAP-006 too. It leaves
+// TypeScript's error as it is anywhere else, as for a method the console hasn't got.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
@@ -36,8 +36,9 @@ const tsc = join(framework, 'node_modules', '.bin', 'tsc')
 
 // TypeScript's errors the compiler maps: those that advise a wider lib or Node's types, for a
 // property or a name that needs another lib, one that needs the DOM, and Node's types with and
-// without the types field, and "only refers to a type, but is being used as a value here".
-const advice = new Set(['TS2550', 'TS2583', 'TS2584', 'TS2580', 'TS2591', 'TS2693'])
+// without the types field, "only refers to a type, but is being used as a value here" and "Cannot
+// find name".
+const mapped = new Set(['TS2550', 'TS2583', 'TS2584', 'TS2580', 'TS2591', 'TS2693', 'TS2304'])
 
 const cases = [
   ...floorLimited.map(({ name, macOS }) => ({ name, macOS: macOS as string | undefined })),
@@ -129,7 +130,7 @@ describe('everyApiTheRuntimeLacksFailsTheModuleTypeCheck', () => {
     assert.ok(error !== undefined)
     assert.equal(error.line, 1)
     const aboutTheApi =
-      advice.has(error.code) &&
+      mapped.has(error.code) &&
       (error.column === columnOf(name) || error.column === objectColumnOf(name))
     const unavailable =
       macOS === undefined

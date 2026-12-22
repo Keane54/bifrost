@@ -96,6 +96,17 @@ export const withheldByHost: readonly string[] = Object.freeze([
   'console.profileEnd',
 ])
 
+// The ones that reach the network, which a module never can, whatever else it brings, so what it
+// needs is another way to the data.
+export const networkApis: readonly string[] = Object.freeze([
+  'fetch',
+  'XMLHttpRequest',
+  'WebSocket',
+  'Headers',
+  'Request',
+  'Response',
+])
+
 // What JavaScriptCore itself keeps behind feature flags that are off in every 26.x release:
 // explicit resource management, ShadowRealm and Temporal. A later macOS could turn one on, and
 // then it moves to floorLimited with the first macOS that has it.

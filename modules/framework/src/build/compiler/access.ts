@@ -6,17 +6,9 @@ import { say } from '../diagnostics.ts'
 import type { Manifest } from '../manifest.ts'
 import { byCodePoint } from '../manifest.ts'
 import type { Use, Wanted } from './adapter.ts'
-import type { Catalogue, CatalogueOperation, SdkAccess } from './catalogue.ts'
+import type { Catalogue, CatalogueOperation, SdkAccess, Uses } from './catalogue.ts'
 import { callPath, clientInterface } from './declarations.ts'
 import type { PermissionDiagnostic } from './index.ts'
-
-// What of the SDK's a module's code uses, as far as the walk could follow it, each once and in code
-// point order.
-export interface Uses {
-  readonly calls: readonly string[]
-  readonly hooks: readonly string[]
-  readonly blocks: readonly string[]
-}
 
 // One permission something in the code needs, and what needs it.
 interface Need {

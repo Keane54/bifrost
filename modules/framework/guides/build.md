@@ -36,7 +36,7 @@ code is right.
 | BF-CAP-003 | A setting the capability checks can't do without, turned off in the tsconfig. |
 | BF-CAP-004 | A file the type check couldn't look at, so nothing in it has been checked. It builds with `--allow-unchecked`. |
 | BF-CAP-005 | Types for APIs that Bifrost may not have, brought in by a package or a setting. Only a warning. |
-| BF-CAP-006 | An API the module runtime hasn't got, though a declaration says it's there. |
+| BF-CAP-006 | A use of an API the module runtime hasn't got, even if a declaration says it's there. |
 | BF-CAP-007 | Something the module uses that needs a permission its manifest doesn't ask for. Only a warning. |
 | BF-INP-001 | A file outside the module's folder and the packages it declares. |
 | BF-INP-002 | A package that whatever imports it doesn't declare. |

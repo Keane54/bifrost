@@ -91,12 +91,13 @@ export const diagnostics = {
       'APIs, which is BF-CAP-006.',
   },
   'BF-CAP-006': {
-    about: "An API the module runtime hasn't got, though a declaration says it's there.",
+    about: "A use of an API the module runtime hasn't got, even if a declaration says it's there.",
     blocks: 'always',
     says: {
       never: "Bifrost modules can't use {api}.",
       later: '{api} requires macOS {macOS}. This module supports {minimum}.',
     },
+    remedies: { network: 'Use a supported SDK call for the data you need.' },
     instead:
       'Do it another way, or bundle a package that does it in plain JavaScript. bifrost-module ' +
       'inspect with its name says what there is instead.',

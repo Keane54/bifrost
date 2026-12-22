@@ -592,7 +592,7 @@ describe("a dependency's own declarations", () => {
       ok: false,
       outcome: 'refused',
       validation: undefined,
-      found: [`TS2304 ${file}`, `BF-CAP-006 Math.sumPrecise ${file}`],
+      found: [`BF-CAP-006 URL ${file}`, `BF-CAP-006 Math.sumPrecise ${file}`],
     })
   })
 
