@@ -5,8 +5,8 @@
 // goes. Each list of paths comes after "--", and each other text that is not an ID, or a ref name
 // that Bifrost builds from a PR number, comes after --end-of-options, so a text can never read as
 // an option. No command looks into a submodule folder, which a session can write: status and diff
-// ignore the submodules, and reset does not go into them (RepoGit also refuses add and commit in
-// a worktree with a submodule).
+// ignore the submodules, reset does not go into them, and the diff of the review window only names
+// their two commits (RepoGit also refuses add and commit in a worktree with a submodule).
 import Foundation
 
 // The local ref of a held commit of PR <number>: refs/bifrost/held/<number>/<commit>. The commit
@@ -142,9 +142,27 @@ package enum GitCommand: Sendable, Equatable {
     // The path of each entry that changed from the first commit to the second one, with no
     // rename (a rename gives both paths) and with each submodule entry.
     case changedPaths(CommitID, CommitID)
+    // The diff of the review window (docs/behaviour/review-diff.md): what differs between two
+    // commits or trees, as modes, blob IDs and paths, with renames and submodules. Only a rename
+    // that isn't exact needs the contents of files.
+    case fileList(from: String, to: String)
+    // The patch of the same two, in the same order. With paths it's only theirs, with no renames.
+    case patch(from: String, to: String, [String])
+    // The same patch of two blobs.
+    case blobPatch(String, String)
+    // The size of a blob in bytes.
+    case blobSize(String)
+    // The lines of these files of a commit or tree that hold one of the texts, whatever the case.
+    // A file that git takes for binary has none.
+    case find([String], in: String, [String])
+    // Whether .gitattributes in a commit says these files are generated.
+    case generatedMarks(in: String, [String])
     case push(GitPush)
     // True (exit 0) when the first commit is an ancestor of the second one, or the same commit.
     case isAncestor(CommitID, of: CommitID)
+    // Prints the ID when the clone has the commit. It never downloads one that's missing, as every
+    // other command does in a partial clone.
+    case isHere(CommitID)
     // Every best common ancestor of two commits. The first is the start of the full diff of a PR.
     case mergeBase(CommitID, CommitID)
     // The commits after the first that lead to the second, each with its parents, for the lookup
@@ -246,6 +264,26 @@ package enum GitCommand: Sendable, Equatable {
                 "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "--ignore-submodules=none", "--name-only", "-z", from.hex, to.hex, "--",
             ]
+        case .fileList(let from, let to):
+            Self.reviewDiff + ["--raw", "-z", "--no-abbrev"] + Self.renames + [from, to, "--"]
+        case .patch(let from, let to, let paths):
+            Self.reviewDiff + Self.patch + (paths.isEmpty ? Self.renames : ["--no-renames"])
+                + [from, to, "--"] + paths
+        case .blobPatch(let old, let new): Self.reviewDiff + Self.patch + [old, new, "--"]
+        case .blobSize(let blob): ["cat-file", "-s", "--end-of-options", blob]
+        case .find(let texts, let tree, let paths):
+            Self.noUserAttributes
+                + [
+                    "--literal-pathspecs", "grep", "-z", "--line-number", "--no-column",
+                    "--no-color", "--full-name", "-I", "--no-textconv", "--ignore-case",
+                    "--fixed-strings",
+                ] + texts.flatMap { ["-e", $0] } + [tree, "--"] + paths
+        case .generatedMarks(let commit, let paths):
+            Self.noUserAttributes
+                + [
+                    "--literal-pathspecs", "check-attr", "-z", "--source=\(commit)",
+                    "linguist-generated", "--",
+                ] + paths
         case .push(let target):
             [
                 "-c", "push.gpgSign=false", "push", "--porcelain", "--no-follow-tags",
@@ -254,6 +292,8 @@ package enum GitCommand: Sendable, Equatable {
             ]
         case .isAncestor(let commit, let descendant):
             ["merge-base", "--is-ancestor", commit.hex, descendant.hex]
+        case .isHere(let commit):
+            ["rev-list", "--missing=print", "--no-walk", "--end-of-options", commit.hex]
         case .mergeBase(let first, let second): ["merge-base", "--all", first.hex, second.hex]
         case .commitsBetween(let from, let to):
             ["rev-list", "--ancestry-path", "--parents", "\(from.hex)..\(to.hex)"]
@@ -272,6 +312,22 @@ package enum GitCommand: Sendable, Equatable {
             ["for-each-ref", "--format=%(objectname) %(refname)", SeenRef.prefix(number)]
         }
     }
+
+    // The start of each diff of the review window. It pins what a git config of the user could
+    // change, as GitHub takes a comment only on the lines of an ordinary diff with three lines
+    // around each change.
+    private static let reviewDiff =
+        noUserAttributes + [
+            "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+            "--diff-algorithm=myers", "--indent-heuristic", "--full-index",
+            "--ignore-submodules=none", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
+            "-O/dev/null",
+        ]
+    // Asking for lines around a change asks for the patch too, so the list doesn't.
+    private static let patch = ["--patch", "--unified=3", "--inter-hunk-context=0"]
+    private static let renames = ["--find-renames", "-l1000"]
+    // An attributes file of the user can call an ordinary file binary.
+    private static let noUserAttributes = ["-c", "core.attributesFile=/dev/null"]
 
     // True for the commands that read or change the files of a work tree. They run only in a
     // worktree (GitPlace.worktree).
@@ -293,7 +349,9 @@ package enum GitCommand: Sendable, Equatable {
         }
     }
 
-    // A command that RepoGit never runs: git add with no path (it adds each change of the
+    // A command that RepoGit never runs: a diff or a search of something that is not an object ID,
+    // a search with no text, with a line break in one (git takes each line as a text of its own)
+    // or with no path (it searches every file), git add with no path (it adds each change of the
     // worktree), git add of a path that CommitFileRule refuses for that kind of commit, a checkout
     // of no path (it would move HEAD to the commit), and commit-tree of a tree that is not an
     // object ID (a text that starts with "-" would read as an option).
@@ -305,6 +363,14 @@ package enum GitCommand: Sendable, Equatable {
             paths.isEmpty || paths.contains { CommitFileRule.pathRefusal($0, for: .held) != nil }
         case .checkoutPaths(_, let paths): paths.isEmpty
         case .commitTree(let tree, _, _): !CommitID.isObjectID(tree)
+        case .fileList(let one, let other), .patch(let one, let other, _),
+            .blobPatch(let one, let other):
+            !CommitID.isObjectID(one) || !CommitID.isObjectID(other)
+        case .blobSize(let id): !CommitID.isObjectID(id)
+        case .find(let texts, let tree, let paths):
+            !CommitID.isObjectID(tree) || texts.isEmpty || paths.isEmpty
+                || texts.contains { $0.isEmpty || $0.utf8.contains { $0 == 0 || $0 == 10 } }
+        case .generatedMarks(let commit, _): !CommitID.isObjectID(commit)
         default: false
         }
     }

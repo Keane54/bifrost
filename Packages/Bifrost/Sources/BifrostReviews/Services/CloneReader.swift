@@ -1,0 +1,445 @@
+// Reads a pull request out of Bifrost's clone for the review window (docs/behaviour/
+// review-diff.md): what it changes, the text of each file, find, and where a saved line is now.
+// It only reads. Everything comes from Git and never from GitHub's list of files, so the numbers
+// on the screen are the ones a comment is sent with. Each call runs off the main thread, and one
+// that's cancelled throws.
+import BifrostFoundation
+import Foundation
+
+package struct CloneReader: Sendable {
+    private let git: RepoGit
+    private let repo: RepoName
+
+    package init(git: RepoGit, repo: RepoName) {
+        self.git = git
+        self.repo = repo
+    }
+
+    // MARK: - The comparison
+
+    @concurrent package func fullBases(_ pr: PRNow) async throws -> FullBases {
+        // Once it's merged, the head is in the target itself, and the diff with that is empty.
+        let tip = if case .into(let parent) = pr.merged { parent } else { pr.tip }
+        return FullBases(
+            head: pr.head, tip: tip,
+            base: ReviewedBase(branch: pr.target, mergeBases: try await mergeBases(pr.head, tip)))
+    }
+
+    @concurrent package func compare(
+        _ pr: PRNow, _ scope: ReviewScope, saved: SavedReview
+    ) async throws -> Comparison {
+        let bases = try await fullBases(pr)
+        guard let start = bases.base.mergeBases.first else {
+            throw RepoError.git(Self.failed + "it has no commit in common with \(pr.target).")
+        }
+        let compared = try await compared(from: start.hex, to: pr.head.hex)
+        // From before the pull request, so its author can't call their own work generated.
+        let marks = try await generatedMarks(compared.map(\.path), in: start)
+        let files = compared.map { file in
+            ChangedFile(
+                path: file.path, oldPath: file.oldPath, old: file.old, new: file.new,
+                mode: file.mode, kind: file.kind, hunks: file.hunks,
+                generated: GeneratedFile.reason(file.path, marked: marks[file.path]))
+        }
+        let says: ComparisonSays =
+            switch (pr.merged, scope) {
+            case (.unknown, _), (_, .sinceReview): .couldntCompare
+            case (.no, .all) where bases.base.mergeBases == [pr.head]: .empty
+            default: .all
+            }
+        return Comparison(
+            scope: scope, bases: bases, files: files, says: says, target: .unknown,
+            from: start.hex,
+            shown: Dictionary(compared.map { ($0.path, $0) }) { first, _ in first })
+    }
+
+    // Every file that differs between two commits or trees, with its lines.
+    private func compared(from: String, to: String) async throws -> [ComparedFile] {
+        let listed = try await mustRun(.fileList(from: from, to: to))
+        guard let entries = RawEntry.parse(listed.stdout) else { throw Self.unreadable }
+        if entries.isEmpty { return [] }
+        let patch = await git.run(.patch(from: from, to: to, []), in: .clone(repo))
+        if patch.end == .overflow { return try await inParts(entries, from: from, to: to) }
+        guard let files = ComparedFile.join(entries, try Self.checked(patch).stdout) else {
+            throw Self.unreadable
+        }
+        return files
+    }
+
+    // The same for a patch that's over the output limit of git: some files at a time. A file that
+    // moved goes by its two blobs, as git can only tell a move with both paths in view.
+    private func inParts(_ entries: [RawEntry], from: String, to: String) async throws
+        -> [ComparedFile]
+    {
+        var files: [String: ComparedFile] = [:]
+        for part in Self.parts(entries.filter { $0.oldPath == nil }, path: \.path) {
+            for file in try await compared(part, from: from, to: to) { files[file.path] = file }
+        }
+        for entry in entries where entry.oldPath != nil {
+            files[entry.path] = try await compared(entry)
+        }
+        return entries.compactMap { files[$0.path] }
+    }
+
+    private func compared(_ entries: ArraySlice<RawEntry>, from: String, to: String) async throws
+        -> [ComparedFile]
+    {
+        let command = GitCommand.patch(from: from, to: to, entries.map(\.path))
+        let patch = await git.run(command, in: .clone(repo))
+        guard patch.end == .overflow else {
+            let text = try Self.checked(patch).stdout
+            guard let files = ComparedFile.join(entries, text, skipsOthers: true) else {
+                throw Self.unreadable
+            }
+            return files
+        }
+        if entries.count == 1, let entry = entries.first { return [try await tooLarge(entry)] }
+        let middle = entries.startIndex + entries.count / 2
+        return try await compared(entries[..<middle], from: from, to: to)
+            + compared(entries[middle...], from: from, to: to)
+    }
+
+    // A file by its two blobs, when it's there on both sides.
+    private func compared(_ entry: RawEntry) async throws -> ComparedFile {
+        guard let old = entry.old, let new = entry.new, old != new else {
+            return ComparedFile(entry, [])
+        }
+        let patch = await git.run(.blobPatch(old, new), in: .clone(repo))
+        if patch.end == .overflow { return try await tooLarge(entry) }
+        guard let files = ComparedFile.join([entry], try Self.checked(patch).stdout) else {
+            throw Self.unreadable
+        }
+        return files[0]
+    }
+
+    private func tooLarge(_ entry: RawEntry) async throws -> ComparedFile {
+        ComparedFile(entry, [], tooLarge: try await size(entry.new ?? entry.old ?? ""))
+    }
+
+    private func mergeBases(_ first: CommitID, _ second: CommitID) async throws -> [CommitID] {
+        let found = await git.run(.mergeBase(first, second), in: .clone(repo))
+        // Two histories with nothing in common, which isn't a failure.
+        if found.end == .exited(1), found.stderr.isEmpty { return [] }
+        return try Self.checked(found).stdout.split(separator: "\n").compactMap {
+            CommitID(String($0))
+        }
+    }
+
+    // What .gitattributes in the commit says about each file. A git too old to read it from a
+    // commit says nothing, and the names still tell most of them.
+    private func generatedMarks(_ paths: [String], in commit: CommitID) async throws
+        -> [String: Bool]
+    {
+        var marks: [String: Bool] = [:]
+        for part in Self.parts(paths, path: \.self) {
+            let command = GitCommand.generatedMarks(in: commit.hex, Array(part))
+            let result = await git.run(command, in: .clone(repo))
+            if result.end == .cancelled { throw CancellationError() }
+            guard result.succeeded else { return [:] }
+            // A path, the attribute and its value, over and over.
+            let fields = result.stdout.nulFields
+            for at in stride(from: 0, to: fields.count - 2, by: 3) {
+                switch fields[at + 2] {
+                case "set", "true": marks[fields[at]] = true
+                case "unset", "false": marks[fields[at]] = false
+                default: break
+                }
+            }
+        }
+        return marks
+    }
+
+    // MARK: - The text of a file
+
+    @concurrent package func diff(_ file: ChangedFile, in comparison: Comparison) async throws
+        -> FileDiff
+    {
+        // A file that's the same in this scope still opens, as one long gap.
+        guard let shown = comparison.shown[file.path] else {
+            guard file.kind == .text else { return FileDiff(file.kind) }
+            return try await diff(file.new, file.new, [])
+        }
+        guard shown.kind == .text else { return FileDiff(shown.kind) }
+        return try await diff(shown.old, shown.new, shown.changes)
+    }
+
+    // The file as you viewed it against the file of now.
+    @concurrent package func diff(_ file: ChangedFile, since mark: ViewedMark) async throws
+        -> FileDiff
+    {
+        guard file.kind == .text else { return FileDiff(file.kind) }
+        return try await diff(from: mark.new, to: file.new)
+    }
+
+    // Two blobs with git's own changes between them. nil: the file isn't there.
+    private func diff(from old: String?, to new: String?) async throws -> FileDiff {
+        guard old != nil, new != nil else {
+            // One side is all there is.
+            guard case .text(let text) = try await contents(old ?? new) else {
+                return FileDiff(.tooLarge(size: try await size(old ?? new ?? "")))
+            }
+            let (all, none) = (1..<(text.count + 1), 1..<1)
+            let gone = new == nil
+            guard
+                let diff = FileDiff(
+                    old: gone ? text : FileText(), new: gone ? FileText() : text,
+                    changes: all.isEmpty
+                        ? [] : [LineChange(old: gone ? all : none, new: gone ? none : all)])
+            else { throw Self.unreadable }
+            return diff
+        }
+        let compared = try await compared(
+            RawEntry(
+                path: "", old: old, new: new, oldMode: .file, newMode: .file, changedType: false))
+        guard compared.kind == .text else { return FileDiff(compared.kind) }
+        return try await diff(old, new, compared.changes)
+    }
+
+    private func diff(_ old: String?, _ new: String?, _ changes: [LineChange]) async throws
+        -> FileDiff
+    {
+        async let before = contents(old)
+        let after = try await contents(new)
+        switch (try await before, after) {
+        case (.tooLarge, _): return FileDiff(.tooLarge(size: try await size(old ?? "")))
+        case (_, .tooLarge): return FileDiff(.tooLarge(size: try await size(new ?? "")))
+        case (.text(let before), .text(let after)):
+            guard let diff = FileDiff(old: before, new: after, changes: changes) else {
+                throw Self.unreadable
+            }
+            return diff
+        }
+    }
+
+    private enum Contents: Sendable {
+        case text(FileText), tooLarge
+    }
+
+    private func contents(_ blob: String?) async throws -> Contents {
+        guard let blob else { return .text(FileText()) }
+        let read = await git.run(.blob(blob), in: .clone(repo))
+        if read.end == .overflow { return .tooLarge }
+        guard let bytes = try Self.checked(read).stdoutBytes else { throw Self.unreadable }
+        return .text(FileText(bytes))
+    }
+
+    private func size(_ blob: String) async throws -> Int {
+        guard let size = Int(try await mustRun(.blobSize(blob)).stdout.trimmed()) else {
+            throw Self.unreadable
+        }
+        return size
+    }
+
+    // MARK: - Find
+
+    // Every match in the files of the comparison, whatever the case, from top to bottom. On the old
+    // side only the deleted lines count, as the others are on the new side already.
+    @concurrent package func find(_ text: String, in comparison: Comparison) async throws
+        -> [LineMatch]
+    {
+        guard !text.isEmpty, !text.utf8.contains(where: { $0 == 0 || $0 == 10 }) else { return [] }
+        var texts = [text]
+        // Without a UTF-8 locale, which an app from the Finder may not have, git only knows the
+        // case of ASCII letters.
+        if !text.utf8.allSatisfy({ $0 < 0x80 }) { texts += [text.lowercased(), text.uppercased()] }
+        var new: [String: Int] = [:]
+        var old: [String: Int] = [:]
+        // The deletions of each file, in order.
+        var deletions: [Int: [LineChange]] = [:]
+        for (index, file) in comparison.files.enumerated() {
+            guard let shown = comparison.shown[file.path], shown.kind == .text else { continue }
+            if shown.new != nil { new[shown.path] = index }
+            let gone = shown.changes.filter { !$0.old.isEmpty }
+            if gone.isEmpty { continue }
+            deletions[index] = gone
+            old[shown.oldPath ?? shown.path] = index
+        }
+        // Each match with its place from the top: the file, the new line it's at or above, and the
+        // old lines before the new ones.
+        var found: [(place: [Int], match: LineMatch)] = []
+        func add(_ line: FoundLine, _ index: Int, _ side: DiffSide, at row: Int) {
+            let at = LinePlace(path: comparison.files[index].path, side: side, line: line.number)
+            for columns in Self.columns(of: text, in: line.text) {
+                let place = [
+                    index, row, side == .left ? 0 : 1, line.number, columns.lowerBound,
+                ]
+                found.append((place, LineMatch(at: at, columns: columns)))
+            }
+        }
+        for line in try await lines(texts, in: comparison.bases.head.hex, new.keys.sorted()) {
+            if let index = new[line.path] { add(line, index, .right, at: line.number) }
+        }
+        for line in try await lines(texts, in: comparison.from, old.keys.sorted()) {
+            guard let index = old[line.path],
+                let deletion = Self.deletion(of: line.number, deletions[index] ?? [])
+            else { continue }
+            add(line, index, .left, at: deletion.new.lowerBound)
+        }
+        return found.sorted { $0.place.lexicographicallyPrecedes($1.place) }.map(\.match)
+    }
+
+    // The deletion the old line is in, found by halving, as a generated file can have thousands.
+    private static func deletion(of line: Int, _ all: [LineChange]) -> LineChange? {
+        var (low, high) = (0, all.count)
+        while low < high {
+            let middle = (low + high) / 2
+            if all[middle].old.contains(line) { return all[middle] }
+            if all[middle].old.lowerBound > line { high = middle } else { low = middle + 1 }
+        }
+        return nil
+    }
+
+    private struct FoundLine {
+        var path: String
+        var number: Int
+        var text: String
+    }
+
+    private func lines(_ texts: [String], in tree: String, _ paths: [String]) async throws
+        -> [FoundLine]
+    {
+        var found: [FoundLine] = []
+        for part in Self.parts(paths, path: \.self) {
+            found += try await lines(texts, in: tree, part: part)
+        }
+        return found
+    }
+
+    private func lines(_ texts: [String], in tree: String, part: ArraySlice<String>) async throws
+        -> [FoundLine]
+    {
+        let result = await git.run(.find(texts, in: tree, Array(part)), in: .clone(repo))
+        if result.end == .exited(1), result.stderr.isEmpty { return [] }
+        if result.end == .overflow {
+            guard part.count > 1 else {
+                throw RepoError.git("Too many lines match. Try a longer text.")
+            }
+            let middle = part.startIndex + part.count / 2
+            return try await lines(texts, in: tree, part: part[..<middle])
+                + lines(texts, in: tree, part: part[middle...])
+        }
+        guard let bytes = try Self.checked(result).stdoutBytes else { throw Self.unreadable }
+        // <tree>:<path> NUL <number> NUL <line>
+        return try bytes.split(separator: UInt8(ascii: "\n")).map { line in
+            let fields = line.split(separator: 0, maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3, let number = Int(String(decoding: fields[1], as: UTF8.self))
+            else { throw Self.unreadable }
+            let path = fields[0].dropFirst(tree.utf8.count + 1)
+            let ending = fields[2].last == UInt8(ascii: "\r") ? 1 : 0
+            return FoundLine(
+                path: String(decoding: path, as: UTF8.self), number: number,
+                text: String(decoding: fields[2].dropLast(ending), as: UTF8.self))
+        }
+    }
+
+    // git gives a column for the first match of a line only, and in bytes, so they're looked for
+    // here, in UTF-16.
+    private static func columns(of text: String, in line: String) -> [Range<Int>] {
+        let line = line as NSString
+        var found: [Range<Int>] = []
+        var from = 0
+        while from < line.length {
+            let match = line.range(
+                of: text, options: [.caseInsensitive, .literal],
+                range: NSRange(location: from, length: line.length - from))
+            guard match.location != NSNotFound, match.length > 0 else { break }
+            from = match.location + match.length
+            found.append(match.location..<from)
+        }
+        return found
+    }
+
+    // MARK: - A saved line
+
+    // Where the lines of the anchor are now, or nil when they changed or can't be told for sure.
+    // They have to read the same before and after, so a comment never lands on another line.
+    @concurrent package func move(_ anchor: Anchor, to comparison: Comparison) async throws
+        -> Anchor?
+    {
+        let place = anchor.place
+        let files = comparison.files
+        guard
+            let file = files.first(where: { $0.path == place.path })
+                ?? files.first(where: { $0.oldPath == place.path }),
+            file.kind == .text
+        else { return nil }
+        var (commit, path, now) = (anchor.commit, place.path, file.new)
+        if place.side == .left {
+            (commit, path, now) = (anchor.base, file.oldPath ?? place.path, file.old)
+        }
+        guard let now, let base = comparison.bases.base.mergeBases.first,
+            try await isHere(commit), let before = try await blob(path, in: commit)
+        else { return nil }
+        let diff = try await diff(from: before, to: now)
+        let first = place.startLine ?? place.line
+        guard diff.kind == .text, first <= place.line,
+            let lines = diff.moved(first...place.line),
+            Self.reads(anchor.text, diff, first...place.line, .left),
+            Self.reads(anchor.text, diff, lines, .right)
+        else { return nil }
+        return Anchor(
+            commit: comparison.bases.head, base: base,
+            place: FindingPlace(
+                path: file.path, line: lines.upperBound, side: place.side,
+                startLine: place.startLine.map { _ in lines.lowerBound }),
+            text: anchor.text)
+    }
+
+    // True when the clone has the commit. It doesn't ask GitHub for one that's missing.
+    func isHere(_ commit: CommitID) async throws -> Bool {
+        let found = await git.run(.isHere(commit), in: .clone(repo))
+        if found.end == .cancelled { throw CancellationError() }
+        return found.succeeded && found.stdout.trimmed() == commit.hex
+    }
+
+    // By bytes, as Swift takes two spellings of an accent for the same text.
+    private static func reads(
+        _ text: String, _ diff: FileDiff, _ lines: ClosedRange<Int>, _ side: DiffSide
+    ) -> Bool {
+        text.utf8.elementsEqual(lines.map { diff.line($0, side) }.joined(separator: "\n").utf8)
+    }
+
+    // The blob of the file in the commit, or nil when it has none there.
+    private func blob(_ path: String, in commit: CommitID) async throws -> String? {
+        // <mode> <type> <blob>, a tab and the path
+        for entry in try await mustRun(.treeEntries(commit, [path])).stdout.nulFields {
+            let sides = entry.split(separator: "\t", maxSplits: 1)
+            let fields = sides[0].split(separator: " ")
+            guard sides.count == 2, sides[1] == path, fields.count == 3 else { continue }
+            return fields[1] == "blob" ? String(fields[2]) : nil
+        }
+        return nil
+    }
+
+    // MARK: - Running git
+
+    private static let failed = "Bifrost couldn't read the changes: "
+    private static let unreadable = RepoError.git(failed + "git's answer didn't make sense.")
+
+    private func mustRun(_ command: GitCommand) async throws -> ExecResult {
+        try Self.checked(await git.run(command, in: .clone(repo)))
+    }
+
+    private static func checked(_ result: ExecResult) throws -> ExecResult {
+        if result.end == .cancelled { throw CancellationError() }
+        guard result.succeeded else { throw RepoError.git(failed + RepoStore.reason(result)) }
+        return result
+    }
+
+    // The items in parts whose paths fit on one command line, which macOS limits to 1 MiB with the
+    // environment.
+    private static func parts<Item>(_ items: [Item], path: (Item) -> String) -> [ArraySlice<Item>] {
+        var parts: [ArraySlice<Item>] = []
+        var (start, bytes) = (0, 0)
+        for (index, item) in items.enumerated() {
+            let size = path(item).utf8.count + 9
+            if bytes + size > 262_144, index > start {
+                parts.append(items[start..<index])
+                (start, bytes) = (index, 0)
+            }
+            bytes += size
+        }
+        if start < items.count { parts.append(items[start...]) }
+        return parts
+    }
+}

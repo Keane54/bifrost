@@ -1,0 +1,588 @@
+// The diff's facts (docs/behaviour/review-diff.md) against the real git: the files, their lines
+// and contents, find, and where a saved line went.
+import BifrostFoundation
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import BifrostReviews
+
+@Suite("the diff of a pull request", .testTimeLimit)
+struct CloneReaderTests {
+    private static let one = String(repeating: "1", count: 40)
+    private static let two = String(repeating: "2", count: 40)
+
+    private static func pointer(_ digit: String, size: Int) -> String {
+        """
+        version https://git-lfs.github.com/spec/v1
+        oid sha256:\(String(repeating: digit, count: 64))
+        size \(size)
+
+        """
+    }
+
+    private static func numbered(_ lines: ClosedRange<Int>) -> String {
+        lines.map { "line \($0)\n" }.joined()
+    }
+
+    // A pull request with one of each kind of file, and a target that moved on by a commit.
+    private static func everyKind(in repo: DiffRepo) async throws -> (CommitID, CommitID) {
+        let start: [String: String] = [
+            "a.txt": numbered(1...60), "crlf.txt": "one\r\ntwo\r\nthree\r\n",
+            "old name.txt": numbered(1...40), "gone.txt": "gone\nfile\n", "run.sh": "echo\n",
+            "type.txt": "one\ntwo\n", "no newline.txt": "a", "sp ace b/x.txt": "1\n",
+            "t\tab.txt": "tab\n", "caf\u{e9}.txt": "caf\u{e9}\n",
+            "model.bin": pointer("a", size: 10), "yarn.lock": "x\n", "made.txt": "x\n",
+            "by hand/package-lock.json": "x\n",
+            ".gitattributes": "made.txt linguist-generated\n"
+                + "by[[:space:]]hand/* -linguist-generated\n",
+        ]
+        for (path, text) in start { try repo.write(path, text) }
+        try repo.write("logo.png", Data([1, 0, 2]))
+        try repo.write("latin.txt", Data([0x63, 0xE9, 0x0A]))
+        _ = try await repo.commit(submodules: ["sub": one])
+
+        try await repo.run(["checkout", "-q", "-b", "pr"])
+        let lines = (1...60).filter { $0 != 50 }.map {
+            $0 == 10 || $0 == 30 ? "new \($0)\n" : "line \($0)\n"
+        }
+        let now: [String: String] = [
+            "a.txt": lines.joined(), "crlf.txt": "one\ntwo\r\nthree\r\nfour\r\n",
+            "new name.txt": numbered(1...41), "no newline.txt": "a\n", "sp ace b/x.txt": "2\n",
+            "t\tab.txt": "tub\n", "caf\u{e9}.txt": "caf\u{e9}s\n", "added.txt": "a\nb",
+            "added empty.txt": "", "model.bin": pointer("b", size: 2000),
+            "pretends.bin": pointer("c", size: 5) + "code()\n", "yarn.lock": "y\n",
+            "made.txt": "y\n", "by hand/package-lock.json": "y\n", "mine.txt": "x\n",
+            // The author calls their own file generated.
+            ".gitattributes": "mine.txt linguist-generated\nmade.txt linguist-generated\n",
+        ]
+        for path in ["old name.txt", "gone.txt", "type.txt"] { try repo.remove(path) }
+        for (path, text) in now { try repo.write(path, text) }
+        try repo.write("logo.png", Data([1, 0, 3]))
+        try repo.write("latin.txt", Data([0x63, 0xE8, 0x0A]))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755], ofItemAtPath: repo.work + "/run.sh")
+        try FileManager.default.createSymbolicLink(
+            atPath: repo.work + "/type.txt", withDestinationPath: "a.txt")
+        let head = try await repo.commit(submodules: ["sub": two])
+
+        try await repo.run(["checkout", "-q", "-f", "main"])
+        try repo.write("a.txt", "the target's own\n" + numbered(1...60))
+        let tip = try await repo.commit(submodules: ["sub": one])
+        try await repo.fetch()
+        return (head, tip)
+    }
+
+    // Each file once, with its kind, and with the lines and contents of git's own diff. That holds
+    // with a git config that would change every diff, too.
+    @Test(
+        .tags(.realProcess),
+        arguments: [
+            "",
+            """
+            [core]
+                attributesFile = ~/attributes
+            [diff]
+                context = 0
+                interHunkContext = 40
+                noprefix = true
+                mnemonicPrefix = true
+                algorithm = histogram
+                renames = false
+                submodule = log
+                ignoreSubmodules = all
+                suppressBlankEmpty = true
+                orderFile = ~/order
+            [grep]
+                column = true
+                patternType = perl
+                fullName = false
+            [color]
+                ui = always
+            """,
+        ])
+    func eachFileHasGitsOwnLines(_ config: String) async throws {
+        let repo = try await DiffRepo(config: config)
+        defer { repo.folder.remove() }
+        for (name, text) in [("attributes", "*.txt binary\n"), ("order", "z*\n")] {
+            try text.write(
+                toFile: repo.folder.realPath + "/" + name, atomically: false, encoding: .utf8)
+        }
+        let (head, tip) = try await Self.everyKind(in: repo)
+        let comparison = try await repo.all(head, tip)
+        #expect(comparison.says == .all)
+        #expect(comparison.bases.head == head && comparison.bases.tip == tip)
+
+        let files = Dictionary(uniqueKeysWithValues: comparison.files.map { ($0.path, $0) })
+        let listed = try await repo.run(
+            ["diff", "--name-only", "-z", "--find-renames", "main...pr"])
+        #expect(comparison.files.map(\.path) == listed.nulFields)
+        #expect(files.count == 22)
+
+        var kinds = files.filter { $0.value.kind != .text }.mapValues(\.kind)
+        #expect(kinds.removeValue(forKey: "logo.png") == .binary)
+        #expect(kinds.removeValue(forKey: "model.bin") == .lfs(size: 2000))
+        #expect(kinds.removeValue(forKey: "sub") == .submodule)
+        #expect(kinds.isEmpty)
+        #expect(files["sub"]?.old == Self.one && files["sub"]?.new == Self.two)
+        #expect(files["new name.txt"]?.oldPath == "old name.txt")
+        #expect(files.values.filter { $0.oldPath != nil }.count == 1)
+        #expect(files["run.sh"]?.mode == ModeChange(old: .file, new: .executable))
+        #expect(files["type.txt"]?.mode == ModeChange(old: .file, new: .link))
+        #expect(files.values.filter { $0.mode != nil }.count == 2)
+        #expect(
+            files.compactMapValues(\.generated) == [
+                "yarn.lock": "Lockfile", "made.txt": "Set in .gitattributes",
+            ])
+
+        for file in comparison.files {
+            let diff = try await repo.reader.diff(file, in: comparison)
+            #expect(diff.kind == file.kind, "\(file.path)")
+            guard file.kind == .text else {
+                #expect(diff.rows(.unified) == [.message(file.kind)] && file.hunks.isEmpty)
+                continue
+            }
+            // The patch of a new type has the file twice.
+            if file.path == "type.txt" {
+                #expect(diff.asPatch == "@@\n-one\n-two\n+a.txt\n\\ No newline at end of file\n")
+                #expect(
+                    file.hunks == [Hunk(left: 1...2, right: nil), Hunk(left: nil, right: 1...1)])
+                continue
+            }
+            let plain = try await repo.plainDiff(file.old, file.new)
+            #expect(diff.asPatch == plain, "\(file.path)")
+            #expect(file.hunks == (plain.isEmpty ? [] : diff.asHunks), "\(file.path)")
+        }
+    }
+
+    // Many random edits, with repeated lines, both kinds of ending, emoji and a last line with no
+    // newline, so nothing here depends on the cases somebody thought of.
+    @Test(.tags(.realProcess)) func randomEditsHaveGitsOwnLines() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        var numbers = SeededNumbers(state: 20_261_222)
+        let words = ["}", "", "  return x", "\t// é", "😀 = \u{301}1", "--- a", "@@ -1 +1 @@", "+"]
+        func line() -> String {
+            let word = words.randomElement(using: &numbers) ?? ""
+            let number = Bool.random(using: &numbers) ? Int.random(in: 0...9, using: &numbers) : nil
+            return word + (number.map(String.init) ?? "")
+                + (Int.random(in: 0...5, using: &numbers) == 0 ? "\r\n" : "\n")
+        }
+        func save(_ file: Int, _ lines: [String]) throws {
+            let text = lines.joined()
+            let cut = Int.random(in: 0...3, using: &numbers) == 0 && text.hasSuffix("\n")
+            try repo.write("\(file).txt", cut ? String(text.dropLast()) : text)
+        }
+        var files = (0..<40).map { _ in
+            (0..<Int.random(in: 0...120, using: &numbers)).map { _ in line() }
+        }
+        for (index, lines) in files.enumerated() { try save(index, lines) }
+        let start = try await repo.commit()
+        for index in files.indices {
+            for _ in 0..<Int.random(in: 1...6, using: &numbers) {
+                let at = Int.random(in: 0...files[index].count, using: &numbers)
+                let end = min(at + Int.random(in: 0...4, using: &numbers), files[index].count)
+                let new = (0..<Int.random(in: 0...4, using: &numbers)).map { _ in line() }
+                files[index].replaceSubrange(at..<end, with: new)
+            }
+            try save(index, files[index])
+        }
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let comparison = try await repo.all(head, start)
+        #expect(comparison.files.count > 30)
+        for file in comparison.files {
+            let diff = try await repo.reader.diff(file, in: comparison)
+            let plain = try await repo.plainDiff(file.old, file.new)
+            #expect(diff.asPatch == plain, "\(file.path)")
+            #expect(file.hunks == diff.asHunks, "\(file.path)")
+            for side in [DiffSide.left, .right] {
+                let shown = diff.rows(.sideBySide, opened: [1..<1000]).compactMap { row -> Int? in
+                    guard case .line(let old, let new, _) = row else { return nil }
+                    return side == .left ? old : new
+                }
+                #expect(shown == Array(1..<(diff.lineCount(side) + 1)), "\(file.path)")
+            }
+        }
+    }
+
+    // A patch over git's output limit is read some files at a time, with the same answer. Only a
+    // file that's over it by itself is too large to show, with its size, and it stops nothing else.
+    @Test(.tags(.realProcess)) func aPatchOverTheLimitComesInParts() async throws {
+        let repo = try await DiffRepo(runner: ShortOutput(argument: "--patch", limit: 20_000))
+        defer { repo.folder.remove() }
+        for file in 0..<9 { try repo.write("\(file).txt", Self.numbered(1...900)) }
+        for path in ["huge.txt", "z.txt"] { try repo.write(path, Self.numbered(1...3000)) }
+        try repo.write("moved.txt", Self.numbered(5000...5200))
+        try repo.write("place", "a file\n")
+        let start = try await repo.commit()
+        for file in 0..<9 { try repo.write("\(file).txt", Self.numbered(100...900)) }
+        let huge = Self.numbered(4000...7000)
+        for path in ["huge.txt", "z.txt"] { try repo.write(path, huge) }
+        try repo.remove("moved.txt")
+        try repo.write("now here.txt", Self.numbered(5000...5201))
+        // A folder in the place of a file: a path names both.
+        try repo.remove("place")
+        try repo.write("place/inside.txt", "b\n")
+        let head = try await repo.commit()
+        try await repo.fetch()
+
+        let inParts = try await repo.all(head, start)
+        let whole = RepoGit(
+            path: testGit, environment: repo.env, layout: repo.git.layout,
+            localRemotesForTestHome: true, runner: ProcessRunner())
+        let atOnce = try await CloneReader(git: whole, repo: repo.name).compare(
+            try repo.pr(head, start), .all, saved: SavedReview())
+        #expect(inParts.files.count == 14)
+        for (part, one) in zip(inParts.files, atOnce.files) {
+            if ["huge.txt", "z.txt"].contains(part.path) {
+                #expect(part.kind == .tooLarge(size: huge.utf8.count) && part.hunks.isEmpty)
+                #expect(try await repo.reader.diff(part, in: inParts).kind == part.kind)
+                continue
+            }
+            #expect(part == one)
+            #expect(inParts.shown[part.path] == atOnce.shown[one.path])
+        }
+    }
+
+    // A file with a small change can still be too large to show.
+    @Test(.tags(.realProcess)) func aFileOverTheLimitSaysSo() async throws {
+        let repo = try await DiffRepo(runner: ShortOutput(argument: "blob", limit: 5000))
+        defer { repo.folder.remove() }
+        try repo.write("a.txt", Self.numbered(1...900))
+        try repo.write("b.txt", "a\n")
+        let start = try await repo.commit()
+        try repo.write("a.txt", Self.numbered(1...901))
+        try repo.write("b.txt", "b\n")
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let comparison = try await repo.all(head, start)
+        let diffs = try await [
+            repo.reader.diff(comparison.files[0], in: comparison),
+            repo.reader.diff(comparison.files[1], in: comparison),
+        ]
+        #expect(diffs[0].kind == .tooLarge(size: Self.numbered(1...900).utf8.count))
+        #expect(diffs[1].asPatch == "@@\n-a\n+b\n")
+        #expect(comparison.files[0].hunks == [Hunk(left: 898...900, right: 898...901)])
+    }
+
+    // What the diff starts from: every merge base, the target before the merge for a pull request
+    // that's in, and a plain word when there's nothing to compare.
+    @Test(.tags(.realProcess)) func theBasesOfADiff() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        try repo.write("a.txt", "a\n")
+        let start = try await repo.commit()
+        try await repo.run(["checkout", "-q", "-b", "pr"])
+        try repo.write("b.txt", "b\n")
+        let head = try await repo.commit()
+        try await repo.run(["checkout", "-q", "main"])
+        try repo.write("c.txt", "c\n")
+        let before = try await repo.commit()
+        try await repo.run(["merge", "-q", "--no-ff", "-m", "merge", "pr"])
+        let merged = try #require(CommitID(try await repo.run(["rev-parse", "HEAD"]).trimmed()))
+        // Two branches that merged each other have two merge bases.
+        try await repo.run(["checkout", "-q", "-b", "cross", head.hex])
+        try await repo.run(["merge", "-q", "--no-ff", "-m", "cross", before.hex])
+        let cross = try await repo.commit()
+        try await repo.run(["checkout", "-q", "--orphan", "alone"])
+        let alone = try await repo.commit()
+        try await repo.fetch()
+
+        let into = try await repo.reader.compare(
+            try repo.pr(head, merged, merged: .into(before)), .all, saved: SavedReview())
+        #expect(into.says == .all && into.files.map(\.path) == ["b.txt"])
+        #expect(into.bases.tip == before && into.bases.base.mergeBases == [start])
+        #expect(into.bases.base.branch == "main")
+
+        let inside = try await repo.all(head, merged)
+        #expect(inside.says == .empty && inside.files.isEmpty)
+        let unknown = try await repo.reader.compare(
+            try repo.pr(head, merged, merged: .unknown), .all, saved: SavedReview())
+        #expect(unknown.says == .couldntCompare)
+
+        let both = try await repo.reader.fullBases(try repo.pr(cross, merged))
+        #expect(Set(both.base.mergeBases) == [head, before])
+        #expect(try await repo.reader.fullBases(try repo.pr(alone, head)).base.mergeBases.isEmpty)
+        await #expect(throws: RepoError.self) { try await repo.all(alone, head) }
+    }
+
+    // Every match, on the side it's shown on, in UTF-16 and from top to bottom.
+    @Test(.tags(.realProcess)) func findGetsEveryMatch() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        let rest = Self.numbered(1...30) + "foo end"
+        try repo.write("a.txt", "é😀 foo Foo\nkeep foo\r\nx\ny\n" + rest)
+        try repo.write("old.txt", Self.numbered(1...30) + "foo\n")
+        try repo.write("untouched.txt", "foo\n")
+        try repo.write("b.bin", Data([0]) + Data("foo\n".utf8))
+        let start = try await repo.commit()
+        try repo.write("a.txt", "é😀 bar\nkeep foo\r\nfoofoo\ny\n" + rest)
+        try repo.remove("old.txt")
+        try repo.write("new.txt", Self.numbered(1...30) + "ÉTÉ\n")
+        try repo.write("b.bin", Data([0]) + Data("foo foo\n".utf8))
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let comparison = try await repo.all(head, start)
+        #expect(comparison.files.map(\.path) == ["a.txt", "b.bin", "new.txt"])
+
+        func found(_ text: String) async throws -> [String] {
+            try await repo.reader.find(text, in: comparison).map {
+                "\($0.at.path) \($0.at.side == .left ? "-" : "+")\($0.at.line) \($0.columns)"
+            }
+        }
+        #expect(
+            try await found("fOO") == [
+                "a.txt -1 4..<7", "a.txt -1 8..<11", "a.txt +2 5..<8", "a.txt +3 0..<3",
+                "a.txt +3 3..<6", "a.txt +35 0..<3", "new.txt -31 0..<3",
+            ])
+        #expect(try await found("été") == ["new.txt +31 0..<3"])
+        // It's text and never a pattern or an option.
+        #expect(try await found(".*").isEmpty)
+        #expect(try await found("--help").isEmpty)
+        #expect(try await found("").isEmpty)
+        #expect(try await found("x\ny").isEmpty)
+    }
+
+    // What changed in a file since you viewed it, also when it came or went.
+    @Test(.tags(.realProcess)) func changedSinceViewed() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        try repo.write("a.txt", "a\nb\nc\n")
+        let start = try await repo.commit()
+        try repo.write("a.txt", "a\nB\nc\n")
+        try repo.write("new.txt", "x\n")
+        let first = try await repo.commit()
+        try repo.write("a.txt", "a\nB\nC\n")
+        let second = try await repo.commit()
+        try repo.remove("a.txt")
+        let third = try await repo.commit()
+        try await repo.fetch()
+
+        let viewed = try await repo.all(first, start).files[0]
+        let mark = ViewedMark(old: viewed.old, new: viewed.new)
+        let changed = try await repo.all(second, start).files[0]
+        #expect(try await repo.reader.diff(changed, since: mark).asPatch == "@@\n a\n B\n-c\n+C\n")
+        #expect(try await repo.reader.diff(viewed, since: mark).changes.isEmpty)
+        let gone = try await repo.all(third, start).files[0]
+        #expect(try await repo.reader.diff(gone, since: mark).asPatch == "@@\n-a\n-B\n-c\n")
+        let back = ViewedMark(old: gone.old, new: gone.new)
+        #expect(try await repo.reader.diff(viewed, since: back).asPatch == "@@\n+a\n+B\n+c\n")
+    }
+
+    // Fifty comments over a push, with the same line all over the file. Each is on its own line
+    // afterwards or says that it changed, and none is on another one.
+    @Test(.tags(.realProcess)) func aSavedLineMovesOrSaysItChanged() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        // Which line is which, beside the text, as every other line reads "}".
+        var lines = (1...50).map { (id: $0, text: $0.isMultiple(of: 2) ? "}" : "call \($0)") }
+        func save() throws {
+            try repo.write("a.txt", lines.map { $0.text + "\r\n" }.joined())
+        }
+        try repo.write("target.txt", Self.numbered(1...20))
+        let start = try await repo.commit()
+        try await repo.run(["checkout", "-q", "-b", "pr"])
+        try save()
+        try repo.write("target.txt", Self.numbered(1...9) + Self.numbered(12...20))
+        let reviewed = try await repo.commit()
+        // Before the push takes the commit away, as Bifrost had it when you reviewed it.
+        try await repo.fetch()
+        let before = lines
+
+        // The push: lines in front, one inside, one changed, three gone. The target moved as well.
+        lines.insert(contentsOf: [(id: 0, text: "first"), (id: 0, text: "}")], at: 0)
+        lines.removeAll { (20...22).contains($0.id) }
+        lines[lines.firstIndex { $0.id == 31 } ?? 0].text = "call other"
+        lines.insert((id: 0, text: "inside"), at: lines.firstIndex { $0.id == 41 } ?? 0)
+        try await repo.run(["checkout", "-q", "main"])
+        try repo.write("target.txt", "in front\n" + Self.numbered(1...20))
+        let tip = try await repo.commit()
+        try await repo.run(["checkout", "-q", "-B", "pr", "main"])
+        try save()
+        try repo.write("target.txt", "in front\n" + Self.numbered(1...9) + Self.numbered(12...20))
+        let head = try await repo.commit()
+        try await repo.fetch()
+        let comparison = try await repo.all(head, tip)
+        #expect(comparison.bases.base.mergeBases != [start])
+
+        let base = try #require(comparison.bases.base.mergeBases.first)
+        func anchor(_ place: FindingPlace, _ text: String) -> Anchor {
+            Anchor(commit: reviewed, base: start, place: place, text: text)
+        }
+        for line in before {
+            let place = FindingPlace(path: "a.txt", line: line.id, side: .right)
+            let moved = try await repo.reader.move(anchor(place, line.text), to: comparison)
+            let now = lines.firstIndex { $0.id == line.id }.map { $0 + 1 }
+            if [20, 21, 22, 31].contains(line.id) {
+                #expect(moved == nil, "\(line)")
+            } else {
+                #expect(moved?.place.line == now, "\(line)")
+                #expect(moved?.commit == head && moved?.base == base)
+                #expect(moved?.text == line.text)
+            }
+        }
+        // Several lines stay together, and not with something new between them.
+        let range = FindingPlace(path: "a.txt", line: 12, side: .right, startLine: 11)
+        let moved = try await repo.reader.move(anchor(range, "call 11\n}"), to: comparison)
+        #expect(moved?.place == FindingPlace(path: "a.txt", line: 14, side: .right, startLine: 13))
+        let split = FindingPlace(path: "a.txt", line: 41, side: .right, startLine: 40)
+        #expect(try await repo.reader.move(anchor(split, "}\ncall 41"), to: comparison) == nil)
+        // An old line is one of the merge base it was written against, which isn't today's.
+        let old = FindingPlace(path: "target.txt", line: 10, side: .left)
+        let oldNow = try await repo.reader.move(anchor(old, "line 10"), to: comparison)
+        #expect(oldNow?.place == FindingPlace(path: "target.txt", line: 11, side: .left))
+        // The text never matched, or the file has left the pull request.
+        #expect(try await repo.reader.move(anchor(old, "line 11"), to: comparison) == nil)
+        let away = FindingPlace(path: "b.txt", line: 1, side: .right)
+        #expect(try await repo.reader.move(anchor(away, "x"), to: comparison) == nil)
+        // A commit the clone hasn't got, on either side.
+        let gone = try #require(CommitID(Self.one))
+        var lost = anchor(old, "line 10")
+        lost.base = gone
+        #expect(try await repo.reader.move(lost, to: comparison) == nil)
+        lost = anchor(range, "call 11\n}")
+        lost.commit = gone
+        #expect(try await repo.reader.move(lost, to: comparison) == nil)
+    }
+
+    // The same block three times, with nothing in its text to tell the copies apart. A comment goes
+    // to its own copy or nowhere, and never to another one.
+    @Test(.tags(.realProcess)) func aCopyOfTheLinesIsNeverTheLines() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        let block = ["if x {", "  stop()", "}"]
+        func file(_ parts: [[String]]) throws {
+            try repo.write("a.txt", parts.joined().map { $0 + "\n" }.joined())
+        }
+        try repo.write("b.txt", "b\n")
+        let base = try await repo.commit()
+        // Where each copy is after the push, by its first line, or nil when it's gone or can't be
+        // told. apart: with a line of its own between them.
+        let (apart, beside) = ([block, ["one"], block, ["two"], block], [block, block, block])
+        let pushes: [(name: String, before: [[String]], after: [[String]], now: [Int?])] = [
+            // The new one touches the first, and either can be the new one.
+            ("a copy is added above", apart, [["zero"], block] + apart, [nil, 9, 13]),
+            ("the first goes", apart, Array(apart.dropFirst()), [nil, 2, 6]),
+            ("the second goes", apart, [block, ["one", "two"], block], [1, nil, 6]),
+            ("the last goes", apart, Array(apart.dropLast()), [1, 5, nil]),
+            // Either of two copies can be the one that went with the line between them.
+            ("the first or the second goes", apart, [block, ["two"], block], [nil, nil, 5]),
+            ("one goes of three side by side", beside, [block, block], [nil, nil, nil]),
+            ("one is added to three side by side", beside, beside + [block], [nil, nil, nil]),
+            ("the first changes", beside, [["if y {", "  stop()", "}"], block, block], [nil, 4, 7]),
+        ]
+        for push in pushes {
+            try file(push.before)
+            let head = try await repo.commit()
+            try file(push.after)
+            let next = try await repo.commit()
+            try await repo.fetch()
+            let comparison = try await repo.all(next, base)
+            let starts = push.before.indices.filter { push.before[$0] == block }.map { index in
+                push.before[..<index].joined().count + 1
+            }
+            for (start, now) in zip(starts, push.now) {
+                let place = FindingPlace(
+                    path: "a.txt", line: start + 2, side: .right, startLine: start)
+                let whole = Anchor(
+                    commit: head, base: base, place: place, text: block.joined(separator: "\n"))
+                let moved = try await repo.reader.move(whole, to: comparison)
+                #expect(moved?.place.startLine == now, "\(push.name), \(start)")
+                let last = Anchor(
+                    commit: head, base: base,
+                    place: FindingPlace(path: "a.txt", line: start + 2, side: .right), text: "}")
+                let line = try await repo.reader.move(last, to: comparison)?.place.line
+                // A copy whose first line changed still has its own last line.
+                let own = now ?? (push.name == "the first changes" ? start : nil)
+                #expect(line == nil || line == own.map { $0 + 2 }, "\(push.name), \(start)")
+            }
+        }
+    }
+
+    // The author pushed nothing and the target moved, so the old lines are other ones by number.
+    // An old "}" is found from the merge base it was written against.
+    @Test(.tags(.realProcess)) func anOldLineAfterTheTargetMoved() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        let old = ["a {", "}", "b {", "}", "c {", "}"]
+        func text(_ lines: [String]) -> String { lines.map { $0 + "\n" }.joined() }
+        try repo.write("a.txt", text(old))
+        let first = try await repo.commit()
+        try repo.write("a.txt", text(["zero {", "}"] + old))
+        let second = try await repo.commit()
+        try await repo.run(["checkout", "-q", "-b", "pr"])
+        try repo.write("a.txt", text(["zero {", "}", "a {", "}", "c {", "}"]))
+        let head = try await repo.commit()
+        try await repo.fetch()
+        // The same head against the target of then and of now.
+        let comparison = try await repo.all(head, second)
+        #expect(try await repo.all(head, first).bases.base.mergeBases == [first])
+        for (line, now) in [(2, 4), (4, 6), (6, 8)] {
+            let place = FindingPlace(path: "a.txt", line: line, side: .left)
+            let anchor = Anchor(commit: head, base: first, place: place, text: "}")
+            let moved = try await repo.reader.move(anchor, to: comparison)
+            #expect(moved?.place == FindingPlace(path: "a.txt", line: now, side: .left))
+            #expect(moved?.base == second)
+            // Written against the target of now, it stays where it is.
+            let stays = Anchor(commit: head, base: second, place: place, text: "}")
+            #expect(try await repo.reader.move(stays, to: comparison) == stays)
+        }
+    }
+
+    // Lines out of five texts, so nearly each has copies, and some of them go. What's left is a
+    // best match of the two by the way it's made, so a line may never end up on a copy.
+    @Test(.tags(.realProcess)) func linesWithManyCopies() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        var numbers = SeededNumbers(state: 7)
+        try repo.write("b.txt", "b\n")
+        let base = try await repo.commit()
+        let files = (0..<60).map { _ in
+            (0..<Int.random(in: 4...24, using: &numbers)).map { _ in
+                ["}", "", "x", "y", "z"].randomElement(using: &numbers) ?? ""
+            }
+        }
+        for (file, lines) in files.enumerated() {
+            try repo.write("\(file).txt", lines.map { $0 + "\n" }.joined())
+        }
+        let head = try await repo.commit()
+        let kept = files.map { lines in
+            lines.indices.filter { _ in Int.random(in: 0..<4, using: &numbers) > 0 }
+        }
+        for (file, lines) in files.enumerated() {
+            try repo.write("\(file).txt", kept[file].map { lines[$0] + "\n" }.joined())
+        }
+        let next = try await repo.commit()
+        try await repo.fetch()
+        let before = try await repo.all(head, base).files
+        var placed = 0
+        for (file, now) in zip(before, try await repo.all(next, base).files) {
+            let mark = ViewedMark(old: nil, new: file.new)
+            let diff = try await repo.reader.diff(now, since: mark)
+            let number = try #require(Int(file.path.dropLast(4)))
+            for index in files[number].indices {
+                guard let moved = diff.moved((index + 1)...(index + 1)) else { continue }
+                placed += 1
+                let own = kept[number].firstIndex(of: index).map { $0 + 1 }
+                #expect(moved.lowerBound == own, "\(file.path), line \(index + 1)")
+            }
+        }
+        #expect(placed > 200)
+    }
+
+    // An answer nobody waits for any more is an error and never an empty pull request.
+    @Test(.tags(.realProcess)) func aStoppedReadThrows() async throws {
+        let repo = try await DiffRepo()
+        defer { repo.folder.remove() }
+        try repo.write("a.txt", "a\n")
+        let start = try await repo.commit()
+        try await repo.fetch()
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await repo.all(start, start)
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+}

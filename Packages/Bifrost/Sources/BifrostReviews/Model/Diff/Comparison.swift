@@ -1,0 +1,179 @@
+// What a pull request changes, as the review window shows it (docs/behaviour/review-diff.md):
+// every file once, with the lines GitHub takes a comment on, and what the whole was worked out
+// from. CloneReader makes it from Git alone, so there's one set of line numbers.
+import Foundation
+
+package enum ReviewScope: Sendable, Equatable {
+    case all, sinceReview
+}
+
+// The pull request at the moment somebody asked, so an answer that comes late says which commit
+// it's for.
+package struct PRNow: Sendable, Equatable {
+    package enum Merged: Sendable, Equatable {
+        case no
+        // The first parent of the merge commit, which is what the target was just before.
+        case into(CommitID)
+        case unknown
+    }
+
+    package let key: PRKey
+    package let head: CommitID
+    // The name of the target branch, and its newest commit.
+    package let target: String
+    package let tip: CommitID
+    package let merged: Merged
+
+    package init(
+        key: PRKey, head: CommitID, target: String, tip: CommitID, merged: Merged = .no
+    ) {
+        self.key = key
+        self.head = head
+        self.target = target
+        self.tip = tip
+        self.merged = merged
+    }
+}
+
+// What a comparison was worked out from. The tip of a merged pull request is the merge commit's
+// first parent, as the head is already in the target itself.
+package struct FullBases: Sendable, Equatable {
+    package let head: CommitID
+    package let tip: CommitID
+    // The target's name and every merge base. The first is where the diff starts.
+    package let base: ReviewedBase
+
+    package init(head: CommitID, tip: CommitID, base: ReviewedBase) {
+        self.head = head
+        self.tip = tip
+        self.base = base
+    }
+}
+
+// What the comparison can say about itself.
+package enum ComparisonSays: Sendable, Equatable {
+    case since, sinceWithoutTarget
+    case noChanges, noNewCommits
+    // The head is in its target already, so there's nothing left to merge.
+    case empty
+    // Everything's shown, as the reviewed version is gone or couldn't be compared.
+    case versionGone, couldntCompare
+    case all
+}
+
+// What became of the target since the review.
+package enum TargetChange: Sendable, Equatable {
+    case same
+    case renamed(from: String, sameDiff: Bool)
+    case rewritten
+    case unknown
+}
+
+package enum FileKind: Sendable, Equatable {
+    case text, binary, submodule
+    // The bytes of the file itself, as only its pointer is in Git.
+    case lfs(size: Int)
+    case tooLarge(size: Int)
+}
+
+package enum FileState: Sendable, Equatable {
+    package enum FullDiffReason: Sendable, Equatable {
+        case notSeparated, targetChanged
+    }
+
+    case changed
+    case fullDiff(FullDiffReason)
+    case noLongerChanged
+    case unchanged
+}
+
+// What a file is to Git, apart from its contents.
+package enum FileMode: String, Sendable, Equatable {
+    case file = "100644", executable = "100755", link = "120000", submodule = "160000"
+
+    // nil for the zeros of a file that isn't there. Old repositories have a few other modes for an
+    // ordinary file, such as 100664.
+    init?(git mode: some StringProtocol) {
+        if mode.allSatisfy({ $0 == "0" }) { return nil }
+        self = FileMode(rawValue: String(mode)) ?? .file
+    }
+}
+
+// A change that no line shows, such as a script that's now executable.
+package struct ModeChange: Sendable, Equatable {
+    package let old: FileMode
+    package let new: FileMode
+
+    package init(old: FileMode, new: FileMode) {
+        self.old = old
+        self.new = new
+    }
+}
+
+package struct ChangedFile: Sendable, Equatable {
+    package var path: String
+    // The path it was moved from.
+    package var oldPath: String?
+    // The pull request's own two blobs, whatever the scope, or the two commits of a submodule. nil
+    // when the file isn't there on that side.
+    package var old: String?
+    package var new: String?
+    package var mode: ModeChange?
+    // What the list could tell. A file whose contents turn out too large says so in its FileDiff.
+    package var kind: FileKind
+    // Where GitHub takes a comment.
+    package var hunks: [Hunk]
+    package var state: FileState
+    // Why it counts as generated, such as "Lockfile".
+    package var generated: String?
+
+    package init(
+        path: String, oldPath: String? = nil, old: String?, new: String?,
+        mode: ModeChange? = nil, kind: FileKind = .text, hunks: [Hunk] = [],
+        state: FileState = .changed, generated: String? = nil
+    ) {
+        self.path = path
+        self.oldPath = oldPath
+        self.old = old
+        self.new = new
+        self.mode = mode
+        self.kind = kind
+        self.hunks = hunks
+        self.state = state
+        self.generated = generated
+    }
+}
+
+package struct Comparison: Sendable, Equatable {
+    package var scope: ReviewScope
+    package var bases: FullBases
+    // In the order of Git, which is by path.
+    package var files: [ChangedFile]
+    package var says: ComparisonSays
+    package var target: TargetChange
+    // The commit or tree on the left of what's shown, and each file as it differs from there.
+    let from: String
+    let shown: [String: ComparedFile]
+
+    package init(
+        scope: ReviewScope, bases: FullBases, files: [ChangedFile], says: ComparisonSays,
+        target: TargetChange
+    ) {
+        self.init(
+            scope: scope, bases: bases, files: files, says: says, target: target,
+            from: bases.head.hex, shown: [:])
+    }
+
+    init(
+        scope: ReviewScope, bases: FullBases, files: [ChangedFile], says: ComparisonSays,
+        target: TargetChange, from: String, shown: [String: ComparedFile]
+    ) {
+        self.scope = scope
+        self.bases = bases
+        self.files = files
+        self.says = says
+        self.target = target
+        self.from = from
+        self.shown = shown
+    }
+}
