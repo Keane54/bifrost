@@ -1970,20 +1970,33 @@ function isAsked(name: Node): boolean {
   return isBindingElement(parent) || (around !== undefined && isTypeOfExpression(around))
 }
 
-// The names a node looks for, or sets, by a string or a key: 'alert' in globalThis, and any call
-// that's about globalThis, such as Reflect.has(globalThis, 'alert') or Object.assign(globalThis,
-// { alert }).
+// The names a node looks for, or sets, by a string or a key: 'alert' in globalThis, any call that's
+// about globalThis, such as Reflect.has(globalThis, 'alert') or Object.assign(globalThis,
+// { alert }), and a property of globalThis under a cast, which hides from the checker whose it is.
 function namesAsked(node: Node): string[] {
   const written = (each: Node) =>
     isStringLiteral(each) || isNoSubstitutionTemplateLiteral(each) ? [each.text] : []
   if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.InKeyword) {
     return written(unasserted(node.left))
   }
-  if (!isCallExpression(node)) return []
   const isGlobal = (each: Node) => {
     const inner = unasserted(each)
     return isIdentifier(inner) && inner.text === 'globalThis'
   }
+  if (isPropertyAccessExpression(node)) return isGlobal(node.expression) ? [node.name.text] : []
+  if (isElementAccessExpression(node)) {
+    return isGlobal(node.expression) ? written(node.argumentExpression) : []
+  }
+  if (isVariableDeclaration(node)) {
+    const { name, initializer } = node
+    if (!isObjectBindingPattern(name) || initializer === undefined || !isGlobal(initializer))
+      return []
+    return [...name.elements].flatMap(each => {
+      const from = each.propertyName ?? each.name
+      return from !== undefined && isIdentifier(from) ? [from.text] : []
+    })
+  }
+  if (!isCallExpression(node)) return []
   const callee = unasserted(node.expression)
   const args = [...node.arguments]
   if (!args.some(isGlobal) && !(isPropertyAccessExpression(callee) && isGlobal(callee.expression)))

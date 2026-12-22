@@ -142,6 +142,26 @@ describe('whatStaysAWarning', () => {
       "if (globalThis.hasOwnProperty('requestAnimationFrame')) requestAnimationFrame(() => {})",
     ],
     [
+      'a property behind a cast',
+      'if ((globalThis as any).requestAnimationFrame) requestAnimationFrame(() => {})',
+    ],
+    [
+      'a property by its string behind a cast',
+      "if ((globalThis as any)['requestAnimationFrame']) requestAnimationFrame(() => {})",
+    ],
+    [
+      'a property behind two casts',
+      "if ((globalThis as unknown as Record<string, unknown>).alert) alert('Hi')",
+    ],
+    [
+      'a destructuring behind a cast',
+      "const { alert: say } = globalThis as any\nif (say) alert('Hi')",
+    ],
+    [
+      'a property set behind a cast',
+      ';(globalThis as any).requestAnimationFrame = () => 0\nrequestAnimationFrame(() => {})',
+    ],
+    [
       'an Object.assign of its own',
       "Object.assign(globalThis, { alert: (text: string) => text })\nalert('Hi')",
     ],
