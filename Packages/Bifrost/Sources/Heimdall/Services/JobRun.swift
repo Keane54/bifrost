@@ -41,6 +41,17 @@ package struct JobRun: Sendable {
             fail(error.message, secrets: secrets)
             return .failure(.jobFailed)
         }
+        // The module's text is somebody else's, and an older CLI ignores the switch that keeps an
+        // @path in it from being read, so the job doesn't start on one, or on one whose version
+        // can't be read. The text says it all, so it's the whole line.
+        let version = await ClaudeVersion.check(
+            claude, minimum: ClaudeVersionCheck.mentionsMinimum,
+            directory: folder.path(percentEncoded: false))
+        guard !Task.isCancelled else { return .failure(.jobCancelled) }
+        guard version.ok else {
+            log(JobArgs.tooOld(version.version))
+            return .failure(.jobFailed)
+        }
         // An administrator's managed hooks and plugins still run under safe mode and can start
         // programs of their own, so the CLI leads its own process group, and every kill goes to
         // the whole group, with one more once the CLI has ended unless a kill already reached

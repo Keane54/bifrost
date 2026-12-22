@@ -31,6 +31,9 @@ private func jobSettings() -> DailySettings {
     return settings
 }
 
+// No hooks, and no file read, whatever path the job's text names.
+private let lockedSettings = #"{"disableAllHooks":true,"permissions":{"deny":["Read(//**)"]}}"#
+
 private let change = "Leave Dependabot PRs out of the rule."
 private let current = "Given a PR\n- it runs the checks"
 private let new = "Given a PR (except Dependabot PRs)\n- it runs the checks"
@@ -109,11 +112,11 @@ struct TicketJobArgsTests {
                         "-p", "--output-format", "json", "--no-session-persistence", "--tools", "",
                         "--permission-mode", "dontAsk",
                     ])
-                #expect(value(of: "--settings", in: args) == #"{"disableAllHooks":true}"#)
+                #expect(value(of: "--settings", in: args) == lockedSettings)
                 #expect(value(of: "--model", in: args) == (model == .sonnet ? "sonnet" : nil))
                 #expect(!args.contains("--plugin-dir") && !args.contains("--add-dir"))
                 // The prompt comes last, after a flag with one value.
-                let before = model == .sonnet ? "sonnet" : #"{"disableAllHooks":true}"#
+                let before = model == .sonnet ? "sonnet" : lockedSettings
                 #expect(args.dropLast().last == before)
             }
         }

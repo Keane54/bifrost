@@ -150,22 +150,4 @@ struct ReviewContextTests {
         #expect(page.threads.first?.url == "u1")
         #expect(page.threads.first?.comments.count == 2)
     }
-
-    // The state of a review now.
-    @Test func theStateOfAReviewNow() throws {
-        let data = ReviewData.json([
-            "data": [
-                "node": [
-                    "state": "PENDING", "viewerDidAuthor": true,
-                    "commit": ["oid": .string(ReviewData.headHex)],
-                ]
-            ]
-        ])
-        let now = try ReviewAnswer.reviewNow(data).get()
-        let head = try ReviewData.commit()
-        #expect(now.pending && now.ownedByViewer && now.commit == head)
-        let submitted = ReviewData.json(
-            ["data": ["node": ["state": "COMMENTED", "viewerDidAuthor": true]]])
-        #expect(try ReviewAnswer.reviewNow(submitted).get().pending == false)
-    }
 }

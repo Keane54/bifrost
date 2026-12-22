@@ -12,10 +12,14 @@ import {
   render,
   SourceLink,
   Stack,
+  slackText,
   Text,
   useCall,
   useDiscuss,
   useModuleJob,
+  useSlack,
+  useSlackChannels,
+  useSlackUser,
   useStorage,
 } from '@bifrost-modules/module-framework'
 import { useEffect, useRef, useState } from 'react'
@@ -25,6 +29,9 @@ type Fields = Record<string, Json>
 // The channel sample-data.json lists as chosen, and one it doesn't.
 const channel = 'C0123ABCD'
 const notChosen = 'C0999ZZZZ'
+
+// How long the panel waits for a name before it does without, in ms.
+const nameWait = 3_000
 
 function report(step: string, fields: Fields = {}): void {
   console.log(`old-client ${JSON.stringify({ step, ...fields })}`)
@@ -92,17 +99,55 @@ async function slack(): Promise<SlackRef | null> {
   return newest
 }
 
+// The newest message of the first channel through the Slack hooks, as a panel would draw it, or
+// null while they're reading. It logs what they hold each time they've finished, so an update that
+// has them read again gives another line. useSlackUser gives no name and no error when a lookup is
+// refused or finds nobody, so after nameWait it goes on without one.
+function useNewest(): string | null {
+  const { channels, loading, error } = useSlackChannels()
+  const [channel] = channels
+  const read = useSlack(channel?.id ?? null, { limit: 1 })
+  const [message] = read.page?.messages ?? []
+  const name = useSlackUser(message?.user ?? null)
+  const names = channels.map(each => each.name).join(' ')
+  const text = message === undefined ? null : slackText(message.text)
+  const listCode = error?.code ?? null
+  const readCode = read.error?.code ?? null
+  const unnamed = typeof message?.user === 'string' && name === null
+  const [waited, setWaited] = useState(false)
+  const settled = !loading && !read.loading && (!unnamed || waited)
+
+  useEffect(() => {
+    if (!unnamed) return
+    const timer = setTimeout(() => setWaited(true), nameWait)
+    return () => {
+      clearTimeout(timer)
+      setWaited(false)
+    }
+  }, [unnamed])
+  useEffect(() => {
+    if (!settled) return
+    const codes = [listCode, readCode]
+    report('hook-slack', { channels: names === '' ? [] : names.split(' '), text, name, codes })
+  }, [settled, names, text, name, listCode, readCode])
+  if (!settled) return null
+  if (channel === undefined || text === null) return 'nothing'
+  return `${name ?? 'Someone'} in #${channel.name}: ${text}`
+}
+
 function Checks() {
   const [kept, keep, { loading }] = useStorage('kept', 'nothing yet')
   const sessions = useCall(bifrost.sessions)
   const job = useModuleJob()
   const discuss = useDiscuss()
+  const newestText = useNewest()
   const [newest, setNewest] = useState<SlackRef | null>(null)
   const [called, setCalled] = useState(false)
   const began = useRef(false)
   const finished = useRef(false)
 
-  // Once both hooks have read, the rest goes one step at a time.
+  // Once both hooks have read, the rest goes one step at a time. Whatever goes wrong on the way, it
+  // still gets to done, so a later Bifrost's fault shows as the steps it cost.
   useEffect(() => {
     if (loading || sessions.loading || began.current) return
     began.current = true
@@ -113,27 +158,28 @@ function Checks() {
       await calls()
       setNewest(await slack())
       await discuss.request('Kept release', [{ label: 'Card', text: 'One line\nand another' }])
-      job.run({ prompt: 'What colour is the sky?' })
-      setCalled(true)
+      await job.run({ prompt: 'What colour is the sky?' })
     }
-    void run()
+    run()
+      .catch(error => report('stopped', { why: String(error) }))
+      .finally(() => setCalled(true))
   }, [loading, sessions, kept, keep, job, discuss])
 
   // The last line goes once everything has been drawn, so its batch is already with Bifrost.
   useEffect(() => {
-    if (!called || job.loading || finished.current) return
-    if (job.result === null && job.error === null) return
+    if (!called || newestText === null || finished.current) return
     finished.current = true
     report('hook-job', { answer: job.result !== null && 'text' in job.result })
     report('hook-discuss', { code: discuss.error?.code ?? null })
     report('done')
-  }, [called, job, discuss])
+  }, [called, newestText, job, discuss])
 
   return (
     <Stack gap={8}>
       <Text>{`Storage: ${kept}`}</Text>
       <Text>{`Sessions: ${sessions.value?.length ?? 'none'}`}</Text>
       {job.result !== null && 'text' in job.result && <Text>{`Job: ${job.result.text}`}</Text>}
+      {newestText !== null && <Text>{`Slack: ${newestText}`}</Text>}
       {newest !== null && <SourceLink label="The newest message" slack={newest} />}
       <SourceLink label="A web page" href="https://example.com/" />
     </Stack>

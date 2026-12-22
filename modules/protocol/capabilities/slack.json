@@ -20,7 +20,9 @@
     "slack-not-connected": { "approved": "2026-12-09",
       "message": "Slack isn't connected, so ask the user to connect it in Settings > Modules." },
     "channel-not-chosen": { "approved": "2026-12-09",
-      "message": "The user hasn't chosen this channel for this module." }
+      "message": "The user hasn't chosen this channel for this module." },
+    "channel-not-readable": { "approved": "2026-12-22",
+      "message": "This channel is no longer accessible." }
   },
   "types": {
     "SlackChannel": {

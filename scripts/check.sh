@@ -266,10 +266,25 @@ build_release() {
 # ever. The step reads the PTYProcess object files of the Debug and the Release build with nm and
 # objdump. It changes no file.
 fork_child() {
-    objects=Build/Intermediates.noindex/Bifrost.build
     scripts/check-fork-child.sh 'PTYProcessC11forkAndExec' \
-        "$debug_data/$objects/Debug/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o" \
-        "$release_data/$objects/Release/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o"
+        "$(pty_object "$debug_data" Debug)" "$(pty_object "$release_data" Release)"
+}
+
+# Prints the PTYProcess object file of a build. Xcode 27 calls a package target's folder
+# BifrostSessions-t.build, and older versions BifrostSessions.build. With neither there, it prints
+# the new name, so the check fails on the missing file. With both there (an old build in the same
+# folder), it prints the newer file.
+# Usage: pty_object <DerivedData folder> <configuration>
+pty_object() {
+    objects="$1/Build/Intermediates.noindex/Bifrost.build/$2"
+    file=Objects-normal/arm64/PTYProcess.o
+    new="$objects/BifrostSessions-t.build/$file"
+    old="$objects/BifrostSessions.build/$file"
+    if [ -f "$old" ] && { [ ! -f "$new" ] || [ "$old" -nt "$new" ]; }; then
+        echo "$old"
+    else
+        echo "$new"
+    fi
 }
 
 # Expects exit 2 from smoke.sh: it must refuse the Release app and not start it.

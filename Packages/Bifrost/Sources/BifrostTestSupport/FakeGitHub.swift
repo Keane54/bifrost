@@ -14,10 +14,8 @@ package final class FakeGitHub: GitHubAccess {
         case fetch(String)
     }
 
-    // The key of the REST create of a pending review in answers. The re-run has rerunKey. Each
-    // other write has the key of its GraphQL field (GitHubWrite.mutation).
-    package static let pendingReviewKey = "POST pulls/reviews"
-    // The key of the REST re-run of the failed jobs of a run.
+    // The key of the REST re-run of the failed jobs of a run in answers. Each other write has the
+    // key of its GraphQL field (GitHubWrite.mutation).
     package static let rerunKey = "POST actions/runs/rerun-failed-jobs"
 
     package private(set) var calls: [Call] = []
@@ -38,6 +36,8 @@ package final class FakeGitHub: GitHubAccess {
     // Runs at each read before its answer, with the name of its query. A test acts while Bifrost
     // reads, for example as a person who types into a session.
     package var onRead: (@MainActor (String) async -> Void)?
+    // The answer to a read that depends on what it asks for, or nil for the usual one.
+    package var onQuery: (@MainActor (GitHubQuery) -> Result<Data, GitHubError>?)?
 
     // The answer of scopes(), and the number of its reads. A scopes read is no entry of calls: it
     // is no query and no write. The default is a login with no scope header (unknown).
@@ -49,11 +49,7 @@ package final class FakeGitHub: GitHubAccess {
     }
 
     package static func key(_ write: GitHubWrite) -> String {
-        switch write {
-        case .rerunFailedJobs: rerunKey
-        case .createPendingReview: pendingReviewKey
-        default: write.mutation ?? pendingReviewKey
-        }
+        write.mutation ?? rerunKey
     }
 
     // The protocol is not isolated, so each method states the main actor. A call from another
@@ -62,6 +58,7 @@ package final class FakeGitHub: GitHubAccess {
         guard query.isRead else { throw .notSent }
         calls.append(.read(query.name))
         await onRead?(query.name)
+        if let answer = onQuery?(query) { return try answer.get() }
         if queued[query.name]?.isEmpty != false, answers[query.name] == nil,
             let data = live?(query)
         {

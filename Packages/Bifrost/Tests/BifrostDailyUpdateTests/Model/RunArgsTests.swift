@@ -147,7 +147,9 @@ struct RunArgsTests {
         #expect(command.executable == "/nonexistent/claude")
         #expect(command.arguments == RunArgs.inventory())
         #expect(command.directory == folder.path(percentEncoded: false))
-        #expect(command.environment == claude.environment)
+        #expect(
+            command.environment
+                == ["PATH": "/usr/bin:/bin", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"])
         // SIGTERM first, so claude can end its MCP servers, then SIGKILL after 2 s.
         #expect(command.killSignal == .terminate)
         #expect(command.terminateGrace == .seconds(2))

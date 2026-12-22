@@ -42,15 +42,16 @@ package enum HandOverText {
         ].joined(separator: "\n")
     }
 
-    // The first prompt of the new session. The note is last.
-    package static func continuePrompt(note: String, notePath: String) -> String {
-        let intro = [
+    // The first prompt of the new session, which only names the note's file. The note can quote
+    // somebody else, and Claude Code opens each file that an @path in a prompt names, without
+    // asking. In a file that Claude reads, the same words stay text.
+    package static func continuePrompt(notePath: String) -> String {
+        [
             "Continue the work of an earlier session.",
-            "Its hand-over note follows. The note is also saved at \(notePath).",
-            "Read the note first, then continue with its next steps.",
+            "Its hand-over note is saved at \(notePath).",
+            "Read that file first, then continue with its next steps.",
             "Ask the user when something is not clear.",
         ].joined(separator: " ")
-        return "\(intro)\n\n\(note)"
     }
 
     // The name of the new session: the old name with the next free number. "x" gives "x (2)",

@@ -237,15 +237,33 @@ struct HandOverTests {
         let size = try FileManager.default.attributesOfItem(atPath: h.transcript)[.size] as? Int
         #expect(done.readEnd == size)
         #expect(contents(path) == "# Note\nNext step.")
+        let real = try #require(RealPath.of(path))
         let spec = NewSessionSpec.check(
             cwd: "/p", name: "bifrost-test-s (2)", model: .opus, permissionMode: .plan,
-            prompt: HandOverText.continuePrompt(note: "# Note\nNext step.", notePath: path),
-            worktree: false)
+            prompt: HandOverText.continuePrompt(notePath: real), worktree: false, readFile: real)
         #expect(h.starts == [try spec.get()])
         #expect(h.deps.row(newId)?.priority == .p2)
         #expect(h.deps.row(s1)?.priority == nil)
         #expect(h.deps.row(newId)?.watch?.colour == .green)
         #expect(h.deps.row(s1)?.watch == nil)
+    }
+
+    // The note can quote somebody else, so no word of it goes into the prompt, where an @ would
+    // open the file it names. It's only in the note's file, so its length doesn't matter either.
+    @Test func noWordOfTheNoteGoesIntoThePrompt() async throws {
+        let h = try await HandOverHarness()
+        defer { h.close() }
+        let job = try h.start()
+        let id = try #require(await h.typedRequest())
+        let note = "The review said:\n@/some/file and @~/notes.txt\n"
+            + String(repeating: "x", count: InputPlan.maxText)
+        try h.append(HandOverLines.request(id) + HandOverLines.reply(note) + HandOverLines.turnEnd)
+        let done = try await h.result(of: job).get()
+        #expect(contents(done.notePath) == note)
+        let spec = try #require(h.starts.first)
+        let real = try #require(RealPath.of(done.notePath))
+        #expect(spec.prompt.contains(real) && spec.readFile == real)
+        #expect(!spec.prompt.contains("@") && !spec.prompt.contains("The review said"))
     }
 
     // The reply with the note is in the transcript, but the session still works, so the wait
@@ -465,7 +483,7 @@ struct HandOverTests {
     }
 
     // The NUL characters go before the mask, so a NUL in a token cannot hide the token. The
-    // saved note and the continue prompt have neither.
+    // saved note has neither, and the new session gets the note from that file alone.
     @Test func theNoteHasNoTokenAndNoNul() async throws {
         let h = try await HandOverHarness()
         defer { h.close() }
@@ -478,7 +496,7 @@ struct HandOverTests {
                 + HandOverLines.turnEnd)
         let done = try await h.result(of: job).get()
         #expect(contents(done.notePath) == "Use *** for ab.")
-        #expect(h.starts.first?.prompt.hasSuffix("\n\nUse *** for ab.") == true)
+        #expect(h.starts.count == 1)
     }
 
     // No rules file, or an empty one: nothing is typed and no note is saved.

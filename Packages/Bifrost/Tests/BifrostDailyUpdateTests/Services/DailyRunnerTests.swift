@@ -122,6 +122,7 @@ struct DailyRunnerTests {
         // The probe, then the run with the real paths.
         let skills = try #require(RealPath.of(home.skills.path(percentEncoded: false)))
         #expect(home.calls.first == RunArgs.inventory().joined(separator: " "))
+        #expect(home.printRuns == ["stream-json 1", "json 1"])
         let run = try #require(home.runCalls.first)
         #expect(run.contains("--plugin-dir \(skills) "))
         #expect(run.hasSuffix("/bifrost-daily-update bifrost-input=\(folder)/input.json"))

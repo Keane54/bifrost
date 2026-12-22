@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 
 // The results of the two ticket jobs (docs/behaviour/reviews.md, "Ticket edits"). Like the daily
@@ -32,6 +33,9 @@ package enum TicketJobFailure: Error, Sendable, Equatable {
     case sourceUnavailable(String)
     // The board has no read tool, or the field has no write tool that the board still has.
     case noTool
+    // This Claude Code is older than ClaudeVersionCheck.mentionsMinimum, or its version couldn't
+    // be read (nil), so it might read a file that the job's text names.
+    case claudeTooOld(ClaudeCodeVersion?)
     case timeout
     case badResult
     // claude didn't run to its end. The value is the short reason, or nil.
@@ -47,6 +51,12 @@ package enum TicketJobFailure: Error, Sendable, Equatable {
         case .noTool:
             "The board has no tool to read or update that field, check its tools in Settings > "
                 + "Reviews > Ticket edits."
+        case .claudeTooOld(let found?):
+            "Ticket edits need Claude Code \(ClaudeVersionCheck.mentionsMinimum) or later, and "
+                + "this Mac has \(found). Please update Claude Code."
+        case .claudeTooOld(nil):
+            "Bifrost couldn't check the Claude Code version, and ticket edits need "
+                + "\(ClaudeVersionCheck.mentionsMinimum) or later."
         case .timeout:
             "Bifrost stopped the ticket job because it exceeded the time limit (3 minutes)."
         case .badResult:

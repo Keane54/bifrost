@@ -56,6 +56,7 @@ import type { Shown, ShownNode } from './replay.ts'
 import { replay } from './replay.ts'
 import type { Answer, AnswerContext } from './sample.ts'
 import { permissionFor, refusalTexts, sampleAnswers } from './sample.ts'
+import { mayRead } from './samples/slack.ts'
 
 export type { Json } from '../client/calls.ts'
 export type { SignalName } from '../client/signals.ts'
@@ -149,8 +150,9 @@ export interface RunOptions {
   denied?: readonly PermissionId[]
   /**
    * The ids of the Slack channels the user chose for the module. A call for any other is refused
-   * with `channel-not-chosen`. Left out, `sampleAnswers` takes the ones its sample lists, and an
-   * answer of your own hears every channel.
+   * with `channel-not-chosen`, and so is a direct or a group message, which nobody can choose. Left
+   * out, `sampleAnswers` takes the ones its sample lists, and an answer of your own hears every
+   * channel.
    */
   slackChannels?: readonly string[]
 }
@@ -395,7 +397,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
         ? 'not-allowed'
         : parsed === 'bad-input' || !takesEvery(takes, args)
           ? 'bad-input'
-          : channel !== null && chosen !== undefined && !chosen.includes(channel)
+          : channel !== null && !(mayRead(channel) && (chosen?.includes(channel) ?? true))
             ? 'channel-not-chosen'
             : null
     if (refused !== null) {

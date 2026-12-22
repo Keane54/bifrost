@@ -238,13 +238,15 @@ extension ReviewRounds {
     // or CI round) goes with its click. A round that runs stays.
     package func cancelRequest(_ pr: PRKey) async {
         guard store.state.prs[pr]?.round == nil, queue.runningJob(of: pr) == nil else { return }
+        await dropQueued(pr)
+    }
+
+    // Each queued round of a PR of the user goes with its click.
+    func dropQueued(_ pr: PRKey) async {
         queue.cancel(pr)
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
-            state.prs[pr]?.handleOlder = false
-            state.prs[pr]?.handleCopilot = false
-            state.prs[pr]?.reworkOnly = false
-            state.prs[pr]?.resolveNow = false
+            state.prs[pr]?.clearClicks()
         }
         changed()
     }
@@ -662,9 +664,11 @@ extension ReviewRounds {
     // changed it in the meantime keeps its new form. A job that failed marks the edit
     // (prepareFailed), so it isn't tried again by itself, and the board wrote why to the Event
     // log. A field switched off while its job waited for a turn isn't a failure either: its card
-    // points at Settings, and a later read takes it once it's set up again. Nor is a stop: the
-    // edit waits for the next start. The new text loses any AI credit the job added, while a line
-    // the field already held stays, so the card shows what the apply job writes.
+    // points at Settings, and a later read takes it once it's set up again. Nor is a board that
+    // can't run its jobs for now (TicketRead.later): the read ends with nothing saved, and the
+    // next poll tries again. Nor is a stop: the edit waits for the next start. The new text loses
+    // any AI credit the job added, while a line the field already held stays, so the card shows
+    // what the apply job writes.
     private func prepareTicketsNow(_ pr: PRKey) async {
         guard let board else { return }
         let chosen = Self.ticketsToPrepare(store.state.prs[pr], board: board)
@@ -674,9 +678,15 @@ extension ReviewRounds {
             guard case .ticket(let now)? = store.state.prs[pr]?.questions[id]?.ask, now == edit,
                 board.canEdit(edit.field)
             else { continue }
-            let texts = await board.prepare(key: edit.key, field: edit.field, change: edit.change)
-                .map(\.withoutCredit)
+            let read = await board.prepare(key: edit.key, field: edit.field, change: edit.change)
             if Task.isCancelled { return }
+            let texts: TicketTexts?
+            switch read {
+            case .texts(let found): texts = found.withoutCredit
+            case .failed: texts = nil
+            // The rest of the PR's edits would get the same answer.
+            case .later: return
+            }
             if texts == nil && !board.canEdit(edit.field) { continue }
             await store.update { state in
                 guard case .ticket(var saved)? = state.prs[pr]?.questions[id]?.ask,
@@ -743,41 +753,49 @@ extension ReviewRounds {
         changed()
     }
 
-    // The PR of the user merged or closed: its request session, worktree, input folder and queue
-    // entries (request, conflict and CI) go, and its request fields clear with its clicks, held
-    // items, questions, outbox, conflict mark and CI mark. The held changes go with their
-    // questions, so their refs leave the clone too. The handled items and the asked reviewers
-    // stay. Nothing posts.
+    // The work of a PR of the user that merged goes: its copy (dropCopy) and its cards
+    // (dropCards). The handled items and the asked reviewers stay. Nothing posts.
     func dropRequest(_ pr: PRKey) async {
+        await dropCopy(pr)
+        await dropCards(pr)
+        await store.update { state in
+            guard var prState = state.prs[pr] else { return }
+            // The user's change went with the copy, so its own request can't go any more.
+            prState.outbox = nil
+            prState.keptSince = nil
+            if prState.round == nil { prState.lastError = nil }
+            state.prs[pr] = prState
+        }
+        leftOutReads[pr] = nil
+        changed()
+    }
+
+    // The request session, worktree, input folder and queue entries (request, conflict and CI) of a
+    // PR of the user go with its clicks. Its cards stay (PRState.hasCards), and their held refs
+    // stay with them, as those live in the clone. keptSince gets the time that the PR went away.
+    func dropCopy(_ pr: PRKey) async {
         readFailures[pr] = nil
-        openReads[pr] = nil
         own.forgetRoundMark(pr)
         await sessions.remove(pr, .request)
         await repos.removePR(pr)
-        // With no clone there's no ref to drop, and git would only fail to list them.
-        if await repos.hasClone(pr.repo) { await HeldChanges(git: repos.git).dropAll(pr) }
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
             guard var prState = state.prs[pr] else { return }
-            prState.handleOlder = false
-            prState.handleCopilot = false
-            prState.reworkOnly = false
-            prState.resolveNow = false
-            prState.held = []
-            prState.outbox = nil
-            prState.questions = [:]
-            prState.keptSentFrom = [:]
-            prState.requestSession = nil
-            prState.waiting = nil
-            prState.conflict = nil
-            prState.ci = nil
-            prState.leftOutSince = nil
-            prState.leftOutNoted = false
-            if prState.round == nil || prState.round?.kind.isMine == true {
-                prState.round = nil
-                prState.lastError = nil
-            }
+            prState.keptSince = prState.hasCards ? prState.leftOutSince ?? prState.keptSince : nil
+            prState.clearCopy()
             state.prs[pr] = prState
+        }
+        changed()
+    }
+
+    // The cards and the marks of a PR of the user go (PRState.clearCards), and each held ref that
+    // nothing needs any more leaves the clone.
+    func dropCards(_ pr: PRKey) async {
+        await store.update { $0.prs[pr]?.clearCards() }
+        // With no clone there's no ref to drop, and git would only fail to list them.
+        if await repos.hasClone(pr.repo) {
+            let keeping = store.state.prs[pr]?.heldCommits ?? []
+            await HeldChanges(git: repos.git).prune(pr, keeping: keeping)
         }
         changed()
     }

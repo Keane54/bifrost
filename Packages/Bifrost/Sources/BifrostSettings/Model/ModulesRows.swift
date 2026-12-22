@@ -113,6 +113,13 @@ package enum ModulesRows {
     // Heimdall's channel picker. The texts the user approved with the plan on 2026-12-09.
     package static let noChannels = "No channels chosen yet."
     package static let chooseChannels = "Choose channels…"
+    // The same line while the module has channels it can't read now: Slack isn't connected, or it's
+    // connected to a workspace the user hasn't chosen any in.
+    package static let channelsWaiting =
+        "The channels you chose come back when you reconnect to their workspace."
+    package static let channelsElsewhere =
+        "No channels chosen in this workspace yet. The ones you chose in another workspace come "
+        + "back when you reconnect to it."
 
     package static func channels(_ names: [String]) -> String {
         names.isEmpty ? noChannels : "Channels: " + names.map { "#\($0)" }.joined(separator: ", ")

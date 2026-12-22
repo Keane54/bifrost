@@ -96,10 +96,9 @@ The manifest holds these keys and no others:
   Daily update or Settings), checked the same way, as a module's panel button would then have a
   tooltip that's exactly the built-in one. Nor can one that goes on from such a name with a space
   and then a dash, as "Daily update - Not sent yet" would read as that button's dot tooltip, while
-  "Settings-sync" is fine. The list also holds Launch and Reactivate all, which no button is called,
-  because the framework's build refuses them too. A module that took one of these names before the
-  rule came in keeps running until an update or a Reload brings a new manifest, which refuses it
-  (user decision, 2026-12-09).
+  "Settings-sync" is fine. The framework's build refuses the same names. A module that took one of
+  these names before the rule came in keeps running until an update or a Reload brings a new
+  manifest, which refuses it (user decision, 2026-12-09).
 - `version`: `MAJOR.MINOR.PATCH`, each part a whole number up to 999999 with no leading zero, then
   optionally a `-` and dot-separated identifiers of letters, digits and hyphens, 40 characters in
   all and no `+` build part. An identifier can't be empty, and one made only of digits can't start
@@ -263,7 +262,7 @@ host has no row, or while a release after the first of them has no lock to read 
 
 | Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 3 | 1 | 1 |
+| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 4 | 1 | 1 |
 
 <!-- /generated:releases -->
 
@@ -749,8 +748,8 @@ Fixed layout a module's panel opens as a tab in the middle.
 
 ### Signals
 
-A module hears four signals on protocol 2's signal line, each as `{"name": …, "type": "signal",
-"value": …}`, which the host hands to `__bifrostOnSignal`:
+A module hears four signals on the signal line, which came with protocol 2. Each is
+`{"name": …, "type": "signal", "value": …}`, and the host hands it to `__bifrostOnSignal`:
 
 - `refresh`, with no value, when you press Refresh.
 - `panels`, the ids of its open panels in the manifest's order, such as `["main","detail"]`,
@@ -823,6 +822,7 @@ there.
 | This module isn't installed or loaded. Add it again from Settings > Modules. | A panel restored from a saved layout whose module is on neither list, or a dev module's panel with Developer mode off | None |
 | The reason in Settings > Modules, such as "Modules were running in another copy of Bifrost when this one opened. Quit that one if it's still open, then open this one again to use them here." | A panel in a saved layout, in a copy of Bifrost that runs no modules ("Where a module can run", above) | None |
 | Bifrost couldn't find this module's folder. | A start or a Reload found a dev module's folder gone | Reload |
+| Incompatible with this version of Bifrost. | The module needs something this Bifrost doesn't have, such as after you've gone back to an older one (see "What a module requires") | None |
 
 A pause always means a fresh host, because a module whose batch was refused no longer agrees with
 Heimdall's copy of its tree, so every later batch would be refused too. Resume starts that fresh
@@ -914,11 +914,12 @@ The approval is the first thing in Heimdall's panel, which opens by itself (`Hei
 tier badge, the permissions it asks for each with the author's reason in quotes, and under
 `llm-jobs` the cap and model its jobs would run with, such as "Up to 20 jobs a day, with Haiku."
 (with the standard cap and "the default model" for what the manifest leaves out), then the list
-headed "What a module can never do": access secrets, use the network or read files on this Mac,
+headed "What a module can never do": access secrets, access the network or local files directly,
 start, read, type into or change a session, change Bifrost's settings, skills, hooks or repo trust,
-and give itself additional permissions. The buttons are Allow and Don't allow. An install and an
-update have their own heading and buttons ("Installing a module" and "Updates"), and a start's
-buttons are Not now and Allow. The intro line depends on why it shows:
+and give itself additional permissions. "Directly" is there because Bifrost can read Slack or open a
+link for a module you've allowed that, and the module's own code still can't. The buttons are Allow
+and Don't allow. An install and an update have their own heading and buttons ("Installing a module"
+and "Updates"), and a start's buttons are Not now and Allow. The intro line depends on why it shows:
 
 | When | Intro | Marked "New" |
 | --- | --- | --- |
@@ -932,14 +933,15 @@ buttons are Not now and Allow. The intro line depends on why it shows:
 
 Two permissions get a line of Bifrost's own under the author's reason (user decisions, 2026-12-09
 and 2026-12-10). Under `slack-read`, when an Allow would give it to a module with no channels chosen
-yet, the line says what comes after: "You'll choose the channels next." while Slack's connected, or
-"Connect Slack in Settings > Modules, then choose the channels." Under `open-links` it says which
-links open straight away, such as "Links to example.com and *.example.org open straight away, and
-any other link asks you first.", then a line for each wildcard, such as "*.example.org includes any
-subdomain of example.org.", then "Links that look like they hold a token or key won't open, but
-the check can miss some, so only allow sites you trust.", or only "Every link asks you first." when
-the manifest names no host. An Allow that gives `slack-read` to a module with no channels chosen
-puts the channel picker up straight after it (see "The channel picker").
+yet in the connected workspace, or in any while Slack isn't connected, the line says what comes
+after: "You'll choose the channels next." while Slack's connected, or "Connect Slack in Settings >
+Modules, then choose the channels." Under `open-links` it says which links open straight away, such
+as "Links to example.com and *.example.org open straight away, and any other link asks you first.",
+then a line for each wildcard, such as "*.example.org includes any subdomain of example.org.", then
+"Links that look like they hold a token or key won't open, but the check can miss some, so only
+allow sites you trust.", or only "Every link asks you first." when the manifest names no host. An
+Allow that gives `slack-read` to such a module puts the channel picker up straight after it (see
+"The channel picker").
 
 One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every one
 of them No, apart from what a start asked and you never saw, and cancels a Discuss request. Turning
@@ -952,7 +954,8 @@ Bifrost deletes the module's stamp before it saves anything you take away (`modu
 `docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,
 so a full disk that refuses the save doesn't bring the permission back. The row then says "Off.
 Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
-module's next start asks you for its other permissions again. If not even the stamp could be
+module's next start asks you for all it had, the one you turned off included, as the file still has
+the older answers. If not even the stamp could be
 deleted, or the disk couldn't be made to keep that it was, it says "Off for now, but Bifrost
 couldn't save it, so it may be on again after a restart. Bifrost is still trying." A Slack channel
 you untick, a daily cap you lower or a model you change says the same of the change, as `slack-read`
@@ -1085,12 +1088,14 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `no-sample-data` | sample-data.json has no answer for this call. |
 | `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings > Modules. |
 | `channel-not-chosen` | The user hasn't chosen this channel for this module. |
+| `channel-not-readable` | This channel is no longer accessible. (since slack 4) |
 
 <!-- /generated:refusals -->
 
-Slack's own failures reach the module as `call-failed`, with the method and Slack's error code in
-the Event log only. The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and
-`bad-answer`, stay as they were, and Heimdall never hears of them.
+Slack's own failures reach the module as `call-failed`, apart from a channel that's gone or isn't
+public, with the method and Slack's error code in the Event log only. The host's own refusals,
+`too-many-calls`, `call-too-large`, `bad-call` and `bad-answer`, stay as they were, and Heimdall
+never hears of them.
 
 ### Specs and services
 
@@ -1195,12 +1200,13 @@ pick for the module. A job can't use tools, the web or any file, and nothing it 
 job runs in print mode with `--safe-mode`, no saved session, no slash commands, no tools, no MCP
 servers, no settings files, no CLAUDE.md, no git details, no hooks, memory or skill shell
 commands, every file read denied (`Read(//**)`), and a permission mode that turns down anything
-it would ask about (`JobArgs`). `@path` mentions in the text are switched off as well. The text
-goes in on stdin: "This is a Bifrost module job.", the prompt, the input in an `<input>` block
-when there is one, and for a JSON job "Answer with only one JSON value and no other text." The
-prompt and the input are cleaned and go through the secret filter first, as they leave the Mac, and
-the answer is filtered on the way back. A JSON job whose answer isn't one JSON value, with or
-without a fenced block around it, is `job-not-json`.
+it would ask about (`JobArgs`). `@path` mentions in the text are switched off as well, which needs
+Claude Code 2.1.299 or later, so a job checks the version first and doesn't start on an older one or
+on one it can't read. The text goes in on stdin: "This is a Bifrost module job.", the prompt, the
+input in an `<input>` block when there is one, and for a JSON job "Answer with only one JSON value
+and no other text." The prompt and the input are cleaned and go through the secret filter first, as
+they leave the Mac, and the answer is filtered on the way back. A JSON job whose answer isn't one
+JSON value, with or without a fenced block around it, is `job-not-json`.
 
 - **When it starts.** A job needs `llm-jobs`, room under the module's daily cap, counting its own
   waiting jobs as well as those that have started, and then room under the daily cap for all
@@ -1230,7 +1236,9 @@ without a fenced block around it, is `job-not-json`.
   and the CLI process goes with it, so none is left behind. A job that fails writes "A module job
   failed: \<detail\>." to the Event log, with the first line of what went wrong, masked and cut
   short, for example "the job stopped with code 1." or "the job's answer couldn't be read.". The
-  module only gets `job-failed`.
+  module only gets `job-failed`. A Claude Code that's too old for jobs gives a line of its own, for
+  example "Module jobs need Claude Code 2.1.299 or later, and this Mac has 2.1.298. Please update
+  Claude Code."
 - **Managed hooks.** An administrator's managed hooks and plugins still run for a job, as safe
   mode keeps them by design, and they can see its masked prompt. The CLI leads a process group of
   its own and Bifrost ends the whole group with the job, and once more after the CLI ends, so
@@ -1365,36 +1373,66 @@ and the Event log "Slack: couldn't disconnect, the keychain didn't open."
 
 From the moment a Disconnect or a sign-out starts, every Slack call gets `slack-not-connected`,
 and once the reader has dropped what it held, every running module that reads Slack hears an update
-(see "The update signal").
+(see "The update signal"). A read, a user lookup or the picker's list that was asked for before it
+is refused too, whenever its answer comes, even once Slack is connected again.
+
+### Which workspace
+
+The channels you choose belong to the workspace you chose them in. A channel's id means nothing
+outside its workspace, so connecting to another one never hands a module anything there:
+
+- Connected to the same workspace again, after a Disconnect, a sign-out or a restart, a module has
+  its channels back without a new answer.
+- Connected to another one, it reads nothing until you choose channels there, not even a channel
+  with the same id. Its row in Settings > Modules says "No channels chosen in this workspace yet.
+  The ones you chose in another workspace come back when you reconnect to it." Turning `slack-read`
+  off and on there leaves the other workspace's channels as they were.
+- With Slack not connected, the row says "The channels you chose come back when you reconnect to
+  their workspace.", and a call for one of them gets `slack-not-connected`. A channel you never
+  chose in any workspace is still `channel-not-chosen`.
+
+Bifrost knows the workspace by the team's id Slack gave it with the sign-in, which stays the same
+when the workspace is renamed. Channels saved before Bifrost kept the workspace don't count, as
+nothing says whose they were (`docs/behaviour/stores.md`).
 
 ### The channel picker
 
 The channel picker lives in Heimdall's panel, as choosing a target is part of allowing a permission
 (user decision, 2026-12-09). It opens by itself after an Allow that gives `slack-read` to a module
-with no channels chosen yet, and from "Choose channels…" on the module's `slack-read` row in
-Settings > Modules while that's on. A module can never open it.
+with no channels chosen yet in the connected workspace, and from "Choose channels…" on the module's
+`slack-read` row in Settings > Modules while that's on. A module can never open it.
 
 It reads "Choose channels for \<name\>", with the module's id and source under it, then "\<name\>
 can read messages in the public channels you tick, and nothing else in Slack." With Bifrost's own
 app it adds "Until Bifrost is on the Slack Marketplace, Slack lets it read one channel a minute, so
-a few channels work best." Under that come a Search channels field, "\<n\> of 20 chosen" and
-Slack's public channels that aren't archived, each on one line with `#` in front, with the
-module's own channels ticked, then Cancel and Save.
+a few channels work best." Under that come the workspace the list is from, as "Workspace:
+\<name\>", a Search channels field, "\<n\> of 20 chosen" and Slack's public channels that aren't
+archived, each on one line with `#` in front, with the module's own channels ticked, then Cancel and
+Save.
 
 - The list loads as the picker shows, with "Loading your channels…", 200 channels at a time and up
   to 10 pages, and it's kept for 10 minutes. One that hasn't come within 30 s, or that Slack
   failed, says "Bifrost couldn't load your channels from Slack, so try again in a minute." with
   Try again.
+- The workspace's name comes with the list, from the sign-in the list was asked for with, so it's
+  never one workspace's name over another's channels. It's the name Slack gave at that sign-in, so a
+  workspace that's been renamed since shows its new one the next time you connect. With no name it
+  shows the workspace's id.
 - With Slack not connected it says "Connect Slack in Settings > Modules first." with Open Settings,
   and the list loads by itself once Slack connects.
-- A channel the module reads that Slack's list doesn't have any more stays at the top under its id,
-  so a Save never drops it without you seeing. Nothing past the twentieth can be ticked.
+- Your ticks belong to the workspace the list came from. A list from another one starts them again
+  from what the module reads there, and a Save keeps them under the workspace you ticked them in,
+  even if Slack has connected to another since.
+- A channel the module reads, or that you've ticked, that Slack's list doesn't have any more stays
+  at the top under its id, so a Save never drops it without you seeing and you can untick it.
+  Nothing past the twentieth can be ticked.
 - Save needs the list, so you've seen what you're saving. Cancel, or closing the panel, keeps the
   channels as they were.
 
-Heimdall keeps only the ids of the channels you chose, in `heimdall.json`, and the names Settings
-shows stay in memory. A Save that changes them tells the module, and a channel it loses is let go
-of in the reader, so the module can't look up the people who wrote there any more.
+Heimdall keeps only the ids of the channels you chose and of their workspace, in `heimdall.json`,
+and the names Settings shows stay in memory. A Save that changes them tells the module, and a
+channel it loses is let go of in the reader, so the module can't look up the people who wrote there
+any more.
 
 ### Reading
 
@@ -1414,7 +1452,9 @@ Bifrost connected through Bifrost's own app in a workspace shares one budget, an
 Each method has its own queue, and one fetch runs from each at a time. A 429 holds that method back
 for Slack's `Retry-After`, from 1 s to 15 minutes, or a minute when it gives none, the fetch goes
 back to the front of its queue, and the Event log says "Slack: \<method\> is waiting \<n\> s, as
-Slack asked Bifrost to slow down." at most once a minute for each method.
+Slack asked Bifrost to slow down." at most once a minute for each method. That wait belongs to the
+workspace it came from, so another one you connect to doesn't sit through it, and it still holds if
+you go back within the time. The spacing in the table stays the same across a change of workspace.
 
 - A channel read in the last minute, or the last 10 s with your own app, is answered from memory
   with no call. Otherwise the ask queues one fetch for it, or joins the one already queued, and
@@ -1451,10 +1491,25 @@ Slack asked Bifrost to slow down." at most once a minute for each method.
   what the reader held for it goes at once: its messages, its threads, its name and who wrote there.
   A refusal is any code but the ones for Slack being down, slow or busy, or for a sign-in or a page
   cursor that's run out, so a code Bifrost doesn't know counts as one. `thread_not_found` only takes
-  its own thread.
+  its own thread, whichever page of it Slack was asked for.
 - The same goes when `conversations.info` says a channel isn't public or that Slack doesn't have it,
-  and then a read of it is `call-failed` with no request to Slack for as long as that answer is
-  kept, an hour at most, or until the picker's list has the channel as public again.
+  and then a read of it is refused with no request to Slack for as long as that answer is kept, an
+  hour at most, or until the picker's list has the channel as public again. A list that was
+  already on its way when Slack said so doesn't count. The Event log says why the channel went
+  quiet, once until Slack says it's public again.
+- When Slack has said `channel_not_found`, or that a channel isn't public, that one channel also
+  leaves the picker's list Bifrost is keeping for that workspace, with no request and no change to
+  the rest or to how long it's kept. It's back once Slack lets Bifrost read it, or a list asked for
+  after that has it. Slack being down or slow, a sign-in or a missing permission, or a code Bifrost
+  doesn't know isn't Slack saying no, so the list stays as it was. A picker that's already open
+  shows the change the next time it loads.
+- A channel that's gone or isn't public any more is `channel-not-readable` to a module that has it
+  ticked, for its messages and its threads, rather than `call-failed`, so the framework's hooks take
+  the old page off the screen instead of keeping it beside a retry that can't work. It comes when
+  Slack says `channel_not_found` or a lookup didn't show the channel's public, and it doesn't say
+  which. `slack.channels` leaves the same channel out, so a module learns nothing it couldn't tell
+  already. Anything else Slack refuses a channel for, a code Bifrost doesn't know among them, is
+  still `call-failed`.
 - A module can have at most 20 fetches waiting.
 
 What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the
@@ -1483,14 +1538,20 @@ an `update` signal that names the channels it reads among those that changed, su
   failed, so no page stays pending for good;
 - with `"chosen": true`, when you change the module's channels in the picker, naming the new set
   and then what it lost, and when you turn `slack-read` off or back on, naming all of them;
-- with `"connection": true` and every channel the module reads, right after Slack connects and once
-  a Disconnect or a sign-out has dropped what the reader held.
+- with `"connection": true` and the channels the module has in that workspace, right after Slack
+  connects and once a Disconnect or a sign-out has dropped what the reader held.
+
+It never names a channel of another workspace. A module with no channels there, or none anywhere,
+still hears that Slack connected or went, with an empty list, as what its calls get has changed, and
+`useSlack` asks again for its channel then whether the update names it or not.
 
 The flags are there because the framework's hooks stop asking after `call-failed` until you press
 Refresh, and only an update that says what the module can read has changed wakes them before that
 (`modules/framework/guides/slack.md`). A module in sample mode never hears an update, and one that a
-full outbox turns away isn't sent again, which is why the framework asks again by itself while a
-page is pending.
+full outbox turns away isn't sent again, so an update can be lost. The framework asks again by
+itself while a page is pending. Anything else its hooks hold, such as a page of a channel you've
+just unticked, stays on screen until they next ask: at a Refresh, a reload or the next change. The
+module can't read anything new from that channel meanwhile, as Bifrost has already taken it away.
 
 ### The Event log
 
@@ -1515,6 +1576,8 @@ verifier, a state or anything Slack wrote:
 | The keychain stopped a Disconnect | Slack: couldn't disconnect, the keychain didn't open. |
 | A callback Bifrost didn't start, once a minute at most | Slack: a sign-in link Bifrost didn't start was ignored. |
 | Slack failed a call, once a minute for each method and code | Slack: \<method\> failed (\<code\>). |
+| A lookup says a chosen channel isn't public, or that Slack doesn't have it | Slack: stopped reading a channel, as it's gone or isn't public any more. |
+| A lookup of a chosen channel leaves out `is_private` or `is_mpim` | Slack: stopped reading a channel, as Slack didn't say if it's public. |
 | Slack asked Bifrost to wait, once a minute for each method | Slack: \<method\> is waiting \<n\> s, as Slack asked Bifrost to slow down. |
 | The Release app's sign-in went to the login keychain, once a launch | Slack: the keychain wouldn't keep Bifrost's sign-in in its own item, so it's in your login keychain instead. |
 
@@ -1566,7 +1629,7 @@ block takes a `label` (required, one line), `disabled`, and exactly one of two t
   builds the link itself from the workspace's address, so a module can't add anything to it:
   `<workspace>archives/<channel>/p<ts without its dot>`, with `?thread_ts=<thread>&cid=<channel>`
   after it for a reply. It opens straight away, with no confirm, while the module holds
-  `slack-read`, you chose the channel for it, Slack's connected and the workspace's address is
+  `slack-read`, you chose the channel for it in the workspace that's connected, and its address is
   `https` under `.slack.com`. A `thread` of `null` counts as none, so a message's `threadTs` can go
   in as it is.
 - `href`, a web link, which needs `open-links` and goes through Heimdall's link rule.

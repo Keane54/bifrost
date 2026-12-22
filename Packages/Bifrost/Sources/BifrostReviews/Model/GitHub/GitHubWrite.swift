@@ -1,13 +1,13 @@
 // Every write that Bifrost can make on GitHub (docs/behaviour/reviews.md, "Safety"). This file is
 // the only code that names a GraphQL mutation or builds the argv of a write (the forbidden rule
 // github-write). Only the Merge button's write merges. No case turns on auto-merge, dismisses,
-// unresolves, closes or reopens a PR, edits a PR or a ref, or edits or deletes a comment that is
-// not a part of the pending draft of Claude (the rule github-never). An approve, a review of a
-// commit, a merge or a change of the draft needs a UserClick, which only the Reviews panels make
-// (the rule user-click).
+// unresolves, closes or reopens a PR, edits a PR or a ref, or edits or deletes a comment (the rule
+// github-never), and none makes, adds to, edits or submits a pending review. An approve, a review
+// of a commit, a merge or the delete of an old pending review needs a UserClick, which only the
+// Reviews panels make (the rule user-click).
 //
 // Each value goes in a variable of the JSON on the stdin of gh, never in the text of a mutation
-// and never in the argv. The event of an approve, of a submit and of a review of a commit is a part
+// and never in the argv. The event of an approve and of a review of a commit is a part
 // of the text of its mutation, not a variable.
 import BifrostFoundation
 import Foundation
@@ -18,7 +18,7 @@ package struct UserClick: Sendable, Equatable {
     package init() {}
 }
 
-// The event of a submit of the draft of Claude in the Review panel. Approve has its own writes.
+// The event of a Comment or Request changes of the Review panel. Approve has its own writes.
 package enum DraftEvent: String, Sendable {
     case comment = "COMMENT", requestChanges = "REQUEST_CHANGES"
 }
@@ -94,12 +94,6 @@ package struct SignedCommit: Sendable, Equatable {
 }
 
 package enum GitHubWrite: Sendable, Equatable {
-    // A pending review with its comments: REST POST, with no event, so GitHub keeps it pending.
-    case createPendingReview(PRKey, commit: CommitID, body: String, comments: [DraftComment])
-    // A thread on the pending review of the user.
-    case addPendingThread(review: NodeID, DraftComment)
-    // The body of the pending review of the user.
-    case setPendingBody(review: NodeID, body: String)
     case replyToThread(thread: NodeID, body: String)
     case resolveThread(NodeID)
     case addPRComment(pr: NodeID, body: String)
@@ -114,11 +108,9 @@ package enum GitHubWrite: Sendable, Equatable {
     case reviewCommit(
         pr: NodeID, commit: CommitID, event: ReviewEvent, body: String, threads: [DraftComment],
         click: UserClick)
-    case editDraftBody(review: NodeID, body: String, click: UserClick)
-    case editDraftComment(comment: NodeID, body: String, click: UserClick)
-    case removeDraftComment(comment: NodeID, click: UserClick)
+    // Delete a pending review that an older Bifrost left. No case makes, adds to, edits or submits
+    // one (user decision, 2026-12-22).
     case discardDraft(review: NodeID, click: UserClick)
-    case submitDraft(review: NodeID, event: DraftEvent, click: UserClick)
     // REST POST that runs the failed jobs of one workflow run again. It needs the CIConsent that
     // only a consenting ReviewsState makes. GitHub answers 201 with an empty body.
     case rerunFailedJobs(RepoName, RunID, consent: CIConsent)
@@ -127,12 +119,10 @@ package enum GitHubWrite: Sendable, Equatable {
     // isn't merged. It never deletes the branch.
     case mergePR(pr: NodeID, head: CommitID, method: MergeMethod, click: UserClick)
 
-    // The GraphQL field of the write, or nil for the two REST writes.
+    // The GraphQL field of the write, or nil for the one REST write.
     package var mutation: String? {
         switch self {
-        case .createPendingReview, .rerunFailedJobs: nil
-        case .addPendingThread: "addPullRequestReviewThread"
-        case .setPendingBody, .editDraftBody: "updatePullRequestReview"
+        case .rerunFailedJobs: nil
         case .replyToThread: "addPullRequestReviewThreadReply"
         case .resolveThread: "resolveReviewThread"
         case .addPRComment: "addComment"
@@ -140,9 +130,6 @@ package enum GitHubWrite: Sendable, Equatable {
         case .createSignedCommit: "createCommitOnBranch"
         case .approveCommit: "addPullRequestReview"
         case .reviewCommit: "addPullRequestReview"
-        case .submitDraft: "submitPullRequestReview"
-        case .editDraftComment: "updatePullRequestReviewComment"
-        case .removeDraftComment: "deletePullRequestReviewComment"
         case .discardDraft: "deletePullRequestReview"
         case .mergePR: "mergePullRequest"
         }
@@ -150,11 +137,8 @@ package enum GitHubWrite: Sendable, Equatable {
 
     // The argv of gh. Each write sends its JSON on stdin.
     package var arguments: [String] {
-        // RepoName, PRKey and RunID allow only characters that are safe in a path.
+        // RepoName and RunID allow only characters that are safe in a path.
         switch self {
-        case .createPendingReview(let pr, _, _, _):
-            let path = "repos/\(pr.repo.owner)/\(pr.repo.name)/pulls/\(pr.number)/reviews"
-            return ["api", "--method", "POST", path, "--input", "-"]
         case .rerunFailedJobs(let repo, let run, _):
             let path = "repos/\(repo.owner)/\(repo.name)/actions/runs/\(run.value)"
             return ["api", "--method", "POST", path + "/rerun-failed-jobs", "--input", "-"]
@@ -167,8 +151,8 @@ package enum GitHubWrite: Sendable, Equatable {
     package var input: Data { GitHubJSON.encode(body) }
 
     // The object that GitHub gave back for the write, with fields such as id, node_id and state:
-    // the review of a REST create, or the one object below the field of a GraphQL write (the
-    // thread of a new thread, the review of a new body). nil for an answer with no such object.
+    // the one object below the field of a GraphQL write, for example the review of an approval. nil
+    // for an answer with no such object.
     package func answerNode(_ answer: Data) -> [String: JSONValue]? {
         guard let root = (try? JSONDecoder().decode(JSONValue.self, from: answer))?.object else {
             return nil
@@ -180,34 +164,10 @@ package enum GitHubWrite: Sendable, Equatable {
         return node
     }
 
-    // GitHub's time for the review that an approval, a review of a commit or a submit gave, or
+    // GitHub's time for the review that an approval or a review of a commit gave, or
     // nil when the answer has none. A Reviewed mark takes it, as this computer's clock can be off.
     package func submittedAt(_ answer: Data) -> Date? {
         answerNode(answer)?["submittedAt"]?.string.flatMap { try? Date($0, strategy: .iso8601) }
-    }
-
-    // The REST body of a new pending review. With no "event" key, GitHub keeps the review
-    // pending. An empty summary and an empty list of comments are left out.
-    private static func pendingReview(_ commit: CommitID, body: String, comments: [DraftComment])
-        -> JSONValue
-    {
-        var fields: [String: JSONValue] = ["commit_id": .string(commit.hex)]
-        if !body.trimmed().isEmpty { fields["body"] = .string(body) }
-        if !comments.isEmpty {
-            fields["comments"] = .array(
-                comments.map { comment in
-                    var fields: [String: JSONValue] = [
-                        "path": .string(comment.path), "line": .int(comment.line),
-                        "side": .string(comment.side.rawValue), "body": .string(comment.body),
-                    ]
-                    if let start = comment.startLine {
-                        fields["start_line"] = .int(start)
-                        fields["start_side"] = .string(comment.side.rawValue)
-                    }
-                    return .object(fields)
-                })
-        }
-        return .object(fields)
     }
 
     // The body of a GraphQL write: the text of its one mutation and its variables.
@@ -218,8 +178,6 @@ package enum GitHubWrite: Sendable, Equatable {
     // The JSON body of the write.
     private var body: JSONValue {
         switch self {
-        case .createPendingReview(_, let commit, let body, let comments):
-            Self.pendingReview(commit, body: body, comments: comments)
         case .rerunFailedJobs:
             .object([:])
         case .mergePR(let pr, let head, let method, _):
@@ -235,41 +193,6 @@ package enum GitHubWrite: Sendable, Equatable {
                     "pr": .string(pr.text), "head": .string(head.hex),
                     "method": .string(method.rawValue),
                 ]
-            )
-        case .addPendingThread(let review, let comment):
-            // The first line of a range goes only with a range comment.
-            Self.request(
-                """
-                mutation AddThread(
-                  $review: ID!, $path: String!, $line: Int!, $side: DiffSide!, $startLine: Int,
-                  $startSide: DiffSide, $body: String!
-                ) {
-                  addPullRequestReviewThread(input: {
-                    pullRequestReviewId: $review, path: $path, line: $line, side: $side,
-                    startLine: $startLine, startSide: $startSide, body: $body
-                  }) { thread { id } }
-                }
-                """,
-                [
-                    "review": .string(review.text), "path": .string(comment.path),
-                    "line": .int(comment.line), "side": .string(comment.side.rawValue),
-                    "body": .string(comment.body),
-                ].merging(
-                    comment.startLine.map {
-                        ["startLine": .int($0), "startSide": .string(comment.side.rawValue)]
-                    } ?? [:]
-                ) { first, _ in first }
-            )
-        case .setPendingBody(let review, let body), .editDraftBody(let review, let body, _):
-            Self.request(
-                """
-                mutation SetBody($review: ID!, $body: String!) {
-                  updatePullRequestReview(input: { pullRequestReviewId: $review, body: $body }) {
-                    pullRequestReview { id state }
-                  }
-                }
-                """,
-                ["review": .string(review.text), "body": .string(body)]
             )
         case .replyToThread(let thread, let body):
             Self.request(
@@ -337,28 +260,6 @@ package enum GitHubWrite: Sendable, Equatable {
             Self.request(
                 Self.reviewText(event),
                 Self.reviewVariables(pr, commit: commit, body: body, threads: threads))
-        case .editDraftComment(let comment, let body, _):
-            Self.request(
-                """
-                mutation EditComment($comment: ID!, $body: String!) {
-                  updatePullRequestReviewComment(input: {
-                    pullRequestReviewCommentId: $comment, body: $body
-                  }) { pullRequestReviewComment { id } }
-                }
-                """,
-                ["comment": .string(comment.text), "body": .string(body)]
-            )
-        case .removeDraftComment(let comment, _):
-            Self.request(
-                """
-                mutation RemoveComment($comment: ID!) {
-                  deletePullRequestReviewComment(input: { id: $comment }) {
-                    pullRequestReview { id }
-                  }
-                }
-                """,
-                ["comment": .string(comment.text)]
-            )
         case .discardDraft(let review, _):
             Self.request(
                 """
@@ -366,28 +267,6 @@ package enum GitHubWrite: Sendable, Equatable {
                   deletePullRequestReview(input: { pullRequestReviewId: $review }) {
                     pullRequestReview { id }
                   }
-                }
-                """,
-                ["review": .string(review.text)]
-            )
-        case .submitDraft(let review, .comment, _):
-            Self.request(
-                """
-                mutation SendComment($review: ID!) {
-                  submitPullRequestReview(input: {
-                    pullRequestReviewId: $review, event: COMMENT
-                  }) { pullRequestReview { id state submittedAt } }
-                }
-                """,
-                ["review": .string(review.text)]
-            )
-        case .submitDraft(let review, .requestChanges, _):
-            Self.request(
-                """
-                mutation SendChanges($review: ID!) {
-                  submitPullRequestReview(input: {
-                    pullRequestReviewId: $review, event: REQUEST_CHANGES
-                  }) { pullRequestReview { id state submittedAt } }
                 }
                 """,
                 ["review": .string(review.text)]

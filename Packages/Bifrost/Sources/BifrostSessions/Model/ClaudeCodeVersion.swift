@@ -13,11 +13,13 @@ package struct ClaudeCodeVersion: Sendable, Hashable, Comparable, CustomStringCo
         self.patch = patch
     }
 
-    // The first version number in the text: three groups of ASCII digits with a dot between
-    // them, for example 2.1.290 in "2.1.290 (Claude Code)". A zero at the start of a part changes
-    // nothing. nil when the text has none, or when a part is too large for an Int.
-    package init?(firstIn text: String) {
-        guard let match = text.firstMatch(of: /([0-9]+)\.([0-9]+)\.([0-9]+)/),
+    // The version in what claude --version prints: three groups of ASCII digits with a dot between
+    // them, then " (Claude Code)", for example "2.1.290 (Claude Code)". Any other number is left
+    // alone, as a wrapper around claude can print the version of another program first. A zero at
+    // the start of a part changes nothing. nil when the text has none, or when a part is too large
+    // for an Int.
+    package init?(printedIn text: String) {
+        guard let match = text.firstMatch(of: /([0-9]+)\.([0-9]+)\.([0-9]+) \(Claude Code\)/),
             let major = Int(match.output.1), let minor = Int(match.output.2),
             let patch = Int(match.output.3)
         else { return nil }
@@ -28,7 +30,9 @@ package struct ClaudeCodeVersion: Sendable, Hashable, Comparable, CustomStringCo
     // literal that is not the text form of a version is a fault of the code, and it stops the
     // app.
     package init(stringLiteral text: String) {
-        guard let version = Self(firstIn: text), version.description == text else {
+        guard let version = Self(printedIn: "\(text) (Claude Code)"),
+            version.description == text
+        else {
             preconditionFailure("The literal is not a version of Claude Code: \(text)")
         }
         self = version

@@ -22,15 +22,10 @@ package enum BuiltInNames {
     package static let newSession = "New session"
     package static let resumeAll = "Resume all"
 
-    // No button has these two names, but the module framework's build refuses them for a module
-    // too, and its list has to be the same as this one.
-    package static let launch = "Launch"
-    package static let reactivateAll = "Reactivate all"
-
-    // The bar from top to bottom, then the two names that no button has.
+    // The bar from top to bottom. The module framework's build refuses the same names for a module,
+    // so its list has to be the same as this one.
     package static let sideBar = [
         overview, newOverview, selectedItem, watchlist, eventLog, usageHUD, serviceStatus,
-        reviews, dailyUpdate, performance, newSession, resumeAll, layouts, settings, launch,
-        reactivateAll,
+        reviews, dailyUpdate, performance, newSession, resumeAll, layouts, settings,
     ]
 }

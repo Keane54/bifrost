@@ -1,26 +1,28 @@
 // The findings form of the Review panel (docs/behaviour/reviews.md, "The Review panel"): the user
-// reads Claude's note and findings of an Approve mark, ticks the findings to post, can type a
-// summary, and then approves, comments or requests changes. Only a click of the user starts a
-// write: each button makes the UserClick in its action.
-// - The form offers the findings while the PR has Claude's Approve mark with no draft, the mark
-//   is not a mark of a deleted draft, and no round runs or waits (offeredMark).
-// - The open reads only the state: the mark keeps the note and the findings. The bug and minor
-//   findings start ticked, the nits do not.
-// - Each action posts only the summary that the user typed and the findings that the user
-//   ticked (FindingsPlan.post), as one write. The private note never goes into a write.
-// - Approve goes through the Approve button flow (ApproveFlow) with the post: nothing ticked and
-//   no summary is a plain approval with no text.
-// - Comment and Request changes read the PR again just before the write and refuse when the PR
-//   or the mark changed (FindingsPlan.refusal). The guard (FindingsPlan.write) sends the write
-//   only to the PR of the row, on the reviewed commit, with no pending review of the user, and
-//   with only line comments of the findings of the mark.
-// - Request changes needs a summary that the user typed (FindingsPlan.problem).
-// - A write that GitHub can have made is never sent again by itself; a poll follows it, and each
-//   action that worked. Until a poll that started after such a result gives a good answer, the
-//   form sends nothing for the PR, also after a new open (ReviewWrites.waitsForPoll). An approval
-//   starts its wait and asks for its poll itself (ApproveFlow). A poll never shows a plain
-//   comment, so an unsure Comment waits for a check of your own reviews instead, and once that
-//   check finds it on GitHub the form sends nothing more for that head.
+// reads the result of a review round, edits, dismisses and ticks its findings, edits its summary,
+// and then approves, comments or requests changes. Only a click of the user sends anything: each
+// button makes the UserClick in its action. Until then all of it is on this Mac (ReviewFiles).
+// - The form offers a result that Bifrost keeps itself, not one whose draft is on GitHub or was
+//   deleted, while no round runs or waits (offeredMark).
+// - The open reads only the saved run (ReviewRun). For a mark from before the runs, it makes one
+//   from the mark, but never while the file has a run this Bifrost can't read (SavedReview.run).
+//   The bug and minor findings start ticked, the nits do not.
+// - Each change saves at once, so a close, a quit or a crash doesn't lose it. A new round saves its
+//   run beside this one.
+// - Each action sends only the summary and the ticked findings, as one write made from the run
+//   (FindingsPlan.review). The private note never goes into a write.
+// - Approve goes through the Approve button flow (ApproveFlow): nothing ticked and no summary is a
+//   plain approval with no text. Only Approve needs a pass of CI.
+// - Comment and Request changes read the PR again just before the write and refuse when the PR or
+//   the mark changed, or when the user has a pending review on GitHub, whoever made it
+//   (FindingsPlan.refusal). The guard checks the same again (FindingsPlan.write).
+// - Request changes needs a summary (FindingsPlan.problem).
+// - The record of a review is on disk before it goes, and the review is read back after it went
+//   (ReviewWrites). What went doesn't go again. One that differs on GitHub, or that Bifrost
+//   couldn't compare, keeps the form of that result shut, with the text still in it.
+// - A write that GitHub can have made is never sent again by itself: nothing goes for the PR until
+//   a read settles it (ReviewWrites.waitsForPoll), also after a new open or a restart. When GitHub
+//   has a new review that may be it, the user settles it (checked).
 // - The row shows the progress of a send (ReviewWrites.send). After a good action the mark stays,
 //   and the row shows You approved or You commented until a poll shows the review
 //   (ReviewWrites.reviewedHere).
@@ -31,8 +33,10 @@ import Observation
 @MainActor
 @Observable
 package final class FindingsFlow {
-    // What the form shows of Claude's mark: the reason, the private note and each finding.
+    // What the form shows of the mark: the suggestion with its reason, the private note and each
+    // finding as the agent wrote it.
     package struct Shown: Sendable, Equatable {
+        package var verdict: Recommendation
         package var why: String
         package var note: String
         package var findings: [Finding]
@@ -42,10 +46,6 @@ package final class FindingsFlow {
     package private(set) var pr: PRKey?
     // The mark that the open showed, or nil before a good open.
     package private(set) var shown: Shown?
-    // The indexes in shown.findings of the findings that the user ticks.
-    package var ticked: Set<Int> = []
-    // The summary that the user types.
-    package var summary = ""
     // True while an action runs.
     package private(set) var busy = false
 
@@ -82,9 +82,79 @@ package final class FindingsFlow {
         return offeredMark(pr) == mark
     }
 
-    // What an action posts now: the summary and the ticked findings.
-    package var post: ReviewPost {
-        FindingsPlan.post(shown?.findings ?? [], ticked: ticked, summary: summary)
+    // The run that the form shows, with what the user did to it, or nil before a good open.
+    package var run: ReviewRun? {
+        guard let pr, let mark else { return nil }
+        return store.files[pr].run(of: mark)
+    }
+
+    // What a review with the verdict sends now.
+    package func review(_ verdict: ReviewEvent) -> SentReview? {
+        run.map { FindingsPlan.review($0, verdict) }
+    }
+
+    // MARK: - What the user changes
+
+    // The indexes in shown.findings of the findings that go with the review.
+    package var ticked: Set<Int> {
+        get {
+            guard let findings = run?.findings else { return [] }
+            return Set(findings.indices.filter { findings[$0].state == .included })
+        }
+        set {
+            change { run in
+                for index in run.findings.indices {
+                    let on = newValue.contains(index)
+                    switch run.findings[index].state {
+                    case .open where on: run.findings[index].state = .included
+                    case .included where !on: run.findings[index].state = .open
+                    case .open, .included, .dismissed, .submitted, .other: break
+                    }
+                }
+            }
+        }
+    }
+
+    // The summary as the review sends it.
+    package var summary: String {
+        get { run?.currentSummary ?? "" }
+        set { change { $0.editedSummary = newValue == $0.summary ? nil : newValue } }
+    }
+
+    // Change the text of a finding. The agent's own text is no edit.
+    package func edit(_ index: Int, _ text: String) {
+        change { run in
+            guard run.findings.indices.contains(index) else { return }
+            switch run.findings[index].state {
+            case .open, .included, .dismissed:
+                let original = run.findings[index].finding.body
+                run.findings[index].edited = text == original ? nil : text
+            case .submitted, .other: break
+            }
+        }
+    }
+
+    // Take a finding off the list, or bring it back with no tick. Its text stays.
+    package func dismiss(_ index: Int, _ dismissed: Bool) {
+        change { run in
+            guard run.findings.indices.contains(index) else { return }
+            switch run.findings[index].state {
+            case .open, .included, .dismissed:
+                run.findings[index].state = dismissed ? .dismissed : .open
+            case .submitted, .other: break
+            }
+        }
+    }
+
+    // True while the user can change the form: no action runs, and no review of it is at GitHub or
+    // may be. What went must stay as it went, or Bifrost couldn't tell it apart.
+    package var canEdit: Bool { shown != nil && !busy && !waitsForPoll && submitted == nil }
+
+    private func change(_ change: (inout ReviewRun) -> Void) {
+        guard canEdit, let pr, let old = run else { return }
+        var run = old
+        change(&run)
+        if run != old { store.files.type(pr) { $0.keep(run) } }
     }
 
     // True while a review write of the PR may have gone and no poll after it has shown the true
@@ -94,83 +164,82 @@ package final class FindingsFlow {
         return writes.waitsForPoll(pr)
     }
 
-    // True when a check found an unsure Comment of yours on the head that this form shows, so
-    // the form can't send anything more for it.
-    package var commentFound: Bool {
-        guard let pr, let mark else { return false }
-        return writes.commented(pr, on: mark.headSHA.hex)
+    // The user looked on GitHub and says whether the review of the form is there (ReviewWrites).
+    package func checked(isThere: Bool, click: UserClick) {
+        if let pr { writes.checkedByUser(pr, isThere: isThere, click: click) }
     }
 
-    // Show the note and the findings of the mark of the PR, with the bug and minor findings
-    // ticked and no summary. The mark is in the state, so the open reads nothing from GitHub.
+    // The review of this form that GitHub has, but that differs from what was sent or couldn't be
+    // compared yet, so nothing more goes from it.
+    package var submitted: Submission? {
+        guard let pr, let run else { return nil }
+        return writes.submitted(pr, of: run)
+    }
+
+    // Show the result of the round of the PR, as the user left it. It's all on this Mac, so the
+    // open reads nothing from GitHub.
     package func open(_ pr: PRKey) throws(FindingsRefusal) {
         self.pr = pr
         shown = nil
         mark = nil
-        ticked = []
-        summary = ""
         guard store.isOpen, let mark = offeredMark(pr) else { throw .notOffered }
+        guard store.files[pr].run(of: mark) != nil else { throw .resultUnread }
         self.mark = mark
-        shown = Shown(why: mark.why, note: mark.note, findings: mark.findings)
-        ticked = Set(mark.findings.indices.filter { mark.findings[$0].kind != .nit })
+        shown = Shown(
+            verdict: mark.value, why: mark.why, note: mark.note, findings: mark.findings)
     }
 
-    // Approve with the post: the ticked findings and the summary go with the approval, and an
-    // empty post is a plain approval with no text (ApproveFlow).
+    // Approve with the ticked findings and the summary. With neither it is a plain approval with no
+    // text (ApproveFlow).
     package func approve(click: UserClick) async throws(FindingsRefusal) {
         try await act { () async throws(FindingsRefusal) in
-            let (pr, mark, _) = try startWrite()
-            let (post, summary) = (post, summary)
-            if let problem = FindingsPlan.problem(post, summary: summary, event: .approve) {
-                throw problem
-            }
+            let (pr, mark, run, _) = try startWrite(.approve)
             // An approval from the row gets its own text; any other write is still sending.
             if writes.approval(pr) != nil { throw .approveRefused(.busy) }
             if writes.running.contains(pr) { throw .busy }
-            // An approval that GitHub can have saved makes the PR wait for a poll. ApproveFlow
-            // starts that wait before it asks for the poll, so the answer of that poll ends it.
             do throws(ApproveRefusal) {
                 try await approver.approve(
-                    pr, panel: PanelApproval(mark: mark, post: post), click: click)
+                    pr, panel: PanelApproval(mark: mark, run: run), click: click)
             } catch {
                 throw .approveRefused(error)
             }
+            if await writes.readBack(pr) { throw .differs }
         }
     }
 
-    // Comment or Request changes: one review write of the post with the event. The row and the
-    // form show the progress from the click on (ReviewWrites.send). A write of the PR that runs
-    // refuses this one, and nothing is sent.
+    // Comment or Request changes: one review write with the event. The row and the form show the
+    // progress from the click on (ReviewWrites.send). A write of the PR that runs refuses this one,
+    // and nothing is sent.
     package func send(_ event: DraftEvent, click: UserClick) async throws(FindingsRefusal) {
         try await act { () async throws(FindingsRefusal) in
-            let (pr, mark, viewer) = try startWrite()
-            let (post, summary) = (post, summary)
-            let problem = FindingsPlan.problem(post, summary: summary, event: ReviewEvent(event))
-            if let problem { throw problem }
-            try await sendReview(pr, event, mark: mark, viewer: viewer, post: post, click: click)
+            let (pr, mark, run, viewer) = try startWrite(ReviewEvent(event))
+            try await sendReview(pr, event, mark: mark, run: run, viewer: viewer, click: click)
+            if await writes.readBack(pr) { throw .differs }
         }
     }
 
     // MARK: - The steps
 
     // The one review write of Comment or Request changes, with the progress on the row
-    // (ReviewWrites.send): the fresh read, the checks, the guard and the write. A write that may
-    // have gone makes the PR wait, and the poll that act asks for starts after this, so its
-    // answer ends the wait. A poll can't see a comment, so an unsure Comment waits for the check
-    // instead, and takes the To review PR of the send along for its mark.
+    // (ReviewWrites.send): the fresh read, the checks, the guard, the record and the write. The
+    // record stays when the write may have gone, and takes the To review PR of the send along for
+    // its mark.
     private func sendReview(
-        _ pr: PRKey, _ event: DraftEvent, mark: RecommendationMark, viewer: String,
-        post: ReviewPost, click: UserClick
+        _ pr: PRKey, _ event: DraftEvent, mark: RecommendationMark, run: ReviewRun,
+        viewer: String, click: UserClick
     ) async throws(FindingsRefusal) {
+        var recorded = false
         let failed = { (error: FindingsRefusal) in
-            if error == .unknown, event == .comment {
-                self.writes.commentMayHaveGone(pr, head: mark.headSHA.hex)
-            } else if error.mayHaveChanged {
+            guard recorded else { return }
+            if error == .unknown {
                 self.writes.mayHaveGone(pr)
+            } else {
+                self.writes.neverWent(pr)
             }
         }
         try await writes.send(pr, event, busy: .busy, failed: failed) {
             () async throws(FindingsRefusal) -> SubmittedReview in
+            let event = ReviewEvent(event)
             let fresh = try await readFresh(pr, viewer: viewer)
             if let refusal = FindingsPlan.refusal(fresh, viewer: viewer, mark: mark) {
                 throw refusal
@@ -179,23 +248,28 @@ package final class FindingsFlow {
             guard offeredMark(pr) == mark else { throw .notOffered }
             guard
                 let write = FindingsPlan.write(
-                    fresh, pr: pr, mark: mark, post: post, event: event, click: click)
+                    fresh, pr: pr, mark: mark, run: run, event: event, click: click)
             else { throw .guardRefused }
-            guard store.isOpen else { throw .notOffered }
+            let review = FindingsPlan.review(run, event)
+            guard await writes.willSend(review, of: run, pr, fresh, on: run.commit) else {
+                throw .notSaved
+            }
+            recorded = true
+            // A round can change the mark during the save too.
+            guard offeredMark(pr) == mark, store.isOpen else { throw .notOffered }
             let answer: Data
             do throws(GitHubError) {
                 answer = try await github.write(write)
             } catch {
                 throw failure(error, pr: pr)
             }
-            // A refusal of the answer asks for the poll in act.
-            if let refusal = FindingsPlan.outcome(answer, of: write, event: event) {
-                throw refusal
-            }
+            // An answer with no review asks for the poll in act.
+            guard let id = FindingsPlan.reviewID(answer, of: write) else { throw .unknown }
+            writes.answered(pr, id: id)
             ended()
             // The review is on the reviewed commit, which is the head of the PR
             // (FindingsPlan.refusal).
-            return SubmittedReview(head: mark.headSHA.hex, at: write.submittedAt(answer))
+            return SubmittedReview(head: run.commit.hex, at: write.submittedAt(answer))
         }
     }
 
@@ -217,19 +291,24 @@ package final class FindingsFlow {
         }
     }
 
-    // The start of a write: Reviews runs, a poll gave the viewer, the row still offers the mark
-    // that the form opened, and no check found an unsure Comment of yours on its head. While an
-    // earlier write of the PR may have gone, nothing goes.
-    private func startWrite() throws(FindingsRefusal) -> (PRKey, RecommendationMark, String) {
+    // The start of a write with the verdict: Reviews runs, a poll gave the viewer, the row still
+    // offers the mark that the form opened, and GitHub has no review of the form.
+    // While an earlier write of the PR may have gone, nothing goes.
+    private func startWrite(_ verdict: ReviewEvent) throws(FindingsRefusal)
+        -> (PRKey, RecommendationMark, ReviewRun, String)
+    {
         guard store.isOpen, let pr, let viewer = viewer(), let mark, offeredMark(pr) == mark,
-            !writes.commented(pr, on: mark.headSHA.hex)
+            let run, submitted == nil
         else { throw .notOffered }
+        if let shut = store.files.shut(pr) { throw .shut(shut) }
+        if writes.isUnclear(pr) { throw .unclear }
         if writes.waitsForPoll(pr) { throw .unknown }
-        return (pr, mark, viewer)
+        if let problem = FindingsPlan.problem(run, verdict) { throw problem }
+        return (pr, mark, run, viewer)
     }
 
-    // The mark of the PR while the form offers its findings: Claude's Approve mark with no draft
-    // that is not a mark of a deleted draft, and no round of the PR that runs or waits. Else nil.
+    // The mark of the PR while the form offers its findings (FindingsPlan.offers), and no round of
+    // the PR runs or waits. Else nil.
     private func offeredMark(_ pr: PRKey) -> RecommendationMark? {
         let state = store.state
         guard let prState = state.prs[pr], let mark = prState.recommendation,

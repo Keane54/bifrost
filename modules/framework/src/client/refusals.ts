@@ -2,13 +2,15 @@
 import type { BifrostCallError } from './calls.ts'
 
 // The refusals that mean the module can't read something any more: its permission taken away, the
-// module turned off, the channel unticked or Slack disconnected. These clear what a hook holds. Any
-// other, such as too-fast or a read that failed, passes, so the last value stays.
+// module turned off, the channel unticked, gone or no longer public, or Slack disconnected. These
+// clear what a hook holds. Any other, such as too-fast, a read that failed or a code a later
+// Bifrost has added, passes, so the last value stays.
 const accessRefusals: readonly string[] = [
   'not-allowed',
   'module-off',
   'channel-not-chosen',
   'slack-not-connected',
+  'channel-not-readable',
 ]
 export const losesAccess = (error: BifrostCallError) => accessRefusals.includes(error.code)
 

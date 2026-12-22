@@ -329,7 +329,9 @@ package final class LiveControl {
         try steps.checkCancel()
         let check = await version()
         try steps.checkCancel()
-        if !check.ok { throw .liveVersionTooOld(found: check.version) }
+        if !check.ok {
+            throw .liveVersionTooOld(found: check.version, missing: check.missing)
+        }
     }
 
     private func syncMod() async throws(PluginFailure) {

@@ -64,10 +64,10 @@ import Heimdall
 // the Settings button from it at its init. When the services found claude, the model gets the
 // two controls and the version check of Claude Code for the minimum of Bifrost
 // (AppServices.liveSources). With no claude, it gets no controls and the bundled skills folder,
-// so Settings > Skills still lists the skills. The
-// notice about the version of Claude Code at the top of Settings > General follows the version
-// of the model. The window that becomes the key window lets a warning read again
-// (LiveModel.windowFocused), and the quit stops the model.
+// so Settings > Skills still lists the skills, and Try again looks for claude
+// (AppServices.findClaudeAgain). The notice about the version of Claude Code at the top of
+// Settings > General follows the version of the model. The window that becomes the key window
+// lets a warning read again (LiveModel.windowFocused), and the quit stops the model.
 //
 // The rows: the shell observes the session list of the services (AppServices.sessions). At each
 // change of the rows or of loaded, it syncs the chats. Each part of the shell reads the rows from
@@ -560,8 +560,8 @@ public final class Shell {
                 }, home: home,
                 channels: ChannelPickerLinks(
                     connected: { [weak core] in core?.isSlackConnected ?? false },
-                    channels: { [weak core] in
-                        await core?.publicChannels() ?? .failure(.notConnected)
+                    channels: { [weak core] module in
+                        await core?.channelChoices(for: module) ?? .failure(.notConnected)
                     },
                     openSettings: {
                         if let model = settingsPanels.model {
@@ -731,9 +731,13 @@ public final class Shell {
             }
         }
         // The controls when the services found claude, or none when they found no claude. Only
-        // the first of the two counts.
+        // the first of the two counts: with none, Try again looks for claude and gives the model
+        // the controls itself.
         let found = Observations {
             (services.liveSources, services.sessions.status == .claudeNotFound)
+        }
+        let lookAgain: @MainActor () async -> LiveModel.Sources? = { [weak services] in
+            await services?.findClaudeAgain()
         }
         liveAttach = Task { [live] in
             for await (sources, noClaude) in found {
@@ -742,7 +746,8 @@ public final class Shell {
                     return
                 }
                 if noClaude {
-                    live.attach(nil, skillsFolder: services.skillsSource)
+                    live.attach(
+                        nil, skillsFolder: services.skillsSource, lookAgain: lookAgain)
                     return
                 }
             }
@@ -1248,7 +1253,10 @@ public final class Shell {
             for await notice in notices { model?.versionNotice = notice }
         }
         let dialogs = dialogs
-        setup = SetupDialog(settings: model, atStart: setupAtStart) { dialogs.setup($0) }
+        setup = SetupDialog(
+            settings: model, atStart: setupAtStart,
+            seen: SetupSeen(folder: services.supportFolder)
+        ) { dialogs.setup($0) }
         releaseNotes.startWhatsNew(version: Self.appVersion, settings: store, dialogs: dialogs)
         dailyUpdate.start(settings: store, environment: DailyEnvironment(services)) {
             [weak self] in
@@ -1294,6 +1302,7 @@ public final class Shell {
                 GeneralApps.find(home: home, terminal: $0, exists: ProjectApps.fileExists)
             },
             loginItemProblem: { [weak services] in services?.loginItemProblem },
+            accountUsageProblem: { [weak services] in services?.poller?.problem },
             openLoginItems: { SystemLoginItem.openSystemSettings() },
             onPanelOpen: { [weak services] in services?.readLoginItemAgain() },
             appVersion: Self.appVersion,

@@ -87,24 +87,32 @@ package final class ReviewsStore {
     package private(set) var state: ReviewsState
     // True when this open took the state over from the Electron app.
     package let tookOver: Bool
+    // What you've typed and not sent, in a file for each PR (ReviewFiles).
+    package let files: ReviewFiles
     private let queue: SaveQueue<ReviewsState>
     // nil after the close.
     private var lock: FileLock?
 
-    private init(_ files: OpenedFiles) {
-        state = files.state
-        tookOver = files.takeOver
-        queue = SaveQueue(files.saver)
-        lock = files.lock
+    private init(_ opened: OpenedFiles, files: ReviewFiles) {
+        state = opened.state
+        tookOver = opened.takeOver
+        self.files = files
+        queue = SaveQueue(opened.saver)
+        lock = opened.lock
     }
 
     // Take the lock, read state.json and take it over when this is the first open. The file work
     // runs off the main actor. now is the start of the new work after a take-over. A test gives
-    // the steps of the safe write to hold, count or fail a save.
+    // the steps of the safe write to hold, count or fail a save, and the clock that a typed text
+    // waits on for its save.
     package static func open(
-        layout: ReviewsLayout, log: any StoreLog, now: Date = .now, steps: WriteSteps = .system
+        layout: ReviewsLayout, log: any StoreLog, now: Date = .now, steps: WriteSteps = .system,
+        clock: any Clock<Duration> = ContinuousClock()
     ) async throws(ReviewsStoreError) -> ReviewsStore {
-        let store = ReviewsStore(try await openFiles(layout, log: log, steps: steps))
+        let opened = try await openFiles(layout, log: log, steps: steps)
+        let files = ReviewFiles(
+            opened.reviews, layout: layout, log: log, steps: steps, clock: clock)
+        let store = ReviewsStore(opened, files: files)
         if store.tookOver {
             // The save runs at once, so a quit before the next change cannot leave an outbox of
             // the Electron app in the file. If it fails, the next open takes over again.
@@ -170,9 +178,10 @@ package final class ReviewsStore {
     package func close() -> Task<Void, Never> {
         guard let lock else { return Task {} }
         self.lock = nil
-        let saving = queue.task
+        let (saving, typed) = (queue.task, files.close())
         return Task {
             await saving?.value
+            await typed.value
             lock.release()
         }
     }
@@ -184,6 +193,7 @@ package final class ReviewsStore {
         let state: ReviewsState
         let saver: FileSaver
         let takeOver: Bool
+        let reviews: ReviewFiles.Opened
     }
 
     // The lock first, so no other copy reads or writes the files during the open. Then the read,
@@ -218,7 +228,8 @@ package final class ReviewsStore {
                 log.record(.defaulted(file: path, keys: opened.value.dropped))
             }
             return OpenedFiles(
-                lock: lock, state: opened.value.state, saver: saver, takeOver: takeOver)
+                lock: lock, state: opened.value.state, saver: saver, takeOver: takeOver,
+                reviews: ReviewFiles.read(layout, log: log))
         } catch {
             lock.release()
             throw error

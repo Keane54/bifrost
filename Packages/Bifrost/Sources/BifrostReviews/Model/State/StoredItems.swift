@@ -507,7 +507,8 @@ package struct PostedComment: Sendable, Equatable, StoredValue {
     }
 }
 
-// A draft review comment that a review round left, with its review, its place and its text.
+// A draft review comment that a review round of an older Bifrost left on GitHub, with its review,
+// its place and its text. This Bifrost makes none, and reads them for a draft that's still there.
 // File: an entry of drafts.
 package struct DraftRecord: Sendable, Equatable, StoredValue {
     package var reviewID: NodeID

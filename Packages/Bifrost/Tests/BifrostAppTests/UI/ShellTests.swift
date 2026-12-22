@@ -380,6 +380,11 @@ private struct FakeLogin: CommandRunner {
     }
 }
 
+// A Keychain read that the user refuses. It runs no program.
+private struct RefusedLogin: CommandRunner {
+    func run(_ command: Command) async -> ExecResult { ExecResult(.exited(51)) }
+}
+
 // The account usage answer: 10% of the 5-hour window and 95.4% of the 7-day window.
 private struct AccountAnswer: UsageFetcher {
     static let body = Data(
@@ -641,6 +646,24 @@ struct ShellTests {
             model.links.onPanelOpen()
             #expect(model.links.loginItemProblem() == nil)
             #expect(store.settings.startAtLogin)
+        }
+    }
+
+    // A refused Keychain read stops the polls of account usage, and Settings says so until the
+    // setting goes off.
+    @Test func aRefusedKeychainReadReachesTheSettingsLink() async throws {
+        let poller = AccountPoller(
+            runner: RefusedLogin(), fetcher: AccountAnswer(), clock: ManualClock(), now: Date.init,
+            log: Recorder<AccountUsageEvent>())
+        try await withShell(poller: poller) { scope in
+            await scope.services.start()
+            let store = try #require(scope.services.settings)
+            let links = scope.shell.settingsLinks()
+            #expect(links.accountUsageProblem() == nil)
+            try await store.edit { $0.accountUsage = true }
+            #expect(await waitUntil { links.accountUsageProblem() == .notAllowed })
+            try await store.edit { $0.accountUsage = false }
+            #expect(await waitUntil { links.accountUsageProblem() == nil })
         }
     }
 
@@ -936,6 +959,10 @@ struct ShellTests {
             await scope.services.start()
             await waitUntil { scope.shell.dialogs.isOpen }
             #expect(scope.shell.dialogs.isOpen)
+            // The note that it has shown is in the support folder.
+            await scope.shell.setup?.noting?.value
+            let note = scope.services.supportFolder.appending(path: SetupSeen.fileName)
+            #expect(FileManager.default.fileExists(atPath: note.path(percentEncoded: false)))
         }
     }
 
@@ -950,6 +977,38 @@ struct ShellTests {
             #expect(live.skillsStatus?.skills.count == 8)
             let found = await scope.shell.runPluginAction(.install, skills: false)
             #expect(found == "claude was not found.")
+        }
+    }
+
+    // Claude Code comes while Bifrost runs. Try again does the rest of the start: the session list
+    // loads, the action runner is there and Reviews starts, with no restart. Two presses at once
+    // look one time and start one set of services.
+    @Test func tryAgainFinishesTheStartOnceClaudeIsThere() async throws {
+        try await withShell(noClaude: true) { scope in
+            let (services, live) = (scope.services, scope.shell.live)
+            await services.start()
+            await waitUntil { live.skillsStatus?.skills.isEmpty == false }
+            await live.press(.retry, .live, confirm: nil)
+            #expect(live.status?.error == LiveTexts.claudeStillNotFound)
+            #expect(live.skillsStatus?.error == LiveTexts.claudeStillNotFound)
+            #expect(live.skillsStatus?.skills.count == 8)
+            #expect(services.sessions.status == .claudeNotFound)
+
+            try FileManager.default.createSymbolicLink(
+                atPath: scope.fake.folder.appending("home/claude"),
+                withDestinationPath: scope.fake.claude)
+            async let first: Void = live.press(.retry, .live, confirm: nil)
+            async let second: Void = live.press(.retry, .skills, confirm: nil)
+            _ = await (first, second)
+            #expect(services.liveSources != nil)
+            #expect(live.status?.error != LiveTexts.claudeStillNotFound)
+            #expect(await waitUntil { services.sessions.loaded })
+            #expect(services.sessions.rows.count == 2)
+            #expect(await waitUntil { scope.shell.runner != nil })
+            #expect(services.reviews != nil)
+            let registry = try #require(services.registry)
+            _ = await services.findClaudeAgain()
+            #expect(services.registry === registry)
         }
     }
 
@@ -1453,7 +1512,7 @@ struct ShellTests {
             #expect(pick.module == "ideas")
             let heimdall = try #require(shell.heimdall)
             #expect(!heimdall.picker.connected())
-            #expect(await heimdall.picker.channels() == .failure(.notConnected))
+            #expect(await heimdall.picker.channels("ideas") == .failure(.notConnected))
             #expect(shell.layout.layout.frame(of: .settings) == nil)
             heimdall.picker.openSettings()
             #expect(shell.layout.layout.frame(of: .settings) != nil)

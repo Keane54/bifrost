@@ -129,6 +129,12 @@ function Problem({
           detail="You can allow it in Settings > Modules."
         />
       )
+    // The user has to choose again, or Slack has taken the channel away, so a retry gets the same
+    // answer and the select above has the channels that are left.
+    case 'channel-not-chosen':
+      return <ErrorLine>You haven't chosen this channel for this module.</ErrorLine>
+    case 'channel-not-readable':
+      return <ErrorLine>This channel is no longer accessible.</ErrorLine>
     default:
       return (
         <Stack align="leading">

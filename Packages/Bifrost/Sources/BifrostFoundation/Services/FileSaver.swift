@@ -77,6 +77,16 @@ package final class FileSaver: Sendable {
         step = Mutex(copy.map { .copyFirst($0, logged: unreadable, failed: false) } ?? .save)
     }
 
+    // The saver of a file that the caller has read by itself, or that isn't there yet. It makes no
+    // copy before the first save.
+    package static func new(
+        _ file: URL, what: String, steps: WriteSteps = .system, log: any StoreLog
+    ) -> FileSaver {
+        FileSaver(
+            path: file.path(percentEncoded: false), what: what, copy: nil, unreadable: false,
+            maxBytes: nil, form: .pretty, steps: steps, log: log)
+    }
+
     // Read and decode a store file off the main actor (see openNow).
     @concurrent package static func open<Value: Decodable & Sendable>(
         _ file: URL, default fallback: Value, what: String, maxBytes: Int? = nil,

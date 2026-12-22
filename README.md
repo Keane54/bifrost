@@ -65,7 +65,7 @@ resize, snap and stack them, then save the layout by name.
 1. Download [Bifrost for Apple silicon][dmg] from the
    [latest release](https://github.com/Keane54/bifrost/releases).
 2. Open the DMG and drag Bifrost to Applications.
-3. Open Bifrost. The setup dialog walks you through the rest.
+3. Open Bifrost. A panel offers the optional features, and you can change them later in Settings.
 
 Bifrost updates itself after that, and you can turn automatic checks off in Settings > Updates. If
 you used the Electron version, it updates to this one by itself and keeps your layouts and

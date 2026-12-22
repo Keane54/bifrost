@@ -543,12 +543,12 @@ package final class ReviewsParts {
         opens += 1
         let number = opens
         phase = .opening(number)
-        let (layout, storeLog, steps, time) = (layout, storeLog, steps, now())
+        let (layout, storeLog, steps, time, clock) = (layout, storeLog, steps, now(), clock)
         lifecycle.add { [weak self] in
             let result: Result<ReviewsStore, ReviewsStoreError>
             do throws(ReviewsStoreError) {
                 let store = try await ReviewsStore.open(
-                    layout: layout, log: storeLog, now: time, steps: steps)
+                    layout: layout, log: storeLog, now: time, steps: steps, clock: clock)
                 result = .success(store)
             } catch {
                 result = .failure(error)
@@ -579,13 +579,14 @@ package final class ReviewsParts {
             readConsents(store)
             let setup = makeSetup(store, watcher: watcher)
             let client = client
+            let seen = repos.map { SeenCommits(git: $0.git) }
+            seen?.tidy { [files = store.files] in files.mayHold($0) }
             let writes = ReviewWrites(
-                clock: clock, polls: { [weak watcher] in watcher?.polls ?? PollCount() },
+                files: store.files, clock: clock,
                 progressEnded: { [weak watcher] in watcher?.refreshTimes() },
-                ownReviews: { [weak watcher] pr in
-                    guard let viewer = watcher?.answer?.viewer else { return nil }
-                    return try? await DraftQueries.ownReviews(pr, viewer: viewer, on: client)
-                }, now: now)
+                ownReviews: { pr, login in
+                    try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
+                }, seen: seen, now: now)
             let approver = ApproveFlow(
                 store: store, github: client, writes: writes,
                 viewer: { [weak watcher] in watcher?.answer?.viewer },
@@ -612,12 +613,14 @@ package final class ReviewsParts {
                         makeRounds(store, setup: $0, watcher: watcher, writes: writes)
                     },
                     approver: approver, merger: merger, writes: writes))
-            // After each good poll, also check any unsure Comment against your own reviews, as
-            // no poll can show a comment. This wraps whatever the setup and the rounds hooked up.
+            // After each good poll, also check any unsettled review against your own reviews, as no
+            // poll can show a comment, and tidy what's saved of PRs that have been gone for long.
+            // This wraps whatever the setup and the rounds hooked up.
             let answered = watcher.answered
-            watcher.answered = { [weak writes] answer in
+            watcher.answered = { [weak writes, files = store.files, now] answer in
                 answered(answer)
-                writes?.checkComments()
+                writes?.checkReviews()
+                files.tidy(now: now(), isGone: answer.isGone)
             }
             settleConsents(store)
         case .failure(let failure):
@@ -634,7 +637,7 @@ package final class ReviewsParts {
         guard let open else { return nil }
         let watcher = open.watcher
         return DraftFlow(
-            store: open.store, github: client, approver: open.approver, writes: open.writes,
+            store: open.store, github: client,
             viewer: { [weak watcher] in watcher?.answer?.viewer },
             ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
     }
@@ -670,7 +673,7 @@ package final class ReviewsParts {
             lacksWorkflowScope: { [weak watcher] in watcher?.lacksWorkflowScope ?? false },
             board: {
                 guard let board else { return .none }
-                return BoardFacts(name: board.name) { board.canEdit($0) }
+                return BoardFacts(name: board.name, wait: board.wait) { board.canEdit($0) }
             },
             patch: { await held.patch($0, pr: pr) },
             resolved: { [weak rounds] in rounds?.resolvedThreads(pr) ?? [] },

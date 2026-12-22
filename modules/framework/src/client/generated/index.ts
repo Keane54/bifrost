@@ -37,6 +37,7 @@ export const refusalCodes = [
   'no-sample-data',
   'slack-not-connected',
   'channel-not-chosen',
+  'channel-not-readable',
 ] as const
 
 /**

@@ -16,6 +16,8 @@ package final class FakeTicketBoard: TicketBoard {
     package var fields = Set(TicketField.allCases)
     // The texts of each ticket by key. A key with none fails its prepare.
     package var texts: [String: TicketTexts] = [:]
+    // Why no prepare can run for now, whatever its texts are.
+    package var wait: TicketWait?
     // The answer of each apply. nil fails it.
     package var write: TicketWrite? = .written
     // The field's text on the board, by key. An apply of a key that has one acts as the real job
@@ -38,10 +40,11 @@ package final class FakeTicketBoard: TicketBoard {
         name != nil && fields.contains(field)
     }
 
-    package func prepare(key: String, field: TicketField, change: String) async -> TicketTexts? {
+    package func prepare(key: String, field: TicketField, change: String) async -> TicketRead {
         calls.append(.prepare(key: key, field: field, change: change))
         await job()
-        return texts[key]
+        if wait != nil { return .later }
+        return texts[key].map(TicketRead.texts) ?? .failed
     }
 
     package func apply(key: String, field: TicketField, expected: String, new: String) async

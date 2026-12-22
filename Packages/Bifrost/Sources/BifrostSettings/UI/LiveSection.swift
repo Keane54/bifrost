@@ -187,11 +187,16 @@ struct PluginBlock: View {
 }
 
 // The changes of Install, as a numbered list.
-struct StepList: View {
+package struct StepList: View {
     let steps: [String]
     let style: PanelStyle
 
-    var body: some View {
+    package init(steps: [String], style: PanelStyle) {
+        self.steps = steps
+        self.style = style
+    }
+
+    package var body: some View {
         VStack(alignment: .leading, spacing: style.points(4)) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                 HStack(alignment: .firstTextBaseline, spacing: style.points(6)) {
