@@ -40,9 +40,9 @@ hasn't got it, so don't declare it, cast to it or write a stand-in. When the ans
 3. `pnpm exec bifrost-module build --json` gives what the build found as data, each with a code and
    what to do about it in `remedies`.
 
-`pnpm exec bifrost-module analyze` shows what's in the bundle if it gets too big.
-`bifrost-module dev` never exits, so leave it to the person. Don't edit `dist`, which each build
-writes again.
+`pnpm exec bifrost-module inspect project --check` says what the module asks for and what to fix
+first, and `pnpm exec bifrost-module analyze` shows what's in a bundle that's too big. Leave
+`bifrost-module dev` to the person, as it never exits. Don't edit `dist`, which each build writes.
 
 ## What's easy to get wrong
 

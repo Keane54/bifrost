@@ -39,7 +39,11 @@ export interface Answer {
 
 const command = 'bifrost-module inspect'
 
-export function answer(asked: Inspect, knowledge: Knowledge, root: string): Answer {
+export function answer(
+  asked: Exclude<Inspect, { form: 'project' }>,
+  knowledge: Knowledge,
+  root: string,
+): Answer {
   switch (asked.form) {
     case 'overview':
       return overview(knowledge)
@@ -68,7 +72,7 @@ function withoutUnread(answer: Answer, { unreadRecipes }: Knowledge): Answer {
   return { ...answer, fields, text }
 }
 
-function reply(
+export function reply(
   outcome: string,
   code: 0 | 1,
   { sdk }: Knowledge,
@@ -440,6 +444,7 @@ function overview(knowledge: Knowledge): Answer {
     ['inspect guide', 'how to go about something, such as testing or releasing'],
     ['inspect recipe', 'working examples to build on'],
     ['inspect <BF code>', 'what a build said, by its code or the sentence itself'],
+    ['inspect project', 'what this module asks for, and with --check what to fix'],
   ]
   const text = [
     `Bifrost module ${version(knowledge)}, framework ${sdk.framework}${from}`,

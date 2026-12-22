@@ -79,6 +79,7 @@ export const commands: readonly CommandInfo[] = [
     options: [
       { name: '--full', says: 'Shows everything about the one you named.' },
       { name: '--all', says: 'Shows every match for find, not only the first five.' },
+      { name: '--check', says: "Checks the module's code too, for project." },
       json,
     ],
     more: [
@@ -88,6 +89,7 @@ export const commands: readonly CommandInfo[] = [
         ['list [<kind>]', 'Lists every entry of a kind, such as hook.'],
         ['guide [<name>]', 'Lists the guides, or prints one.'],
         ['recipe [<name> [<file>]]', 'Shows the recipes, one recipe or one of its files.'],
+        ['project', 'Says what this module asks for and needs, and with --check what to fix.'],
       ]),
       "It works in any folder, and in a module's it also says what the module is missing.",
     ].join('\n\n'),
@@ -156,6 +158,7 @@ export type Inspect =
       readonly recipe: string | undefined
       readonly file: string | undefined
     }
+  | { readonly form: 'project'; readonly check: boolean }
 
 export type Command =
   | {
@@ -247,9 +250,9 @@ function parseTest(args: readonly string[]): Command | undefined {
   return options.some(swaps) ? undefined : { name: 'test', json: false, args }
 }
 
-// inspect takes a name, or find, list, guide or recipe with what goes after it, or nothing. search
-// is find, as are words with none of those in front, since that's what people type. --full only
-// goes with a name and --all only with a search.
+// inspect takes a name, or project, or find, list, guide or recipe with what goes after it, or
+// nothing. search is find, as are words with none of those in front, since that's what people type.
+// --full only goes with a name, --all only with a search and --check only with project.
 function inspectOf(
   given: readonly string[],
   flags: ReadonlyMap<string, string>,
@@ -257,6 +260,7 @@ function inspectOf(
   const [first, ...rest] = given.map(each => each.trim()).filter(each => each !== '')
   const full = flags.has('--full')
   const all = flags.has('--all')
+  const check = flags.has('--check')
   const asked = ((): Inspect | undefined => {
     if (first === 'find' || first === 'search')
       return rest.length > 0 ? { form: 'find', words: rest, all } : undefined
@@ -265,12 +269,14 @@ function inspectOf(
     if (first === 'recipe') {
       return rest.length < 3 ? { form: 'recipe', recipe: rest[0], file: rest[1] } : undefined
     }
+    if (first === 'project' && rest.length === 0) return { form: 'project', check }
     if (first === undefined) return { form: 'overview' }
     if (rest.length > 0) return { form: 'find', words: [first, ...rest], all }
     return { form: 'entry', name: first, full }
   })()
   if (asked === undefined) return undefined
   if ((full && asked.form !== 'entry') || (all && asked.form !== 'find')) return undefined
+  if (check && asked.form !== 'project') return undefined
   return { name: 'inspect', json: flags.has('--json'), asked }
 }
 

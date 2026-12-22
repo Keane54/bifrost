@@ -64,10 +64,11 @@ describe('theParserTakesEveryFlagTheHelpListsAndNoOther', () => {
       }
       const value = values[flag] ?? []
       assert.equal(option.value !== undefined, value.length > 0, `${flag}'s value`)
-      // inspect takes --all only with find.
-      if (flag === '--all') {
+      // inspect takes --all only with find and --check only with project.
+      const only = { '--all': ['find', 'a'], '--check': ['project'] }[flag as string]
+      if (only !== undefined) {
         assert.equal(parse([command.name, ...base, flag]), undefined)
-        assert.ok(parse([command.name, 'find', 'a', flag]) !== undefined)
+        assert.ok(parse([command.name, ...only, flag]) !== undefined)
         continue
       }
       // fix takes one of --dry-run and --apply, and --plan only with --apply.
@@ -144,13 +145,14 @@ Anything after test goes to Vitest, such as a file's name, -t <name> or --watch.
   )
   assert.equal(
     helpFor(inspect),
-    `Usage: bifrost-module inspect [<name>] [--full] [--all] [--json]
+    `Usage: bifrost-module inspect [<name>] [--full] [--all] [--check] [--json]
 
 Looks up a call, a hook, a block or anything else the SDK has.
 
-  --full   Shows everything about the one you named.
-  --all    Shows every match for find, not only the first five.
-  --json   Prints the result as JSON.
+  --full    Shows everything about the one you named.
+  --all     Shows every match for find, not only the first five.
+  --check   Checks the module's code too, for project.
+  --json    Prints the result as JSON.
 
 Without a name it says what the SDK has. Instead of a name it also takes:
 
@@ -158,6 +160,7 @@ Without a name it says what the SDK has. Instead of a name it also takes:
   list [<kind>]              Lists every entry of a kind, such as hook.
   guide [<name>]             Lists the guides, or prints one.
   recipe [<name> [<file>]]   Shows the recipes, one recipe or one of its files.
+  project                    Says what this module asks for and needs, and with --check what to fix.
 
 It works in any folder, and in a module's it also says what the module is missing.`,
   )
@@ -179,6 +182,12 @@ describe('inspectTakesANameOrOneOfItsOwnForms', () => {
     { args: ['', '--full'], asked: undefined },
     { args: ['list'], asked: { form: 'list', kind: undefined } },
     { args: ['recipe', 'a', 'b'], asked: { form: 'recipe', recipe: 'a', file: 'b' } },
+    { args: ['project'], asked: { form: 'project', check: false } },
+    { args: ['project', '--check'], asked: { form: 'project', check: true } },
+    {
+      args: ['project', 'board'],
+      asked: { form: 'find', words: ['project', 'board'], all: false },
+    },
   ])('$args', ({ args, asked }) => {
     const command = asked && { name: 'inspect', json: false, asked }
     assert.deepEqual(parse(['inspect', ...args]), command)
@@ -191,6 +200,8 @@ describe('inspectTakesANameOrOneOfItsOwnForms', () => {
     ['a', 'b', '--full'],
     ['list', 'a', 'b'],
     ['recipe', 'a', 'b', 'c'],
+    ['useSlack', '--check'],
+    ['project', '--full'],
     ['--full'],
   ])('and not %s %s', (...args) => {
     assert.equal(parse(['inspect', ...args]), undefined)

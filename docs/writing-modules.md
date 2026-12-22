@@ -47,6 +47,7 @@ The guides say how to do something, and leave each hook, block, call, limit and 
 - `inspect useStorage` shows one thing in full: what it needs, its limits and how it can fail.
 - `inspect BF-CAP-001` explains a code the build gave, and so does the line it printed, in quotes.
 - `inspect recipe` lists working modules to copy from.
+- `inspect project --check` says what your module asks for and what to fix first.
 
 [`behaviour/modules.md`](behaviour/modules.md) has every rule Bifrost keeps, in full, if you want to
 know how its side works. To change the framework itself, see

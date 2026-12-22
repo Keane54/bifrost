@@ -137,6 +137,12 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   either way. It works offline and in any folder, changes nothing, runs none of the module's code
   and loads neither TypeScript, Vite nor Vitest.
 
+- `bifrost-module inspect project` says what this module declares, which Bifrost it needs and what
+  set that, from the manifest alone. With `--check` it runs the build's type check as well, the only
+  time inspect loads TypeScript, and picks the one thing to fix first. It exits 1 when something
+  would stop a build. It writes nothing and leaves the bundle to `build`, whose `--json` has
+  everything.
+
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
 diff. Each finding reads `<file>:<line>:<column> - <code>: <message>`, with what to do about it
 indented underneath, and Bifrost's own checks have stable codes, such as BF-CAP-001 for a call the

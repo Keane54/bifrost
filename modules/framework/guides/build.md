@@ -15,6 +15,16 @@ pnpm exec bifrost-module inspect BF-CAP-001
 
 A `TS` code is TypeScript's own, and any other that doesn't start with BF- comes from the bundler.
 
+With more than one, `inspect project` picks where to start:
+
+```sh
+pnpm exec bifrost-module inspect project --check
+```
+
+It says what the module asks for and which Bifrost it needs, runs the build's type check without
+building anything, and shows the one thing to fix first. Without `--check` it only reads the
+manifest, so it can't tell you whether the code is right.
+
 ## The codes
 
 <!-- codes -->
