@@ -256,13 +256,15 @@ struct SourceLinkBlockTests {
     }
 
     // In sample mode a press opens nothing and asks nothing: it only writes its line in the
-    // Event log, naming the host. A Slack message needs a channel the sample file lists.
+    // Event log, naming the host. A Slack message needs a channel the sample file lists, and one
+    // that could be chosen, so a direct message in the file has its link off.
     @Test func aSampleModePressOnlyLogs() async throws {
         let rig = try HubRig(afterCode: FakeModuleHost.lines([linksLine]))
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
         let sample =
-            #"{"version":1,"calls":{"slack.channels":[{"id":"C0123ABCD","name":"general"}]}}"#
+            #"{"version":1,"calls":{"slack.channels":[{"id":"C0123ABCD","name":"general"},"#
+            + #"{"id":"D0123ABCD","name":"direct"}]}}"#
         let folder = try rig.linksModule(hosts: ["example.com"], slackRead: true, sample: sample)
         #expect(try await rig.loadAllowing(folder) == nil)
         // The Allow of slack-read with no channels chosen puts the picker up, which the user
@@ -284,8 +286,13 @@ struct SourceLinkBlockTests {
             channel: "C0123ABCD", ts: "1733740000.000100", thread: nil)
         let elsewhere = SourceLinkTarget.slack(
             channel: "C0FFFFFFF", ts: "1733740000.000100", thread: nil)
-        #expect(!hub.canOpenLink(elsewhere, from: "ideas"))
-        hub.openLink(elsewhere, from: "ideas")
+        let direct = SourceLinkTarget.slack(
+            channel: "D0123ABCD", ts: "1733740000.000100", thread: nil)
+        #expect(hub.canOpenLink(message, from: "ideas"))
+        for target in [elsewhere, direct] {
+            #expect(!hub.canOpenLink(target, from: "ideas"))
+            hub.openLink(target, from: "ideas")
+        }
         hub.openLink(message, from: "ideas")
         #expect(
             await waitUntil {

@@ -1437,10 +1437,12 @@ Slack asked Bifrost to slow down." at most once a minute for each method.
   what the reader held for it goes at once: its messages, its threads, its name and who wrote there.
   A refusal is any code but the ones for Slack being down, slow or busy, or for a sign-in or a page
   cursor that's run out, so a code Bifrost doesn't know counts as one. `thread_not_found` only takes
-  its own thread.
+  its own thread, whichever page of it Slack was asked for.
 - The same goes when `conversations.info` says a channel isn't public or that Slack doesn't have it,
   and then a read of it is `call-failed` with no request to Slack for as long as that answer is
-  kept, an hour at most, or until the picker's list has the channel as public again.
+  kept, an hour at most, or until the picker's list has the channel as public again. A list that was
+  already on its way when Slack said so doesn't count. The Event log says why the channel went quiet,
+  once until Slack says it's public again.
 - A module can have at most 20 fetches waiting.
 
 What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the
@@ -1501,6 +1503,8 @@ verifier, a state or anything Slack wrote:
 | The keychain stopped a Disconnect | Slack: couldn't disconnect, the keychain didn't open. |
 | A callback Bifrost didn't start, once a minute at most | Slack: a sign-in link Bifrost didn't start was ignored. |
 | Slack failed a call, once a minute for each method and code | Slack: \<method\> failed (\<code\>). |
+| A lookup says a chosen channel isn't public, or that Slack doesn't have it | Slack: stopped reading a channel, as it isn't public any more. |
+| A lookup of a chosen channel leaves out `is_private` or `is_mpim` | Slack: stopped reading a channel, as Slack didn't say if it's public. |
 | Slack asked Bifrost to wait, once a minute for each method | Slack: \<method\> is waiting \<n\> s, as Slack asked Bifrost to slow down. |
 | The Release app's sign-in went to the login keychain, once a launch | Slack: the keychain wouldn't keep Bifrost's sign-in in its own item, so it's in your login keychain instead. |
 

@@ -64,7 +64,7 @@ struct SlackEligibilityTests {
             let expected = row.taken ? SlackChannel(id: row.id, name: "team-chat") : nil
             let listed = try SlackReads.channels(body(SlackFixtures.list([object]))).get()
             #expect(listed.channels == [expected].compactMap(\.self), "\(row.name)")
-            let found = try SlackReads.channel(body(SlackFixtures.info(object))).get()
+            let found = try SlackReads.channel(body(SlackFixtures.info(object))).get().channel
             #expect(found == expected, "\(row.name)")
         }
     }

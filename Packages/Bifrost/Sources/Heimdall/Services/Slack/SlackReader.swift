@@ -135,6 +135,11 @@ package actor SlackReader {
             "Slack: \(method.rawValue) is waiting \(whole) s, as Slack asked Bifrost to slow down."
     }
 
+    // Why a chosen channel has gone quiet, with no name or id in either.
+    static let goneLine = "Slack: stopped reading a channel, as it isn't public any more."
+    static let unsaidLine =
+        "Slack: stopped reading a channel, as Slack didn't say if it's public."
+
     // Why a channel the user expects isn't in the picker, as a count with no names or ids. The
     // list is kept 10 minutes, so this goes out no more often than that.
     static func unprovenLine(_ count: Int) -> String {
@@ -241,6 +246,8 @@ package actor SlackReader {
     // A channel's name, nil for one that isn't a public channel any more.
     private var names: [String: Known<SlackChannel?>] = [:]
     private var list: Known<[SlackChannel]>?
+    // The channels whose line has gone out since a lookup stopped their reads.
+    private var saidGone: Set<String> = []
     // Every user a message held for each module names, worked out again after a change.
     private var seenUsers: [String: Set<String>] = [:]
     // How many times each module has stopped, and left each channel, so an ask that was checked
@@ -545,6 +552,7 @@ package actor SlackReader {
         threads = [:]
         users = [:]
         names = [:]
+        saidGone = []
         list = nil
         seenUsers = [:]
         queued = [:]
@@ -763,11 +771,13 @@ package actor SlackReader {
             readReplies(data, fetch, askers, first: cursor == nil, left: left)
         case (.info(let id), _):
             switch SlackReads.channel(data) {
-            case .success(let channel) where channel?.id == id:
-                names[id] = Known(value: channel, at: elapsed())
+            case .success(let read) where read.channel?.id == id:
+                names[id] = Known(value: read.channel, at: elapsed())
+                saidGone.remove(id)
                 land(fetch.id, .landed)
-            case .success:
-                foundPrivate(id, fetch)
+            case .success(let read):
+                // An answer about some other channel says nothing of this one either.
+                foundPrivate(id, fetch, unproven: read.unproven || read.channel != nil)
             case .failure(let problem):
                 failed(fetch, problem)
             }
@@ -788,7 +798,7 @@ package actor SlackReader {
     private func failed(_ fetch: Fetch, _ problem: SlackProblem) {
         switch (problem, fetch.key) {
         case (.slack("channel_not_found"), .info(let id)):
-            foundPrivate(id, fetch)
+            foundPrivate(id, fetch, unproven: false)
         case (.slack("user_not_found"), .user(let id)):
             keepUser(id, nil, fetch)
         default:
@@ -811,10 +821,12 @@ package actor SlackReader {
         }
     }
 
-    // A lookup has said the channel isn't public, or that Slack doesn't have it, so it has no
-    // name and nothing of it is kept.
-    private func foundPrivate(_ channel: String, _ fetch: Fetch) {
+    // A lookup has said the channel isn't public, or that Slack doesn't have it, or left out what
+    // would prove it, so it has no name and nothing of it is kept. Its reads are refused with no
+    // request from here on, so the Event log says why, once until Slack says it's public again.
+    private func foundPrivate(_ channel: String, _ fetch: Fetch, unproven: Bool) {
         names[channel] = Known(value: nil, at: elapsed())
+        if saidGone.insert(channel).inserted { log(unproven ? Self.unsaidLine : Self.goneLine) }
         if dropHeld(channel, because: nil) { onUpdate?([channel]) }
         land(fetch.id, .landed)
     }
@@ -827,6 +839,9 @@ package actor SlackReader {
         case .thread where problem == .slack("thread_not_found"):
             let held = threads[fetch.key]?.cache.isEmpty == false
             threads[fetch.key]?.empty()
+            // Whichever page it was, the thread's asks get this until it's due again, as a module
+            // that asks on every update would otherwise have it read from the start each time.
+            threads[fetch.key]?.failure = Known(value: problem, at: elapsed())
             seenUsers = [:]
             return held
         case .channel(let channel), .thread(let channel, _):
@@ -973,6 +988,7 @@ package actor SlackReader {
 
     // The channel list, a page at a time on the list's own budget, all of it or nothing.
     private func readList(_ fetch: Fetch, _ budget: SlackBudget) async {
+        let began = elapsed()
         var found: [SlackChannel] = []
         var ids = Set<String>()
         var unproven = 0
@@ -1011,9 +1027,16 @@ package actor SlackReader {
             if cursor == nil { break }
         }
         if unproven > 0 { log(Self.unprovenLine(unproven)) }
+        // Slack can take minutes to give the whole list, so a lookup made meanwhile is the newer
+        // word on its channel, and one that said it isn't public keeps it out of the list as well.
         let at = elapsed()
+        let newer = names.filter { $0.value.at >= began }
+        found.removeAll { newer[$0.id].map { $0.value == nil } == true }
         list = Known(value: found, at: at)
-        for channel in found { names[channel.id] = Known(value: channel, at: at) }
+        for channel in found {
+            saidGone.remove(channel.id)
+            if newer[channel.id] == nil { names[channel.id] = Known(value: channel, at: at) }
+        }
         land(fetch.id, .landed)
         startSweeper(restart: false)
     }

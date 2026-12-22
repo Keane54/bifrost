@@ -670,7 +670,7 @@ struct SlackReaderTests {
         #expect(names == .success([general]))
         #expect(await bed.reader.names([other], for: module) == .success([]))
         #expect(bed.calls(.conversationsInfo).count == 1)
-        #expect(bed.lines.values.isEmpty)
+        #expect(bed.lines.values == [SlackReader.goneLine])
     }
 
     // A user named by a message held is looked up once an hour, and anyone else isn't looked up.
@@ -962,6 +962,125 @@ struct SlackReaderTests {
             #expect(await bed.history() == .failure(.slack(code)))
             #expect(bed.calls().count == 1)
         }
+    }
+
+    // Slack can give a thread's first page and then say it doesn't have the thread. The module
+    // hears so once, and its asks get that answer until the read is due again, so one that asks on
+    // every update doesn't have Bifrost read the thread from the start over and over.
+    @Test func aThreadThatGoesPartWayIsntReadAgainOnTheUpdate() async {
+        let bed = await Bed()
+        let parent = SlackFixtures.message(2, replies: 30)
+        bed.web.answer(.conversationsHistory, SlackFixtures.page([parent]))
+        let first = SlackFixtures.page(
+            [parent, SlackFixtures.message(3, thread: SlackFixtures.ts(2))], more: "dGhyZWFkMQ==")
+        let gone = SlackFixtures.failure("thread_not_found")
+        bed.web.answer(.conversationsReplies, first, gone, first, gone)
+        func thread() async -> Result<SlackPage, SlackProblem> {
+            await bed.reader.thread(channel, ts: SlackFixtures.ts(2), for: module)
+        }
+        _ = await bed.history()
+        #expect(page(await thread())?.pending == true)
+        let updates = bed.updates.values.count
+        bed.clock.advance(by: .seconds(60))
+        await eventually("the update") { bed.updates.values.count == updates + 1 }
+        await bed.settled()
+        #expect(await thread() == .failure(.slack("thread_not_found")))
+        bed.clock.advance(by: .seconds(59))
+        #expect(await thread() == .failure(.slack("thread_not_found")))
+        #expect(bed.calls(.conversationsReplies).count == 2)
+        #expect(await bed.reader.cachedCount(channel) == 1)
+    }
+
+    // A cursor Slack won't take any more is about the page and not the channel, so the messages
+    // stay with the gap in them, and the ask the update wakes is answered from memory.
+    @Test func aCursorThatRanOutKeepsTheMessages() async {
+        let bed = await Bed(budget: .ownApp)
+        bed.web.answer(
+            .conversationsHistory, newest(5, from: 5),
+            newest(5, from: 100, more: "Y3Vyc29yMQ=="), SlackFixtures.failure("invalid_cursor"))
+        _ = await bed.history()
+        bed.clock.advance(by: .seconds(10))
+        #expect(page(await bed.history())?.pending == true)
+        let updates = bed.updates.values.count
+        bed.clock.advance(by: .seconds(2))
+        await eventually("the update") { bed.updates.values.count == updates + 1 }
+        await bed.settled()
+        let answer = page(await bed.history())
+        #expect(numbers(answer) == [100, 99, 98, 97, 96, 5, 4, 3, 2, 1])
+        #expect(answer?.pending == false)
+        #expect(bed.calls().count == 3)
+        #expect(
+            bed.lines.values == ["Slack: conversations.history failed (invalid_cursor)."])
+    }
+
+    // What Slack says of a channel it doesn't call public, and the line that goes with it.
+    enum Gone: CaseIterable {
+        case isPrivate, unsaid, missing
+
+        var reply: SlackReply {
+            var object = SlackFixtures.channelObject(
+                SlackFixtures.channel, name: "general", isPrivate: self == .isPrivate)
+            if self == .unsaid { object["is_private"] = nil }
+            return self == .missing
+                ? SlackFixtures.failure("channel_not_found") : SlackFixtures.info(object)
+        }
+
+        var line: String {
+            self == .unsaid
+                ? "Slack: stopped reading a channel, as Slack didn't say if it's public."
+                : "Slack: stopped reading a channel, as it isn't public any more."
+        }
+    }
+
+    // A chosen channel that a lookup stops the reads of says why in the Event log, once however
+    // often it's read or looked up again, with no name or id, and again only if Slack has called
+    // it public in between.
+    @Test(arguments: Gone.allCases)
+    func aChannelThatGoesQuietSaysSoOnce(gone: Gone) async {
+        let bed = await Bed()
+        let general = SlackChannel(id: channel, name: "general")
+        let shown = SlackFixtures.info(SlackFixtures.channelObject(channel, name: "general"))
+        bed.web.answer(.conversationsInfo, gone.reply, gone.reply, shown, gone.reply)
+        for asked in 1...2 {
+            #expect(await bed.reader.names([channel], for: module) == .success([]))
+            for _ in 0..<3 {
+                #expect(await bed.history() == .failure(.slack("not_public")))
+            }
+            #expect(bed.calls(.conversationsInfo).count == asked)
+            #expect(bed.lines.values == [gone.line])
+            bed.clock.advance(by: .seconds(3_600))
+        }
+        #expect(await bed.reader.names([channel], for: module) == .success([general]))
+        bed.clock.advance(by: .seconds(3_600))
+        #expect(await bed.reader.names([channel], for: module) == .success([]))
+        #expect(bed.lines.values == [gone.line, gone.line])
+        #expect(bed.calls().isEmpty)
+    }
+
+    // The picker's list can take minutes, so a lookup made while it was on its way knows better:
+    // a channel it found private stays out of the list and unread when the list lands.
+    @Test func aListDoesntUndoANewerLookup() async {
+        let bed = await Bed()
+        bed.web.always(.conversationsHistory, newest(1, from: 1))
+        bed.web.answer(
+            .conversationsList,
+            SlackFixtures.list([
+                SlackFixtures.channelObject(channel, name: "general"),
+                SlackFixtures.channelObject(other, name: "random"),
+            ]))
+        bed.web.answer(.conversationsInfo, Gone.isPrivate.reply)
+        let gate = TestGate()
+        defer { gate.openAll() }
+        bed.web.hold(.conversationsList, at: gate)
+        let listing = Task { await bed.reader.publicChannels() }
+        #expect(await gate.waitUntilHolding(1))
+        #expect(await bed.reader.names([channel], for: module) == .success([]))
+        gate.openAll()
+        let random = SlackChannel(id: other, name: "random")
+        #expect(await ended(listing) == .success([random]))
+        #expect(await bed.history() == .failure(.slack("not_public")))
+        #expect(await bed.reader.names([channel, other], for: module) == .success([random]))
+        #expect(bed.calls().isEmpty)
     }
 
     // A lookup that says a channel isn't public drops what the reader held for it, and a read of
