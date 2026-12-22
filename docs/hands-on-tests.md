@@ -1364,7 +1364,8 @@ something to say. Give it a priority and put it on the watchlist first.
   ([actions X2](ports/actions/DELIBERATE-DIFFERENCES.md))
 - [ ] Open `~/.bifrost/handovers`. The note should be there as `<name>-<date>-<time>.md`, with the
   local time, and `ls -l` should show `-rw-------` for the file and `drwx------` for the folder. The
-  new session's first prompt should name that file and then give the note.
+  new session's first prompt should name that file without giving the note, and Claude should read
+  the file straight away, with no permission question.
 - [ ] Compare the new session's model and permission mode with the old one's. The model should be
   of the same family (Opus, Sonnet or Haiku), and a 1M-context Opus session comes back as plain
   Opus. ([actions X71](ports/actions/DELIBERATE-DIFFERENCES.md))

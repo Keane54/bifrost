@@ -39,12 +39,15 @@ package enum SessionCommandArgs {
     // prompt comes last, because "--worktree" takes an optional value. Only NewSessionSpec.check
     // makes a spec, so the name and the prompt passed its checks: neither starts with "-", the
     // prompt is no command name, and the mode is never bypassPermissions. The standard model and
-    // no mode give no flag. An empty prompt gives no argument.
+    // no mode give no flag. An empty prompt gives no argument. The rule of the one file to read
+    // comes before --name, as --allowedTools takes a list that ends at the next flag, and an
+    // absolute path in a Read rule starts with "//".
     package static func newSession(_ spec: NewSessionSpec) -> [String] {
         var args = ["--bg", "--settings", noStatusLineSettings]
         if spec.worktree { args += ["--worktree", NewSessionRules.worktreeName(spec.name)] }
         if spec.model != .standard { args += ["--model", spec.model.rawValue] }
         if let mode = spec.permissionMode { args += ["--permission-mode", mode.rawValue] }
+        if let file = spec.readFile { args += ["--allowedTools", "Read(/\(file))"] }
         args += ["--name", spec.name]
         if !spec.prompt.isEmpty { args.append(spec.prompt) }
         return args

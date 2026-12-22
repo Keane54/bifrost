@@ -104,6 +104,20 @@ struct SessionCommandArgsTests {
         #expect(SessionCommandArgs.newSession(plain) == expected)
     }
 
+    // The one file a session may read without asking gets its own rule, and the next flag ends
+    // the list, so the prompt never counts as a tool.
+    @Test func theFileToReadGetsARuleOfItsOwnBeforeTheName() throws {
+        let spec = try NewSessionSpec.check(
+            cwd: "/p", name: "n1", model: .standard, permissionMode: .plan, prompt: "Reply",
+            worktree: false, readFile: "/h/a note.md"
+        ).get()
+        #expect(
+            SessionCommandArgs.newSession(spec) == [
+                "--bg", "--settings", settings, "--permission-mode", "plan", "--allowedTools",
+                "Read(//h/a note.md)", "--name", "n1", "Reply",
+            ])
+    }
+
     @Test func theWorktreeNameComesFromTheSessionName() throws {
         let named = try spec(name: "My Name", model: .standard, worktree: true)
         #expect(
