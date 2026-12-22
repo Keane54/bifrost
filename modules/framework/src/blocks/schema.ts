@@ -1,8 +1,9 @@
 // What a block's rules can say, for the rules the generator writes from ui.json, in
 // generated/rules.ts. Heimdall checks every batch against the same spec (BlockSchema.of), and the
 // renderer's clean and the test harness read them here.
-import type { blocks, icons } from './generated/rules.ts'
+import type { blocks } from './generated/rules.ts'
 
+export type { IconName } from './generated/rules.ts'
 export { blocks, icons } from './generated/rules.ts'
 
 // The limits that cap a text prop, by their names in the client's limits, so the renderer can go
@@ -43,9 +44,6 @@ export interface BlockRule {
 // the harness and the build check a module with them in Node. The renderer runs in a module, so it
 // finds the limit a rule names among the client's instead.
 export { uiLimits as moduleLimits } from '../client/generated/ui.ts'
-
-/** The icons a `Button`, an `EmptyState` or a panel can have, each one of Bifrost's own. */
-export type IconName = (typeof icons)[number]
 
 // The top of Heimdall's wire IDs, which is Int32.max. Every node and handler id is a whole number
 // from 1 to it, and a field's valueSeq goes up to it too.

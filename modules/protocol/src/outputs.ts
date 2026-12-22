@@ -14,7 +14,15 @@ import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
-import { aboveBaseline, hasService, laterArgs, laterFields, lockBaseline, models } from './model.ts'
+import {
+  aboveBaseline,
+  hasService,
+  laterArgs,
+  laterFields,
+  laterUI,
+  lockBaseline,
+  models,
+} from './model.ts'
 import type { Released } from './released.ts'
 import type { Releases } from './releases.ts'
 import { framework } from './releases.ts'
@@ -91,8 +99,15 @@ export function outputs(
     }
     if (Object.keys(capability.spec.blocks).length > 0) {
       files.set(`${model}/Blocks.generated.swift`, swiftBlocks(capability.spec))
-      files.set(`${blocks}/rules.ts`, tsBlockRules(capability.spec))
-      files.set(`${blocks}/blocks.ts`, tsBlocks(capability.spec))
+      // What the first framework's baseline had is on every Bifrost a module was ever built for, so
+      // only what came after it was ever later. A baseline without ui has its first revision, as no
+      // Bifrost draws a module with less.
+      const own = baseline[name] ?? 1
+      const every = Object.values(releases.baselines).map(each => each[name] ?? 1)
+      const since = [...laterUI(lock)].filter(([, at]) => at > Math.min(own, ...every))
+      const later = { since: new Map(since), baseline: own }
+      files.set(`${blocks}/rules.ts`, tsBlockRules(capability.spec, later))
+      files.set(`${blocks}/blocks.ts`, tsBlocks(capability.spec, later))
     }
     const above = aboveBaseline(capability, lock, baseline)
     const later = laterArgs(capability, lock, baseline)

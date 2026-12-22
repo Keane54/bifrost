@@ -18,6 +18,9 @@ export const icons = [
   'chevron-right',
 ] as const
 
+/** The icons a `Button`, an `EmptyState` or a panel can have, each one of Bifrost's own. */
+export type IconName = (typeof icons)[number]
+
 const shortText = { kind: 'text', limit: 'shortText', lines: false } as const
 const int0To32 = { kind: 'int', min: 0, max: 32 } as const
 const shortTextCut = { kind: 'text', limit: 'shortText', lines: false, cut: true } as const

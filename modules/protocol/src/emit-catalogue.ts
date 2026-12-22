@@ -4,7 +4,8 @@
 // its args with the revision that brought that, and the permission it needs, then each
 // capability's title, revision and permissions with the revision that brought each, so one with no
 // calls, such as links, still lists what it lets a module ask for, and each limit a client can read
-// with every value it has had, then the host inventory a
+// with every value it has had, then each block, prop, choice and icon that came after ui's first
+// revision, once there is one, then the host inventory a
 // build made from these specs hands every module, and last the release table: the framework
 // baseline every supported host has and each release with the module host, oldest first, as
 // releases.json records them. The revisions come from the lock the generator writes beside it, so
@@ -20,6 +21,7 @@ import {
   inventory,
   inventorySchema,
   isOptional,
+  laterUI,
   models,
   sdkPath,
 } from './model.ts'
@@ -77,11 +79,13 @@ export function catalogue(
     }
   }
   const { schema, capabilities: inventoried } = inventory(specs, lock)
+  const later = lock.capabilities.ui === undefined ? {} : Object.fromEntries(laterUI(lock))
   return {
     generatedBy,
     catalogueVersion,
     capabilities,
     calls,
+    ...(Object.keys(later).length === 0 ? {} : { later }),
     inventory: { schema, capabilities: inventoried },
     baselines: releases.baselines,
     releases: releases.releases.map(({ bifrost, core, capabilities: shipped }) => ({
@@ -159,6 +163,7 @@ export function tsCatalogue(
   const {
     capabilities,
     calls,
+    later,
     inventory: inventoried,
     baselines,
     releases: rows,
@@ -232,6 +237,9 @@ export function tsCatalogue(
     `  readonly catalogueVersion: ${catalogueVersion}`,
     '  readonly capabilities: { readonly [name: string]: CatalogueCapability }',
     '  readonly calls: { readonly [path: string]: CatalogueCall }',
+    '  // The revision of ui that brought each block, prop, choice and icon that came after its first,',
+    '  // as Card, Card.title, Badge.tone.accent and icons.check, and left out while there are none.',
+    '  readonly later?: { readonly [path: string]: number }',
     '  readonly inventory: CatalogueInventory',
     '  // The capability revisions every supported host of each framework has, by framework.',
     '  readonly baselines: { readonly [framework: string]: { readonly [name: string]: number } }',
@@ -240,7 +248,15 @@ export function tsCatalogue(
     '}',
     '',
     ...literal(
-      { catalogueVersion, capabilities, calls, inventory: inventoried, baselines, releases: rows },
+      {
+        catalogueVersion,
+        capabilities,
+        calls,
+        ...(later === undefined ? {} : { later }),
+        inventory: inventoried,
+        baselines,
+        releases: rows,
+      },
       '',
       'export const catalogue = ',
       ' as const satisfies Catalogue',

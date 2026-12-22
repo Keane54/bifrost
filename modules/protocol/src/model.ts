@@ -315,6 +315,35 @@ export function laterArgs(
   return later
 }
 
+// Each block, prop, choice and icon that came after ui's first revision, with the revision that
+// brought it, by a path of its own: Card, Card.title, Badge.tone.accent and icons.check. A prop that
+// came with its block is there whenever the block is, and so is a choice that came with its prop, so
+// neither counts. What a block holds, when it once held nothing, is a prop of it called children, as
+// it is to React. The signals aren't here, as a module hears those rather than drawing them.
+export type LaterUI = ReadonlyMap<string, number>
+
+export function laterUI(lock: Lock): LaterUI {
+  const { blocks = {}, props = {}, choices = {}, icons = {} } = lock.capabilities.ui.introduced
+  const all: [string, number, number][] = [
+    ...Object.entries(blocks).map(([name, at]) => [name, at, 1] as [string, number, number]),
+    ...Object.entries(props).flatMap(([block, each]) =>
+      Object.entries(each).map(
+        ([prop, at]) => [`${block}.${prop}`, at, blocks[block]] as [string, number, number],
+      ),
+    ),
+    ...Object.entries(choices).flatMap(([owner, each]) => {
+      const [block, prop] = owner.split('.')
+      return Object.entries(each).map(
+        ([value, at]) => [`${owner}.${value}`, at, props[block][prop]] as [string, number, number],
+      )
+    }),
+    ...Object.entries(icons).map(
+      ([name, at]) => [`icons.${name}`, at, 1] as [string, number, number],
+    ),
+  ]
+  return new Map(all.filter(([, at, own]) => at > own).map(([path, at]) => [path, at]))
+}
+
 // Each type's fields that came after the type did, by the type's name, with the revision that
 // brought each, so a host or a sample file that has the type may not have them. They're all of them
 // whatever the framework baseline is, as an author's sample file stays as old as it was. A type an
