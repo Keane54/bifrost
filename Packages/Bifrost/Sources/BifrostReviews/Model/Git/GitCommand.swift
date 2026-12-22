@@ -28,6 +28,35 @@ package struct HeldRef: Sendable, Equatable {
     package static func prefix(_ number: Int) -> String { "refs/bifrost/held/\(number)/" }
 }
 
+// The local ref of a commit that you reviewed on PR <number>: refs/bifrost/seen/<number>/<commit>.
+// It keeps the commit, and with it every merge base of then, when the PR or its target is
+// rewritten. The name has the same rules as HeldRef.
+package struct SeenRef: Sendable, Equatable {
+    package let number: Int
+    package let commit: CommitID
+
+    package init(number: Int, commit: CommitID) {
+        self.number = number
+        self.commit = commit
+    }
+
+    package var name: String { Self.prefix(number) + commit.hex }
+
+    // The ref with the name, or nil for another name.
+    package init?(name: some StringProtocol) {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 5, let number = Int(parts[3]), let commit = CommitID(String(parts[4]))
+        else { return nil }
+        self.init(number: number, commit: commit)
+        guard self.name == name else { return nil }
+    }
+
+    // The start of every such name, or of those of one PR.
+    package static func prefix(_ number: Int? = nil) -> String {
+        "refs/bifrost/seen/" + (number.map { "\($0)/" } ?? "")
+    }
+}
+
 // The target of a push: one commit to one branch of origin.
 package struct GitPush: Sendable, Equatable {
     package let commit: CommitID
@@ -115,7 +144,7 @@ package enum GitCommand: Sendable, Equatable {
     case push(GitPush)
     // True (exit 0) when the first commit is an ancestor of the second one, or the same commit.
     case isAncestor(CommitID, of: CommitID)
-    // The best common ancestor of two commits: the start of the full diff of a PR.
+    // Every best common ancestor of two commits. The first is the start of the full diff of a PR.
     case mergeBase(CommitID, CommitID)
     // The commits after the first that lead to the second, each with its parents, for the lookup
     // of the commit that GitHub made for a signed fix.
@@ -159,6 +188,11 @@ package enum GitCommand: Sendable, Equatable {
     case deleteRef(HeldRef)
     // The object and the name of each held ref of PR <number>, one ref on each line.
     case heldRefs(number: Int)
+    // The same three for the commits you reviewed.
+    case keepSeen(SeenRef)
+    case dropSeen(SeenRef)
+    // Of one PR, or of all of them.
+    case seenRefs(number: Int?)
 
     // The argv after the config items of RepoGit.
     package var arguments: [String] {
@@ -246,7 +280,7 @@ package enum GitCommand: Sendable, Equatable {
             ]
         case .isAncestor(let commit, let descendant):
             ["merge-base", "--is-ancestor", commit.hex, descendant.hex]
-        case .mergeBase(let first, let second): ["merge-base", first.hex, second.hex]
+        case .mergeBase(let first, let second): ["merge-base", "--all", first.hex, second.hex]
         case .commitsBetween(let from, let to):
             ["rev-list", "--ancestry-path", "--parents", "\(from.hex)..\(to.hex)"]
         case .onlyHere(let commits, let number):
@@ -290,6 +324,10 @@ package enum GitCommand: Sendable, Equatable {
         case .deleteRef(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]
         case .heldRefs(let number):
             ["for-each-ref", "--format=%(objectname) %(refname)", HeldRef.prefix(number)]
+        case .keepSeen(let ref): ["update-ref", "--no-deref", ref.name, ref.commit.hex]
+        case .dropSeen(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]
+        case .seenRefs(let number):
+            ["for-each-ref", "--format=%(objectname) %(refname)", SeenRef.prefix(number)]
         }
     }
 

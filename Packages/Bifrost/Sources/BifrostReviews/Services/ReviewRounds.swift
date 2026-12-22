@@ -939,8 +939,7 @@ package final class ReviewRounds {
     }
 
     // Run the steps of the review round, then end it by how they stopped: a good end notifies
-    // once and polls at once; a failure shows its reason, and polls when GitHub can hold a part
-    // of the writes.
+    // once and polls at once, and a failure shows its reason.
     private func settle(
         _ job: QueuedJob, _ round: ReviewRound,
         _ steps: () async throws(ReviewRound.Stop) -> ReviewRound.Ended
@@ -958,7 +957,6 @@ package final class ReviewRounds {
             switch stop {
             case .failed(let failure):
                 await fail(pr, failure)
-                if round.posting { ended() }
             case .waitForTrust(let refused): await waitForTrust(job, refused: refused)
             // The task of the round is cancelled, so the clean-up runs in a task of its own:
             // its git, its session commands and its file calls must not stop at the cancel.

@@ -27,6 +27,17 @@ package struct ReviewsLayout: Sendable, Equatable {
     }
     // <folder>/.lock
     package var lockFile: URL { folder.appending(path: ".lock", directoryHint: .notDirectory) }
+    // <folder>/prs, with a file for each PR you've typed a review of (ReviewFiles).
+    package var reviewsFolder: URL {
+        folder.appending(path: "prs", directoryHint: .isDirectory)
+    }
+
+    // prs/<owner>/<name>/<number>.json in lower case.
+    package func reviewFile(_ pr: PRKey) -> URL {
+        reviewsFolder.appending(
+            path: "\(pr.repo.key)/\(pr.number).json", directoryHint: .notDirectory)
+    }
+
     // <folder>/repos
     package var reposRoot: URL { folder.appending(path: "repos", directoryHint: .isDirectory) }
 

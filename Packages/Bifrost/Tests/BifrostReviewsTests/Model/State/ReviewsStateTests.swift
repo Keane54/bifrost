@@ -700,6 +700,32 @@ struct ReviewsStateTests {
         #expect(!keys.contains("note") && !keys.contains("findings"))
     }
 
+    // A Comment or Request changes that stays on this Mac has a value of its own in the file.
+    // Bifrost up to 1.7 shows any mark with no draft as "Looks good", and it reads no mark from a
+    // value it doesn't know. Every other mark keeps the value it always had.
+    @Test func aLocalResultHasAValueAnOlderBifrostDoesNotKnow() throws {
+        let head = try commit("a")
+        let draft = try node("PRR_new")
+        func value(_ value: Recommendation, review: NodeID? = nil, deleted: Bool = false) throws
+            -> String?
+        {
+            let mark = RecommendationMark(
+                value: value, why: "a bug", headSHA: head, reviewID: review,
+                at: time(1_794_000_000_000), deleted: deleted)
+            var dropped = DroppedFields()
+            #expect(RecommendationMark(stored: mark.stored, dropped: &dropped) == mark)
+            #expect(dropped.sorted.isEmpty)
+            return mark.stored.object?["value"]?.string
+        }
+        for local in [Recommendation.comment, .requestChanges] {
+            let saved = try #require(try value(local))
+            #expect(saved == "local-" + local.rawValue && Recommendation(rawValue: saved) == nil)
+            #expect(try value(local, review: draft) == local.rawValue)
+            #expect(try value(local, deleted: true) == local.rawValue)
+        }
+        #expect(try value(.approve) == "approve")
+    }
+
     // A mark that an earlier build saved has no note and no findings. It reads with an empty
     // note and no findings, drops nothing, and saves in the same form.
     @Test func anOldMarkReadsWithNoNoteAndNoFindings() throws {
@@ -709,10 +735,13 @@ struct ReviewsStateTests {
         ]
         var dropped = DroppedFields()
         let mark = try #require(RecommendationMark(stored: old, dropped: &dropped))
-        #expect(mark.note == "" && mark.findings == [])
+        #expect(mark.note == "" && mark.findings == [] && mark.target == nil)
         #expect(mark.value == .approve && mark.reviewID == nil && mark.why == "Looks good.")
         #expect(dropped.sorted.isEmpty)
         #expect(mark.stored == old)
+        var targeted = mark
+        targeted.target = "main"
+        #expect(RecommendationMark(stored: targeted.stored, dropped: &dropped) == targeted)
     }
 
     // A mark whose findings do not read in full goes as a whole, so a damaged file never makes a

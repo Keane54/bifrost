@@ -61,18 +61,14 @@ enum ToReviewRules {
         let direct = pr.isDirectRequest
         guard direct || teamRequests else { return nil }
         if let reviewedHere, reviewedHere.head == pr.headSHA { return you(reviewedHere.verdict) }
-        // A draft on an older commit stopped the last review round (RoundFailure.otherCommit).
-        // That reason holds only while the user has a pending review.
-        let olderDraft = prState?.lastError == RoundFailure.otherCommit.message
-        // The draft of Claude is on an older commit than the head: the author pushed new commits.
-        // The reason of a failed round goes first, or a click on Review would seem to do nothing.
-        if let pending = pr.viewerPendingReviewID {
-            if let mark = prState?.recommendation, mark.reviewID == pending,
-                mark.headSHA.hex != pr.headSHA
-            {
-                return prState?.lastError.map(ToReviewState.failed) ?? .newCommits
+        // The user has a pending review on GitHub. The reason of a failed round goes first, or a
+        // click on Review would seem to do nothing.
+        if pr.viewerPendingReviewID != nil {
+            if let reason = prState?.lastError { return .failed(reason) }
+            guard let mark = pendingMark(pr, prState) ?? localMark(prState) else {
+                return .draftReady
             }
-            return olderDraft ? .failed(RoundFailure.otherCommit.message) : .draftReady
+            return Self.state(of: mark, head: pr.headSHA)
         }
         let mark = state.requests[pr.key]
         // The user acted on the request (a Review click or the posts of a round) after its first
@@ -84,16 +80,22 @@ enum ToReviewRules {
         if !isNew, let review = reviewOnHead(pr.viewerReviews, head: pr.headSHA) {
             return you(review)
         }
-        if let reason = prState?.lastError, !olderDraft { return .failed(reason) }
-        // A review of Claude with no draft: on the head it is Looks good, on an older commit it
-        // is New commits.
+        if let reason = prState?.lastError { return .failed(reason) }
         if let mark = prState?.recommendation, mark.reviewID == nil {
-            return mark.headSHA.hex == pr.headSHA ? .reviewed : .newCommits
+            return Self.state(of: mark, head: pr.headSHA)
         }
         if let until = state.pauses[pr.key], now < until { return .paused(until: until) }
         if pr.reviewDecision == .approved { return .approvedByOthers }
         if !direct { return .teamRequest }
         return isNew ? .newRequest : .waitingForYou
+    }
+
+    // The state of a row with this result of a round. On an older commit than the head it's New
+    // commits, as the author pushed since. A suggestion to approve and a deleted draft look good,
+    // and any other result waits as a draft, on this Mac or in a pending review on GitHub.
+    private static func state(of mark: RecommendationMark, head: String) -> ToReviewState {
+        guard mark.headSHA.hex == head else { return .newCommits }
+        return mark.reviewID == nil && ApproveGuard.isApprovable(mark) ? .reviewed : .draftReady
     }
 
     // The review of the user on the head commit, or nil. The newest opinion of the user (an
@@ -178,27 +180,37 @@ enum ToReviewRules {
             RowText.age(RowText.span(since: pr.requestedAt, now: now)),
         ]
         if let result { notes = [line(result, mark, state.drafts, approvals: pr.approvals)] }
+        let pending = pr.viewerPendingReviewID != nil
+        if pending { notes.append(pendingNote) }
         let approve = approveOffer(pr, rowState, mark)
-        let findings = findingsPanel(rowState, mark)
+        let local = localMark(state.prs[pr.key])
+        let findings = findingsPanel(rowState, local)
         return ReviewRow(
             id: pr.key, state: .toReview(rowState), repo: pr.key.repo.name, title: pr.title,
             dot: result?.dot, tag: pr.isDirectRequest ? nil : RowText.team, review: nil,
             reviewers: [], notes: notes, status: status(pr, rowState, mark, result, now: now),
-            reviewable: reviewable(
-                rowState, ownDraft: rowState == .draftReady && mark != nil, pr.ci),
-            approve: approve, draft: draftOffer(rowState, pendingMark(pr, state.prs[pr.key])),
-            approveCheck: approve == nil ? nil : approveCheck(mark), findingsPanel: findings,
-            nits: findings ? mark?.findings.count(.nit) ?? 0 : 0, ci: pr.ci)
+            reviewable: reviewable(rowState, pr.ci), approve: approve,
+            draft: draftOffer(rowState, pendingMark(pr, state.prs[pr.key]) ?? local),
+            approveCheck: approve == nil ? nil : approveCheck(mark), pendingOnGitHub: pending,
+            findingsPanel: findings, nits: findings ? local?.findings.count(.nit) ?? 0 : 0,
+            ci: pr.ci)
     }
 
-    // The line of Claude's result. An Approve with no draft counts Claude's findings
-    // (RowText.found). The other results tell what Claude drafted.
+    // The note of a row whose user has a pending review on GitHub, whoever made it.
+    static let pendingNote = "Pending review on GitHub"
+
+    // The line of Claude's result. One that's on this Mac counts Claude's findings (RowText.found),
+    // or says there's only a summary. The others tell what an older Bifrost drafted on GitHub.
     private static func line(
         _ result: ClaudeResult, _ mark: RecommendationMark?, _ drafts: [DraftRecord],
         approvals: Int
     ) -> String {
-        if result == .approve, let mark, mark.reviewID == nil, !mark.deleted {
-            return RowText.found(mark.findings)
+        if let mark, FindingsPlan.offers(mark) {
+            guard mark.findings.isEmpty, mark.value != .approve else {
+                return RowText.found(mark.findings)
+            }
+            return RowText.line(
+                result, drafted: Drafted(summary: true, comments: 0), approvals: approvals)
         }
         return RowText.line(
             result, drafted: mark.flatMap { drafted($0, drafts) }, approvals: approvals)
@@ -214,45 +226,65 @@ enum ToReviewRules {
         return FindingsPlan.offers(mark) && mark.findings.aboveNits ? .findings : nil
     }
 
-    // True when the row menu offers See Claude's review: a Looks good row whose Approve mark has
-    // no draft and has Claude's note or a finding. A mark from before the findings has neither.
+    // True when the row offers the findings form for this result, which Bifrost keeps on this Mac.
+    // New commits or a failed new round leave it readable, so nothing the user edited is out of
+    // reach, but nothing goes from it on another commit (FindingsPlan.refusal). A Comment or
+    // Request changes always has something to show. An Approve needs a note or a finding: a mark
+    // from before the findings has neither.
     static func findingsPanel(_ rowState: ToReviewState, _ mark: RecommendationMark?) -> Bool {
-        guard rowState == .reviewed, let mark, FindingsPlan.offers(mark) else { return false }
-        return !mark.note.isEmpty || !mark.findings.isEmpty
+        guard let mark else { return false }
+        switch rowState {
+        case .reviewed, .draftReady, .newCommits, .failed:
+            return mark.value != .approve || !mark.note.isEmpty || !mark.findings.isEmpty
+        case .newRequest, .waitingForYou, .trustNeeded, .reviewing, .queued, .paused, .youApproved,
+            .youRequestedChanges, .youCommented, .approvedByOthers, .teamRequest:
+            return false
+        }
     }
 
-    // The Approve button (user decision, 2026-11-13): a Looks good or a Draft ready row that
-    // shows a mark that lets the user approve (ApproveGuard.isApprovable) for the head commit,
-    // while the latest opinion of the user is not an approval of that commit. Failing CI gives no
-    // button, and running CI gives a button that waits.
+    // The Approve button (user decision, 2026-11-13): a Looks good or a Draft ready row that shows
+    // a mark that lets the user approve (ApproveGuard.isApprovable) for the head commit, while the
+    // latest opinion of the user is not an approval of that commit. A result on this Mac has none
+    // while the user has a pending review on GitHub, which would stop it. Failing CI gives no
+    // button, and only a pass gives one that acts: while CI runs, with no checks, or with a result
+    // Bifrost can't read, it's off and says why. The click reads CI again.
     static func approveOffer(
         _ pr: PullRequest, _ rowState: ToReviewState, _ mark: RecommendationMark?
     ) -> ApproveOffer? {
         guard rowState == .reviewed || rowState == .draftReady, let mark,
-            ApproveGuard.isApprovable(mark), mark.headSHA.hex == pr.headSHA,
+            ApproveGuard.isApprovable(mark), mark.reviewID == pr.viewerPendingReviewID,
+            mark.headSHA.hex == pr.headSHA,
             !approvedOnHead(pr.viewerReviews, head: pr.headSHA), pr.ci != .failing
         else { return nil }
-        return pr.ci == .running ? .waitsForCI : .ready
+        return switch pr.checks.verdict {
+        case .passed: .ready
+        case .running: .waitsForCI
+        case .failing: nil
+        case .noChecks: .noChecks
+        case .unread: pr.ci == .running ? .waitsForCI : .checksUnread
+        }
     }
 
-    // The Review panel: a row whose mark is Claude's Comment or Request changes draft. A New
-    // commits or a failed row offers it too, so the user can get to a draft on an older commit,
-    // which stops a new review until it's gone.
+    // The Comment or Request changes button, which opens the Review panel: a row whose mark
+    // suggests one of them. A New commits or a failed row still offers one that's in a pending
+    // review on GitHub, so the user can get to it.
     static func draftOffer(_ rowState: ToReviewState, _ mark: RecommendationMark?) -> DraftEvent? {
-        guard let mark, mark.reviewID != nil, !ApproveGuard.isApprovable(mark) else { return nil }
+        guard let mark, !ApproveGuard.isApprovable(mark) else { return nil }
         switch rowState {
-        case .draftReady, .newCommits, .failed:
+        case .newCommits where mark.reviewID != nil, .failed where mark.reviewID != nil,
+            .draftReady:
             return mark.value == .requestChanges ? .requestChanges : .comment
-        case .newRequest, .reviewed, .waitingForYou, .trustNeeded, .reviewing, .queued, .paused,
-            .youApproved, .youRequestedChanges, .youCommented, .approvedByOthers, .teamRequest:
+        case .newRequest, .reviewed, .newCommits, .failed, .waitingForYou, .trustNeeded, .reviewing,
+            .queued, .paused, .youApproved, .youRequestedChanges, .youCommented, .approvedByOthers,
+            .teamRequest:
             return nil
         }
     }
 
-    // True when a review round can start: no round runs or waits, the pending review of the user
-    // is not Claude's draft, and CI does not fail (user decision, 2026-11-13).
-    private static func reviewable(_ state: ToReviewState, ownDraft: Bool, _ ci: CIState?) -> Bool {
-        guard ci != .failing, !ownDraft else { return false }
+    // True when a review round can start: no round runs or waits, and CI does not fail (user
+    // decision, 2026-11-13).
+    private static func reviewable(_ state: ToReviewState, _ ci: CIState?) -> Bool {
+        guard ci != .failing else { return false }
         switch state {
         case .reviewing, .queued, .trustNeeded: return false
         case .newRequest, .draftReady, .reviewed, .newCommits, .failed, .waitingForYou, .paused,
@@ -301,22 +333,26 @@ enum ToReviewRules {
         return RowLabel(text: RowText.toReview(rowState, now: now), tone: tone, tip: stateTip)
     }
 
-    // The mark of Claude that the row shows. Only a draft-ready or a reviewed row shows one, and
-    // only while the mark is for the pending review of the user (or, with no draft, while the
-    // user has no pending review). An older mark is stale.
+    // The mark of Claude that the row shows. Only a draft-ready or a reviewed row shows one: the
+    // one of the pending review of the user, or a result on this Mac. An older mark is stale.
     private static func shownMark(
         _ pr: PullRequest, _ rowState: ToReviewState, _ prState: PRState?
     ) -> RecommendationMark? {
         guard rowState == .draftReady || rowState == .reviewed else { return nil }
-        return pendingMark(pr, prState)
+        return pendingMark(pr, prState) ?? localMark(prState)
     }
 
-    // The mark of Claude for the pending review of the user, or the mark with no draft while the
+    // The mark of the pending review of the user on GitHub, or the mark with no draft while the
     // user has no pending review.
     private static func pendingMark(_ pr: PullRequest, _ prState: PRState?) -> RecommendationMark? {
         guard let mark = prState?.recommendation, mark.reviewID == pr.viewerPendingReviewID
         else { return nil }
         return mark
+    }
+
+    // The mark of a result that Bifrost keeps on this Mac, whatever the user has on GitHub.
+    private static func localMark(_ prState: PRState?) -> RecommendationMark? {
+        prState?.recommendation.flatMap { FindingsPlan.offers($0) ? $0 : nil }
     }
 
     private static func result(_ rowState: ToReviewState, _ mark: RecommendationMark?)

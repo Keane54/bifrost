@@ -17,8 +17,6 @@ private final class RoundFixture {
     static let id = "11111111-2222-3333-4444-555555555555"
     static let name = "bifrost-test-Repo-A-7-review"
     static let shortID = ShortID("abcdef12")
-    static let comment = DraftComment(
-        path: "src/a.swift", line: 11, side: .right, body: "Use `<` here.")
 
     let repos: RepoFixture
     let deps = FakeActionDeps()
@@ -37,12 +35,11 @@ private final class RoundFixture {
     let pr: PRKey
     let head: CommitID
 
-    // pending: the pending reviews of the PR on GitHub. pendingNow: the answer of the fresh read
-    // of the pending review of the user. saved: the state that the store holds before the start
-    // of the rounds, as an earlier run left it.
-    // trusted: the .claude.json of the home trusts the clone.
+    // pending: the pending reviews of the PR on GitHub. saved: the state that the store holds
+    // before the start of the rounds, as an earlier run left it. trusted: the .claude.json of the
+    // home trusts the clone.
     init(
-        pending: JSONValue = [], pendingNow: JSONValue? = nil, config: ReviewsConfig = .init(),
+        pending: JSONValue = [], config: ReviewsConfig = .init(),
         trusted: Bool = true, runner: any CommandRunner = ProcessRunner(),
         saved: (inout ReviewsState, CommitID) -> Void = { _, _ in }
     ) async throws {
@@ -94,16 +91,9 @@ private final class RoundFixture {
                 withIntermediateDirectories: true)
             try text.write(toFile: file, atomically: false, encoding: .utf8)
         }
-        var answers: [String: Result<Data, GitHubError>] = [
-            ReviewQueries.contextName: .success(Self.context(head: head, pending: pending)),
-            FakeGitHub.pendingReviewKey: .success(
-                ReviewData.json(["state": "PENDING", "node_id": "PRR_new", "id": 1])),
-        ]
-        if let pendingNow {
-            answers[ReviewQueries.reviewName] = .success(
-                ReviewData.json(["data": ["node": pendingNow]]))
-        }
-        github = FakeGitHub(answers: answers)
+        github = FakeGitHub(answers: [
+            ReviewQueries.contextName: .success(Self.context(head: head, pending: pending))
+        ])
         let notices = notices
         setup = RepoSetup(
             repos: repos.store, store: store, ptys: nil,
@@ -273,6 +263,22 @@ private final class RoundFixture {
     }
 }
 
+// A round with a verdict, for a user with no pending review on GitHub (nil), one on the head
+// commit, or one on an older commit.
+struct LocalRound: Sendable, CustomTestStringConvertible {
+    let verdict: String
+    let pendingOnHead: Bool?
+
+    static let all = ["approve", "comment", "request-changes"].flatMap { verdict in
+        [nil, true, false].map { LocalRound(verdict: verdict, pendingOnHead: $0) }
+    }
+
+    var testDescription: String {
+        let pending = pendingOnHead.map { $0 ? "pending on the head" : "pending on an old commit" }
+        return "\(verdict), \(pending ?? "nothing pending")"
+    }
+}
+
 // The tests run real git, a second or two of process starts each, so they sit in lanes: a
 // lane runs its tests one at a time and the lanes run side by side. That keeps the suite
 // quick without starting the git of every test at once, which overloads a small machine.
@@ -287,9 +293,9 @@ struct ReviewRoundTests {
 
 extension ReviewRoundTests.Rounds {
     // A round writes the input folder (input.json, the full diff, the mode file and the rules),
-    // starts the read-only session in the worktree, and creates the pending review on the
-    // reviewed commit with the summary and the comments. The draft texts are kept.
-    @Test func aRoundWritesTheInputAndCreatesThePendingReview() async throws {
+    // starts the read-only session in the worktree, and saves its result on this Mac: the run with
+    // the summary and each finding, and the mark for the row.
+    @Test func aRoundWritesTheInputAndSavesTheResult() async throws {
         let f = try await RoundFixture()
         let round = try await f.review()
         await f.sessionWorks()
@@ -301,7 +307,12 @@ extension ReviewRoundTests.Rounds {
         #expect(input.object?["pr"]?.object?["headSha"] == .string(f.head.hex))
         #expect(input.object?["review"]?.object?["kind"] == "first")
         let token = try #require(input.object?["round"]?.string)
-        #expect(f.store.state.prs[f.pr]?.round?.token == token)
+        let active = try #require(f.store.state.prs[f.pr]?.round)
+        // The base is in state.json too, so a restart in the middle keeps the one of the start.
+        let base = active.base
+        var dropped = DroppedFields()
+        let stored = ActiveRound(stored: active.stored, dropped: &dropped)
+        #expect(active.token == token && stored == active)
         #expect(input.object?["changedFiles"] == ["src/a.swift"])
         let mode = try String(contentsOfFile: f.input + "/mode.md", encoding: .utf8)
         #expect(mode == "The mode.\n")
@@ -311,45 +322,22 @@ extension ReviewRoundTests.Rounds {
         #expect(start.last == "/bifrost-review bifrost-input=\(f.input)/input.json")
         try await f.endTurn(result: f.result())
         await ended(round)
-        #expect(
-            f.writes == [
-                .createPendingReview(
-                    f.pr, commit: f.head, body: "One bug blocks this.",
-                    comments: [RoundFixture.comment])
-            ])
+        #expect(f.writes.isEmpty)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.round == nil && state.lastError == nil)
-        #expect(state.recommendation?.reviewID == (try ReviewData.node("PRR_new")))
-        #expect(state.recommendation?.value == .requestChanges)
+        let mark = try #require(state.recommendation)
+        #expect(mark.reviewID == nil && mark.value == .requestChanges)
+        let run = try #require(f.store.files[f.pr].runs.first)
+        #expect(f.store.files[f.pr].runs.count == 1 && run.id == token && run.matches(mark))
+        #expect(run.commit == f.head && run.summary == "One bug blocks this.")
+        #expect(run.findings.map(\.finding.body) == ["Use `<` here."])
+        #expect(run.findings.map(\.lines) == ["line eleven"])
+        #expect(mark.target == "main")
+        #expect(run.base == base && base?.branch == "main" && base?.mergeBases.count == 1)
         #expect(state.lastReviewedCommit == f.head)
         #expect(state.reviewSession?.name == RoundFixture.name)
-        #expect(f.store.state.drafts.map(\.path) == ["src/a.swift", ""])
+        #expect(f.store.state.drafts.isEmpty)
         #expect(f.polls.values.count == 1)
-        await f.end()
-    }
-
-    // The user submitted the pending review on GitHub after the read: the fresh read just before
-    // the write sees it, and Bifrost writes nothing to it.
-    @Test func aReviewSubmittedMeanwhileIsNotEdited() async throws {
-        let f = try await RoundFixture(pendingNow: ["state": "COMMENTED", "viewerDidAuthor": true])
-        // The pending review of the user is on the head commit.
-        f.github.answers[ReviewQueries.contextName] = .success(
-            RoundFixture.context(
-                head: f.head,
-                pending: [
-                    [
-                        "id": "PRR_mine", "body": "My notes.", "viewerDidAuthor": true,
-                        "commit": ["oid": .string(f.head.hex)],
-                    ]
-                ]))
-        let round = try await f.review()
-        await f.sessionWorks()
-        try await f.endTurn(result: f.result())
-        await ended(round)
-        #expect(f.writes.isEmpty)
-        #expect(f.github.calls.contains(.read(ReviewQueries.reviewName)))
-        #expect(f.store.state.prs[f.pr]?.lastError == RoundFailure.notPending.message)
-        #expect(f.notices.values.isEmpty)
         await f.end()
     }
 
@@ -371,7 +359,7 @@ extension ReviewRoundTests.Rounds {
         await f.show(.idle)
         await ended(round)
         #expect(f.deps.clock.now == time)
-        #expect(f.writes.count == 1)
+        #expect(f.store.files[f.pr].runs.count == 1)
         await f.end()
     }
 
@@ -460,47 +448,6 @@ extension ReviewRoundTests.Rounds {
         await f.end()
     }
 
-    // A pending review on an older commit, Claude's or the user's own, can't take the result of a
-    // new round. So Review starts no session, posts nothing, keeps Claude's mark, and the row says
-    // why. Claude's draft can still be opened from that row.
-    @Test(arguments: [true, false])
-    func aDraftOnAnOlderCommitStartsNoSession(byClaude: Bool) async throws {
-        let older = try ReviewData.commit()
-        let draft = try ReviewData.node("PRR_old")
-        let f = try await RoundFixture(
-            pending: [
-                [
-                    "id": "PRR_old", "body": "Mine.", "viewerDidAuthor": true,
-                    "commit": ["oid": .string(older.hex)],
-                ]
-            ])
-        #expect(older != f.head)
-        if byClaude {
-            let pr = f.pr
-            await f.store.update { state in
-                state.prs[pr, default: PRState()].recommendation = RecommendationMark(
-                    value: .requestChanges, why: "", headSHA: older, reviewID: draft,
-                    at: Rows.at(-60))
-            }
-        }
-        await f.rounds.review(f.pr)
-        func started() -> Bool { f.deps.calls.claudeRuns.contains { $0.first == "--bg" } }
-        await waitUntil { started() || f.store.state.prs[f.pr]?.lastError != nil }
-        #expect(!started())
-        let reason = RoundFailure.otherCommit.message
-        #expect(f.writes.isEmpty && f.notices.values.isEmpty)
-        let state = try #require(f.store.state.prs[f.pr])
-        #expect(state.round == nil && state.lastError == reason)
-        #expect((state.recommendation?.reviewID == draft) == byClaude)
-        var request = try Rows.pull(f.pr.text, pending: "PRR_old")
-        request.headSHA = f.head.hex
-        let row = try #require(
-            Rows.toReview(Rows.answer(toReview: [request]), f.store.state).first)
-        #expect(row.toReviewState == .failed(reason) && row.status.tip == reason)
-        #expect(row.draft == (byClaude ? .requestChanges : nil))
-        await f.end()
-    }
-
     // A review round still starts a new session at each round, with the fixed names of its
     // input folder: Try again deletes the session of the last round first, then starts another.
     @Test func aReviewRoundStillStartsAFreshSession() async throws {
@@ -526,11 +473,11 @@ extension ReviewRoundTests.Rounds {
     }
 
     // A comment that GitHub confirmed in Bifrost stays as You commented, and a poll never shows a
-    // comment. A new review round of the PR ends it: the row shows the round, then the draft of
-    // the round, not You commented.
+    // comment. A new review round of the PR ends it: the row shows the round, then its
+    // result, not You commented.
     @Test func aNewRoundEndsAKeptReviewResult() async throws {
         let f = try await RoundFixture()
-        let writes = ReviewWrites(clock: ManualClock())
+        let writes = ReviewWrites(files: f.store.files, clock: ManualClock())
         f.rounds.reviewStarted = { writes.forget($0) }
         let head = f.head.hex
         try await writes.send(f.pr, .comment, busy: .busy) {
@@ -551,11 +498,9 @@ extension ReviewRoundTests.Rounds {
         #expect(row(request)?.toReviewState == .reviewing)
         try await f.endTurn(result: f.result())
         await ended(round)
-        var drafted = request
-        drafted.viewerPendingReviewID = try ReviewData.node("PRR_new")
-        let shown = try #require(row(drafted))
+        let shown = try #require(row(request))
         #expect(shown.toReviewState == .draftReady && shown.draft == .requestChanges)
-        #expect(row(request)?.toReviewState != .youCommented)
+        #expect(shown.findingsPanel && !shown.offersDraft)
         await f.end()
     }
 
@@ -667,20 +612,19 @@ extension ReviewRoundTests.Results {
         #expect(late.values.first == true)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.round == nil && state.lastError == nil)
-        #expect(!f.writes.isEmpty)
+        #expect(f.store.files[f.pr].runs.map(\.summary) == ["One bug blocks this."])
         await f.end()
     }
 
-    // A round whose state another change cleared never posts: the save of the posting phase
-    // finds no round, and the round fails with notSaved.
-    @Test func aClearedRoundNeverPosts() async throws {
+    // A round whose state another change cleared saves no result: it fails with notSaved.
+    @Test func aClearedRoundSavesNothing() async throws {
         let f = try await RoundFixture()
         let round = try await f.review()
         await f.sessionWorks()
         await f.store.update { $0.prs[f.pr]?.round = nil }
         try await f.endTurn(result: f.result())
         await ended(round)
-        #expect(f.writes.isEmpty)
+        #expect(f.writes.isEmpty && f.store.files[f.pr].runs.isEmpty)
         #expect(f.store.state.prs[f.pr]?.lastError == RoundFailure.notSaved.message)
         await f.end()
     }
@@ -702,7 +646,7 @@ extension ReviewRoundTests.Results {
         #expect(await f.setup.trustsForStart(f.pr.repo))
         try await f.endTurn(result: f.result())
         await ended(round)
-        #expect(f.writes.count == 1)
+        #expect(f.store.files[f.pr].runs.count == 1)
         await f.end()
     }
 
@@ -737,7 +681,7 @@ extension ReviewRoundTests.Results {
         #expect(starts() == 2)
         try await f.endTurn(result: f.result())
         await ended(round)
-        #expect(f.writes.count == 1)
+        #expect(f.store.files[f.pr].runs.count == 1)
         await f.end()
     }
 
@@ -780,7 +724,7 @@ extension ReviewRoundTests.Results {
     }
 
     // A round whose session ran when Bifrost quit waits for the end of that session after the
-    // next start, and then posts its draft with the diff of the clone.
+    // next start, and then saves its result with the diff of the clone.
     @Test func aRunningRoundGoesOnAfterARestart() async throws {
         let f = try await RoundFixture()
         _ = try await f.review()
@@ -790,9 +734,49 @@ extension ReviewRoundTests.Results {
         let round = try #require(f.rounds.queue.task(of: f.pr))
         try await f.endTurn(result: f.result())
         await ended(round)
-        #expect(f.writes.count == 1)
-        #expect(f.store.state.prs[f.pr]?.recommendation?.reviewID != nil)
+        #expect(f.store.files[f.pr].runs.count == 1)
+        #expect(f.store.state.prs[f.pr]?.recommendation?.value == .requestChanges)
         #expect(f.deps.calls.claudeRuns.filter { $0.first == "--bg" }.count == 1)
+        await f.end()
+    }
+
+    // Whatever a round finds, and whatever pending review the user has on GitHub, it makes, changes
+    // and submits nothing there. Its result waits on this Mac, also after a restart.
+    @Test(arguments: LocalRound.all)
+    func noResultOfARoundGoesToGitHub(_ kind: LocalRound) async throws {
+        let f = try await RoundFixture()
+        if let onHead = kind.pendingOnHead {
+            let commit = onHead ? f.head : try ReviewData.commit()
+            f.github.answers[ReviewQueries.contextName] = .success(
+                RoundFixture.context(
+                    head: f.head,
+                    pending: [
+                        [
+                            "id": "PRR_mine", "body": "My notes.", "viewerDidAuthor": true,
+                            "commit": ["oid": .string(commit.hex)],
+                        ]
+                    ]))
+        }
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(
+            result: f.resultV2 {
+                $0["recommendation"] = .string(kind.verdict)
+                $0["summary"] = kind.verdict == "approve" ? "" : "The summary."
+                $0["findings"] = [
+                    ReviewData.item("bug", line: 11, body: "Use `<` here."),
+                    ReviewData.item("nit", line: 11, body: "`n` says less than `retries`."),
+                ]
+            })
+        await ended(round)
+        #expect(f.writes.isEmpty)
+        try await f.restart()
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.lastError == nil)
+        let mark = try #require(state.recommendation)
+        #expect(mark.value.rawValue == kind.verdict && mark.reviewID == nil)
+        #expect(mark.findings.map(\.kind) == [.bug, .nit])
+        #expect(f.store.state.drafts.isEmpty && f.writes.isEmpty)
         await f.end()
     }
 
@@ -830,10 +814,9 @@ extension ReviewRoundTests.Results {
         await f.end()
     }
 
-    // A Request changes round leaves a pending review with the summary, the bug on the diff as
-    // a line comment and the minor finding off the diff as a paragraph of the summary. The nit
-    // stays off GitHub. The mark keeps all three findings.
-    @Test func aChangesRoundDraftsTheBugAndMinorFindings() async throws {
+    // A Request changes round keeps the bug, the minor finding off the diff and the nit, with the
+    // note, on this Mac. The bug and the minor finding start picked for the review.
+    @Test func aChangesRoundKeepsEachFinding() async throws {
         let f = try await RoundFixture()
         let round = try await f.review()
         await f.sessionWorks()
@@ -844,60 +827,58 @@ extension ReviewRoundTests.Results {
         ]
         try await f.endTurn(result: f.resultV2 { $0["findings"] = findings })
         await ended(round)
-        #expect(
-            f.writes == [
-                .createPendingReview(
-                    f.pr, commit: f.head,
-                    body: "One bug blocks this.\n\n`src/a.swift` line 99: "
-                        + "The log line says the wrong count.",
-                    comments: [RoundFixture.comment])
-            ])
+        #expect(f.writes.isEmpty)
         let mark = try #require(f.store.state.prs[f.pr]?.recommendation)
-        #expect(mark.value == .requestChanges)
-        #expect(mark.reviewID == (try ReviewData.node("PRR_new")))
+        #expect(mark.value == .requestChanges && mark.reviewID == nil)
         #expect(mark.note == ReviewData.note)
         #expect(mark.findings.map(\.kind) == [.bug, .minor, .nit])
         #expect(mark.findings.map(\.onDiff) == [true, false, true])
+        let run = try #require(f.store.files[f.pr].runs.first { $0.matches(mark) })
+        #expect(run.findings.map(\.finding) == mark.findings && run.note == mark.note)
+        #expect(run.findings.map(\.state) == [.included, .included, .open])
         await f.end()
     }
 
-    // Claude's note is for the user only: no write of a round holds it. A Request changes round
-    // writes its review without the note, and a later Approve round writes nothing.
-    @Test func theNoteNeverGoesToGitHub() async throws {
-        let note = "PRIVATE-NOTE-4c1e"
+    // A second round saves its result beside the first one, so what the user changed in the first
+    // one is still there.
+    @Test func aNewRoundKeepsTheEarlierResult() async throws {
         let f = try await RoundFixture()
         let first = try await f.review()
         await f.sessionWorks()
-        let findings: JSONValue = [
-            ReviewData.item("bug", line: 11, body: "Use `<` here."),
-            ReviewData.item("minor", line: 99, body: "The log line says the wrong count."),
-            ReviewData.item("nit", body: "The names of the two tests swap."),
-        ]
-        try await f.endTurn(
-            result: f.resultV2 {
-                $0["note"] = .string(note)
-                $0["findings"] = findings
-            })
+        try await f.endTurn(result: f.result())
         await ended(first)
-        #expect(f.writes.count == 1)
-        #expect(f.store.state.prs[f.pr]?.recommendation?.note == note)
+        var edited = try #require(f.store.files[f.pr].runs.first)
+        edited.findings[0].edited = "Mine."
+        let run = edited
+        f.store.files.type(f.pr) { $0.keep(run) }
         let second = try await f.review()
         await waitUntil { f.deps.calls.claudeRuns.filter { $0.first == "--bg" }.count == 2 }
         await f.sessionWorks()
-        try await f.endTurn(
-            result: f.resultV2 {
-                $0["recommendation"] = "approve"
-                $0["note"] = .string(note)
-                $0["summary"] = ""
-                $0["findings"] = findings
-            })
+        try await f.endTurn(result: f.result())
         await ended(second)
+        let saved = f.store.files[f.pr]
+        #expect(saved.runs.count == 2 && saved.runs.first == edited)
         let mark = try #require(f.store.state.prs[f.pr]?.recommendation)
-        #expect(mark.value == .approve && mark.note == note)
-        #expect(f.writes.count == 1)
-        for write in f.writes {
-            #expect(!String(decoding: write.input, as: UTF8.self).contains(note))
-        }
+        #expect(saved.run(of: mark)?.id == saved.runs.last?.id)
+        #expect(saved.earlierTexts(besides: saved.runs.last) == ["src/a.swift line 11\nMine."])
+        #expect(f.writes.isEmpty)
+        await f.end()
+    }
+
+    // The result can't be saved, so the round fails and says so. It never shows a result that would
+    // be gone after a restart.
+    @Test func aResultThatCannotBeSavedFailsTheRound() async throws {
+        let f = try await RoundFixture()
+        let file = f.repos.layout.reviewFile(f.pr)
+        try FileManager.default.createDirectory(
+            at: file.appending(path: "x"), withIntermediateDirectories: true)
+        let round = try await f.review()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.recommendation == nil && state.lastError == RoundFailure.notSaved.message)
+        #expect(state.round == nil && f.notices.values.isEmpty)
         await f.end()
     }
 

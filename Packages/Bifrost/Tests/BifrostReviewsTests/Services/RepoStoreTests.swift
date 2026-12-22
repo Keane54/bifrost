@@ -646,6 +646,37 @@ extension RepoStoreTests.Places {
         #expect(!f.log.values.contains(.worktreeMadeAgain(pr)))
     }
 
+    // Two branches that merged each other have two merge bases. The fetch gives both, and the diff
+    // starts at the first, as it did when git was asked for one.
+    @Test func aFetchGivesEveryMergeBase() async throws {
+        let f = try RepoFixture()
+        defer { f.folder.remove() }
+        let name = try repo("owner-a/repo-a")
+        let first = try await f.source(name, files: ["a.txt": "one\n"]).hex
+        let work = f.root + "/work/" + name.key
+        func commit(_ name: String, _ parents: String...) async -> String {
+            await f.gitOutput(
+                [
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit-tree", "HEAD^{tree}", "-m", name,
+                ] + parents.flatMap { ["-p", $0] }, in: work)
+        }
+        let (left, right) = (await commit("left", first), await commit("right", first))
+        let base = await commit("base", left, right)
+        let head = await commit("head", right, left)
+        try await f.setup(
+            [
+                "push", "-q", f.root + "/sources/" + name.key + ".git",
+                "\(base):refs/heads/main", "\(head):refs/pull/7/head",
+            ], in: work)
+        try await f.store.ensureClone(name)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
+        let fetched = try await f.store.fetchPR(pr, base: try #require(BranchName("main")))
+        #expect(fetched.head.hex == head && fetched.base.hex == base)
+        #expect(Set(fetched.mergeBases.map(\.hex)) == [left, right])
+        #expect(fetched.mergeBase == fetched.mergeBases.first)
+    }
+
     // A kept worktree needs a reset that worked. With a lock file in its admin folder, git can't
     // reset it: at the same head the change of the last round would stay, and at a new head
     // HEAD would not move. Each time, placeWorktree makes the worktree again and logs it.

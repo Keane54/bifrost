@@ -510,7 +510,7 @@ package final class ReviewsWatcher {
         switch notice {
         case .newRequest: "New review request"
         case .newRequests: "New review requests"
-        case .draftReady: "Your review draft is ready"
+        case .draftReady: "Your review is ready to check"
         case .reviewed: "Claude suggests you approve"
         case .needsYou: "Comments need you"
         case .ciFixHeld: "CI fix pending review"
@@ -526,7 +526,7 @@ package final class ReviewsWatcher {
         case .newRequests(let count):
             return "\(count) pull requests wait for your review."
         case .draftReady(let pr):
-            return "Claude finished its draft for \(pr.text). Check it before you send it."
+            return "The review of \(pr.text) is done. Nothing goes to GitHub until you send it."
         case .reviewed(let pr):
             let findings = store?.state.prs[pr]?.recommendation?.findings ?? []
             guard !findings.isEmpty else {

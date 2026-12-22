@@ -42,16 +42,18 @@ import Foundation
 import OSLog
 
 // The commits of a PR after its fetch: the head, the tip of the base branch, and their merge
-// base, where the full diff of the PR starts.
+// bases. The full diff of the PR starts at the first one.
 package struct FetchedPR: Sendable, Equatable {
     package var head: CommitID
     package var base: CommitID
     package var mergeBase: CommitID
+    package var mergeBases: [CommitID]
 
-    package init(head: CommitID, base: CommitID, mergeBase: CommitID) {
+    init(head: CommitID, base: CommitID, mergeBase: CommitID, mergeBases: [CommitID]) {
         self.head = head
         self.base = base
         self.mergeBase = mergeBase
+        self.mergeBases = mergeBases
     }
 }
 
@@ -758,19 +760,29 @@ package final class RepoStore {
         try await mustRun(.fetch(refspec: "+refs/heads/\(base.text):\(tip)"), pr.repo)
         let headCommit = try await commit(head + "^{commit}", pr.repo)
         let tipCommit = try await commit(tip + "^{commit}", pr.repo)
-        let mergeBase = try await self.mergeBase(pr.repo, headCommit, tipCommit)
-        return FetchedPR(head: headCommit, base: tipCommit, mergeBase: mergeBase)
+        let (first, all) = try await mergeBases(pr.repo, headCommit, tipCommit)
+        return FetchedPR(head: headCommit, base: tipCommit, mergeBase: first, mergeBases: all)
     }
 
     // The merge base of two commits of the clone.
     package func mergeBase(_ repo: RepoName, _ first: CommitID, _ second: CommitID)
         async throws(RepoError) -> CommitID
     {
+        try await mergeBases(repo, first, second).first
+    }
+
+    // The merge base that git gives when it's asked for one, and all of them.
+    private func mergeBases(_ repo: RepoName, _ first: CommitID, _ second: CommitID)
+        async throws(RepoError) -> (first: CommitID, all: [CommitID])
+    {
         let found = await git.run(.mergeBase(first, second), in: .clone(repo))
-        guard found.succeeded, let commit = CommitID(found.stdout.trimmed()) else {
+        let all = found.stdout.split(whereSeparator: \.isNewline).compactMap {
+            CommitID(String($0).trimmed())
+        }
+        guard found.succeeded, let best = all.first else {
             throw .git(Self.prepareFailed + Self.reason(found))
         }
-        return commit
+        return (best, all)
     }
 
     // True when git finds the commit and it is an ancestor of the head (or the head). A commit

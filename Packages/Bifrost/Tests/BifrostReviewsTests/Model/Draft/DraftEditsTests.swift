@@ -1,6 +1,5 @@
-// The rules of the Review panel (docs/behaviour/reviews.md, "The Review panel"): the read of a
-// draft page, the comments of the panel, the plan of Send review, the checks, the guard of each
-// write and the result of each write.
+// The rules of the draft form of the Review panel (docs/behaviour/reviews.md, "The Review panel"):
+// the read of a draft page, the comments of the panel, the checks and the guard of the delete.
 import BifrostFoundation
 import BifrostTestSupport
 import Foundation
@@ -20,12 +19,6 @@ struct DraftEditsTests {
             comments: try comments.map {
                 DraftRead.Comment(id: try node($0.0), path: "src/a.swift", line: 1, body: $0.1)
             })
-    }
-
-    private func edits(_ read: DraftRead) -> [DraftCommentEdit] {
-        read.comments.map {
-            DraftCommentEdit(id: $0.id, path: $0.path, line: $0.line, text: $0.body)
-        }
     }
 
     private func mark() throws -> RecommendationMark {
@@ -94,91 +87,27 @@ struct DraftEditsTests {
         #expect(long == [String(repeating: "x", count: 300)])
     }
 
-    // The writes of a send: the summary, each changed comment, each removed comment, then the
-    // submit. A text that is already the text of GitHub needs no write, so a second send after a
-    // partial failure writes only the rest.
-    @Test func theSendPlansItsWritesInOrder() throws {
-        let read = try draft(comments: [("C1", "One."), ("C2", "Two."), ("C3", "Three.")])
-        let opened = OpenedDraft(read)
-        var comments = edits(read)
-        comments[0].text = "One!"
-        comments[2].removed = true
-        let plan = DraftEdits.plan(
-            read, opened: opened, summary: "New.", comments: comments, event: .comment)
-        #expect(
-            plan == .success([
-                .body("New."), .comment(try node("C1"), "One!"), .remove(try node("C3")),
-                .submit(.comment),
-            ]))
-        // After the summary and the first comment went, GitHub has them: only the rest goes.
-        var after = try draft("New.", comments: [("C1", "One!"), ("C2", "Two."), ("C3", "Three.")])
-        var remembered = opened
-        remembered.body = "New."
-        remembered.comments[try node("C1")] = "One!"
-        func again(_ read: DraftRead) -> Result<[DraftStep], DraftRefusal> {
-            DraftEdits.plan(
-                read, opened: remembered, summary: "New.", comments: comments, event: .comment)
-        }
-        #expect(again(after) == .success([.remove(try node("C3")), .submit(.comment)]))
-        // A removed comment that is gone from GitHub needs no write.
-        after.comments.removeLast()
-        #expect(again(after) == .success([.submit(.comment)]))
-    }
-
-    // The checks of a send, before any write.
-    @Test func theSendChecks() throws {
-        let read = try draft(comments: [("C1", "One.")])
-        let opened = OpenedDraft(read)
-        let comments = edits(read)
-        func plan(
-            _ read: DraftRead, _ summary: String, _ comments: [DraftCommentEdit],
-            _ event: DraftEvent = .comment
-        ) -> DraftRefusal? {
-            if case .failure(let refusal) = DraftEdits.plan(
-                read, opened: opened, summary: summary, comments: comments, event: event)
-            {
-                return refusal
-            }
-            return nil
-        }
-        // The summary changed on GitHub, and is not the edit of the user.
-        let theirs = try draft("Theirs.", comments: [("C1", "One.")])
-        #expect(plan(theirs, "Summary.", comments) == .edited)
-        // The same text as the edit is no change.
-        #expect(plan(try draft("Mine.", comments: [("C1", "One.")]), "Mine.", comments) == nil)
-        // A comment that GitHub has and the panel didn't show.
-        let added = try draft(comments: [("C1", "One."), ("C9", "New.")])
-        #expect(plan(added, "Summary.", comments) == .edited)
-        // A kept comment that is gone from GitHub.
-        #expect(plan(try draft(comments: []), "Summary.", comments) == .edited)
-        var blank = comments
-        blank[0].text = "  "
-        #expect(plan(read, "Summary.", blank) == .blankComment)
-        #expect(plan(read, " ", comments, .requestChanges) == .needsSummary)
-        var none = comments
-        none[0].removed = true
-        #expect(plan(read, "", none) == .empty)
-        #expect(plan(read, String(repeating: "a", count: 65_537), comments) == .tooLong)
-    }
-
     // The fresh checks of the PR and of the draft.
     @Test func theFreshChecks() throws {
         let commit = try ReviewData.commit()
         let claude = PendingDraft(id: try node("PRR_claude"), body: "", commit: commit)
         var fresh = FreshPR(
-            id: try node("PR_1"), url: "", author: "user-a", headSHA: commit, pending: claude)
+            account: Rows.viewer, id: try node("PR_1"), url: "", author: "user-a",
+            headSHA: commit, pending: claude)
         let mark = try mark()
-        func refusal(_ fresh: FreshPR, needsHead: Bool) -> DraftRefusal? {
-            DraftEdits.refusal(fresh, viewer: Rows.viewer, mark: mark, needsHead: needsHead)
+        func refusal(_ fresh: FreshPR) -> DraftRefusal? {
+            DraftEdits.refusal(fresh, viewer: Rows.viewer, mark: mark)
         }
-        #expect(refusal(fresh, needsHead: true) == nil)
+        #expect(refusal(fresh) == nil)
+        // New commits don't matter, as the draft stays on its own.
         fresh.headSHA = try ReviewData.commit(ReviewData.oldHex)
-        #expect(refusal(fresh, needsHead: true) == .headMoved)
-        #expect(refusal(fresh, needsHead: false) == nil)
+        #expect(refusal(fresh) == nil)
+        fresh.pending?.commit = try ReviewData.commit(ReviewData.oldHex)
+        #expect(refusal(fresh) == .otherCommit)
         fresh.pending = PendingDraft(id: try node("PRR_mine"), body: "", commit: commit)
-        #expect(refusal(fresh, needsHead: false) == .gone)
+        #expect(refusal(fresh) == .gone)
         fresh.author = Rows.viewer
-        #expect(refusal(fresh, needsHead: false) == .ownPR)
+        #expect(refusal(fresh) == .ownPR)
         var read = try draft(comments: [])
         #expect(DraftEdits.problem(read, mark: mark) == nil)
         read.truncated = true
@@ -187,61 +116,41 @@ struct DraftEditsTests {
         #expect(DraftEdits.problem(read, mark: mark) == .gone)
     }
 
-    // The guard: only the PR of the row, only Claude's draft on the reviewed commit, and a comment
-    // only when the fresh read gave it.
-    @Test func theGuardOfEachWrite() throws {
+    // The guard of the delete: only the PR of the row, and only the pending review of the mark on
+    // its own commit.
+    @Test func theGuardOfTheDelete() throws {
         let commit = try ReviewData.commit()
         let pr = try ReviewData.pr()
         let review = try node("PRR_claude")
         let fresh = FreshPR(
-            id: try node("PR_1"), url: pr.webURL.absoluteString, author: "user-a",
-            headSHA: commit, pending: PendingDraft(id: review, body: "", commit: commit))
-        let read = try draft(comments: [("C1", "One.")])
+            account: Rows.viewer, id: try node("PR_1"), url: pr.webURL.absoluteString,
+            author: "user-a", headSHA: commit,
+            pending: PendingDraft(id: review, body: "", commit: commit))
         let click = UserClick()
-        func write(_ step: DraftStep, _ fresh: FreshPR) throws -> GitHubWrite? {
-            DraftEdits.write(
-                step, pr: pr, mark: try mark(), fresh: fresh, draft: read, click: click)
+        func write(_ fresh: FreshPR) throws -> GitHubWrite? {
+            DraftEdits.discard(fresh, pr: pr, mark: try mark(), click: click)
         }
-        #expect(
-            try write(.body("B"), fresh) == .editDraftBody(review: review, body: "B", click: click))
-        #expect(
-            try write(.comment(try node("C1"), "T"), fresh)
-                == .editDraftComment(comment: try node("C1"), body: "T", click: click))
-        #expect(try write(.comment(try node("C9"), "T"), fresh) == nil)
-        #expect(try write(.remove(try node("C9")), fresh) == nil)
-        #expect(
-            try write(.submit(.requestChanges), fresh)
-                == .submitDraft(review: review, event: .requestChanges, click: click))
-        #expect(try write(.discard, fresh) == .discardDraft(review: review, click: click))
+        #expect(try write(fresh) == .discardDraft(review: review, click: click))
         var other = fresh
         other.url = "https://github.com/Owner-A/Repo-A/pull/8"
-        #expect(try write(.discard, other) == nil)
+        #expect(try write(other) == nil)
         other = fresh
         other.pending = PendingDraft(id: try node("PRR_mine"), body: "", commit: commit)
-        #expect(try write(.discard, other) == nil)
+        #expect(try write(other) == nil)
+        other = fresh
+        other.pending?.commit = try ReviewData.commit(ReviewData.oldHex)
+        #expect(try write(other) == nil)
+        other.pending = nil
+        #expect(try write(other) == nil)
     }
 
-    // The result of each write, and the refusal of each failure: a write that GitHub can have
-    // made is unknown, and a refusal of GitHub with its text says so.
-    @Test func theResultOfEachWrite() throws {
-        let review = try node("PRR_claude")
-        let click = UserClick()
-        let body = GitHubWrite.editDraftBody(review: review, body: "B", click: click)
-        func outcome(_ write: GitHubWrite, _ step: DraftStep, _ state: String) -> DraftRefusal? {
-            DraftEdits.outcome(DraftAnswers.written(write, state: state), of: step, write: write)
-        }
-        #expect(outcome(body, .body("B"), "PENDING") == nil)
-        #expect(outcome(body, .body("B"), "COMMENTED") == .notPending)
-        let submit = GitHubWrite.submitDraft(review: review, event: .comment, click: click)
-        #expect(outcome(submit, .submit(.comment), "COMMENTED") == nil)
-        #expect(outcome(submit, .submit(.comment), "APPROVED") == .notAsSent)
-        #expect(DraftEdits.outcome(Data("{}".utf8), of: .discard, write: submit) == .discardUnknown)
-        #expect(DraftEdits.failure(.timedOut, of: .submit(.comment)) == .sendUnknown)
-        #expect(DraftEdits.failure(.refused("No."), of: .body("B")) == .editFailed)
-        #expect(DraftEdits.failure(.refused(""), of: .discard) == .notChanged(.refused("")))
-        #expect(DraftEdits.failure(.notLoggedIn, of: .discard) == .notChanged(.notLoggedIn))
-        #expect(DraftRefusal.sendUnknown.mayHaveChanged && !DraftRefusal.sendFailed.mayHaveChanged)
-        // An answer that isn't pending proves a change on GitHub, so it asks for a poll too.
-        #expect(DraftRefusal.notPending.mayHaveChanged && !DraftRefusal.busy.mayHaveChanged)
+    // A delete that GitHub can have made is unknown, and a refusal of GitHub with its text says so.
+    @Test func theRefusalOfEachFailure() {
+        #expect(DraftEdits.failure(.timedOut) == .discardUnknown)
+        #expect(DraftEdits.failure(.refused("No.")) == .discardFailed)
+        #expect(DraftEdits.failure(.refused("")) == .notChanged(.refused("")))
+        #expect(DraftEdits.failure(.notLoggedIn) == .notChanged(.notLoggedIn))
+        #expect(DraftRefusal.discardUnknown.mayHaveChanged)
+        #expect(!DraftRefusal.discardFailed.mayHaveChanged && !DraftRefusal.busy.mayHaveChanged)
     }
 }

@@ -37,7 +37,12 @@ package struct ReviewsPanel: View {
             // The gh line stays until a poll works, so it has no close button.
             if let line = model.ghLine { ErrorLineView(text: line, metrics: metrics, close: nil) }
             if let error = model.error {
-                ErrorLineView(text: error, metrics: metrics) { model.closeError() }
+                ErrorLineView(
+                    text: error, metrics: metrics,
+                    link: model.errorPR.map { pr in
+                        ErrorLink("Open on GitHub") { model.openOnGitHub(pr) }
+                    }
+                ) { model.closeError() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -67,7 +72,10 @@ package struct ReviewsPanel: View {
         case .failed:
             Color.clear
         case .empty:
-            padded(notice(ReviewsPanelModel.emptyText(for: model.tab), metrics), metrics)
+            VStack(alignment: .leading, spacing: 0) {
+                padded(notice(ReviewsPanelModel.emptyText(for: model.tab), metrics), metrics)
+                keptLines(metrics)
+            }
         case .rows:
             rowList(metrics)
         }
@@ -90,6 +98,7 @@ package struct ReviewsPanel: View {
                         rowView(row, first: index == 0, rowFlash: rowFlash)
                     }
                 }
+                keptLines(metrics)
             }
         }
         .scrollIndicators(.automatic)
@@ -103,6 +112,26 @@ package struct ReviewsPanel: View {
         .onDisappear {
             frames.listLeft()
             clears.listLeft()
+        }
+    }
+
+    // A quiet line for each PR with text you never sent and no row, which opens it.
+    private func keptLines(_ metrics: CanvasMetrics) -> some View {
+        ForEach(model.keptPRs, id: \.self) { pr in
+            Button {
+                model.openKept(pr)
+            } label: {
+                Text(ReviewsPanelModel.keptText(pr))
+                    .foregroundStyle(ThemeTokens.textDim.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .padding(.horizontal, metrics.points(12))
+            .padding(.vertical, metrics.points(6))
         }
     }
 
