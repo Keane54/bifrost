@@ -348,12 +348,9 @@ still hears: a block, prop, choice, icon, signal or signal's key can't go, a pro
 change type or become one the block can't do without, a block can't hold something else, and a key
 that was always there can't become optional.
 
-For now nothing in `ui` can grow either once a release has shipped it: no new block, prop, choice,
-icon, signal or key, and nothing that takes or allows more than it did. A module says which revision
-of `ui` it needs, but its build can't tell yet which revision the blocks it draws with came in, so
-one that used something new could still say it runs on a Bifrost that would refuse its tree.
-`uiCanGrow` in `ui.ts` is what holds it back, and "What `ui` needs before it can grow" below says
-what has to be built first. Until the first release `ui` grows like any other.
+`ui` can gain a block, a prop, a choice, an icon or children after a release, as a module's build
+says which revision each one needs. "How `ui` grows" below has what that takes, and the few changes
+a build could never see, which stay refused.
 
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so
@@ -385,22 +382,24 @@ gets a line:
 - A new value in an enum a manifest names, such as a model, as a module that names it needs the new
   revision in its `requires`.
 
-### What `ui` needs before it can grow
+### How `ui` grows
+
+Add it to `ui.json` and run the generator. Something new takes the next revision of `ui`, and the
+lock's history says when each thing came, so there's nothing else to write down. `ModuleCompiler`
+holds a module to the revision of `ui` its manifest guarantees, so one that draws something later
+without testing for it gets BF-CAP-001 with the revision that brought it, as a call does.
+`modules/test/later-blocks.test.ts` takes a made-up block all the way, from the spec to a module
+built with the packed SDK.
 
 Nothing can be later until a release with the module host is out and has its row, as the baseline
 goes up with `ui` until then and the generator refuses one that hasn't. Every release with the host
 has the notice for a paused module, so a user whose Bifrost doesn't have what a module draws always
-hears why. After that it's only `ModuleCompiler`, which has to check a module's blocks by the
-revision of `ui` its manifest guarantees, so that one it draws without testing for it is BF-CAP-001,
-as a call is. Once a made-up block works all the way from `ui.json` to a module's build, `uiCanGrow`
-can go, and something new takes the next revision of `ui`.
+hears why.
 
-The rest is there, and comes to life with the first thing that needs it. Whatever came after the
-framework baseline is typed by the revision that brought it, so a block is `undefined` until a
-module's minimum has it, and a prop, a choice, an icon or what a block holds is one it asks for with
-`ifSupported`, which the SDK only has once there's something to ask about. The generator writes all
-of that from the lock's history, with nothing to add by hand (`later-ui.ts` in the tests makes some
-up). The harness refuses what the Bifrost it plays hasn't got.
+Whatever came after the framework baseline is typed by the revision that brought it, so a block is
+`undefined` until a module's minimum has it, and a prop, a choice, an icon or what a block holds is
+one it asks for with `ifSupported`, which the SDK only has once there's something to ask about. The
+harness refuses what the Bifrost it plays hasn't got.
 
 What a module's build could never see stays refused for good, whatever else `ui` gains, and the
 message says what to do instead:
@@ -483,7 +482,7 @@ and where each runs:
 | Each revision a row names has its file, no file is there without a row, and each one's fingerprint is what its contents give | Every run, with nothing but the checkout |
 | Every row and file the base has is still there, byte for byte | Every run with a base, so CI's and a local `--check` |
 | Each row and file says what the lock at its release's tag says | Every run, for the tags that are here. A new row needs its tag here |
-| No release is missing its row | Every run that takes something away from the base, opens an enum, grows `ui` while it can't grow, or changes the table, for the tags that are here, and `--check-release` for all of them |
+| No release is missing its row | Every run that takes something away from the base, opens an enum, loosens `ui` where a build can't see it, or changes the table, for the tags that are here, and `--check-release` for all of them |
 | The specs keep everything any release tag's lock has, with or without a row | `--check-release` |
 
 A record that's missing or altered stops the run rather than leaving a promise out. In a shallow
@@ -492,11 +491,11 @@ stops when it isn't there, saying to fetch the tags.
 
 There's a gap between a release's tag and the PR that records it. CI closes it: its base step asks
 GitHub which release tags there are and fetches any the table hasn't got. A PR that takes something
-away meanwhile, opens an enum or adds to `ui` while it can't grow waits for the record, the push to
-main is checked the same way, and `--check-release` checks every tag before the next release starts.
-Those are all the changes a release refuses, so nothing else has to wait. The one thing a local run
-can't see is a tag nobody has fetched, so there it can say a change is unreleased when it isn't, and
-CI, the push run and `--check-release` are what catch that.
+away meanwhile, opens an enum or loosens `ui` where a build can't see it waits for the record, the
+push to main is checked the same way, and `--check-release` checks every tag before the next release
+starts. Those are all the changes a release refuses, so nothing else has to wait. The one thing a
+local run can't see is a tag nobody has fetched, so there it can say a change is unreleased when it
+isn't, and CI, the push run and `--check-release` are what catch that.
 
 ### The seed and the one bootstrap
 

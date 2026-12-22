@@ -1,21 +1,15 @@
-// Tests what ui can gain once a release has shipped it and uiCanGrow is gone: a block, a prop, a
-// choice, an icon and children where there were none come in as later things, and what the build
-// could never tell a module about is still refused. uiCanGrow stands in the way of all of it for
-// now, so it's on here alone, and ui.test.ts has what it holds back.
+// Tests what ui can gain once a release has shipped it: a block, a prop, a choice, an icon and
+// children where there were none come in as later things, and what the build could never tell a
+// module about is refused.
 // Vitest runs this file as it is: pnpm exec vitest run protocol/test/ui-growth.test.ts, from
 // modules/.
 import assert from 'node:assert/strict'
 
-import { describe, test, vi } from 'vitest'
+import { describe, test } from 'vitest'
 
 import type { UIChange, UISpec } from './later-ui.ts'
 import { laterUI, steps } from './later-ui.ts'
 import { planShipped } from './shipped.ts'
-
-vi.mock('../src/ui.ts', async original => ({
-  ...(await original<typeof import('../src/ui.ts')>()),
-  uiCanGrow: true,
-}))
 
 const shipped = laterUI([])
 

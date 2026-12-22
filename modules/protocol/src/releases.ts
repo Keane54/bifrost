@@ -501,7 +501,7 @@ export function baselineBelowUI(table: Releases, lock: Lock): string[] {
   ]
 }
 
-// Why a change that takes something away, opens an enum, grows ui while it can't, or touches the
+// Why a change that takes something away, opens an enum, adds to or loosens ui, or touches the
 // record itself, can't go ahead yet: a release may have shipped what it changes without its record
 // being here. It's proven by the tags, so it needs them, and a clone that hasn't fetched them is
 // told how. A tag nobody here has fetched can't show, which is why CI's own step asks the remote

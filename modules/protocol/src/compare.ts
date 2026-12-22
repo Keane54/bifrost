@@ -27,20 +27,12 @@ import type {
   Surface,
   SurfaceLimit,
 } from './lock.ts'
-import {
-  canonical,
-  capabilityItems,
-  isLimitValue,
-  isObjectJson,
-  itemKey,
-  itemText,
-  unorderedForm,
-} from './lock.ts'
+import { canonical, isLimitValue, isObjectJson, unorderedForm } from './lock.ts'
 import type { CapabilityModel } from './model.ts'
 import { clientValue } from './model.ts'
 import type { Json, Limit, ManifestMark, Permission, Spec } from './spec.ts'
 import { heldTarget } from './targets.ts'
-import { uiCanGrow, uiChanges, uiLoosened, uiNarrowing, uiWider } from './ui.ts'
+import { uiChanges, uiLoosened, uiNarrowing } from './ui.ts'
 
 // What the core's surface now takes away from the old: a code of its own or the host's that
 // goes, or a limit or a bucket that goes or allows less than it did.
@@ -789,32 +781,6 @@ const answers = (surface: Surface): Json[] => Object.values(surface.calls).map(c
 const argForms = (surface: Surface): Json[] =>
   Object.values(surface.calls).flatMap(call => Object.values(call.args).map(arg => arg.form))
 
-// Each thing ui has now that the contract a release shipped hasn't, or that allows more than it
-// did, which can't come in while uiCanGrow is false. What a change takes away is entryNarrowing's.
-function uiGrowth(
-  old: Pick<LockEntry, 'surface' | 'policy'>,
-  now: Pick<LockEntry, 'surface' | 'policy'>,
-): string[] {
-  const itemsOf = (entry: typeof old) =>
-    capabilityItems(entry.surface, Object.keys(entry.policy.limits))
-  const had = new Set(itemsOf(old).map(itemKey))
-  return [
-    ...itemsOf(now)
-      .filter(item => !had.has(itemKey(item)))
-      .map(item => `${itemText(item)} is new`),
-    ...changes(old.surface, old.policy, now.surface, now.policy).filter(
-      line => !/ (decreased|narrowed) from /.test(line),
-    ),
-    ...uiWider(old.surface, now.surface),
-  ].map(
-    line =>
-      `${line}, but ui can't grow once it's shipped until ModuleCompiler checks a module against ` +
-      'the revision each block, prop and value came in, and a module can ask for a block at a ' +
-      'revision. modules/protocol/README.md says what that takes, under "What ui needs before it ' +
-      'can grow"',
-  )
-}
-
 type Entries = Readonly<Record<string, Pick<LockEntry, 'surface' | 'policy'>>>
 
 // The caps a module can read from limits, each by its name.
@@ -827,13 +793,11 @@ const readableCaps = (entries: Entries): Map<string, number> =>
     ),
   )
 
-// What ui can't gain over the contract a release shipped: for now anything at all, and once
-// uiCanGrow is gone only what the build could never tell a module about. It takes every capability,
-// as a block's range can end at another one's cap. The lock only has the number, so that's what a
-// cap that moved is known by.
+// What ui can't gain over the contract a release shipped, which is what the build could never tell
+// a module about. It takes every capability, as a block's range can end at another one's cap. The
+// lock only has the number, so that's what a cap that moved is known by.
 export function uiRefused(old: Entries, now: Entries): string[] {
   if (!Object.hasOwn(old, 'ui') || !Object.hasOwn(now, 'ui')) return []
-  if (!uiCanGrow) return uiGrowth(old.ui, now.ui)
   const [before, after] = [readableCaps(old), readableCaps(now)]
   const moved = (from: number, to: number) =>
     [...before].some(([name, value]) => value === from && after.get(name) === to)

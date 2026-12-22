@@ -158,120 +158,25 @@ test('aPropThatTakesMoreTakesTheNextRevision', () => {
   assert.match(text, /Field's prop label takes more than it did/)
 })
 
-// A module's build can't tell yet which Bifrosts have a block, so once a release has them nothing
-// can be added to the blocks or widened, whatever a module could make of it.
-describe('uiCantGrowUntilTheCompilerKnows', () => {
-  const why =
-    ", but ui can't grow once it's shipped until ModuleCompiler checks a module against the " +
-    'revision each block, prop and value came in, and a module can ask for a block at a ' +
-    'revision. modules/protocol/README.md says what that takes, under "What ui needs before it ' +
-    'can grow"'
-  const cases: [string, (spec: Loose) => void, string[]][] = [
-    [
-      'a block',
-      spec => {
-        spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
-      },
-      ['the block Rule is new'],
-    ],
-    [
-      'a prop and a choice',
-      spec => {
-        spec.blocks.Field.props.hint = { text: 'shortText' }
-        spec.blocks.Badge.props.tone.choice.push('success')
-      },
-      ["Field's prop hint is new", "Badge.tone's choice success is new"],
-    ],
-    ['an icon', spec => spec.icons.push('plus'), ['the icon plus is new']],
-    [
-      'a signal and a key',
-      spec => {
-        spec.signals.theme = 'string'
-        spec.signals.update.connection = { only: true, optional: true }
-      },
-      ['the signal theme is new', "the signal update's key connection is new"],
-    ],
-    [
-      'a prop that takes more',
-      spec => {
-        spec.blocks.Field.props.width.int = [0, 20]
-      },
-      ["Field's prop width takes more than it did"],
-    ],
-    [
-      'a limit that went up',
-      spec => {
-        spec.limits.nodes.value = 51
-      },
-      ['nodes increased from 50 to 51'],
-    ],
-    [
-      'a prop that can be left out now',
-      spec => {
-        spec.blocks.Field.required = []
-      },
-      ['Field allows more than it did'],
-    ],
-    [
-      'children it had none of',
-      spec => {
-        spec.blocks.Field.children = 'text'
-      },
-      ['Field allows more than it did'],
-    ],
-    [
-      'neither of two needed now',
-      spec => {
-        delete spec.blocks.Source.exactlyOne
-      },
-      ['Source allows more than it did'],
-    ],
-    [
-      "a key that's always there now",
-      spec => {
-        spec.signals.update.chosen = { only: true }
-      },
-      ["the signal update's key chosen is always there now"],
-    ],
-  ]
-  test.each(cases)('%s', (_name, change, lines) => {
-    assert.deepEqual(
-      planned(change).plan.breaches.sort(),
-      lines.map(line => `capabilities/ui.json: ${line}${why}`).sort(),
-    )
-    assert.deepEqual(grown(change).plan.breaches, [])
-  })
+// What ui can gain once a release has it is ui-growth.test.ts's, on the real blocks.
+test('aLimitThatGoesDownIsRefused', () => {
+  assert.deepEqual(planned(spec => (spec.limits.nodes.value = 49)).plan.breaches, [
+    'capabilities/ui.json: the limit nodes went down from 50 to 49',
+  ])
+})
 
-  // What goes is only refused for going.
-  test('aLimitThatGoesDownIsntGrowth', () => {
-    assert.deepEqual(planned(spec => (spec.limits.nodes.value = 49)).plan.breaches, [
-      'capabilities/ui.json: the limit nodes went down from 50 to 49',
-    ])
-  })
-
-  test('onlyWhatTheNewestReleaseHasntGotIsNew', () => {
-    const first = specsWith()
-    const second = specsWith(spec => spec.icons.push('plus'))
-    const newer = planLock(locked, second, nothingReleased).lock
-    const released = releasedByTags([
-      ['2.0.0', locked],
-      ['2.1.0', newer],
-    ])
-    assert.deepEqual(planLock(newer, second, released).breaches, [])
-    assert.deepEqual(planLock(newer, first, released).breaches, [
-      'capabilities/ui.json: the icon plus is gone (2.1.0 shipped ui 2)',
-    ])
-  })
-
-  test('nothingElseIsHeldBack', () => {
-    const { plan } = planned(() => {})
-    assert.deepEqual(plan.breaches, [])
-    const specs = specsWith((_ui, slack) => {
-      slack.calls['slack.user'].args.full = { type: 'bool', optional: true }
-      slack.calls['slack.user'].client = 'user(id, { full })'
-    })
-    assert.deepEqual(planShipped(locked, specs).breaches, [])
-  })
+test('whatOnlyTheNewestReleaseHasCantGoEither', () => {
+  const first = specsWith()
+  const second = specsWith(spec => spec.icons.push('plus'))
+  const newer = planLock(locked, second, nothingReleased).lock
+  const released = releasedByTags([
+    ['2.0.0', locked],
+    ['2.1.0', newer],
+  ])
+  assert.deepEqual(planLock(newer, second, released).breaches, [])
+  assert.deepEqual(planLock(newer, first, released).breaches, [
+    'capabilities/ui.json: the icon plus is gone (2.1.0 shipped ui 2)',
+  ])
 })
 
 test('anOrderOrAWordingOfTheBlocksLeavesTheRevision', () => {

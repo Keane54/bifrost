@@ -67,7 +67,7 @@ export interface EntryPlan {
   review: string[]
   // Whether it does anything to the base that a release would refuse once it had shipped it, so
   // it's only all right while nothing that shipped is missing from the release table: it takes
-  // something away, opens an enum, or gives ui something new while ui can't grow.
+  // something away, opens an enum, or gives ui something a build could never tell a module about.
   narrows: boolean
 }
 
