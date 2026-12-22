@@ -258,7 +258,7 @@ host has no row, or while a release after the first of them has no lock to read 
 
 | Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 2 | 1 | 1 |
+| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 3 | 1 | 1 |
 
 <!-- /generated:releases -->
 
@@ -1021,9 +1021,11 @@ before any of that.
 - A notification shows as "\<module name\>: \<title\>", and a click on it opens the module's
   first panel. With Notifications off in Settings nothing shows, but the call still answers `null`.
 - The Slack calls are in "Slack" below. Every id in their args has to be in Slack's own form, or
-  the call is `bad-input`: a channel is `C` and 8 to 30 of `A-Z0-9`, a user `U` or `W` and 8 to 30,
-  and a `ts` 10 digits, a dot and 6 digits. So a direct message's id never gets as far as the
-  reader. `limit` is a whole number from 1 to 50, and 30 when it's left out.
+  the call is `bad-input`: a channel is a capital letter and 8 to 30 of `A-Z0-9`, a user `U` or `W`
+  and 8 to 30, and a `ts` 10 digits, a dot and 6 digits. A direct or a group message's id has that
+  form too, but nobody can choose one, so it's `channel-not-chosen` like any channel you didn't
+  tick, and never gets as far as the reader. `limit` is a whole number from 1 to 50, and 30 when
+  it's left out.
 - An optional arg can be left out, but `null` doesn't count as leaving it out, so a notification's
   `body`, a job's `input` or `json`, a Discuss request's `cards` or Slack's `limit` sent as `null`
   is `bad-input`. Only `storage.set` takes `null`, as its `value`, to remove the key.

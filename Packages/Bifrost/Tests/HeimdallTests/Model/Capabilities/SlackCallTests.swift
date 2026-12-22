@@ -39,6 +39,16 @@ struct SlackCallTests {
             ),
             ("slack.user", #"{"id":"U0123ABCD"}"#, .slack(.user(id: "U0123ABCD"))),
             ("slack.user", #"{"id":"W0123ABCD"}"#, .slack(.user(id: "W0123ABCD"))),
+            // A direct or a group message's id parses, and is refused as a channel that wasn't
+            // chosen.
+            (
+                "slack.history", #"{"channel":"D0123ABCD"}"#,
+                .slack(.history(channel: "D0123ABCD", limit: 30))
+            ),
+            (
+                "slack.thread", #"{"channel":"G0123ABCD","ts":"1733740000.000100"}"#,
+                .slack(.thread(channel: "G0123ABCD", ts: "1733740000.000100"))
+            ),
         ]
         for (name, json, call) in rows {
             #expect(try parse(name, json) == .success(call), "\(name) \(json)")
@@ -46,8 +56,7 @@ struct SlackCallTests {
     }
 
     // The Slack calls take only their own keys, and every id has to be of Slack's own form, so a
-    // direct message (D), a group message (G) or a made-up ts is bad-input before any check that
-    // the channel was chosen.
+    // name, a number or a made-up ts is bad-input before any check that the channel was chosen.
     @Test func slackCallsParseOnlyTheirKeys() throws {
         let rows: [(String, String)] = [
             ("slack.channels", #"{"channel":"C0123ABCD"}"#),
@@ -58,8 +67,8 @@ struct SlackCallTests {
             ("slack.history", #"{"channel":"C0123ABCD","limit":2.5}"#),
             ("slack.history", #"{"channel":"C0123ABCD","limit":"10"}"#),
             ("slack.history", #"{"channel":"C0123ABCD","limit":null}"#),
-            ("slack.history", #"{"channel":"D0123ABCD"}"#),
-            ("slack.history", #"{"channel":"G0123ABCD"}"#),
+            ("slack.history", #"{"channel":"general"}"#),
+            ("slack.history", #"{"channel":"0C123ABCD"}"#),
             ("slack.history", #"{"channel":"c0123abcd"}"#),
             ("slack.history", #"{"channel":"C0123"}"#),
             ("slack.history", #"{"channel":"C0123456789ABCDEFGHIJKLMNOPQRSTU"}"#),
@@ -70,7 +79,7 @@ struct SlackCallTests {
             ("slack.thread", #"{"channel":"C0123ABCD","ts":"1733740000.0001"}"#),
             ("slack.thread", #"{"channel":"C0123ABCD","ts":"1733740000"}"#),
             ("slack.thread", #"{"channel":"C0123ABCD","ts":1733740000.000100}"#),
-            ("slack.thread", #"{"channel":"D0123ABCD","ts":"1733740000.000100"}"#),
+            ("slack.thread", #"{"channel":"general","ts":"1733740000.000100"}"#),
             ("slack.thread", #"{"channel":"C0123ABCD","ts":"1733740000.000100","x":1}"#),
             ("slack.user", #"{"id":"C0123ABCD"}"#),
             ("slack.user", #"{"id":"U0123"}"#),

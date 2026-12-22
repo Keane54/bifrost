@@ -12,7 +12,7 @@
                   "refusal": "channel-not-chosen" }
     }
   },
-  "formats": { "channel": "C[A-Z0-9]{8,30}", "user": "[UW][A-Z0-9]{8,30}",
+  "formats": { "channel": "[A-Z][A-Z0-9]{8,30}", "user": "[UW][A-Z0-9]{8,30}",
                "ts": "[0-9]{10}\\.[0-9]{6}" },
   "limits": { "slackHistory": { "range": [1, 50], "client": true },
               "slackHistoryDefault": { "value": 30, "client": true } },
@@ -24,7 +24,8 @@
   },
   "types": {
     "SlackChannel": {
-      "doc": ["A public channel the user chose, by its id and its name without the #."],
+      "doc": ["A public channel the user chose, by its id and its name without the #. A channel's",
+              "id is only a name for it, so don't read anything into its first letter."],
       "fields": { "id": "channel", "name": { "kept": 80, "trim": true } }
     },
     "SlackMessage": {
@@ -121,8 +122,12 @@
       "id": "U0123456789ABCDEFGHIJKLMNOPQRST" }, "sample": "demo", "answer": null },
     { "name": "anIdCantBe32Long", "call": "slack.history", "args": {
       "channel": "C0123456789ABCDEFGHIJKLMNOPQRSTU" }, "refused": "bad-input" },
-    { "name": "aGroupMessageIsntAChannel", "call": "slack.history",
-      "args": { "channel": "G0123ABCD" }, "refused": "bad-input" },
+    { "name": "aGroupMessageIsntChosen", "call": "slack.history",
+      "args": { "channel": "G0123ABCD" }, "sample": "demo", "refused": "channel-not-chosen" },
+    { "name": "aDirectMessageIsntChosen", "call": "slack.history",
+      "args": { "channel": "D0123ABCD" }, "sample": "demo", "refused": "channel-not-chosen" },
+    { "name": "aChannelsNameIsntItsId", "call": "slack.history",
+      "args": { "channel": "general" }, "refused": "bad-input" },
     { "name": "aKelvinSignIsntAK", "call": "slack.user", "args": { "id": "U0123ABC\u212A" },
       "refused": "bad-input" }
   ]

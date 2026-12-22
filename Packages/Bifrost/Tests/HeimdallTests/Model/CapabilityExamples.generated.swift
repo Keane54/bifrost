@@ -1391,8 +1391,100 @@ enum CapabilityExamples {
             grants: [.slackRead],
             outcome: .refused("bad-input")),
         CapabilityExample(
-            capability: "slack", name: "aGroupMessageIsntAChannel", call: "slack.history",
+            capability: "slack", name: "aGroupMessageIsntChosen", call: "slack.history",
             args: .object(["channel": .string("G0123ABCD")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .string("1765101600.000100"),
+                                "replies": .number(1),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .string("1765101600.000100"),
+                                "replies": .number(1),
+                                "edited": .bool(false),
+                            ]),
+                            .object([
+                                "ts": .string("1765101660.000200"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello again"),
+                                "threadTs": .string("1765101600.000100"),
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .refused("channel-not-chosen")),
+        CapabilityExample(
+            capability: "slack", name: "aDirectMessageIsntChosen", call: "slack.history",
+            args: .object(["channel": .string("D0123ABCD")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .string("1765101600.000100"),
+                                "replies": .number(1),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .string("1765101600.000100"),
+                                "replies": .number(1),
+                                "edited": .bool(false),
+                            ]),
+                            .object([
+                                "ts": .string("1765101660.000200"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello again"),
+                                "threadTs": .string("1765101600.000100"),
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .refused("channel-not-chosen")),
+        CapabilityExample(
+            capability: "slack", name: "aChannelsNameIsntItsId", call: "slack.history",
+            args: .object(["channel": .string("general")]),
             sampleData: nil,
             grants: [.slackRead],
             outcome: .refused("bad-input")),

@@ -138,7 +138,8 @@ package enum SlackCall: Sendable, Equatable {
     func user(id: String, for module: CallingModule) async -> Result<SlackUser?, CallRefusal>
 }
 
-// A public channel the user chose, by its id and its name without the #.
+// A public channel the user chose, by its id and its name without the #. A channel's id is only a
+// name for it, so don't read anything into its first letter.
 package struct SlackChannel: Sendable, Equatable {
     package let id: String
     package let name: String
@@ -284,10 +285,10 @@ package struct SlackUser: Sendable, Equatable {
 // would take a Kelvin sign for a K. Each atom takes as many bytes as it can, which the pattern
 // grammar makes the only way to match.
 package enum SlackFormats {
-    // C[A-Z0-9]{8,30}
+    // [A-Z][A-Z0-9]{8,30}
     package static func isChannel(_ text: String) -> Bool {
         var rest = text.utf8[...]
-        guard rest.take(1...1, of: ["C"..."C"]),
+        guard rest.take(1...1, of: ["A"..."Z"]),
             rest.take(8...30, of: ["A"..."Z", "0"..."9"])
         else { return false }
         return rest.isEmpty
