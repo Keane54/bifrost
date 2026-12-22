@@ -322,11 +322,20 @@ package_tests() {
 
 # Runs one group of the package's tests on the build that's there. The first argument is the
 # group's name and the rest choose its tests. It fails only when the groups after it shouldn't run.
+# A group only passes with the line Swift Testing ends a run with, as the test process can leave
+# part way with exit 0, which happened once with 207 tests still going.
 test_group() {
     group=$1
     shift
     echo "test group $group"
-    package_swift test --skip-build "$@" && return
+    group_log="$logs/tests-$group.log"
+    package_swift test --skip-build "$@" >"$group_log" 2>&1
+    group_status=$?
+    cat "$group_log"
+    if [ "$group_status" -eq 0 ]; then
+        grep -q 'Test run with [0-9]* tests.* passed after' "$group_log" && return
+        echo "test group $group stopped before its run ended"
+    fi
     failed_groups="$failed_groups $group"
     [ "$keep_going" = yes ]
 }
