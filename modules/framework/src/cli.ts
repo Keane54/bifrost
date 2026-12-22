@@ -31,12 +31,18 @@
 // change goes to stdout as a diff and the preview's, or the fresh check's, diagnostics to stderr,
 // and --json gives the same as the formatter's JSON, with the planId.
 //
+// inspect answers from the reference the SDK ships: one entry by name, a search, a list or a
+// recipe. In a module's folder it also reads the manifest, to say what the module is missing. It
+// writes nothing, runs none of the module's code and loads neither TypeScript, Vite nor Vitest.
+//
 // help lists the commands, and help <command>, or a command with --help, says what that one takes.
 // Both, and the usage below, come from the table the parser reads (commands.ts).
 //
-// The exit codes: 0 when it built, released, analysed, planned, applied or found nothing to change,
+// The exit codes: 0 when it built, released, analysed, planned, applied, looked something up or
+// found nothing to change,
 // when it gave its help or when Ctrl-C stopped dev, 1 when it refused, as for a build the type
-// check stopped, a manifest Bifrost wouldn't take or a fix whose plan is stale, 2 for a usage it
+// check stopped, a manifest Bifrost wouldn't take, a fix whose plan is stale or something inspect
+// hasn't got, 2 for a usage it
 // doesn't take, with the usage on stderr, and 3 when something went wrong in the tools themselves
 // rather than in the module, such as TypeScript or Vitest missing or a bug, apart from test, whose
 // status is Vitest's once Vitest is running. With --json anywhere in the args, stdout holds one
@@ -98,6 +104,7 @@ async function main(command: Command): Promise<number> {
   if (command.name === 'fix') return fix(command, root)
   if (command.name === 'dev') return dev(command, root)
   if (command.name === 'analyze') return analyze(command, root)
+  if (command.name === 'inspect') return inspect(command, root)
   if (command.name === 'test') {
     const { runTests } = await import('./testing/run-tests.ts')
     return runTests(root, command.args)
@@ -170,6 +177,22 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
 }
 
 type Change = import('./eir/index.ts').Change
+
+// What inspect was asked about, on stdout as text or as JSON. The answers that come down to no exit
+// with 1, and reference/inspect.ts says which those are.
+async function inspect(
+  command: Extract<Command, { name: 'inspect' }>,
+  root: string,
+): Promise<number> {
+  const { shippedKnowledge } = await import('./reference/knowledge.ts')
+  const { answer } = await import('./reference/inspect.ts')
+  const { code, fields, text } = answer(command.asked, shippedKnowledge(), root)
+  if (command.json) {
+    const { format } = await formatter()
+    console.log(format.formatJSON({}, fields))
+  } else console.log(text.replace(/\n$/, ''))
+  return code === 0 ? exitCodes.done : exitCodes.refused
+}
 
 // What analyze found: the size and the estimates on stdout, with what the bundler said on stderr as
 // build shows it, or with --json, the same as data, outcome analyzed. Over the limit is still an

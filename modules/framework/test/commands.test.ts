@@ -10,7 +10,7 @@ import { describe, test } from 'vitest'
 
 import { commands, helpFor, parse, usageFor } from '../src/commands.ts'
 
-const names = ['build', 'dev', 'test', 'analyze', 'fix', 'release']
+const names = ['build', 'dev', 'test', 'analyze', 'fix', 'inspect', 'release']
 
 // Args each command takes with nothing optional, and a value for each flag that wants one.
 const least: Record<string, string[]> = {
@@ -19,6 +19,7 @@ const least: Record<string, string[]> = {
   test: [],
   analyze: [],
   fix: ['--require', 'slack@1', '--dry-run'],
+  inspect: ['useSlack'],
   release: ['v1.2.0'],
 }
 
@@ -33,7 +34,7 @@ function run(...args: string[]) {
   return { status: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-test('theTableHasTheSixCommandsThatExist', () => {
+test('theTableHasTheSevenCommandsThatExist', () => {
   assert.deepEqual(
     commands.map(each => each.name),
     names,
@@ -42,7 +43,7 @@ test('theTableHasTheSixCommandsThatExist', () => {
     const parsed = parse([name, ...(least[name] ?? [])])
     assert.ok(parsed !== undefined && parsed.name === name, name)
   }
-  assert.equal(parse(['inspect']), undefined)
+  assert.equal(parse(['project']), undefined)
 })
 
 describe('theParserTakesEveryFlagTheHelpListsAndNoOther', () => {
@@ -52,13 +53,23 @@ describe('theParserTakesEveryFlagTheHelpListsAndNoOther', () => {
     const base = least[command.name] ?? []
     for (const flag of flags) {
       const option = command.options.find(each => each.name === flag)
-      assert.equal(help.includes(`  ${flag}`), option !== undefined, `${flag} in the help`)
+      assert.equal(
+        new RegExp(`^ {2}${flag} `, 'm').test(help),
+        option !== undefined,
+        `${flag} in the help`,
+      )
       if (option === undefined) {
         assert.equal(parse([command.name, ...base, flag]), undefined, `${flag} was taken`)
         continue
       }
       const value = values[flag] ?? []
       assert.equal(option.value !== undefined, value.length > 0, `${flag}'s value`)
+      // inspect takes --all only with find.
+      if (flag === '--all') {
+        assert.equal(parse([command.name, ...base, flag]), undefined)
+        assert.ok(parse([command.name, 'find', 'a', flag]) !== undefined)
+        continue
+      }
       // fix takes one of --dry-run and --apply, and --plan only with --apply.
       const rest = ['--apply', '--plan'].includes(flag)
         ? ['--require', 'slack@1', ...(flag === '--plan' ? ['--apply'] : [])]
@@ -88,6 +99,7 @@ Run it in a module's folder.
   test      Runs the module's tests with Vitest.
   analyze   Shows how big module.js is and what's in it. Writes nothing.
   fix       Raises the revision of a capability the module requires.
+  inspect   Looks up a call, a hook, a block or anything else the SDK has.
   release   Builds the module and adds its files to a GitHub release.
 
 Run bifrost-module help <command> for a command's options.`,
@@ -99,8 +111,8 @@ const fixUsage =
   '[--plan <planId>] [--json]'
 
 test('aCommandsHelpIsItsUsageWhatItDoesAndItsOptions', () => {
-  const [build, , tests, , fix, release] = commands
-  assert.ok(build && tests && fix && release)
+  const [build, , tests, , fix, inspect, release] = commands
+  assert.ok(build && tests && fix && inspect && release)
   assert.equal(
     helpFor(build),
     `Usage: bifrost-module build [--allow-unchecked] [--json]
@@ -130,7 +142,46 @@ Runs the module's tests with Vitest.
 
 Anything after test goes to Vitest, such as a file's name, -t <name> or --watch.`,
   )
+  assert.equal(
+    helpFor(inspect),
+    `Usage: bifrost-module inspect [<name>] [--full] [--all] [--json]
+
+Looks up a call, a hook, a block or anything else the SDK has.
+
+  --full   Shows everything about the one you named.
+  --all    Shows every match for find, not only the first five.
+  --json   Prints the result as JSON.
+
+Without a name it says what the SDK has. Instead of a name it also takes:
+
+  find <words>               Searches by name or by what you want to do.
+  list [<kind>]              Lists every entry of a kind, such as hook.
+  recipe [<name> [<file>]]   Shows the recipes, one recipe or one of its files.
+
+It works in any folder, and in a module's it also says what the module is missing.`,
+  )
   assert.equal(usageFor(release), 'Usage: bifrost-module release <tag> [--allow-unchecked]')
+})
+
+describe('inspectTakesANameOrOneOfItsOwnForms', () => {
+  test.each([
+    { args: [], asked: { form: 'overview' } },
+    { args: ['useSlack'], asked: { form: 'entry', name: 'useSlack', full: false } },
+    { args: ['useSlack', '--full'], asked: { form: 'entry', name: 'useSlack', full: true } },
+    { args: ['find', 'a', 'b'], asked: { form: 'find', words: ['a', 'b'], all: false } },
+    { args: ['list'], asked: { form: 'list', kind: undefined } },
+    { args: ['recipe', 'a', 'b'], asked: { form: 'recipe', recipe: 'a', file: 'b' } },
+  ])('$args', ({ args, asked }) => {
+    const command = { name: 'inspect', json: false, asked }
+    assert.deepEqual(parse(['inspect', ...args]), command)
+  })
+
+  test.each([['find'], ['a', 'b'], ['list', 'a', 'b'], ['recipe', 'a', 'b', 'c'], ['--full']])(
+    'and not %s %s',
+    (...args) => {
+      assert.equal(parse(['inspect', ...args]), undefined)
+    },
+  )
 })
 
 describe('askingForHelpPrintsItAndExits0', () => {
@@ -152,11 +203,12 @@ describe('askingForHelpPrintsItAndExits0', () => {
 // A usage it doesn't take names the command it was for, when there's one, and is on one line.
 test.each([
   { args: [], usage: usageFor() },
-  { args: ['inspect'], usage: usageFor() },
-  { args: ['help', 'inspect'], usage: usageFor() },
+  { args: ['project'], usage: usageFor() },
+  { args: ['help', 'project'], usage: usageFor() },
   { args: ['help', 'build', 'dev'], usage: usageFor() },
   { args: ['fix', '--dry-run'], usage: usageFor(commands[4]) },
-  { args: ['release'], usage: usageFor(commands[5]) },
+  { args: ['inspect', 'find'], usage: usageFor(commands[5]) },
+  { args: ['release'], usage: usageFor(commands[6]) },
 ])('$args is a usage it does not take', ({ args, usage }) => {
   assert.deepEqual(run(...args), { status: 2, stdout: '', stderr: `${usage}\n` })
   assert.doesNotMatch(usage, /\n/)
@@ -165,7 +217,7 @@ test.each([
 test('theUsageNamesEveryCommand', () => {
   assert.equal(
     usageFor(),
-    'Usage: bifrost-module <command>, which is build, dev, test, analyze, fix or release. ' +
-      'Run bifrost-module help for what each one does.',
+    'Usage: bifrost-module <command>, which is build, dev, test, analyze, fix, inspect or ' +
+      'release. Run bifrost-module help for what each one does.',
   )
 })

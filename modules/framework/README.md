@@ -122,16 +122,28 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   plan only if nothing it rests on has changed since, which is how an agent or a script applies
   exactly what it previewed.
 
+- `bifrost-module inspect <name>` looks something up in the SDK you have installed: a call, a hook,
+  a building block, a type, a permission or a refusal, by the name you'd write or most of it, such
+  as `slack.history`. In a module's folder it also says whether every Bifrost the module runs on has
+  the call and whether the manifest asks for its permission, but never whether the user will allow
+  it, as that's only known when the module runs. `inspect find <words>` searches by what you want to
+  do and says why each answer matched, `inspect list <kind>` lists a kind, `inspect recipe` shows
+  the recipes, and `inspect` on its own says what there is. When the answer is no it says which no:
+  something Bifrost has settled a module can't do, a built-in the runtime lacks, a name this SDK
+  hasn't got, or one its reference doesn't cover yet, which says nothing either way. It works
+  offline and in any folder, changes nothing, runs none of the module's code and loads neither
+  TypeScript, Vite nor Vitest.
+
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
 diff. Each finding reads `<file>:<line>:<column> - <code>: <message>`, with what to do about it
 indented underneath, and Bifrost's own checks have stable codes, such as BF-CAP-001 for a call the
 manifest doesn't guarantee or BF-INP-002 for a package the module doesn't declare, which the module
 guide lists. The command exits 0 when it built, released, analysed, planned or applied a fix, found
-nothing to fix or gave its help, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it
-doesn't take and 3 when the tools themselves went wrong rather than the module, such as TypeScript
-or Vitest missing, apart from test, which exits with Vitest's own status once Vitest is running.
-With `--json`, stdout holds one JSON document whatever happens, a usage it doesn't take included,
-apart from dev, which gives a line of it for each build.
+nothing to fix, looked something up or gave its help, or when Ctrl-C stops dev, 1 when it refused or
+inspect's answer is no, 2 for a usage it doesn't take and 3 when the tools themselves went wrong
+rather than the module, such as TypeScript or Vitest missing, apart from test, which exits with
+Vitest's own status once Vitest is running. With `--json`, stdout holds one JSON document whatever
+happens, a usage it doesn't take included, apart from dev, which gives a line of it for each build.
 
 ## Testing a module
 

@@ -1,0 +1,251 @@
+// The text of an entry's card for `bifrost-module inspect`: what it is, how it's called, what it
+// needs, and what that means for the module it was asked in. The short card keeps to what someone
+// needs to use it, and --full adds the rest of what the reference has. Every kind goes through the
+// same rows, so a field one kind gains shows up without a card of its own.
+import type { CallFacts, Module, PermissionFact } from './context.ts'
+import type { Entry } from './format.ts'
+import type { Knowledge } from './knowledge.ts'
+import type { Row } from './layout.ts'
+import { ascii, listed, rows, wrap } from './layout.ts'
+
+export interface Asked {
+  readonly id: string
+  readonly entry: Entry
+  readonly full: boolean
+  readonly module: Module
+  readonly calls: readonly CallFacts[]
+  readonly permissions: readonly PermissionFact[]
+}
+
+type Fields = Readonly<Record<string, unknown>>
+
+const strings = (value: unknown): readonly string[] =>
+  Array.isArray(value) ? value.filter(each => typeof each === 'string') : []
+const records = (value: unknown): readonly Fields[] => (Array.isArray(value) ? value : [])
+const isRecord = (value: unknown): value is Fields =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export function titleOf(capability: unknown, knowledge: Knowledge): string {
+  const found = knowledge.catalogue.capabilities.find(each => each.name === capability)
+  return found?.title ?? String(capability)
+}
+
+// An entry's summary, or for one nobody has described yet, that its docs are to come and what's
+// known without them. short is the form a list has, one phrase to a line.
+export function summaryOf(entry: Entry, short = false): string {
+  if (entry.summary !== null) return entry.summary
+  const still = short ? 'Docs still to come.' : 'Its docs are still to come.'
+  const it = (verb: string) => (short ? `${verb[0]?.toUpperCase()}${verb.slice(1)}` : `It ${verb}`)
+  if (entry.kind === 'hook') {
+    const calls = strings(entry.calls)
+    if (calls.length === 0) return `${still} ${it('makes no calls and needs no permission.')}`
+    const needs = strings(entry.permissions)
+    const them = calls.length === 1 ? 'needs' : 'need'
+    const which = needs.length === 0 ? `${them} no permission` : `${them} ${listed(needs)}`
+    return `${still} ${it(`calls ${listed(calls)}, which ${which}.`)}`
+  }
+  if (entry.kind === 'block' && isRecord(entry.props)) {
+    const props = Object.keys(entry.props)
+    const taken = props.length === 0 ? 'no props of its own' : listed(props)
+    return `${still} ${it(`takes ${taken}.`)}`
+  }
+  return still
+}
+
+// The bounds on a value, as a phrase after its type.
+function bounds(field: Fields): string[] {
+  const { min, max } = field
+  const said: string[] = []
+  if (typeof min === 'number' && typeof max === 'number') said.push(`${min} to ${max}`)
+  else if (typeof max === 'number') said.push(`up to ${max}`)
+  return said
+}
+
+function argRow(arg: Fields, since: unknown): string {
+  const { name, type, pattern, target, optional, default: standard } = arg
+  const said = [String(type), ...bounds(arg)]
+  if (typeof pattern === 'string') said.push(pattern)
+  if (typeof target === 'string') said.push(`one ${target} covers`)
+  if (standard !== undefined) said.push(`${JSON.stringify(standard)} when it's left out`)
+  else if (optional === true) said.push('can be left out')
+  if (arg.since !== since) said.push(`since revision ${String(arg.since)}`)
+  return `${String(name)}: ${said.join(', ')}`
+}
+
+function propRow(name: string, prop: Fields): string {
+  const rule = isRecord(prop.rule) ? prop.rule : {}
+  const said = [String(prop.type), ...bounds(rule)]
+  if (rule.lines === false || rule.kind === 'line') said.push('one line')
+  if (prop.required === true) said.push('required')
+  if (typeof prop.permission === 'string') said.push(`needs ${prop.permission}`)
+  return `${name}: ${said.join(', ')}`
+}
+
+function fieldRow(field: Fields): string {
+  const values = strings(field.values)
+  const which = values.length === 0 ? '' : `, ${listed(values, 'or')}`
+  return `${String(field.name)}${field.optional === true ? '?' : ''}: ${String(field.type)}${which}`
+}
+
+function targetText(target: Fields): string {
+  const { kind, most, chosenBy } = target
+  const who = chosenBy === 'manifest' ? 'named in bifrost-module.json' : 'chosen by the user'
+  return `up to ${String(most)} ${String(kind)}, ${who}`
+}
+
+// The facts of one permission in the module, as a sentence or two.
+function permissionText({ id, prop, declared, optional }: PermissionFact): string {
+  const whose = prop === undefined ? '' : ` for ${prop}`
+  if (declared === false) return `Add ${id} to bifrost-module.json${whose}.`
+  if (optional === true) {
+    return (
+      `${id} is optional in bifrost-module.json, so the module also runs without it and has to ` +
+      'handle a refusal.'
+    )
+  }
+  return `bifrost-module.json asks for ${id}${whose}.`
+}
+
+// Whether every Bifrost the module runs on has the call, and the two ways in when some don't.
+function availabilityText(facts: CallFacts, { knowledge, module }: Context): string[] {
+  const { availability, operation, support } = facts
+  if (availability === undefined || !module.available) return []
+  const entry = knowledge.entries[operation]
+  const title = titleOf(entry?.capability, knowledge)
+  const { minimumRevision, minimumSource, guaranteedByMinimum } = availability
+  const setBy = knowledge.catalogue.permissions.find(
+    each => each.capability === entry?.capability && each.introduced === minimumRevision,
+  )
+  const from = {
+    baseline: 'the baseline',
+    permission: setBy?.id ?? 'a permission',
+    requires: 'requires',
+  }[minimumSource]
+  const minimum = `minimum ${title} ${minimumRevision}, from ${from}`
+  if (guaranteedByMinimum) return [`Every Bifrost this module runs on has it (${minimum}).`]
+  const name = operation.split('.').at(-1)
+  return [
+    `Not every Bifrost this module runs on has it (${minimum}).`,
+    `Test for it first: const ${name} = ${operation}, then if (${name}) call ${name}.`,
+    `Or raise the minimum: bifrost-module fix --require ${String(entry?.capability)}@` +
+      `${support.since} --dry-run. That stops the module on an older Bifrost, so ask the user ` +
+      'first.',
+  ]
+}
+
+interface Context {
+  readonly module: Module
+  readonly knowledge: Knowledge
+}
+
+function moduleRows(asked: Asked, knowledge: Knowledge): Row[] {
+  const { module, calls, permissions } = asked
+  if (calls.length === 0 && permissions.length === 0) return []
+  if (!module.available) {
+    return [['Module', `${module.reason} In a module's folder this says what's missing from it.`]]
+  }
+  const said = calls.flatMap(each => {
+    const lines = availabilityText(each, { module, knowledge })
+    return calls.length === 1 ? lines : lines.map(line => `${each.operation}: ${line}`)
+  })
+  const needed = [...new Set(permissions.map(permissionText))]
+  const channels = permissions.some(({ id }) => id === 'slack-read')
+  const which = channels ? ', and for which channels,' : ''
+  const grant =
+    permissions.length === 0
+      ? []
+      : [`Whether the user allows it${which} is only known when the module runs.`]
+  return [['Module', [...said, ...needed, ...grant]]]
+}
+
+export function card(asked: Asked, knowledge: Knowledge): string {
+  const { id, entry, full } = asked
+  const { kind, since, capability, tier } = entry
+  const told = [id, kind]
+  if (typeof tier === 'string') told.push(tier)
+  if (typeof since === 'number' && kind !== 'refusal') {
+    told.push(`since ${titleOf(capability, knowledge)} ${since}`)
+  }
+  const head = [told.join('  ')]
+  for (const signature of String(entry.signature ?? '').split('\n')) {
+    if (signature !== '') head.push(wrap(signature, '    ', '  '))
+  }
+  head.push(wrap(summaryOf(entry), '  '))
+  if (full && entry.detail !== undefined) head.push(wrap(entry.detail, '  '))
+
+  const all: Row[] = []
+  const put = (label: string, value: string | readonly string[]) => {
+    if (value.length > 0) all.push([label, value])
+  }
+  const needs = kind === 'call' ? strings([entry.permission]) : strings(entry.permissions)
+  if (kind !== 'capability') put('Needs', needs.join('  '))
+  put(
+    'Args',
+    records(entry.args).map(arg => argRow(arg, since)),
+  )
+  if (isRecord(entry.answer)) put('Returns', String(entry.answer.type))
+  if (isRecord(entry.props)) {
+    const props = Object.entries(entry.props)
+    put(
+      'Props',
+      props.map(([name, prop]) => propRow(name, isRecord(prop) ? prop : {})),
+    )
+  }
+  const one = strings(entry.exactlyOne)
+  if (one.length > 0) put('', `Exactly one of ${listed(one)}.`)
+  if (typeof entry.children === 'string') put('Children', entry.children)
+  const fields = records(entry.fields)
+  const some = full ? fields : fields.slice(0, 10)
+  const more = fields.length - some.length
+  put('Fields', [...some.map(fieldRow), ...(more > 0 ? [`and ${more} more with --full`] : [])])
+  const definition = strings([entry.definition ?? entry.type]).join('')
+  const cut = !full && definition.length > 300
+  put('Type', cut ? `${definition.slice(0, 280)} ... the rest with --full` : definition)
+  put('One of', strings(entry.oneOf).join('  '))
+  if (isRecord(entry.target)) put('Target', targetText(entry.target))
+  if (kind === 'permission') put('Unlocks', strings(entry.operations).join('  '))
+  if (kind === 'refusal') put('Given by', givenBy(entry, knowledge))
+  put('Calls', strings(entry.calls).join('  '))
+  if (kind === 'limit') put('Value', String(entry.value))
+  const own = [...strings(entry.refusals), ...strings(entry.capabilityRefusals)]
+  if (!full) put('Refusals', own.join('  '))
+  else {
+    put(
+      'Refusals',
+      own.map(code => `${code}: ${knowledge.entries[`refusal.${code}`]?.summary}`),
+    )
+    if (kind === 'call') put('Any call', knowledge.anyCallRefusals.join('  '))
+    if (isRecord(entry.sample))
+      put('Sample', `sample-data.json, under ${String(entry.sample.under)}`)
+    put('Import', entry.from ?? '')
+    put('Source', entry.sources)
+  }
+  // The short card leaves out what a row above has, and the limits, which are in Args and Props.
+  const above = new Set([...needs.map(each => `permission.${each}`), ...strings(entry.calls)])
+  const others = entry.related.filter(
+    each => !above.has(each) && !/^(?:limit|refusal)\./.test(each),
+  )
+  const related = full ? entry.related : others.slice(0, 8)
+  put('Related', related.join('  '))
+  all.push(...moduleRows(asked, knowledge))
+  const parts = [head.join('\n'), ...(all.length === 0 ? [] : [rows(all)])]
+  if (!full) parts.push(`More: bifrost-module inspect ${id} --full`)
+  return ascii(parts.join('\n\n'))
+}
+
+function givenBy(entry: Entry, knowledge: Knowledge): string {
+  if (entry.givenBy === 'core' || entry.givenBy === 'host') return 'any call'
+  return `${titleOf(entry.givenBy, knowledge)} calls`
+}
+
+// The answer for something a module can't have: what's so, what to do instead and where it's
+// settled.
+export function refusalCard(entry: Entry): string {
+  const all: Row[] = []
+  if (typeof entry.instead === 'string') all.push(['Instead', entry.instead])
+  if (entry.related.length > 0) all.push(['Related', entry.related.join('  ')])
+  if (isRecord(entry.settled)) {
+    all.push(['Settled', `${String(entry.settled.path)}, ${String(entry.settled.heading)}`])
+  }
+  return ascii(`${wrap(entry.summary ?? '', '')}\n\n${rows(all)}`)
+}

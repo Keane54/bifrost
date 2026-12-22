@@ -73,6 +73,25 @@ export const commands: readonly CommandInfo[] = [
     ],
   },
   {
+    name: 'inspect',
+    argument: '[<name>]',
+    says: 'Looks up a call, a hook, a block or anything else the SDK has.',
+    options: [
+      { name: '--full', says: 'Shows everything about the one you named.' },
+      { name: '--all', says: 'Shows every match for find, not only the first five.' },
+      json,
+    ],
+    more: [
+      'Without a name it says what the SDK has. Instead of a name it also takes:',
+      columns([
+        ['find <words>', 'Searches by name or by what you want to do.'],
+        ['list [<kind>]', 'Lists every entry of a kind, such as hook.'],
+        ['recipe [<name> [<file>]]', 'Shows the recipes, one recipe or one of its files.'],
+      ]),
+      "It works in any folder, and in a module's it also says what the module is missing.",
+    ].join('\n\n'),
+  },
+  {
     name: 'release',
     argument: '<tag>',
     says: 'Builds the module and adds its files to a GitHub release.',
@@ -124,6 +143,18 @@ export function helpFor(command?: CommandInfo): string {
   return [usageFor(command), says, ...listed, ...(more === undefined ? [] : [more])].join('\n\n')
 }
 
+// What inspect was asked for.
+export type Inspect =
+  | { readonly form: 'overview' }
+  | { readonly form: 'entry'; readonly name: string; readonly full: boolean }
+  | { readonly form: 'find'; readonly words: readonly string[]; readonly all: boolean }
+  | { readonly form: 'list'; readonly kind: string | undefined }
+  | {
+      readonly form: 'recipe'
+      readonly recipe: string | undefined
+      readonly file: string | undefined
+    }
+
 export type Command =
   | {
       readonly name: 'build' | 'release' | 'dev'
@@ -133,6 +164,7 @@ export type Command =
     }
   | { readonly name: 'test'; readonly json: false; readonly args: readonly string[] }
   | { readonly name: 'analyze'; readonly json: boolean }
+  | { readonly name: 'inspect'; readonly json: boolean; readonly asked: Inspect }
   | {
       readonly name: 'fix'
       readonly json: boolean
@@ -180,6 +212,7 @@ export function parse(args: readonly string[]): Command | undefined {
     if (value === undefined) return undefined
     flags.set(arg, value)
   }
+  if (command.name === 'inspect') return inspectOf(given, flags)
   if (given.length !== (command.argument === undefined ? 0 : 1)) return undefined
   const { name } = command
   if (name === 'fix') return fixOf(flags)
@@ -210,6 +243,29 @@ function parseTest(args: readonly string[]): Command | undefined {
     return name !== '' && keptFromVitest.some(each => each.startsWith(name))
   }
   return options.some(swaps) ? undefined : { name: 'test', json: false, args }
+}
+
+// inspect takes a name, or find, list or recipe with what goes after it, or nothing. --full only
+// goes with a name and --all only with find.
+function inspectOf(
+  given: readonly string[],
+  flags: ReadonlyMap<string, string>,
+): Command | undefined {
+  const [first, ...rest] = given
+  const full = flags.has('--full')
+  const all = flags.has('--all')
+  const asked = ((): Inspect | undefined => {
+    if (first === 'find') return rest.length > 0 ? { form: 'find', words: rest, all } : undefined
+    if (first === 'list') return rest.length < 2 ? { form: 'list', kind: rest[0] } : undefined
+    if (first === 'recipe') {
+      return rest.length < 3 ? { form: 'recipe', recipe: rest[0], file: rest[1] } : undefined
+    }
+    if (first === undefined) return { form: 'overview' }
+    return rest.length === 0 ? { form: 'entry', name: first, full } : undefined
+  })()
+  if (asked === undefined) return undefined
+  if ((full && asked.form !== 'entry') || (all && asked.form !== 'find')) return undefined
+  return { name: 'inspect', json: flags.has('--json'), asked }
 }
 
 // fix needs --require as <capability>@<revision> and one of --dry-run or --apply, and takes --plan

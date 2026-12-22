@@ -1,0 +1,464 @@
+// What `bifrost-module inspect` answers: each outcome in text and in JSON, the four facts it keeps
+// apart about a call, and what it says with no module, a good one and a broken one around it.
+// inspect-cli.test.ts runs the command itself. It reads the reference the build wrote, so pnpm
+// build has to have run. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/inspect.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { describe, onTestFinished, test } from 'vitest'
+
+import { behindEngineFlags, floorLimited, withheldByHost } from '../src/build/module-runtime.ts'
+import { parse } from '../src/commands.ts'
+import { answer } from '../src/reference/inspect.ts'
+import type { Knowledge } from '../src/reference/knowledge.ts'
+import { shippedKnowledge } from '../src/reference/knowledge.ts'
+import { manifest } from './temp-module.ts'
+
+const recipes = join(import.meta.dirname, 'fixtures', 'recipes')
+const knowledge = shippedKnowledge({ recipes })
+
+// A folder with the manifest given in it, as JSON or as it's written, or with none.
+function folder(contents?: Record<string, unknown> | string): string {
+  const root = mkdtempSync(join(tmpdir(), 'inspect-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  if (contents !== undefined) {
+    const text = typeof contents === 'string' ? contents : JSON.stringify(contents)
+    writeFileSync(join(root, 'bifrost-module.json'), text)
+  }
+  return root
+}
+
+function ask(args: string, root = folder(), from: Knowledge = knowledge) {
+  const command = parse(['inspect', ...args.split(' ').filter(Boolean)])
+  assert.ok(command?.name === 'inspect', args)
+  const given = answer(command.asked, from, root)
+  // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever the document holds
+  const json = JSON.parse(JSON.stringify(given.fields)) as any
+  assert.ok(!/[^\n -~]/.test(given.text), 'the text is ASCII')
+  for (const line of given.text.split('\n')) assert.ok(line.length <= 100, line)
+  return { ...given, json }
+}
+
+const wants = (id: string, optional?: true) => ({
+  id,
+  reason: 'To show the channels you pick.',
+  ...(optional ? { optional } : {}),
+})
+const slack = manifest({ permissions: [wants('slack-read')] })
+
+describe('aCallAnswersFourQuestionsApart', () => {
+  test('withNoModuleItSaysOnlyWhatTheSDKKnows', () => {
+    const { outcome, code, json, text } = ask('slack.history')
+    assert.deepEqual([outcome, code], ['found', 0])
+    assert.equal(json.operation, 'bifrost.slack.history')
+    assert.deepEqual(json.support, { inSdk: true, since: 1 })
+    assert.deepEqual(json.permission, { id: 'slack-read', grant: 'unknown' })
+    assert.equal(json.availability, undefined)
+    assert.deepEqual(json.context, {
+      available: false,
+      reason: "There's no bifrost-module.json in this folder.",
+    })
+    assert.match(text, /^bifrost\.slack\.history {2}call {2}since Slack 1\n/)
+    assert.match(text, /Needs +slack-read/)
+    assert.match(text, /There's no bifrost-module\.json in this folder\./)
+  })
+
+  test('aPermissionTheManifestLeavesOut', () => {
+    const { outcome, code, json, text } = ask('bifrost.slack.history', folder(manifest()))
+    assert.deepEqual([outcome, code], ['permission-missing', 0])
+    assert.deepEqual(json.context, { available: true })
+    assert.deepEqual(json.availability, {
+      guaranteedByMinimum: true,
+      minimumRevision: 1,
+      minimumSource: 'baseline',
+    })
+    assert.deepEqual(json.permission, { id: 'slack-read', declared: false, grant: 'unknown' })
+    assert.match(text, /Add slack-read to bifrost-module\.json/)
+    assert.match(text, /only known when the\s+module runs/)
+  })
+
+  test('aPermissionItAsksFor', () => {
+    const { outcome, json, text } = ask('bifrost.slack.history', folder(slack))
+    assert.equal(outcome, 'found')
+    assert.deepEqual(json.permission, { id: 'slack-read', declared: true, grant: 'unknown' })
+    assert.doesNotMatch(text, /Add slack-read/)
+  })
+
+  // Optional is its own fact, and never one that raises a minimum.
+  test('aPermissionItCanDoWithout', () => {
+    const root = folder(manifest({ permissions: [wants('slack-read', true)] }))
+    const { outcome, json, text } = ask('bifrost.slack.history', root)
+    assert.equal(outcome, 'found')
+    assert.deepEqual(json.permission, {
+      id: 'slack-read',
+      declared: true,
+      optional: true,
+      grant: 'unknown',
+    })
+    assert.equal(json.availability.minimumSource, 'baseline')
+    assert.match(text, /slack-read is optional/)
+  })
+
+  test('aHookAnswersForTheCallsItMakes', () => {
+    const { outcome, json } = ask('useSlack', folder(manifest()))
+    assert.equal(outcome, 'permission-missing')
+    assert.deepEqual(
+      json.calls.map((each: { operation: string }) => each.operation),
+      ['bifrost.slack.history'],
+    )
+    assert.equal(json.calls[0].permission.declared, false)
+  })
+
+  test('aBlockSaysWhichPropNeedsWhat', () => {
+    const { outcome, json } = ask('SourceLink', folder(slack))
+    assert.equal(outcome, 'found')
+    assert.deepEqual(json.permissions, [
+      { id: 'open-links', prop: 'href', declared: false, grant: 'unknown' },
+      { id: 'slack-read', prop: 'slack', declared: true, grant: 'unknown' },
+    ])
+    assert.equal(ask('DiscussButton', folder(manifest())).outcome, 'permission-missing')
+  })
+})
+
+// The knowledge with history brought by Slack 2, and a permission that came with it, as no call in
+// the SDK is above the baseline today.
+function later(): Knowledge {
+  const history = knowledge.entries['bifrost.slack.history']
+  assert.ok(history !== undefined)
+  const { catalogue } = knowledge
+  return {
+    ...knowledge,
+    entries: { ...knowledge.entries, 'bifrost.slack.history': { ...history, since: 2 } },
+    catalogue: {
+      ...catalogue,
+      capabilities: catalogue.capabilities.map(each =>
+        each.name === 'slack' ? { ...each, latest: 2 } : each,
+      ),
+      permissions: catalogue.permissions.map(each =>
+        each.id === 'slack-read' ? { ...each, introduced: 2 } : each,
+      ),
+    },
+  }
+}
+
+describe('aCallAboveTheMinimum', () => {
+  test('namesTheGuardAndTheFixAndSaysToAsk', () => {
+    const root = folder(manifest({ permissions: [wants('slack-read', true)] }))
+    const { outcome, code, json, text } = ask('slack.history', root, later())
+    assert.deepEqual([outcome, code], ['found', 0])
+    assert.deepEqual(json.support, { inSdk: true, since: 2 })
+    assert.deepEqual(json.availability, {
+      guaranteedByMinimum: false,
+      minimumRevision: 1,
+      minimumSource: 'baseline',
+    })
+    assert.match(text, /const history = bifrost\.slack\.history/)
+    assert.match(text, /fix --require slack@2 --dry-run/)
+    assert.match(text, /ask the user first/)
+  })
+
+  test('isGuaranteedByAPermissionTheModuleNeeds', () => {
+    const { json, text } = ask('slack.history', folder(slack), later())
+    assert.deepEqual(json.availability, {
+      guaranteedByMinimum: true,
+      minimumRevision: 2,
+      minimumSource: 'permission',
+    })
+    assert.match(text, /minimum Slack 2, from slack-read/)
+  })
+})
+
+describe('aModuleItCannotReadNeverStopsAnAnswer', () => {
+  test.each([
+    { name: 'notJSON', contents: '{', reason: /JSON/ },
+    { name: 'notAManifest', contents: '[]', reason: /\S/ },
+    {
+      name: 'aPermissionBifrostHasNot',
+      contents: manifest({ permissions: [wants('x')] }),
+      reason: /\S/,
+    },
+  ])('$name', ({ contents, reason }) => {
+    const { outcome, code, json } = ask('slack.history', folder(contents))
+    assert.deepEqual([outcome, code], ['found', 0])
+    assert.equal(json.context.available, false)
+    assert.match(json.context.reason, reason)
+    assert.equal(json.permission.declared, undefined)
+  })
+})
+
+test('aGrantIsAlwaysUnknown', () => {
+  for (const [id, entry] of Object.entries(knowledge.entries)) {
+    if (!['call', 'hook', 'block', 'permission'].includes(entry.kind)) continue
+    for (const root of [undefined, slack]) {
+      const found = JSON.stringify(ask(id, folder(root)).json)
+      assert.ok(!/"grant":(?!"unknown")/.test(found), id)
+    }
+  }
+})
+
+test('everyEntryHasACardInTextAndJSON', () => {
+  for (const [id, entry] of Object.entries(knowledge.entries)) {
+    if (['boundary', 'runtime', 'recipe'].includes(entry.kind)) continue
+    for (const full of ['', ' --full']) {
+      const { code, json, text } = ask(`${id}${full}`)
+      assert.equal(code, 0, id)
+      assert.equal(json.entry.id, id)
+      assert.ok(text.startsWith(`${id}  ${entry.kind}`), text)
+      if (full === '') assert.ok(text.split('\n').length <= 24, `${id}\n${text}`)
+    }
+  }
+})
+
+test('namesAreFoundHoweverTheyAreWritten', () => {
+  const same = ['bifrost.slack.history', 'slack.history', 'history', 'HISTORY', 'slack.history()']
+  for (const name of same) assert.equal(ask(name).json.entry.id, 'bifrost.slack.history', name)
+  assert.equal(ask('slack-read').json.entry.id, 'permission.slack-read')
+  assert.equal(ask('sourcelink').json.entry.id, 'SourceLink')
+  assert.equal(ask('SlackPage').json.entry.id, 'type.SlackPage')
+})
+
+// Nobody has described the hooks yet, so a card says what it does know, and that the rest is to
+// come, and never leaves a blank or says there's no such thing.
+test('aHookWithNoDocsSaysWhatItCallsAndNeeds', () => {
+  const { entry } = ask('useSlack').json
+  assert.equal(entry.summary, null)
+  assert.equal(entry.documented, false)
+  const { text } = ask('useSlack')
+  assert.match(
+    text,
+    /Its docs are still to come\. It calls bifrost\.slack\.history, which needs\s+slack-read\./,
+  )
+  const refresh = ask('useRefresh').text
+  assert.match(refresh, /still to come\. It makes no calls and needs no permission\./)
+  const found = ask('find useSlack').text
+  assert.match(found, /useSlack +hook +Docs still to come\. Calls bifrost\.slack\.history/)
+})
+
+describe('theAnswersThatSayNo', () => {
+  test('unsupportedCitesWhereItIsSettled', () => {
+    const { outcome, code, json, text } = ask('slack.search')
+    assert.deepEqual([outcome, code], ['unsupported', 1])
+    assert.equal(json.requested, 'slack.search')
+    assert.equal(json.entry.id, 'boundary.slack-search')
+    assert.equal(json.entry.settled.path, 'docs/writing-modules.md')
+    assert.match(text, /^A module can't search Slack\./)
+    assert.match(text, /Instead +\S/)
+    assert.match(text, /Settled +docs\/writing-modules\.md, Reading Slack/)
+  })
+
+  test('everythingTheRuntimeLacksSaysWhich', () => {
+    for (const name of withheldByHost) {
+      const { outcome, code, json } = ask(name)
+      assert.deepEqual(
+        [outcome, code, json.entry.why],
+        ['unavailable', 1, 'withheld-by-host'],
+        name,
+      )
+    }
+    for (const name of behindEngineFlags) {
+      const { outcome, json, text } = ask(name)
+      assert.deepEqual([outcome, json.entry.why], ['unavailable', 'behind-engine-flag'], name)
+      assert.doesNotMatch(text, /never|impossible/i)
+    }
+    for (const { name, macOS } of floorLimited) {
+      const { outcome, code, json, text } = ask(name)
+      assert.deepEqual([outcome, code], ['needs-newer-macos', 1], name)
+      assert.equal(json.entry.macOS, macOS)
+      assert.match(text, new RegExp(`macOS ${macOS}`))
+      assert.match(text, /macOS 26\.0/)
+    }
+    assert.equal(ask('globalThis.fetch').outcome, 'unavailable')
+    assert.equal(ask('crypto.randomUUID').json.entry.id, 'runtime.crypto')
+    assert.match(ask('fetch').text, /can't use the\s+network/)
+  })
+
+  test('notInTheSDKNamesTheVersionAndTheClosest', () => {
+    const { outcome, code, json, text } = ask('slack.react')
+    assert.deepEqual([outcome, code], ['not-in-sdk', 1])
+    assert.ok(json.closest.length > 0)
+    for (const id of json.closest) assert.ok(knowledge.entries[id] !== undefined, id)
+    assert.match(text, /^slack\.react isn't in SDK \S+/)
+    assert.equal(ask('useSlak').json.closest[0], 'useSlack')
+  })
+
+  test('ambiguousGivesTheCandidates', () => {
+    const { outcome, code, json, text } = ask('notify')
+    assert.deepEqual([outcome, code], ['ambiguous', 1])
+    const ids = json.candidates.map((each: { id: string }) => each.id)
+    assert.deepEqual(ids, ['bifrost.notify', 'capability.notify', 'permission.notify'])
+    assert.match(text, /bifrost\.notify +call/)
+  })
+
+  test('noMatchNeverInventsAName', () => {
+    const { outcome, code, json } = ask('find zebra xylophone')
+    assert.deepEqual([outcome, code], ['no-match', 1])
+    assert.deepEqual(json.matches, [])
+    const word = ask('zebra')
+    assert.deepEqual([word.outcome, word.code], ['no-match', 1])
+    assert.match(word.text, /inspect find zebra/)
+  })
+})
+
+// The reference is partial, so what it hasn't got to is never the same answer as what the SDK
+// hasn't got.
+describe('notCoveredYetIsNeverNotSupported', () => {
+  test.each(['BF-CAP-001', 'guide.testing', 'command.build'])('%s', name => {
+    const { outcome, code, json, text } = ask(name)
+    assert.deepEqual([outcome, code], ['not-covered', 1])
+    assert.equal(json.requested, name)
+    assert.match(text, /isn't covered by this reference yet/)
+    assert.doesNotMatch(text, /isn't in SDK|can't/)
+  })
+
+  test('anExportTheReferenceMissed', () => {
+    const { useSlack: _, ...entries } = knowledge.entries
+    const aliases = Object.fromEntries(
+      Object.entries(knowledge.aliases).filter(([, ids]) => !ids.includes('useSlack')),
+    )
+    const { outcome, text } = ask('useSlack', folder(), { ...knowledge, entries, aliases })
+    assert.equal(outcome, 'not-covered')
+    assert.match(text, /isn't covered by this reference yet/)
+  })
+})
+
+test('everyExportTheReferenceHasIsFoundInTheDeclarations', () => {
+  const exports = Object.entries(knowledge.entries)
+    .filter(([id, { from }]) => from !== undefined && !id.startsWith('bifrost.'))
+    .map(([id]) => id.replace(/^(?:type|testing|build|release)\./, ''))
+  assert.ok(exports.length > 80, String(exports.length))
+  for (const name of exports) assert.ok(knowledge.exports(name), name)
+  assert.ok(!knowledge.exports('useSlak'))
+  // Declared in a file the package only uses inside itself.
+  assert.ok(!knowledge.exports('hookCalls'))
+})
+
+describe('findAndList', () => {
+  test('findShowsFiveWithWhyAndHowToSeeTheRest', () => {
+    const { outcome, code, json, text } = ask('find slack messages')
+    assert.deepEqual([outcome, code], ['matched', 0])
+    assert.deepEqual(json.query, ['slack', 'messages'])
+    assert.ok(json.matches.length <= 5)
+    assert.ok(json.total >= json.matches.length)
+    for (const each of json.matches) assert.ok(each.matched.length > 0, each.id)
+    assert.match(text, /matched slack, messages/)
+    if (json.total > 5) assert.match(text, /5 of \d+ matches\. Add --all to see every one\./)
+    assert.equal(ask('find slack messages --all').json.matches.length, json.total)
+  })
+
+  test('anUnsureFindSaysSo', () => {
+    const { json, text } = ask('find slack emoji keyboard')
+    assert.equal(json.sure, false)
+    assert.match(text, /^Nothing matches all of that\./)
+    assert.match(text, /nothing for emoji, keyboard/)
+  })
+
+  test('findPutsABoundaryFirstWhenThatIsTheAnswer', () => {
+    assert.equal(ask('find search slack').json.matches[0].id, 'boundary.slack-search')
+  })
+
+  test('listTakesAKind', () => {
+    const all = ask('list')
+    assert.equal(all.outcome, 'listed')
+    assert.equal(all.json.kinds.hook, 10)
+    for (const kind of ['hook', 'hooks']) {
+      const { json } = ask(`list ${kind}`)
+      assert.equal(json.entries.length, 10)
+      assert.equal(json.entries[0].id, 'useDiscuss')
+    }
+    assert.deepEqual([ask('list zebra').outcome, ask('list zebra').code], ['no-match', 1])
+  })
+
+  test('onItsOwnItSaysWhatThereIsAndWhereToStart', () => {
+    const { outcome, code, json, text } = ask('')
+    assert.deepEqual([outcome, code], ['listed', 0])
+    assert.deepEqual(json.coverage.missing, ['diagnostics', 'commands', 'guides'])
+    assert.match(text, /^Bifrost module SDK \S+/)
+    assert.match(text, /12 calls {2}10 hooks {2}19 blocks/)
+    assert.match(text, /inspect find <words>/)
+    assert.match(text, /doesn't cover diagnostics, commands or guides yet/)
+  })
+})
+
+describe('recipes', () => {
+  test('listsTheOnesThereAre', () => {
+    const { outcome, json, text } = ask('recipe')
+    assert.equal(outcome, 'listed')
+    assert.deepEqual(
+      json.recipes.map((each: { name: string }) => each.name),
+      ['slack-reader'],
+    )
+    assert.match(text, /slack-reader +slack-read/)
+    const none = ask('recipe', folder(), shippedKnowledge({ recipes: '/nonexistent' }))
+    assert.deepEqual([none.outcome, none.code, none.json.recipes], ['listed', 0, []])
+    assert.match(none.text, /This SDK has no recipes yet\./)
+  })
+
+  test('showsOne', () => {
+    const { outcome, json, text } = ask('recipe slack-reader')
+    assert.equal(outcome, 'found')
+    assert.deepEqual(json.recipe.permissions, ['slack-read'])
+    assert.deepEqual(json.recipe.files, [
+      'README.md',
+      'bifrost-module.json',
+      'sample-data.json',
+      'src/module.tsx',
+      'test/module.test.ts',
+    ])
+    assert.deepEqual(json.recipe.uses, ['useSlackChannels', 'useSlack', 'Select', 'ErrorLine'])
+    assert.match(text, /Covers +no channels chosen/)
+    assert.match(text, /bifrost-module inspect recipe slack-reader src\/module\.tsx/)
+    assert.equal(ask('slack-reader').json.recipe.name, 'slack-reader')
+  })
+
+  test('printsAFileAndOnlyOneOfItsOwn', () => {
+    const { outcome, json, text } = ask('recipe slack-reader src/module.tsx')
+    assert.equal(outcome, 'found')
+    assert.equal(json.file.path, 'src/module.tsx')
+    assert.equal(json.file.text, text)
+    assert.match(text, /^import \{\s+ErrorLine/)
+    for (const path of ['../slack-reader/README.md', '/etc/hosts', 'src']) {
+      const { outcome, code } = ask(`recipe slack-reader ${path}`)
+      assert.deepEqual([outcome, code], ['no-match', 1], path)
+    }
+  })
+
+  test('oneThatIsNotThereNamesTheOnesThatAre', () => {
+    const { outcome, code, json } = ask('recipe zebra')
+    assert.deepEqual([outcome, code, json.recipes], ['no-match', 1, ['slack-reader']])
+  })
+
+  // A recipe that's wrong is the SDK's fault, so it's never told as a refusal of the module's.
+  test.each([
+    { name: 'noFrontMatter', file: 'README.md', text: '# Slack reader\n', why: /no front matter/ },
+    {
+      name: 'aKeyItDoesNotKnow',
+      file: 'README.md',
+      text: '---\ntitle: A\nauthor: B\n---\n',
+      why: /has "author: B"/,
+    },
+    {
+      name: 'aKeyLeftOut',
+      file: 'README.md',
+      text: '---\ntitle: A\nsummary: B\nuses:\n  - useSlack\n---\n',
+      why: /covers isn't a list/,
+    },
+    {
+      name: 'aUseTheSDKHasNot',
+      file: 'README.md',
+      text: '---\ntitle: A\nsummary: B\nuses:\n  - useSlak\ncovers:\n  - C\n---\n',
+      why: /no entry useSlak/,
+    },
+    { name: 'aManifestBifrostRefuses', file: 'bifrost-module.json', text: '{}', why: /\S/ },
+  ])('oneThatIsWrong $name', ({ file, text, why }) => {
+    const copy = folder()
+    cpSync(recipes, copy, { recursive: true })
+    writeFileSync(join(copy, 'slack-reader', file), text)
+    assert.throws(
+      () => shippedKnowledge({ recipes: copy }),
+      (error: Error) => error.name === 'RecipeError' && why.test(error.message),
+    )
+  })
+})
