@@ -26,9 +26,11 @@ on:
       - modules/**/tsconfig*.json
       - modules/biome.json
       - modules/create-module/**
+      - modules/framework/recipes/**
       - modules/framework/src/**
       - modules/framework/test/fixtures/recording-hook.ts
       - modules/scripts/pack.ts
+      - modules/scripts/recipes.ts
       - modules/scripts/seed-offline.ts
       - modules/test/pack-first.ts
       - modules/test/workflow.ts
@@ -46,9 +48,11 @@ on:
       - modules/**/tsconfig*.json
       - modules/biome.json
       - modules/create-module/**
+      - modules/framework/recipes/**
       - modules/framework/src/**
       - modules/framework/test/fixtures/recording-hook.ts
       - modules/scripts/pack.ts
+      - modules/scripts/recipes.ts
       - modules/scripts/seed-offline.ts
       - modules/test/pack-first.ts
       - modules/test/workflow.ts

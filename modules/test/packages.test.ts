@@ -1,8 +1,8 @@
 // What npm gets. test/pack-first.ts packs both packages once for the run, as npm publish would
 // take them, and each tarball's file list and package.json are checked. The framework ships only
-// its build, README, AGENTS.md and module config, and the scaffold its build, README and template.
-// Neither has a licence file (the packages are UNLICENSED), a test outside the template or a
-// workspace: range, and the scaffold depends on nothing at all. The framework's declarations are
+// its build, recipes, README, AGENTS.md and module config, and the scaffold its build, README,
+// template and starters. Neither has a licence file (the packages are UNLICENSED), a test outside
+// a recipe or a starter, or a workspace: range, and the scaffold depends on nothing at all. The framework's declarations are
 // type-checked as they ship too, as a module's own check leaves every package's to the package.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -126,8 +126,8 @@ function checkShared(name: string, { files, manifest }: Packed) {
     [],
     name,
   )
-  // The package's own source and tests stay behind. The scaffold's template has a src and a test
-  // of its own, which are the new module's.
+  // The package's own source and tests stay behind. A recipe and a starter have a src and a
+  // test of their own, which are the new module's.
   assert.deepEqual(
     files.filter(file => /^package\/(src|test)\//.test(file)),
     [],
@@ -146,9 +146,13 @@ function checkShared(name: string, { files, manifest }: Packed) {
   for (const entry of entryPoints(manifest)) assert.ok(files.includes(entry), `${name}: ${entry}`)
 }
 
-test('thePackedFrameworkHoldsOnlyItsBuild', () => {
+test('thePackedFrameworkHoldsOnlyItsBuildAndRecipes', () => {
   const framework = packed.framework as Packed
   checkShared('framework', framework)
+  const recipes = trackedUnder(join(workspace, 'framework', 'recipes')).map(
+    path => `package/recipes/${path}`,
+  )
+  assert.ok(recipes.includes('package/recipes/slack-reader/src/module.tsx'))
   const lib = builtFrom(join(workspace, 'framework', 'src'), true)
   // tsconfig.module.json is the one module config, which a module's own tsconfig extends, and
   // reference.json is what the build's tools/reference.ts made, which never ships itself.
@@ -160,6 +164,7 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
       ...lib,
       'package/lib/reference/reference.json',
       'package/package.json',
+      ...recipes,
       'package/tsconfig.module.json',
     ].sort(),
   )
@@ -169,7 +174,7 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
     [],
   )
   assert.deepEqual(
-    framework.files.filter(file => /\.test\.|\/src\//.test(file)),
+    framework.files.filter(file => /\.test\.|\/src\//.test(file) && !recipes.includes(file)),
     [],
   )
   // The four entry points, the module config and the command are among them.
@@ -305,18 +310,26 @@ test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {
   const template = trackedUnder(join(workspace, 'create-module', 'template')).map(
     path => `package/template/${path}`,
   )
+  // The starters aren't in git here, as the build copies them from their recipes.
+  const starters = ['minimal', 'notes'].flatMap(name =>
+    trackedUnder(join(workspace, 'framework', 'recipes', name)).map(
+      path => `package/template/starters/${name}/${path}`,
+    ),
+  )
   assert.deepEqual(
     create.files,
-    ['package/README.md', ...lib, 'package/package.json', ...template].sort(),
+    ['package/README.md', ...lib, 'package/package.json', ...template, ...starters].sort(),
   )
-  // The files a module needs that npm would drop or lose under their usual names, and the
-  // module's own test, which is the one test file the scaffold ships.
-  for (const path of ['gitignore', 'github/workflows/release.yml', 'test/module.test.ts']) {
+  // The files a module needs that npm would drop or lose under their usual names.
+  for (const path of ['gitignore', 'github/workflows/release.yml']) {
     assert.ok(create.files.includes(`package/template/${path}`), path)
   }
   assert.deepEqual(
     create.files.filter(file => file.includes('.test.')),
-    ['package/template/test/module.test.ts'],
+    [
+      'package/template/starters/minimal/test/module.test.ts',
+      'package/template/starters/notes/test/module.test.ts',
+    ],
   )
   assert.ok(create.files.includes('package/lib/main.js'))
 })
@@ -360,7 +373,7 @@ test('bothPackagesArePublicAndUnlicensed', () => {
     assert.equal(manifest.type, 'module', name)
     assert.deepEqual(manifest.engines, { node: '>=26.13' }, name)
   }
-  const files = ['lib', 'tsconfig.module.json', 'AGENTS.md', 'README.md']
+  const files = ['lib', 'recipes', 'tsconfig.module.json', 'AGENTS.md', 'README.md']
   assert.deepEqual((packed.framework as Packed).manifest.files, files)
   assert.deepEqual((packed.create as Packed).manifest.files, ['lib', 'template', 'README.md'])
 })
