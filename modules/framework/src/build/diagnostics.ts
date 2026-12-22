@@ -132,7 +132,7 @@ export const diagnostics = {
       'component of your own needs a name that starts with a capital letter.',
   },
   'BF-CAP-009': {
-    about: "A global Bifrost doesn't have, in a module that imports a package that could set it.",
+    about: "A global Bifrost doesn't have, in a module that imports something that could set it.",
     blocks: 'never',
     says: {
       conditional: "Bifrost doesn't have {api}, so this only works if importing {imports} sets it.",

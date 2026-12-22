@@ -58,6 +58,7 @@ import {
   isMethodDeclaration,
   isModuleBlock,
   isModuleDeclaration,
+  isNamedExports,
   isNamedImports,
   isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
@@ -1631,7 +1632,7 @@ export class CompilerSession {
       return (drawn(each) ?? []).map(use => ({ ...use, suppressedBy }))
     })
     return {
-      diagnostics: found.flatMap(each => drawn(each) ?? [each]),
+      diagnostics: found.flatMap(each => drawn(each) ?? [atLatest(each)]),
       hidden: merged(hidden, under),
     }
   }
@@ -1824,7 +1825,7 @@ function importsValues(checker: Checker, node: Node | undefined): boolean {
   if (isExportDeclaration(node)) return !node.isTypeOnly
   if (!isImportDeclaration(node)) return false
   const clause = node.importClause
-  if (clause === undefined) return true
+  if (clause === undefined || takesNothing(node)) return true
   if (clause.phaseModifier === SyntaxKind.TypeKeyword) return false
   const bindings = clause.namedBindings
   if (bindings !== undefined && !isNamedImports(bindings)) return true
@@ -1837,6 +1838,21 @@ function importsValues(checker: Checker, node: Node | undefined): boolean {
     if (symbol === undefined || (symbol.flags & SymbolFlags.Alias) === 0) return false
     return (checker.getAliasedSymbol(symbol).flags & SymbolFlags.Value) !== 0
   })
+}
+
+// Whether an import, or an export from elsewhere, brings the code in for what it does and names
+// nothing of it, as import 'some-polyfill' does, with empty braces or an export *.
+function takesNothing(node: Node): boolean {
+  if (isExportDeclaration(node)) {
+    const names = node.exportClause
+    if (node.isTypeOnly) return false
+    return names === undefined || (isNamedExports(names) && names.elements.length === 0)
+  }
+  if (!isImportDeclaration(node)) return false
+  if (node.importClause === undefined) return true
+  const { name, namedBindings: names, phaseModifier } = node.importClause
+  if (name !== undefined || phaseModifier !== undefined || names === undefined) return false
+  return isNamedImports(names) && names.elements.length === 0
 }
 
 // The name an expression goes by where it's used, which is where a reader looks for it.
@@ -2114,11 +2130,11 @@ function namesAsked(node: Node): string[] {
   })
 }
 
-// The packages a file imports without taking anything from them, as import 'some-polyfill' does,
-// by the import as it's written, for the ones that could set a global. JSON and the SDK can't, and
-// the bundler leaves out a package whose own package.json has sideEffects false, whatever one
-// further inside it says. A sideEffects list counts, as only the bundler matches it. Code of the
-// module's own is read for what it sets instead.
+// What a file imports without taking anything from it, as import 'some-polyfill' does, by the
+// import as it's written, for the ones that could set a global. JSON and the SDK can't, and the
+// bundler leaves out a package whose own package.json has sideEffects false, whatever one further
+// inside it says. A sideEffects list counts, as only the bundler matches it. Code of the module's
+// own is read for what it sets instead, apart from JavaScript the check doesn't take in.
 function importsForEffect(
   program: Program,
   file: SourceFile,
@@ -2126,22 +2142,26 @@ function importsForEffect(
   sdk: SdkBinding,
 ): string[] {
   const packageIn = (specifier: string) => /^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0] ?? specifier
+  const packages = new PackageLookup()
   return file.imports.flatMap(specifier => {
     const { parent } = specifier
-    if (parent === undefined || !isImportDeclaration(parent)) return []
-    if (parent.importClause !== undefined || !isStringLiteral(specifier)) return []
+    if (parent === undefined || !takesNothing(parent) || !isStringLiteral(specifier)) return []
     const { text } = specifier
-    if (/^[./]/.test(text) || packageIn(text) === packageIn(sdk.specifier)) return []
+    if (packageIn(text) === packageIn(sdk.specifier)) return []
     const to = program.getResolvedModuleFromModuleSpecifier(
       specifier,
       file.fileName,
     )?.resolvedFileName
-    if (to !== undefined) {
-      if (to.endsWith('.json')) return []
-      const read = isModuleCode(root, to) && !isDeclaration(to)
-      if (read && program.getSourceFile(to) !== undefined) return []
+    if (to?.endsWith('.json') === true) return []
+    if (to !== undefined && isModuleCode(root, to)) {
+      const read = !isDeclaration(to) && program.getSourceFile(to) !== undefined
+      return read ? [] : [text]
     }
-    const folder = installedAt(packageIn(text), dirname(file.fileName))
+    if (/^[./]/.test(text)) return []
+    const folder =
+      to !== undefined && text.startsWith('#')
+        ? packages.of(to)
+        : installedAt(packageIn(text), dirname(file.fileName))
     return folder !== undefined && packageJson(folder).sideEffects === false ? [] : [text]
   })
 }

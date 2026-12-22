@@ -343,6 +343,29 @@ describe('aGlobalOnlyABareImportCouldSet', () => {
     assert.deepEqual(await rests(`import '${name}'`, files), [name])
   })
 
+  // The bundler keeps each of these for what the package does, as it keeps a bare import.
+  test.each([
+    "import {} from 'raf-poly'",
+    "export {} from 'raf-poly'",
+    "export * from 'raf-poly'",
+    "import {} from './own.ts'",
+  ])('counts %s', async line => {
+    const files = {
+      ...poly('raf-poly', { types: 'index.d.ts' }),
+      'node_modules/raf-poly/index.d.ts': 'export {}\n',
+      'src/own.ts': "import 'raf-poly'\nexport {}\n",
+    }
+    assert.deepEqual(await rests(line, files), ['raf-poly'])
+  })
+
+  test.each<[string, Record<string, string>]>([
+    ['JavaScript of its own', {}],
+    ['JavaScript of its own with types', { 'src/own.d.ts': 'export {}\n' }],
+  ])('counts %s', async (_, files) => {
+    const own = { 'src/own.js': 'globalThis.requestAnimationFrame = () => 0\n', ...files }
+    assert.deepEqual(await rests("import './own.js'", own), ['./own.js'])
+  })
+
   test('countsAPackageThatsALinkToAFolderOfItsOwn', async () => {
     const root = linkedModule(t, {
       files: { ...web, 'src/module.tsx': `${usesWeb}import 'raf-poly'\n${uses}\nexport {}\n` },
@@ -389,6 +412,31 @@ describe('aGlobalOnlyABareImportCouldSet', () => {
     ['a file of its own', './own.ts', { 'src/own.ts': 'export const own = 1\n' }],
   ])('leavesOut %s', async (_, name, files) => {
     assert.deepEqual(await rests(`import '${name}'`, files), ['BF-CAP-006'])
+  })
+
+  test.each([
+    "import type {} from 'raf-poly'",
+    "export type * from 'raf-poly'",
+    "import { nothing } from 'raf-poly'\nnothing",
+    "export * as poly from 'raf-poly'",
+  ])('leavesOut %s', async line => {
+    const files = {
+      ...poly('raf-poly', { types: 'index.d.ts' }),
+      'node_modules/raf-poly/index.d.ts': 'export declare const nothing: 1\n',
+    }
+    assert.deepEqual(await rests(line, files), ['BF-CAP-006'])
+  })
+
+  test('leavesOutANameOfItsOwnForAPackageWithNoSideEffects', async () => {
+    const files = {
+      ...poly('raf-poly', { sideEffects: false }),
+      'package.json': JSON.stringify({
+        name: 'm',
+        type: 'module',
+        imports: { '#poly': 'raf-poly' },
+      }),
+    }
+    assert.deepEqual(await rests("import '#poly'", files), ['BF-CAP-006'])
   })
 
   test.each(['linked', 'installed'])('leavesOutTheSDK %s', async how => {
