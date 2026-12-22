@@ -7,7 +7,7 @@
 // columns.
 import { aOrAn, comment, fit, grouped, lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
-import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
+import type { ArgModel, CallModel, CapabilityModel, Form, LaterFields, TypeModel } from './model.ts'
 import {
   camel,
   hasKeptText,
@@ -22,6 +22,7 @@ import {
   refusalCase,
   refusalList,
   sampleKey,
+  sampleTypes,
   typesIn,
 } from './model.ts'
 import type { PatternAtom } from './pattern.ts'
@@ -101,8 +102,8 @@ const header = (source: string) => [
 class SwiftError extends Error {}
 
 // A spec's own file, <Name>.generated.swift.
-export function swiftCapability(model: CapabilityModel): string {
-  return new CapabilitySwift(model).file()
+export function swiftCapability(model: CapabilityModel, later: LaterFields = new Map()): string {
+  return new CapabilitySwift(model, later).file()
 }
 
 // The file every spec shares: the rate buckets a call can take from, the caps on every call, the
@@ -590,10 +591,15 @@ function caseList(cases: string[], indent: string): string[] {
 class CapabilitySwift {
   private readonly model: CapabilityModel
   private readonly name: string
+  private readonly later: LaterFields
+  // The types only a sample file gives, whose readers leave out what they don't know.
+  private readonly sampled: Set<string>
   private readonly atoms = new Map<string, PatternAtom[]>()
 
-  constructor(model: CapabilityModel) {
+  constructor(model: CapabilityModel, later: LaterFields) {
     this.model = model
+    this.later = later
+    this.sampled = sampleTypes(model)
     this.name = model.pascal
     const ranges = new Map(
       [...model.limits].flatMap(([limit, value]) =>
@@ -1234,6 +1240,8 @@ class CapabilitySwift {
   private struct(type: TypeModel): string {
     const name = type.swift
     const limits = type.fields.some(field => this.needsLimits(field.form))
+    const sample = this.sampled.has(type.name)
+    const later = this.later.get(type.name) ?? new Map<string, number>()
     // Only kept text is cleaned and cut, so the comment says so only for a type that has some.
     const cut = type.fields.some(field => hasKeptText(field.form))
       ? ", with an answer's text cleaned and cut as Bifrost cuts it"
@@ -1269,9 +1277,14 @@ class CapabilitySwift {
       '',
       ...comment(
         [
-          `${aOrAn(name)} read from its wire form, as a module sends it in a call's args ` +
-            'or a sample file gives it in place of a real answer: exactly its keys, each of its ' +
-            `shape${cut}, or nil.`,
+          sample
+            ? `${aOrAn(name)} read from its wire form, as a sample file gives it in place of a ` +
+              `real answer: each of its keys, of its shape${cut}, or nil. A key it doesn't have, ` +
+              'such as one a later Bifrost brings, is left out' +
+              `${later.size === 0 ? '' : ', and one that came later can be missing'}.`
+            : `${aOrAn(name)} read from its wire form, as a module sends it in a call's args ` +
+              'or a sample file gives it in place of a real answer: exactly its keys, each of ' +
+              `its shape${cut}, or nil.`,
         ],
         '    ',
       ),
@@ -1279,24 +1292,35 @@ class CapabilitySwift {
         ? '    package init?(wire: WireValue, limits: CallLimits) {'
         : '    package init?(wire: WireValue) {',
     )
-    const keys = `[${type.fields.map(field => swiftString(field.name)).join(', ')}]`
-    const inline = `guard let fields = exactFields(wire, ${keys}),`
+    const needed = type.fields.filter(field => !later.has(field.name))
+    const keys = `[${needed.map(field => swiftString(field.name)).join(', ')}]`
+    const read = sample ? 'sampleFields' : 'exactFields'
+    const inline = `guard let fields = ${read}(wire, ${keys}),`
     if (8 + inline.length > 100) {
       lines.splice(
         lines.indexOf('    package var wire: WireValue {'),
         0,
-        '    // The keys wire gives, which a value read back has to have exactly.',
+        ...comment(
+          [
+            sample
+              ? 'The keys a value read back has to have.'
+              : 'The keys wire gives, which a value read back has to have exactly.',
+          ],
+          '    ',
+        ),
         ...fit(`private static let wireKeys = ${keys}`, '    ', 'swift'),
         '',
       )
     }
     const conditions = [
-      `let fields = exactFields(wire, ${8 + inline.length > 100 ? 'Self.wireKeys' : keys})`,
-      ...type.fields.map(
-        field =>
-          `let ${ident(field.name)} = ` +
-          this.read(field.form, `fields[${swiftString(field.name)}]`),
-      ),
+      `let fields = ${read}(wire, ${8 + inline.length > 100 ? 'Self.wireKeys' : keys})`,
+      ...type.fields.map(field => {
+        const given = `fields[${swiftString(field.name)}]`
+        const value = later.has(field.name)
+          ? `${given} ?? ${wireLiteral(type.sample[field.name])}`
+          : given
+        return `let ${ident(field.name)} = ${this.read(field.form, value)}`
+      }),
     ]
     lines.push(...guardLines(conditions, '        ', 'return nil'))
     const values = type.fields.map(field => `${ident(field.name)}: ${ident(field.name)}`)

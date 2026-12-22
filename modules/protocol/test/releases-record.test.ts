@@ -43,9 +43,13 @@ test('aRowIsRecordedFromATagsLock', () => {
   const result = run(protocol, root, false, { ...withBase(base), record: 'v1.8.0' })
   assert.deepEqual(result.recorded, row180)
   assert.deepEqual(loadReleases(protocol).releases, [row180])
-  // The Swift carries no rows, so a row only changes the catalogue and the table.
+  // The Swift carries no rows, so a row only changes the catalogue and the table, with a snapshot
+  // of the core and each capability the release is the first to ship.
   const written = result.written.map(path => path.split('/').at(-1)).sort()
-  assert.deepEqual(written, ['catalogue.json', 'catalogue.ts', 'releases.json'])
+  assert.deepEqual(written, [
+    ...['1.json', '1.json', '1.json', '1.json', '2.json'],
+    ...['catalogue.json', 'catalogue.ts', 'releases.json'],
+  ])
   const catalogue = JSON.parse(
     readFileSync(
       join(root, 'modules', 'framework', 'src', 'client', 'generated', 'catalogue.json'),

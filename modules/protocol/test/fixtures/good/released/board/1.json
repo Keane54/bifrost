@@ -1,0 +1,107 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "board",
+  "entry": {
+    "revision": 1,
+    "sha256": "a8ac91a54e89082521247f37cea085e3fbd6b7a386328c429f7292419a9c782e",
+    "surface": {
+      "calls": {
+        "board.cards": {
+          "permission": "board-read",
+          "args": {
+            "filter": {
+              "form": "json",
+              "required": false,
+              "default": null
+            }
+          },
+          "answer": {
+            "list": {
+              "type": "BoardCard"
+            },
+            "most": null,
+            "unique": null
+          }
+        },
+        "board.size": {
+          "permission": "board-read",
+          "args": {},
+          "answer": {
+            "nullable": {
+              "int": [
+                0,
+                500
+              ]
+            }
+          }
+        }
+      },
+      "types": {
+        "BoardCard": {
+          "title": {
+            "kept": 80,
+            "trim": true,
+            "lines": false,
+            "ellipsis": false
+          },
+          "movedAt": {
+            "nullable": "time"
+          }
+        }
+      },
+      "enums": {},
+      "formats": {},
+      "refusals": [],
+      "permissions": [
+        "board-read"
+      ],
+      "limits": {}
+    },
+    "policy": {
+      "permissions": {
+        "board-read": {
+          "tier": "standard",
+          "target": null
+        }
+      },
+      "calls": {
+        "board.cards": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        },
+        "board.size": {
+          "bucket": null,
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {},
+      "buckets": {}
+    },
+    "introduced": {
+      "calls": {
+        "board.cards": 1,
+        "board.size": 1
+      },
+      "args": {
+        "board.cards": {
+          "filter": 1
+        }
+      },
+      "refusals": {},
+      "enums": {},
+      "fields": {
+        "BoardCard": {
+          "title": 1,
+          "movedAt": 1
+        }
+      },
+      "limits": {},
+      "permissions": {
+        "board-read": 1
+      }
+    }
+  }
+}

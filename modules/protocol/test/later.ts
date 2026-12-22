@@ -5,7 +5,8 @@
 // from notes 3, so a call a module can't count on gains an option of its own. board.cards is a
 // call the framework itself doesn't know, so a test harness that plays an older Bifrost reads its
 // args only from the inventory, where slack.history's go through the framework's own parse as
-// well. Each step is written into a copy of the fixture, read by the spec
+// well. slack 2 also gives each SlackMessage its reactions, the first answer field that came later
+// than its type. Each step is written into a copy of the fixture, read by the spec
 // checker and planned against the lock the step before made, as the generator plans a branch
 // against main, so the lock is the generator's own, and the good fixture and every test that reads
 // it stay as they are.
@@ -26,6 +27,41 @@ interface SpecCall {
   args: Record<string, unknown>
   client: string
   doc: string[]
+}
+
+// The answer fields that come with a step, by the spec file and the type, each with a key only that
+// type has, its form, and the value it has in the spec's samples and examples and for a sample file
+// from before it.
+interface SpecField {
+  beside: string
+  name: string
+  form: unknown
+  sample: unknown
+}
+const reactions = { beside: 'threadTs', name: 'reactions', form: { int: [0, 1000] }, sample: 0 }
+const fields: { [file: string]: { [type: string]: SpecField } }[] = [
+  { slack: { SlackMessage: reactions } },
+]
+
+interface SpecType {
+  fields: Record<string, unknown>
+  sample?: Record<string, unknown>
+}
+
+interface SpecFile {
+  calls: Record<string, SpecCall>
+  types: Record<string, SpecType>
+  samples: unknown
+  examples: unknown
+}
+
+// The value with the field given to each object that has the key beside it.
+function withField(value: unknown, field: SpecField): unknown {
+  if (Array.isArray(value)) return value.map(item => withField(item, field))
+  if (typeof value !== 'object' || value === null) return value
+  const within = Object.entries(value).map(([key, item]) => [key, withField(item, field)])
+  const own = Object.hasOwn(value, field.beside) ? { [field.name]: field.sample } : {}
+  return { ...Object.fromEntries(within), ...own }
 }
 
 // What each step changes, in order, by the spec file it's in and the call.
@@ -95,12 +131,21 @@ export function laterFixture(): Later {
     let lock = readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8'))
     const read = (file: string) =>
       JSON.parse(readFileSync(join(good, 'capabilities', `${file}.json`), 'utf8'))
-    const changed: { [file: string]: { calls: Record<string, SpecCall> } } = {}
+    const changed: { [file: string]: SpecFile } = {}
     let specs = loadSpecs(good)
     for (const [place, step] of steps.entries()) {
       for (const [file, calls] of Object.entries(step)) {
         changed[file] ??= read(file)
         for (const [wire, change] of Object.entries(calls)) change(changed[file].calls[wire])
+      }
+      for (const [file, types] of Object.entries(fields[place] ?? {})) {
+        const spec = changed[file]
+        for (const [type, field] of Object.entries(types)) {
+          spec.types[type].fields[field.name] = field.form
+          spec.types[type].sample = { [field.name]: field.sample }
+          spec.samples = withField(spec.samples, field)
+          spec.examples = withField(spec.examples, field)
+        }
       }
       const folder = join(temp, String(place))
       cpSync(good, folder, { recursive: true })

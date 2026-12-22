@@ -1,0 +1,144 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "storage",
+  "entry": {
+    "revision": 1,
+    "sha256": "118ac4e0025f036cae10d97506d141c469dd426c10922036e94c3479a163285b",
+    "surface": {
+      "calls": {
+        "storage.get": {
+          "permission": null,
+          "args": {
+            "key": {
+              "form": {
+                "format": "key"
+              },
+              "required": true
+            }
+          },
+          "answer": "json"
+        },
+        "storage.set": {
+          "permission": null,
+          "args": {
+            "key": {
+              "form": {
+                "format": "key"
+              },
+              "required": true
+            },
+            "value": {
+              "form": "json",
+              "required": true
+            }
+          },
+          "answer": "null"
+        }
+      },
+      "types": {},
+      "enums": {},
+      "formats": {
+        "key": "[a-z0-9._-]{storageKey}"
+      },
+      "refusals": [
+        "storage-full"
+      ],
+      "permissions": [],
+      "limits": {
+        "storageKey": {
+          "range": [
+            1,
+            64
+          ]
+        }
+      }
+    },
+    "policy": {
+      "permissions": {},
+      "calls": {
+        "storage.get": {
+          "bucket": null,
+          "filterAnswer": false,
+          "fit": null
+        },
+        "storage.set": {
+          "bucket": "sets",
+          "filterAnswer": true,
+          "fit": null
+        }
+      },
+      "limits": {
+        "storageBytes": {
+          "value": 1048576,
+          "unit": "bytes",
+          "client": true
+        },
+        "storageKey": {
+          "range": [
+            1,
+            64
+          ],
+          "client": true
+        },
+        "storageWriteEvery": {
+          "seconds": 1,
+          "time": "wait",
+          "reviewOnly": true
+        },
+        "storageWriteStep": {
+          "value": 65536,
+          "unit": "bytes",
+          "reviewOnly": true
+        },
+        "storageWriteMost": {
+          "seconds": 16,
+          "time": "allowed",
+          "reviewOnly": true
+        },
+        "setBurst": {
+          "value": 10
+        },
+        "setsPerSecond": {
+          "value": 10
+        }
+      },
+      "buckets": {
+        "sets": {
+          "burst": "setBurst",
+          "perSecond": "setsPerSecond"
+        }
+      }
+    },
+    "introduced": {
+      "calls": {
+        "storage.get": 1,
+        "storage.set": 1
+      },
+      "args": {
+        "storage.get": {
+          "key": 1
+        },
+        "storage.set": {
+          "key": 1,
+          "value": 1
+        }
+      },
+      "refusals": {
+        "storage-full": 1
+      },
+      "enums": {},
+      "fields": {},
+      "limits": {
+        "storageBytes": 1,
+        "storageKey": 1,
+        "storageWriteEvery": 1,
+        "storageWriteStep": 1,
+        "storageWriteMost": 1,
+        "setBurst": 1,
+        "setsPerSecond": 1
+      },
+      "permissions": {}
+    }
+  }
+}

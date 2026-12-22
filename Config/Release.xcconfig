@@ -1,6 +1,7 @@
 // Build settings of the app target for the Release configuration: the release app.
-// The release app has the bundle ID, the permissions and the data folders of the Electron app.
-// Do not start a Release build until it replaces the Electron app. Build it only.
+// It has the bundle ID, the permissions and the data folders of the Bifrost people have installed,
+// so a Release build made on a Mac refuses to run (StartGuard), and only the Release workflow makes
+// one that doesn't. Don't start one yourself.
 
 #include "Base.xcconfig"
 

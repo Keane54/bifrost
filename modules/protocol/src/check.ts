@@ -10,6 +10,7 @@ import type { PatternAtom } from './pattern.ts'
 import { parsePattern } from './pattern.ts'
 import type { Core, Field, Spec, Specs, ValueForm } from './spec.ts'
 import { childRules, plainProps, primitives } from './spec.ts'
+import { heldTarget } from './targets.ts'
 import type { Forms, Way } from './values.ts'
 import { codePoint, isHidden, valueProblem } from './values.ts'
 
@@ -332,7 +333,15 @@ const callKeys = [
   'filterAnswer',
   'fit',
 ]
+const typeKeys = ['fields', 'doc', 'swift', 'sample']
 const exampleKeys = ['name', 'call', 'args', 'sample', 'grants', 'answer', 'refused']
+
+// A spec's file as it was read, with its check for a problem two specs make between them.
+interface LoadedSpec {
+  check: FileCheck
+  name: string
+  raw: Obj
+}
 
 // Reads root/core.json and each spec it lists from root/capabilities, and throws a SpecError with
 // every problem when anything is wrong.
@@ -347,7 +356,7 @@ export function loadSpecs(root: string): Specs {
     definitions.push({ space, what, name, file: check.file, path })
 
   const core = checkCore(coreCheck, coreRaw, define)
-  const specs: Obj[] = []
+  const loaded: LoadedSpec[] = []
   const unknownCalls: UnknownCalls = []
   core.capabilities.forEach((name, place) => {
     const file = `capabilities/${name}.json`
@@ -359,7 +368,7 @@ export function loadSpecs(root: string): Specs {
     const raw = readJSON(root, check)
     if (raw === undefined) return
     checkSpec(check, raw, name, core, define, unknownCalls)
-    specs.push(raw)
+    loaded.push({ check, name, raw })
   })
 
   const folder = join(root, 'capabilities')
@@ -371,6 +380,7 @@ export function loadSpecs(root: string): Specs {
     }
   }
 
+  checkOneFormat(loaded)
   checkDefinitions(definitions, problems)
   checkRefusalOrder(coreCheck, coreRaw.refusalOrder, definitions, core.hostRefusals)
   const calls = new Set(definitions.filter(d => d.space === 'call').map(d => d.name))
@@ -379,7 +389,7 @@ export function loadSpecs(root: string): Specs {
   }
 
   if (problems.length > 0) throw new SpecError(problems)
-  return { core: coreRaw as unknown as Core, specs: specs.map(fillSpec) }
+  return { core: coreRaw as unknown as Core, specs: loaded.map(({ raw }) => fillSpec(raw)) }
 }
 
 // A section a spec leaves out loads as an empty one.
@@ -615,6 +625,11 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
     // Leaving it out is how a limit says modules count on it, so it's only ever true.
     if (has(limit, 'reviewOnly') && limit.reviewOnly !== true) {
       check.fail([...path, 'reviewOnly'], 'can only be true, or left out')
+    } else if (has(limit, 'reviewOnly') && limit.client === true) {
+      check.fail(
+        [...path, 'reviewOnly'],
+        "can't go with client, as a module that can read a limit counts on it",
+      )
     }
     if (kind === 'seconds' && has(limit, 'time')) {
       if (limit.time === 'allowed' || limit.time === 'wait') info.time = limit.time
@@ -1021,6 +1036,14 @@ function checkValues(scope: Scope, spec: Obj): void {
       }
     }
   }
+  for (const [name, type] of Object.entries((spec.types ?? {}) as Record<string, Obj>)) {
+    for (const [field, value] of Object.entries((type.sample ?? {}) as Obj)) {
+      const form = scope.fields.get(name)?.[field]
+      if (form !== undefined) {
+        report(['types', name, 'sample', field], form as ValueForm, value, 'read')
+      }
+    }
+  }
   // A default is read as if the module had sent it, so it has to pass its arg's form. An int's can
   // name a value limit.
   for (const [name, call] of Object.entries(calls)) {
@@ -1124,7 +1147,7 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
   }
   for (const [typeName, raw] of types) {
     const path = ['types', typeName]
-    const type = check.object(path, raw, 'a type', ['fields', 'doc', 'swift'], ['fields'])
+    const type = check.object(path, raw, 'a type', typeKeys, ['fields'])
     if (type === undefined) continue
     if (has(type, 'doc')) check.doc([...path, 'doc'], type.doc)
     if (has(type, 'swift')) {
@@ -1144,6 +1167,11 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
         )
       }
       checkForm(scope, [...path, 'fields', field], form, 'field')
+    }
+    if (!has(type, 'sample')) continue
+    for (const [field] of check.entries([...path, 'sample'], type.sample, 'field', names.lower)) {
+      if (fields.some(([known]) => known === field)) continue
+      check.fail([...path, 'sample', field], "isn't a field of the type")
     }
   }
 }
@@ -1287,6 +1315,32 @@ function checkTarget(scope: Scope, path: Path, raw: unknown): void {
   }
 }
 
+// An arg is held to a target by its format's name, so a second format with the same pattern, in any
+// spec, would let a call take what a permission targets with nothing asking for its target.
+function checkOneFormat(specs: LoadedSpec[]): void {
+  const entries = (value: unknown) => (isObject(value) ? Object.entries(value) : [])
+  for (const { name, raw } of specs) {
+    for (const [id, permission] of entries(raw.permissions)) {
+      const target = isObject(permission) ? permission.target : undefined
+      const format = isObject(target) ? target.format : undefined
+      const pattern = entries(raw.formats).find(([own]) => own === format)?.[1]
+      if (typeof pattern !== 'string') continue
+      for (const { check, name: other, raw: spec } of specs) {
+        for (const [second, its] of entries(spec.formats)) {
+          if (its !== pattern || (other === name && second === format)) continue
+          check.fail(
+            ['formats', second],
+            other === name
+              ? `has the pattern of "${format}", which "${id}" targets, so use that one`
+              : `has the pattern of "${format}" in ${name}.json, which "${id}" targets there and ` +
+                  'nothing checks here, so take it in a call of that spec',
+          )
+        }
+      }
+    }
+  }
+}
+
 // Checks a call, and gives the key its sample takes in a sample set when it has a sample.
 function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string | undefined {
   const { check } = scope
@@ -1376,11 +1430,30 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   return undefined
 }
 
-// Holds a call's args to the target of the permission it needs. The router checks the one arg with
-// a target against what the user chose, so an arg that holds what the permission targets and says
-// nothing about it would let a module name one the user didn't choose. It either says its target
-// or, with "target": null, why the call is safe without. Only the format's name shows that an arg
-// holds one, so an id taken as plain text gets past this.
+// What to do about an arg that holds what a permission targets and says nothing: whole when it's
+// the format itself, and unneeded when its call doesn't need that permission.
+function untargeted(whole: boolean, unneeded: boolean, permission: string, format: string): string {
+  const targets = `"${format}", which "${permission}" targets`
+  const needs = `"permission": "${permission}"`
+  if (!whole) {
+    const own = `holds a ${targets} and can only check as an arg of its own`
+    const move = unneeded ? ` in a call with ${needs}, so make it that` : ', so make it one'
+    return `${own}${move}, or, if it never had a target, say "target": null with a "whyNoTarget"`
+  }
+  return unneeded
+    ? `is a ${targets}, so the call needs ${needs} and the arg "target": "${permission}", or, if ` +
+        'it never had a target, the arg "target": null with a "whyNoTarget"'
+    : `is a ${targets}, so it needs "target": "${permission}", or, if it never had one, ` +
+        '"target": null with a "whyNoTarget"'
+}
+
+// Holds a call's args to what the spec's permissions target. The router checks the one arg with a
+// target against what the user chose, so an arg that holds what a permission targets and says
+// nothing about it would let a module name one the user didn't choose, all the more in a call that
+// doesn't need that permission. It either says its target or, with "target": null, why the call is
+// safe without. A target has to be the permission the call needs, as the router keeps what the user
+// chose when they turn the permission off, and only a call that needs it then stops. Only the
+// format's name shows that an arg holds one, so an id taken as plain text gets past this.
 function checkCallTargets(scope: Scope, path: Path, call: Obj): void {
   const { check } = scope
   const args = isObject(call.args) ? Object.entries(call.args) : []
@@ -1391,58 +1464,39 @@ function checkCallTargets(scope: Scope, path: Path, call: Obj): void {
     : scope.permissions.size === 1
       ? [...scope.permissions.keys()][0]
       : undefined
-  const target = scope.permissions.get(id as string)?.target
-  const format = isObject(target) ? target.format : undefined
+  // A call that doesn't say what it needs, or needs a permission that isn't there, is a problem of
+  // its own, so its args aren't held to what it needs.
+  const known = id === null || scope.permissions.has(id as string)
   for (const [arg, form] of args) {
     const at = [...path, 'args', arg]
-    const holds = typeof format === 'string' && holdsFormat(scope, form, format)
+    const held = heldTarget(scope.permissions, scope.fields, id, form)
     if (isObject(form) && has(form, 'target')) {
-      if (form.target === null && !holds) {
+      if (form.target === null && held === undefined) {
         check.fail(
           [...at, 'target'],
-          "can only be null for an arg that holds the format its call's permission targets",
+          'can only be null for an arg that holds a format a permission of this spec targets',
         )
-      } else if (holds && form.target !== id && scope.permissions.has(form.target as string)) {
-        check.fail(
-          [...at, 'target'],
-          `is "${form.target}", but the call needs "${id}", whose choices are the ones to check`,
-        )
+      } else if (known && form.target !== id && scope.permissions.has(form.target as string)) {
+        let message = 'needs to be the permission the call needs'
+        if (held?.permission === id) {
+          message =
+            `is "${form.target}", but the call needs "${id}", whose choices are the ones to ` +
+            'check'
+        } else if (held?.permission === form.target) {
+          message =
+            `is "${form.target}", which the call doesn't need, so it would run with ` +
+            `"${form.target}" off: say "permission": "${form.target}", or, if the arg never had ` +
+            'a target, "target": null with a "whyNoTarget"'
+        }
+        check.fail([...at, 'target'], message)
       }
       continue
     }
-    if (!holds) continue
-    const own = form === format || (isObject(form) && (form.format ?? form.type) === format)
-    check.fail(
-      at,
-      own
-        ? `is a "${format}", which "${id}" targets, so it needs "target": "${id}", or ` +
-            'for a new arg only, "target": null with a "whyNoTarget"'
-        : `holds a "${format}", which "${id}" targets and can only check as an arg of its own, ` +
-            'so make it one, or for a new arg only, say "target": null with a "whyNoTarget"',
-    )
+    if (held === undefined) continue
+    const { permission, format } = held
+    const whole = form === format || (isObject(form) && (form.format ?? form.type) === format)
+    check.fail(at, untargeted(whole, known && permission !== id, permission, format))
   }
-}
-
-// Whether a form is the format or has it anywhere inside, through a list, a nullable, a map's key
-// or value, or a type's fields.
-function holdsFormat(scope: Scope, form: unknown, format: string, seen = new Set()): boolean {
-  if (typeof form === 'string') {
-    if (form === format) return true
-    if (seen.has(form)) return false
-    seen.add(form)
-    const fields = Object.values(scope.fields.get(form) ?? {})
-    return fields.some(field => holdsFormat(scope, field, format, seen))
-  }
-  if (!isObject(form)) return false
-  const { map } = form
-  return (
-    [form.format, form.type, form.list, form.nullable].some(inner =>
-      holdsFormat(scope, inner, format, seen),
-    ) ||
-    (isObject(map) &&
-      ((typeof map.key === 'string' && map.key.split('/').includes(format)) ||
-        holdsFormat(scope, map.value, format, seen)))
-  )
 }
 
 // A call's client signature, name(arg, arg, { arg, arg }), names every arg once. An arg that's

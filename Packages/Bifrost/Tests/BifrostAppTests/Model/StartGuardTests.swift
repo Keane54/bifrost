@@ -8,7 +8,8 @@ import Testing
     #expect(StartGuard.mayStart(variant: .development, cutover: true))
 }
 
-// Before cutover, the release app has the bundle ID of the Electron app. It must not start.
+// A Release build made without the condition must not start, as it has the installed app's bundle
+// ID.
 @Test func aReleaseBeforeCutoverMayNotStart() {
     #expect(!StartGuard.mayStart(variant: .release, cutover: false))
 }

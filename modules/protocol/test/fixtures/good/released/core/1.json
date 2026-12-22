@@ -1,0 +1,66 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts --record-release",
+  "lockVersion": 3,
+  "name": "core",
+  "entry": {
+    "revision": 1,
+    "sha256": "bbd0c6ee225fa40a1bbeb50ee3efd2d9b27352681abd72397667f376eea5280d",
+    "surface": {
+      "refusals": [
+        "module-off",
+        "not-allowed",
+        "unknown-call",
+        "bad-input",
+        "too-fast",
+        "call-failed",
+        "not-available-yet",
+        "no-sample-data"
+      ],
+      "hostRefusals": [
+        "too-many-calls",
+        "call-too-large",
+        "bad-call",
+        "bad-answer"
+      ],
+      "limits": {
+        "callBurst": {
+          "value": 100
+        },
+        "callsPerSecond": {
+          "value": 100
+        }
+      },
+      "buckets": {
+        "calls": {
+          "burst": "callBurst",
+          "perSecond": "callsPerSecond"
+        }
+      }
+    },
+    "introduced": {
+      "refusals": {
+        "module-off": 1,
+        "not-allowed": 1,
+        "unknown-call": 1,
+        "bad-input": 1,
+        "too-fast": 1,
+        "call-failed": 1,
+        "not-available-yet": 1,
+        "no-sample-data": 1
+      },
+      "hostRefusals": {
+        "too-many-calls": 1,
+        "call-too-large": 1,
+        "bad-call": 1,
+        "bad-answer": 1
+      },
+      "limits": {
+        "callBurst": 1,
+        "callsPerSecond": 1
+      },
+      "buckets": {
+        "calls": 1
+      }
+    }
+  }
+}

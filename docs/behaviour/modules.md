@@ -706,18 +706,18 @@ Fixed layout a module's panel opens as a tab in the middle.
   they came in, which is about 20 MB once they're read. Past that Heimdall drops them and the
   panels draw the module again from its own copy of the tree on the next frame, so Bifrost's
   memory doesn't grow while nothing is drawn.
-- Each start of a dev module reads `module.js` again and only runs it when it still matches the hash
-  Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
-  module's start checks both files against its record ("An installed module's files"). The host gets
-  the code once, with your locale and time zone, as it has neither of its own, and with the host
-  inventory, what this build implements and the limits it holds modules to. Your locale and time
-  zone become the defaults for the module's dates, numbers and sorting: the host gives your locale
-  to each built-in that takes one when the module leaves it out, and one the module passes goes on
-  as it is. A locale JavaScriptCore can't use leaves its own default, US English, and never stops a
-  module starting. The module finds all three on a frozen `__bifrostEnvironment` before its first
-  line runs, the inventory frozen all the way down, so its own SDK knows which calls to hand out.
-  The inventory is the same for every module and every run, sample mode included, and says nothing
-  about you: Heimdall still checks every call itself.
+- Each start of a dev module reads `module.js` again and only runs it when it still matches the
+  hash Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
+  module's start checks both files against its record ("An installed module's files"). The host
+  gets the code once, with your locale and time zone, as it has neither of its own, and with the
+  host inventory, what this build implements and the limits it holds modules to. Your locale and
+  time zone become the defaults for the module's dates, numbers and sorting: the host gives your
+  locale to each built-in that takes one when the module leaves it out or gives an empty list, and
+  one the module passes goes on as it is. A locale JavaScriptCore can't use leaves its own default,
+  US English, and never stops a module starting. The module finds all three on a frozen
+  `__bifrostEnvironment` before its first line runs, the inventory frozen all the way down, so its
+  own SDK knows which calls to hand out. The inventory is the same for every module and every run,
+  sample mode included, and says nothing about you: Heimdall still checks every call itself.
 - A new host has 5 s to say hello, with protocol 3, the one whose code line carries the
   inventory, so a host built before it never runs a module that would miss it. Its hello carries
   the result of its sandbox self-test's six probes. If any descriptor besides its three pipes was

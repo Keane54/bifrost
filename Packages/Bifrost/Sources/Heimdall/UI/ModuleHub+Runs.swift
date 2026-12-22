@@ -215,6 +215,7 @@ extension ModuleHub {
         }
         let router: any CallRouter
         if let sample {
+            if let note = sample.unusedNote { log("\(id): \(note)") }
             router = HeimdallRouter(
                 policy: .sample(manifest: module.manifest, data: sample, entry: module, isOn: isOn),
                 services: .samples(

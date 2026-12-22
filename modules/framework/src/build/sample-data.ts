@@ -6,7 +6,9 @@
 // checks bifrost-data.json and slack.json generate, so an answer Bifrost would refuse fails here
 // too: up to 20 channels, each once, as {id, name}, each channel's messages keyed by its id, each
 // thread's parent and replies keyed "C…/ts", and each user's name keyed by their id, with names
-// and text cleaned and cut as Bifrost's are.
+// and text cleaned and cut as Bifrost's are. It's stricter than Bifrost in one way: Bifrost leaves
+// out a call or a key of an answer it doesn't know, as a later Bifrost may have it, where a build
+// only knows its own framework's, so one it doesn't know is a typo to it.
 import { Buffer } from 'node:buffer'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -102,18 +104,28 @@ export function checkSampleData(value: unknown): void {
   // Each data call's answer as Bifrost reads it, where only usage.get's can be null, which it
   // gives before Bifrost has read any usage.
   for (const name of ['sessions.list', 'usage.get', 'serviceStatus.get']) {
-    if (Object.hasOwn(calls, name) && checkBifrostDataSample(name, calls[name]) === null) {
-      throw new SampleDataError('badAnswer', name)
-    }
+    checkAnswer(calls, name, checkBifrostDataSample)
   }
   if (Object.hasOwn(calls, 'llm.job') && !isJobAnswer(calls['llm.job'])) {
     throw new SampleDataError('badAnswer', 'llm.job')
   }
   for (const name of ['slack.channels', 'slack.history', 'slack.thread', 'slack.user']) {
-    if (Object.hasOwn(calls, name) && checkSlackSample(name, calls[name]) === null) {
-      throw new SampleDataError('badAnswer', name)
-    }
+    checkAnswer(calls, name, checkSlackSample)
   }
+}
+
+// Reads the file's answer for a call, when it has one, and refuses one of the wrong shape by its
+// call, with the first key that's at fault when it's a key the answer hasn't got or one it's
+// missing, as "pins in sessions.list". That's how Bifrost names a key it leaves out too.
+function checkAnswer(calls: Fields, name: string, check: typeof checkSlackSample) {
+  if (!Object.hasOwn(calls, name)) return
+  const faults: string[] = []
+  if (check(name, calls[name], undefined, field => faults.push(field)) !== null) return
+  const [field] = faults
+  if (field === undefined) throw new SampleDataError('badAnswer', name)
+  const at = ` in ${name}`
+  const key = printableKey(field, sampleRules.pathLength - at.length)
+  throw new SampleDataError('badAnswer', key + at)
 }
 
 // Storage holds keys storage.set takes, and values that fit the storage cap as compact JSON once

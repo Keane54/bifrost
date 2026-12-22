@@ -76,25 +76,33 @@ export function parseSlackCall(
 
 // A sample-data.json answer for slack.json, read as Bifrost reads it, or null when Bifrost wouldn't
 // take it, so the caller can refuse it naming only its key. The answer comes wrapped, as some
-// answers can be null.
-export function checkSlackSample(key: string, value: unknown): { readonly value: unknown } | null {
+// answers can be null. A field that came after the revision given is left out, as a Bifrost at that
+// revision hasn't got it, and with none given every field is there. fault hears the name of each
+// field that isn't one the answer has, or that's missing from it.
+export function checkSlackSample(
+  key: string,
+  value: unknown,
+  revision: number = Number.POSITIVE_INFINITY,
+  fault: (field: string) => void = () => {},
+): { readonly value: unknown } | null {
+  const reading: Reading = { revision, fault }
   let read: unknown
   switch (key) {
     case 'slack.channels':
-      read = list(value, 20, readSlackChannel, 'id')
+      read = list(value, 20, each => readSlackChannel(each, reading), 'id')
       break
     case 'slack.history':
       read = map(
         value,
         slackFormats.isChannel,
-        (item: unknown) => list(item, undefined, readSlackMessage),
+        (item: unknown) => list(item, undefined, each => readSlackMessage(each, reading)),
       )
       break
     case 'slack.thread':
       read = map(
         value,
         (key: string) => isKeyPair(key, slackFormats.isChannel, slackFormats.isTs),
-        (item: unknown) => list(item, undefined, readSlackMessage),
+        (item: unknown) => list(item, undefined, each => readSlackMessage(each, reading)),
       )
       break
     case 'slack.user':
@@ -108,8 +116,8 @@ export function checkSlackSample(key: string, value: unknown): { readonly value:
 
 // A SlackChannel as Bifrost reads it from where it's given (SlackChannel(wire:)): exactly its keys,
 // each of its shape, with text cleaned and cut.
-function readSlackChannel(value: unknown): SlackChannel | undefined {
-  const fields = exactFields(value, ['id', 'name'])
+function readSlackChannel(value: unknown, reading: Reading): SlackChannel | undefined {
+  const fields = sampleFields(value, reading, ['id', 'name'])
   if (fields === undefined) return undefined
   const id = formatted(fields.id, slackFormats.isChannel)
   const name = kept(fields.name, 80, true, false, false)
@@ -119,8 +127,12 @@ function readSlackChannel(value: unknown): SlackChannel | undefined {
 
 // A SlackMessage as Bifrost reads it from where it's given (SlackMessage(wire:)): exactly its keys,
 // each of its shape, with text cleaned and cut.
-function readSlackMessage(value: unknown): SlackMessage | undefined {
-  const fields = exactFields(value, ['ts', 'user', 'text', 'threadTs', 'replies', 'edited'])
+function readSlackMessage(value: unknown, reading: Reading): SlackMessage | undefined {
+  const fields = sampleFields(
+    value,
+    reading,
+    ['ts', 'user', 'text', 'threadTs', 'replies', 'edited'],
+  )
   if (fields === undefined) return undefined
   const ts = formatted(fields.ts, slackFormats.isTs)
   const user = nullable(fields.user, (item: unknown) => formatted(item, slackFormats.isUser))
@@ -152,13 +164,26 @@ function objectFields(value: unknown, keys: readonly string[]): Fields | undefin
   return Object.keys(value).every(key => keys.includes(key)) ? value : undefined
 }
 
-// The object's fields when it has exactly these keys.
-function exactFields(value: unknown, keys: readonly string[]): Fields | undefined {
+// The Bifrost a sample is read for, and who hears of a field that is at fault.
+interface Reading {
+  readonly revision: number
+  readonly fault: (field: string) => void
+}
+
+// The object's fields when it has each of these keys and no other, apart from the
+// later ones, which a file from before them leaves out.
+function sampleFields(
+  value: unknown,
+  { fault }: Reading,
+  keys: readonly string[],
+  later: readonly string[] = [],
+): Fields | undefined {
   if (!isObject(value)) return undefined
-  const own = Object.keys(value)
-  return own.length === keys.length && keys.every(key => Object.hasOwn(value, key))
-    ? value
-    : undefined
+  const extra = Object.keys(value).filter(key => ![...keys, ...later].includes(key))
+  const missing = keys.filter(key => !Object.hasOwn(value, key))
+  const wrong = [...extra, ...missing]
+  wrong.forEach(fault)
+  return wrong.length === 0 ? value : undefined
 }
 
 // The arg's value, or its default when it's left out. A null that's there is a value.

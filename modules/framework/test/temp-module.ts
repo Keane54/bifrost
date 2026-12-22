@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path'
 import type { TestContext } from 'vitest'
 
 // The command's usage on stderr, whatever its words: one line that starts by naming the command.
-// cli.test.ts holds the words themselves in one test, so a change to them is one change there.
+// commands.test.ts holds the words themselves, so a change to them is one change there.
 export const usageLine = /^Usage: bifrost-module \S[^\n]*\n$/
 
 // A manifest Bifrost takes, which a test can change a field of.

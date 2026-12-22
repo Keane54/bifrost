@@ -69,13 +69,6 @@ export { discussWait } from './samples/discuss.ts'
 
 type JsonObject = { [key: string]: Json }
 
-// The data calls' answers as the capability's revision given has them, or the newest's with none.
-// The generated answers don't read the revision until an answer has a field that came later.
-type DataAnswers = (
-  call: Parameters<ReturnType<typeof bifrostDataSampleAnswers>>[0],
-  revision?: number,
-) => Json
-
 // Answers calls from the sample, which is sample-data.json as JSON.parse gives it. It keeps its
 // storage and the time of the last Discuss request between calls, so a run needs one of its own.
 // A sample Bifrost wouldn't take throws a SampleDataError with Bifrost's text, as the build does,
@@ -90,7 +83,7 @@ export function sampleAnswers(sample: unknown): Answer {
   const calls = (copy.calls ?? {}) as JsonObject
   const storage = storageSampleAnswers((copy.storage ?? {}) as JsonObject)
   const notify = notifySampleAnswers()
-  const bifrostData: DataAnswers = bifrostDataSampleAnswers(calls)
+  const bifrostData = bifrostDataSampleAnswers(calls)
   const jobs = jobsSampleAnswers(calls)
   const discuss = discussSampleAnswers()
   const slack = slackSampleAnswers(calls)

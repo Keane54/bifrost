@@ -9,8 +9,10 @@ import { dirname, join } from 'node:path'
 import { describe, test } from 'vitest'
 
 import { job, runStep, step } from '../../test/workflow.ts'
+import { run } from '../src/run.ts'
 import {
   commit,
+  edit,
   git,
   gitEnv,
   missingRow,
@@ -19,6 +21,7 @@ import {
   row180,
   scratch,
   shipped,
+  shippedRepo,
   tableOf,
   withBase,
   writeTable,
@@ -146,6 +149,8 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
   assert.deepEqual(refusals(join(ci.at, 'modules', 'protocol'), ci.at, withBase(base)), [
     'releases.json: 1.8.0 has notes at 1, but the lock at v1.8.0 has 2, so take out its row and ' +
       'run --record-release v1.8.0',
+    "released/notes/1.json: isn't there, though 1.8.0 shipped notes 1, so put it back, or take " +
+      "out 1.8.0's row and run --record-release v1.8.0",
   ])
 
   writeTable(protocol, tableOf(shipped, [row180, { ...row180, bifrost: '1.9.0' }]))
@@ -166,6 +171,54 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
       ),
     String(stopped.stdout),
   )
+})
+
+// A checkout with one commit can't tell that a release came out with no row, so the step asks the
+// remote and fetches the tag of each release since the first row, a patch to an older one included,
+// or the newest release's while there's no row. That's what lets --check refuse a change that takes
+// something away before the release has its record. A tag that isn't a release's, or that came
+// before the first row, isn't fetched.
+test('ciFetchesEachReleaseTheTableMayBeMissing', () => {
+  const at = shippedRepo()
+  for (const tag of ['v1.9.0', 'v1.10.0', 'v2.0.0-beta.1', 'nightly', 'v1.6.0']) {
+    git(at.root, 'tag', tag)
+  }
+  const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
+  const fetched = (root: string) => {
+    const ci = ciClone(root)
+    const step = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
+    assert.equal(step.status, 0, String(step.stderr))
+    return { ci, tags: git(ci.at, 'tag', '--list').split('\n').sort() }
+  }
+  const { ci, tags } = fetched(at.root)
+  assert.deepEqual(tags, ['v1.10.0', 'v1.8.0', 'v1.9.0'])
+  // Main has a limit of 60 that no row has, where 1.8.0 shipped 50, and either release could have
+  // it.
+  const protocol = join(ci.at, 'modules', 'protocol')
+  edit(protocol, 'slack', spec => {
+    spec.limits.slackHistory.range[1] = 60
+  })
+  run(protocol, ci.at, false, withBase('HEAD'))
+  const wider = commit(ci.at, 'a wider limit nobody has recorded')
+  edit(protocol, 'slack', spec => {
+    spec.limits.slackHistory.range[1] = 55
+  })
+  const unrecorded = refusals(protocol, ci.at, withBase(wider))
+  assert.deepEqual(
+    unrecorded.map(line => line.split(' ')[0]),
+    ['v1.9.0', 'v1.10.0'],
+  )
+
+  // A patch to an older release comes before the newest row, and can be missed all the same.
+  writeTable(at.protocol, tableOf(shipped, [row180, { ...row180, bifrost: '1.10.0' }]))
+  commit(at.root, 'a record that misses 1.9.0')
+  assert.deepEqual(fetched(at.root).tags, ['v1.10.0', 'v1.8.0', 'v1.9.0'])
+
+  // With no row, the newest release says whether any has the module host.
+  const { root } = repo()
+  assert.deepEqual(fetched(root).tags, ['v1.7.0'])
+  git(root, 'tag', 'v1.8.0')
+  assert.deepEqual(fetched(root).tags, ['v1.8.0'])
 })
 
 // The step reads releases.json where the protocol folder keeps it, so a change that takes the

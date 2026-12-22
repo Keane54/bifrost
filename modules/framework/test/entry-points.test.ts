@@ -288,8 +288,8 @@ const staleId = 'f'.repeat(64)
 
 // fix as an author reads it (R34), each a run of the command that a fix printing only its
 // diagnostics would get wrong: a plan and an apply put their change on stdout as a diff, with the
-// preview's or the fresh check's diagnostics on stderr, and a stale plan prints nothing, though its
-// preview found the call, which --json still carries.
+// preview's or the fresh check's diagnostics on stderr, and a stale plan prints only its own line,
+// though its preview found the call, which --json still carries.
 test.each([
   {
     fix: 'a dry run',
@@ -315,7 +315,9 @@ test.each([
     args: ['--apply', '--plan', staleId],
     status: 1,
     stdout: '',
-    stderr: '',
+    stderr:
+      'This plan is out of date, as something it rests on has changed. Nothing was written. ' +
+      'Run pnpm exec bifrost-module fix --require notify@1 --dry-run --json for a new one.\n',
     after: manifest,
   },
 ])(
@@ -332,7 +334,7 @@ test.each([
   },
 )
 
-// The stale plan above had something to show, so printing nothing is the formatter's call.
+// The stale plan above had more to show, so leaving it out is the formatter's call.
 test('aStalePlansPreviewStillFindsTheCall', { timeout: 60_000 }, () => {
   const root = linkedModule()
   const done = command(root, 'fix', '--require', 'notify@1', '--apply', '--plan', staleId, '--json')

@@ -5,6 +5,12 @@ import type { Json, PropForm, SignalForm, Spec } from './spec.ts'
 
 type Obj = { [key: string]: Json }
 
+// Whether ui can have anything new once a release has shipped it. A module says which revision of
+// ui it needs, but its build can't tell yet which revision a block, a prop or a value it draws with
+// came in, so a module could use a new one and be handed to a Bifrost that refuses its tree. The
+// change that teaches the compiler that turns this on.
+export const uiCanGrow: boolean = false
+
 export interface BlockSurface {
   props: Record<string, Json>
   required: string[]
@@ -271,4 +277,28 @@ export function uiChanges(old: UISurface, now: UISurface, most: Sides): string[]
       return [`${name}'s prop ${prop} takes more than it did`]
     }),
   )
+}
+
+// Each block and signal that asks less of a module than it did, or promises it more, where no line
+// about a new item or a prop says so: a prop that can be left out now, a choice between props
+// that's gone or has another way out, children where it had none, or a key that's always there now.
+export function uiWider(old: UISurface, now: UISurface): string[] {
+  const blocks = Object.entries(old.blocks ?? {}).flatMap(([name, was]) => {
+    const is = now.blocks?.[name]
+    if (is === undefined) return []
+    const wider =
+      was.required.some(prop => !is.required.includes(prop)) ||
+      (was.exactlyOne.length > 0 &&
+        (is.exactlyOne.length === 0 || is.exactlyOne.some(p => !was.exactlyOne.includes(p)))) ||
+      (was.children === 'none' && is.children !== 'none')
+    return wider ? [`${name} allows more than it did`] : []
+  })
+  const signals = Object.entries(old.signals ?? {}).flatMap(([name, was]) => {
+    const after = keysOf(now.signals?.[name] ?? null) ?? {}
+    return Object.entries(keysOf(was) ?? {})
+      .filter(([key, form]) => isOptionalKey(form) && Object.hasOwn(after, key))
+      .filter(([key]) => !isOptionalKey(after[key]))
+      .map(([key]) => `the signal ${name}'s key ${key} is always there now`)
+  })
+  return [...blocks, ...signals]
 }

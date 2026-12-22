@@ -1,16 +1,17 @@
-// The release table, releases.json beside the specs, which the generator owns. It holds the
-// framework 1 baseline, the capability revisions every supported host has, and a row for each
-// Bifrost release that bundles the module host, with the core's and each capability's revision as
-// that release's wire.lock.json has them. Rows only ever come from --record-release, which reads
-// the tag's lock with git and puts the row in release order, so a release that was missed can
-// still get its row, and a row on the base never changes. The baseline is set by hand and
-// reviewed, like the lock's seed, as it's what the first release with the module host really
-// ships (user decision, 2026-12-17): it can change while the base has no row, never goes above the
-// lock, has to match the first row once there is one and stays as it is from then on. A tag
-// whose tree has no wire.lock.json anywhere came before the lock, when no Release build bundled
-// the host, so it needs no row, but only before the first release that has one: a later one
-// without a lock is something to look into. The table is for the CLI and the docs, as a build
-// only knows the releases before it, so the app never names one (user decision, 2026-12-17).
+// The release table, releases.json beside the specs, which the generator owns. It says which
+// revisions each release shipped, and released/ beside it holds what each of those was
+// (released.ts). It holds the framework 1 baseline, the capability revisions every supported host
+// has, and a row for each Bifrost release that bundles the module host, with the core's and each
+// capability's revision as that release's wire.lock.json has them. Rows only ever come from
+// --record-release, which reads the tag's lock with git and puts the row in release order, so a
+// release that was missed can still get its row, and a row on the base never changes. The baseline
+// is set by hand and reviewed, like the lock's seed, as it's what the first release with the module
+// host really ships (user decision, 2026-12-17): it can change while the base has no row, never
+// goes above the lock, has to match the first row once there is one and stays as it is from then
+// on. A tag whose tree has no wire.lock.json anywhere came before the lock, when no Release build
+// bundled the host, so it needs no row, but only before the first release that has one: a later one
+// without a lock is something to look into. The table is for the CLI and the docs, as a build only
+// knows the releases before it, so the app never names one (user decision, 2026-12-17).
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 
@@ -19,6 +20,16 @@ import type { Problem } from './check.ts'
 import { pathText, SpecError } from './check.ts'
 import type { Lock } from './lock.ts'
 import { readLock } from './lock.ts'
+import { specFile } from './plan.ts'
+import type { Snapshots } from './released.ts'
+import {
+  loadSnapshots,
+  readReleased,
+  releasedBreaches,
+  releasedByTags,
+  snapshotsOf,
+  snapshotsUnlikeTag,
+} from './released.ts'
 
 export interface ReleaseRow {
   // The release's version, such as 1.8.0, whose tag is v1.8.0.
@@ -199,12 +210,12 @@ export function rowFromLock(version: string, text: string, where: string): Relea
   return { bifrost: version, core: core as number, capabilities }
 }
 
-// What a release's tag says of its lock: the row the lock gives, with where the tag's tree keeps
-// it, which is an older path when the protocol folder has moved since; no wire.lock.json anywhere,
-// as before the module host; or locks it can't place, either in more than one protocol folder
-// (folders) or outside any.
+// What a release's tag says of its lock: its text and the row it gives, with where the tag's tree
+// keeps it, which is an older path when the protocol folder has moved since; no wire.lock.json
+// anywhere, as before the module host; or locks it can't place, either in more than one protocol
+// folder (folders) or outside any.
 export type TagLock =
-  | { found: 'lock'; row: ReleaseRow; path: string }
+  | { found: 'lock'; row: ReleaseRow; path: string; text: string }
   | { found: 'none' }
   | { found: 'unclear'; paths: string[]; folders: boolean }
 
@@ -231,6 +242,7 @@ export function tagReader(repo: string, lockFile: string, flag: string): AtTag {
       found: 'lock',
       row: rowFromLock(version, text, `${path} at ${tag}`),
       path,
+      text,
     })
     const text = fileAt(repo, commit, lockFile, flag)
     if (text !== undefined) return lockAt(lockFile, text)
@@ -284,14 +296,15 @@ const recordAgain = (version: string) =>
 // each saying what to do about it: rows out of release order, a revision above the lock, a row or
 // a frozen baseline that differs from the base's, a baseline that isn't what the first row ships,
 // and a row that isn't what its tag's lock says, where the tag is here. base is the table at the
-// base commit, if it has one. With tagged, as when recording a row or checking a release, every
-// row's tag has to be here too, so a row no tag backs can't stay.
+// base commit, if it has one. A row that tagged picks has to have its tag here too, which is every
+// row when recording one or checking a release and each new one otherwise, so a row no tag backs
+// can't get in or stay.
 export function tableProblems(
   table: Releases,
   lock: Lock,
   base: Releases | undefined,
   atTag: AtTag,
-  tagged = false,
+  tagged: (row: ReleaseRow) => boolean = () => false,
 ): string[] {
   const problems: string[] = []
   const rows = table.releases
@@ -378,7 +391,7 @@ export function tableProblems(
     const found = atTag(row.bifrost)
     const tag = tagOf(row.bifrost)
     if (found === undefined) {
-      if (tagged) {
+      if (tagged(row)) {
         problems.push(
           `${row.bifrost} has no tag ${tag} here, so fetch the tags or take out ` + 'its row',
         )
@@ -402,13 +415,16 @@ export function tableProblems(
 // The table with the row for tag in release order, read from that tag's lock, at lockFile or
 // wherever the tag's protocol folder was. Every other row stays as it is, and so does the
 // baseline, so a release that was missed can get its row later. Throws ReleaseError for a tag
-// that isn't a release's, isn't here, has no lock it can read or already has its row.
+// that isn't a release's, isn't here, has no lock it can read or already has its row. It also gives
+// the snapshot of each contract the release is the first to ship, and throws when one of its
+// contracts has a revision another release gave to something else.
 export function recordRelease(
   repo: string,
   table: Releases,
   tag: string,
   lockFile: string,
-): { table: Releases; row: ReleaseRow } {
+  snapshots: Snapshots,
+): { table: Releases; row: ReleaseRow; added: Map<string, string> } {
   const flag = '--record-release'
   const version = versionOf(tag)
   if (version === undefined) {
@@ -431,11 +447,92 @@ export function recordRelease(
       `${flag}: ${unclear(tag, found)}, so it can't tell which lock to ` + 'record',
     )
   }
+  const [another] = snapshotsUnlikeTag(snapshots, version, found.text)
+  if (another !== undefined) {
+    const { name, revision } = another
+    const row = table.releases.find(
+      each => (name === 'core' ? each.core : own(each.capabilities, name)) === revision,
+    )
+    throw new ReleaseError(
+      `${flag}: ${tag} has another ${name} ${revision} than ${another.file}` +
+        (row === undefined ? '' : `, which ${row.bifrost} shipped`) +
+        ', so one revision would mean two things. Look into it before recording either.',
+    )
+  }
+  const added = [...snapshotsOf(found.text)].filter(([path]) => !snapshots.has(path))
   const releases = [...table.releases]
   const after = releases.findIndex(row => compareVersions(row.bifrost, version) > 0)
   releases.splice(after === -1 ? releases.length : after, 0, found.row)
-  return { table: { ...table, releases }, row: found.row }
+  return { table: { ...table, releases }, row: found.row, added: new Map(added) }
 }
+
+// Each snapshot that isn't what its release's tag has, for each row whose tag is here.
+export function snapshotProblems(table: Releases, snapshots: Snapshots, atTag: AtTag): string[] {
+  const lines = table.releases.flatMap(({ bifrost }) => {
+    const found = atTag(bifrost)
+    if (found?.found !== 'lock') return []
+    return snapshotsUnlikeTag(snapshots, bifrost, found.text).map(
+      ({ file, name, revision }) =>
+        `${file}: isn't what the lock at ${tagOf(bifrost)} has for ${name} ${revision}, so take ` +
+        `out the file and ${bifrost}'s row and run --record-release ${tagOf(bifrost)}`,
+    )
+  })
+  return [...new Set(lines)]
+}
+
+// Why a change that takes something away, or touches the record itself, can't go ahead yet: a
+// release may have shipped it without its record being here. It's proven by the tags, so it needs
+// them, and a clone that hasn't fetched them is told how. A tag nobody here has fetched can't show,
+// which is why CI's own step asks the remote for them. taking says whether anything is taken away,
+// for the text.
+export function unrecorded(
+  protocol: string,
+  repo: string,
+  table: Releases,
+  atTag: AtTag,
+  taking: boolean,
+): string[] {
+  const versions = releaseVersions(repo)
+  const newest = table.releases.at(-1)
+  const why = taking
+    ? `so this can't tell whether a ${newest === undefined ? '' : 'later '}release shipped what ` +
+      'the change takes away'
+    : "so this can't tell whether every release has its record"
+  const how = 'Run git fetch --tags origin, then this again.'
+  if (newest === undefined && versions.length === 0) {
+    return [`There's no release tag here, ${why}. ${how}`]
+  }
+  if (newest !== undefined && !versions.includes(newest.bifrost)) {
+    return [`The tag ${tagOf(newest.bifrost)} isn't here, ${why}. ${how}`]
+  }
+  const { file, generator } = paths(protocol, repo)
+  return versions
+    .filter(version => !table.releases.some(row => row.bifrost === version))
+    .flatMap(version => {
+      const found = atTag(version)
+      const tag = tagOf(version)
+      if (found?.found === 'unclear') return [`${unclear(tag, found)}, so look into it first.`]
+      if (found?.found !== 'lock') return []
+      const what = taking
+        ? 'so this change could take away something it shipped'
+        : 'so the record would leave it out'
+      return [
+        `${tag} has the module host and no row in ${file}, ${what}. Run node ${generator} ` +
+          `--record-release ${tag} and merge that first.`,
+      ]
+    })
+}
+
+// The versions of the release tags here, oldest first.
+const releaseVersions = (repo: string): string[] =>
+  tags(repo)
+    .flatMap(tag => versionOf(tag) ?? [])
+    .sort(compareVersions)
+
+const paths = (protocol: string, repo: string) => ({
+  file: relative(repo, join(protocol, releasesName)),
+  generator: relative(repo, join(protocol, 'generate.ts')),
+})
 
 export interface ReleaseCheck {
   // What the check found, when it passes.
@@ -451,8 +548,10 @@ export interface ReleaseCheck {
 // whose lock can't be placed, is refused for someone to look into rather than passed, while a
 // tag before it needs no row. With no such tag yet, the release about to start is the first with
 // the module host, which can start before it has a tag, and the baseline has to be what it ships.
-// It reads the checkout's lock, which CI has already held to the specs, and the checkout's table,
-// and needs no base.
+// It reads the checkout's lock, which CI has already held to the specs, and the checkout's table
+// and snapshots, and needs no base. Each snapshot has to be what its tag has, and the checkout's
+// lock is held to every tag's own lock too, snapshots or not, so whatever went by before it, a
+// release that takes away what another shipped stops here.
 export function releaseCheck(protocol: string, repo: string): ReleaseCheck {
   const flag = '--check-release'
   const lockPath = join(protocol, 'wire.lock.json')
@@ -478,14 +577,16 @@ export function releaseCheck(protocol: string, repo: string): ReleaseCheck {
     }
   }
   const atTag = tagReader(repo, lockFile, flag)
-  const refused = tableProblems(table, lock, undefined, atTag, true)
-  const versions = tags(repo)
-    .flatMap(tag => versionOf(tag) ?? [])
-    .sort(compareVersions)
+  const snapshots = loadSnapshots(protocol)
+  const refused = [
+    ...tableProblems(table, lock, undefined, atTag, () => true),
+    ...readReleased(snapshots, table).problems,
+    ...snapshotProblems(table, snapshots, atTag),
+  ]
+  const versions = releaseVersions(repo)
   const hosted = versions.filter(version => atTag(version)?.found === 'lock')
   const [first] = hosted
-  const file = relative(repo, join(protocol, releasesName))
-  const generator = relative(repo, join(protocol, 'generate.ts'))
+  const { file, generator } = paths(protocol, repo)
   // A tag with a row was held to it above.
   const rowless = versions.filter(each => !table.releases.some(row => row.bifrost === each))
   for (const version of rowless) {
@@ -505,6 +606,16 @@ export function releaseCheck(protocol: string, repo: string): ReleaseCheck {
       )
     }
   }
+  const locks = hosted.flatMap(version => {
+    const found = atTag(version)
+    if (found?.found !== 'lock') return []
+    return [[version, readLock(found.text, `${found.path} at ${tagOf(version)}`)] as const]
+  })
+  refused.push(
+    ...releasedBreaches(releasedByTags(locks), lock).map(
+      ({ name, line, shipped }) => `${specFile(name)}: ${line} (${shipped})`,
+    ),
+  )
   if (refused.length > 0) return { lines: [], refused }
 
   const newest = versions.at(-1)

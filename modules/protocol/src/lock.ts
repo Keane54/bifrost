@@ -28,8 +28,8 @@
 // In the core, a code of its own or the host's that goes, and a limit or a bucket that goes or
 // allows less, are refused the same way. A change to a policy that was already there, such as a
 // tier, the secret filter, a fit, a reviewOnly limit or the unit of a limit a form names, takes the
-// next revision and is listed for a person to review, as is a new arg that skips the target of its
-// call's permission, with its reason.
+// next revision and is listed for a person to review, as is a new arg that skips a permission's
+// target, with its reason.
 //
 // Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
 // commit and the specs, and this file holds what that lock is and how a change is compared.
@@ -38,8 +38,9 @@ import { createHash } from 'node:crypto'
 import { pathText, SpecError } from './check.ts'
 import { size } from './emit-docs.ts'
 import type { ArgModel, CapabilityModel, Form } from './model.ts'
-import { capabilityModel, isOptional, limitsIn, typesIn } from './model.ts'
+import { capabilityModel, clientValue, isOptional, limitsIn } from './model.ts'
 import type { Core, Json, Limit, Spec } from './spec.ts'
+import { heldTarget } from './targets.ts'
 import type { UISurface } from './ui.ts'
 import {
   isBlock,
@@ -49,6 +50,7 @@ import {
   uiLimits,
   uiNarrowing,
   uiSurface,
+  uiWider,
   unorderedUI,
 } from './ui.ts'
 
@@ -58,10 +60,10 @@ export const generatedBy = 'node modules/protocol/generate.ts'
 // and gives it back as this one, and a lock that says any other fails with that number rather than
 // being misread. Form 2 took the revisions and the history of each item out of the specs and into
 // the lock, with each capability's policy beside its surface. Form 3 added blocks, icons, signals
-// and open enums, each left out while it's empty, so an entry that has none keeps the text and the
-// fingerprint it had in form 2, and planLock can still compare a fingerprint with the base's as the
-// base stored it. A later form that can't do that has to work the base's fingerprints out again
-// from the surface and policy it stored, or every entry would take the next revision.
+// and open enums, each left out while it's empty, and says which limits a module gets. contractSha
+// can still work a fingerprint out the way form 2 did, without those marks, so an entry nothing has
+// touched keeps its revision. A later form has to leave a way to do the same, or every entry would
+// take the next revision.
 export const lockVersion = 3
 
 // How an entry of each older form is turned into one of today's, from data to data, as nothing from
@@ -230,15 +232,18 @@ function surfaceLimit(limit: Limit): SurfaceLimit {
   return { value: limit.value, ...unit }
 }
 
-// A spec's own limit as policy keeps it: as the surface keeps a limit, and whether it's only for
-// review, so a change of any of them shows, and a change of value is read the way the limit means
-// it.
-export type PolicyLimit = SurfaceLimit & { reviewOnly?: true }
+// A spec's own limit as policy keeps it: as the surface keeps a limit, whether it's only for review
+// and whether the host hands it to a module, which sizes what it sends by it, so a change of any of
+// them shows, and a change of value is read the way the limit means it. Form 2 of the lock didn't
+// say which limits a module gets.
+export type PolicyLimit = SurfaceLimit & { reviewOnly?: true; client?: true }
 
 function policyLimit(limit: Limit): PolicyLimit {
-  return limit.reviewOnly === true
-    ? { ...surfaceLimit(limit), reviewOnly: true }
-    : surfaceLimit(limit)
+  return {
+    ...surfaceLimit(limit),
+    ...(limit.reviewOnly === true ? { reviewOnly: true } : {}),
+    ...(limit.client === true ? { client: true } : {}),
+  }
 }
 
 // The surface a change is compared on.
@@ -345,12 +350,32 @@ function canonical(value: Json): string {
 // notice. Docs, titles, refusal messages, examples, client signatures, Swift names and the sample
 // settings aren't in either, so rewording one never takes a revision, and nor does putting
 // something in another order that nothing reads (see unordered).
-export function fingerprint(spec: Spec, core: Core = emptyCore): string {
-  const parts = { surface: unordered(surface(spec, core)), policy: policy(spec, core) }
-  return createHash('sha256')
-    .update(canonical(parts as unknown as Json))
-    .digest('hex')
+export const fingerprint = (spec: Spec, core: Core = emptyCore): string =>
+  contractSha({ surface: surface(spec, core), policy: policy(spec, core) })
+
+// The same worked out from an entry's own surface and policy, as an entry of the given form of the
+// lock had it. Form 2 didn't record which limits a module gets, so the marks are left out for it,
+// and an entry that only gained them there is still the one it was.
+export function contractSha(
+  { surface, policy }: Pick<LockEntry, 'surface' | 'policy'>,
+  form: number = lockVersion,
+): string {
+  const limits = entries(policy.limits, limit => {
+    if (form > 2) return limit
+    const { client: _client, ...rest } = limit
+    return rest
+  })
+  return sha256({ surface: unordered(surface), policy: { ...policy, limits } })
 }
+
+const sha256 = (parts: object): string =>
+  createHash('sha256')
+    .update(canonical(parts as Json))
+    .digest('hex')
+
+// Whether two entries say the same, down to the revision that brought each item.
+export const sameEntry = (a: LockEntry | CoreEntry, b: LockEntry | CoreEntry): boolean =>
+  canonical(a as unknown as Json) === canonical(b as unknown as Json)
 
 // The surface as its fingerprint takes it, with each list whose order nothing reads sorted: the
 // refusal codes, which the wire sends one at a time, the permissions, whose order is only the
@@ -417,19 +442,17 @@ export function coreSurface(core: Core): CoreSurface {
 // The SHA-256 of everything about core.json a module could notice, its surface. The order of the
 // specs, of refusalOrder, of the core's own codes and of the host's, as the wire sends a code one
 // at a time, the caps rows, and each refusal's message, table text, day and Swift name stay out.
-export function coreFingerprint(core: Core): string {
-  const surface = coreSurface(core)
-  const parts = {
+export const coreFingerprint = (core: Core): string => coreSha(coreSurface(core))
+
+// The same worked out from a core entry's own surface.
+export const coreSha = (surface: CoreSurface): string =>
+  sha256({
     surface: {
       ...surface,
       refusals: [...surface.refusals].sort(),
       hostRefusals: [...surface.hostRefusals].sort(),
     },
-  }
-  return createHash('sha256')
-    .update(canonical(parts as unknown as Json))
-    .digest('hex')
-}
+  })
 
 export function lockText(lock: Lock): string {
   const { core, capabilities } = lock
@@ -513,18 +536,16 @@ export function revisionOf(history: History, item: Item): number | undefined {
   return typeof found === 'number' ? found : undefined
 }
 
-// The history of the items, each with the revision base gives it, or revision when base has none,
-// which makes the item new at that revision. The members and owners come in the items' order, so
-// the same items always write the same text.
+// The history of the items, each with the revision since gives it. The members and owners come in
+// the items' order, so the same items always write the same text.
 export function historyOf<T extends History>(
   empty: T,
   items: Item[],
-  base: T | undefined,
-  revision: number,
+  since: (item: Item) => number,
 ): T {
   const history = empty as unknown as HistoryJson
   for (const item of items) {
-    const at = (base === undefined ? undefined : revisionOf(base, item)) ?? revision
+    const at = since(item)
     history[item.member] ??= {}
     const member = history[item.member]
     if (item.owner === undefined) {
@@ -681,7 +702,7 @@ const policyMembers: Members<Policy> = {
   ],
   limits: [
     value => recordOf(value, isPolicyLimit),
-    `an object of limits, ${limitKinds} and reviewOnly`,
+    `an object of limits, ${limitKinds}, reviewOnly and client`,
   ],
   buckets: [
     value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
@@ -689,13 +710,13 @@ const policyMembers: Members<Policy> = {
   ],
 }
 
-// A limit as surfaceLimit keeps it, or policyLimit when it can say reviewOnly, with nothing else
-// in it.
+// A limit as surfaceLimit keeps it, or policyLimit when it can say reviewOnly and client, with
+// nothing else in it.
 function isLimit(value: Json, canReview: boolean): boolean {
   if (!isObjectJson(value)) return false
-  const { unit, reviewOnly, time } = value
-  if (reviewOnly !== undefined && reviewOnly !== true) return false
-  const review = canReview ? ['reviewOnly'] : []
+  const { unit, reviewOnly, client, time } = value
+  if ([reviewOnly, client].some(mark => mark !== undefined && mark !== true)) return false
+  const review = canReview ? ['reviewOnly', 'client'] : []
   if (Object.hasOwn(value, 'seconds')) {
     return (
       typeof value.seconds === 'number' &&
@@ -741,7 +762,8 @@ const failIn =
 
 // Reads a wire.lock.json, the checkout's or a base's as file names it, or throws a SpecError
 // saying what's wrong with it. A lock that's missing or broken is never read as empty, as that
-// would let any change to a spec through. A lock of an older form comes back as one of today's.
+// would let any change to a spec through. A lock of an older form comes back with today's entries,
+// and its lockVersion stays the form it was written in, which says what it couldn't record.
 export function readLock(text: string, file = 'wire.lock.json'): Lock {
   const fail: Fail = failIn(file)
   let value: unknown
@@ -756,19 +778,10 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
   }
   const lock = value as Lock
   checkForm(lock.lockVersion, file)
-  checkEntry(
-    ['core'],
-    lock.core as unknown as Json,
-    fail,
-    [['surface', coreMembers]],
-    Object.keys(emptyCoreIntroduced()),
-    [],
-    core => coreItems((core as unknown as CoreEntry).surface),
-  )
   return {
     generatedBy: lock.generatedBy,
-    lockVersion,
-    core: lock.core,
+    lockVersion: lock.lockVersion,
+    core: coreEntryOf(lock.core, ['core'], file),
     capabilities: Object.fromEntries(
       Object.entries(lock.capabilities).map(([name, raw]) => [
         name,
@@ -783,6 +796,25 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
 export function readEntry(value: unknown, version: number, file: string): LockEntry {
   checkForm(version, file)
   return entryOf(value, version, ['entry'], file)
+}
+
+// The same for the core's entry, which every form so far has held alike.
+export function readCoreEntry(value: unknown, version: number, file: string): CoreEntry {
+  checkForm(version, file)
+  return coreEntryOf(value, ['entry'], file)
+}
+
+function coreEntryOf(raw: unknown, path: Path, file: string): CoreEntry {
+  checkEntry(
+    path,
+    raw as Json,
+    failIn(file),
+    [['surface', coreMembers]],
+    Object.keys(emptyCoreIntroduced()),
+    [],
+    core => coreItems((core as unknown as CoreEntry).surface),
+  )
+  return raw as CoreEntry
 }
 
 function checkForm(version: unknown, file: string): void {
@@ -944,8 +976,23 @@ function allowsAsMuch(was: CoreLimit, is: CoreLimit): boolean {
   return 'seconds' in is && is.seconds <= was.seconds
 }
 
+// Everything the new contract of a capability takes away from the old one. The plan asks it of the
+// base, whose contract nobody may have yet, and of each contract a release shipped.
+export function entryNarrowing(
+  old: Pick<LockEntry, 'surface' | 'policy'>,
+  now: Pick<LockEntry, 'surface' | 'policy'>,
+): string[] {
+  return [
+    ...narrowing(old.surface, now.surface),
+    ...targetNarrowing(old.policy, now.policy),
+    ...rateNarrowing(old.policy, now.policy),
+    ...limitNarrowing(old.surface, old.policy, now.policy),
+    ...clientNarrowing(old.surface, old.policy, now.policy),
+  ]
+}
+
 // What the new surface takes away from the old.
-export function narrowing(old: Surface, now: Surface, model: CapabilityModel): string[] {
+function narrowing(old: Surface, now: Surface): string[] {
   const lines: string[] = []
   const gone = <T>(from: Record<string, T> | string[], to: Record<string, T> | string[]) =>
     (Array.isArray(from) ? from : Object.keys(from)).filter(
@@ -975,18 +1022,31 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
   }
   // An installed module may handle each value an answer's enum had and nothing else, so an enum
   // an answer can give, directly or through a type, a list or a map, keeps the values it had and
-  // gains none, unless it was open, which told a module to expect one it doesn't know. One only
-  // args take can take more, as every old call still sends a value it knows.
+  // gains none, unless it was open, which told a module to expect one it doesn't know. One an arg
+  // takes gains none either, as a Bifrost from before the value turns down a call that sends it and
+  // a module can't ask which values one takes. No arg takes an open one (check.ts).
   const wasOpen = old.openEnums ?? []
   for (const name of gone(wasOpen, now.openEnums ?? [])) {
     if (Object.hasOwn(now.enums, name)) lines.push(`the enum ${name} was open and is closed now`)
   }
-  for (const name of [...answerEnums(old)].filter(each => !wasOpen.includes(each))) {
-    const known = old.enums[name] ?? []
-    for (const value of (now.enums[name] ?? []).filter(each => !known.includes(each))) {
+  const gained = (name: string) =>
+    (now.enums[name] ?? []).filter(value => !(old.enums[name] ?? []).includes(value))
+  const answered = [...reached(old, answers(old)).enums].filter(name => !wasOpen.includes(name))
+  for (const name of answered) {
+    for (const value of gained(name)) {
       lines.push(
         `the enum ${name} gained the value ${value}, which an answer can give, so an ` +
           "installed module could meet a value it doesn't know",
+      )
+    }
+  }
+  const sent = reached(old, argForms(old)).enums
+  for (const name of [...sent].filter(each => ![...wasOpen, ...answered].includes(each))) {
+    for (const value of gained(name)) {
+      lines.push(
+        `the enum ${name} gained the value ${value}, which an arg takes, so an older Bifrost ` +
+          'would turn down a call that sends it. Add an optional arg for it instead, as a module ' +
+          'can ask for that',
       )
     }
   }
@@ -995,10 +1055,8 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
   // be refused. A type only args take can take more than it did in a field, but never less,
   // while any other type keeps each field's shape and the value of each limit it names, as a
   // module reads it.
-  const argTypes = new Set(
-    model.calls.flatMap(call => call.args.flatMap(arg => reachable(typesIn(arg.form), model))),
-  )
-  const answerTypes = new Set(model.calls.flatMap(call => reachable(typesIn(call.answer), model)))
+  const argTypes = reached(now, argForms(now)).types
+  const answerTypes = reached(now, answers(now)).types
   for (const [type, fields] of Object.entries(old.types)) {
     const kept = now.types[type]
     if (kept === undefined) continue
@@ -1056,7 +1114,7 @@ const valuesOf = (old: Surface, now: Surface) => ({
 // chosen or what it refuses with, or a permission that gains or loses one, as each changes what a
 // saved grant means. Only a higher limit leaves them as they were. Each needs a migration for
 // saved grants, which is a change of its own.
-export function targetNarrowing(old: Policy, now: Policy): string[] {
+function targetNarrowing(old: Policy, now: Policy): string[] {
   const lines: string[] = []
   const migration = 'saved grants need a migration'
   for (const [id, was] of Object.entries(old.permissions)) {
@@ -1098,7 +1156,7 @@ const targetOf = (target: Json): { kind: string; most: number } | undefined =>
 // share a bucket now where they didn't, as each then gets less of it. Each bucket's limits are
 // read from its own side, so one that names another limit is still compared by value, and a refill
 // of another kind counts as fewer, as it can't be shown to allow as many.
-export function rateNarrowing(old: Policy, now: Policy): string[] {
+function rateNarrowing(old: Policy, now: Policy): string[] {
   const lines: string[] = []
   for (const name of Object.keys(old.buckets)) {
     const was = rateOf(old, name)
@@ -1223,12 +1281,7 @@ function policyOnlyLimits(oldSurface: Surface, old: Policy): string[] {
 // only for review now, as installed modules can't count on it the same way. A narrower range also
 // refuses a saved manifest or setting with a value outside it. One that allows more takes the
 // next revision and needs nothing else.
-export function limitNarrowing(
-  oldSurface: Surface,
-  old: Policy,
-  nowSurface: Surface,
-  now: Policy,
-): string[] {
+function limitNarrowing(oldSurface: Surface, old: Policy, now: Policy): string[] {
   const lines: string[] = []
   for (const name of policyOnlyLimits(oldSurface, old)) {
     const was = old.limits[name]
@@ -1263,6 +1316,34 @@ export function limitNarrowing(
   }
   return lines
 }
+
+// What the new policy takes away from the limits the host hands a module, which sizes what it sends
+// by them: one a module can't read any more, or one that's lower, as a module built for the old
+// value would send too much. A limit only the policy held has limitNarrowing's line when it goes or
+// drops.
+function clientNarrowing(oldSurface: Surface, old: Policy, now: Policy): string[] {
+  const ownLine = new Set(policyOnlyLimits(oldSurface, old))
+  return Object.entries(old.limits).flatMap(([name, was]) => {
+    if (was.client !== true) return []
+    const is = now.limits[name]
+    const lines: string[] = []
+    const readable = is === undefined ? ownLine.has(name) : is.client === true
+    if (!readable) lines.push(`a module can't read the limit ${name} any more`)
+    if (is !== undefined && !ownLine.has(name) && clientValue(is) < clientValue(was)) {
+      lines.push(`the limit ${name} went down from ${limitText(was)} to ${limitText(is)}`)
+    }
+    return lines
+  })
+}
+
+// Each enum that's open now and was closed. A module built when it was closed knew every value it
+// could meet, so a release that shipped it closed keeps it closed.
+export const openedEnums = (old: Surface, now: Surface): string[] =>
+  (now.openEnums ?? [])
+    .filter(name => Object.hasOwn(old.enums, name) && !(old.openEnums ?? []).includes(name))
+    .map(
+      name => `the enum ${name} is open now, so an answer can give a value a module doesn't know`,
+    )
 
 // A limit's kind, with its unit or whether it's a time allowed or a wait, as a refusal names it.
 const kindText = (limit: PolicyLimit): string => {
@@ -1305,16 +1386,9 @@ export function policyChanges(
   nowSurface: Surface,
   now: Policy,
 ): string[] {
-  const lines: string[] = []
   // A module that knew every value has to expect others now. It's allowed under review while no
   // release has shipped the enum closed.
-  for (const name of nowSurface.openEnums ?? []) {
-    if (Object.hasOwn(oldSurface.enums, name) && !(oldSurface.openEnums ?? []).includes(name)) {
-      lines.push(
-        `the enum ${name} is open now, so an answer can give a value a module doesn't know`,
-      )
-    }
-  }
+  const lines = openedEnums(oldSurface, nowSurface)
   const unitOf = (limit: SurfaceLimit) => ('seconds' in limit ? undefined : limit.unit) ?? 'none'
   for (const [id, was] of Object.entries(old.permissions)) {
     const is = now.permissions[id]
@@ -1362,17 +1436,29 @@ export function policyChanges(
   return lines
 }
 
-// Each arg that skips the target of its call's permission, with the reason the spec gives, where
-// the base doesn't have the same reason for it already. It's listed for a new call and a new
+// Each arg that skips a permission's target, with the reason the spec gives, where the base
+// doesn't have the same reason for it already, and whether its call goes without the permission as
+// well, as then nothing the user chose stands in its way. It's listed for a new call and a new
 // capability too, as nothing but a person can tell whether the reason holds.
-export function skippedTargets(old: Policy | undefined, nowSurface: Surface, now: Policy) {
+export function skippedTargets(
+  old: Policy | undefined,
+  spec: Spec,
+  now: Policy,
+  model: CapabilityModel,
+) {
+  const permissions = new Map(Object.entries(spec.permissions))
+  const types = new Map(Object.entries(spec.types).map(([name, type]) => [name, type.fields]))
+  const needs = new Map(model.calls.map(call => [call.wire, call.permission]))
   return Object.entries(now.calls).flatMap(([call, { whyNoTarget = {} }]) =>
     Object.entries(whyNoTarget)
       .filter(([arg, reason]) => old?.calls[call]?.whyNoTarget?.[arg] !== reason)
-      .map(
-        ([arg, reason]) =>
-          `${call}'s arg ${arg} skips ${nowSurface.calls[call].permission}'s target: ${reason}`,
-      ),
+      .map(([arg, reason]) => {
+        const needed = needs.get(call)
+        const held = heldTarget(permissions, types, needed, spec.calls[call].args[arg])
+        const skipped = held?.permission
+        const without = skipped === needed ? '' : `, and its call doesn't need ${skipped}`
+        return `${call}'s arg ${arg} skips ${skipped}'s target${without}: ${reason}`
+      }),
   )
 }
 
@@ -1491,27 +1577,56 @@ export function changes(
   return lines
 }
 
-// The enums an answer can give, through the fields of its types, lists, nullables, maps and
-// oneOfs, as the surface has them.
-function answerEnums(surface: Surface): Set<string> {
-  const found = new Set<string>()
-  const seen = new Set<string>()
+const answers = (surface: Surface): Json[] => Object.values(surface.calls).map(call => call.answer)
+
+const argForms = (surface: Surface): Json[] =>
+  Object.values(surface.calls).flatMap(call => Object.values(call.args).map(arg => arg.form))
+
+// Each thing ui has now that the contract a release shipped hasn't, or that allows more than it
+// did, which can't come in while uiCanGrow is false. What a change takes away is entryNarrowing's.
+export function uiGrowth(
+  old: Pick<LockEntry, 'surface' | 'policy'>,
+  now: Pick<LockEntry, 'surface' | 'policy'>,
+): string[] {
+  const itemsOf = (entry: typeof old) =>
+    capabilityItems(entry.surface, Object.keys(entry.policy.limits))
+  const had = new Set(itemsOf(old).map(itemKey))
+  return [
+    ...itemsOf(now)
+      .filter(item => !had.has(itemKey(item)))
+      .map(item => `${itemText(item)} is new`),
+    ...changes(old.surface, old.policy, now.surface, now.policy).filter(
+      line => !/ (decreased|narrowed) from /.test(line),
+    ),
+    ...uiWider(old.surface, now.surface),
+  ].map(
+    line =>
+      `${line}, but ui can't grow once it's shipped until a build can tell which Bifrosts have ` +
+      "what's new",
+  )
+}
+
+// The types and the enums the forms use, through the fields of each type, lists, nullables, maps
+// and oneOfs, as the surface has them.
+function reached(surface: Surface, forms: Json[]): { types: Set<string>; enums: Set<string> } {
+  const types = new Set<string>()
+  const enums = new Set<string>()
   const type = (name: Json) => {
-    if (typeof name !== 'string' || seen.has(name)) return
-    seen.add(name)
+    if (typeof name !== 'string' || types.has(name)) return
+    types.add(name)
     Object.values(surface.types[name] ?? {}).forEach(visit)
   }
   const visit = (form: Json): void => {
     if (!isObjectJson(form)) return
-    if (typeof form.enum === 'string') found.add(form.enum)
+    if (typeof form.enum === 'string') enums.add(form.enum)
     if (Object.hasOwn(form, 'type')) type(form.type)
     if (Array.isArray(form.oneOf)) form.oneOf.forEach(type)
     if (Object.hasOwn(form, 'list')) visit(form.list)
     if (Object.hasOwn(form, 'nullable')) visit(form.nullable)
     if (isObjectJson(form.map)) visit(form.map.value)
   }
-  for (const call of Object.values(surface.calls)) visit(call.answer)
-  return found
+  forms.forEach(visit)
+  return { types, enums }
 }
 
 function argNarrowing(
@@ -1668,17 +1783,4 @@ function limitValues(form: Json, surface: Surface): Json {
     )
   }
   return null
-}
-
-// The types reachable from these, through the fields of each.
-function reachable(names: string[], model: CapabilityModel): string[] {
-  const seen = new Set<string>()
-  const visit = (name: string) => {
-    if (seen.has(name)) return
-    seen.add(name)
-    const type = model.types.find(each => each.name === name)
-    for (const field of type?.fields ?? []) typesIn(field.form).forEach(visit)
-  }
-  names.forEach(visit)
-  return [...seen]
 }

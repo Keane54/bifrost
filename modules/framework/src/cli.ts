@@ -31,128 +31,29 @@
 // change goes to stdout as a diff and the preview's, or the fresh check's, diagnostics to stderr,
 // and --json gives the same as the formatter's JSON, with the planId.
 //
+// help lists the commands, and help <command>, or a command with --help, says what that one takes.
+// Both, and the usage below, come from the table the parser reads (commands.ts).
+//
 // The exit codes: 0 when it built, released, analysed, planned, applied or found nothing to change,
-// or when Ctrl-C stopped dev, 1 when it refused, as for a build the type check stopped, a manifest
-// Bifrost wouldn't take or a fix whose plan is stale, 2 for a usage it doesn't take, with the usage
-// on stderr, and 3 when something went wrong in the tools themselves rather than in the module,
-// such as TypeScript or Vitest missing or a bug, apart from test, whose status is Vitest's once
-// Vitest is running. With --json anywhere in the args, stdout holds one JSON document whatever
-// happens, a usage it doesn't take included, apart from dev, which gives a line of it for each
-// build.
-// Each command loads its own code only when it runs, so only building and analyze load the bundler,
-// and only test loads Vitest.
+// when it gave its help or when Ctrl-C stopped dev, 1 when it refused, as for a build the type
+// check stopped, a manifest Bifrost wouldn't take or a fix whose plan is stale, 2 for a usage it
+// doesn't take, with the usage on stderr, and 3 when something went wrong in the tools themselves
+// rather than in the module, such as TypeScript or Vitest missing or a bug, apart from test, whose
+// status is Vitest's once Vitest is running. With --json anywhere in the args, stdout holds one
+// JSON document whatever happens, a usage it doesn't take included, apart from dev, which gives a
+// line of it for each build. Each command loads its own code only when it runs, so only building
+// and analyze load the bundler, and only test loads Vitest.
 import { realpathSync } from 'node:fs'
 import { relative } from 'node:path'
 
-const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
+import type { Command } from './commands.ts'
+import { commandNamed, helpAsked, helpFor, parse, usageFor } from './commands.ts'
 
 const exitCodes = Object.freeze({ done: 0, refused: 1, usage: 2, internal: 3 })
 
 type Format = typeof import('./format.ts')
 type Finding = import('./format.ts').Finding
 type ModuleDiagnostic = NonNullable<import('./format.ts').Report['diagnostics']>[number]
-
-type Command =
-  | {
-      readonly name: 'build' | 'release' | 'dev'
-      readonly tag: string
-      readonly json: boolean
-      readonly allowUnchecked: boolean
-    }
-  | { readonly name: 'test'; readonly json: false; readonly args: readonly string[] }
-  | { readonly name: 'analyze'; readonly json: boolean }
-  | {
-      readonly name: 'fix'
-      readonly json: boolean
-      readonly capability: string
-      readonly revision: number
-      readonly apply: boolean
-      readonly plan: string | undefined
-    }
-
-// The command the args ask for, or undefined for a usage it doesn't take: build or dev with --json
-// and --allow-unchecked, each once at most, release with one tag and --allow-unchecked, analyze
-// with --json at most once, test, or fix.
-function parse(args: readonly string[]): Command | undefined {
-  const [name, ...rest] = args
-  if (name === 'fix') return parseFix(rest)
-  if (name === 'test') return parseTest(rest)
-  if (name === 'analyze') {
-    if (rest.length === 0 || (rest.length === 1 && rest[0] === '--json')) {
-      return { name, json: rest.length === 1 }
-    }
-    return undefined
-  }
-  const flags = rest.filter(arg => arg.startsWith('--'))
-  const given = rest.filter(arg => !arg.startsWith('--'))
-  const building = name === 'build' || name === 'dev'
-  const known = building ? ['--json', '--allow-unchecked'] : ['--allow-unchecked']
-  if (new Set(flags).size !== flags.length || flags.some(flag => !known.includes(flag))) return
-  const json = flags.includes('--json')
-  const allowUnchecked = flags.includes('--allow-unchecked')
-  if ((name === 'build' || name === 'dev') && given.length === 0) {
-    return { name, tag: '', json, allowUnchecked }
-  }
-  const [tag] = given
-  if (name === 'release' && tag !== undefined && given.length === 1) {
-    return { name, tag, json, allowUnchecked }
-  }
-  return undefined
-}
-
-// test with whatever Vitest takes after it, apart from the options that would swap the SDK's
-// config or the module's folder for another, and --json, which the command keeps for its own JSON.
-// Vitest's parser reads each of those by its long name and by its one-letter alias with one dash or
-// two (-r and --r for --root, -c and --c for --config, -p and --p for --project), with no- in
-// front, a value after = or a field after a dot, and a one-letter alias in a cluster (-wr), so
-// every one of those is refused, and so is any shorter start of a long name (--roo), in case a
-// later parser takes unique prefixes. What comes after a -- is Vitest's alone.
-const keptFromVitest = ['config', 'configLoader', 'config-loader', 'root', 'dir', 'project', 'json']
-
-function parseTest(args: readonly string[]): Command | undefined {
-  const end = args.indexOf('--')
-  const options = end === -1 ? args : args.slice(0, end)
-  const swaps = (arg: string) => {
-    if (!arg.startsWith('--')) return /^-[A-Za-z]*[crp]/.test(arg)
-    const name = arg.slice(2).replace(/^no-/, '').split(/[=.]/)[0] ?? ''
-    return name !== '' && keptFromVitest.some(each => each.startsWith(name))
-  }
-  return options.some(swaps) ? undefined : { name: 'test', json: false, args }
-}
-
-// fix with --require <capability>@<revision> and one of --dry-run or --apply, --plan <planId> only
-// with --apply, and --json, each once at most.
-function parseFix(args: readonly string[]): Command | undefined {
-  const values = new Map<string, string>()
-  const flags = new Set<string>()
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index] ?? ''
-    if (arg === '--require' || arg === '--plan') {
-      const value = args[index + 1]
-      if (value === undefined || values.has(arg)) return undefined
-      values.set(arg, value)
-      index += 1
-    } else if (['--dry-run', '--apply', '--json'].includes(arg) && !flags.has(arg)) {
-      flags.add(arg)
-    } else {
-      return undefined
-    }
-  }
-  const required = /^([^@]+)@([0-9]+)$/.exec(values.get('--require') ?? '')
-  const plan = values.get('--plan')
-  const apply = flags.has('--apply')
-  if (required === null || apply === flags.has('--dry-run')) return undefined
-  if (plan !== undefined && (!apply || !/^[0-9a-f]{64}$/.test(plan))) return undefined
-  const [, capability = '', revision = ''] = required
-  return {
-    name: 'fix',
-    json: flags.has('--json'),
-    capability,
-    revision: Number(revision),
-    apply,
-    plan,
-  }
-}
 
 // The refusals a module can earn, by the name of the error that carries one. Anything else is the
 // tools' own failure, and so is a ModuleCompilerError the compiler marks as the toolchain's.
@@ -249,13 +150,19 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
   const { format, capabilities } = await formatter()
   const { diagnostics, findings = [], changes, ...fields } = result
   const changed = Array.isArray(changes) ? (changes as Change[]) : []
+  const why = result.outcome === 'refused' ? { message: eir.refusalLine(result) } : {}
+  const report = { ...fields, ...why, diagnostics, findings, changes: changed }
   if (command.json) {
     const shown = changed.map(change => ({ file: change.file, diff: format.formatDiff(change) }))
-    const report = { ...fields, ...(changes === undefined ? {} : { changes: shown }) }
-    console.log(format.formatJSON({ diagnostics, findings }, report, { capabilities }))
+    const message = format.fixMessage(report, { capabilities })
+    const document = {
+      ...fields,
+      ...(message === undefined ? {} : { message }),
+      ...(changes === undefined ? {} : { changes: shown }),
+    }
+    console.log(format.formatJSON({ diagnostics, findings }, document, { capabilities }))
     return code
   }
-  const report = { ...fields, diagnostics, findings, changes: changed }
   const { out, err } = format.formatFix(report, { capabilities })
   if (out !== '') console.log(out)
   if (err !== '') console.error(err)
@@ -435,8 +342,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const args = process.argv.slice(2)
+const help = helpAsked(args)
 const command = parse(args)
-if (command === undefined) {
+if (help !== undefined) {
+  console.log(helpFor(help.command))
+} else if (command === undefined) {
+  const usage = usageFor(commandNamed(args[0]))
   console.error(usage)
   if (args.includes('--json')) {
     try {

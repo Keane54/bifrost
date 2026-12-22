@@ -42,7 +42,8 @@
         "body": { "kept": 4000, "lines": true, "ellipsis": true }, "savedAt": "time",
         "pinned": "bool", "views": { "int": "noteViews" }, "parent": { "nullable": "noteId" },
         "tags": { "type": "json" }
-      }
+      },
+      "sample": { "tags": [] }
     },
     "NoteCard": { "fields": { "label": { "text": "noteLabel" }, "text": "string" } },
     "NoteText": { "fields": { "text": "string" } },

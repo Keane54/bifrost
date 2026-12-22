@@ -89,9 +89,9 @@ export interface MapForm {
 
 // What an arg adds to an object form: optional lets it be left out (null isn't left out),
 // default is its value when it is, and target names the permission whose chosen targets it must
-// be one of. A default for an int can name a value limit. An arg that holds what its call's
-// permission targets can only go without with a null target, and whyNoTarget then says why the call
-// is safe, which the lock keeps and a person reviews.
+// be one of. A default for an int can name a value limit. An arg that holds what a permission
+// targets can only go without with a null target, and whyNoTarget then says why the call is safe,
+// which the lock keeps and a person reviews.
 export interface ArgOptions {
   optional?: boolean
   default?: Json
@@ -167,9 +167,11 @@ export interface Target {
 }
 
 // swift renames the generated Swift type where its own name is taken, while TypeScript keeps the
-// spec's name.
+// spec's name. sample gives a field that came after its type the value it has in sample mode when a
+// sample-data.json from before it leaves it out.
 export interface TypeDef {
   fields: Record<string, Field>
+  sample?: Record<string, Json>
   doc?: string[]
   swift?: string
 }

@@ -1,10 +1,10 @@
 // bifrost-module fix as Node runs it, against the framework's own catalogue, with raises that are
 // either in its baseline already or more than this SDK supports: what it prints and where, the
 // JSON, and the exit codes for each, the usages it doesn't take included. A hook Node loads first
-// puts the compiler fixture's catalogue in its place for the two cases that need a raise to plan: a
-// raise refused before the write, and an apply it couldn't verify. The plans and applies themselves
-// are Eir's tests, on that catalogue. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/eir/fix-command.test.ts, from modules/.
+// puts the compiler fixture's catalogue in its place for the cases that need a raise to plan: a
+// raise refused before the write, an apply it couldn't verify and a stale plan's new one. The rest
+// of the plans and applies are Eir's tests, on that catalogue. Vitest runs this file as it is: pnpm
+// exec vitest run framework/test/eir/fix-command.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -45,8 +45,10 @@ const json = (root: string, ...args: string[]) => {
   return { status: done.status, document: JSON.parse(done.stdout), stderr: done.stderr }
 }
 
+const already = 'Every Bifrost that runs modules has Slack 1.'
 const guaranteed = {
   outcome: 'unchanged',
+  message: already,
   request: { remedy: 'raise-minimum', capability: 'slack', revision: 1 },
   hints: [],
   reason: 'guaranteed',
@@ -56,18 +58,18 @@ const guaranteed = {
   source: 'baseline',
 }
 
-// A revision the module already has changes nothing, so it prints nothing and exits 0, a dry run
-// or an apply, with a plan's id or without one.
+// A revision the module already has changes nothing, so it says so and exits 0, a dry run or an
+// apply, with a plan's id or without one.
 test.each([
   { how: 'a dry run', args: ['--dry-run'] },
   { how: 'an apply', args: ['--apply'] },
   { how: 'an apply with a plan', args: ['--apply', '--plan', planId] },
-])('$how of a revision the module has prints nothing and exits 0', ({ args }) => {
+])('$how of a revision the module has says so and exits 0', ({ args }) => {
   const root = tempModule(t)
   const manifest = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
   assert.deepEqual(command(root, 'fix', '--require', 'slack@1', ...args), {
     status: 0,
-    stdout: '',
+    stdout: `${already}\n`,
     stderr: '',
   })
   assert.deepEqual(json(root, 'fix', '--require', 'slack@1', ...args), {
@@ -85,31 +87,40 @@ const tooNewLine =
   'bifrost-module.json - BF-CAP-002: ' +
   `requires.slack exceeds SDK support (${tooNew} requested, ${newest} supported).`
 
+const tooNewWhy =
+  `This framework doesn't have slack@${tooNew}, as it stops at slack@${newest}. ` +
+  'Nothing was written. Update the framework if a newer one has it.'
+
 // More than this SDK supports, or a capability it doesn't know, is refused with the preview's
 // BF-CAP-002 and exits 1, and an apply writes nothing.
 test.each([
   {
     how: 'a revision above the newest',
     require: `slack@${tooNew}`,
+    why: tooNewWhy,
     line: tooNewLine,
   },
   {
     how: "a capability this SDK doesn't know",
     require: 'teams@1',
+    why:
+      "This framework doesn't know a capability called teams. Nothing was written. " +
+      'Ask for one of those BF-CAP-002 lists.',
     line:
       "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. " +
       `Known: ${Object.keys(catalogue.capabilities).join(', ')}.`,
   },
-])('$how is refused with BF-CAP-002 and exits 1', ({ require, line }) => {
+])('$how is refused with BF-CAP-002 and exits 1', ({ require, why, line }) => {
   const root = tempModule(t)
   const manifest = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
   for (const how of ['--dry-run', '--apply']) {
     assert.deepEqual(command(root, 'fix', '--require', require, how), {
       status: 1,
       stdout: '',
-      stderr: `${line}\n`,
+      stderr: `${why}\n${line}\n`,
     })
     const done = json(root, 'fix', '--require', require, how)
+    assert.equal(done.document.message, why)
     assert.equal(done.status, 1)
     assert.equal(done.document.outcome, 'refused')
     assert.equal(done.document.refusal, 'unsupported')
@@ -131,9 +142,10 @@ test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', () => {
     assert.deepEqual(command(root, 'fix', '--require', `slack@${tooNew}`, how), {
       status: 1,
       stdout: '',
-      stderr: `${tooNewLine}\n`,
+      stderr: `${tooNewWhy}\n${tooNewLine}\n`,
     })
     const done = json(root, 'fix', '--require', `slack@${tooNew}`, how)
+    assert.equal(done.document.message, tooNewWhy)
     assert.equal(done.status, 1)
     assert.equal(done.document.outcome, 'refused')
     assert.equal(done.document.refusal, 'unsupported')
@@ -158,18 +170,23 @@ test('anApplyRefusedBeforeTheWriteSaysNothingOfUpdatingAndWritesNothing', () => 
   const files = readdirSync(root, { recursive: true }).map(String).sort()
   const bytes = () => files.map(file => [file, contentsOf(join(root, file))])
   const before = bytes()
+  const why =
+    'The check read node_modules/stray/types.d.ts, outside the module and its declared ' +
+    "dependencies, so fix can't vouch for this change. Nothing was written. " +
+    'Add stray to package.json, then run the command again.'
   const line = `node_modules/stray/types.d.ts - BF-INP-001: ${typeDiagnosticsHidden}\n`
   assert.deepEqual(command(root, 'fix', '--require', 'slack@1', '--apply'), {
     status: 1,
     stdout: '',
-    stderr: line,
+    stderr: `${why}\n${line}`,
   })
   const done = json(root, 'fix', '--require', 'slack@1', '--apply')
   assert.equal(done.status, 1)
   assert.deepEqual(
-    [done.document.outcome, done.document.refusal, 'verified' in done.document],
-    ['refused', 'outside-dependencies', false],
+    [done.document.outcome, done.document.refusal, done.document.message],
+    ['refused', 'outside-dependencies', why],
   )
+  assert.equal('verified' in done.document, false)
   assert.deepEqual(bytes(), before)
 })
 
@@ -316,19 +333,24 @@ test('aPlannedRaiseIsRefusedBeforeTheWriteWhenItsPreviewCantBeShown', () => {
   writeFileSync(join(root, '..', 'outside.d.ts'), 'declare const outside: NoSuchType\n')
   const folder = tree(dirname(root))
   const hook = fixtureCatalogue()
+  const why =
+    'The check read ../outside.d.ts, outside the module and its declared dependencies, so fix ' +
+    "can't vouch for this change. Nothing was written. Move ../outside.d.ts into the module or " +
+    'take out what reads it, then run the command again.'
   for (const how of ['--dry-run', '--apply']) {
     assert.deepEqual(commandWith(hook, root, 'fix', '--require', 'slack@3', how), {
       status: 1,
       stdout: '',
-      stderr: `../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}\n`,
+      stderr: `${why}\n../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}\n`,
     })
     const done = commandWith(hook, root, 'fix', '--require', 'slack@3', how, '--json')
     assert.equal(done.status, 1, done.stderr)
     const document = JSON.parse(done.stdout)
     assert.deepEqual(
-      [document.outcome, document.refusal, document.diagnostics, 'planId' in document],
-      ['refused', 'outside-dependencies', [{ ...outsideFinding, ...stops }], false],
+      [document.outcome, document.refusal, document.message, document.diagnostics],
+      ['refused', 'outside-dependencies', why, [{ ...outsideFinding, ...stops }]],
     )
+    assert.equal('planId' in document, false)
     assert.equal('changes' in document, false)
   }
   assert.deepEqual(tree(dirname(root)), folder)
@@ -355,7 +377,39 @@ test('anApplyItCouldntVerifyExits1', () => {
   assert.equal(done.status, 1, done.stderr)
   const document = JSON.parse(done.stdout)
   assert.deepEqual(
-    [document.outcome, document.verified, document.diagnostics],
-    ['applied', false, [{ ...outsideFinding, ...stops }]],
+    [document.outcome, document.verified, document.message, document.diagnostics],
+    [
+      'applied',
+      false,
+      updatedUnverified(['bifrost-module.json']),
+      [{ ...outsideFinding, ...stops }],
+    ],
   )
+})
+
+// An agent whose plan went stale is told the command that gives a new one, so here it runs just
+// what the line says, takes the id from its JSON and applies that. The text and the JSON say the
+// same.
+test('theCommandAStalePlanGivesMakesOneThatApplies', () => {
+  const root = declared()
+  const hook = fixtureCatalogue()
+  const request = ['fix', '--require', 'slack@3']
+  const stale = [...request, '--apply', '--plan', planId]
+  const human = commandWith(hook, root, ...stale)
+  assert.deepEqual([human.status, human.stdout], [1, ''])
+  const machine = commandWith(hook, root, ...stale, '--json')
+  const document = JSON.parse(machine.stdout)
+  assert.deepEqual(
+    [machine.status, document.refusal, document.plan, `${document.message}\n`],
+    [1, 'stale-plan', planId, human.stderr],
+  )
+  const [, args = ''] = /Run pnpm exec bifrost-module (.+) for a new one\./.exec(human.stderr) ?? []
+  const planned = commandWith(hook, root, ...args.split(' '))
+  assert.equal(planned.status, 0, planned.stderr)
+  const { outcome, planId: fresh } = JSON.parse(planned.stdout)
+  assert.equal(outcome, 'planned')
+  const applied = commandWith(hook, root, ...request, '--apply', '--plan', fresh)
+  assert.equal(applied.status, 0, applied.stderr)
+  const { requires } = JSON.parse(readFileSync(join(root, 'bifrost-module.json'), 'utf8'))
+  assert.equal(requires.slack, 3)
 })

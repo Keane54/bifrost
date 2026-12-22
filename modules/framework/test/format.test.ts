@@ -12,7 +12,9 @@ import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { unmeetable } from '../src/build/compiler/requirements.ts'
 import type { Finding, Report } from '../src/format.ts'
 import {
+  alreadyInPlace,
   buildFailed,
+  fixMessage,
   formatDiff,
   formatFix,
   formatJSON,
@@ -21,6 +23,7 @@ import {
   moduleSize,
   typeCheckFailed,
   typeDiagnosticsHidden,
+  updatedUnverified,
 } from '../src/format.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
 
@@ -751,7 +754,6 @@ const unmetLine =
 test.each([
   { what: 'a plan', report: { outcome: 'planned', changes: [changed] }, out: diffOut, err: true },
   { what: 'an apply', report: { outcome: 'applied', changes: [changed] }, out: diffOut, err: true },
-  { what: 'nothing to change', report: { outcome: 'unchanged' }, out: '', err: true },
   {
     what: 'a stale plan',
     report: { outcome: 'refused', refusal: 'stale-plan' },
@@ -779,6 +781,68 @@ test.each([
 ])('fix prints for $what', ({ report, out, err }) => {
   const printed = formatFix({ ...report, diagnostics: [typeError] }, { capabilities })
   assert.deepEqual(printed, { out, err: err ? typeErrorLine : '' })
+})
+
+// A fix that's already in place says so, by what already guarantees the revision, with the module's
+// own diagnostics after it as for any other fix.
+test.each([
+  {
+    source: 'requires',
+    details: { minimum: 3 },
+    line: 'This module already requires Slack 3.',
+  },
+  {
+    source: 'baseline',
+    details: { minimum: 1 },
+    line: 'Every Bifrost that runs modules has Slack 1.',
+  },
+  {
+    source: 'permission',
+    details: { minimum: 3, permission: 'slack-read' },
+    line: 'slack-read already guarantees Slack 3.',
+  },
+])('fix says $source already has it', ({ source, details, line }) => {
+  const fields = { reason: 'guaranteed', capability: 'slack', revision: 1, source, ...details }
+  const report = { outcome: 'unchanged', ...fields }
+  assert.equal(alreadyInPlace(report, { capabilities }), line)
+  assert.deepEqual(formatFix({ ...report, diagnostics: [typeError] }, { capabilities }), {
+    out: line,
+    err: typeErrorLine,
+  })
+})
+
+// A refusal starts with what Eir says of it, ahead of any diagnostics that were why, and that's
+// what the JSON's message is too.
+test('fixStartsWithWhyItRefused', () => {
+  const message = "This framework doesn't have slack@4."
+  const report = { outcome: 'refused', refusal: 'unsupported', message, diagnostics: [unmetSlack] }
+  assert.equal(fixMessage(report, { capabilities }), message)
+  assert.deepEqual(formatFix(report, { capabilities }), {
+    out: '',
+    err: `${message}\n${unmetLine}`,
+  })
+  const stale = { ...report, refusal: 'stale-plan' }
+  assert.deepEqual(formatFix(stale, { capabilities }), { out: '', err: message })
+})
+
+// An apply whose check afterwards wasn't what the preview showed wrote its change all the same, so
+// it says both, and the check that couldn't be shown at all goes first when it's that too.
+test('fixSaysWhenTheCheckAfterwardsWasntThePreviews', () => {
+  const report = {
+    outcome: 'applied',
+    previewed: false,
+    changes: [changed],
+    diagnostics: [typeError],
+  }
+  const line =
+    "Updated bifrost-module.json, but the check afterwards didn't match the preview. " +
+    'Run pnpm exec bifrost-module build to check the module again.'
+  assert.equal(fixMessage(report), line)
+  assert.deepEqual(formatFix(report), { out: diffOut, err: `${line}\n${typeErrorLine}` })
+  assert.equal(
+    fixMessage({ ...report, verified: false }),
+    updatedUnverified(['bifrost-module.json']),
+  )
 })
 
 test('fixPrintsTheBfCap002ThatRefusedAnUnsupportedChange', () => {
@@ -811,7 +875,10 @@ test('fixSaysOnceBeforeTheDiagnosticsWhichFileItUpdatedButCouldntVerify', () => 
 // The line is only ever for an apply that wasn't verified: a verified apply, a plan and a refusal
 // before anything was written, such as a preview that can't be shown, say nothing of the kind.
 test.each([
-  { what: 'a verified apply', report: { outcome: 'applied', changes: [changed] } },
+  {
+    what: 'a verified apply',
+    report: { outcome: 'applied', previewed: true, changes: [changed] },
+  },
   { what: 'a plan', report: { outcome: 'planned', verified: false, changes: [changed] } },
   {
     what: 'a refusal before the write',

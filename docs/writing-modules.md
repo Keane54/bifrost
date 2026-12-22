@@ -60,20 +60,20 @@ and Node out so that using one is a type error rather than a crash in Bifrost.
 The module settings come from the framework: your `tsconfig.json` extends
 `@bifrost-modules/module-framework/tsconfig.module.json`, which has the built-ins JavaScriptCore has
 on the oldest macOS Bifrost runs on, so leave `target`, `lib` and `types` out of your own. A module
-made before that gets a warning saying to use it. A dependency's types can still bring in more,
-such as a `/// <reference lib>`, Node's types or a `declare global`, and the build warns about the
-dependency when one does. Using something the module can't have through those declarations, such
-as `fetch` or `Math.sumPrecise`, is an error, whether the dependency has code or not, as Bifrost
-doesn't look for packages that patch globals. If you want your own implementation of something,
-define it in your own code, or import it by name from the package that has it and call that.
+made before that gets a warning saying to use it. A dependency's types can still bring in more, such
+as a `/// <reference lib>`, Node's types or a `declare global`, and the build warns about the
+dependency when one does. With nothing declaring it, using something the module can't have, such as
+`fetch`, is TypeScript's own error for a name it can't find, and through a dependency's declarations
+it's BF-CAP-006, whether the dependency has code or not, as Bifrost doesn't look for packages that
+patch globals. If you want your own implementation of something, define it in your own code, or
+import it by name from the package that has it and call that.
 
 Dates, numbers and sorting follow the user without you passing anything: local time is theirs, and
 plain `toLocaleString()`, `localeCompare` and `Intl` use their language and region. Leave the locale
-out or pass `undefined` for that, as in `toLocaleTimeString(undefined, { hour: '2-digit' })`. A
-locale you do pass is used as it is, and an empty list, `[]`, gives US English in Bifrost. If you
-need to know the user's locale, to pick a translation say, the host sets it on
-`__bifrostEnvironment` with the time zone. The framework doesn't type that global, so declare it in
-the file that reads it:
+out for that, or pass `undefined` or an empty list when you've options to give, as in
+`toLocaleTimeString([], { hour: '2-digit' })`. A locale you do pass is used as it is. If you need to
+know the user's locale, to pick a translation say, the host sets it on `__bifrostEnvironment` with
+the time zone. The framework doesn't type that global, so declare it in the file that reads it:
 
 ```ts
 declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }
@@ -171,28 +171,25 @@ stops without it.
 | `.github/workflows/release.yml` | Releases the module when you push a version tag |
 | `.gitignore`, `README.md` | Keep `node_modules` and `dist` out of git, and say how to work on the module |
 
-`package.json` has five scripts. `pnpm build` runs `bifrost-module build`, which checks the
-manifest and the sample data the way Bifrost will, type checks the module, bundles `src/module.tsx`
-into one script with Vite and writes `dist`: `module.js`, the manifest with `codeSha256` (the
-SHA-256 of `module.js`) added, and a copy of `sample-data.json`. `dist` is the folder Bifrost
-loads. The type check reads your `tsconfig.json`, and anything it finds wrong stops the build with
-`dist` left as it was, so a module that doesn't type check never reaches Bifrost (see "What the
-build checks"). The build only rewrites the files that changed, and it writes
-`bifrost-publication.json` last, a record of the SHA-256 of each of the three files, so Bifrost can
-tell a build that's finished from one that's still being written and never loads half of one. Two
-builds into the same `dist` take turns, as the second waits for the first to finish.
-`pnpm test` builds and then runs the module's tests with Vitest through `bifrost-module test`,
-which gives Vitest the framework's own config, so the module has no config file for Vite or Vitest,
-and `pnpm typecheck` runs `tsc`.
-`pnpm lint` runs Biome over the module's TypeScript with the rules in `biome.json`, which are
-Biome's recommended ones with a non-null assertion (`value!`) or an explicit `any` as an error
-rather than the warning Biome makes it by default. It checks the formatting too, using the layout
-in `biome.json` that the scaffold's code already has, and it only checks, so it never rewrites your
-code. `pnpm format` is the one that rewrites it, so run that when `pnpm lint` complains about
-layout. The release workflow doesn't run either, so they're yours to run when you like. Every
-version is pinned exactly, the framework at the version of the scaffold you ran, so the module
-keeps building with what it was tested with until you change one, and the package is private, so
-it can't go to npm by accident.
+`package.json` has five scripts. `pnpm build` runs `bifrost-module build`, which checks the manifest
+and the sample data the way Bifrost will, type checks the module, bundles `src/module.tsx` into one
+script with Vite and writes `dist`: `module.js`, the manifest with `codeSha256` (the SHA-256 of
+`module.js`) added, and a copy of `sample-data.json`. `dist` is the folder Bifrost loads. The type
+check reads your `tsconfig.json`, and anything it finds wrong stops the build with `dist` left as it
+was, so a module that doesn't type check never reaches Bifrost (see "What the build checks"). The
+build only rewrites the files that changed, and it writes `bifrost-publication.json` last, a record
+of the SHA-256 of each of the three files, so Bifrost can tell a build that's finished from one
+that's still being written and never loads half of one. Two builds into the same `dist` take turns,
+as the second waits for the first to finish. `pnpm test` builds and then runs the module's tests
+(see "Testing with runModule"), and `pnpm typecheck` runs `tsc`. `pnpm lint` runs Biome over the
+module's TypeScript with the rules in `biome.json`, which are Biome's recommended ones with a
+non-null assertion (`value!`) or an explicit `any` as an error rather than the warning Biome makes
+it by default. It checks the formatting too, using the layout in `biome.json` that the scaffold's
+code already has, and it only checks, so it never rewrites your code. `pnpm format` is the one that
+rewrites it, so run that when `pnpm lint` complains about layout. The release workflow doesn't run
+either, so they're yours to run when you like. Every version is pinned exactly, the framework at the
+version of the scaffold you ran, so the module keeps building with what it was tested with until you
+change one, and the package is private, so it can't go to npm by accident.
 
 The manifest holds this, spread over more lines:
 
@@ -320,7 +317,7 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-CAP-003 | A setting the capability checks need, such as `strictNullChecks`, turned off in your tsconfig |
 | BF-CAP-004 | A file the type check couldn't look at, which `--allow-unchecked` lets through |
 | BF-CAP-005 | Types that declare APIs Bifrost may not have, brought in by a dependency, a file of the module's own or its own `lib` or `types` setting, or a tsconfig that doesn't extend the framework's module settings, which is a warning |
-| BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, such as `fetch` (see "Compatibility reference") |
+| BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, when a dependency's types or a declaration of your own say it's there, such as `fetch` once Node's types are in (see "Compatibility reference"). With nothing declaring it, a plain `fetch` is TypeScript's own TS2304 |
 | BF-INP-001 to 010 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet, a worker or a file named in `new URL(..., import.meta.url)`. `new Worker(new URL(...))` is refused for its `new URL`, so it gives BF-INP-010, with BF-SYN-001 for its `import.meta`, rather than a worker's BF-INP-009 |
 | BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
 | BF-LIM-001 | `module.js` over 4 MiB |
@@ -444,21 +441,28 @@ Keep that shape, with the call in a constant and the constant checked, as it's t
 check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it
 again in a closure, or going by `bifrost.host.revision('slack')`, `'search' in bifrost.slack` or a
 helper of your own, may be just as safe, but the check can't tell and stops with BF-CAP-001.
+A few forms with no check at all stop the build with TypeScript's own error instead, which doesn't
+say what to do: calling it after a nested destructure (`const { slack: { search } } = bifrost`),
+off a spread copy of `bifrost.slack` or from a `let` gives TS2722, and passing it on as a value
+gives TS2345. The shape above puts each of them right.
 
 If you'd rather not keep a fallback, require the revision that brings the call instead.
 `bifrost-module fix --require slack@3 --dry-run` shows the change it would make to
 `bifrost-module.json` and what the type check would find afterwards, and `--apply` makes it. The
 call is always there after that, but a Bifrost older than that revision won't start the module.
+Every capability is still at its baseline revision, so there's nothing to raise yet, and `slack@3`
+stands in here for one that comes later: today `fix` refuses it with BF-CAP-002.
 
 `bifrost-module fix` only ever adds or changes the one `requires` entry it was asked for and leaves
-every other entry in the manifest as it was. It changes nothing when the module already counts on
-that revision, whether from `requires`, a permission the module needs or the baseline, so running it
-twice is safe, and a revision this framework hasn't got is refused with BF-CAP-002. `--apply` works
-the change out afresh, writes nothing if the manifest changed after it read it, and checks the
-module again once it's written. A script or an agent can preview and apply exactly the same thing:
-`--dry-run --json` gives the change, the diagnostics and a `planId`, and `--apply --plan <planId>`
-applies that plan only if nothing it rests on has changed since, a comment in your code included, so
-run the dry run again when it refuses. A build never changes the manifest itself.
+every other entry in the manifest as it was. It says so and changes nothing when the module already
+counts on that revision, whether from `requires`, a permission the module needs or the baseline, so
+running it twice is safe, and a revision this framework hasn't got is refused with BF-CAP-002.
+`--apply` works the change out afresh, writes nothing if the manifest changed after it read it, and
+checks the module again once it's written. A script or an agent can preview and apply exactly the
+same thing: `--dry-run --json` gives the change, the diagnostics and a `planId`, and
+`--apply --plan <planId>` applies that plan only if nothing it rests on has changed since, a comment
+in your code included, so run the dry run again when it refuses. A build never changes the manifest
+itself.
 
 Whether a call is there says nothing about what the user allowed, so one you've tested for can
 still be refused with `not-allowed`. A hook over a call that isn't there makes no call and reports
@@ -845,10 +849,17 @@ and a `SourceLink` press only writes a line to the Event log.
 Every key but `version` is optional. Storage starts from `storage` and lives in memory, with the
 real cap. The calls that read Bifrost's data get the file's answer, `llm.job` its `text` for a text
 job and its `json` for a JSON one, and a call the file has no answer for gets `no-sample-data`. A
-notification or a Discuss request only goes to the Event log. Each answer has exactly the keys the
-real call gives, `usage.get` is the only one that can be `null`, and the file can be at most 1 MiB.
-`bifrost-module build` checks the file as Bifrost will and copies it into `dist`, which is where
-Bifrost reads it.
+notification or a Discuss request only goes to the Event log. `usage.get` is the only answer that
+can be `null`, and the file can be at most 1 MiB. `bifrost-module build` checks the file and copies
+it into `dist`, which is where Bifrost reads it.
+
+Each answer needs the keys the real call gives. The one kind you can leave out is a key a later
+Bifrost added, which its type marks as optional and says when it came, such as "Since slack 2".
+Your module then gets a plain value for it, such as 0 or `false`, so a file you wrote before the
+key came still works. The build turns down any other key that's missing, and any it doesn't know,
+and names it with its call, such as `brnach in sessions.list`, so a typo is easy to find. Bifrost
+is looser, as your file may be newer than it is: it leaves out a call or a key it doesn't know and
+says so in the Event log. One from before the host inventory turns the whole file down instead.
 
 ## Trying it in Bifrost Dev
 
@@ -964,12 +975,13 @@ module's folder for another, such as `--config` or `--root`.
 
 A run plays the Bifrost your framework version came with, by the host inventory it hands your
 module. To try an older one, pass `inventory`, and `inventoryAt` from the testing package makes it
-from each capability's revision, leaving out any you don't name:
+from each capability's revision. A capability you don't name isn't there, and neither is its
+permission, so name every one your module can't do without:
 
 ```ts
 const older = runModule(code, {
   manifest: readJSON('bifrost-module.json'),
-  inventory: inventoryAt({ storage: 1, notify: 1, slack: 1 }),
+  inventory: inventoryAt({ storage: 1, jobs: 1 }),
 })
 ```
 
@@ -1070,24 +1082,102 @@ the same version without one, so `1.0.0` comes after `1.0.0-beta.1`.
 pnpm update @bifrost-modules/module-framework --latest
 ```
 
-That moves the module onto the newest framework, and then it's worth running `pnpm typecheck` and
-`pnpm test` and trying the module in Bifrost Dev. The framework goes to npm at Bifrost's version
-number with a Bifrost release that's set to publish it, once the maintainer approves that, whether
-or not the framework itself changed. So the number tells you which Bifrost it came with, a newer
-one doesn't mean you have to update, and some Bifrost versions have no framework of their own.
-React and Vite are peer dependencies at exact versions, as the renderer's written against one React
-and the build bundles with Vite, and so is TypeScript, so the framework's build tools share your
-module's compiler. If the new framework pins different ones, pnpm says so and you update yours to
-match, with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
-`pnpm add -D typescript@<version>`. The scaffold pins Vitest too, for `bifrost-module test`, but it
-isn't a peer, so pnpm won't say when it falls behind, and it's worth moving it to the version a new
-scaffold pins with `pnpm add -D vitest@<version>` when you update.
+That moves the module onto the newest framework (if yours is at 1.7.0 or earlier, follow "Moving a
+module on from 1.7.0" below instead), and then it's worth running `pnpm typecheck` and `pnpm test`
+and trying the module in Bifrost Dev. The framework goes to npm at Bifrost's version number with a
+Bifrost release that's set to publish it, once the maintainer approves that, whether or not the
+framework itself changed. So the number tells you which Bifrost it came with, a newer one doesn't
+mean you have to update, and some Bifrost versions have no framework of their own. React and Vite
+are peer dependencies at exact versions, as the renderer's written against one React and the build
+bundles with Vite, and so is TypeScript, so the framework's build tools share your module's
+compiler. If the new framework pins different ones, pnpm says so and you update yours to match, with
+`pnpm add react@<version>`, `pnpm add -D vite@<version>` and `pnpm add -D typescript@<version>`. The
+scaffold pins Vitest too, for `bifrost-module test`, but it isn't a peer, so pnpm won't say when it
+falls behind, and it's worth moving it to the version a new scaffold pins with
+`pnpm add -D vitest@<version>` when you update.
 
 The manifest's `framework` number is something else: the version of the contract between a module
 and Bifrost, which only changes when a module built for one Bifrost can't run on another. Every
 Bifrost so far runs `framework: 1` and nothing else. A module with a higher number gets "This
 module needs a newer version of Bifrost.", and one with a lower number "This module was built for
 an older version of Bifrost.", so leave it at 1 until a framework release says otherwise.
+
+### Moving a module on from 1.7.0
+
+The framework after 1.7.0 builds with Vite rather than esbuild, type checks as it builds and runs a
+module's tests with Vitest, so a module made with 1.7.0 or earlier has some setup to change when
+you update it. The module itself doesn't have to: it still says `framework: 1`, and every call,
+hook and block it uses is still there.
+
+**A module you've already built and released needs nothing.** It goes on installing and running as
+it does now, and you only need these steps when you want to build it with the newer framework. If a
+later Bifrost adds a session state or a usage source, that module gets it as text it's never seen,
+so it's worth a new release if it would show nothing for one.
+
+1. Install Node 26.13 or later, which the framework's tools now need.
+2. In `package.json`, change these entries and leave the rest. Vite takes the place of `esbuild`,
+   so take that line out, and set the framework to the version you're moving to:
+
+   ```json
+   {
+     "engines": { "node": ">=26.13" },
+     "scripts": { "test": "bifrost-module build && bifrost-module test" },
+     "dependencies": { "react": "19.3.1" },
+     "devDependencies": {
+       "@types/react": "19.3.4",
+       "typescript": "7.1.2",
+       "vite": "8.4.4",
+       "vitest": "5.1.2"
+     }
+   }
+   ```
+
+3. In each test, import `test` from `vitest` rather than `node:test`. `node:assert` works as it did,
+   so your assertions can stay as they are.
+4. In `tsconfig.json`, add the framework's module settings and take out `target`, `lib` and `types`,
+   which they set for you:
+
+   ```json
+   "extends": "@bifrost-modules/module-framework/tsconfig.module.json",
+   ```
+
+5. In `pnpm-workspace.yaml`, take out `allowBuilds`, its `esbuild` line and the comment above them.
+   Keep the file even if that leaves it empty, as it's what makes the folder a workspace of its own.
+6. In `.github/workflows/release.yml`, change `node-version` to `"26"` in both jobs and add
+   `check-latest: true` under each, so the runner doesn't use an older 26 it already has.
+7. Run `pnpm install`, `pnpm typecheck` and `pnpm test`, and commit `pnpm-lock.yaml` with the rest.
+
+Two things in your own code can stop it building:
+
+- **A `switch` that covers every session state or usage source.** `SessionState` and the `source` of
+  a usage reading can now be a value a later Bifrost adds, so TypeScript no longer takes a `switch`
+  over the ones you know as covering them all, whether it ends in a `never` check or has no
+  `default`. Give it a `default` that says something sensible about a state you don't know, and do
+  the same for a lookup in an object keyed by state, which still compiles but finds nothing:
+
+  ```ts
+  function stateLabel(state: SessionState): string {
+    switch (state) {
+      case 'working':
+        return 'Working'
+      case 'needs-you':
+        return 'Needs you'
+      default:
+        return state
+    }
+  }
+  ```
+
+- **Something the build used to let through.** It now stops on a type error, on a package you
+  haven't declared and on code JavaScriptCore can't run, and says where each one is (see "What the
+  build checks").
+
+The rest is there when you want it, and a module that uses none of it is fine. `requires` names the
+revision of a capability your module can't do without (see "Hooks and calls"), `optional` marks a
+permission it can (see "Permissions your module can do without"), and `limits` now holds the caps of
+the Bifrost your module is running on instead of the ones it was built with. A module that has
+`requires` or `optional` in its manifest doesn't load in Bifrost 1.7.0 or earlier, which refuses a
+key it doesn't know.
 
 If you set pnpm up through the environment, for a proxy or a registry of your own, pnpm 12 reads
 `pnpm_config_*` variables such as `pnpm_config_registry` and `pnpm_config_https_proxy`. It ignores
@@ -1096,19 +1186,19 @@ you point at that way still counts.
 
 ## Working on the framework itself
 
-The framework and the scaffold live in `modules/` in the Bifrost repo, a pnpm workspace with the
+This part is for changing the framework, so there's nothing in it you need to write a module. The
+framework and the scaffold live in `modules/` in the Bifrost repo, a pnpm workspace with the
 framework (`framework`), the scaffold (`create-module`), the host check's test modules
 (`host-check`), which use the framework as an author's module does, and the capability specs
 (`protocol`). `pnpm --dir modules test` builds, type-checks and tests all of it, and
 `scripts/check.sh` runs that too. `pnpm --dir modules lint` runs Biome over the workspace's
-TypeScript with the same rules a new module gets, and `scripts/check.sh` runs that as `biome ci`.
-It leaves out the generated files, which the generator's own check guards. The SDK's type tests,
-the framework's `test/*.test-d.ts` and `.test-d.tsx`, are checked by tsc in the module's own
-program, once as they are and once with `exactOptionalPropertyTypes` on, as part of `pnpm test`.
-Biome formats all of it and keeps its imports sorted, except in the framework's two index files,
-whose exports set the order the SDK's modules load in, and `biome ci` checks both. The
-framework and the scaffold go to npm from Bifrost's Release workflow, as
-[`release.md`](release.md) explains.
+TypeScript with the same rules a new module gets, and `scripts/check.sh` runs that as `biome ci`. It
+leaves out the generated files, which the generator's own check guards. The SDK's type tests, the
+framework's `test/*.test-d.ts` and `.test-d.tsx`, are checked by tsc in the module's own program,
+once as they are and once with `exactOptionalPropertyTypes` on, as part of `pnpm test`. Biome
+formats all of it and keeps its imports sorted, except in the framework's two index files, whose
+exports set the order the SDK's modules load in, and `biome ci` checks both. The framework and the
+scaffold go to npm from Bifrost's Release workflow, as [`release.md`](release.md) explains.
 
 The calls themselves are described in `modules/protocol`, one JSON spec for each capability, and
 the files in the framework's `src/client/generated` and `src/testing/generated` are written from
@@ -1131,13 +1221,3 @@ scaffold that isn't a release has no version of its own to pin:
 ```sh
 pnpm dlx file:<create tarball> <folder> --framework file:<framework tarball>
 ```
-
-### Going back to the esbuild build
-
-Going back to the esbuild build isn't supported from main. The input rule that refuses what a
-module mustn't bundle, the syntax guard that holds `module.js` to what JavaScriptCore on
-macOS 26.0 runs, and the two fixes that keep what's in a file outside the module out of the
-bundler's findings and out of the type check's are all built on the Vite build, so going back would
-give every one of them up: a module's build would take in files, workers and
-`new URL(..., import.meta.url)` it refuses today, and its findings could show what's in a file
-outside the module.

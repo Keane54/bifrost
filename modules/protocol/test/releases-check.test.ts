@@ -23,6 +23,11 @@ import {
   writeTable,
 } from './releases-repo.ts'
 
+// What the base's snapshots of the one release say when they've gone with its row.
+const goneSnapshots = ['board/1', 'core/1', 'notes/2', 'slack/1', 'storage/1'].map(
+  name => `released/${name}.json: is gone, so put it back as the base has it`,
+)
+
 // A row on the base is the release as it shipped, so changing or dropping it is refused against
 // the base, with --check or without, and nothing is written. Without its tag here only the base
 // can tell.
@@ -33,23 +38,26 @@ test('aChangedOrRemovedRowAgainstTheBaseIsRefused', () => {
   const base = commit(root, 'record 1.8.0')
   git(root, 'tag', '-d', 'v1.8.0')
 
-  const lower = { ...shipped, notes: 1 }
-  writeTable(protocol, tableOf(lower, [{ ...row180, capabilities: lower }]))
+  // The row leaves storage out, and its snapshot goes with it.
+  const { storage: _storage, ...fewer } = shipped
+  writeTable(protocol, tableOf(fewer, [{ ...row180, capabilities: fewer }]))
   assert.deepEqual(refusals(protocol, root, withBase(base)), [
     'releases.json: the row for 1.8.0 changed, so put it back as the base has it',
     'releases.json: the framework 1 baseline changed after the first row froze it, so put back ' +
       "the base's",
+    'released/storage/1.json: is gone, so put it back as the base has it',
   ])
-  // The checkout's own table can't vouch for itself.
+  // The checkout's own table and snapshots can't vouch for themselves.
   assert.deepEqual(refusals(protocol, root, noDocs), [])
 
   writeTable(protocol, tableOf(shipped))
   const before = readFileSync(join(protocol, 'releases.json'), 'utf8')
   assert.deepEqual(refusals(protocol, root, withBase(base)), [
     'releases.json: the row for 1.8.0 is gone, so put it back as the base has it',
+    ...goneSnapshots,
   ])
   const plain = run(protocol, root, false, withBase(base))
-  assert.deepEqual([plain.releaseRefusals.length, plain.written], [1, []])
+  assert.deepEqual([plain.releaseRefusals.length, plain.written], [6, []])
   assert.equal(readFileSync(join(protocol, 'releases.json'), 'utf8'), before)
 })
 
@@ -66,7 +74,10 @@ test('aMovedProtocolFolderIsHeldToTheBasesRows', () => {
   writeTable(moved, tableOf(shipped))
   assert.deepEqual(
     refusals(moved, root, { ...withBase(base), baseLock: 'modules/protocol/wire.lock.json' }),
-    ['releases.json: the row for 1.8.0 is gone, so put it back as the base has it'],
+    [
+      'releases.json: the row for 1.8.0 is gone, so put it back as the base has it',
+      ...goneSnapshots,
+    ],
   )
 })
 
@@ -115,7 +126,13 @@ test('theBaselineCanGoDownBeforeTheFirstRow', () => {
   run(protocol, root, false, noDocs)
   const raised = commit(root, 'notes 3, with the baseline raised to it')
   writeTable(protocol, tableOf(shipped))
-  assert.deepEqual(refusals(protocol, root, withBase(raised)), [])
+  // Moving the baseline is moving what every host is said to have, so it goes in with the record
+  // of any release that's out rather than before it.
+  assert.deepEqual(refusals(protocol, root, withBase(raised)), [
+    'v1.8.0 has the module host and no row in modules/protocol/releases.json, so the record ' +
+      'would leave it out. Run node modules/protocol/generate.ts --record-release v1.8.0 and ' +
+      'merge that first.',
+  ])
   const recorded = run(protocol, root, false, { ...withBase(raised), record: 'v1.8.0' })
   assert.deepEqual([recorded.releaseRefusals, recorded.recorded], [[], row180])
 })
@@ -146,6 +163,11 @@ describe('aRevisionAboveTheLockIsRefused', () => {
           '--record-release v1.8.0',
         "releases.json: 1.8.0 has slack at 2, above the lock's 1, so take out its row and run " +
           '--record-release v1.8.0',
+        'releases.json: 1.8.0 has no tag v1.8.0 here, so fetch the tags or take out its row',
+        "released/core/2.json: isn't there, though 1.8.0 shipped core 2, so put it back, or take " +
+          "out 1.8.0's row and run --record-release v1.8.0",
+        "released/slack/2.json: isn't there, though 1.8.0 shipped slack 2, so put it back, or " +
+          "take out 1.8.0's row and run --record-release v1.8.0",
       ],
     },
   ])('$name', ({ table, refused }) => {
@@ -174,7 +196,11 @@ describe('rowsOutOfReleaseOrderAreRefused', () => {
     },
     { name: '1.9.0 before 1.10.0', rows: [rowOf('1.9.0'), rowOf('1.10.0')], refused: [] },
   ])('$name', ({ rows, refused }) => {
-    made ??= repo()
+    if (made === undefined) {
+      made = repo()
+      git(made.root, 'tag', 'v1.9.0')
+      git(made.root, 'tag', 'v1.10.0')
+    }
     const { root, protocol, base } = made
     writeTable(protocol, tableOf(shipped, rows))
     assert.deepEqual(refusals(protocol, root, withBase(base)), refused)
@@ -193,6 +219,8 @@ describe('aRowHasToMatchItsTagsLockWhereTheTagIsHere', () => {
       refused: [
         'releases.json: 1.8.0 has notes at 1, but the lock at v1.8.0 has 2, so take out its row ' +
           'and run --record-release v1.8.0',
+        "released/notes/1.json: isn't there, though 1.8.0 shipped notes 1, so put it back, or " +
+          "take out 1.8.0's row and run --record-release v1.8.0",
       ],
     },
     {

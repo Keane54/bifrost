@@ -201,7 +201,7 @@ const framework = '@bifrost-modules/module-framework'
 // command, the bifrost-module command and the formatter, which are what tsconfig.build-node.json
 // compiles with Node's types, as inputs.test.ts holds them to be.
 const frameworkTools =
-  /^(?:lib|src)\/(?:(?:build|testing|release|eir|dev)\/|(?:cli|format)\.[jt]s$)/
+  /^(?:lib|src)\/(?:(?:build|testing|release|eir|dev)\/|(?:cli|commands|format)\.[jt]s$)/
 
 export async function checkInputs(
   record: InputRecord,

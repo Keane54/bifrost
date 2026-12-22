@@ -17,7 +17,8 @@ export interface Note {
   readonly pinned: boolean
   readonly views: number
   readonly parent: string | null
-  readonly tags: Json
+  // Since notes 2, so an older Bifrost leaves it out.
+  readonly tags?: Json
 }
 
 export interface NoteCard {
