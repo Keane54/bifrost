@@ -64,6 +64,8 @@ export interface FixtureOptions {
 export type BundleStepOptions = BundleOptions & {
   readonly out?: string
   readonly heading?: string
+  // Told every file the bundle read, as BuildSession's bundled is.
+  readonly read?: (files: readonly string[]) => void
 }
 
 // The code a limit of the build's own refuses with.
@@ -132,6 +134,7 @@ async function bundleStep(
   // The rule's verdict on what the bundle read, as far as it got, or on nothing at all for one
   // that stopped before the rule ran, which leaves only the module's own files to show.
   const judged = bundled.inspected ?? (await checkInputs(nothingRead, rule, async () => null))
+  options.read?.(filesRead(bundled.record, judged.owners))
   // Ahead of everything else, as the wrong React can be why the rest went wrong.
   for (const owner of judged.owners.values()) {
     if (!owner.module && owner.name === 'react') checkReact(owner.version)
@@ -185,6 +188,21 @@ async function bundleStep(
     [...owners].map(([path, owner]) => [shown(path), owned(owner)] as const),
   )
   return { code, inputs, findings: warnings, map, owners }
+}
+
+// Every file the bundle read, or as far as it got when it was refused, by full path, with the
+// package.json of each package that's outside node_modules, as one linked from a workspace is. What
+// that declares decides what the package may import, and it's the author's own to change, where an
+// installed package only changes with an install.
+function filesRead(
+  record: InputRecord | null,
+  owners: ReadonlyMap<string, Owner>,
+): readonly string[] {
+  const files = (record?.modules ?? []).map(({ id }) => id.split('?')[0] ?? id).filter(isAbsolute)
+  const linked = [...owners.values()].flatMap(({ module, dir }) =>
+    module || dir.split(sep).includes('node_modules') ? [] : [join(dir, 'package.json')],
+  )
+  return [...new Set([...files, ...linked])]
 }
 
 // The framework's name and version, from its package.json, which is two folders up from src/build
@@ -396,9 +414,9 @@ export interface BuildSession {
   // Whether the build is still the one wanted, asked before it bundles and again before it
   // publishes. Once it isn't, the build throws an OutdatedBuild and publishes nothing.
   readonly current?: () => boolean
-  // Told what the bundle step read as soon as it's done, whether or not the build goes on to
-  // publish, so the dev command can watch what a refused build read as well.
-  readonly bundled?: (inputs: Readonly<Record<string, OwnedBy | null>>) => void
+  // Told every file the bundle step read, by full path, as soon as it has read them all and before
+  // anything refuses it, so the dev command can watch what a refused build read as well.
+  readonly bundled?: (files: readonly string[]) => void
 }
 
 // A build a newer edit made outdated before it published, which says nothing, as the newer one's
@@ -433,12 +451,9 @@ export async function buildModuleWithInputs(
     if (session.current?.() === false) throw new OutdatedBuild()
   }
   const checking = timed(() => checkModule(module, { folder, allowUnchecked }, session.diagnose))
-  const bundle = () =>
-    timed(async () => {
-      const checkedBundle = await bundleChecked({ root, entry, out, heading })
-      session.bundled?.(checkedBundle.inputs)
-      return checkedBundle
-    })
+  const read = session.bundled
+  const step = { root, entry, out, heading, ...(read === undefined ? {} : { read }) }
+  const bundle = () => timed(() => bundleChecked(step))
   // A build's own check holds this thread while it runs, so its bundle waits for it.
   let bundling = session.diagnose === undefined ? null : bundle()
   bundling?.catch(() => {})

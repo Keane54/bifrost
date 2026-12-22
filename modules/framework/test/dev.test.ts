@@ -19,6 +19,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -239,6 +240,74 @@ test('aFixOutsideSrcAfterARefusedBuildIsBuilt', async () => {
     ['stopped', 'built', 'stopped', 'built'],
   )
 })
+
+// A module in a pnpm workspace, beside a package it's linked to, whose code is JavaScript, so only
+// the bundle reads it.
+function linkedModule(code: string): { readonly root: string; readonly workspace: string } {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-workspace-')))
+  t.onTestFinished(() => rmSync(workspace, { recursive: true, force: true }))
+  const root = join(workspace, 'demo')
+  const files = {
+    'package.json': JSON.stringify({ name: 'demo', dependencies: { rows: 'workspace:*' } }),
+    'src/module.tsx': "import { rows } from 'rows'\n__bifrostSend([rows])\n",
+  }
+  renameSync(tempModule(t, files), root)
+  const shared = {
+    'pnpm-workspace.yaml': "packages: ['*']\n",
+    'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+    'rows/package.json': JSON.stringify({ name: 'rows', type: 'module', main: 'index.js' }),
+    'rows/index.js': code,
+    'rows/index.d.ts': 'export declare const rows: number\n',
+    'rows/node_modules/left/package.json': JSON.stringify({ name: 'left', main: 'index.js' }),
+    'rows/node_modules/left/index.js': 'exports.left = 1\n',
+  }
+  for (const [name, text] of Object.entries(shared)) {
+    mkdirSync(join(workspace, name, '..'), { recursive: true })
+    writeFileSync(join(workspace, name), text)
+  }
+  mkdirSync(join(root, 'node_modules'))
+  symlinkSync(join(workspace, 'rows'), join(root, 'node_modules', 'rows'))
+  return { root, workspace }
+}
+
+// What only a refused bundle read is watched all the same, so the fix is built without a save in
+// the module: here a linked package's code, which the type check never reads.
+test('aFixInALinkedPackageAfterARefusedBundleIsBuilt', async () => {
+  const { root, workspace } = linkedModule("import './nothere.js'\nexport const rows = 1\n")
+  const running = await dev(root)
+  assert.equal(stopped(await running.next()).name, 'BuildError')
+  save(workspace, 'export const rows = 2\n', 'rows/index.js')
+  built(await running.next())
+  save(workspace, "import 'nothere'\nexport const rows = 3\n", 'rows/index.js')
+  assert.equal(stopped(await running.next()).name, 'BuildError')
+  save(workspace, 'export const rows = 4\n', 'rows/index.js')
+  built(await running.next())
+})
+
+// What the linked package declares decides whether the bundle takes what it imports, so its
+// package.json is watched as well as its code.
+test('aDependencyALinkedPackageGainsIsBuilt', async () => {
+  const code = "import { left } from 'left'\nexport const rows = left\n"
+  const { root, workspace } = linkedModule(code)
+  const running = await dev(root)
+  assert.match(String(stopped(await running.next()).name), /^BuildError$/)
+  const declared = { name: 'rows', type: 'module', main: 'index.js', dependencies: { left: '1' } }
+  save(workspace, JSON.stringify(declared), 'rows/package.json')
+  built(await running.next())
+})
+
+// In a workspace an install writes its lockfile and its record at the root, not in the module.
+test.each(['pnpm-lock.yaml', 'node_modules/.modules.yaml', 'pnpm-workspace.yaml'])(
+  'anInstallAtTheWorkspacesRootIsBuilt (%s)',
+  async name => {
+    const { root, workspace } = linkedModule('export const rows = 1\n')
+    const running = await dev(root)
+    built(await running.next())
+    mkdirSync(join(workspace, 'node_modules'), { recursive: true })
+    save(workspace, 'installed: true\n', name)
+    built(await running.next())
+  },
+)
 
 // A refused build never stops a file being watched, even one it didn't read itself, as a build
 // that's refused can stop short of what the next one will read.

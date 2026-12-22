@@ -17,14 +17,15 @@
 // files the type check read, leaving out anything in node_modules, as an install shows up in the
 // lockfile and node_modules/.modules.yaml, and the bundle's input record, with the top folders of
 // the module's own files among them as source folders. That's as well as src, the manifest, the
-// sample data and the config files it always watches, and never the out folder. A local import the
-// check looked for and didn't find is watched for too, so making it is enough to build again. A
-// file that joins counts as changed when it changed after the build began, or when it's gone, so
-// the build that read it is outdated before it can publish. That rests on every file the session
-// adds after it starts being one a build read, never one that was always missing, such as the
-// sample data, which it watches from the start. A refused build only ever adds to what's watched,
-// as the files it read are the ones its fix will be in, and a build that went ahead sets it
-// afresh.
+// sample data and the config files it always watches, and never the out folder. In a pnpm workspace
+// an install writes at the workspace's root, so the files there that it changes are watched as
+// well. A local import the check looked for and didn't find is watched for too, so making it is
+// enough to build again. A file that joins counts as changed when it changed after the build began,
+// or when it's gone, so the build that read it is outdated before it can publish. That rests on
+// every file the session adds after it starts being one a build read, never one that was always
+// missing, such as the sample data, which it watches from the start. A refused build only ever adds
+// to what's watched, as the files it read are the ones its fix will be in, and a build that went
+// ahead sets it afresh.
 //
 // Each build starts from the environment the session started with. Vite sets NODE_ENV to
 // production in the process it builds in, so the session puts it back after every build rather
@@ -33,8 +34,8 @@
 //
 // The session keeps the build code, Vite and the compiler it started with for its whole life, as
 // Node can't load a module again, so after the SDK is updated it has to be started again.
-import { realpathSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import type { BuildModuleOptions, BuiltWithInputs } from '../build/module-build.ts'
 import {
@@ -60,7 +61,7 @@ export interface DevOptions {
   // for another writer's lock, how long a burst of changes has to be quiet, and a pause a build
   // takes once its check is done, so a test can change a file while it runs. The pause is given a
   // promise that settles once the build's bundle has read what it reads, for a test that changes a
-  // file the bundle reads too, which never settles when the bundle is refused.
+  // file the bundle reads too.
   readonly watch?: WatchOptions
   readonly lockWait?: number
   readonly quiet?: number
@@ -94,6 +95,16 @@ const installFiles = [
   'node_modules/.modules.yaml',
 ]
 
+// The folder pnpm installs the module from: the nearest one from the module's up that has a
+// pnpm-workspace.yaml, as pnpm looks for it, or the module's own when there's none. It's found
+// once, as the session starts.
+function workspaceOf(root: string): string {
+  for (let folder = root; ; folder = dirname(folder)) {
+    if (existsSync(join(folder, 'pnpm-workspace.yaml'))) return folder
+    if (dirname(folder) === folder) return root
+  }
+}
+
 export async function startDev(options: DevOptions): Promise<DevSession> {
   const root = realpathSync.native(resolve(options.root))
   const build: BuildModuleOptions = { root, allowUnchecked: options.allowUnchecked === true }
@@ -102,9 +113,10 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
   const quiet = options.quiet ?? 20
   const { entry, manifest, sampleData, tsconfig } = buildFiles(build)
   // The files every session watches, by full path, whatever a build reads.
-  const always = [entry, manifest, sampleData, tsconfig, ...installFiles].map(name =>
-    resolve(root, name),
-  )
+  const always = [
+    ...[entry, manifest, sampleData, tsconfig, ...installFiles].map(name => resolve(root, name)),
+    ...installFiles.map(name => join(workspaceOf(root), name)),
+  ]
   // The environment the session started with, which every build and the worker start from.
   const env = { ...process.env }
   const lock: HeldLock = await holdLock(out, {
@@ -171,8 +183,8 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
       await options.hold?.(generation, bundledRead)
       return checked
     }
-    const bundled = (inputs: Readonly<Record<string, unknown>>) => {
-      for (const path of Object.keys(inputs)) reads.add(resolve(root, path))
+    const bundled = (files: readonly string[]) => {
+      for (const file of files) reads.add(file)
       bundledAll()
     }
     try {

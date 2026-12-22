@@ -944,7 +944,9 @@ build found as `pnpm build` does, once until it changes, though a build that wen
 so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
 long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
 so a `pnpm build` beside it waits up to ten seconds, then says what's using `dist` and stops with
-exit code 1, which is BF-PUB-001 in `--json`. dev keeps the framework it started with, so
+exit code 1, which is BF-PUB-001 in `--json`. An install starts a build too, at the root of a pnpm
+workspace as well as in the module, and so does a change to a workspace package your module is
+linked to, even when the last build was refused. dev keeps the framework it started with, so
 after you update the framework, TypeScript or Vite, stop it and start it again.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from
