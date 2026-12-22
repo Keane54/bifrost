@@ -371,7 +371,8 @@ anything allowed has a stamp, an empty file at `module-grants/<id>` in the suppo
 record only counts for what it allows while its stamp is there (`GrantStamps`).
 
 - When the store opens, a record with no stamp keeps what you turned off, the channels and the
-  hosts, but allows nothing until you allow it again. Only a plain file counts as a stamp, and
+  hosts, but allows nothing until you allow it again, which the module's next start asks you ("What
+  a module's start asks" in `docs/behaviour/modules.md`). Only a plain file counts as a stamp, and
   stamps that can't be read count as none.
 - Taking anything away deletes the stamp first and saves the record after, in that order. That
   covers a permission's switch, a Slack channel you untick, a host, a Remove and a permission an
