@@ -65,6 +65,7 @@ struct NotifierTests {
         #expect(AlertNote(title: "t", body: "b", source: .box(sessionId: "s1")).sessionId == "s1")
         #expect(AlertNote(title: "t", body: "b", source: .boxSummary).sessionId == nil)
         #expect(AlertNote(title: "t", body: "b", source: .usageLimit).sessionId == nil)
+        #expect(AlertNote(title: "t", body: "b", source: .extraUsage).sessionId == nil)
     }
 
     // A module's notification goes in the log with the module's id as its source, and it has no

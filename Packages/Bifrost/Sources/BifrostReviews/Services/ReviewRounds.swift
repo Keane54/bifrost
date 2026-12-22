@@ -85,6 +85,7 @@ package final class ReviewRounds {
         now: now, signed: { [weak self] in self?.config.signedCommits ?? false },
         lacksWorkflowScope: { [weak self] in self?.lacksWorkflowScope() ?? false },
         readScopes: { [weak self] in await self?.readScopes() },
+        answered: { [weak self] in self?.answeredThreads($0) ?? [] },
         eventLine: { [weak self] in self?.eventLine($0) },
         changed: { [weak self] in self?.changed() })
     // The queue runs the round of each job (run).
@@ -341,17 +342,17 @@ package final class ReviewRounds {
     // the automatic conflict rounds are on, and each PR of the user with a new failure of GitHub
     // Actions gets a CI round while the CI work is on. The marks in doubt settle first
     // (queueConflicts), and a queued entry of the PR stops the CI rule. Only a complete answer
-    // shows that a request went or a PR closed. An Apply that a quit cut off goes on before any of
-    // the PR's automatic work (checkApplies).
+    // shows that a request went or a PR closed. An Apply that a quit cut off goes on first
+    // (checkApplies), before the queue starts any round of the PR.
     // Last, each PR of the user reads the texts of its ticket proposals that still need them.
     package func afterPoll(_ poll: PollAnswer) {
         guard !removing, !stopped else { return }
+        checkApplies(poll)
         queue.wake()
         repos.saved.lookAgain()
         clearLeftOut(poll)
         if !poll.toReviewCut && poll.errors.isEmpty { dropGone(poll, mine: false) }
         if !poll.mineCut && poll.errors.isEmpty { dropGone(poll, mine: true) }
-        checkApplies(poll)
         queueNewWork(poll)
         queueConflicts(poll)
         markStaleCIFixes(poll)

@@ -277,6 +277,68 @@ struct WorkRuleTests {
         #expect(items(pr, state, trigger: .newWork) == ["PRRT_sent", "PRRT_new"])
     }
 
+    // A thread where the user has the last word on GitHub waits for Handle now, so no round answers
+    // it a second time. A reply that Bifrost posted doesn't count, and neither does one that a
+    // reviewer answered since.
+    @Test func aThreadTheUserAnsweredWaitsForHandleNow() throws {
+        func reply(_ id: String, _ author: Author = viewer, _ minutes: Double = -60) throws
+            -> PRComment
+        {
+            try Rows.comment(id, by: author, at: Rows.at(minutes))
+        }
+        func thread(_ id: String, _ replies: [PRComment]) throws -> PRThread {
+            try Rows.thread(id, by: member, at: Rows.at(-90), replies: replies)
+        }
+        let pr = try full(threads: [
+            try thread("PRRT_mine", [try reply("PRRC_1")]),
+            try thread("PRRT_bifrost", [try reply("PRRC_2")]),
+            try thread("PRRT_back", [try reply("PRRC_3"), try reply("PRRC_4", member, -50)]),
+        ])
+        func items(_ trigger: RoundTrigger) throws -> Set<String> {
+            Set(
+                WorkRule.items(
+                    pr, PRState(), fixFrom: fixFrom, viewer: Rows.viewer, trigger: trigger,
+                    autoFix: true, posted: [try Rows.node("PRRC_2")]
+                ).map(\.id.text))
+        }
+        #expect(try items(.newWork) == ["PRRT_bifrost", "PRRT_back"])
+        #expect(try items(.handleNow) == ["PRRT_mine", "PRRT_bifrost", "PRRT_back"])
+    }
+
+    // The answer doesn't say whether the conversation is resolved, so no round starts on it, not
+    // even after a click, and it still counts as open.
+    @Test func aThreadThatMayBeFinishedStartsNoRound() throws {
+        let thread = try Rows.thread("PRRT_1", by: member, at: Rows.at(-90), resolved: nil)
+        for trigger in [RoundTrigger.newWork, .handleNow, .tryAgain] {
+            #expect(
+                WorkRule.items(
+                    try full(threads: [thread]), PRState(), fixFrom: fixFrom, viewer: Rows.viewer,
+                    trigger: trigger, autoFix: true
+                ).isEmpty)
+        }
+        let open = OpenItems(
+            threads: [thread], reviews: [], comments: [], viewer: Rows.viewer, state: PRState(),
+            baseline: [], since: fixFrom)
+        #expect(open.work.isEmpty && open.older.count == 1)
+    }
+
+    // Notes the user sent before the conversation was resolved don't start a round once it's
+    // reopened, since they were about something that was finished. Handle now takes them.
+    @Test func anOldAnswerDoesNotRunAfterAReopen() throws {
+        var state = PRState()
+        let id = try Rows.node("PRRT_1")
+        state.questions[id] = Question(
+            text: "The reviewer wants a shorter reply.", ask: .reply("It's fine as it is."),
+            place: "src/a.swift line 4", at: Rows.at(-30), answer: "Say why it's safe.",
+            seenUntil: Rows.at(-90))
+        let pr = try full(threads: [try Rows.thread("PRRT_1", by: member, at: Rows.at(-90))])
+        #expect(items(pr, state) == ["PRRT_1"])
+        state.questions[id]?.hear(resolved: true)
+        state.questions[id]?.hear(resolved: false)
+        #expect(items(pr, state).isEmpty && items(pr, state, trigger: .rework).isEmpty)
+        #expect(items(pr, state, trigger: .handleNow) == ["PRRT_1"])
+    }
+
     // A poll starts a round for a cut thread list that changed after the last full read, which
     // can hold work that the poll does not show.
     @Test func aCutThreadListAfterTheLastReadStartsARound() throws {

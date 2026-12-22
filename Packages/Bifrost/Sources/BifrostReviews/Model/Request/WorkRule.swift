@@ -9,7 +9,9 @@
 //   again, Handle now or a newer trusted comment. A newer trusted comment from before fixFrom
 //   never makes work by itself: the item waits for Handle now. So an item that the take-over held
 //   or that the Electron app handled never starts an automatic round from an old comment. A later
-//   Copilot thread waits for Handle Copilot comments. An answered question is work.
+//   Copilot thread waits for Handle Copilot comments. An answered question is work, unless its
+//   conversation was resolved and reopened since. A thread where the user has the last word on
+//   GitHub waits for Handle now too (ThreadNeed.answered).
 // - A click counts only through the trigger of its round. A saved Handle now or Handle Copilot
 //   comments mark in the state never makes work by itself, so a stale mark (one that the Electron
 //   app kept, or one that a stopped round left) never starts or widens an automatic round.
@@ -57,12 +59,12 @@ package enum WorkRule {
     // first turn-on.
     package static func items(
         _ pr: FullPR, _ state: PRState, fixFrom: Date?, viewer: String, trigger: RoundTrigger,
-        autoFix: Bool, baseline: Set<NodeID> = []
+        autoFix: Bool, baseline: Set<NodeID> = [], posted: Set<NodeID> = []
     ) -> [WorkItem] {
         Array(
             wanted(
                 pr, state, fixFrom: fixFrom, viewer: viewer, trigger: trigger, autoFix: autoFix,
-                baseline: baseline
+                baseline: baseline, posted: posted
             ).prefix(maxItems))
     }
 
@@ -70,7 +72,7 @@ package enum WorkRule {
     // them all.
     package static func wanted(
         _ pr: FullPR, _ state: PRState, fixFrom: Date?, viewer: String, trigger: RoundTrigger,
-        autoFix: Bool, baseline: Set<NodeID> = []
+        autoFix: Bool, baseline: Set<NodeID> = [], posted: Set<NodeID> = []
     ) -> [WorkItem] {
         guard !pr.isCrossRepository else { return [] }
         var clicked = state
@@ -78,7 +80,7 @@ package enum WorkRule {
         clicked.handleCopilot = trigger == .copilot
         let open = OpenItems(
             threads: pr.prThreads, reviews: pr.reviews, comments: pr.comments, viewer: viewer,
-            state: clicked, baseline: baseline, since: fixFrom)
+            state: clicked, baseline: baseline, since: fixFrom, posted: posted)
         var chosen = open.work
         if trigger == .rework {
             chosen = chosen.filter { state.questions[$0.id]?.answer != nil }
@@ -88,7 +90,8 @@ package enum WorkRule {
             let later = Set(
                 OpenItems(
                     threads: pr.prThreads, reviews: pr.reviews, comments: pr.comments,
-                    viewer: viewer, state: plain, baseline: baseline, since: fixFrom
+                    viewer: viewer, state: plain, baseline: baseline, since: fixFrom,
+                    posted: posted
                 ).laterCopilot.map(\.id))
             chosen = chosen.filter {
                 state.questions[$0.id]?.answer != nil
@@ -96,7 +99,9 @@ package enum WorkRule {
             }
         }
         let items = chosen.map {
-            WorkItem(id: $0.id, kind: $0.kind, since: pr.times(of: $0.id).first ?? .distantPast)
+            WorkItem(
+                id: $0.id, kind: $0.kind,
+                since: pr.request(of: $0.id)?.comment.createdAt ?? .distantPast)
         }
         return items.sorted { ($0.since, $0.id.text) < ($1.since, $1.id.text) }
     }
@@ -108,7 +113,7 @@ package enum WorkRule {
     // in the queue, so a click mark there is stale.
     package static func startsRound(
         _ pr: PullRequest, _ state: PRState, fixFrom: Date?, viewer: String,
-        baseline: Set<NodeID> = []
+        baseline: Set<NodeID> = [], posted: Set<NodeID> = []
     ) -> Bool {
         guard !pr.isCrossRepository else { return false }
         var plain = state
@@ -116,7 +121,7 @@ package enum WorkRule {
         plain.handleCopilot = false
         let open = OpenItems(
             threads: pr.threads, reviews: pr.reviews, comments: pr.comments, viewer: viewer,
-            state: plain, baseline: baseline, since: fixFrom)
+            state: plain, baseline: baseline, since: fixFrom, posted: posted)
         if !open.work.isEmpty { return true }
         return pr.truncatedThreads && pr.updatedAt > (state.checkedAt ?? .distantPast)
     }

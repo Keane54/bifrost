@@ -75,6 +75,16 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case ownPending
     // Request rounds: a reply went into a draft review of the user.
     case replyPending
+    // Apply: every conversation it was for is resolved on GitHub, or every comment is gone from
+    // there, so nothing was sent.
+    case alreadyResolved
+    case commentGone
+    // GitHub doesn't say whether the conversation is resolved, or what's new in it, so the write
+    // that goes into it waits.
+    case notChecked
+    // Apply: somebody wrote in the conversation after the answer to it was written. isYours: the
+    // user did, on GitHub or in another session. isEdit: they changed a comment that was there.
+    case newComment(PRComment, isYours: Bool, isEdit: Bool)
     // Rounds on a PR of the user: the session of the PR was not ready for PRSessions.busyWait.
     // It worked, it showed a box that a person can answer, or a list still showed it as active.
     // The round did not start, and Bifrost did not stop the session.
@@ -100,6 +110,14 @@ package enum RoundFailure: Error, Sendable, Equatable {
 
     // The text of the failure for a round of the kind. The request rounds have their own texts
     // for the failures that both kinds share.
+    // True for the ends of an Apply that sent nothing and left its proposal on the card.
+    package var isBackOnCard: Bool {
+        switch self {
+        case .pushFailed, .alreadyResolved, .commentGone, .notChecked, .newComment: true
+        default: false
+        }
+    }
+
     package func message(for kind: PRSessionKind) -> String {
         // A conflict round keeps its failures in its mark (ConflictFailure), and a CI round in its
         // CI question (CIStop). Only the safety net gives them a reason of the row (Needs you).
@@ -219,6 +237,17 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .replyPending:
             "A reply went into your draft review on GitHub. Submit or delete the draft, then "
                 + "choose Try again."
+        case .alreadyResolved:
+            "This conversation is already resolved, so nothing was sent."
+        case .commentGone:
+            "This comment isn't on GitHub any more, so nothing was sent."
+        case .notChecked:
+            "Bifrost couldn't check whether this conversation is still open, so this is on hold. "
+                + "Refresh, then try again."
+        case .newComment(_, isYours: true, let isEdit):
+            isEdit ? ProposalTexts.youEdited : ProposalTexts.youReplied
+        case .newComment(let comment, _, let isEdit):
+            ProposalTexts.newComment(comment, isEdit: isEdit)
         case .sessionBusy:
             "Claude's session for this pull request was busy, so Bifrost didn't start the round. "
                 + "Choose Try again when it's finished."

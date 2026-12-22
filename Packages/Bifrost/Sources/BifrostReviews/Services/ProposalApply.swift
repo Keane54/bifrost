@@ -21,11 +21,17 @@
 //   leaves the card as it was, so the next Apply asks the board again, and that's safe even when
 //   the job wrote before it failed: a field that holds the new text already counts as written,
 //   with no second write (TicketJobArgs.alreadyWritten).
+// - Before any git, board or write, the fresh read has to say that one of the conversations still
+//   needs it. When GitHub says they're resolved or gone, nothing goes and the card goes quiet, and
+//   when it doesn't say, nothing goes either and the card keeps what it has. When somebody has
+//   written there since the round, the first Apply only shows that (checkNeeded). RoundWrites looks
+//   again before each reply and each resolve.
 // - The writes go through an applying outbox (Outbox.applying) and RoundWrites, so the rules for
 //   half-done writes hold: a write that may have gone is never sent twice, and a kept outbox goes
 //   on as it is, never planned again. One that stopped with a reason waits for the next Apply of
 //   its item or Try again, and one that a quit cut off goes on after the next poll
-//   (ReviewRounds.checkApplies).
+//   (ReviewRounds.checkApplies). When the quit was during its push and the change isn't on the
+//   branch, it goes back to its card instead and waits for a click (RoundWrites.run).
 // - Each Apply runs in a task of ReviewRounds apart from the queue, one for each PR, and only
 //   while nothing else of the PR runs, so its push and its prune of held refs never meet a round's.
 //   One that can't go ends notNow with the reason (NotNowReason), which the card shows and the
@@ -36,7 +42,11 @@ import Foundation
 // How the Apply of one item ended, for its card.
 package enum ApplyEnd: Sendable, Equatable {
     // The writes went. pushed: the commit the "Fixed by" reply names, or nil with no push.
-    case done(pushed: CommitID?)
+    // unanswered: the items that got no reply, since their conversations were resolved by then.
+    // leftOpen: the items whose conversations stay open, since somebody wrote there or may have
+    // opened them again.
+    case done(
+        pushed: CommitID?, unanswered: Set<NodeID> = [], leftOpen: Set<NodeID> = [])
     // The PR moved under the change, or its held commit is gone, so it needs redoing.
     case outOfDate
     // The commit of a held CI fix is gone from the clone, so its card went and a poll can start a
@@ -99,6 +109,8 @@ final class ProposalApply {
     // The setting "Sign commits through GitHub" now. The outbox keeps it.
     private let signed: () -> Bool
     private let lacksWorkflowScope: () -> Bool
+    // The items that the last poll shows answered by the user, whose cards say so already.
+    private let answered: (PRKey) -> Set<NodeID>
     // Read the gh login's scopes again, for a workflow change while they lack the workflow scope.
     private let readScopes: () async -> Void
     // A line for the user in the Event log.
@@ -109,13 +121,17 @@ final class ProposalApply {
     // of them it waits for.
     private var unread: [PRKey: Int] = [:]
     private static let unreadTries = 5
+    // The comments an Apply has shown the user since their cards were written, so the next click
+    // goes. It's only in memory, so after a restart the first Apply shows them again.
+    private var shown: [NodeID: Date] = [:]
 
     init(
         store: ReviewsStore, github: GitHubClient, repos: RepoStore, writes: RoundWrites,
         board: @escaping () -> (any TicketBoard)?, viewer: @escaping () -> String?,
         now: @escaping () -> Date, signed: @escaping () -> Bool,
         lacksWorkflowScope: @escaping () -> Bool, readScopes: @escaping () async -> Void,
-        eventLine: @escaping (String) -> Void, changed: @escaping () -> Void
+        answered: @escaping (PRKey) -> Set<NodeID>, eventLine: @escaping (String) -> Void,
+        changed: @escaping () -> Void
     ) {
         self.store = store
         self.github = github
@@ -127,6 +143,7 @@ final class ProposalApply {
         self.signed = signed
         self.lacksWorkflowScope = lacksWorkflowScope
         self.readScopes = readScopes
+        self.answered = answered
         self.eventLine = eventLine
         self.changed = changed
     }
@@ -181,8 +198,12 @@ final class ProposalApply {
             }
             return
         }
-        if case .moved = await send(outbox, pr, kept: true, head: head) {
-            _ = await moved(Self.heldCommit(outbox), pr, tries: tries)
+        switch await send(outbox, pr, kept: true, head: head, byItself: tries == 0) {
+        case .moved: _ = await moved(Self.heldCommit(outbox), pr, tries: tries)
+        // It went back to its card, where nobody is looking.
+        case .ended(.failed(let why)) where tries == 0 && store.state.prs[pr]?.outbox == nil:
+            event(ProposalTexts.applyHeld(pr, why))
+        case .ended: break
         }
     }
 
@@ -221,6 +242,8 @@ final class ProposalApply {
             case .unread: throw .end(.failed(ProposalTexts.couldntReadChange))
             }
             let full = try await read(pr)
+            try await checkNeeded(
+                ProposalRules.sharing(held.commit, in: store.state.prs[pr] ?? PRState()), full, pr)
             let placed = try await place(held, full: full, pr: pr)
             change = placed.change
             if held.owner == CIHold.item {
@@ -254,6 +277,7 @@ final class ProposalApply {
         let outbox: Outbox
         do throws(Stop) {
             let full = try await read(pr)
+            try await checkNeeded([item], full, pr)
             let prState = store.state.prs[pr] ?? PRState()
             guard let question = prState.questions[item], question.answer == nil,
                 !question.outOfDate, question.ask == .reply(text)
@@ -290,6 +314,7 @@ final class ProposalApply {
         do throws(Stop) {
             full = try await read(pr)
             try check(full)
+            try await checkNeeded([item], full, pr)
         } catch {
             if Task.isCancelled { return .notNow(.notReady) }
             if case .end(let end) = error { return end }
@@ -556,6 +581,39 @@ final class ProposalApply {
         return full
     }
 
+    // Whether the Apply of the items may still go, by the fresh read (OutboxRules.refusal). Nothing
+    // goes when it may not, and the resolved ones go quiet. When somebody has written there since
+    // the round read it, the card shows that first and the next click goes. A reply an earlier
+    // Apply may have posted isn't new (Question.sentFrom), as RoundWrites looks for it, and neither
+    // is an answer of the user's own that the card tells them about already. RoundWrites refuses a
+    // cut read before any write, with its own reason.
+    private func checkNeeded(_ items: [NodeID], _ full: FullPR, _ pr: PRKey) async throws(Stop) {
+        await store.update { $0.prs[pr]?.hear(full.prThreads) }
+        guard !full.truncated else { return }
+        let prState = store.state.prs[pr] ?? PRState()
+        let viewer = viewer() ?? ""
+        let answered = answered(pr)
+        var known = Dictionary(
+            store.state.posted.map { ($0.id, Date.distantFuture) }) { first, _ in first }
+        for thread in full.prThreads where items.contains(thread.id) {
+            let mine = thread.comments.filter {
+                $0.author.login.lowercased() == viewer.lowercased()
+            }
+            let isSent = prState.questions[thread.id]?.sentFrom != nil
+            for comment in mine {
+                if answered.contains(thread.id) { shown[comment.id] = comment.changedAt }
+                if isSent { known[comment.id] = .distantFuture }
+            }
+        }
+        let refusal = OutboxRules.refusal(
+            items, full: full, questions: prState.questions, seen: Self.seen(items, prState),
+            known: known.merging(shown) { max($0, $1) }, viewer: viewer)
+        guard let refusal else { return }
+        changed()
+        if case .newComment(let comment, _, _) = refusal { shown[comment.id] = comment.changedAt }
+        throw .end(.failed(refusal.message(for: .request)))
+    }
+
     // The checks RoundWrites makes on its fresh read before the writes, for a ticket edit, whose
     // board write comes before them: the user's PR, a read that isn't cut short, so a reply that
     // went can't hide, and no draft review of the user, which the reply would go into.
@@ -661,22 +719,32 @@ final class ProposalApply {
     // in the state already. One that stopped with a reason loses the row's reason first, since
     // the click goes on with it, and RoundWrites clears its mark. head: the read that said a held
     // CI fix can go, which RoundWrites then goes by rather than reading the PR again.
-    private func send(_ outbox: Outbox, _ pr: PRKey, kept: Bool, head: HeadRead? = nil) async
-        -> Sent
-    {
+    // byItself: no click sends it (RoundWrites.run).
+    private func send(
+        _ outbox: Outbox, _ pr: PRKey, kept: Bool, head: HeadRead? = nil, byItself: Bool = false
+    ) async -> Sent {
         if kept && outbox.stopped {
             await store.update { $0.prs[pr]?.lastError = nil }
             changed()
         }
         let final: Outbox
         do throws(RoundFailure) {
-            final = try await writes.run(outbox, for: pr, head: head)
+            final = try await writes.run(
+                outbox, for: pr, head: head, byItself: byItself, shown: shown)
         } catch {
             if Task.isCancelled { return .ended(.notNow(.notReady)) }
             changed()
+            // The card or the row shows the comment now, unless the card came back by itself.
+            if case .newComment(let comment, _, _) = error,
+                !byItself || store.state.prs[pr]?.outbox != nil
+            {
+                shown[comment.id] = comment.changedAt
+            }
             switch error {
             case .pushFailed(.moved), .pushFailed(.rewritten): return .moved
             case .pushFailed(.workflowScope): return .ended(await scopeRefused(pr))
+            case .pushFailed(.unknown) where byItself && store.state.prs[pr]?.outbox == nil:
+                return .ended(.failed(ProposalTexts.notOnBranch))
             default:
                 let text = error.message(for: .request)
                 // An outbox that stays is marked stopped (RoundWrites) and waits for Try again or
@@ -693,7 +761,10 @@ final class ProposalApply {
             await store.update { $0.prs[pr]?.lastError = nil }
         }
         changed()
-        return .ended(.done(pushed: OutboxRules.fixCommit(final)))
+        return .ended(
+            .done(
+                pushed: OutboxRules.fixCommit(final), unanswered: OutboxRules.unanswered(final),
+                leftOpen: OutboxRules.leftOpen(final)))
     }
 
     // A workflow change that the gh login can't push: the card says so while the panel is open,

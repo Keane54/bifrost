@@ -372,6 +372,21 @@ struct PollAnswerTests {
         #expect(threads.truncatedThreads && !threads.truncatedComments)
     }
 
+    // A thread that doesn't say whether it's resolved counts as neither resolved nor open.
+    @Test func aThreadThatDoesntSayItsResolvedIsUnknown() throws {
+        let data = try FixtureFiles.edited("poll-basic") { root in
+            editPR(&root, list: "mine", number: 31) { node in
+                var threads = node["reviewThreads"] as? [String: Any] ?? [:]
+                var items = threads["nodes"] as? [[String: Any]] ?? []
+                items[0]["isResolved"] = nil
+                threads["nodes"] = items
+                node["reviewThreads"] = threads
+            }
+        }
+        let thread = try #require(try pull(decoded(data).mine, 31).threads.first)
+        #expect(thread.resolved == nil)
+    }
+
     @Test func aThreadWithMoreCommentsMarksTheThreadsCut() throws {
         let data = try FixtureFiles.edited("poll-basic") { root in
             editPR(&root, list: "mine", number: 31) { node in

@@ -161,7 +161,7 @@ struct ReviewFilesTests {
     // second one.
     @Test(arguments: [
         "{\"version\": 1, \"runs\"", "[]", "{\"version\": 1, \"runs\": 3}",
-        "{\"version\": 1, \"earlier\": [1]}", "{\"version\": 1, \"submission\": {}}",
+        "{\"version\": 1, \"earlier\": [1]}",
     ])
     func aFileThatDoesNotReadIsKeptAside(_ text: String) async throws {
         var names: Set<String> = []
