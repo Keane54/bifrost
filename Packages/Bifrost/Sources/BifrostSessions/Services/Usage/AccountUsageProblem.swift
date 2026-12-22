@@ -15,7 +15,7 @@ package enum AccountUsageProblem: Sendable, Equatable {
                 + "until you turn this off and on again."
         case .noLogin:
             "Bifrost can't find a Claude Code login, so there are no updates until you sign in to "
-                + "Claude Code."
+                + "Claude Code with your Claude plan."
         }
     }
 }

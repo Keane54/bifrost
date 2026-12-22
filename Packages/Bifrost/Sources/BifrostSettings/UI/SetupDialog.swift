@@ -94,7 +94,7 @@ package enum SetupRow: Sendable, CaseIterable {
             + "credentials are never saved or logged by Bifrost.",
         "Bifrost reads the login with Apple's security tool, so that's the name macOS shows if it "
             + "asks. Allow covers one read, so macOS can ask again at the next. Always Allow stops "
-            + "the question, but then any program you run can read this login with the same tool.",
+            + "the question by giving that tool lasting access, which isn't limited to Bifrost.",
         "Claude Code renews this token, so updates may pause if you haven't used it for a while.",
         "When disabled, Bifrost uses the usage information reported by your sessions through Live "
             + "details.",

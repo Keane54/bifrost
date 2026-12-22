@@ -280,7 +280,7 @@ struct AccountPollerTests {
         #expect(
             AccountUsageProblem.noLogin.message
                 == "Bifrost can't find a Claude Code login, so there are no updates until you sign "
-                + "in to Claude Code.")
+                + "in to Claude Code with your Claude plan.")
     }
 
     // A no after an hour of good polls, for example when the access was taken away in Keychain

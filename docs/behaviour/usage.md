@@ -117,7 +117,7 @@ and in the Setup dialog (`AccountPoller.problem`):
 | Problem | Text | How it ends |
 | --- | --- | --- |
 | The read wasn't allowed: a Deny, or no answer, at the first question or at a later one, such as after you took the access away in Keychain Access | Bifrost didn't get permission to read your Claude Code login, so updates have stopped until you turn this off and on again. | Turning the setting off clears it, and turning it on reads again |
-| There's no login, such as after you sign out of Claude Code | Bifrost can't find a Claude Code login, so there are no updates until you sign in to Claude Code. | The polls carry on, so the next one after you sign in clears it. Turning the setting off and on, or opening the Usage HUD, gets there sooner |
+| There's no login, such as after you sign out of Claude Code, or when you use it with an API key | Bifrost can't find a Claude Code login, so there are no updates until you sign in to Claude Code with your Claude plan. | The polls carry on, so the next one after you sign in clears it. Turning the setting off and on, or opening the Usage HUD, gets there sooner |
 
 An expired login needs nothing from you, as Claude Code renews it, so it shows no line and the next
 poll tries again.
@@ -129,8 +129,8 @@ and not Bifrost, because that's the program that does the reading.
 
 - **Allow** covers one read. Bifrost starts `security` afresh for every poll, so macOS can ask again
   at the next one, five minutes later or when you open the Usage HUD.
-- **Always Allow** puts `security` on the item's list, so the question stops. The list doesn't know
-  who started `security`, so any program you run can then read this login with it.
+- **Always Allow** puts `security` on the item's list, so the question stops. That access is the
+  tool's and isn't limited to Bifrost, as the list names programs and not who started them.
 
 "How this works" in the Setup dialog says the same in short, and recommends neither.
 
