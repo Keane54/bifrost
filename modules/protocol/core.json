@@ -19,7 +19,8 @@
     "not-available-yet",
     "no-sample-data",
     "slack-not-connected",
-    "channel-not-chosen"
+    "channel-not-chosen",
+    "channel-not-readable"
   ],
   "refusals": {
     "module-off": {

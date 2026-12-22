@@ -954,8 +954,8 @@
       }
     },
     "slack": {
-      "revision": 3,
-      "sha256": "09b65504585fa51b7d221435635ae843c9f84528f86b4ad72356ec267215f274",
+      "revision": 4,
+      "sha256": "20eec74a3f54712c3589d4ca4146c8e2e465b3128e9edb2137665d13ab46341b",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -1097,7 +1097,8 @@
         },
         "refusals": [
           "slack-not-connected",
-          "channel-not-chosen"
+          "channel-not-chosen",
+          "channel-not-readable"
         ],
         "permissions": [
           "slack-read"
@@ -1201,7 +1202,8 @@
         },
         "refusals": {
           "slack-not-connected": 1,
-          "channel-not-chosen": 1
+          "channel-not-chosen": 1,
+          "channel-not-readable": 4
         },
         "enums": {},
         "fields": {

@@ -159,13 +159,17 @@ enum SlackReads {
         }
     }
 
-    // conversations.info's channel, or nil when it isn't a public channel any more.
-    static func channel(_ data: Data) -> Result<SlackChannel?, SlackProblem> {
+    // conversations.info's channel, or nil when it isn't a public channel any more, and whether
+    // that's only because Slack didn't say.
+    static func channel(_ data: Data)
+        -> Result<(channel: SlackChannel?, unproven: Bool), SlackProblem>
+    {
         answer(data).flatMap { object in
             guard let channel = object["channel"] as? [String: Any] else {
                 return .failure(.badAnswer)
             }
-            return .success(SlackChannel(slack: channel))
+            let unproven = SlackEligibility.verdict(channel) == .unproven
+            return .success((SlackChannel(slack: channel), unproven))
         }
     }
 

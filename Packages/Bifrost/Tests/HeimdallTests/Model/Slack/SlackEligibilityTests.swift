@@ -64,7 +64,7 @@ struct SlackEligibilityTests {
             let expected = row.taken ? SlackChannel(id: row.id, name: "team-chat") : nil
             let listed = try SlackReads.channels(body(SlackFixtures.list([object]))).get()
             #expect(listed.channels == [expected].compactMap(\.self), "\(row.name)")
-            let found = try SlackReads.channel(body(SlackFixtures.info(object))).get()
+            let found = try SlackReads.channel(body(SlackFixtures.info(object))).get().channel
             #expect(found == expected, "\(row.name)")
         }
     }
@@ -115,7 +115,8 @@ struct SlackEligibilityTests {
             now: { Date(timeIntervalSince1970: 1_800_000_000) }, log: { lines.record($0) })
         let general = SlackChannel(id: "C0EXAMPLE01", name: "team-chat")
         clock.advance(by: .seconds(1))
-        let reading = Task { await reader.publicChannels() }
+        let seen = ReaderMark(stops: 0, leaves: 0, connections: 0)
+        let reading = Task { await reader.publicChannels(seen: seen) }
         #expect(await waitUntil { web.calls(.conversationsList).count == 1 })
         clock.advance(by: .seconds(3))
         #expect(await ended(reading) == .success([general]))
@@ -125,7 +126,7 @@ struct SlackEligibilityTests {
             ])
         // A list with nothing left out for that says nothing.
         clock.advance(by: .seconds(600))
-        #expect(await reader.publicChannels() == .success([general]))
+        #expect(await reader.publicChannels(seen: seen) == .success([general]))
         #expect(lines.values.count == 1)
         await reader.stop()
     }

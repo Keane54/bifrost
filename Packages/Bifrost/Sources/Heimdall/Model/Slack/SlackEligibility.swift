@@ -28,7 +28,8 @@ enum SlackEligibility {
     }
 
     // A conversation is only taken on Slack's word that it's public, as a direct message can come
-    // with none of the flags. A flag that's there and isn't a boolean is no word at all.
+    // with none of the flags. Text or null for a flag is no word at all, while a 0 or a 1 counts as
+    // false or true, as Foundation reads them from JSON the same way.
     static func verdict(_ object: [String: Any]) -> Verdict {
         guard let id = object["id"] as? String, mayRead(id),
             (proof + others).allSatisfy({ object[$0] == nil || object[$0] as? Bool == false }),

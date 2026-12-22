@@ -560,8 +560,8 @@ public final class Shell {
                 }, home: home,
                 channels: ChannelPickerLinks(
                     connected: { [weak core] in core?.isSlackConnected ?? false },
-                    channels: { [weak core] in
-                        await core?.publicChannels() ?? .failure(.notConnected)
+                    channels: { [weak core] module in
+                        await core?.channelChoices(for: module) ?? .failure(.notConnected)
                     },
                     openSettings: {
                         if let model = settingsPanels.model {

@@ -27,15 +27,20 @@ private func pickerStyle() -> PanelStyle {
 private final class FakeSlack {
     var connected = true
     var answer: Result<[SlackChannel], SlackProblem> = .success([])
+    // The workspace the list is from, and what the module reads there.
+    var workspace = SlackFixtures.teamID
+    var chosen: [String] = []
     @ObservationIgnored private(set) var asks = 0
     @ObservationIgnored private(set) var settingsOpened = 0
 
     var links: ChannelPickerLinks {
         ChannelPickerLinks(
             connected: { self.connected },
-            channels: {
+            channels: { _ in
                 self.asks += 1
-                return self.answer
+                return self.answer.map {
+                    ChannelChoices(workspace: self.workspace, channels: $0, chosen: self.chosen)
+                }
             },
             openSettings: { self.settingsOpened += 1 })
     }
@@ -65,13 +70,14 @@ private final class PickerRig {
     // item that shows it.
     func pick(
         chosen: [String] = [], ownApp: Bool = false
-    ) async throws -> (Task<[String]?, Never>, DeskItem.ID) {
+    ) async throws -> (Task<PickedChannels?, Never>, DeskItem.ID) {
         let desk = desk!
+        slack.chosen = chosen
         let task = Task {
             await desk.pick(
                 ChannelPick(
                     module: "finder", moduleName: "Finder",
-                    source: "/Users/test/code/finder-module/dist", chosen: chosen, ownApp: ownApp))
+                    source: "/Users/test/code/finder-module/dist", ownApp: ownApp))
         }
         await waitUntil { desk.current != nil }
         return (task, try #require(desk.current?.id))
@@ -140,8 +146,38 @@ struct ChannelPickerTests {
         }
         rig.clock.advance(by: HeimdallPanels.settle)
         #expect(try #require(shown.element(ChannelPickerView.save)).press())
-        #expect(await ended(task) == ["C0GONE0001", "C0TEST0002"])
+        #expect(await ended(task) == PickedChannels(["C0GONE0001", "C0TEST0002"]))
         #expect(rig.desk.current == nil)
+    }
+
+    // A list from another workspace starts the ticks again from what the module reads there,
+    // however many of the ids it has as well, and Save hands them back with the workspace they were
+    // ticked in. The same workspace's list again, as Try again loads it, leaves them be.
+    @Test func anotherWorkspacesListStartsTheTicksAgain() async throws {
+        let rig = PickerRig()
+        let list = [channel(1, "general"), channel(2, "random"), channel(3, "eng-alerts")]
+        rig.slack.answer = .success(list)
+        let (task, item) = try await rig.pick(chosen: ["C0TEST0001", "C0GONE0001"])
+        #expect(rig.panels.channelForm(for: item).ticked.isEmpty)
+        await rig.panels.loadChannels(item: item)
+        rig.panels.toggle("C0TEST0002", item: item)
+        await rig.panels.loadChannels(item: item)
+        let ticked = ["C0TEST0001", "C0GONE0001", "C0TEST0002"]
+        #expect(rig.panels.channelForm(for: item).ticked == ticked)
+
+        rig.slack.workspace = "T0EXAMPLE2"
+        rig.slack.chosen = ["C0TEST0003"]
+        await rig.panels.loadChannels(item: item)
+        #expect(rig.panels.channelForm(for: item).ticked == ["C0TEST0003"])
+        #expect(rig.labels(item) == ["#eng-alerts", "#general", "#random"])
+        rig.panels.toggle("C0GONE0001", item: item)
+        rig.panels.toggle("C0TEST0001", item: item)
+        rig.settle()
+        rig.panels.savePick(item: item)
+        #expect(
+            await ended(task)
+                == PickedChannels(
+                    workspace: "T0EXAMPLE2", channels: ["C0TEST0003", "C0TEST0001"]))
     }
 
     // Once 20 are ticked, no other channel can be, and its line is off, while a ticked one can

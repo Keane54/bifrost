@@ -135,8 +135,12 @@ struct HeimdallStoreTests {
             (#""jobDay":"2026-12-01","jobsToday":-1"#, full), (#""jobsToday":"3""#, full),
             (#""jobsToday":1e30"#, full), (#""jobDay":7,"jobsToday":3"#, full),
             (#""jobDay":"yesterday","jobsToday":3"#, full),
-            (field(.slackRead, #""channels":"C0123ABCD""#), { $0.channels.isEmpty }),
-            (field(.slackRead, #""channels":["C0123ABCD",7]"#), { $0.channels.isEmpty }),
+            (field(.slackRead, #""workspaces":"C0123ABCD""#), { !$0.keepsChannels }),
+            (
+                field(.slackRead, #""workspaces":{"T0EXAMPLE1":["C0123ABCD",7]}"#),
+                { !$0.keepsChannels }
+            ),
+            (field(.slackRead, #""channels":["C0123ABCD"]"#), { !$0.keepsChannels }),
             (field(.openLinks, #""hosts":"example.com""#), { $0.hosts == [] }),
             (field(.openLinks, #""hosts":{"example.com":true}"#), { $0.hosts == [] }),
         ]

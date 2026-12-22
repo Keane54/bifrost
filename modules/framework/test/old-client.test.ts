@@ -17,7 +17,7 @@ import type { Json } from '../src/client/calls.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import { parseCall } from '../src/testing/call-args.ts'
 import { callLimits } from '../src/testing/generated/index.ts'
-import { runModule, sampleAnswers } from '../src/testing/index.ts'
+import { refusalTexts, runModule, sampleAnswers } from '../src/testing/index.ts'
 
 interface OldClient {
   readonly limits: Readonly<Record<string, number>>
@@ -127,15 +127,16 @@ test.each(Object.entries(sent))('%s is still taken as 1.7.0 sends it', (name, tr
   }
 })
 
+const fixtures = join(
+  import.meta.dirname,
+  '../../../Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients',
+)
+
 // The two compiled modules OldClientTests.swift runs, each sent what a later Bifrost could send it.
 // They can't be built again with a client that knows better, so nothing here may throw, draw or
 // make a call. The signals go straight to the module's own hook, as runModule only sends what the
 // Bifrost it plays would.
 describe('aCompiledModuleHearsALaterBifrostsSignals', () => {
-  const fixtures = join(
-    import.meta.dirname,
-    '../../../Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients',
-  )
   const later: [string, Json][] = [
     ['closing', null],
     ['slackPosted', { channel: 'C0123ABCD' }],
@@ -169,4 +170,37 @@ describe('aCompiledModuleHearsALaterBifrostsSignals', () => {
     assert.deepEqual([run.logs.length - 1, run.batches.length, run.calls.length], before)
     assert.deepEqual([run.tree(), run.errors], [shown, []])
   })
+})
+
+// The Slack client is from before Bifrost had a code for a channel that's gone or isn't public any
+// more. It can't know that one, so it hears it as it hears any refusal: its own error, with the
+// code and Bifrost's words, and it goes on to its next call.
+test('aCompiledModuleTakesACodeFromAfterItWasBuilt', async () => {
+  const read = (name: string) => readFileSync(join(fixtures, 'eb0222a9', 'built', name), 'utf8')
+  const sample = sampleAnswers(JSON.parse(read('sample-data.json')))
+  const run = runModule(read('module.js'), {
+    manifest: JSON.parse(read('bifrost-module.json')),
+    answer(name, args) {
+      if (name === 'slack.history' && (args as { limit?: number }).limit === 2) {
+        const code = 'channel-not-readable'
+        throw Object.assign(new Error(refusalTexts[code]), { code })
+      }
+      return sample(name, args)
+    },
+  })
+  await run.settle()
+  const said = run.logs.map(line => JSON.parse(line.replace('old-client ', '')))
+  assert.deepEqual(
+    said.find(({ step }) => step === 'history-explicit'),
+    {
+      step: 'history-explicit',
+      ok: false,
+      code: 'channel-not-readable',
+      callError: true,
+      name: 'BifrostCallError',
+      message: "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public.",
+    },
+  )
+  assert.equal(said.at(-1).step, 'done')
+  assert.deepEqual(run.errors, [])
 })

@@ -1480,7 +1480,7 @@ struct ShellTests {
             #expect(pick.module == "ideas")
             let heimdall = try #require(shell.heimdall)
             #expect(!heimdall.picker.connected())
-            #expect(await heimdall.picker.channels() == .failure(.notConnected))
+            #expect(await heimdall.picker.channels("ideas") == .failure(.notConnected))
             #expect(shell.layout.layout.frame(of: .settings) == nil)
             heimdall.picker.openSettings()
             #expect(shell.layout.layout.frame(of: .settings) != nil)
