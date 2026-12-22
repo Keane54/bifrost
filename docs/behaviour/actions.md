@@ -364,10 +364,10 @@ your recent ones, just as for any other send.
 The confirmations, the Rename dialog, the New session dialog and the Setup dialog ("The Setup
 dialog" in `live.md`) are Bifrost boxes inside the window, never a sheet, an alert or a separate
 window. They show in one layer over the canvas (`DialogHost`), which dims the canvas with the
-background colour at 40 % and puts the box in its middle: 420 units wide, or 440 for New session
-and the Setup dialog, and never closer than 16 units to the edges of a narrow canvas. The box has
-the title colour, a border of the panel edge colour and the UI font at 13, with the title in the
-strong text colour.
+background colour at 40 % and puts the box in its middle: 420 units wide, 440 for New session or
+640 for the Setup dialog, and never closer than 16 units to the edges of a narrow canvas. The box
+has the title colour, a border of the panel edge colour and the UI font at 13, with the title in
+the strong text colour.
 
 - Only one dialog shows at a time. A confirmation that's asked for while another dialog is open
   doesn't show, so its action doesn't run, and the notice line says "Another dialog is open.
@@ -384,8 +384,7 @@ strong text colour.
 - Esc cancels a dialog. Clicking the dimmed canvas closes Rename and New session, but does nothing
   for a confirmation. While a save runs, Rename stays open, and New session stays open while it
   makes its last checks before a start.
-- The Setup dialog ignores both Esc and a click on the dimmed canvas: only its own Skip and Done
-  close it.
+- The Setup dialog ignores both Esc and a click on the dimmed canvas: only its own Done closes it.
 
 ## Confirmations
 

@@ -217,8 +217,8 @@ the fake claude in a test home.
 The Skills section of Settings works like the Live details section (see "Settings > Live details"
 in `live.md`): one state line, the buttons for that state, the steps before Install, a confirm
 before Remove, the reload note after a change and an error line for a failed action. Its rules and
-texts are in `SkillsNotice`. At the first start, the Setup dialog offers the same install as one of
-its steps ("The Setup dialog" in `live.md`).
+texts are in `SkillsNotice`. The Setup dialog has the skills as one of its rows, with the same
+install and a switch once they're installed ("The Setup dialog" in `live.md`).
 
 | State | The line |
 | --- | --- |

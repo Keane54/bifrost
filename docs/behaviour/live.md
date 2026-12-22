@@ -25,7 +25,7 @@ explains how and why.
 
 Further down, "Settings > Live details" covers what you see and press in Settings, "The warning
 dot" covers the small square on the Settings button when something needs attention, and "The
-Setup dialog" covers the steps at the first start. The last sections cover the clean-up that
+Setup dialog" covers the panel of the first start. The last sections cover the clean-up that
 comes with Live details: taking the old hook install out of Claude Code's settings file, and
 removing the files the old hooks left in `~/.bifrost`.
 
@@ -529,7 +529,7 @@ reader hears the same text as the button's hint. The dot shows when any of these
 - the old hook install is still in the settings;
 - the general version notice shows;
 - the plugin is installed, on or off, and Claude Code is too old for Live details. A plugin that
-  isn't installed doesn't count, because after Skip, Live details off is your choice.
+  isn't installed doesn't count, because leaving Live details out is your choice.
 
 The first read at the start can fail for a moment, so while the dot shows Bifrost reads the
 status again on a back-off (`LiveRetry`), and every read runs `claude plugin list`:
@@ -547,11 +547,13 @@ After the last step the dot stays until a focus read, a read of Settings or an a
 
 ## The Setup dialog
 
-The first time Bifrost starts, it asks whether you'd like Live details and the Bifrost skills, and
-it shows exactly what each one would change before anything happens. This is the Setup dialog,
-titled "Set up Bifrost". It's a box in the same dialog layer as the confirmations (`DialogHost`,
-see "The dialogs" in `actions.md`), 440 units wide, and its texts match the Electron app word for
-word. The rules are in `BifrostSettings/UI/SetupDialog.swift` and the box is in
+The first time Bifrost starts, it offers its three optional features in one panel: Live details,
+the Bifrost skills and Account usage. They used to be steps that came one after the other, and one
+panel shows the choices together, so you can see what's on offer and pick what you want (user
+decision, 2026-12-22). Nothing is on until you turn it on, and each row can show what it would
+change first. It's a box in the same dialog layer as the confirmations (`DialogHost`, see "The
+dialogs" in `actions.md`), 640 units wide. The rules and the texts are in
+`BifrostSettings/UI/SetupDialog.swift` and the box is in
 `BifrostWindows/UI/Actions/SetupDialogView.swift`.
 
 ### When it opens
@@ -570,36 +572,49 @@ doesn't ask for it.
 
 ### What it shows
 
-| View | What it shows | Buttons |
+The title is "Welcome to Bifrost" at the first start and "Get started with Bifrost" when you open
+the panel from Settings, and everything else is the same. Under it is "Make the most of Bifrost with
+these optional features. You can change them at any time in Settings.", then a row for each feature,
+and Done at the bottom.
+
+| Row | Its text | The part that opens |
 | --- | --- | --- |
-| Ask | "Live details lets Bifrost see each session as it happens: ... Bifrost makes these changes only if you turn it on:", the numbered Install steps of Live details, the version notes when they apply, the status problem with Try again when there is one, and the dim "Without Live details, ..." line | Skip, Turn on Live details |
-| Skills | "Bifrost skills give Claude tested steps for common jobs: ... Bifrost makes these changes only if you install them:", the two Install steps of the skills, and the dim "You can install the skills later in Settings > Skills. The Hand over button works without them." | Skip, Install skills |
-| Done | What you installed in this open of the dialog: "Live details: On. ..." and "Skills: On." (or the problem text of either), then the reload note | Done |
-| Installed | Only when you open it again from Settings with the plugin installed: the text about Live details, its state line, such as "Live details: Off.", and the dim "You can change this in Settings > Live details." | Done |
+| Live details | "See when Claude finishes or needs your attention, alongside live model, context usage and cost information." | What this changes: the numbered Install steps of Live details |
+| Bifrost skills | "Give Claude additional skills for reviewing pull requests, resolving comments, refining plans and handing over sessions." | What this changes: the two Install steps of the skills |
+| Account usage | "Track your Claude plan usage across all your devices, even when you have no active sessions.", with the dim line "Uses your existing Claude Code credentials from Keychain. macOS may ask for permission." always under it | How this works: what the token is used for, how often, and where the values come from when it's off |
 
-### How it moves on
+The control at the right of a row shows its state, so there's no "On." or "Off." beside it:
 
-- Turn on Live details installs the plugin exactly as Install in Settings does, with the same busy
-  state and the same reload note in the section, and then saves `setupDone`.
-- Skip at the first start saves `setupDone`, so the dialog doesn't come back at the next start.
-  If that save fails, the dialog still moves on, and it shows again at the next start. When
-  you've opened the dialog again from Settings, Skip moves on and saves nothing.
-- After the Live details step, the skills step comes next only while the skills plugin isn't
-  installed (`SkillsNotice.nextSetupPhase`). After that, the done view shows if you installed
-  anything in this open of the dialog, and otherwise the dialog closes.
-- A step that fails shows its reason in the dialog, just above the buttons, and keeps its buttons,
-  so you can try again or skip. The Settings section doesn't get that error. The reason stays
-  until the next step, Skip, Turn on Live details or Install skills, and Try again keeps it, as in
-  the Electron app.
-- The buttons of a step are greyed out while a plugin change of that part runs, wherever it
-  started. The skills buttons are also greyed out while Live details changes, because only one
-  plugin change runs at a time (`LiveModel.isBusy`), and Turn on Live details also waits until
-  the first status read has ended.
-- Esc and a click on the dimmed canvas do nothing. Only Skip and Done close the dialog.
+- Install, while the plugin isn't installed.
+- A switch, once it is. It turns the plugin on and off as the buttons in Settings do and never
+  removes it, because Settings has Remove for that. Account usage is a setting with nothing to
+  install, so it always has the switch.
+- Try again, when Bifrost can't read the state of the plugin.
+- A small spinner, while Bifrost reads that state for the first time or a change runs.
 
-The last row of Settings > General, Introduction, has a "Show introduction" button. Each press
-opens the dialog again, and the open changes no setting by itself. With the plugin installed it
-starts at the installed view, so it never offers an install that has already happened.
+The switches are the native ones, where Settings has check boxes, because a switch shows its state
+without a word beside it and takes the place of Install in the same column.
+
+### How it behaves
+
+- Each row stands alone. A change that fails shows its reason under its own row, and the section in
+  Settings doesn't get that error. It stays until you press that row's control again. The problem
+  of a plugin's status and the version notes of Live details show in the same place.
+- Only one plugin change runs at a time, wherever it started, so the other plugin's control is
+  greyed out until it ends. Account usage and Done always work.
+- "Sessions that run now get the change after /reload-plugins or a restart." shows once, beside
+  Done, after you've changed either plugin.
+- Done closes the panel and saves `setupDone`, whatever's on or off, so the panel doesn't come back
+  at the next start unless that save fails. A change that's still running carries on, as it does
+  when you close Settings.
+- Esc and a click on the dimmed canvas do nothing.
+- Nothing moves when a row changes state: the controls share a column of one size, and the top of
+  the box stays where it is, so an error or an open part only pushes down what's below it. With
+  everything closed the panel fits the smallest window. When it doesn't fit, the rows scroll,
+  with no scroll bar, and the title and Done stay in view.
+
+The last row of Settings > General, Introduction, has a "Show introduction" button that opens the
+same panel with everything as it is now. Opening it changes no setting.
 
 ## Live state is a hint, not an authority
 

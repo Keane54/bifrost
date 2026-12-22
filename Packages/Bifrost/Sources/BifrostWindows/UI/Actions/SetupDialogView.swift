@@ -1,75 +1,134 @@
-// The box of the Setup dialog (docs/behaviour/live.md, "The Setup dialog"): the title, the text
-// of the view, the changes of the step as a numbered list, the lines, the problem of the Live
-// details status with Try again, the dim note, the reason of the last failed step and the
-// buttons. SetupDialogModel gives what each view shows, and each button acts through it. The
-// texts can be selected. The dim note has the font of the dialog (13 units), and the reason has
-// the font of a reason line of a dialog (12 units, DialogNote).
+// The box of the Setup dialog (docs/behaviour/live.md, "The Setup dialog"): the title, the
+// introduction, a row for each feature, and Done with the reload note beside it.
+// SetupDialogModel gives what each row shows, and each control acts through it.
+//
+// Nothing moves when a row changes state. The controls share one column of a fixed size, the
+// reload note uses the free space beside Done, and the texts that come and go sit at the end of
+// their row. DialogLayer holds the top of the box still, so the box only grows downwards, and the
+// rows scroll once they no longer fit.
 import BifrostLive
 import BifrostLook
 import BifrostSettings
 import SwiftUI
 
 struct SetupDialogView: View {
+    // The size of the box in layout units. The reload note fits on one line at this width, so it
+    // moves nothing. The height is the one with everything closed, and DialogLayer centres the box
+    // by it. SetupDialogTests checks it against the box.
+    static let width = 640.0
+    static let restingHeight = 430.0
+
     let model: SetupDialogModel
+    let style: PanelStyle
+    // The height of the rows, so the box is no taller than they need.
+    @State private var rowsHeight = CGFloat.zero
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: style.points(12)) {
+            DialogTitle(text: model.mode.title, style: style)
+            Text(SetupRow.intro).fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(SetupRow.allCases, id: \.self) {
+                        SetupRowView(model: model, row: $0, style: style)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowsHeight = $0 }
+            }
+            // With a mouse, a scroll bar takes width from the rows and would move the controls
+            // when an error no longer fits, so the cut-off row is what shows there's more.
+            .scrollIndicators(.never)
+            .frame(maxHeight: rowsHeight)
+            HStack(spacing: style.points(12)) {
+                if model.needsReload {
+                    DialogNote(text: LiveTexts.reloadNote, style: style)
+                }
+                Spacer(minLength: 0)
+                Button("Done") { model.done() }
+                    .buttonStyle(DialogButtonStyle(style: style))
+            }
+        }
+        .accessibilityLabel(model.mode.title)
+    }
+}
+
+// A row: the name and the texts of the feature, and its control at the right.
+private struct SetupRowView: View {
+    let model: SetupDialogModel
+    let row: SetupRow
     let style: PanelStyle
 
     var body: some View {
-        let content = model.content
-        VStack(alignment: .leading, spacing: style.points(12)) {
-            DialogTitle(text: SetupDialogModel.title, style: style)
-            paragraph(content.intro)
-            if !content.steps.isEmpty {
-                steps(content.steps)
-            }
-            ForEach(Array(content.lines.enumerated()), id: \.offset) { _, line in
-                // The state line of the installed view has the strong text colour.
-                let strong = model.view == .installed
-                paragraph(line, color: (strong ? ThemeTokens.textStrong : ThemeTokens.text).color)
-            }
-            if let problem = content.problem {
-                HStack(alignment: .top, spacing: style.points(8)) {
-                    paragraph(problem).frame(maxWidth: .infinity, alignment: .leading)
-                    button(.retry)
+        HStack(alignment: .top, spacing: style.points(16)) {
+            VStack(alignment: .leading, spacing: style.points(4)) {
+                Text(row.name)
+                    .font(style.font(13, weight: .semibold))
+                    .foregroundStyle(ThemeTokens.textStrong.color)
+                DialogNote(text: row.about, style: style, dim: false)
+                if let secondary = row.secondary {
+                    DialogNote(text: secondary, style: style)
+                }
+                more
+                ForEach(model.notes(row), id: \.self) { note in
+                    DialogNote(text: note, style: style, dim: false).textSelection(.enabled)
                 }
             }
-            if let note = content.note {
-                paragraph(note, color: style.dim)
-            }
-            if let error = content.error {
-                DialogNote(text: error, style: style, dim: false)
-            }
-            HStack(spacing: style.points(8)) {
-                Spacer(minLength: 0)
-                ForEach(content.buttons, id: \.self) { button($0) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control.frame(width: style.points(72), height: style.points(24), alignment: .trailing)
+        }
+        .padding(.vertical, style.points(6))
+        .overlay(alignment: .top) { EdgeLineView(metrics: style.metrics) }
+        .accessibilityElement(children: .contain)
+    }
+
+    // The arrow points right while the details are closed and down while they're open.
+    @ViewBuilder
+    private var more: some View {
+        let open = model.opened.contains(row)
+        Button {
+            model.opened.formSymmetricDifference([row])
+        } label: {
+            HStack(spacing: style.points(4)) {
+                ButtonIcon(icon: .chevronRight, size: style.points(12))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Text(row.moreTitle).font(style.font(12))
             }
         }
-        .accessibilityLabel(SetupDialogModel.title)
-    }
-
-    private func paragraph(_ text: String, color: Color = ThemeTokens.text.color) -> some View {
-        Text(text)
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-    }
-
-    // The changes of the step, as a numbered list.
-    private func steps(_ steps: [String]) -> some View {
-        VStack(alignment: .leading, spacing: style.points(4)) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .firstTextBaseline, spacing: style.points(6)) {
-                    Text("\(index + 1).").monospacedDigit()
-                    Text(step).fixedSize(horizontal: false, vertical: true)
-                }
+        .buttonStyle(IconButtonStyle(style: style))
+        .accessibilityLabel("\(row.name): \(row.moreTitle)")
+        if open {
+            if row == .usage {
+                ForEach(model.details(row), id: \.self) { DialogNote(text: $0, style: style) }
+            } else {
+                StepList(steps: model.details(row), style: style)
+                    .font(style.font(12))
+                    .foregroundStyle(style.dim)
             }
         }
-        .textSelection(.enabled)
-        .padding(.leading, style.points(8))
     }
 
-    private func button(_ id: SetupButton) -> some View {
-        Button(id.label) { Task { await model.press(id) } }
-            .buttonStyle(DialogButtonStyle(style: style))
-            .disabled(model.isOff(id))
+    @ViewBuilder
+    private var control: some View {
+        let shown = model.control(row)
+        Group {
+            switch shown {
+            case .progress:
+                ProgressView().controlSize(.small).accessibilityLabel("\(row.name): in progress")
+            case .install, .retry:
+                Button(shown == .install ? "Install" : "Try again") { press(shown) }
+                    .buttonStyle(DialogButtonStyle(style: style))
+                    .accessibilityHint(row.name)
+            case .toggle(let on):
+                Toggle(row.name, isOn: Binding(get: { on }, set: { _ in press(shown) }))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+            }
+        }
+        .disabled(model.isOff(row))
+    }
+
+    private func press(_ control: SetupControl) {
+        Task { await model.press(control, row) }
     }
 }

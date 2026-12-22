@@ -14,8 +14,8 @@
 // - Esc cancels the dialog. A click on the backdrop closes Rename and New session, and does
 //   nothing for a confirmation. While a save runs, Rename stays open, and while the checks of a
 //   start run, New session stays open.
-// - Esc and a click on the backdrop do nothing for the Setup dialog: only its Skip and Done
-//   close it. Esc and a click on the backdrop close the release notes dialog.
+// - Esc and a click on the backdrop do nothing for the Setup dialog: only its Done closes it. Both
+//   close the release notes dialog.
 // - Esc cancels the install dialog even while it fetches, and a click on the backdrop closes it
 //   unless it's fetching.
 import AppKit
@@ -130,7 +130,7 @@ package final class DialogHost {
     }
 
     // Show the Setup dialog of the model. False when another dialog shows: then nothing opens.
-    // The dialog closes when its Skip or Done closes the model.
+    // The dialog closes when its Done closes the model.
     package func setup(_ model: SetupDialogModel) -> Bool {
         guard dialog == nil, !model.isClosed else { return false }
         model.onClose = { [weak self] in self?.close($0) }
@@ -390,10 +390,11 @@ package final class DialogHostRef {
     }
 }
 
-// The backdrop and the box of the dialog that shows: the background colour at 40 % over the
-// canvas, and the box in its centre. The box is 420 units wide (440 for New session and the
-// Setup dialog, 560 for the release notes), and 16 units narrower than the canvas on each side
-// when the canvas is narrow.
+// The backdrop and the box of the dialog that shows: the background colour at 40 % over the canvas,
+// and the box in its centre. The box is 420 units wide (440 for New session, 560 for the release
+// notes, 640 for the Setup dialog), and 16 units narrower than the canvas on each side when the
+// canvas is narrow. The top of the Setup dialog stays where it is while the box grows, down to 16
+// units above the bottom of the canvas.
 package struct DialogLayer: View {
     let ref: DialogHostRef
 
@@ -407,8 +408,18 @@ package struct DialogLayer: View {
                         .onTapGesture { host.backdropClick() }
                         .accessibilityHidden(true)
                     let room = proxy.size.width - style.points(32)
-                    box(dialog, style)
+                    let sized = box(dialog, style)
                         .frame(width: max(0, min(width(dialog, style), room)))
+                    if case .setup = dialog {
+                        let (height, edge) = (proxy.size.height, style.points(16))
+                        let resting = style.points(SetupDialogView.restingHeight)
+                        let top = max(edge, (height - resting) / 2)
+                        sized
+                            .frame(height: max(0, height - top - edge), alignment: .top)
+                            .padding(EdgeInsets(top: top, leading: 0, bottom: edge, trailing: 0))
+                    } else {
+                        sized
+                    }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 // Esc in a field of the dialog comes as the cancel action of SwiftUI.
@@ -444,8 +455,9 @@ package struct DialogLayer: View {
 
     private func width(_ dialog: DialogHost.Dialog, _ style: PanelStyle) -> CGFloat {
         switch dialog {
+        case .setup: style.points(SetupDialogView.width)
         case .releaseNotes: style.points(560)
-        case .newSession, .setup: style.points(440)
+        case .newSession: style.points(440)
         case .confirm, .rename, .installModule: style.points(420)
         }
     }

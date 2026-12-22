@@ -1,6 +1,6 @@
-// The Setup dialog (docs/behaviour/live.md, "The Setup dialog"): the steps at the first start
-// that turn on Live details and install the skills, and the introduction again from the
-// Introduction row of Settings > General.
+// The Setup dialog (docs/behaviour/live.md, "The Setup dialog"): one panel with a row for each
+// optional feature (Live details, the Bifrost skills and Account usage), which shows at the first
+// start and again from the Introduction row of Settings > General.
 //
 // - SetupDialog opens the dialog. At a start it opens one dialog when the rule of the start
 //   allows it (LiveRules.shouldShowSetup, after the first reads of the Live details status and of
@@ -8,11 +8,11 @@
 //   dialog does not open again by itself. Each request of the Introduction row opens a new
 //   dialog. An installed plugin, on or off, is already a choice, so then SetupDialog saves the
 //   choice and opens nothing.
-// - SetupDialogModel is one open of the dialog: its phase (ask, skills, done), what each view
-//   shows, the reason of the last failed step, and the buttons. Each step acts through the live
-//   model (LiveModel), so the sections of Settings show the same state. A failed step keeps its
-//   buttons, so the user can try again or skip.
-// - Only Skip and Done close the dialog. Esc and a click outside do nothing (DialogHost).
+// - SetupDialogModel is one open of the dialog: what each row shows, its control and its last
+//   error. The two plugins change through the live model (LiveModel) and account usage through
+//   the settings, so Settings shows the same state.
+// - Only Done closes the dialog, and it saves the end of the setup. A change that still runs goes
+//   on. Esc and a click outside do nothing (DialogHost).
 //
 // The shell shows each dialog in the dialog layer of the window (DialogHost.setup). With a test
 // home, the dialog does not open by itself unless the test asks (opensAtStart).
@@ -21,69 +21,105 @@ import BifrostLive
 import Observation
 import OSLog
 
-// What the user installed in one open of the Setup dialog.
-package struct SetupInstalled: Sendable, Equatable {
-    package var live = false
-    package var skills = false
+// first: the dialog of the first start. again: the dialog of the Introduction row.
+package enum SetupMode: Sendable {
+    case first, again
 
-    package init(live: Bool = false, skills: Bool = false) {
-        self.live = live
-        self.skills = skills
-    }
-}
-
-// A button of the Setup dialog. retry is the Try again button beside a problem of the Live
-// details status.
-package enum SetupButton: Sendable, Hashable {
-    case skip, turnOn, retry, skipSkills, installSkills, done
-
-    package var label: String {
+    package var title: String {
         switch self {
-        case .skip, .skipSkills: "Skip"
-        case .turnOn: "Turn on Live details"
-        case .retry: LiveActionID.retry.label
-        case .installSkills: "Install skills"
-        case .done: "Done"
+        case .first: "Welcome to Bifrost"
+        case .again: "Get started with Bifrost"
         }
     }
 }
 
-// What a view of the Setup dialog shows under the title, from the top to the buttons.
-package struct SetupContent: Sendable, Equatable {
-    // The text under the title.
-    package var intro: String
-    // The changes of the step, in the order that the step makes them. Empty in a view with no
-    // step.
-    package var steps: [String] = []
-    // The lines under the steps: the version notes of the ask view, the state line of the
-    // installed view, and the state lines and the reload note of the done view.
-    package var lines: [String] = []
-    // The problem of the Live details status, with Try again beside it, or nil.
-    package var problem: String?
-    // The dim note above the buttons, or nil.
-    package var note: String?
-    // The reason of the last failed step, or nil.
-    package var error: String?
-    // The buttons at the bottom, in their order.
-    package var buttons: [SetupButton]
+// A feature that the dialog offers, in the order of the rows, with its texts.
+package enum SetupRow: Sendable, CaseIterable {
+    case live, skills, usage
+
+    package static let intro =
+        "Make the most of Bifrost with these optional features. You can change them at any time "
+        + "in Settings."
+
+    // The plugin behind the row, or nil for account usage, which is a setting.
+    var part: LiveModel.Part? {
+        switch self {
+        case .live: .live
+        case .skills: .skills
+        case .usage: nil
+        }
+    }
+
+    package var name: String {
+        switch self {
+        case .live: "Live details"
+        case .skills: "Bifrost skills"
+        case .usage: "Account usage"
+        }
+    }
+
+    package var about: String {
+        switch self {
+        case .live:
+            "See when Claude finishes or needs your attention, alongside live model, context usage "
+                + "and cost information."
+        case .skills:
+            "Give Claude additional skills for reviewing pull requests, resolving comments, "
+                + "refining plans and handing over sessions."
+        case .usage:
+            "Track your Claude plan usage across all your devices, even when you have no active "
+                + "sessions."
+        }
+    }
+
+    // What the user should know before they turn the feature on, or nil. It always shows.
+    package var secondary: String? {
+        self == .usage
+            ? "Uses your existing Claude Code credentials from Keychain. macOS may ask for "
+                + "permission." : nil
+    }
+
+    // The title of the part of the row that opens and closes.
+    package var moreTitle: String {
+        self == .usage ? "How this works" : "What this changes"
+    }
+
+    static let usageDetails = [
+        "Bifrost uses your Claude Code access token to request usage information directly from "
+            + "Anthropic approximately every five minutes, and when you open the Usage HUD. Your "
+            + "credentials are never saved or logged by Bifrost.",
+        "Claude Code renews this token, so updates may pause if you haven't used it for a while.",
+        "When disabled, Bifrost uses the usage information reported by your sessions through Live "
+            + "details.",
+    ]
+}
+
+// The control at the right of a row.
+package enum SetupControl: Sendable, Hashable {
+    // Bifrost reads the state of the plugin, or a change of it runs.
+    case progress
+    case install
+    // Try again: Bifrost could not read the state of the plugin.
+    case retry
+    case toggle(on: Bool)
 }
 
 // One open of the Setup dialog.
 @MainActor
 @Observable
 package final class SetupDialogModel {
-    package static let title = "Set up Bifrost"
     private static let logger = Logger(bifrost: "setup")
 
     package let mode: SetupMode
-    package private(set) var phase = SetupPhase.ask
-    // The reason of the last failed step. It stays until the next step: Skip, Turn on or
-    // Install skills. Try again keeps it.
-    package private(set) var error: String?
-    package private(set) var installed = SetupInstalled()
-    // True after Skip or Done closed the dialog. A closed dialog does nothing.
+    // The reason of the last failed change of each row, until the next press in the row.
+    package private(set) var errors: [SetupRow: String] = [:]
+    // True after a good change of a plugin, which a session that runs gets after a reload.
+    package private(set) var needsReload = false
+    // The rows with their details open.
+    package var opened: Set<SetupRow> = []
+    // True after Done closed the dialog. A closed dialog does nothing.
     package private(set) var isClosed = false
-    // The save of the end of the setup that a press started last, or nil. A test waits for it.
+    // The save of the end of the setup that Done started, or nil. A test waits for it.
     @ObservationIgnored package private(set) var saving: Task<Void, Never>?
     // The dialog layer sets this when it shows the dialog. The close of the dialog calls it.
     @ObservationIgnored package var onClose: @MainActor (SetupDialogModel) -> Void = { _ in }
@@ -96,129 +132,93 @@ package final class SetupDialogModel {
         self.store = store
     }
 
-    // MARK: - What the dialog shows
+    // MARK: - What the rows show
 
-    package var view: SetupView { LiveRules.setupView(mode, phase, live.status) }
-
-    package var content: SetupContent {
-        switch view {
-        case .ask:
-            let status = live.status
-            let notes = [
-                LiveRules.claudeVersionNotice(live.version, failed: false),
-                LiveRules.liveVersionNote(status),
-            ]
-            var problem: String?
-            if case .problem(let message) = live.notice { problem = message }
-            return SetupContent(
-                intro: LiveTexts.setupIntro, steps: status.map(LiveRules.steps) ?? [],
-                lines: notes.compactMap(\.self), problem: problem, note: LiveTexts.withoutLive,
-                error: error, buttons: [.skip, .turnOn])
-        case .installed:
-            return SetupContent(
-                intro: LiveTexts.about, lines: [LiveRules.introStateLine(live.notice)],
-                note: LiveTexts.introChangeNote, buttons: [.done])
-        case .skills:
-            return SetupContent(
-                intro: SkillsNotice.setupIntro, steps: SkillsNotice.steps,
-                note: SkillsNotice.withoutSkills, error: error,
-                buttons: [.skipSkills, .installSkills])
-        case .done:
-            let skillsLine = live.skillsNotice.doneLine
-            let first = installed.live ? LiveRules.introStateLine(live.notice) : skillsLine
-            let second = installed.live && installed.skills ? [skillsLine] : []
-            return SetupContent(
-                intro: first, lines: second + [LiveTexts.reloadNote], buttons: [.done])
+    package func control(_ row: SetupRow) -> SetupControl {
+        guard let part = row.part else { return .toggle(on: store.settings.accountUsage) }
+        if live.state(part).busy { return .progress }
+        return switch part == .live ? live.status?.plugin : live.skillsStatus?.plugin {
+        case nil: .progress
+        case .unknown: .retry
+        case .notInstalled: .install
+        case .disabled: .toggle(on: false)
+        case .enabled: .toggle(on: true)
         }
     }
 
-    // True when the button is off. The buttons of a step are off while its part of the live
-    // model is busy, so one plugin change runs at a time. Turn on also waits for the first read
-    // of the status, as the Live details section shows no button until then.
-    package func isOff(_ button: SetupButton) -> Bool {
-        switch button {
-        case .skip, .retry: live.isBusy(.live)
-        case .turnOn: live.isBusy(.live) || live.status == nil
-        case .skipSkills, .installSkills: live.isBusy(.skills)
-        case .done: false
+    // True when the control of the row is off: one plugin change runs at a time, so each plugin
+    // waits for the other. Account usage never waits.
+    package func isOff(_ row: SetupRow) -> Bool {
+        row.part != nil && LiveModel.Part.allCases.contains { live.state($0).busy }
+    }
+
+    // The lines of the part that opens and closes: the changes that Install makes, in their
+    // order, or how account usage works.
+    package func details(_ row: SetupRow) -> [String] {
+        switch row {
+        case .live: LiveRules.steps(live.status)
+        case .skills: SkillsNotice.steps
+        case .usage: SetupRow.usageDetails
         }
+    }
+
+    // The lines under the row: the problem of its status and its version notes, then the reason
+    // of its last failed change.
+    package func notes(_ row: SetupRow) -> [String] {
+        var notes: [String?] = []
+        switch row {
+        case .live:
+            if case .problem(let message) = live.notice { notes.append(message) }
+            notes.append(LiveRules.claudeVersionNotice(live.version, failed: false))
+            notes.append(LiveRules.liveVersionNote(live.status))
+        case .skills:
+            if case .problem(let message) = live.skillsNotice { notes.append(message) }
+        case .usage: break
+        }
+        if let error = errors[row], !notes.contains(error) { notes.append(error) }
+        return notes.compactMap(\.self)
     }
 
     // MARK: - The presses
 
-    // A press of a button that shows and is on. The task of the caller ends with the step.
-    package func press(_ button: SetupButton) async {
-        guard !isClosed, shows(button), !isOff(button) else { return }
-        switch button {
-        case .skip:
-            // At the first start, Skip saves the choice. A failed save does not keep the dialog
-            // open, and the dialog then shows again at the next start.
-            if LiveRules.skipSavesChoice(mode) { saving = Self.saveDone(store) }
-            advance(from: .live)
-        case .turnOn:
-            await turnOn()
-        case .retry:
-            await live.press(.retry, .live, confirm: nil)
-        case .skipSkills:
-            advance(from: .skills)
-        case .installSkills:
-            await installSkills()
-        case .done:
-            // Done of the installed view ends the Live details step. Done of the done view
-            // closes the dialog.
-            if view == .installed { advance(from: .live) } else { close() }
+    // A press of the control that the row showed. The second click of a double click finds
+    // another control and does nothing, so it can't turn off what the first one installed. The
+    // task of the caller ends with the change.
+    package func press(_ pressed: SetupControl, _ row: SetupRow) async {
+        guard !isClosed, !isOff(row), control(row) == pressed else { return }
+        errors[row] = nil
+        switch (pressed, row.part) {
+        case (.toggle(let on), nil): await setAccountUsage(!on)
+        case (.toggle(let on), let part?): await change(row, part, on ? .disable : .enable)
+        case (.install, let part?): await change(row, part, .install)
+        case (.retry, let part?): await live.press(.retry, part, confirm: nil)
+        case (.progress, _), (_, nil): break
         }
     }
 
-    // A press that a task sends late, for example the second click of a double click, finds the
-    // button of an earlier view. Only the buttons of the view of now act.
-    private func shows(_ button: SetupButton) -> Bool {
-        let content = content
-        return button == .retry ? content.problem != nil : content.buttons.contains(button)
-    }
-
-    // Install Live details, then save the choice. A failure keeps the buttons and shows its
-    // reason.
-    private func turnOn() async {
-        error = nil
-        if let failure = await live.setupInstall(.live) {
-            if !isClosed { error = failure.message }
-            return
-        }
+    // Done saves the end of the setup, whatever is on, and closes the dialog. A failed save does
+    // not keep the dialog open, and the dialog then shows again at the next start.
+    package func done() {
         guard !isClosed else { return }
         saving = Self.saveDone(store)
-        installed.live = true
-        advance(from: .live)
-    }
-
-    // Install the skills. A failure keeps the buttons and shows its reason.
-    private func installSkills() async {
-        error = nil
-        if let failure = await live.setupInstall(.skills) {
-            if !isClosed { error = failure.message }
-            return
-        }
-        guard !isClosed else { return }
-        installed.skills = true
-        advance(from: .skills)
-    }
-
-    // The step after the Live details step or the skills step. The dialog stays open for the
-    // next step and for the done view.
-    private func advance(from step: SetupStep) {
-        error = nil
-        let now = (live: installed.live, skills: installed.skills)
-        switch SkillsNotice.nextSetupPhase(from: step, live.skillsStatus, installed: now) {
-        case .skills: phase = .skills
-        case .done: phase = .done
-        case .close: close()
-        }
-    }
-
-    private func close() {
-        guard !isClosed else { return }
         isClosed = true
         onClose(self)
+    }
+
+    private func change(_ row: SetupRow, _ part: LiveModel.Part, _ action: LiveAction) async {
+        if let failure = await live.runAction(action, part) {
+            errors[row] = failure.message
+        } else {
+            needsReload = true
+        }
+    }
+
+    private func setAccountUsage(_ on: Bool) async {
+        do throws(SettingsError) {
+            try await store.edit { $0.accountUsage = on }
+        } catch {
+            errors[.usage] = error.message
+        }
     }
 
     // Save the end of the setup (Settings.setupDone). A failed save goes to the log.

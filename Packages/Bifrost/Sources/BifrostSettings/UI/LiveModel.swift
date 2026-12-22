@@ -17,8 +17,8 @@
 // - The status reads go through the controls and take no lock. The actions go through run of
 //   the controls, and one action or busy read runs at a time in each section. An action that
 //   fails reads the status again, because it can change something before it fails, and then the
-//   section shows the text of the failure. An Install of the Setup dialog gives its failure to
-//   the dialog (setupInstall(_:)).
+//   section shows the text of the failure. An action of the Setup dialog gives its failure to
+//   the dialog (runAction(_:_:)).
 // - While a warning shows, LiveRetry reads the Live details status again on its back-off, and
 //   the version too when it is not good. A read of Live details with the busy state counts as a
 //   read for the back-off.
@@ -266,14 +266,6 @@ package final class LiveModel {
     package func install(_ part: Part) async {
         update(part) { $0.error = nil }
         if await run(part, .install) { update(part) { $0.showsSteps = false } }
-    }
-
-    // The Install of a step of the Setup dialog. It runs as the Install of the section, with the
-    // busy state and the reload note of the section, but the dialog shows the failure, so the
-    // section gets no error. The result is nil when the install worked, else the failure. With
-    // no claude, the failure is claudeNotFound.
-    package func setupInstall(_ part: Part) async -> PluginFailure? {
-        await runAction(.install, part)
     }
 
     // Run the action as the button of the section does, with no confirm: the Setup dialog and

@@ -5,6 +5,7 @@ import BifrostLook
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import BifrostLive
@@ -12,10 +13,10 @@ import Testing
 @testable import BifrostWindows
 
 // The Setup dialog (docs/behaviour/live.md, "The Setup dialog"): the open at a first start with
-// no plugin, the steps of Live details and of the skills, Skip, the introduction again from
-// Settings > General, the reason of a failed step, and Esc and a click outside that do nothing.
-// The controls are the real controls in a test home, with plugin commands that run no program
-// (LiveParts), and the dialog shows in a real dialog layer (DialogHost).
+// no plugin, the three rows with their controls, errors and notes, Done, the panel again from
+// Settings > General, and Esc and a click outside that do nothing. The controls are the real
+// controls in a test home, with plugin commands that run no program (LiveParts), and the dialog
+// shows in a real dialog layer (DialogHost).
 //
 // A test that checks that the dialog did not open by itself asks for the introduction after the
 // first reads. The dialog follows the state in order, so a dialog of the first start would show
@@ -24,7 +25,7 @@ import Testing
 @MainActor
 @Suite("the Setup dialog", .serialized, .testTimeLimit, .tags(.window))
 struct SetupDialogTests {
-    @Test func theDialogOpensAtTheFirstStartWithNoPlugin() async throws {
+    @Test func theDialogOpensAtTheFirstStartWithEverythingOff() async throws {
         let s = try await SetupParts()
         defer { s.finish() }
         // Before the first reads there is no status, so nothing opens.
@@ -32,28 +33,66 @@ struct SetupDialogTests {
         await s.live.attach()
         let model = try await s.shown()
         #expect(model.mode == .first)
-        #expect(model.view == .ask)
-        // The ask view lists each change before Bifrost makes it.
-        let content = model.content
-        #expect(content.intro == LiveTexts.setupIntro)
+        #expect(SetupRow.allCases.map(model.control) == [.install, .install, .toggle(on: false)])
+        for row in SetupRow.allCases {
+            #expect(!model.isOff(row))
+            #expect(model.notes(row) == [])
+        }
+        #expect(!model.needsReload)
+        #expect(s.live.livePlugins.writes == [])
+        #expect(s.live.skillsPlugins.writes == [])
+        #expect(!s.settings.store.settings.setupDone)
+    }
+
+    @Test func eachRowHasItsTexts() async throws {
+        #expect(SetupMode.first.title == "Welcome to Bifrost")
+        #expect(SetupMode.again.title == "Get started with Bifrost")
         #expect(
-            content.intro.hasSuffix(" Bifrost makes these changes only if you turn it on:"))
+            SetupRow.intro
+                == "Make the most of Bifrost with these optional features. You can change them at "
+                + "any time in Settings.")
         #expect(
-            content.steps == [
+            SetupRow.allCases.map(\.name) == ["Live details", "Bifrost skills", "Account usage"])
+        #expect(
+            SetupRow.allCases.map(\.about) == [
+                "See when Claude finishes or needs your attention, alongside live model, context "
+                    + "usage and cost information.",
+                "Give Claude additional skills for reviewing pull requests, resolving comments, "
+                    + "refining plans and handing over sessions.",
+                "Track your Claude plan usage across all your devices, even when you have no "
+                    + "active sessions.",
+            ])
+        #expect(
+            SetupRow.allCases.map(\.secondary) == [
+                nil, nil,
+                "Uses your existing Claude Code credentials from Keychain. macOS may ask for "
+                    + "permission.",
+            ])
+        #expect(
+            SetupRow.allCases.map(\.moreTitle) == [
+                "What this changes", "What this changes", "How this works",
+            ])
+        let s = try await SetupParts()
+        defer { s.finish() }
+        await s.live.attach()
+        let model = try await s.shown()
+        #expect(
+            model.details(.live) == [
                 "Copy the Live details plugin files to the folder ~/.bifrost/mod.",
                 #"Add that folder as the plugin marketplace "bifrost-local", then install the "#
                     + #"plugin "bifrost-live" for your user with claude plugin."#,
             ])
-        #expect(content.lines == [])
-        #expect(content.problem == nil)
-        #expect(content.note == LiveTexts.withoutLive)
-        #expect(content.error == nil)
-        #expect(content.buttons == [.skip, .turnOn])
-        #expect(content.buttons.map(\.label) == ["Skip", "Turn on Live details"])
-        #expect(SetupDialogModel.title == "Set up Bifrost")
-        #expect(!model.isOff(.turnOn))
-        #expect(s.live.livePlugins.writes == [])
-        #expect(!s.settings.store.settings.setupDone)
+        #expect(model.details(.skills) == SkillsNotice.steps)
+        #expect(
+            model.details(.usage) == [
+                "Bifrost uses your Claude Code access token to request usage information directly "
+                    + "from Anthropic approximately every five minutes, and when you open the "
+                    + "Usage HUD. Your credentials are never saved or logged by Bifrost.",
+                "Claude Code renews this token, so updates may pause if you haven't used it for a "
+                    + "while.",
+                "When disabled, Bifrost uses the usage information reported by your sessions "
+                    + "through Live details.",
+            ])
     }
 
     // The dialog opens by itself only at a first start with no saved choice, and with a test
@@ -73,88 +112,72 @@ struct SetupDialogTests {
         }
     }
 
-    // Turn on installs Live details and saves the choice. The skills step comes next, because
-    // the skills are not installed, and Install skills installs them. The done view then shows
-    // both states and the reload note, and Done closes the dialog.
-    @Test func turnOnInstallsThenOffersTheSkills() async throws {
+    // Install gives the row a switch that is on. The switch turns the plugin off and on again and
+    // never removes it. The reload note shows from the first good change.
+    @Test(arguments: [SetupRow.live, .skills])
+    func aPluginInstallsThenTurnsOffAndOn(row: SetupRow) async throws {
         let s = try await SetupParts()
         defer { s.finish() }
         await s.live.attach()
         let model = try await s.shown()
-        await model.press(.turnOn)
-        #expect(
-            s.live.livePlugins.writes == [
-                "marketplace add \(s.live.modFolder)", "install bifrost-live@bifrost-local",
-            ])
+        let (plugins, other) =
+            row == .live
+            ? (s.live.livePlugins, s.live.skillsPlugins)
+            : (s.live.skillsPlugins, s.live.livePlugins)
+        await model.press(.install, row)
+        #expect(model.control(row) == .toggle(on: true))
+        #expect(model.notes(row) == [])
+        #expect(model.needsReload)
+        await model.press(.toggle(on: true), row)
+        #expect(model.control(row) == .toggle(on: false))
+        await model.press(.toggle(on: false), row)
+        #expect(model.control(row) == .toggle(on: true))
+        let id = row == .live ? "bifrost-live@bifrost-local" : "bifrost@bifrost-skills"
+        #expect(plugins.writes.contains("install \(id)"))
+        #expect(plugins.writes.contains("disable \(id)"))
+        #expect(plugins.writes.contains("enable \(id)"))
+        #expect(!plugins.writes.contains { $0.hasPrefix("uninstall") })
+        #expect(other.writes == [])
+        #expect(!s.settings.store.settings.accountUsage)
+    }
+
+    // Account usage is the setting of Settings > General. It needs no reload.
+    @Test func accountUsageTurnsTheSettingOnAndOff() async throws {
+        let s = try await SetupParts()
+        defer { s.finish() }
+        await s.live.attach()
+        let model = try await s.shown()
+        await model.press(.toggle(on: false), .usage)
+        #expect(s.settings.store.settings.accountUsage)
+        #expect(model.control(.usage) == .toggle(on: true))
+        await model.press(.toggle(on: true), .usage)
+        #expect(!s.settings.store.settings.accountUsage)
+        #expect(model.control(.usage) == .toggle(on: false))
+        #expect(!model.needsReload)
+    }
+
+    // Done saves the end of the setup, also with everything off, and the dialog does not open
+    // again by itself.
+    @Test func doneSavesTheChoiceAndClosesTheDialog() async throws {
+        let s = try await SetupParts()
+        defer { s.finish() }
+        await s.live.attach()
+        let model = try await s.shown()
+        model.done()
         await model.saving?.value
-        #expect(s.settings.store.settings.setupDone)
-        #expect(model.installed == SetupInstalled(live: true, skills: false))
-        #expect(model.view == .skills)
-        let skills = model.content
-        #expect(skills.intro == SkillsNotice.setupIntro)
-        #expect(
-            skills.intro.hasSuffix(" Bifrost makes these changes only if you install them:"))
-        #expect(skills.steps == SkillsNotice.steps)
-        #expect(skills.note == SkillsNotice.withoutSkills)
-        #expect(skills.buttons == [.skipSkills, .installSkills])
-        #expect(skills.buttons.map(\.label) == ["Skip", "Install skills"])
-        #expect(s.live.skillsPlugins.writes == [])
-        // The Live details section shows the same state and the reload note.
-        #expect(LiveSection(model: s.settings.model).content.notes == [LiveTexts.reloadNote])
-        await model.press(.installSkills)
-        #expect(
-            s.live.skillsPlugins.writes == [
-                "marketplace add \(s.live.folder.appending(".bifrost/skills"))",
-                "install bifrost@bifrost-skills",
-            ])
-        #expect(model.view == .done)
-        let done = model.content
-        #expect(done.intro == "Live details: On. 0 sessions are sending live details.")
-        #expect(done.lines == ["Skills: On.", LiveTexts.reloadNote])
-        #expect(done.buttons == [.done])
-        await model.press(.done)
         #expect(model.isClosed)
         #expect(!s.host.isOpen)
-        // The dialog does not open again by itself.
+        #expect(s.settings.store.settings.setupDone)
+        #expect(!s.settings.store.settings.accountUsage)
+        // A closed dialog does nothing.
+        await model.press(.install, .live)
+        #expect(s.live.livePlugins.writes == [])
         s.settings.model.showIntroduction()
         #expect(try await s.shown().mode == .again)
     }
 
-    // At the first start, Skip saves the choice, so the dialog does not show at the next start.
-    // When the dialog opens again, Skip only closes it and saves nothing.
-    @Test func skipSavesTheChoiceOnlyAtTheFirstStart() async throws {
-        let s = try await SetupParts()
-        defer { s.finish() }
-        await s.live.attach()
-        let first = try await s.shown()
-        await first.press(.skip)
-        await first.saving?.value
-        #expect(s.settings.store.settings.setupDone)
-        // The skills are not installed, so their step comes next. Its Skip with nothing
-        // installed closes the dialog.
-        #expect(first.view == .skills)
-        await first.press(.skipSkills)
-        #expect(first.isClosed)
-        #expect(!s.host.isOpen)
-        #expect(s.live.livePlugins.writes == [])
-        #expect(s.live.skillsPlugins.writes == [])
-
-        try await s.settings.store.edit { $0.setupDone = false }
-        s.settings.model.showIntroduction()
-        let again = try await s.shown()
-        #expect(again.mode == .again)
-        #expect(again.view == .ask)
-        await again.press(.skip)
-        await again.press(.skipSkills)
-        #expect(again.isClosed)
-        #expect(again.saving == nil)
-        await s.settings.store.waitForWrites()
-        #expect(!s.settings.store.settings.setupDone)
-    }
-
     // An installed plugin, on or off, is already a choice: the start saves it with no dialog.
-    // Show introduction in Settings > General opens the dialog again with the state of the
-    // plugin and Done.
+    // Show introduction in Settings > General opens the same panel with the state as it is.
     @Test func showIntroductionOpensItAgainWithTheState() async throws {
         let s = try await SetupParts(
             live: FakePlugins(.live, installed: true, enabled: false),
@@ -167,16 +190,13 @@ struct SetupDialogTests {
         s.settings.model.showIntroduction()
         let model = try await s.shown()
         #expect(model.mode == .again)
-        #expect(model.view == .installed)
-        let content = model.content
-        #expect(content.intro == LiveTexts.about)
-        #expect(content.steps == [])
-        #expect(content.lines == ["Live details: Off."])
-        #expect(content.note == "You can change this in Settings > Live details.")
-        #expect(content.buttons == [.done])
-        // The skills are installed, so Done closes the dialog.
-        await model.press(.done)
-        #expect(model.isClosed)
+        #expect(model.control(.live) == .toggle(on: false))
+        guard case .toggle = model.control(.skills) else {
+            Issue.record("The installed skills have no switch.")
+            return
+        }
+        #expect(model.control(.usage) == .toggle(on: false))
+        model.done()
         #expect(!s.host.isOpen)
         #expect(s.live.livePlugins.writes == [])
         // A second request opens a new dialog.
@@ -184,8 +204,8 @@ struct SetupDialogTests {
         #expect(try await s.shown() !== model)
     }
 
-    // Esc and a click on the backdrop do nothing: only Skip and Done close the dialog. The
-    // dialog layer has the focus while it shows.
+    // Esc and a click on the backdrop do nothing: only Done closes the dialog. The dialog layer
+    // has the focus while it shows.
     @Test func escAndAClickOutsideDoNothing() async throws {
         let s = try await SetupParts()
         defer { s.finish() }
@@ -216,67 +236,62 @@ struct SetupDialogTests {
         s.host.backdropClick()
         #expect(s.host.isOpen)
         #expect(!model.isClosed)
-        #expect(model.view == .ask)
-        // Skip, then Skip of the skills step, closes it, and the focus goes back.
-        await model.press(.skip)
-        await model.press(.skipSkills)
+        // Done closes it, and the focus goes back.
+        model.done()
         #expect(!s.host.isOpen)
         #expect(window.firstResponder === other)
     }
 
-    // A failed step shows its reason in the dialog, not in the section, and keeps its buttons,
-    // so the user can try again or skip. A status that Bifrost cannot read shows its problem
-    // with Try again.
-    @Test func anErrorShowsInTheDialog() async throws {
+    // A failed change shows its reason under its own row, not in the section of Settings, and
+    // keeps the control, so the user can try again. The next press in the row clears the reason.
+    @Test func anErrorShowsUnderItsOwnRow() async throws {
         let plugins = FakePlugins(.live)
-        plugins.change {
-            $0.listFails = true
-            $0.failing = "install"
-        }
+        plugins.change { $0.failing = "install" }
         let skills = FakePlugins(.skills)
         skills.change { $0.failing = "install" }
         let s = try await SetupParts(live: plugins, skills: skills)
         defer { s.finish() }
         await s.live.attach()
         let model = try await s.shown()
-        #expect(model.view == .ask)
-        let problem = try #require(model.content.problem)
-        #expect(problem.contains("the list failed"))
-        #expect(model.content.steps == LiveRules.steps(try #require(s.live.model.status)))
-        plugins.change { $0.listFails = false }
-        await model.press(.retry)
-        #expect(model.content.problem == nil)
-        #expect(s.live.model.notice == .notInstalled)
-        // The box draws the reason under the note.
-        let style = PanelStyle(look: PanelLook())
-        let box = { fittingHeight(SetupDialogView(model: model, style: style)) }
-        let plain = box()
-
-        await model.press(.turnOn)
-        #expect(model.content.error == "boom")
-        #expect(box() > plain)
-        #expect(model.view == .ask)
-        #expect(model.content.buttons == [.skip, .turnOn])
-        #expect(model.installed == SetupInstalled())
-        #expect(model.saving == nil)
+        await model.press(.install, .live)
+        #expect(SetupRow.allCases.map(model.notes) == [["boom"], [], []])
+        #expect(model.control(.live) == .install)
+        #expect(!model.needsReload)
         #expect(LiveSection(model: s.settings.model).content.error == nil)
-        // A second try works, and the reason goes.
-        plugins.change { $0.failing = nil }
-        await model.press(.turnOn)
-        #expect(model.content.error == nil)
-        #expect(model.view == .skills)
-
-        await model.press(.installSkills)
-        #expect(model.content.error == "boom")
-        #expect(model.view == .skills)
+        await model.press(.install, .skills)
+        #expect(SetupRow.allCases.map(model.notes) == [["boom"], ["boom"], []])
         #expect(SkillsSection(model: s.settings.model).content.error == nil)
-        // Skip of the skills step goes on: Live details is installed, so the done view shows.
-        await model.press(.skipSkills)
-        #expect(model.view == .done)
-        #expect(model.content.error == nil)
-        #expect(
-            model.content.intro == "Live details: On. 0 sessions are sending live details.")
-        #expect(model.content.lines == [LiveTexts.reloadNote])
+        plugins.change { $0.failing = nil }
+        await model.press(.install, .live)
+        #expect(SetupRow.allCases.map(model.notes) == [[], ["boom"], []])
+        #expect(model.control(.live) == .toggle(on: true))
+    }
+
+    // A status that Bifrost can't read shows its problem with Try again, which reads it again.
+    @Test func aStateThatBifrostCannotReadGivesTryAgain() async throws {
+        let plugins = FakePlugins(.live)
+        plugins.change { $0.listFails = true }
+        let s = try await SetupParts(live: plugins)
+        defer { s.finish() }
+        await s.live.attach()
+        let model = try await s.shown()
+        #expect(model.control(.live) == .retry)
+        #expect(model.notes(.live).first?.contains("the list failed") == true)
+        #expect(model.control(.skills) == .install)
+        plugins.change { $0.listFails = false }
+        await model.press(.retry, .live)
+        #expect(model.control(.live) == .install)
+        #expect(model.notes(.live) == [])
+    }
+
+    // A Claude Code that is too old for Live details gives the note under that row only.
+    @Test func theVersionNoteShowsUnderLiveDetails() async throws {
+        let s = try await SetupParts()
+        defer { s.finish() }
+        s.live.liveVersion = "2.1.281"
+        await s.live.attach()
+        let model = try await s.shown()
+        #expect(SetupRow.allCases.map(model.notes) == [[LiveTexts.liveVersionNote], [], []])
     }
 
     // At the first start, a dialog that shows keeps the Setup dialog back until it closes.
@@ -300,91 +315,101 @@ struct SetupDialogTests {
         #expect(!s.setup.waitsForDialog)
     }
 
-    // A press of a button that is off, or of a button of an earlier view, does nothing. While
-    // Turn on runs, Skip and Turn on are off. A late press after the step finds the skills view
-    // and changes nothing. Done of the installed view, pressed two times, shows the skills step
-    // and does not close the dialog.
-    @Test func aBusyOrLatePressDoesNothing() async throws {
+    // While a plugin changes, its row shows the progress and the other plugin waits. Account
+    // usage and Done stay on, and the change goes on after Done. The second click of a double
+    // click on Install finds the switch and does not turn the plugin off.
+    @Test func onePluginChangeRunsAtATimeAndGoesOnAfterDone() async throws {
         let s = try await SetupParts()
         defer { s.finish() }
         await s.live.attach()
         let model = try await s.shown()
         let plugins = s.live.livePlugins
         plugins.hold(true)
-        let first = Task { await model.press(.turnOn) }
+        let first = Task { await model.press(.install, .live) }
         #expect(await plugins.gate.waitUntilHolding())
-        #expect(model.isOff(.turnOn))
-        #expect(model.isOff(.skip))
-        await model.press(.skip)
-        await model.press(.turnOn)
-        #expect(plugins.writes == [])
-        #expect(model.view == .ask)
-        #expect(model.saving == nil)
+        #expect(model.control(.live) == .progress)
+        #expect(model.control(.skills) == .install)
+        #expect(model.isOff(.live) && model.isOff(.skills) && !model.isOff(.usage))
+        await model.press(.install, .skills)
+        #expect(s.live.skillsPlugins.writes == [])
+        await model.press(.toggle(on: false), .usage)
+        #expect(s.settings.store.settings.accountUsage)
         plugins.hold(false)
         await first.value
-        #expect(model.view == .skills)
         let writes = plugins.writes
-        #expect(writes.count == 2)
-        await model.press(.turnOn)
-        await model.press(.skip)
-        #expect(model.view == .skills)
+        await model.press(.install, .live)
         #expect(plugins.writes == writes)
-        #expect(!model.isClosed)
+        #expect(model.control(.live) == .toggle(on: true))
 
-        // The again dialog with Live details installed and the skills not installed.
-        await model.press(.skipSkills)
-        #expect(model.view == .done)
-        await model.press(.done)
-        s.settings.model.showIntroduction()
-        let again = try await s.shown()
-        #expect(again.view == .installed)
-        await again.press(.done)
-        await again.press(.done)
-        #expect(again.view == .skills)
-        #expect(!again.isClosed)
-        #expect(s.host.isOpen)
+        let skills = s.live.skillsPlugins
+        skills.hold(true)
+        let second = Task { await model.press(.install, .skills) }
+        #expect(await skills.gate.waitUntilHolding())
+        #expect(model.isOff(.live))
+        model.done()
+        #expect(!s.host.isOpen)
+        skills.hold(false)
+        await second.value
+        #expect(s.live.model.skillsStatus?.plugin == .enabled)
     }
 
-    // An again dialog that opens before the first reads offers Skip, and Turn on waits for the
-    // status.
-    @Test func turnOnWaitsForTheFirstRead() async throws {
+    // A dialog that opens before the first reads shows the progress of the two plugins.
+    @Test func thePluginsWaitForTheFirstRead() async throws {
         let s = try await SetupParts()
         defer { s.finish() }
         s.settings.model.showIntroduction()
         let model = try await s.shown()
-        #expect(model.mode == .again)
-        #expect(model.view == .ask)
-        #expect(model.content.steps == [])
-        #expect(model.isOff(.turnOn))
-        #expect(!model.isOff(.skip))
-        await model.press(.turnOn)
+        #expect(
+            SetupRow.allCases.map(model.control) == [.progress, .progress, .toggle(on: false)])
+        await model.press(.install, .live)
         #expect(s.live.livePlugins.writes == [])
         await s.live.attach()
-        #expect(!model.isOff(.turnOn))
+        #expect(SetupRow.allCases.map(model.control) == [.install, .install, .toggle(on: false)])
     }
 
-    // With no claude there is no control: the first-start dialog shows "claude was not found.",
-    // Turn on fails with that text in the dialog only, and Skip closes the dialog.
-    @Test func withNoClaudeTheDialogShowsClaudeNotFound() async throws {
+    // With no claude there is no control: both plugin rows say so with Try again, account usage
+    // stays usable, and Done closes the dialog.
+    @Test func withNoClaudeThePluginRowsSayClaudeNotFound() async throws {
         let s = try await SetupParts()
         defer { s.finish() }
         s.live.model.attach(nil)
         let model = try await s.shown()
         #expect(model.mode == .first)
-        #expect(model.view == .ask)
-        #expect(model.content.problem == "claude was not found.")
-        await model.press(.turnOn)
-        #expect(model.content.error == "claude was not found.")
-        #expect(LiveSection(model: s.settings.model).content.error == nil)
-        #expect(model.saving == nil)
-        // Try again keeps the reason, and the next step ends it.
-        await model.press(.retry)
-        #expect(model.content.error == "claude was not found.")
-        await model.press(.skip)
-        #expect(model.isClosed)
-        #expect(!s.host.isOpen)
+        for row in [SetupRow.live, .skills] {
+            #expect(model.control(row) == .retry)
+            #expect(model.notes(row).first == "claude was not found.")
+        }
+        await model.press(.retry, .live)
+        #expect(model.control(.live) == .retry)
+        #expect(!model.isOff(.usage))
+        model.done()
         await model.saving?.value
         #expect(s.settings.store.settings.setupDone)
+    }
+
+    // The box fits the smallest window with everything closed, at the height that the dialog
+    // layer centres it by. An error makes it taller by its own line only.
+    @Test func theBoxFitsTheSmallestWindow() async throws {
+        let plugins = FakePlugins(.live)
+        plugins.change { $0.failing = "install" }
+        let s = try await SetupParts(live: plugins)
+        defer { s.finish() }
+        await s.live.attach()
+        let model = try await s.shown()
+        let resting = s.boxHeight()
+        #expect(abs(resting - SetupDialogView.restingHeight) <= 8, "\(resting)")
+        let smallest = NSWindow.contentRect(
+            forFrameRect: NSRect(
+                x: 0, y: 0, width: WindowPlacement.minWidth, height: WindowPlacement.minHeight),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable])
+        #expect(resting <= smallest.height - 32)
+        #expect(SetupDialogView.width <= smallest.width - SideBarView.width - 32)
+        // The reload note shows beside Done and moves nothing.
+        await model.press(.install, .skills)
+        #expect(model.needsReload)
+        #expect(s.boxHeight() == resting)
+        await model.press(.install, .live)
+        #expect(s.boxHeight() > resting)
     }
 }
 
@@ -417,6 +442,20 @@ private final class SetupParts {
         }
         guard case .setup(let model) = host.dialog else { throw SetupPartsError.noDialog }
         return model
+    }
+
+    // The height of the box as the dialog layer draws it, in a canvas with room for all of it.
+    func boxHeight() -> CGFloat {
+        guard case .setup(let model) = host.dialog else { return 0 }
+        UITestApp.prepare()
+        let style = PanelStyle(look: PanelLook())
+        let view = SetupDialogView(model: model, style: style)
+            .font(style.font(13))
+            .frame(width: style.points(SetupDialogView.width - 32))
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(x: 0, y: 0, width: 800, height: 2000)
+        hosting.layoutSubtreeIfNeeded()
+        return hosting.fittingSize.height + style.points(32)
     }
 
     func finish() {

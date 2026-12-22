@@ -141,7 +141,7 @@ struct AccountPollerTests {
         #expect(AccountPoller.hudGap == .seconds(60))
         #expect(AccountPoller.rateLimitWait == .seconds(900))
         #expect(AccountPoller.requestTimeout == .seconds(10))
-        #expect(AccountPoller.deadline == .seconds(25))
+        #expect(AccountPoller.deadline == .seconds(145))
     }
 
     @Test func aStartPollsAtOnceAndSetsTheValues() async {
@@ -214,6 +214,32 @@ struct AccountPollerTests {
         #expect(fixture.poller.value == usage(percent: 37))
         #expect(fixture.poller.lastResult == .noData)
         #expect(fixture.log.values == [.noToken])
+    }
+
+    // A refused Keychain read, or a question that nobody answered, ends the polling, so macOS
+    // doesn't ask again every 5 minutes or when the HUD opens. A stop and a start read again.
+    @Test(arguments: [ExecEnd.exited(51), .exited(128), .timedOut])
+    func aReadThatIsNotAllowedStopsTheReadsUntilTheNextStart(end: ExecEnd) async {
+        let fixture = PollerFixture([ok(37), ok(41)])
+        await fixture.start()
+        fixture.keychain.set(ExecResult(end))
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.value == usage(percent: 37))
+        #expect(fixture.poller.lastResult == .noData)
+        #expect(fixture.log.values == [.notAllowed])
+        await fixture.clock.waitUntilNoSleepers()
+        fixture.clock.advance(by: .seconds(3600))
+        fixture.poller.hudOpened()
+        fixture.poller.start()
+        #expect(fixture.poller.pollTask == nil)
+        #expect(fixture.keychain.readCount == 2)
+        fixture.poller.stop()
+        #expect(fixture.poller.value == nil)
+        fixture.keychain.set(goodKeychain)
+        await fixture.start()
+        #expect(fixture.keychain.readCount == 3)
+        #expect(fixture.poller.value == usage(percent: 41))
+        #expect(await fixture.nextTimer() == .seconds(4200))
     }
 
     @Test(arguments: [401, 403])
@@ -330,13 +356,13 @@ struct AccountPollerTests {
         await gate.waitUntilHolding(1)
         let request = fixture.poller.requestTask
         await fixture.clock.waitForSleepers(exactly: 1)
-        #expect(fixture.clock.nextDeadline?.offset == .seconds(325))
-        fixture.clock.advance(by: .seconds(25))
+        #expect(fixture.clock.nextDeadline?.offset == .seconds(445))
+        fixture.clock.advance(by: .seconds(145))
         await poll?.value
         #expect(fixture.poller.lastResult == .failed)
         #expect(fixture.poller.value == usage(percent: 37))
         #expect(fixture.log.values == [.pastDeadline])
-        #expect(await fixture.nextTimer() == .seconds(625))
+        #expect(await fixture.nextTimer() == .seconds(745))
         // The answer after the deadline changes nothing.
         gate.open()
         _ = await request?.value

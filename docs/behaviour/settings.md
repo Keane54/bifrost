@@ -83,7 +83,7 @@ it appears.
 | 5 | macOS notification | A check box |
 | 6 | Sound for a red box | A check box |
 | 7 | Start at login | A check box |
-| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." |
+| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog |
 | 9 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
 | 10 | Snap distance | Pixels from 0 to 32 |
 | 11 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |

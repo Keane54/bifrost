@@ -7,6 +7,9 @@ import OSLog
 package enum AccountUsageEvent: Sendable, Hashable {
     // The Keychain read gave no token: no login, an expired token or another shape.
     case noToken
+    // The user refused the Keychain read, or nobody answered the question of macOS. The poller
+    // reads nothing more until its next start.
+    case notAllowed
     // 401 or 403: the login has expired. Claude Code refreshes the token itself.
     case loginRefused(status: Int)
     // 429: the poller waits 15 minutes.
@@ -25,7 +28,7 @@ package enum AccountUsageEvent: Sendable, Hashable {
     // The result of the poll for the health log.
     package var result: PollResult {
         switch self {
-        case .noToken, .loginRefused, .rateLimited: .noData
+        case .noToken, .notAllowed, .loginRefused, .rateLimited: .noData
         case .badStatus, .fetchFailed, .readFailed, .badAnswer, .pastDeadline: .failed
         }
     }
@@ -34,7 +37,9 @@ package enum AccountUsageEvent: Sendable, Hashable {
     package var clearsValues: Bool {
         switch self {
         case .loginRefused, .badAnswer: true
-        case .noToken, .rateLimited, .badStatus, .fetchFailed, .readFailed, .pastDeadline: false
+        case .noToken, .notAllowed, .rateLimited, .badStatus, .fetchFailed, .readFailed,
+            .pastDeadline:
+            false
         }
     }
 
@@ -42,6 +47,9 @@ package enum AccountUsageEvent: Sendable, Hashable {
     package var message: String {
         switch self {
         case .noToken: "Account usage: no token, so no request."
+        case .notAllowed:
+            "Account usage: macOS didn't allow the Keychain read. The next read is after a "
+                + "restart, or when the setting is turned on again."
         case .loginRefused(let status):
             "Account usage: the login has expired (status \(status)). The next poll tries again."
         case .rateLimited: "Account usage: rate limited (status 429). The next poll is in 15 min."
@@ -72,7 +80,7 @@ package struct SystemAccountUsageLog: AccountUsageLog {
         // No login is a normal state, so it does not show in the default log.
         case .noToken:
             log.info("\(event.message, privacy: .public)")
-        case .loginRefused, .rateLimited:
+        case .notAllowed, .loginRefused, .rateLimited:
             log.notice("\(event.message, privacy: .public)")
         case .badStatus, .fetchFailed, .readFailed, .badAnswer, .pastDeadline:
             log.error("\(event.message, privacy: .public)")
