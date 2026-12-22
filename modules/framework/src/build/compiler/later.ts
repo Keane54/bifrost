@@ -190,8 +190,8 @@ function blockName(checker: Checker, type: Type, sdk: SdkTypes): string | undefi
   const symbol = type.getSymbol()
   if (symbol?.name !== 'Block' || !type.isTypeReference()) return undefined
   if (!symbol.declarations.every(sdk.holds)) return undefined
-  const [name] = checker.getTypeArguments(type)
-  return name?.isStringLiteralType() === true ? name.value : undefined
+  // The other argument is the block's props, which are never a string.
+  return checker.getTypeArguments(type).find(each => each.isStringLiteralType())?.value
 }
 
 // The types a union or an intersection is made of, or the type on its own.
