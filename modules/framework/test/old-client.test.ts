@@ -198,7 +198,7 @@ test('aCompiledModuleTakesACodeFromAfterItWasBuilt', async () => {
       code: 'channel-not-readable',
       callError: true,
       name: 'BifrostCallError',
-      message: "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public.",
+      message: 'This channel is no longer accessible.',
     },
   )
   assert.equal(said.at(-1).step, 'done')

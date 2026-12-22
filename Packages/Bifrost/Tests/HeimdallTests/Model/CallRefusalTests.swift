@@ -54,7 +54,7 @@ struct CallRefusalTests {
             ),
             (
                 .channelNotReadable, "channel-not-readable",
-                "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public."
+                "This channel is no longer accessible."
             ),
         ]
         #expect(CallRefusal.allCases == rows.map { $0.0 })

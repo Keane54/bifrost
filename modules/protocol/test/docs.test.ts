@@ -92,8 +92,7 @@ const todaysRefusals = [
   "| `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings " +
     '> Modules. |',
   "| `channel-not-chosen` | The user hasn't chosen this channel for this module. |",
-  "| `channel-not-readable` | Bifrost can't read this channel, as it's gone or Slack doesn't say " +
-    "it's public. (since slack 4) |",
+  '| `channel-not-readable` | This channel is no longer accessible. (since slack 4) |',
   '| `not-available-yet` | If Bifrost lacks the call, the hook reports this error without ' +
     'sending a request. |',
 ]

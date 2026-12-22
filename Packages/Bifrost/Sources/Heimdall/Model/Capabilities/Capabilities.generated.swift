@@ -150,8 +150,7 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
         case .slackNotConnected:
             "Slack isn't connected, so ask the user to connect it in Settings > Modules."
         case .channelNotChosen: "The user hasn't chosen this channel for this module."
-        case .channelNotReadable:
-            "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public."
+        case .channelNotReadable: "This channel is no longer accessible."
         }
     }
 }

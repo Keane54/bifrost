@@ -1085,7 +1085,7 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `no-sample-data` | sample-data.json has no answer for this call. |
 | `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings > Modules. |
 | `channel-not-chosen` | The user hasn't chosen this channel for this module. |
-| `channel-not-readable` | Bifrost can't read this channel, as it's gone or Slack doesn't say it's public. (since slack 4) |
+| `channel-not-readable` | This channel is no longer accessible. (since slack 4) |
 
 <!-- /generated:refusals -->
 

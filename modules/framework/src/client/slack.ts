@@ -90,8 +90,8 @@ type PageState = { channel: string | null; page: SlackPage | null } & CallState
  *
  * `slack-not-connected` means the user has to connect Slack in Settings > Modules,
  * `channel-not-chosen` that they haven't ticked this channel, and `channel-not-readable` that it's
- * gone or not public. Those and `not-allowed` clear the page, as does any change to what the module
- * can read. Any other refusal keeps it, and after `call-failed` nothing is read again until
+ * no longer accessible. Those and `not-allowed` clear the page, as does any change to what the
+ * module can read. Any other refusal keeps it, and after `call-failed` nothing is read again until
  * Refresh, `reload()` or another channel, so offer a retry.
  *
  * A message's `text` is in Slack's own markup, so draw it through `slackText`, and its `user` is an

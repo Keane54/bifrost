@@ -1048,7 +1048,7 @@
       "from": "slack",
       "since": 4,
       "message": [
-        "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public."
+        "This channel is no longer accessible."
       ]
     }
   },

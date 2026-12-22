@@ -3233,10 +3233,7 @@ test('aCallWithOptionsComesBackWithItsOwnRefusal', async () => {
       "Slack isn't connected, so ask the user to connect it in Settings > Modules.",
     ],
     ['channel-not-chosen', "The user hasn't chosen this channel for this module."],
-    [
-      'channel-not-readable',
-      "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public.",
-    ],
+    ['channel-not-readable', 'This channel is no longer accessible.'],
   ]
   for (const [code, message] of refusals) {
     const calls = stand(() => {
