@@ -15,19 +15,9 @@ import { join, relative, sep } from 'node:path'
 
 import type { Problem } from './check.ts'
 import { SpecError } from './check.ts'
+import { coreNarrowing, entryNarrowing, openedEnums, uiGrowth } from './compare.ts'
 import type { CoreEntry, Lock, LockEntry } from './lock.ts'
-import {
-  contractSha,
-  coreNarrowing,
-  coreSha,
-  entryNarrowing,
-  openedEnums,
-  readCoreEntry,
-  readEntry,
-  readLock,
-  sameEntry,
-  uiGrowth,
-} from './lock.ts'
+import { contractSha, coreSha, readCoreEntry, readEntry, readLock, sameEntry } from './lock.ts'
 import type { Releases } from './releases.ts'
 import { uiCanGrow } from './ui.ts'
 

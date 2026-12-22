@@ -12,32 +12,34 @@
 // review, as is a change to a policy that was already there and an arg that skips a permission's
 // target. No revision comes from a release's version.
 
+import {
+  changes,
+  coreChanges,
+  coreNarrowing,
+  entryNarrowing,
+  manifestCapsMoved,
+  openedEnums,
+  policyChanges,
+  skippedTargets,
+  uiGrowth,
+  widerCalls,
+} from './compare.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import {
   capabilityItems,
-  changes,
   contractSha,
-  coreChanges,
   coreFingerprint,
   coreItems,
-  coreNarrowing,
   coreSurface,
   emptyCoreIntroduced,
   emptyIntroduced,
-  entryNarrowing,
   generatedBy,
   historyOf,
   itemText,
   lockVersion,
-  manifestCapsMoved,
-  openedEnums,
   policy,
-  policyChanges,
   revisionOf,
-  skippedTargets,
   surface,
-  uiGrowth,
-  widerCalls,
 } from './lock.ts'
 import { capabilityModel } from './model.ts'
 import type { Released, Shipped } from './released.ts'

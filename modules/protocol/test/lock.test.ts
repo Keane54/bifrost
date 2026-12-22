@@ -23,15 +23,9 @@ import { join, relative } from 'node:path'
 import { afterAll, describe, test } from 'vitest'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
+import { limitText } from '../src/compare.ts'
 import type { Lock } from '../src/lock.ts'
-import {
-  coreFingerprint,
-  fingerprint,
-  limitText,
-  lockText,
-  readLock,
-  surface,
-} from '../src/lock.ts'
+import { coreFingerprint, fingerprint, lockText, readLock, surface } from '../src/lock.ts'
 import { OutputError } from '../src/outputs.ts'
 import type { EntryPlan } from '../src/plan.ts'
 import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
