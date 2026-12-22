@@ -447,6 +447,8 @@ package final class ReviewsParts {
         }
     }
 
+    // Clone the repositories of the poll and read their trust (RepoSetup.run), after the run
+    // before it.
     private func runSetup(_ answer: PollAnswer) {
         guard let setup else { return }
         let ignore = config?.ignore ?? []
