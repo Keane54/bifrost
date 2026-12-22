@@ -1,15 +1,21 @@
-// The TypeScript the module compiler needs, checked before the adapter loads it. The framework
-// takes TypeScript as a peer, so an installed framework finds the module's own copy, and a module
-// without one, or with one too old or too new for the compiler's API, gets a reason it can act on
-// rather than a module-not-found error from deep inside the build tools.
+// The tools a build needs and the React a module does, each held to the framework's peer pin. The
+// framework takes all three as peers, so an installed framework finds the module's own copies, and
+// pnpm only warns about one that doesn't match. TypeScript is checked before the adapter loads it
+// and Vite before the bundle step does, and React once the bundle says which copy it read. A
+// module without one of the tools, or with one too old or too new, gets a reason it can act on
+// rather than a failure from deep inside the build, or a build that draws nothing.
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, findPackageJSON } from 'node:module'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { ModuleCompilerError } from './requirements.ts'
 
-// The framework's peer pin, which test/module-compiler.test.ts holds to its package.json.
+// The framework's peer pins, which test/module-compiler.test.ts and test/toolchain.test.ts hold to
+// its package.json.
 export const requiredTypeScript = '7.1.2'
+export const requiredReact = '19.3.1'
+export const requiredVite = '8.4.4'
 
 // A version as [major, minor, patch, prerelease], where a release sorts after its prereleases.
 function parsed(version: string): [number, number, number, string] | undefined {
@@ -18,11 +24,11 @@ function parsed(version: string): [number, number, number, string] | undefined {
   return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ?? '']
 }
 
-// The same major and minor as the pin, as the compiler's API can change between minors, and no
-// older than the pin.
-export function isCompatible(version: string): boolean {
+// The same major and minor as the pin, as the compiler's API, the bundler's plugins and what the
+// renderer asks of React can change between minors, and no older than the pin.
+export function isCompatible(version: string, pin = requiredTypeScript): boolean {
   const found = parsed(version)
-  const needed = parsed(requiredTypeScript)
+  const needed = parsed(pin)
   if (found === undefined || needed === undefined) return false
   if (found[0] !== needed[0] || found[1] !== needed[1]) return false
   if (found[2] !== needed[2]) return found[2] > needed[2]
@@ -37,15 +43,48 @@ export function isCompatible(version: string): boolean {
 export function checkTypeScript(folder: string): string {
   const fix = `Run pnpm add -D typescript@${requiredTypeScript}.`
   const needs = `The module compiler needs TypeScript ${requiredTypeScript}`
-  let manifest: string
+  const find = (from: string) => createRequire(from).resolve('typescript/package.json')
+  return checkInstalled(folder, find, requiredTypeScript, needs, fix)
+}
+
+// The same for Vite, whose private behaviour some of the build's guards rest on, so another one
+// could let through what they refuse and say nothing.
+export function checkVite(folder: string): string {
+  const fix = `Run pnpm add -D vite@${requiredVite}.`
+  // Found as an import finds it, which is how it's loaded. require also looks in NODE_PATH, which
+  // pnpm sets for the tools it runs, and could name a copy that isn't the one that loads.
+  const find = (from: string) => findPackageJSON('vite', pathToFileURL(from))
+  return checkInstalled(folder, find, requiredVite, `The build needs Vite ${requiredVite}`, fix)
+}
+
+function checkInstalled(
+  folder: string,
+  find: (from: string) => string | undefined,
+  pin: string,
+  needs: string,
+  fix: string,
+): string {
+  let manifest: string | undefined
   try {
-    manifest = createRequire(join(folder, 'index.js')).resolve('typescript/package.json')
-  } catch {
+    manifest = find(join(folder, 'index.js'))
+  } catch {}
+  if (manifest === undefined) {
     throw new ModuleCompilerError(`${needs}, which isn't installed. ${fix}`, { toolchain: true })
   }
   const version = String(JSON.parse(readFileSync(manifest, 'utf8')).version)
-  if (!isCompatible(version)) {
+  if (!isCompatible(version, pin)) {
     throw new ModuleCompilerError(`${needs}, not ${version}. ${fix}`, { toolchain: true })
   }
   return version
+}
+
+// Throws when the React a bundle read isn't one the renderer works with. The bundle says which it
+// was, so nothing looks for it twice, and a module that has no React has nothing to check.
+export function checkReact(version: string | null): void {
+  if (version !== null && isCompatible(version, requiredReact)) return
+  throw new ModuleCompilerError(
+    `A module needs React ${requiredReact}, not ${version ?? 'one with no version'}. ` +
+      `Run pnpm add react@${requiredReact}.`,
+    { toolchain: true },
+  )
 }

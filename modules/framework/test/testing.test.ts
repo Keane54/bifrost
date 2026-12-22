@@ -1550,6 +1550,35 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   assert.throws(() => inventoryAt({ slack: newest + 1 }), { message })
 })
 
+// A module that throws as it loads draws nothing, and an empty tree on its own never said why.
+test('anErrorTheModuleDidntCatchSaysWhatItWas', async () => {
+  const run = runModule("process.env.DEBUG; console.log('never')", { manifest })
+  await run.settle()
+  const uncaught = 'Uncaught ReferenceError: process is not defined'
+  assert.deepEqual(run.errors, [uncaught])
+  assert.throws(() => run.find('Panel'), {
+    message: `There's no Panel on screen. The module has an error it didn't catch: ${uncaught}`,
+  })
+
+  const code = await bundle(`
+    import { createElement } from 'react'
+    import { Panel, render } from '../src/index.ts'
+    const Broken = () => { throw new Error('No rows') }
+    render(createElement(Panel, { id: 'main' }, createElement(Broken)))
+  `)
+  const drawn = runModule(code, { manifest })
+  await drawn.settle()
+  assert.equal(drawn.errors.length, 1)
+  assert.match(drawn.errors[0] ?? '', /^Uncaught render error.*No rows/)
+
+  const fine = runModule("console.log('fine')", { manifest })
+  await fine.settle()
+  assert.deepEqual(fine.errors, [])
+  assert.throws(() => fine.find('Text', 'Hi'), {
+    message: 'There\'s no Text holding "Hi" on screen',
+  })
+})
+
 // The Bifrost a run plays answers only what its inventory lists. Its router reads the name first,
 // so a call it hasn't got is unknown-call before its permission is looked at, and an arg key it
 // doesn't list for the call is bad-input. A listed call the framework doesn't know goes to the

@@ -139,6 +139,12 @@ export interface ModuleRun {
   // why: the Event log line for what Bifrost lacks that the module needs, or the text a Bifrost
   // from before the inventory turns the manifest down with.
   readonly logs: readonly string[]
+  /**
+   * The lines of `logs` for errors the module didn't catch, a render's included, such as
+   * `Uncaught ReferenceError: process is not defined`. A module that has one may draw nothing, so
+   * check it's empty before you look at the tree.
+   */
+  readonly errors: readonly string[]
   // Why Heimdall would refuse a batch, in plain words. Bifrost pauses a module at its first
   // refused batch, so the run stops there too: later batches aren't checked, the tree stays as it
   // was, and press, edit and signal throw. They throw for a module that never started too, and
@@ -228,6 +234,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     logs.push(text)
     activity += 1
   }
+  // The host's own handler, the prelude and the renderer all start one the same way.
+  const uncaught = () => logs.filter(line => line.startsWith('Uncaught '))
   const chosen = options.slackChannels === undefined ? undefined : [...options.slackChannels]
   const context: AnswerContext = {
     log,
@@ -445,6 +453,9 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     batches,
     calls,
     logs,
+    get errors() {
+      return uncaught()
+    },
     refusals,
     tree,
     find(type, match) {
@@ -454,7 +465,9 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
       const found = first(tree(), wanted)
       if (found !== null) return found
       const holding = match === undefined ? '' : ` holding ${JSON.stringify(match)}`
-      throw new Error(`There's no ${type}${holding} on screen`)
+      const [error] = uncaught()
+      const why = error === undefined ? '' : `. The module has an error it didn't catch: ${error}`
+      throw new Error(`There's no ${type}${holding} on screen${why}`)
     },
     press(node, prop = 'onPress', value = null) {
       running()

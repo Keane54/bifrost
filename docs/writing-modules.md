@@ -295,8 +295,19 @@ apart from what Vite replaces as it builds: `import.meta.env`, where `MODE` read
 machine that builds it has in its environment, `import.meta.hot`, which is undefined, and
 `import.meta.glob`, which becomes ordinary imports the checks above judge. Regular expressions are
 checked with Node's own, which catches one that no engine takes but not every difference between
-the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001, in the output and
+the two.
+
+A dependency can also be written for a browser or Node and use something your module won't have,
+such as `process` or `URL`. The build warns you with BF-SYN-005, the package and the name, unless
+the package asks `typeof` about it first. It's only a warning, as your module may never run that
+code, but if it does it fails with a `ReferenceError`, so test the part that needs the package. Each
+of these has a code of its own, such as BF-INP-002 or BF-SYN-001, in the output and
 in `--json`, and none of them touches `dist`.
+
+The build needs the React, Vite and TypeScript the framework was made with, the same minor version
+and no older. pnpm only warns when one of them doesn't match, so the build stops and gives you the
+command that puts it right. Update all three when you update the framework. The first line of
+`module.js` names the framework's version, so you can tell what an older release was built with.
 
 `module.js` can be up to 4 MiB, and a build that's bigger is refused. `pnpm exec bifrost-module
 analyze` shows where the bytes go: it bundles the module as the build does, without the type check
@@ -327,6 +338,7 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, when a dependency's types or a declaration of your own say it's there, such as `fetch` once Node's types are in (see "Compatibility reference"). With nothing declaring it, a plain `fetch` is TypeScript's own TS2304 |
 | BF-INP-001 to 010 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet, a worker or a file named in `new URL(..., import.meta.url)`. `new Worker(new URL(...))` is refused for its `new URL`, so it gives BF-INP-010, with BF-SYN-001 for its `import.meta`, rather than a worker's BF-INP-009 |
 | BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
+| BF-SYN-005 | A dependency's code that uses something Bifrost's module host hasn't got, such as `process` or `URL`, which is a warning |
 | BF-LIM-001 | `module.js` over 4 MiB |
 | BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
 
@@ -981,7 +993,8 @@ your own hears every channel. The run it gives back has:
 - `press(node)`, `edit(field, text)` and `signal(name, value)`, to act as the user and Bifrost
   would, such as `run.signal('refresh', null)` for a press of Refresh, or
   `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that has landed;
-- `calls`, `logs`, `batches` and `refusals`, to look at;
+- `calls`, `logs`, `batches` and `refusals`, to look at, and `errors`, the errors your module didn't
+  catch. A module that fails as it loads draws nothing, so expect `errors` to be empty first;
 - `settle()`, which waits until the module has had 20 ms with nothing to do;
 - `advance(ms)`, which moves the module's clock on, its timers and its `Date` together, and then
   settles. `await run.advance(3_600_000)` runs every read an hour of a poll makes.
