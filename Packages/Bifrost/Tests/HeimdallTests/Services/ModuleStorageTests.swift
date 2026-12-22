@@ -54,6 +54,19 @@ private func refusal(_ result: Result<Void, CallRefusal>) -> CallRefusal? {
     if case .failure(let refusal) = result { refusal } else { nil }
 }
 
+// Sets ten keys ten times each and gives how many of the sets were refused. It runs on the
+// storage's own actor, so the sets go in one after another in order, with no wait for a turn
+// between them, which took over half a minute on a busy run.
+private func burst(_ module: isolated ModuleStorage) async -> Int {
+    var refused = 0
+    for index in 0..<100 {
+        if refusal(await module.set("k\(index % 10)", .number(Double(index)))) != nil {
+            refused += 1
+        }
+    }
+    return refused
+}
+
 @MainActor
 @Suite("Module storage", .testTimeLimit)
 struct ModuleStorageTests {
@@ -181,9 +194,7 @@ struct ModuleStorageTests {
         let clock = ManualClock()
         let renames = Recorder<String>()
         let module = try storage(support, clock: clock, renames: renames)
-        for index in 0..<100 {
-            #expect(refusal(await module.set("k\(index % 10)", .number(Double(index)))) == nil)
-        }
+        #expect(await burst(module) == 0)
         await clock.waitForSleepers(1)
         #expect(renames.values.isEmpty)
         clock.advance(by: .seconds(1))
