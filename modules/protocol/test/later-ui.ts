@@ -2,10 +2,10 @@
 // no real block, prop, choice or icon has come later yet, and one is never put in the real spec to
 // try the way they work. ui starts again at revision 1 here, whatever the real one is at, and its
 // names are ones a real block won't want. Revision 2 brings a Ribbon, a motto and an onFold to
-// Card, a motto to Toolbar, which had no props, and an aside to SourceLink, which needs exactly
-// one of two others. Revision 3 brings a festive tone to Badge, a kite to the icons, an inset to
-// Ribbon and words inside Loading, which held nothing. Each step is read by the spec checker and planned against the lock the step before
-// made, as the generator plans a branch against main.
+// Card, a motto to Toolbar, which had no props, and an aside to SourceLink, which needs exactly one
+// of two others. Revision 3 brings a festive tone to Badge, a kite to the icons, an inset to Ribbon
+// and words inside Loading, which held nothing. Each step is read by the spec checker and planned
+// against the lock the step before made, as the generator plans a branch against main.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

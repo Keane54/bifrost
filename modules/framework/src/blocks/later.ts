@@ -49,9 +49,9 @@ export type NotYet<B extends string, L> = {
 
 // A block and its name, which the module compiler reads to say what a mistake is about. Nothing in
 // the type uses the name, so any component still goes where a block does. The props come first, as
-// TypeScript puts the two sides of `flag ? Card : Toolbar` in order by them, and createElement takes
-// more of the pairs it always has that way than with the name first. It isn't exported from the
-// SDK, as a module that added a signature to it would hide its own mistakes.
+// TypeScript puts the two sides of `flag ? Card : Toolbar` in order by them, and createElement
+// takes more of the pairs it always has that way than with the name first. It isn't exported from
+// the SDK, as a module that added a signature to it would hide its own mistakes.
 // biome-ignore lint/correctness/noUnusedVariables: the name is only there to be read
 export interface Block<Props, N extends string> {
   // biome-ignore lint/style/useShorthandFunctionType: only an interface keeps the name
@@ -81,6 +81,8 @@ export type Asking<L, B> =
 // Whether the Bifrost the module runs on has what came with that revision of ui.
 const has = (since = 1) => since <= (support.revision('ui') ?? 1)
 
+// Bundlers read the comment on this one, and leave out each later block a module doesn't draw.
+/* @__NO_SIDE_EFFECTS__ */
 export function laterBlock<Props>(
   type: BlockType,
   since: number,

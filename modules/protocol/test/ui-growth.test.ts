@@ -44,8 +44,8 @@ describe('whatTheBuildCantTellAModuleAboutIsRefused', () => {
       ({ blocks }) => {
         blocks.Segmented.props.options.options = [1, 8]
       },
-      "Segmented's prop options takes more than it did, and the build can't tell a module that an " +
-        'older Bifrost refuses the rest. Add a prop of another name for it',
+      "Segmented's prop options takes more than it did, and the build can't tell a module that " +
+        'an older Bifrost refuses the rest. Add a prop of another name for it',
     ],
     [
       'a text with another cap',
@@ -60,8 +60,8 @@ describe('whatTheBuildCantTellAModuleAboutIsRefused', () => {
       ({ blocks }) => {
         blocks.Select.required = []
       },
-      "Select's prop options can be left out now, and a module has no way to ask whether an older " +
-        'Bifrost lets it. Leave it in required, or make another block',
+      "Select's prop options can be left out now, and a module has no way to ask whether an " +
+        'older Bifrost lets it. Leave it in required, or make another block',
     ],
     [
       'another way out of exactlyOne',

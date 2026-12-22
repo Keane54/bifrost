@@ -75,8 +75,8 @@ function checked(ui: number, exact: boolean): Map<string, string> {
   return found
 }
 
-// The code each line, or the one before it, says it gives when the module is sure of that revision, and the one it gives
-// with exactOptionalPropertyTypes on, where that's another.
+// The code each line, or the one before it, says it gives when the module is sure of that revision,
+// and the one it gives with exactOptionalPropertyTypes on, where that's another.
 const expected = (ui: number, exact: boolean) =>
   own.flatMap(name =>
     read(name)
@@ -315,6 +315,19 @@ render(<Panels panels={{ main: () => <Card {...props} /> }} />)
       ])
     }
   })
+})
+
+// A block is a string and drops out of a bundle by itself, and a later one is worked out as the
+// module starts, so the bundler has to be told that it can go too.
+test('aLaterBlockNobodyDrawsIsntInTheBundle', async () => {
+  const files = {
+    'src/module.tsx': `import { Card, Panels, render } from '@bifrost-modules/module-framework'
+render(<Panels panels={{ main: () => <Card title="Build" /> }} />)
+`,
+  }
+  const plain = await bundle({ root: laterModule(workspace, 'plain', { from: fixture, files }) })
+  assert.match(plain, /["'`]Card["'`]/)
+  assert.doesNotMatch(plain, /["'`]Ribbon["'`]/)
 })
 
 // React only says that something was undefined, in a link to its site, so the harness says what.

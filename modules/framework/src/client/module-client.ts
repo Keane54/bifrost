@@ -10,5 +10,5 @@ import type { Requires } from './requires.ts'
 
 export interface ModuleClient extends BifrostClient {}
 
-// 1 stands for the framework baseline, whatever revision that is, as nothing it has is typed by one.
+// 1 stands for the framework baseline, whatever its revision, as nothing it has is typed by one.
 export type GuaranteedUI = Requires extends { readonly ui: infer N extends number } ? N : 1

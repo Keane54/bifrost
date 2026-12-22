@@ -158,8 +158,8 @@ function laterRules({ since, baseline }: Later): string[] {
   if (since.size === 0) return []
   const rows = [...since].filter(([path, at]) => path.includes('.') && at > baseline)
   return [
-    "// The revision of ui that brought each prop, choice and icon the framework baseline hasn't got,",
-    "// by the catalogue's path for it.",
+    "// The revision of ui that brought each prop, choice and icon the framework baseline hasn't",
+    "// got, by the catalogue's path for it.",
     'export const later: { readonly [path: string]: number } = {',
     ...rows.map(([path, at]) => `  ${tsString(path)}: ${at},`),
     '}',
@@ -330,8 +330,8 @@ function askingLines(spec: Spec, { since, baseline }: Later): string[] {
   })
   return [
     '',
-    "// What came later to each block, for ifSupported to be asked about. It has what the framework's",
-    '// baseline has too, so a module written for an older one goes on compiling.',
+    '// What came later to each block, for ifSupported to be asked about. It has what the',
+    "// framework's baseline has too, so a module written for an older one goes on compiling.",
     'interface Later {',
     ...asked,
     '}',

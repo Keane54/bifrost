@@ -27,7 +27,8 @@ export const icon = <Button icon="kite" label="Fly" /> // until 3: TS2322
 export const named: IconName = 'kite' // until 3: TS2322
 export const children = <Loading>Nearly there</Loading> // until 3: TS2747
 export const eitherOr = <SourceLink label="a" href="b" aside="c" /> // until 2: TS2322
-export const inACallback = Ribbon ? ['a'].map(each => <Ribbon key={each} />) : null // until 2: TS2604
+// next until 2: TS2604
+export const inACallback = Ribbon ? ['a'].map(each => <Ribbon key={each} />) : null
 export const wrongType = <Card motto={3} /> // always: TS2322
 export const misspelt = <Card moto="today" /> // always: TS2322
 export const notATone = <Badge tone="pink">New</Badge> // always: TS2322

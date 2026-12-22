@@ -210,10 +210,10 @@ function propCuts(before: Json, after: Json, most: Sides): string[] {
 }
 
 // What a block that shipped takes or lets go now, where the build has no way to tell a module that
-// an older Bifrost doesn't. A new block, prop, choice or icon has a type that says when it came, but
-// a number is a number whatever its range, and there's nothing to ask about a prop that isn't given.
-// So these are never let in, whatever else ui can gain. moved says whether a cap a module can read
-// went from the one value to the other, as a range that ends at it goes up with it.
+// an older Bifrost doesn't. A new block, prop, choice or icon has a type that says when it came,
+// but a number is a number whatever its range, and there's nothing to ask about a prop that isn't
+// given. So these are never let in, whatever else ui can gain. moved says whether a cap a module
+// can read went from the one value to the other, as a range that ends at it goes up with it.
 export function uiLoosened(
   old: UISurface,
   now: UISurface,
@@ -230,8 +230,8 @@ export function uiLoosened(
       const [from, to] = [rangeOf(before), rangeOf(after)]
       if (from !== undefined && to?.[0] === from[0] && moved(from[1], to[1])) continue
       lines.push(
-        `${name}'s prop ${prop} takes more than it did, and the build can't tell a module that an ` +
-          'older Bifrost refuses the rest. Add a prop of another name for it',
+        `${name}'s prop ${prop} takes more than it did, and the build can't tell a module that ` +
+          'an older Bifrost refuses the rest. Add a prop of another name for it',
       )
     }
     for (const prop of was.required.filter(each => !is.required.includes(each))) {

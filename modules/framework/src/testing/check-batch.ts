@@ -1,8 +1,9 @@
 // Checks a module's batches the way Heimdall's shadow tree does (ShadowTree.swift, with the block
 // rules in schema.ts, less what the Bifrost a run plays hasn't got yet), so a test fails on a batch
-// Bifrost would refuse, which in Bifrost pauses the module. The root takes only Panels, a Panel goes only under the root and draws a panel the
-// manifest names, once, a block holds only what its rule lets it, each prop has its rule's type
-// and size, no text holds a hidden character, and the node, depth, ops and text caps hold.
+// Bifrost would refuse, which in Bifrost pauses the module. The root takes only Panels, a Panel
+// goes only under the root and draws a panel the manifest names, once, a block holds only what its
+// rule lets it, each prop has its rule's type and size, no text holds a hidden character, and the
+// node, depth, ops and text caps hold.
 //
 // The renderer cleans what it sends, so a test feeds raw ops in here to check what the renderer
 // would have hidden. Heimdall stops at the first op it refuses and takes nothing from that batch,
@@ -698,14 +699,14 @@ function unitsIn(value: Json): number {
 // hasn't got.
 export function undefinedBlock(line: string, ui: number): string {
   if (!/Minified React error #130;.*args\[\]=undefined/.test(line)) return ''
-  const missing = Object.entries(later).filter(([path, since]) => !path.includes('.') && since > ui)
+  const missing = Object.entries(later).filter(([path, at]) => !path.includes('.') && at > ui)
   const [first] = missing
   if (first === undefined) return ''
   const { title } = capabilities.ui
   const named = either(missing.map(([name, since]) => `${name} (${title} ${since})`))
   return (
-    ` The Bifrost this run plays has ${title} ${ui}, so it has no ${named}, and a block it hasn't ` +
-    `got is undefined. Test for it first, as in \`${first[0]} ? <${first[0]} /> : null\`, or ` +
-    'require the revision that brought it.'
+    ` The Bifrost this run plays has ${title} ${ui}, so it has no ${named}, and a block it ` +
+    `hasn't got is undefined. Test for it first, as in \`${first[0]} ? <${first[0]} /> : null\`, ` +
+    'or require the revision that brought it.'
   )
 }
