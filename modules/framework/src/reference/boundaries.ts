@@ -11,10 +11,22 @@ export interface Boundary {
   // The words that ask for this rather than for what the SDK does have.
   readonly about: readonly string[]
   readonly summary: string
+  readonly detail?: string
   readonly instead: string
   readonly related: readonly string[]
   // The file by its path in Bifrost's repo, the heading, and what it says under it.
   readonly settled: { readonly path: string; readonly heading: string; readonly says: string }
+}
+
+// When a module runs, which people get wrong more than anything else about one. The guide and the
+// SDK's AGENTS.md say it in these same words, and agents.test.ts holds them to it.
+export const lifetime = {
+  rule: 'Bifrost only runs a module while one of its panels is open.',
+  detail:
+    'It starts your code when the first one opens, and stops it when the last one closes, along ' +
+    "with its timers and any call that's still waiting. A minimised panel or one in a back tab " +
+    "still counts as open. Nothing tells your module it's about to stop, so save what you want " +
+    'to keep as it changes, and expect to start from the top each time.',
 }
 
 export const boundaries: readonly Boundary[] = [
@@ -84,7 +96,8 @@ export const boundaries: readonly Boundary[] = [
     id: 'boundary.closed-panels',
     names: ['background', 'schedule', 'cron', 'daemon', 'runInBackground', 'useSchedule'],
     about: ['background', 'closed', 'schedule', 'cron', 'always'],
-    summary: 'A module only runs while one of its panels is open.',
+    summary: lifetime.rule,
+    detail: lifetime.detail,
     instead:
       'Catch up when a panel opens: keep where you got to with useStorage, and read again on ' +
       'Refresh with useRefresh.',

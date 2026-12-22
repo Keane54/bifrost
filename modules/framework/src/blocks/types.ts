@@ -86,7 +86,7 @@ export interface StatProps {
 
 /** The props of a `Button`. */
 export interface ButtonProps {
-  /** Only read out, never shown. The words people see go inside the button. */
+  /** What's read out, and what shows if there's nothing else. The words go inside the button. */
   label?: string
   icon?: IconName
   /** primary for the main thing to do, plain for no border. */

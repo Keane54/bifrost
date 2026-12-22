@@ -85,6 +85,8 @@ test('theIdComesFromTheFolderName', async t => {
   assert.deepEqual(filesIn(made.folder), [
     '.github/workflows/release.yml',
     '.gitignore',
+    'AGENTS.md',
+    'CLAUDE.md',
     'README.md',
     'bifrost-module.json',
     'biome.json',

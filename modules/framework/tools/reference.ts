@@ -228,7 +228,11 @@ const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
 // A doc as its first sentence and the rest, each paragraph on one line. An example can end in a
 // question mark, so what's in backticks never ends a sentence.
 function told(lines: readonly string[]): { summary: string | null; detail?: string } {
-  const [text = '', ...others] = lines.join(' ').split(/\n[ \t]*\n/).map(flat).filter(Boolean)
+  const [text = '', ...others] = lines
+    .join(' ')
+    .split(/\n[ \t]*\n/)
+    .map(flat)
+    .filter(Boolean)
   if (text === '') return { summary: null }
   const [, first = text, rest = ''] =
     /^((?:`[^`]*`|[^`])*?[.!?])\s+(?=[A-Z`])(.*)$/.exec(text) ?? []
