@@ -194,19 +194,20 @@ export interface ModuleRun {
   edit(field: ShownNode, text: string): void
   /**
    * Sends one of Bifrost's signals, such as `run.signal('refresh', null)` for the user pressing
-   * Refresh or `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that's landed. A
-   * panels list with nothing in it is
-   * the module's last panel closing, which ends the run as it ends the module in Bifrost: the
-   * module isn't told, its timers and waiting calls are dropped, nothing it does after that counts
-   * and the tree is empty. Opening a panel again starts the module afresh, so play that as another
-   * runModule, with what the module had stored.
+   * Refresh or `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that's landed.
+   *
+   * `run.signal('panels', [])` is the module's last panel closing, which ends the run as it ends
+   * the module in Bifrost: the module isn't told, its timers and waiting calls are dropped, nothing
+   * it does after that counts and the tree is empty. `calls` and `logs` keep what came before.
+   * Opening a panel again starts the module afresh, so play that as another `runModule`, with what
+   * the module had stored.
    */
   signal(name: SignalName, value: Json): void
   /**
    * Waits until the module has nothing left to do for now. Await it after `runModule` and after
    * each press, edit or signal, before you look at the tree. It doesn't wait for a timer that's
    * further off, which `advance` is for, and it throws when the module is still busy after 5
-   * seconds.
+   * seconds. Once the last panel has closed there's nothing left to wait for, so it just returns.
    */
   // That's 20 ms with no batch, call, result or log. An answer that's still running doesn't hold it
   // up, so one that never comes can stand for a call that's still waiting. It also throws once an
@@ -217,6 +218,9 @@ export interface ModuleRun {
    * that comes due runs at the time it's due, with the calls and renders it sets off, so an hour of
    * a poll runs every one of its reads. An answer that takes real time isn't waited for. It takes
    * the place of `vi.useFakeTimers()`, which can't reach the module's `Date` and throws here.
+   *
+   * Once the last panel has closed the module's timers are gone too, so this throws, as `press`,
+   * `edit`, `find` and `signal` do. A poll always ends there, so a test needn't show it does.
    */
   advance(ms: number): Promise<void>
 }

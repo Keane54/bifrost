@@ -1499,6 +1499,22 @@ test('useSlackChannelsWaitsForRefreshAfterAFailedRead', async t => {
   assert.equal(calls.length, 4)
 })
 
+// reload asks as Refresh does, so a button beside the error can start a failed list again.
+test('useSlackChannelsReloadsWhenItsAsked', async t => {
+  const channels = [{ id: channel, name: 'team-chat' }]
+  const { calls, state } = standOrRefuse(() => channels)
+  state.code = 'call-failed'
+  const list = mount(t, () => useSlackChannels())
+  await waitFor(() => list().error?.code === 'call-failed', 'the failed read')
+  state.code = null
+  const { reload } = list()
+  reload()
+  await waitFor(() => list().error === null, 'the channels after reload')
+  assert.deepEqual(list().channels, channels)
+  assert.equal(calls.length, 2)
+  assert.equal(list().reload, reload)
+})
+
 // Bifrost answers slack.channels with too-fast while it waits its turn for the channels' names,
 // and that wait sends no update, so the list asks again by itself every 10 s, six times at most,
 // as useSlack does for a pending page. too-many-calls does the same, a refresh starts the count

@@ -190,13 +190,15 @@ export function useSlack(
 
 /**
  * Lists the Slack channels the user chose for the module, each `{ id, name }` with no `#`, for a
- * channel picker: `const { channels, loading, error } = useSlackChannels()`. Needs `slack-read`.
+ * channel picker: `const { channels, loading, error, reload } = useSlackChannels()`. Needs
+ * `slack-read`.
  *
  * The module can't choose or add one. The user does, with "Choose channels..." in Settings >
  * Modules, so point them there when `channels` is empty and `loading` is false with no `error`.
  *
- * It reads again when the user changes the channels, when Slack connects or goes, and on Refresh.
- * `slack-not-connected` and `not-allowed` empty the list, and any other refusal keeps it.
+ * It reads again when the user changes the channels, when Slack connects or goes, and on Refresh or
+ * your `reload()`. `slack-not-connected` and `not-allowed` empty the list, and any other refusal
+ * keeps it.
  */
 // The channels the user chose for the module, which load at first and again on every update, as
 // Bifrost sends one when the user changes the channels, and when the user presses Refresh. An
@@ -206,12 +208,16 @@ export function useSlack(
 // most. One that ends the read, such as call-failed, keeps them with the error and stops the
 // updates asking again until Refresh or an update that says what the module can read has
 // changed, as for useSlack. Only the newest ask's answer counts.
-export function useSlackChannels(): CallState & { channels: readonly SlackChannel[] } {
+export function useSlackChannels(): CallState & {
+  channels: readonly SlackChannel[]
+  reload(): void
+} {
   const [state, setState] = useState<{ channels: readonly SlackChannel[] } & CallState>({
     channels: [],
     loading: true,
     error: null,
   })
+  const ask = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     let live = true
@@ -246,6 +252,7 @@ export function useSlackChannels(): CallState & { channels: readonly SlackChanne
         },
       )
     }
+    ask.current = () => load(false)
     load(false)
     const offRefresh = onSignal('refresh', () => load(false))
     const offUpdate = onSignal('update', value => {
@@ -253,13 +260,15 @@ export function useSlackChannels(): CallState & { channels: readonly SlackChanne
     })
     return () => {
       live = false
+      ask.current = null
       clearTimeout(timer)
       offRefresh()
       offUpdate()
     }
   }, [])
 
-  return state
+  const reload = useCallback(() => ask.current?.(), [])
+  return { ...state, reload }
 }
 
 // A lookup's answer: the name, or null when Bifrost has none for now, and whether the lookup was

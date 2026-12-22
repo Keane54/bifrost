@@ -155,6 +155,7 @@ test('aModuleOnlyRunsWhileAPanelIsOpen', async () => {
   assert.throws(() => run.find('Text'), over)
   assert.throws(() => run.signal('refresh', null), over)
   assert.throws(() => run.signal('panels', ['main']), over)
+  await assert.rejects(run.advance(1_000), over)
   await run.settle()
 })
 
