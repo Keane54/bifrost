@@ -24,13 +24,13 @@ const type = (capability: string, name: string) => {
 }
 const session = type('bifrost-data', 'Session')
 session.fields.pinned = 'bool'
-session.sample = { pinned: false }
+session.sample = { ...session.sample, pinned: false }
 const message = type('slack', 'SlackMessage')
 message.fields.pins = { int: [0, 1000] }
-message.sample = { pins: 0 }
+message.sample = { ...message.sample, pins: 0 }
 const channel = type('slack', 'SlackChannel')
 channel.fields.topic = { kept: 80 }
-channel.sample = { topic: '' }
+channel.sample = { ...channel.sample, topic: '' }
 
 const releases = loadReleases(protocol)
 const released = loadReleased(protocol, releases)

@@ -60,8 +60,10 @@ export { refusalCodes }
  * with `call-too-large`. Keep a list that grows under a key for each day or item.
  */
 // callArgsBytes is the module host's own cap (HostLimits), which no inventory gives yet, so it's
-// written here and client.test.ts holds it to the harness's, which a test holds to the Swift. One
-// the inventory gave would take its place.
+// written here and client.test.ts holds it to the harness's, which a test holds to the Swift. It
+// stays at 32 KiB until the inventory carries the cap, as a module can't tell what an older Bifrost
+// takes. So a host that's to take more needs the cap in its inventory first, with 32 KiB for a
+// Bifrost that doesn't give one, and only then can this go up.
 export const limits: typeof told & { readonly callArgsBytes: number } = Object.freeze({
   callArgsBytes: 32_768,
   ...told,
