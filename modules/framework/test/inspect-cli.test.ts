@@ -87,7 +87,11 @@ const cases: readonly { args: string[]; status: number; outcome: string }[] = [
   { args: ['BF-CAP-001'], status: 1, outcome: 'not-covered' },
   { args: ['find', 'zebra'], status: 1, outcome: 'no-match' },
   { args: ['find'], status: 2, outcome: 'usage' },
-  { args: ['one', 'two'], status: 2, outcome: 'usage' },
+  { args: ['search', 'save', 'settings'], status: 0, outcome: 'matched' },
+  { args: ['save', 'settings'], status: 0, outcome: 'matched' },
+  { args: ['useState'], status: 0, outcome: 'found' },
+  { args: ['node:fs'], status: 1, outcome: 'unavailable' },
+  { args: ['list', 'one', 'two'], status: 2, outcome: 'usage' },
 ]
 
 describe('everyOutcomeOfflineInTextAndJSON', () => {

@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { Inspect } from '../commands.ts'
-import { card, refusalCard, summaryOf } from './cards.ts'
+import { card, propRow, refusalCard, summaryOf } from './cards.ts'
 import type { CallFacts, Module, PermissionFact } from './context.ts'
 import { callFacts, moduleIn, permissionFact } from './context.ts'
 import type { Entry } from './format.ts'
@@ -20,6 +20,9 @@ import type { Knowledge } from './knowledge.ts'
 import type { Row } from './layout.ts'
 import { ascii, listed, rows, table, wrap } from './layout.ts'
 import { distance, resolve } from './lookup.ts'
+import { bundling, globalNamed, packageNamed, reactNamed } from './outside.ts'
+import type { PropAnswer, PropOn } from './props.ts'
+import { propNamed } from './props.ts'
 import type { Recipe } from './recipes.ts'
 import { runtimeEntry } from './runtime.ts'
 import type { Match } from './search.ts'
@@ -74,9 +77,15 @@ function look(name: string, full: boolean, knowledge: Knowledge, root: string): 
   }
   const on = ids.length === 0 ? group(name, knowledge) : undefined
   if (on !== undefined) return on
-  const id = ids[0] ?? runtimeEntry(name) ?? boundaryFor(name, knowledge)
+  const bare = name.replace(/\(.*\)?$/, '')
+  const id =
+    ids[0] ??
+    (globalNamed(bare) === undefined ? runtimeEntry(bare) : undefined) ??
+    boundaryFor(bare, knowledge)
   const entry = id === undefined ? undefined : entries[id]
-  if (id === undefined || entry === undefined) return missing(name, knowledge)
+  if (id === undefined || entry === undefined) {
+    return beside(name, bare, knowledge) ?? missing(name, bare, knowledge)
+  }
   if (entry.kind === 'recipe') return recipe(id.slice('recipe.'.length), undefined, knowledge)
   if (entry.kind === 'boundary' || entry.kind === 'runtime') {
     const outcome =
@@ -86,7 +95,7 @@ function look(name: string, full: boolean, knowledge: Knowledge, root: string): 
           ? 'needs-newer-macos'
           : 'unavailable'
     const fields = { requested: name, entry: { id, ...entry } }
-    return reply(outcome, 1, knowledge, fields, refusalCard(entry))
+    return reply(outcome, 1, knowledge, fields, refusalCard(entry, id, full))
   }
   return found(id, entry, full, knowledge, moduleIn(root))
 }
@@ -104,7 +113,7 @@ function group(name: string, knowledge: Knowledge): Answer | undefined {
 }
 
 function boundaryFor(name: string, { entries }: Knowledge): string | undefined {
-  const folded = name.replace(/\(.*\)?$/, '').toLowerCase()
+  const folded = name.toLowerCase()
   return Object.keys(entries).find(id => {
     const { kind, names } = entries[id] ?? {}
     if (kind !== 'boundary' || !Array.isArray(names)) return false
@@ -164,6 +173,51 @@ function permissionsOf(
   ]
 }
 
+// A name that's something, though not an entry of the SDK's: a global the host gives, React's, the
+// SDK's own package, a prop of a block, a module of Node's or a package.
+function beside(name: string, bare: string, knowledge: Knowledge): Answer | undefined {
+  const { sdk, entries } = knowledge
+  const inside = Object.keys(entries).filter(id => entries[id]?.from === bare)
+  if (inside.length > 0) {
+    const from = inside.map(id => brief(id, knowledge))
+    const text = ascii(lines(from, knowledge))
+    return reply('listed', 0, knowledge, { package: bare, entries: from }, text)
+  }
+  if (bare.startsWith(sdk.package)) return undefined
+  const plain = globalNamed(bare) ?? reactNamed(bare)
+  const prop = plain === undefined ? propNamed(bare, knowledge) : undefined
+  if (prop !== undefined) return aboutProp(name, prop, knowledge)
+  const outside = plain ?? packageNamed(bare)
+  if (outside === undefined) return undefined
+  const { outcome, says, ...rest } = outside
+  const fields = { requested: name, entry: { ...rest, summary: says } }
+  return reply(outcome, outcome === 'found' ? 0 : 1, knowledge, fields, ascii(wrap(says, '')))
+}
+
+function aboutProp(asked: string, answered: PropAnswer, knowledge: Knowledge): Answer {
+  const shown = (name: string, on: readonly PropOn[]) =>
+    ascii(table(on.map(({ id, prop }) => [id, propRow(name, prop)])))
+  const blocks = (on: readonly PropOn[]) => on.map(({ id, prop }) => ({ id, ...prop }))
+  if (answered.found) {
+    const { name, on } = answered
+    return reply('listed', 0, knowledge, { prop: name, blocks: blocks(on) }, shown(name, on))
+  }
+  const { nearest, styling } = answered
+  const none = `No block has ${asked}.`
+  if (nearest === undefined) {
+    const why = styling
+      ? ' Bifrost draws the blocks, so a module can only style them with props such as tone, gap ' +
+        'and align.'
+      : ` List them with ${command} list block.`
+    const fields = { requested: asked, closest: [] }
+    return reply('not-in-sdk', 1, knowledge, fields, ascii(wrap(none + why, '')))
+  }
+  const { name, on } = nearest
+  const text = ascii(`${none} The nearest is ${name}, on:\n\n${shown(name, on)}`)
+  const fields = { requested: asked, closest: [name], blocks: blocks(on) }
+  return reply('not-in-sdk', 1, knowledge, fields, text)
+}
+
 // What the reference says it hasn't got to, by how those names start.
 const uncovered: Readonly<Record<string, RegExp>> = {
   diagnostics: /^(?:BF-|TS\d|diagnostic\.)/i,
@@ -174,13 +228,10 @@ const uncovered: Readonly<Record<string, RegExp>> = {
 // A name nothing here has. It's only said to be missing from the SDK when the SDK is known not to
 // have it: a call the catalogue, which is complete, hasn't got, or a name shaped like an export
 // that none of the package's declarations have. Any other word is just one to search for.
-function missing(name: string, knowledge: Knowledge): Answer {
-  const plain = name.replace(/\(.*\)?$/, '')
+function missing(name: string, plain: string, knowledge: Knowledge): Answer {
   const kind = knowledge.coverage.missing.find(each => uncovered[each]?.test(plain))
   if (kind !== undefined || knowledge.exports(plain)) {
-    const text =
-      `${name} isn't covered by this reference yet, so this says nothing either way. ` +
-      "Bifrost's docs/writing-modules.md has the rest."
+    const text = `${name} isn't covered by this reference yet, so this says nothing either way.`
     return reply('not-covered', 1, knowledge, { requested: name }, ascii(wrap(text, '')))
   }
   const groups = new Set(
@@ -192,9 +243,10 @@ function missing(name: string, knowledge: Knowledge): Answer {
   const call = plain.startsWith('bifrost.') || (plain.includes('.') && groups.has(first))
   const exported = /^(?:use[A-Z]|[A-Z][a-z]+[A-Z])\w*$/.test(plain)
   if (!call && !exported) {
-    const text =
-      `Nothing in this reference is called ${name}. ` + `Search for it: ${command} find ${name}`
-    return reply('no-match', 1, knowledge, { requested: name }, ascii(wrap(text, '')))
+    const text = `Nothing in this reference is called ${name}. Search for it: ${command} find `
+    // A plain word might be a package, which only the author knows.
+    const also = /^[a-z][a-z\d._-]*$/.test(plain) ? `\n\n${wrap(bundling, '')}` : ''
+    return reply('no-match', 1, knowledge, { requested: name }, ascii(wrap(text + name, '') + also))
   }
   const closest = near(plain, call, knowledge)
   const { framework } = knowledge.sdk

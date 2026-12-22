@@ -195,7 +195,7 @@ const toolNames = [
   '@types/.+',
   '@biomejs/.+',
 ]
-const tools = new RegExp(`^(?:${toolNames.join('|')})$`)
+export const buildTools = new RegExp(`^(?:${toolNames.join('|')})$`)
 const framework = '@bifrost-modules/module-framework'
 // The framework's code that runs in Node: the build, the test harness, the reference, the release,
 // Eir, the dev command, the bifrost-module command and the formatter, which are what
@@ -305,7 +305,7 @@ export async function checkInputs(
       continue
     }
     const inPackage = relative(owner.dir, file).split(sep).join('/')
-    if (!owner.module && (tools.test(owner.name) || isFrameworkTool(owner, inPackage))) {
+    if (!owner.module && (buildTools.test(owner.name) || isFrameworkTool(owner, inPackage))) {
       const message = `Can't bundle ${owner.name}/${inPackage}. It's a build or test tool.`
       refuse({ code: inputCodes.tool, file: where, message, package: owner.name, input })
       judge(file, false)

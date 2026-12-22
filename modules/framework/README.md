@@ -126,8 +126,9 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   a building block, a type, a permission or a refusal, by the name you'd write or most of it, such
   as `slack.history`. In a module's folder it also says whether every Bifrost the module runs on has
   the call and whether the manifest asks for its permission, but never whether the user will allow
-  it, as that's only known when the module runs. `inspect find <words>` searches by what you want to
-  do and says why each answer matched, `inspect list <kind>` lists a kind, `inspect recipe` shows
+  it, as that's only known when the module runs. Give it a prop such as `onChange` and it says
+  which blocks have it. `inspect find <words>`, or just the words, searches by what you want to do
+  and says why each answer matched, `inspect list <kind>` lists a kind, `inspect recipe` shows
   the recipes, and `inspect` on its own says what there is. When the answer is no it says which no:
   something Bifrost has settled a module can't do, a built-in the runtime lacks, a name this SDK
   hasn't got, or one its reference doesn't cover yet, which says nothing either way. It works

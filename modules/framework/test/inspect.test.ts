@@ -254,7 +254,10 @@ describe('theAnswersThatSayNo', () => {
     assert.equal(json.entry.settled.path, 'docs/writing-modules.md')
     assert.match(text, /^A module can't search Slack\./)
     assert.match(text, /Instead +\S/)
-    assert.match(text, /Settled +docs\/writing-modules\.md, Reading Slack/)
+    // An author with only the package can't open it, so the short card leaves it out.
+    assert.doesNotMatch(text, /docs\//)
+    const full = ask('slack.search --full').text
+    assert.match(full, /Settled +docs\/writing-modules\.md, Reading Slack/)
   })
 
   test('everythingTheRuntimeLacksSaysWhich', () => {
@@ -355,6 +358,92 @@ test('everyExportTheReferenceHasIsFoundInTheDeclarations', () => {
   assert.ok(!knowledge.exports('useSlak'))
   // Declared in a file the package only uses inside itself.
   assert.ok(!knowledge.exports('hookCalls'))
+})
+
+describe('namesFromOutsideTheSDK', () => {
+  test('partsOfReactThatWorkInAModule', () => {
+    for (const name of ['useState', 'React.useState', 'Suspense', 'useEffect()']) {
+      const { outcome, code, json, text } = ask(name)
+      assert.deepEqual([outcome, code], ['found', 0], name)
+      assert.deepEqual([json.entry.kind, json.entry.from], ['react', 'react'])
+      assert.match(text, /part of React, and a module can use it/)
+    }
+    const { outcome, text } = ask('ViewTransition')
+    assert.equal(outcome, 'not-covered')
+    assert.match(text, /part of React, but nobody has tried it in a module/)
+  })
+
+  // The four the host does add, one of which has the name of a module of Node's.
+  test('theGlobalsTheHostGives', () => {
+    for (const name of ['setTimeout', 'clearTimeout', 'queueMicrotask', 'console', 'console.log']) {
+      const { outcome, code, text } = ask(name)
+      assert.deepEqual([outcome, code], ['found', 0], name)
+      assert.match(text, /a module can use it/)
+    }
+    assert.equal(ask('console.table').outcome, 'unavailable')
+  })
+
+  test('modulesOfNodes', () => {
+    for (const name of ['node:fs', 'fs', 'fs/promises', 'node:test']) {
+      const { outcome, code, text } = ask(name)
+      assert.deepEqual([outcome, code], ['unavailable', 1], name)
+      assert.match(text, /one of Node's modules, and a module can't bundle those/)
+    }
+  })
+
+  test('otherPackages', () => {
+    for (const name of ['@tanstack/react-query', 'date-fns/format']) {
+      const { outcome, code, text } = ask(name)
+      assert.deepEqual([outcome, code], ['not-covered', 1], name)
+      assert.match(text, /A module can bundle a\s+package/)
+    }
+    // A plain word might be a package or might not, so it's told with the search.
+    assert.match(ask('zod').text, /inspect find zod[\s\S]*can bundle a\s+package/)
+    const tool = ask('vite')
+    assert.equal(tool.outcome, 'unavailable')
+    assert.match(tool.text, /never belong in module\.js/)
+    const own = ask('@bifrost-modules/module-framework/testing')
+    assert.deepEqual([own.outcome, own.code], ['listed', 0])
+    assert.ok(own.json.entries.some((each: { id: string }) => each.id === 'testing.runModule'))
+  })
+})
+
+describe('aPropOnItsOwn', () => {
+  test('saysWhichBlocksHaveIt', () => {
+    const { outcome, code, json, text } = ask('onChange')
+    assert.deepEqual([outcome, code, json.prop], ['listed', 0, 'onChange'])
+    assert.deepEqual(
+      json.blocks.map((each: { id: string }) => each.id),
+      ['Segmented', 'Select', 'TextField'],
+    )
+    assert.match(text, /TextField +onChange: \(text: string\) => void/)
+    assert.equal(ask('onpress').json.prop, 'onPress')
+  })
+
+  test('orTheNearestThatIsReal', () => {
+    for (const [name, real] of [
+      ['onClick', 'onPress'],
+      ['onSelect', 'onChange'],
+      ['onPres', 'onPress'],
+      ['placeHolderText', 'placeholder'],
+    ] as const) {
+      const { outcome, code, json, text } = ask(name)
+      assert.deepEqual([outcome, code, json.closest[0]], ['not-in-sdk', 1, real], name)
+      assert.match(text, new RegExp(`No block has ${name}`))
+      assert.ok(text.includes(real))
+    }
+    const { outcome, json, text } = ask('className')
+    assert.deepEqual([outcome, json.closest], ['not-in-sdk', []])
+    assert.match(text, /Bifrost draws the blocks/)
+  })
+})
+
+test('anEmptyNameIsTheOverview', () => {
+  for (const args of [[''], ['  ']]) {
+    const command = parse(['inspect', ...args])
+    assert.ok(command?.name === 'inspect')
+    assert.equal(answer(command.asked, knowledge, folder()).outcome, 'listed')
+  }
 })
 
 describe('findAndList', () => {

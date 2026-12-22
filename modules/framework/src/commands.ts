@@ -84,7 +84,7 @@ export const commands: readonly CommandInfo[] = [
     more: [
       'Without a name it says what the SDK has. Instead of a name it also takes:',
       columns([
-        ['find <words>', 'Searches by name or by what you want to do.'],
+        ['find <words>', 'Searches by name or by what you want to do. So does search.'],
         ['list [<kind>]', 'Lists every entry of a kind, such as hook.'],
         ['recipe [<name> [<file>]]', 'Shows the recipes, one recipe or one of its files.'],
       ]),
@@ -245,23 +245,26 @@ function parseTest(args: readonly string[]): Command | undefined {
   return options.some(swaps) ? undefined : { name: 'test', json: false, args }
 }
 
-// inspect takes a name, or find, list or recipe with what goes after it, or nothing. --full only
-// goes with a name and --all only with find.
+// inspect takes a name, or find, list or recipe with what goes after it, or nothing. search is
+// find, as are words with none of those in front, since that's what people type. --full only goes
+// with a name and --all only with a search.
 function inspectOf(
   given: readonly string[],
   flags: ReadonlyMap<string, string>,
 ): Command | undefined {
-  const [first, ...rest] = given
+  const [first, ...rest] = given.map(each => each.trim()).filter(each => each !== '')
   const full = flags.has('--full')
   const all = flags.has('--all')
   const asked = ((): Inspect | undefined => {
-    if (first === 'find') return rest.length > 0 ? { form: 'find', words: rest, all } : undefined
+    if (first === 'find' || first === 'search')
+      return rest.length > 0 ? { form: 'find', words: rest, all } : undefined
     if (first === 'list') return rest.length < 2 ? { form: 'list', kind: rest[0] } : undefined
     if (first === 'recipe') {
       return rest.length < 3 ? { form: 'recipe', recipe: rest[0], file: rest[1] } : undefined
     }
     if (first === undefined) return { form: 'overview' }
-    return rest.length === 0 ? { form: 'entry', name: first, full } : undefined
+    if (rest.length > 0) return { form: 'find', words: [first, ...rest], all }
+    return { form: 'entry', name: first, full }
   })()
   if (asked === undefined) return undefined
   if ((full && asked.form !== 'entry') || (all && asked.form !== 'find')) return undefined

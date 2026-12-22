@@ -72,7 +72,7 @@ function argRow(arg: Fields, since: unknown): string {
   return `${String(name)}: ${said.join(', ')}`
 }
 
-function propRow(name: string, prop: Fields): string {
+export function propRow(name: string, prop: Fields): string {
   const rule = isRecord(prop.rule) ? prop.rule : {}
   const said = [String(prop.type), ...bounds(rule)]
   if (rule.lines === false || rule.kind === 'line') said.push('one line')
@@ -247,12 +247,13 @@ function givenBy(entry: Entry, knowledge: Knowledge): string {
 
 // The answer for something a module can't have: what's so, what to do instead and where it's
 // settled.
-export function refusalCard(entry: Entry): string {
+export function refusalCard(entry: Entry, id: string, full: boolean): string {
   const all: Row[] = []
   if (typeof entry.instead === 'string') all.push(['Instead', entry.instead])
   if (entry.related.length > 0) all.push(['Related', entry.related.join('  ')])
-  if (isRecord(entry.settled)) {
-    all.push(['Settled', `${String(entry.settled.path)}, ${String(entry.settled.heading)}`])
-  }
-  return ascii(`${wrap(entry.summary ?? '', '')}\n\n${rows(all)}`)
+  // Where it's settled is in Bifrost's repo, which most authors haven't got, so only --full has it.
+  const settled = isRecord(entry.settled) ? entry.settled : undefined
+  if (full && settled) all.push(['Settled', `${String(settled.path)}, ${String(settled.heading)}`])
+  const more = !full && settled ? `\n\nMore: bifrost-module inspect ${id} --full` : ''
+  return ascii(`${wrap(entry.summary ?? '', '')}\n\n${rows(all)}${more}`)
 }

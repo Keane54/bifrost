@@ -154,7 +154,7 @@ Looks up a call, a hook, a block or anything else the SDK has.
 
 Without a name it says what the SDK has. Instead of a name it also takes:
 
-  find <words>               Searches by name or by what you want to do.
+  find <words>               Searches by name or by what you want to do. So does search.
   list [<kind>]              Lists every entry of a kind, such as hook.
   recipe [<name> [<file>]]   Shows the recipes, one recipe or one of its files.
 
@@ -169,19 +169,31 @@ describe('inspectTakesANameOrOneOfItsOwnForms', () => {
     { args: ['useSlack'], asked: { form: 'entry', name: 'useSlack', full: false } },
     { args: ['useSlack', '--full'], asked: { form: 'entry', name: 'useSlack', full: true } },
     { args: ['find', 'a', 'b'], asked: { form: 'find', words: ['a', 'b'], all: false } },
+    { args: ['search', 'a', 'b'], asked: { form: 'find', words: ['a', 'b'], all: false } },
+    // Words with none of its own in front are a search as well.
+    { args: ['a', 'b'], asked: { form: 'find', words: ['a', 'b'], all: false } },
+    { args: ['a', 'b', '--all'], asked: { form: 'find', words: ['a', 'b'], all: true } },
+    { args: [''], asked: { form: 'overview' } },
+    { args: [' '], asked: { form: 'overview' } },
+    { args: ['', '--full'], asked: undefined },
     { args: ['list'], asked: { form: 'list', kind: undefined } },
     { args: ['recipe', 'a', 'b'], asked: { form: 'recipe', recipe: 'a', file: 'b' } },
   ])('$args', ({ args, asked }) => {
-    const command = { name: 'inspect', json: false, asked }
+    const command = asked && { name: 'inspect', json: false, asked }
     assert.deepEqual(parse(['inspect', ...args]), command)
   })
 
-  test.each([['find'], ['a', 'b'], ['list', 'a', 'b'], ['recipe', 'a', 'b', 'c'], ['--full']])(
-    'and not %s %s',
-    (...args) => {
-      assert.equal(parse(['inspect', ...args]), undefined)
-    },
-  )
+  test.each([
+    ['find'],
+    ['search'],
+    ['find', ''],
+    ['a', 'b', '--full'],
+    ['list', 'a', 'b'],
+    ['recipe', 'a', 'b', 'c'],
+    ['--full'],
+  ])('and not %s %s', (...args) => {
+    assert.equal(parse(['inspect', ...args]), undefined)
+  })
 })
 
 describe('askingForHelpPrintsItAndExits0', () => {
