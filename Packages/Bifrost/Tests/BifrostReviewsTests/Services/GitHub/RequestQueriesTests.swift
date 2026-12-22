@@ -142,6 +142,61 @@ struct RequestQueriesTests {
         #expect(full.request(of: try ReviewData.node("IC_gone")) == nil)
     }
 
+    // The full read has when a thread's comment, a PR comment and a review were last edited, and
+    // the round has read them as of then. The small read before a write doesn't ask.
+    @Test func theFullReadHasTheTimeOfAnEdit() async throws {
+        let edited = "2026-11-12T09:30:00Z"
+        func edit(_ name: String, _ list: String, _ change: (inout [String: Any]) -> Void) throws
+            -> Data
+        {
+            try FixtureFiles.edited(name) { root in
+                var data = root["data"] as? [String: Any] ?? [:]
+                var repository = data["repository"] as? [String: Any] ?? [:]
+                var pull = repository["pullRequest"] as? [String: Any] ?? [:]
+                var page = pull[list] as? [String: Any] ?? [:]
+                var nodes = page["nodes"] as? [[String: Any]] ?? []
+                for index in nodes.indices { change(&nodes[index]) }
+                page["nodes"] = nodes
+                pull[list] = page
+                repository["pullRequest"] = pull
+                data["repository"] = repository
+                root["data"] = data
+            }
+        }
+        let github = AnsweringGitHub(pages: [
+            RequestQueries.contextName: [
+                try edit("request-context-1", "reviews") { $0["lastEditedAt"] = edited }
+            ],
+            RequestQueries.threadsName: [
+                try edit("request-threads-1", "reviewThreads") { thread in
+                    var comments = thread["comments"] as? [String: Any] ?? [:]
+                    var nodes = comments["nodes"] as? [[String: Any]] ?? []
+                    if !nodes.isEmpty { nodes[0]["lastEditedAt"] = edited }
+                    comments["nodes"] = nodes
+                    thread["comments"] = comments
+                },
+                try FixtureFiles.data("request-threads-2"),
+            ],
+            RequestQueries.threadCommentsName: [try FixtureFiles.data("thread-comments-1")],
+            RequestQueries.commentsName: [
+                try edit("request-comments-1", "comments") { $0["lastEditedAt"] = edited }
+            ],
+        ])
+        let full = try await RequestQueries.full(
+            try ReviewData.pr("owner-a/repo-a#9"), client: GitHubClient(access: github))
+        let time = try Date(edited, strategy: .iso8601)
+        for id in ["PRRT_user-a1", "PRR_user-a1", "IC_member1"] {
+            #expect(full.times(of: try ReviewData.node(id)).first == time)
+        }
+        for text in [
+            RequestQueries.contextText, RequestQueries.threadsText,
+            RequestQueries.threadCommentsText, RequestQueries.commentsText,
+        ] {
+            #expect(text.contains("lastEditedAt"))
+        }
+        #expect(!RequestQueries.stateInThreadText.contains("lastEditedAt"))
+    }
+
     // A list stops after 10 pages, and a list with more items but no cursor stops too: either
     // way the read is cut.
     @Test func aListOfMoreThanTenPagesIsCut() async throws {

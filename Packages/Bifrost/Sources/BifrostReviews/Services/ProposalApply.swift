@@ -123,7 +123,7 @@ final class ProposalApply {
     private static let unreadTries = 5
     // The comments an Apply has shown the user since their cards were written, so the next click
     // goes. It's only in memory, so after a restart the first Apply shows them again.
-    private var shown: Set<NodeID> = []
+    private var shown: [NodeID: Date] = [:]
 
     init(
         store: ReviewsStore, github: GitHubClient, repos: RepoStore, writes: RoundWrites,
@@ -593,20 +593,24 @@ final class ProposalApply {
         let prState = store.state.prs[pr] ?? PRState()
         let viewer = viewer() ?? ""
         let answered = answered(pr)
-        var known = Set(store.state.posted.map(\.id))
+        var known = Dictionary(
+            store.state.posted.map { ($0.id, Date.distantFuture) }) { first, _ in first }
         for thread in full.prThreads where items.contains(thread.id) {
             let mine = thread.comments.filter {
                 $0.author.login.lowercased() == viewer.lowercased()
-            }.map(\.id)
-            if answered.contains(thread.id) { shown.formUnion(mine) }
-            if prState.questions[thread.id]?.sentFrom != nil { known.formUnion(mine) }
+            }
+            let isSent = prState.questions[thread.id]?.sentFrom != nil
+            for comment in mine {
+                if answered.contains(thread.id) { shown[comment.id] = comment.changedAt }
+                if isSent { known[comment.id] = .distantFuture }
+            }
         }
         let refusal = OutboxRules.refusal(
             items, full: full, questions: prState.questions, seen: Self.seen(items, prState),
-            known: known.union(shown), viewer: viewer)
+            known: known.merging(shown) { max($0, $1) }, viewer: viewer)
         guard let refusal else { return }
         changed()
-        if case .newComment(let comment, _) = refusal { shown.insert(comment.id) }
+        if case .newComment(let comment, _, _) = refusal { shown[comment.id] = comment.changedAt }
         throw .end(.failed(refusal.message(for: .request)))
     }
 
@@ -731,10 +735,10 @@ final class ProposalApply {
             if Task.isCancelled { return .ended(.notNow(.notReady)) }
             changed()
             // The card or the row shows the comment now, unless the card came back by itself.
-            if case .newComment(let comment, _) = error,
+            if case .newComment(let comment, _, _) = error,
                 !byItself || store.state.prs[pr]?.outbox != nil
             {
-                shown.insert(comment.id)
+                shown[comment.id] = comment.changedAt
             }
             switch error {
             case .pushFailed(.moved), .pushFailed(.rewritten): return .moved

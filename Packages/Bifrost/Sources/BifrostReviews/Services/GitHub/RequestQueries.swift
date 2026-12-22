@@ -20,7 +20,7 @@ package enum RequestQueries {
     package static let stateName = "requestState"
 
     private static let author = "author { login __typename } authorAssociation"
-    private static let comment = "id databaseId \(author) body createdAt url"
+    private static let comment = "id databaseId \(author) body createdAt lastEditedAt url"
 
     // The PR fields come with the first page of the reviews.
     static let contextText = """
@@ -55,7 +55,9 @@ package enum RequestQueries {
               }
               reviews(first: 100, after: $after) {
                 pageInfo { hasNextPage endCursor }
-                nodes { id databaseId \(author) state body submittedAt commit { oid } url }
+                nodes {
+                  id databaseId \(author) state body submittedAt lastEditedAt commit { oid } url
+                }
               }
             }
           }

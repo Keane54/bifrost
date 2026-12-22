@@ -1007,17 +1007,61 @@ struct ProposalApplyTests {
         await f.end()
     }
 
-    // A reviewer corrects their comment after the card was written. It keeps its ID and its time,
-    // so it isn't new and the Apply goes. Only a comment that's added holds it.
-    @Test func aCorrectedCommentDoesntHoldTheApply() async throws {
+    // A reviewer changes their comment, or a comment on the PR itself, after the card was written.
+    // The first Apply shows what it says now and sends nothing, and so does the next one if it
+    // changed again. After that the click goes.
+    @Test(arguments: [false, true])
+    func aChangedCommentShowsBeforeTheApplyGoes(_ isOnThePR: Bool) async throws {
         let f = try await ApplyFixture()
-        try await f.ask("PRRT_1", .reply("It stays."))
-        var thread = WritesData.thread("PRRT_1")
-        thread.comments[0].body = "Fix this, please."
-        f.github.answers[RequestQueries.threadsName] = .success(WritesData.threads([thread]))
-        let item = try ReviewData.node("PRRT_1")
-        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
-        #expect(f.written.count == 2)
+        let id = isOnThePR ? "IC_1" : "PRRT_1"
+        func show(_ body: String, edited: Double) {
+            let comment = WritesData.Comment(
+                id: isOnThePR ? id : "PRRT_1c", login: "user-b", body: body, at: Rows.at(-120),
+                edited: Rows.at(edited))
+            if isOnThePR {
+                f.github.answers[RequestQueries.commentsName] = .success(
+                    WritesData.comments([comment]))
+            } else {
+                f.github.answers[RequestQueries.threadsName] = .success(
+                    WritesData.threads([WritesData.Thread(id: id, comments: [comment])]))
+            }
+        }
+        try await f.ask(id, .reply("It stays."))
+        let item = try ReviewData.node(id)
+        for (body, edited) in [("Fix this, please.", -10.0), ("Fix this now.", -5)] {
+            show(body, edited: edited)
+            let said =
+                "user-b has changed their comment here since this was written: “\(body)” Check it "
+                + "still fits, then try again."
+            #expect(try await f.apply([id]) == [item: .failed(said)])
+            #expect(f.written.isEmpty && f.state?.outbox == nil)
+        }
+        #expect(try await f.apply([id]) == [item: .done(pushed: nil)])
+        #expect(f.written.count == (isOnThePR ? 1 : 2))
+        await f.end()
+    }
+
+    // The comment of a kept change was deleted, and the user brought the card back. The change
+    // goes, with nothing to reply to. A reply has nowhere to go, so it stays on its card.
+    @Test func aChangeBroughtBackGoesWithoutItsComment() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_9"])
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.ask("PRRT_2", .reply("It stays."))
+        let (pr, one, two) = (
+            f.pr, try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2")
+        )
+        await f.store.update { state in
+            for item in [one, two] { state.prs[pr]?.questions[item]?.thread = .broughtBack }
+        }
+        #expect(
+            try await f.apply(["PRRT_2"])
+                == [two: .failed(RoundFailure.commentGone.message(for: .request))])
+        #expect(try f.question("PRRT_2") != nil)
+        #expect(
+            try await f.apply(["PRRT_1"])
+                == [one: .done(pushed: held.commit, unanswered: [one])])
+        #expect(try await f.branch() == held.commit && f.written.isEmpty)
         await f.end()
     }
 

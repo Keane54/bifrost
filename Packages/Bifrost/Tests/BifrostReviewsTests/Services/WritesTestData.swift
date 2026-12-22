@@ -19,6 +19,7 @@ enum WritesData {
         var association = "MEMBER"
         var body: String
         var at: Date
+        var edited: Date?
 
         var json: JSONValue {
             [
@@ -26,6 +27,7 @@ enum WritesData {
                 "author": ["login": .string(login), "__typename": .string(typename)],
                 "authorAssociation": .string(association), "body": .string(body),
                 "createdAt": .string(at.formatted(.iso8601)),
+                "lastEditedAt": .text(edited?.formatted(.iso8601)),
                 "url": .string("https://github.com/Owner-A/Repo-A/pull/7#\(id)"),
             ]
         }

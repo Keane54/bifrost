@@ -11,10 +11,10 @@ import Testing
 @MainActor
 @Suite("the writes of a request round", .serialized, .testTimeLimit)
 struct RoundWritesTests {
-    // A member answered thread 1 after the round read it: the reply goes, but the thread stays
-    // open and its item waits in held, as at a drop of the outbox, so the next round handles the
-    // new comment. Thread 2 gets its reply and its resolve. Each reply breaks the mentions, and
-    // the writes wait one second between two writes.
+    // A member answered thread 1 after the round read it. The agent wrote its reply without that,
+    // so the reply doesn't go, the thread stays open and its item waits in held for a round that
+    // has read it. Thread 2 gets its reply, with the mentions broken, and its resolve. The writes
+    // wait one second between two writes.
     @Test func aThreadThatATrustedAuthorAnsweredIsNotResolved() async throws {
         let newer = WritesData.Comment(
             id: "PRRC_N", login: "user-c", body: "And this too.", at: Rows.at(-30))
@@ -26,33 +26,29 @@ struct RoundWritesTests {
                     WritesData.thread("PRRT_1", replies: [newer]), WritesData.thread("PRRT_2"),
                 ])
         }
-        f.github.queued["addPullRequestReviewThreadReply"] = [
-            .success(WritesData.replied("PRRC_A")), .success(WritesData.replied("PRRC_B")),
-        ]
         let (first, second) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
         let seen = [first: Rows.at(-120), second: Rows.at(-120)]
         await f.save(
             f.outbox(
                 [
-                    try Posts.reply("PRRT_1", "Thanks @user-b, we keep it."),
-                    try Posts.resolve("PRRT_1"), try Posts.reply("PRRT_2", "No change needed."),
+                    try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1"),
+                    try Posts.reply("PRRT_2", "Thanks @user-b, no change needed."),
                     try Posts.resolve("PRRT_2"), Posts.rerequest(),
                 ], seen: seen))
         try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
         #expect(
             f.written == [
-                .replyToThread(thread: first, body: "Thanks @\u{200B}user-b, we keep it."),
-                .replyToThread(thread: second, body: "No change needed."),
+                .replyToThread(thread: second, body: "Thanks @\u{200B}user-b, no change needed."),
                 .resolveThread(second),
             ])
-        #expect(clock.spans == [RoundWrites.postGap, RoundWrites.postGap])
+        #expect(clock.spans == [RoundWrites.postGap])
         let state = try #require(f.state)
         #expect(state.outbox == nil && state.held == [first])
         #expect(state.handled[second] == Handled(at: Rows.now, lastReplyAt: Rows.at(-120)))
         #expect(state.handled[first] == nil)
         let posted = f.store.state.posted
-        #expect(posted.map(\.id) == [try ReviewData.node("PRRC_A"), try ReviewData.node("PRRC_B")])
-        #expect(posted.first?.body == "Thanks @\u{200B}user-b, we keep it.")
+        #expect(posted.map(\.id) == [try ReviewData.node("PRRC_R1")])
+        #expect(posted.first?.body == "Thanks @\u{200B}user-b, no change needed.")
         await f.end()
     }
 
@@ -215,9 +211,10 @@ struct RoundWritesTests {
 
     // The full read shows a new question from an outsider or Copilot, or the user's own comment
     // after Bifrost's reply. None of them is resolved over, also after a restart, since the small
-    // read of the first run would have left it open too.
-    @Test(arguments: ["outsider", "copilot", "you"])
-    func aQuestionFromAnyoneKeepsTheConversationOpen(_ who: String) async throws {
+    // read of the first run would have left it open too. Of the replies, only one that names a
+    // commit goes under the question: the agent's own words were written without it.
+    @Test(arguments: ["outsider", "copilot", "you"], [false, true])
+    func aQuestionFromAnyoneKeepsTheConversationOpen(_ who: String, _ names: Bool) async throws {
         let ours = WritesData.Comment(
             id: "PRRC_R1", login: WritesData.viewer, body: "We keep it.", at: Rows.at(-9))
         let new = WritesData.Comment(
@@ -235,6 +232,7 @@ struct RoundWritesTests {
         }
         let item = try ReviewData.node("PRRT_1")
         var reply = try Posts.reply("PRRT_1", "We keep it.")
+        if names { reply.write = .reply(item: item, text: nil, by: f.head, comment: nil) }
         if isReplied {
             reply.state = .done
             reply.write = .reply(
@@ -245,7 +243,8 @@ struct RoundWritesTests {
         try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
         #expect(
             f.written
-                == (isReplied ? [] : [.replyToThread(thread: item, body: "We keep it.")]))
+                == (isReplied || !names
+                    ? [] : [.replyToThread(thread: item, body: "Fixed by \(f.head.short)")]))
         #expect(f.state?.outbox == nil && f.state?.held == [item])
         await f.end()
     }
@@ -339,7 +338,9 @@ struct RoundWritesTests {
         g.github.answers["addPullRequestReviewThreadReply"] = .failure(
             .unknownOutcome("connection reset, token ghp_abcdefghijklmnopqrstuvwxyz0123"))
         await g.save(
-            g.outbox([try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")]))
+            g.outbox(
+                [try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")],
+                seen: [item: Rows.at(-120)]))
         await #expect(
             throws: RoundFailure.writesStopped(
                 done: 0, total: 2,

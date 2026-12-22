@@ -411,27 +411,19 @@ final class RequestRound {
     }
 
     // Whether the round's fix is still wanted, by the fresh read after the turn. When somebody
-    // finished every conversation it was for, or pushed a change to one of its files, nobody knows
-    // that it still fits, so it's held for the user like any other proposal. A branch that can't be
-    // read here leaves that to the push, which checks the files again (Pusher).
+    // finished every item it was for, or pushed a change to one of its files, nobody knows that it
+    // still fits, so it's held for the user like any other proposal. A branch that can't be read
+    // here leaves that to the push, which checks the files again (Pusher).
     private func checkFix(_ outcome: RequestOutcome, full: FullPR, input: RequestInput) async
         -> RequestOutcome
     {
         guard let commit = outcome.commit else { return outcome }
         let state = store.state
-        let posted = Set(state.posted.map(\.id))
-        let isDone = outcome.fixedByRound.allSatisfy { id in
-            let thread = full.threads.first { $0.thread.id == id }?.thread
-            let need = ThreadNeed.of(
-                thread, viewer: hooks.viewer() ?? input.viewer, posted: posted,
-                since: state.prs[pr]?.round?.items[id])
-            return need == .resolved || need == .answered
-        }
-        if isDone { return outcome.holdingFix(ProposalTexts.finishedMeanwhile) }
-        let fixed = outcome.fixedByRound
-        if full.prThreads.contains(where: { $0.resolved == nil && fixed.contains($0.id) }) {
-            return outcome.holdingFix(ProposalTexts.uncheckedMeanwhile)
-        }
+        let isOver = OutboxRules.isOver(
+            outcome.fixedByRound, full: full, viewer: hooks.viewer() ?? input.viewer,
+            posted: Set(state.posted.map(\.id)), seen: state.prs[pr]?.round?.items ?? [:])
+        guard let isOver else { return outcome.holdingFix(ProposalTexts.uncheckedMeanwhile) }
+        if isOver { return outcome.holdingFix(ProposalTexts.finishedMeanwhile) }
         guard full.headSHA != input.headSHA, let target = PushTarget(full), !target.isFork else {
             return outcome
         }
@@ -783,7 +775,8 @@ final class RequestRound {
     // summary), the ask and a proposal's line, the place of the item (the file and the line, or
     // the author of the comment) and the quote of the request. Each text is cut to its limit
     // before the save. The session only asks a plain question for a comment that wants it to
-    // break its rules, so one with no other ask is stored as off-limits.
+    // break its rules, so one with no other ask is stored as off-limits. Nobody waits for an answer
+    // to a comment that's gone, so its question starts quiet.
     static func question(
         _ text: String, ask: Ask = .question(.offLimits), line: String? = nil, item: NodeID,
         full: FullPR, at time: Date, seenUntil: Date
@@ -791,7 +784,7 @@ final class RequestRound {
         guard let request = full.request(of: item) else {
             return Question(
                 text: text, ask: ask, line: line, place: "A deleted comment", at: time,
-                seenUntil: seenUntil)
+                seenUntil: seenUntil, thread: full.truncated ? nil : .resolved)
         }
         let place: String
         if request.inThread, let thread = full.threads.first(where: { $0.thread.id == item }) {

@@ -2859,7 +2859,7 @@ extension RequestRoundTests.Gone {
         try await f.pass(.seconds(3 * 24 * 3600))
         await leaveOut(f)
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
-        goes(f, "OPEN")
+        WritesData.follow(f.github)
         f.rounds.afterPoll(f.answer)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.questions == [item: question])
@@ -3052,7 +3052,7 @@ extension RequestRoundTests.Gone {
         #expect(!FileManager.default.fileExists(atPath: f.worktree + "/half.txt"))
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
         #expect(f.writes.isEmpty && f.store.state.queue.isEmpty)
-        WritesData.follow(f.github)
+        goes(f, "OPEN")
         f.rounds.afterPoll(try f.answer(threads: ["PRRT_1", "PRRT_2"]))
         #expect(f.store.state.queue.map(\.kind) == [.request])
         await f.end()
@@ -3383,17 +3383,24 @@ extension RequestRoundTests.Edits {
         await f.end()
     }
 
-    // Somebody resolved the conversation while the agent worked on it. The fix isn't pushed and no
-    // reply goes: it's kept on a quiet card, with no notification, no failure and a clean worktree.
-    // When GitHub doesn't say how the conversation is, the card waits for the user instead.
-    @Test(arguments: [true, nil])
-    func aFixForAConversationResolvedMeanwhileIsKeptQuiet(_ resolved: Bool?) async throws {
+    // Somebody resolved or deleted the conversation while the agent worked on it. The fix isn't
+    // pushed and no reply goes: it's kept on a quiet card, with no notification, no failure and a
+    // clean worktree. When GitHub doesn't say how the conversation is, or the user answered it, the
+    // card waits for the user instead.
+    @Test(arguments: ["resolved", "deleted", "answered", "unsaid"])
+    func aFixForAConversationFinishedMeanwhileIsKept(_ how: String) async throws {
         let f = try await RequestFixture()
         let round = try await f.poll()
         await f.sessionWorks()
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         f.github.answers[RequestQueries.threadsName] = .success(
-            WritesData.threads([WritesData.thread("PRRT_1", resolved: resolved)]))
+            WritesData.threads(
+                how == "deleted"
+                    ? []
+                    : [
+                        WritesData.thread(
+                            "PRRT_1", replies: how == "answered" ? [mine] : [], resolved: resolved)
+                    ]))
         try await f.endTurn(
             result: f.result(
                 [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
@@ -3406,11 +3413,12 @@ extension RequestRoundTests.Edits {
             return await f.end()
         }
         #expect(held.paths == ["src/a.swift"] && question.text == "fix: use the new name")
-        let isDone = resolved == true
-        #expect(question.isQuiet == isDone && f.notices.values.isEmpty == isDone)
+        let isQuiet = how == "resolved" || how == "deleted"
+        #expect(question.isQuiet == isQuiet && f.notices.values.isEmpty == isQuiet)
         #expect(
             question.line
-                == (isDone ? ProposalTexts.finishedMeanwhile : ProposalTexts.uncheckedMeanwhile))
+                == (how == "unsaid"
+                    ? ProposalTexts.uncheckedMeanwhile : ProposalTexts.finishedMeanwhile))
         #expect(state.lastError == nil && state.held.isEmpty && state.outbox == nil)
         #expect(await f.heldRefs().count == 1)
         #expect(await f.repos.store.changedPaths(f.pr) == [])
@@ -3526,6 +3534,9 @@ extension RequestRoundTests.Edits {
         let round = try #require(f.rounds.queue.task(of: f.pr))
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         try await f.endTurn(
+        let mine = WritesData.Comment(
+            id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-1))
+        let resolved: Bool? = how == "unsaid" ? nil : how == "resolved"
             result: f.result(
                 [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
         await ended(round)
@@ -4442,6 +4453,15 @@ extension RequestRoundTests.Proposals {
         #expect(!FileManager.default.fileExists(atPath: f.worktree + "/b.txt"))
         #expect(await f.repos.store.changedPaths(f.pr) == [])
         // An own request that lists the held files finds nothing changed to commit.
+        // A failed round held a PR comment. GitHub has no conversation for it, so one call is all.
+        let comment = try f.node("IC_9")
+        await f.store.update { state in
+            state.prs[pr]?.lastError = "The session ended."
+            state.prs[pr]?.held = [comment]
+        }
+        await f.poll(watcher)
+        await f.poll(watcher)
+        #expect(asked() == 4 && f.store.state.prs[pr]?.held == [comment])
         try await f.personTurn { try f.writeOwnRequest(paths: ["b.txt"], head: fix) }
         await f.ownEnded()
         let refusal = ResultRefusal("path 1 of the commit did not change")
@@ -4453,15 +4473,6 @@ extension RequestRoundTests.Proposals {
     // A round that settles an item with no action keeps its question's sentFrom mark aside, as I'll
     // handle it does, so a later question of the item still looks on GitHub before it posts.
     @Test func aNoActionKeepsTheSentFromAside() async throws {
-        // A failed round held a PR comment. GitHub has no conversation for it, so one call is all.
-        let comment = try f.node("IC_9")
-        await f.store.update { state in
-            state.prs[pr]?.lastError = "The session ended."
-            state.prs[pr]?.held = [comment]
-        }
-        await f.poll(watcher)
-        await f.poll(watcher)
-        #expect(asked() == 4 && f.store.state.prs[pr]?.held == [comment])
         let f = try await RequestFixture()
         _ = try await f.heldRound()
         let (pr, item) = (f.pr, try f.node("PRRT_1"))

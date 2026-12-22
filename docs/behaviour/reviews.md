@@ -1736,11 +1736,13 @@ one counts again, with no notification either. Apply all leaves out anything wit
 should look at that one by itself.
 
 A round's own fix gets the same look, on the fresh read after its turn. When every conversation it's
-for has been resolved or answered by you meanwhile, or somebody pushed a change to one of its files,
-Bifrost doesn't push it: it becomes a held change on a card, quiet when the conversation is
-resolved, and nothing is lost. A push to other files changes nothing, and the fix merges with it as
-below. The push checks the files once more, and a change that came in those last seconds counts as a
-conflict. When GitHub doesn't say how one of its conversations is, the fix waits on a card as well.
+for has been resolved, deleted or answered by you meanwhile, or somebody pushed a change to one of
+its files, Bifrost doesn't push it: it becomes a held change on a card, quiet when the conversation
+is resolved or deleted, and nothing is lost. Bring back on one whose comment is gone pushes the
+change with nothing to reply to. A push to other files changes nothing, and the fix merges with it
+as below. The push checks the files once more, and a change that came in those last seconds counts
+as a conflict. When GitHub doesn't say how one of its conversations is, the fix waits on a card as
+well.
 
 **Right before a write.** An Apply and a round's writes both begin with a whole read of the PR, and
 before each later reply and resolve one small read asks for the state of the PR, whether this
@@ -1753,7 +1755,8 @@ about it is saved, since a restart begins with a whole read.
 | It's open and nothing's new | The write goes |
 | It's resolved | No reply goes in, as above |
 | It doesn't say: the read failed, or lacks a conversation, a comment or whether it's resolved | Nothing goes. "Bifrost couldn't check whether this conversation is still open, so this is on hold. Refresh, then try again." An Apply with nothing on GitHub yet leaves its card as it was, with everything you typed. One whose change or reply is there already keeps what's left for your next click, and so does a round for Try again |
-| Somebody wrote there since the card was written, or since the round read it | An Apply with nothing on GitHub yet shows who and the start of what they said, or that you've replied yourself, and your next click goes and resolves it. A reply that says what's there already ("Fixed by", or a ticket edit) goes, and so does a round's, unless you had the last word. Bifrost doesn't resolve the conversation under a comment you haven't been shown, so the card says it's still open, and it waits as an older comment |
+| Somebody wrote there, or changed their comment, since the card was written or since the round read it | An Apply with nothing on GitHub yet shows who and the start of what it says now, or that you've replied yourself, and your next click goes and resolves it. A reply that says what's there already ("Fixed by", or a ticket edit) goes. A round's reply in the agent's own words doesn't, since the agent hadn't read that comment, and the conversation waits as an older comment. Bifrost doesn't resolve a conversation under a comment you haven't been shown either |
+| You answered it yourself, for example "leave it", before a round's push | The fix goes on a card instead, also when the round goes on after a restart. A reviewer's new comment doesn't stop the push |
 | It's open, and Bifrost may have resolved it before a quit or a lost answer | It stays open, since somebody may have opened it again |
 
 A list that's missing from a whole read, or has an entry or its page info missing, isn't a short
@@ -1763,11 +1766,12 @@ never go.
 Two IDs are enough for the check before a resolve: the last one has to be Bifrost's own reply, and
 the one before it has to be a comment it has read. The last alone would miss a question that came
 just before the reply. Everybody's comment counts, a stranger's, a bot's and your own from GitHub
-too, but not Bifrost's own replies. An edit of an older comment doesn't, since it keeps its ID and
-its time and most of them only fix a word. What an Apply has shown you is only remembered until
-Bifrost quits, so it may show it once more after that. A comment that lands between the small read
-and GitHub's own write can still be missed. Only saving the state and starting `gh` sit between the
-two, and GitHub has no resolve that checks first.
+too, but not Bifrost's own replies. An edit keeps the comment's ID, so only the whole read can tell,
+by the time of the last edit, and one in the seconds after that is missed. A round also doesn't
+check for an edit before it answers a PR comment. What an Apply has shown you is only remembered
+until Bifrost quits, so it may show it once more after that. A comment that lands between the small
+read and GitHub's own write can still be missed. Only saving the state and starting `gh` sit between
+the two, and GitHub has no resolve that checks first.
 
 A poll that doesn't say whether a conversation is resolved starts no round on it, and it still
 counts as open on the row.

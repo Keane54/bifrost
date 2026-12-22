@@ -78,6 +78,11 @@ package struct PRComment: Sendable, Equatable {
     package var body: String
     package var createdAt: Date
     package var url: URL?
+    // When somebody last edited it, which only the full read asks for.
+    package var editedAt: Date?
+
+    // When it came to say what it says now.
+    package var changedAt: Date { max(createdAt, editedAt ?? createdAt) }
 }
 
 package struct PRThread: Sendable, Equatable {
@@ -105,6 +110,8 @@ package struct PRReview: Sendable, Equatable {
     package var submittedAt: Date?
     package var commit: String?
     package var url: URL?
+    // As PRComment.editedAt.
+    package var editedAt: Date?
 }
 
 // A review of the viewer, for the Approve button: its state, its commit and its time.

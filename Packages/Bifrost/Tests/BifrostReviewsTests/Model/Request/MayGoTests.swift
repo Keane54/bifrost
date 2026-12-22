@@ -30,7 +30,9 @@ struct MayGoTests {
             MayGo.Newest(resolved: now, ids: ids.map { $0.compactMap(NodeID.init) })
         }
         return MayGo.of(
-            thread, now: small, seen: Rows.at(-120), known: Set(try known.map(Rows.node)),
+            thread, now: small, seen: Rows.at(-120),
+            known: Dictionary(
+                uniqueKeysWithValues: try known.map { (try Rows.node($0), Date.distantFuture) }),
             reply: try reply.map(Rows.node), isBroughtBack: back)
     }
 
@@ -78,6 +80,22 @@ struct MayGoTests {
                 known: ["PRRC_P", "PRRC_R"], reply: "PRRC_R") == .newComment(nil))
         #expect(try after(["PRRC_R"]) == .notKnown)
         #expect(try after([id]) == .notKnown)
+    }
+
+    // An edit since the round read the comment, or since the user was shown it, is new. One of
+    // Bifrost's own replies never is.
+    @Test func anEditIsNewUntilSomebodyHasSeenIt() throws {
+        var thread = try Self.thread()
+        thread.comments[0].editedAt = Rows.at(-30)
+        let comment = thread.comments[0]
+        func ask(seen: Double = -120, _ known: [NodeID: Date] = [:]) -> MayGo {
+            MayGo.of(thread, seen: Rows.at(seen), known: known)
+        }
+        #expect(ask() == .newComment(comment))
+        #expect(ask(seen: -30) == .yes)
+        #expect(ask([comment.id: Rows.at(-40)]) == .newComment(comment))
+        #expect(ask([comment.id: Rows.at(-30)]) == .yes)
+        #expect(ask([comment.id: .distantFuture]) == .yes)
     }
 
     // The reply is in the full read already, with a comment after it that the user was shown.

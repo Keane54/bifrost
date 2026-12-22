@@ -101,17 +101,14 @@ package struct FullPR: Sendable, Equatable {
 
     package var prThreads: [PRThread] { threads.map(\.thread) }
 
-    // The GitHub times of the comments of an item, oldest first: each comment of a thread, or the
-    // one comment or review. An item that GitHub no longer has gives none.
+    // The GitHub times of the comments of an item, in their order: each comment of a thread, or the
+    // one comment or review, by its last edit if it had one. An item that GitHub no longer has
+    // gives none.
     package func times(of id: NodeID) -> [Date] {
         if let thread = threads.first(where: { $0.thread.id == id }) {
-            return thread.thread.comments.map(\.createdAt)
+            return thread.thread.comments.map(\.changedAt)
         }
-        if let comment = comments.first(where: { $0.id == id }) { return [comment.createdAt] }
-        if let review = reviews.first(where: { $0.id == id }) {
-            return [review.submittedAt ?? PullRequestWire.never]
-        }
-        return []
+        return request(of: id).map { [$0.comment.changedAt] } ?? []
     }
 
     // The newest GitHub time of the comments of an item, or nil when GitHub no longer has it.
@@ -130,7 +127,7 @@ package struct FullPR: Sendable, Equatable {
             let comment = PRComment(
                 id: review.id, databaseID: review.databaseID, author: review.author,
                 body: review.body, createdAt: review.submittedAt ?? PullRequestWire.never,
-                url: review.url)
+                url: review.url, editedAt: review.editedAt)
             return (comment, false)
         }
         return nil

@@ -99,7 +99,9 @@ package enum WorkRule {
             }
         }
         let items = chosen.map {
-            WorkItem(id: $0.id, kind: $0.kind, since: pr.times(of: $0.id).first ?? .distantPast)
+            WorkItem(
+                id: $0.id, kind: $0.kind,
+                since: pr.request(of: $0.id)?.comment.createdAt ?? .distantPast)
         }
         return items.sorted { ($0.since, $0.id.text) < ($1.since, $1.id.text) }
     }

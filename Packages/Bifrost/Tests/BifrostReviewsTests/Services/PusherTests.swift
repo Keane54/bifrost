@@ -428,31 +428,102 @@ extension PusherTests.Refusals {
         await f.end()
     }
 
-    // A round's push was cut off, and then its conversation was resolved. The change isn't on the
-    // branch and nobody needs it, so Try again doesn't send it, nothing waits after that, and the
-    // Event log says so.
+    // A round goes on after a restart, before its push or with the push cut off and the change not
+    // on the branch. Its conversation was resolved or deleted meanwhile, or the user answered
+    // "leave it". The fix isn't pushed and isn't lost: it's on a card, made first if it had to be,
+    // and the round's other writes go.
     @MainActor
-    @Test func aRoundsFixDoesntGoForAFinishedConversation() async throws {
+    @Test(arguments: [PostState.todo, .sending], ["resolved", "deleted", "leave it"])
+    func aRoundsFixGoesOnACardOnceNobodyWaitsForIt(_ push: PostState, _ how: String) async throws {
         let repo = try await PushTestRepo.make()
         defer { repo.remove() }
-        let fix = try await repo.fix(["a.txt": "fixed\n"])
-        let f = try await WritesFixture(repo: repo) {
-            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1", resolved: true)])
+        var commit = Posts.commit(["a.txt"])
+        if push == .sending {
+            let fix = try await repo.fix(["a.txt": "fixed\n"])
+            commit.state = .done
+            commit.write = .commit(paths: ["a.txt"], message: "fix: the comments", commit: fix)
+        } else {
+            try repo.repo.write("a.txt", "fixed\n", in: repo.repo.worktree)
         }
-        let item = try ReviewData.node("PRRT_1")
-        let commit = OutboxPost(
-            id: OutboxRules.commitID, state: .done,
-            write: .commit(paths: ["a.txt"], message: "fix: the review comments", commit: fix))
+        let mine = WritesData.Comment(
+            id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-5))
+        let thread =
+            how == "leave it"
+            ? WritesData.thread("PRRT_1", replies: [mine])
+            : WritesData.thread("PRRT_1", resolved: true)
+        let f = try await WritesFixture(repo: repo) {
+            let first = how == "deleted" ? [] : [thread]
+            return WritesData.github(head: $0, threads: first + [WritesData.thread("PRRT_2")])
+        }
+        let (item, other) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let seen = [item: Rows.at(-120), other: Rows.at(-120)]
         await f.save(
             f.outbox(
                 [
-                    commit, Posts.push(.sending), try Posts.reply("PRRT_1", nil),
-                    try Posts.resolve("PRRT_1"),
-                ], seen: [item: Rows.at(-120)]))
-        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+                    commit, Posts.push(push), try Posts.reply("PRRT_1", nil),
+                    try Posts.resolve("PRRT_1"), try Posts.reply("PRRT_2", "We keep it."),
+                    try Posts.resolve("PRRT_2"),
+                ], seen: seen), posting: true, items: seen)
+        await f.writes.resume(f.pr)
         #expect(try await repo.branch() == repo.head && repo.runner.pushes.isEmpty)
-        #expect(f.written.isEmpty && f.state?.outbox == nil && f.state?.held == [item])
-        #expect(f.lines.values == [ProposalTexts.fixNotNeeded(f.pr)])
+        #expect(
+            f.written == [
+                .replyToThread(thread: other, body: "We keep it."), .resolveThread(other),
+            ])
+        let state = try #require(f.state)
+        #expect(state.outbox == nil && state.round == nil && state.lastError == nil)
+        #expect(state.held.isEmpty && state.handled[item] == nil && state.handled[other] != nil)
+        let question = try #require(state.questions[item])
+        guard case .change(let held) = question.ask else {
+            Issue.record("The fix isn't on a card.")
+            return await f.end()
+        }
+        #expect(held.paths == ["a.txt"] && held.base == repo.head)
+        #expect(question.isQuiet == (how != "leave it"))
+        let line = push == .todo ? ProposalTexts.finishedMeanwhile : ProposalTexts.notOnBranch
+        #expect(question.line == line && f.lines.values.isEmpty)
+        let ref = HeldRef(number: 7, commit: held.commit).name
+        let kept = try await repo.output(["rev-parse", ref], in: repo.repo.clone)
+        #expect(kept == held.commit.hex)
+        #expect(await f.repos.worktreeHead(f.pr) == repo.head)
+        #expect(await f.repos.changedPaths(f.pr) == [])
+        await f.end()
+    }
+
+    // GitHub's first answer doesn't say how the conversation is, so the fix waits for Try again. By
+    // then somebody has resolved the conversation, and the fix goes on a quiet card.
+    @MainActor
+    @Test func aFixThatWaitedForGitHubsAnswerIsKeptToo() async throws {
+        let repo = try await PushTestRepo.make()
+        defer { repo.remove() }
+        try repo.repo.write("a.txt", "fixed\n", in: repo.repo.worktree)
+        let f = try await WritesFixture(repo: repo) {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_1", resolved: nil)])
+        }
+        let item = try ReviewData.node("PRRT_1")
+        let seen = [item: Rows.at(-120)]
+        await f.save(
+            f.outbox(
+                [
+                    Posts.commit(["a.txt"]), Posts.push(), try Posts.reply("PRRT_1", nil),
+                    try Posts.resolve("PRRT_1"),
+                ], seen: seen), posting: true, items: seen)
+        await f.writes.resume(f.pr)
+        #expect(f.state?.lastError == RoundFailure.notChecked.message(for: .request))
+        let waiting = try #require(f.state?.outbox)
+        #expect(waiting.posts.map(\.state) == [.todo, .todo, .todo, .todo])
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+        try await f.writes.run(waiting, for: f.pr)
+        #expect(try await repo.branch() == repo.head && repo.runner.pushes.isEmpty)
+        #expect(f.written.isEmpty && f.state?.outbox == nil && f.state?.held.isEmpty == true)
+        let question = try #require(f.state?.questions[item])
+        #expect(question.isQuiet && question.line == ProposalTexts.finishedMeanwhile)
+        guard case .change(let held) = question.ask else {
+            Issue.record("The fix isn't on a card.")
+            return await f.end()
+        }
+        #expect(held.paths == ["a.txt"])
         await f.end()
     }
 

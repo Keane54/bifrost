@@ -196,27 +196,22 @@ package enum ProposalTexts {
         "The conversation is still open, as somebody commented or opened it again."
 
     // Somebody wrote in the conversation after the card was, and the start of what they said.
-    package static func newComment(_ comment: PRComment) -> String {
+    package static func newComment(_ comment: PRComment, isEdit: Bool) -> String {
         let text = comment.body.split(separator: "\n").first { !$0.allSatisfy(\.isWhitespace) }
         let said = (text.map(String.init) ?? "").trimmed().cut(utf16: 160)
-        return "\(comment.author.login) has commented here since this was written: “\(said)” "
+        let did = isEdit ? "changed their comment" : "commented"
+        return "\(comment.author.login) has \(did) here since this was written: “\(said)” "
             + "Check it still fits, then try again."
     }
 
     // MARK: - A fix that didn't go by itself
 
-    // The Event log line of a round whose fix nobody needs any more.
-    package static func fixNotNeeded(_ pr: PRKey) -> String {
-        "Reviews: Bifrost didn't push the agent's fix on \(pr.text), since its conversation is "
-            + "resolved or deleted."
-    }
-
     // The lines of a round's fix that waits on a card: somebody pushed to one of its files, or
-    // finished its conversations, while the agent worked.
+    // finished its conversations, before it went.
     package static let pushedMeanwhile =
         "Someone pushed to this branch while the agent worked, so check this before it goes."
     package static let finishedMeanwhile =
-        "This conversation was finished while the agent worked, so the fix wasn't pushed."
+        "This conversation was finished before the fix was pushed, so Bifrost kept the fix here."
     package static let uncheckedMeanwhile =
         "Bifrost couldn't check whether this conversation is still open, so the fix wasn't pushed."
 
@@ -260,6 +255,8 @@ package enum ProposalTexts {
 
     package static let outOfDate =
         "Someone pushed to the PR and this change doesn't apply cleanly any more."
+    package static let youEdited =
+        "You've changed your comment here since this was written. Check it's still needed."
 
     package static func ticketOutOfDate(_ key: String) -> String {
         "Someone changed \(key) since this was written."

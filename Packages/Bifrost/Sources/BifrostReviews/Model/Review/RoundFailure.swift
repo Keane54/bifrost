@@ -83,8 +83,8 @@ package enum RoundFailure: Error, Sendable, Equatable {
     // that goes into it waits.
     case notChecked
     // Apply: somebody wrote in the conversation after the answer to it was written. isYours: the
-    // user did, on GitHub or in another session.
-    case newComment(PRComment, isYours: Bool)
+    // user did, on GitHub or in another session. isEdit: they changed a comment that was there.
+    case newComment(PRComment, isYours: Bool, isEdit: Bool)
     // Rounds on a PR of the user: the session of the PR was not ready for PRSessions.busyWait.
     // It worked, it showed a box that a person can answer, or a list still showed it as active.
     // The round did not start, and Bifrost did not stop the session.
@@ -236,8 +236,10 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .notChecked:
             "Bifrost couldn't check whether this conversation is still open, so this is on hold. "
                 + "Refresh, then try again."
-        case .newComment(let comment, let isYours):
-            isYours ? ProposalTexts.youReplied : ProposalTexts.newComment(comment)
+        case .newComment(_, isYours: true, let isEdit):
+            isEdit ? ProposalTexts.youEdited : ProposalTexts.youReplied
+        case .newComment(let comment, _, let isEdit):
+            ProposalTexts.newComment(comment, isEdit: isEdit)
         case .sessionBusy:
             "Claude's session for this pull request was busy, so Bifrost didn't start the round. "
                 + "Choose Try again when it's finished."
