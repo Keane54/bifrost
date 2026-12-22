@@ -72,8 +72,8 @@ describe('theManifestAlone', () => {
     const hint = { hint: 'editor-types', capability: 'ui', file, revision: 2 }
     const given = await project(module(), knowledge, { hintsFor: () => [hint] })
     const says =
-      "Editor src/requires.d.ts doesn't match bifrost-module.json, so your editor may be wrong. " +
-      'Run bifrost-module fix --require ui@2 --apply.'
+      "Editor src/requires.d.ts doesn't match bifrost-module.json, so your editor and pnpm " +
+      'typecheck may be wrong. Run bifrost-module fix --require ui@2 --apply.'
     assert.ok(given.text.replace(/\s+/g, ' ').includes(says), given.text)
   })
 

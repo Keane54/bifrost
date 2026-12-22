@@ -308,6 +308,20 @@ function blockLines(name: string, block: Block, later: Later): string[] {
       )
 }
 
+// The first prop or choice that came later, as an author would ask for it, so the example is always
+// one there is. A new block needs no ifSupported, so with nothing else later there's none to give.
+function askingExample({ blocks }: Spec, since: LaterUI): string {
+  for (const path of since.keys()) {
+    const [name = '', prop, choice] = path.split('.')
+    const block = blocks[name]
+    if (block === undefined || prop === undefined || prop === 'children') continue
+    const asked = choice === undefined ? prop : `${prop}: ${tsString(choice)}`
+    const end = block.children === 'none' ? ' /' : ''
+    return `: \`<${name} {...ifSupported(${name}, { ${asked} })}${end}>\``
+  }
+  return ''
+}
+
 // ifSupported, and what it can be asked of each block: every prop that came later, and every prop
 // with a choice or an icon that did, whatever this framework's baseline has.
 function askingLines(spec: Spec, { since, baseline }: Later): string[] {
@@ -339,9 +353,9 @@ function askingLines(spec: Spec, { since, baseline }: Later): string[] {
     ...docComment(
       [
         'Props an older Bifrost may not have, or may not have that value for, to spread on the',
-        'block: `<Card title="Build" {...ifSupported(Card, { footer })}>`. It gives them back when',
-        "the user's Bifrost has them all, and `undefined` when it hasn't. Put it after the prop it",
-        'takes the place of, and use what it gives to draw something else instead.',
+        `block${askingExample(spec, since)}. It gives them back when the user's Bifrost`,
+        "has them all, and `undefined` when it hasn't. Put it after the prop it takes the place",
+        'of, and use what it gives to draw something else instead.',
       ],
       '',
     ),

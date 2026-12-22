@@ -254,8 +254,8 @@ export function uiLoosened(
       const [from, to] = [rangeOf(before), rangeOf(after)]
       if (from !== undefined && to?.[0] === from[0] && moved(from[1], to[1])) continue
       lines.push(
-        `${name}'s prop ${prop} takes more than it did, and the build can't tell a module that ` +
-          'an older Bifrost refuses the rest. Add a prop of another name for it',
+        `${name}'s prop ${prop} takes more than it did, and a build can't warn an author that ` +
+          'an older Bifrost refuses the new values. Add a new prop for it instead',
       )
     }
     for (const prop of was.required.filter(each => !is.required.includes(each))) {

@@ -141,8 +141,8 @@ function declared(
   const behind = hints.flatMap(({ hint, capability, file, revision }) =>
     hint === 'editor-types' && revision !== undefined
       ? [
-          `${file} doesn't match ${manifestName}, so your editor may be wrong. Run ` +
-            `${command} fix --require ${capability}@${revision} --apply.`,
+          `${file} doesn't match ${manifestName}, so your editor and pnpm typecheck may be ` +
+            `wrong. Run ${command} fix --require ${capability}@${revision} --apply.`,
         ]
       : [],
   )

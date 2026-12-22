@@ -32,24 +32,24 @@ describe('whatTheBuildCantTellAModuleAboutIsRefused', () => {
       ({ blocks }) => {
         blocks.Stack.props.gap.int = [0, 64]
       },
-      "Stack's prop gap takes more than it did, and the build can't tell a module that an older " +
-        'Bifrost refuses the rest. Add a prop of another name for it',
+      "Stack's prop gap takes more than it did, and a build can't warn an author that an older " +
+        'Bifrost refuses the new values. Add a new prop for it instead',
     ],
     [
       'more options',
       ({ blocks }) => {
         blocks.Segmented.props.options.options = [1, 8]
       },
-      "Segmented's prop options takes more than it did, and the build can't tell a module that " +
-        'an older Bifrost refuses the rest. Add a prop of another name for it',
+      "Segmented's prop options takes more than it did, and a build can't warn an author that an " +
+        'older Bifrost refuses the new values. Add a new prop for it instead',
     ],
     [
       'a text with another cap',
       ({ blocks }) => {
         blocks.Card.props.title.text = 'longText'
       },
-      "Card's prop title takes more than it did, and the build can't tell a module that an older " +
-        'Bifrost refuses the rest. Add a prop of another name for it',
+      "Card's prop title takes more than it did, and a build can't warn an author that an older " +
+        'Bifrost refuses the new values. Add a new prop for it instead',
     ],
     [
       'a prop that can be left out',
@@ -175,9 +175,9 @@ describe('aRangeCanFollowACapAModuleReads', () => {
       },
     ])
     assert.deepEqual(planShipped(before.lock, after.specs).breaches, [
-      "capabilities/ui.json: TextField's prop maxLength takes more than it did, and the build " +
-        "can't tell a module that an older Bifrost refuses the rest. Add a prop of another name " +
-        'for it',
+      "capabilities/ui.json: TextField's prop maxLength takes more than it did, and a build " +
+        "can't warn an author that an older Bifrost refuses the new values. Add a new prop for " +
+        'it instead',
     ])
   })
 })

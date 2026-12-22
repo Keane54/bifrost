@@ -138,6 +138,19 @@ describe('whatCameAfterTheBaseline', () => {
 
 const catalogued = (made: Map<string, string>) => JSON.parse(textOf(made, 'catalogue')).later
 
+// ifSupported shows an author the first later thing there is, never one that isn't.
+test('theExampleIsAlwaysOneThereIs', () => {
+  const example = (...changes: typeof steps) => {
+    const text = textOf(laterUIFiles(laterUI(changes)), 'blocks')
+    return /spread on the block(?:: `([^`]+)`)?\. It gives/.exec(text.replace(/\n \* /g, ' '))
+  }
+  assert.equal(example(...steps)?.[1], '<Card {...ifSupported(Card, { motto })}>')
+  const tone = ({ blocks }: UISpec) => blocks.Badge.props.tone.choice.push('festive')
+  assert.equal(example(tone)?.[1], "<Badge {...ifSupported(Badge, { tone: 'festive' })}>")
+  const icon = ({ icons }: UISpec) => icons.push('kite')
+  assert.deepEqual(example(icon)?.slice(1), [undefined])
+})
+
 test('theCatalogueHasEachLaterThingByItsPath', () => {
   const later = {
     Ribbon: 2,
@@ -196,7 +209,7 @@ test('aSpecCantCallAPropChildren', () => {
 test('aThingInTheFirstBaselineIsPlain', () => {
   const made = laterUIFiles(laterUI(steps.slice(0, 1)), uiBaselines(2))
   assert.match(textOf(made, 'blocks'), /\nexport const Card = block<CardProps>\('Card'\)\n/)
-  assert.doesNotMatch(textOf(made, 'blocks'), /ifSupported|Requires|Later/)
+  assert.doesNotMatch(textOf(made, 'blocks'), /ifSupported|GuaranteedRevisions|Later/)
   assert.doesNotMatch(textOf(made, 'rules'), /later/)
   assert.equal(catalogued(made), undefined)
 })
@@ -229,7 +242,7 @@ describe('untilAReleaseHasItsRow', () => {
 test('theRealBlocksHaveNoneOfThisUntilSomethingIsLater', () => {
   const read = (name: Name) => readFileSync(join(repo, paths[name]), 'utf8')
   const later = Object.hasOwn(JSON.parse(read('catalogue')), 'later')
-  assert.equal(/ifSupported|Requires|Later/.test(read('blocks')), later)
+  assert.equal(/ifSupported|GuaranteedRevisions|Later/.test(read('blocks')), later)
   assert.equal(/\blater\b/.test(read('rules')), later)
   assert.equal(/\nexport const Card = block<CardProps>\('Card'\)\n/.test(read('blocks')), !later)
 })

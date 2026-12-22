@@ -25,7 +25,7 @@ const cantRunForm = "macOS 26.0 can't run {form} in module.js."
 export const diagnostics = {
   'BF-CAP-001': {
     about:
-      'An optional call or a block, one an older Bifrost may not have, used without testing for ' +
+      'An optional call or block, which an older Bifrost may not have, used without testing for ' +
       'it.',
     blocks: 'always',
     says: {
