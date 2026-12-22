@@ -118,6 +118,28 @@ struct SessionCommandArgsTests {
             ])
     }
 
+    // The path is a pattern in the rule, so a character with a meaning there gets a backslash, and
+    // a path with one that nobody has tried gives no rule: Claude then asks before it reads.
+    @Test func thePathOfTheRuleOnlyMatchesItself() throws {
+        for (path, rule) in [
+            ("/h/José 2/.b_c-d/n.md", "Read(//h/José 2/.b_c-d/n.md)"),
+            ("/h/a*b/[12]/n.md", #"Read(//h/a\*b/\[12\]/n.md)"#),
+        ] {
+            #expect(SessionCommandArgs.readRule(path) == rule)
+        }
+        for character in ["?", "\\", "(", ")", "{", ",", "!", "\n"] {
+            let path = "/h/a\(character)b/n.md"
+            #expect(SessionCommandArgs.readRule(path) == nil, "\(path)")
+            let spec = try NewSessionSpec.check(
+                cwd: "/p", name: "n1", model: .standard, permissionMode: nil, prompt: "Reply",
+                worktree: false, readFile: path
+            ).get()
+            #expect(
+                SessionCommandArgs.newSession(spec)
+                    == ["--bg", "--settings", settings, "--name", "n1", "Reply"])
+        }
+    }
+
     @Test func theWorktreeNameComesFromTheSessionName() throws {
         let named = try spec(name: "My Name", model: .standard, worktree: true)
         #expect(

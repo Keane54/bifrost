@@ -856,8 +856,10 @@ starts:
    that a prompt names with an `@` without asking. In a file that Claude reads, those words are
    only text. The handovers folder is outside the session's folder, so the session starts with a
    rule that lets it read that one file (`--allowedTools "Read(//<path of the note>)"`), and it
-   has nothing to ask first. Bifrost never removes a note, so it's still there if the session gets
-   to it late.
+   has nothing to ask first. The path is a pattern in that rule, so `*`, `[` and `]` in it get a
+   backslash, and a path with anything else than letters, digits, spaces, `/`, `.`, `_` and `-` gets
+   no rule at all, so Claude asks before it reads the note. Bifrost never removes a
+   note, so it's still there if the session gets to it late.
 8. The new session takes the old one's priority and its place and colour in the watchlist, and
    the old one keeps neither.
 

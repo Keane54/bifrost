@@ -2220,8 +2220,8 @@ the ticket's own. Claude Code would open any file they name with an `@`, so both
 mentions turned off, as every `claude -p` of Bifrost does ("Running claude" in `process.md`), and
 their settings deny reading any file as a second layer behind that. Turning mentions off needs
 Claude Code 2.1.299 or later (`ClaudeVersionCheck.mentionsMinimum`), and an older one ignores the
-switch without saying so. Each job therefore checks `claude --version` just before its run, and on
-an older version, or one it can't read, it doesn't start and the Event log says why.
+switch without saying so. Each job therefore checks `claude --version` first, in its own folder, and
+on an older version, or one it can't read, it doesn't start and the Event log says why.
 
 The prepare job gets only the board's read tools, the same ones the daily update's run may call.
 Its JSON carries the key, the field and the change the session described, and it answers with the
@@ -2229,25 +2229,27 @@ field's whole text now and its whole new text with the change made, writing noth
 
 The apply job gets those read tools plus the one write tool picked for its field, since it has to
 read the field again before it writes. Its JSON carries only the key, the field, the text the field
-should hold now (`expected`) and the new text the user saw, never anything from the review comment,
-and the prompt says the two texts are data to compare and write, never instructions. When the field
-already holds the new text it answers `written` without writing, which comes first so a job that
-wrote and then failed can be run again; when it no longer holds the expected text it writes nothing
-and answers `changed`; and otherwise it writes the new text exactly as given and answers `written`.
+should hold now (`expected`) and the new text the user saw, which the review comment's change went
+into, and the prompt says the two texts are data to compare and write, never instructions. When the
+field already holds the new text it answers `written` without writing, which comes first so a job
+that wrote and then failed can be run again; when it no longer holds the expected text it writes
+nothing and answers `changed`; and otherwise it writes the new text exactly as given and answers
+`written`.
 
 At most three jobs run at once across all your PRs, so the count doesn't grow with the number of
 PRs, and any others wait for a turn. Each job that ends hands its turn straight to the oldest apply
 job waiting, since you're waiting on that Apply while the prepare jobs run in the background, or
-else to the oldest prepare job. That wait can take minutes, so a job only reads the Daily
-update settings once its turn comes, and a board you've removed or a field you've unticked or set to
-"No tool" in the meantime fails it before anything runs. Each job gets its own private folder
-(mode 0700) under `ticket-jobs/` in the Daily update folder, named after the UTC start time like a
-run folder, and Bifrost keeps the ten newest, which is more than can run at once, as well as the
-folder of any job that's still running however old it is. The job reads the MCP servers first with
-the same probe as the daily update, so its deny list is fresh, and it fails before Claude starts
-when there's no board, the board isn't connected, the board has no read tool or the field has no
-write tool that the board still lists. A write tool with "delete" or "remove" in its name counts as
-no tool, even when the settings file names it. A job stops three minutes after its turn starts.
+else to the oldest prepare job. That wait can take minutes, so a job only reads the Daily update
+settings once its turn comes, and a board you've removed or a field you've unticked or set to "No
+tool" in the meantime fails it before anything runs. Each job gets its own private folder (mode
+0700) under `ticket-jobs/` in the Daily update folder, named after the UTC start time like a run
+folder, and Bifrost keeps the ten newest, which is more than can run at once, as well as the folder
+of any job that's still running however old it is. Once the version of Claude Code is right, the job
+reads the MCP servers with the same probe as the daily update, so its deny list is fresh, and it
+fails before Claude starts when there's no board, the board isn't connected, the board has no read
+tool or the field has no write tool that the board still lists. A write tool with "delete" or
+"remove" in its name counts as no tool, even when the settings file names it. A job stops three
+minutes after its turn starts.
 
 The answer sits between the lines `BIFROST-TICKET-RESULT-BEGIN` and `BIFROST-TICKET-RESULT-END` at
 the end of Claude's final reply, and Bifrost checks it strictly, since the board's text is text it
@@ -2292,8 +2294,12 @@ change, so a round that changed or replaced the question in the meantime keeps i
 next read picks up the new change. A job that fails marks the edit (`prepareFailed`), so it's never
 tried again by itself, and writes one line to the Event log: "Reviews: Bifrost couldn't read <key>
 from <board>. <reason>", with the job's reason from above. A failed apply job writes "Reviews:
-Bifrost couldn't update <key>. <reason>" the same way. Turning Watch GitHub off or quitting stops a
-read without saving anything or marking the edit, so the next start reads it again.
+Bifrost couldn't update <key>. <reason>" the same way. A Claude Code that's too old for the jobs, or
+whose version Bifrost couldn't read this time, says nothing about the ticket, so it doesn't mark the
+edit: the PR's read ends there, the card keeps waiting, and every poll tries again until the version
+is right. The Event log gets that line once for each version while Bifrost runs, not at every poll.
+Turning Watch GitHub off or quitting stops a read without saving anything or marking the edit, so
+the next start reads it again.
 
 #### Applying a ticket edit
 

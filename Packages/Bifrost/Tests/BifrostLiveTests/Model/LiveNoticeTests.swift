@@ -20,9 +20,9 @@ private func status(
         error: error)
 }
 
-private let good = ClaudeVersionCheck(version: "2.1.300", ok: true, minimum: "2.1.281")
-private let tooOld = ClaudeVersionCheck(version: "2.1.200", ok: false, minimum: "2.1.281")
-private let missing = ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.281")
+private let good = ClaudeVersionCheck(version: "2.1.300", ok: true, minimum: "2.1.299")
+private let tooOld = ClaudeVersionCheck(version: "2.1.200", ok: false, minimum: "2.1.299")
+private let missing = ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.299")
 
 private let oldStep =
     "Remove Bifrost's old hooks and statusLine wrapper from ~/.claude/settings.json. Your other "
@@ -127,10 +127,12 @@ struct LiveNoticeTests {
     }
 
     @Test func theVersionNoticeGivesTheTwoWarnings() {
-        #expect(ClaudeVersionCheck.appMinimum == "2.1.281")
+        #expect(ClaudeVersionCheck.appMinimum == "2.1.299")
+        // Settings says it before a job that needs its version doesn't start.
+        #expect(ClaudeVersionCheck.appMinimum >= ClaudeVersionCheck.mentionsMinimum)
         #expect(
             LiveRules.versionNotice(tooOld)
-                == "Claude Code 2.1.200 is older than 2.1.281, which Bifrost needs. Please "
+                == "Claude Code 2.1.200 is older than 2.1.299, which Bifrost needs. Please "
                 + "update Claude Code.")
         #expect(
             LiveRules.versionNotice(missing)

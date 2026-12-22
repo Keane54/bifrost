@@ -197,8 +197,8 @@ package final class HandOver {
             ?? current.usage?.model.flatMap(ModelChoice.init(modelID:)) ?? .standard
         let mode = reply.mode.newSessionMode(row: current.usage?.permissionMode)
         // The handovers folder is outside the session's folder, so the session would ask before
-        // it reads the note. The rule for that one file spares the question, and it needs the
-        // real path, as claude reads that one.
+        // it reads the note. The rule for that one file (SessionCommandArgs.readRule) spares
+        // the question, and it needs the real path, as claude reads that one.
         let readPath = RealPath.of(notePath) ?? notePath
         let checked = NewSessionSpec.check(
             cwd: row.cwd, name: name, model: model, permissionMode: mode,

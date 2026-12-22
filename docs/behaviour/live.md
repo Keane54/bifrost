@@ -254,12 +254,15 @@ the mod sends one simple request.
 
 Live details needs Claude Code 2.1.290 or later (`ClaudeVersionCheck.liveMinimum`), so before it
 installs the mod Bifrost asks Claude Code for its version. A feature passes its own minimum to the
-check, and Bifrost as a whole needs 2.1.281 or later (`ClaudeVersionCheck.appMinimum`), which is
+check, and Bifrost as a whole needs 2.1.299 or later (`ClaudeVersionCheck.appMinimum`), which is
 the version that Settings warns about.
 
-- The check runs `claude --version` with a 5 s limit and takes the first version number in the
-  output, which is three groups of ASCII digits joined by dots, such as `2.1.290` in
-  `2.1.290 (Claude Code)`.
+- The check runs `claude --version` with a 5 s limit and takes the number right before
+  ` (Claude Code)` in the output, which is three groups of ASCII digits joined by dots, such as
+  `2.1.290` in `2.1.290 (Claude Code)`. Any other number is left alone, because a wrapper of your
+  own around claude can print another program's version first.
+- A version manager can pick a claude by the folder, so a job that depends on the version runs the
+  check in its own folder.
 - It compares the versions part by part as whole numbers, so `2.10.0` is newer than `2.9.9`, and
   a zero at the start of a part changes nothing. The minimums are typed values in the code, so
   there's no minimum that the check can't read.
@@ -498,7 +501,7 @@ Two more notes can show under the buttons: "Bifrost found its old hooks in
 old hook install is there, and "Live details needs Claude Code 2.1.290 or later." when the
 installed Claude Code is too old for Live details. Below the top part, the section shows
 "Claude Code <version>" (or "Checking Claude Code..." until the check ends) and the general
-version notice when there is one: "Claude Code <version> is older than 2.1.281, which Bifrost
+version notice when there is one: "Claude Code <version> is older than 2.1.299, which Bifrost
 needs. Please update Claude Code.", or "Bifrost can't find Claude Code. Check that the claude
 command works in a terminal." when the check found no version.
 

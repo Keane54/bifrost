@@ -165,6 +165,27 @@ struct TicketPrepTests {
         await f.end()
     }
 
+    // A board that can't run its jobs for now says nothing about the ticket: the edits stay as they
+    // are, the read ends at the first one, and each poll tries again until the board can.
+    @Test func aBoardThatCantReadForNowLeavesTheEditWaiting() async throws {
+        let f = try await PrepFixture()
+        f.board.later = true
+        f.board.texts["OPS-1"] = Self.texts
+        try await f.ask([("PRRT_1", Self.edit(), 30), ("PRRT_2", Self.edit("OPS-1"), 20)])
+        let poll = Rows.answer(mine: [try Rows.pull("Owner-A/Repo-A#7")])
+        for reads in 1...2 {
+            f.rounds.afterPoll(poll)
+            await ended(f.rounds.ticketPreps[f.pr])
+            #expect(f.board.calls.count == reads)
+            #expect(try f.edit("PRRT_1") == Self.edit() && f.edit("PRRT_2") == Self.edit("OPS-1"))
+        }
+        f.board.later = false
+        f.rounds.afterPoll(poll)
+        await ended(f.rounds.ticketPreps[f.pr])
+        #expect(try f.edit("PRRT_1")?.texts == Self.texts && f.edit("PRRT_2")?.texts == Self.texts)
+        await f.end()
+    }
+
     // A round can change a question while its job runs. The answer of the job then doesn't fit,
     // so the question keeps its new form. A second call while the read runs starts nothing beside
     // it, and the read makes one more pass at its end, which takes the new change.

@@ -613,9 +613,11 @@ extension ReviewRounds {
     // changed it in the meantime keeps its new form. A job that failed marks the edit
     // (prepareFailed), so it isn't tried again by itself, and the board wrote why to the Event
     // log. A field switched off while its job waited for a turn isn't a failure either: its card
-    // points at Settings, and a later read takes it once it's set up again. Nor is a stop: the
-    // edit waits for the next start. The new text loses any AI credit the job added, while a line
-    // the field already held stays, so the card shows what the apply job writes.
+    // points at Settings, and a later read takes it once it's set up again. Nor is a board that
+    // can't run its jobs for now (TicketRead.later): the read ends with nothing saved, and the
+    // next poll tries again. Nor is a stop: the edit waits for the next start. The new text loses
+    // any AI credit the job added, while a line the field already held stays, so the card shows
+    // what the apply job writes.
     private func prepareTicketsNow(_ pr: PRKey) async {
         guard let board else { return }
         let chosen = Self.ticketsToPrepare(store.state.prs[pr], board: board)
@@ -625,9 +627,15 @@ extension ReviewRounds {
             guard case .ticket(let now)? = store.state.prs[pr]?.questions[id]?.ask, now == edit,
                 board.canEdit(edit.field)
             else { continue }
-            let texts = await board.prepare(key: edit.key, field: edit.field, change: edit.change)
-                .map(\.withoutCredit)
+            let read = await board.prepare(key: edit.key, field: edit.field, change: edit.change)
             if Task.isCancelled { return }
+            let texts: TicketTexts?
+            switch read {
+            case .texts(let found): texts = found.withoutCredit
+            case .failed: texts = nil
+            // The rest of the PR's edits would get the same answer.
+            case .later: return
+            }
             if texts == nil && !board.canEdit(edit.field) { continue }
             await store.update { state in
                 guard case .ticket(var saved)? = state.prs[pr]?.questions[id]?.ask,

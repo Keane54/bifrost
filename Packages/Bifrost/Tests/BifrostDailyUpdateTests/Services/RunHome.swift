@@ -80,6 +80,14 @@ final class RunHome {
             .map(String.init)
     }
 
+    // The real folder of each claude --version.
+    var versionFolders: [String] {
+        let file = folder.appending("claude-version-folders.log")
+        let text = FileManager.default.contents(atPath: file)
+        return String(decoding: text ?? Data(), as: UTF8.self).split(separator: "\n")
+            .map(String.init)
+    }
+
     // The calls of the run of the drafts, and of the ticket jobs. A prompt with a line break goes
     // on over the next lines of the log.
     var runCalls: [String] { calls.filter { $0.hasPrefix("-p --output-format json ") } }

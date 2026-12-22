@@ -68,7 +68,7 @@ package enum TicketJobArgs {
     }
 
     // The prompt of the apply job. The JSON line carries the key, the field, the text the field
-    // should hold now and the text the user saw, and never anything from a review comment.
+    // should hold now and the new text the user saw, which a review comment's change went into.
     package static func applyPrompt(
         key: String, field: BoardField, expected: String, new: String
     ) -> String {

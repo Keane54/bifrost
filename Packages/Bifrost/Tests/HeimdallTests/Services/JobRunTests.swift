@@ -10,8 +10,8 @@ import Testing
 // One module job against a fake CLI in a TemporaryFolder, never the real one. The fake writes its
 // arguments and its environment (NUL apart), its stdin, its folder and a dump of every file in
 // that folder to out/, leaves a file of its own behind, writes its pid, then runs its tail, which
-// prints a result unless a test gives another. It answers --version first, with nothing written.
-// Each token is a fake made from a known start and
+// prints a result unless a test gives another. For --version, which comes
+// first, it writes only its folder to out/version. Each token is a fake made from a known start and
 // repeated letters.
 
 private let token = "ghp_" + String(repeating: "A", count: 36)
@@ -39,7 +39,7 @@ private struct FakeJobCLI {
         let child = leavesChild ? "/bin/sleep 60 & echo $! > '\(temp.appending("out/child"))'" : ""
         let script = """
             #!/bin/sh
-            [ "$1" = --version ] && echo '\(version)' && exit 0
+            [ "$1" = --version ] && /bin/pwd -P > '\(out("version"))' && echo '\(version)' && exit 0
             printf '%s\\0' "$@" > '\(out("args"))'
             /usr/bin/env -0 > '\(out("env"))'
             /bin/cat > '\(out("stdin"))'
@@ -162,6 +162,7 @@ struct JobRunTests {
         #expect(fake.environment()["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] == "1")
         #expect(fake.environment()["HOME"] == fake.temp.appending("home"))
         #expect(fake.text("stdin") == JobArgs.text(request, secrets: []))
+        #expect(fake.text("version") == fake.text("cwd"))
         let dump = try #require(fake.text("dump"))
         #expect(!dump.contains("the input text 42"))
         #expect(!dump.contains("stale from before"))

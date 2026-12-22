@@ -45,7 +45,8 @@ package struct JobRun: Sendable {
         // @path in it from being read, so the job doesn't start on one, or on one whose version
         // can't be read. The text says it all, so it's the whole line.
         let version = await ClaudeVersion.check(
-            claude, minimum: ClaudeVersionCheck.mentionsMinimum)
+            claude, minimum: ClaudeVersionCheck.mentionsMinimum,
+            directory: folder.path(percentEncoded: false))
         guard !Task.isCancelled else { return .failure(.jobCancelled) }
         guard version.ok else {
             log(JobArgs.tooOld(version.version))

@@ -94,14 +94,18 @@ package struct ClaudeRunner: Sendable {
 
     // On top of the env of every print run (-p). Claude Code reads each file that an @path in a
     // prompt names, anywhere on the Mac, with no tool call and without asking, and these prompts
-    // can hold a review comment's or a ticket's text. The variable turns that off.
+    // can hold a review comment's or a ticket's text. The variable turns that off. It says nothing
+    // about @server:resource, which claude -p doesn't expand today: a version that does needs
+    // another guard, as the ticket jobs start the user's MCP servers.
     package static let printEnvironment = ["CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"]
 
-    // The env of a run with these arguments. Only a print run gets printEnvironment, as any other
-    // command can start the background service of Claude Code, which hands its own env to every
-    // session, and the user's sessions keep their mentions.
+    // The env of a run with these arguments. A print run has -p or --print anywhere, and no --bg,
+    // whose arguments hold the user's own prompt. Only a print run gets printEnvironment, as any
+    // other command can start the background service of Claude Code, which hands its own env to
+    // every session, and the user's sessions keep their mentions.
     package func environment(for arguments: [String]) -> [String: String] {
-        guard arguments.first == "-p" else { return environment }
+        let prints = arguments.contains { $0 == "-p" || $0 == "--print" }
+        guard prints, arguments.first != "--bg" else { return environment }
         return environment.merging(Self.printEnvironment) { _, own in own }
     }
 

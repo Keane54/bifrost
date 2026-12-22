@@ -92,7 +92,7 @@ struct TicketJobRunnerTests {
                 { settings }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
         #expect(home.runCalls.isEmpty)
-        #expect(home.calls.count == 2)
+        #expect(home.calls.filter { $0 == probe }.count == 2)
         // With no board, or no tool for the field, nothing runs, not even the probe.
         var none = ticketSettings()
         none.source = DailySource()
@@ -105,7 +105,7 @@ struct TicketJobRunnerTests {
             try await runner.apply(
                 ticketSettings, key: "PTF-0808", field: .title, expected: current, new: new)
         }
-        #expect(home.calls.count == 2)
+        #expect(home.calls.filter { $0 == probe }.count == 2)
     }
 
     @Test func eachJobRunsInAPrivateFolderOfItsOwn() async throws {
@@ -135,11 +135,13 @@ struct TicketJobRunnerTests {
         #expect(mode(of: home.layout.folder.path(percentEncoded: false)) == 0o700)
         #expect(mode(of: path) == 0o700)
         #expect(fresh.allSatisfy { mode(of: "\(path)/\($0)") == 0o700 })
-        // The probe, then the job with the arguments of the tools that the probe found.
+        // The version check in the job's own folder, the probe, then the job with the arguments of
+        // the tools that the probe found.
         let args = TicketJobArgs.prepare(
             key: "PTF-0808", field: .criteria, change: change, settings: ticketSettings(),
             inventory: inventory)
-        #expect(home.calls.first == RunArgs.inventory().joined(separator: " "))
+        #expect(Array(home.calls.prefix(2)) == ["--version", probe])
+        #expect(Set(home.versionFolders.map { ($0 as NSString).lastPathComponent }) == Set(fresh))
         let run = try #require(home.runCalls.first)
         #expect(run.hasPrefix(args.dropLast().joined(separator: " ") + " "))
     }
@@ -211,7 +213,8 @@ struct TicketJobRunnerTests {
     }
 
     // An older Claude Code doesn't know the variable and ignores it without a word, so neither job
-    // starts on one, nor on one whose version can't be read, and the failure says why.
+    // starts on one, nor on one whose version can't be read, and the failure says why. Not even
+    // the probe runs, and no empty folder stays, as a prepare that waits comes back at each poll.
     @Test func aClaudeThatMightReadANamedFileRunsNoJob() async throws {
         let home = try RunHome()
         defer { home.finish() }
@@ -231,7 +234,8 @@ struct TicketJobRunnerTests {
                     ticketSettings, key: "PTF-0808", field: .criteria, expected: current, new: new)
             }
         }
-        #expect(home.runCalls.isEmpty)
+        #expect(home.calls == Array(repeating: "--version", count: 4))
+        #expect(home.jobFolders.isEmpty)
         try home.write("fake-version", "2.1.299 (Claude Code)\n")
         let texts = try await runner.prepare(
             ticketSettings, key: "PTF-0808", field: .criteria, change: change)
@@ -258,7 +262,7 @@ struct TicketJobRunnerTests {
             try await home.ticketRunner().apply(
                 { settings }, key: "PTF-0808", field: .criteria, expected: current, new: new)
         }
-        #expect(home.calls.count == 1)
+        #expect(home.calls.filter { $0 == probe }.count == 1)
         #expect(home.runCalls.isEmpty)
     }
 

@@ -28,7 +28,8 @@ struct ClaudeRunnerTests {
         #expect(runner.commands.first?.environment == ["PATH": "/login"])
     }
 
-    // A print run never reads the files that an @path in its prompt names. Every other command
+    // A print run never reads the files that an @path in its prompt names, however its flag is
+    // written and wherever it stands. Every other command
     // keeps the env as it is, since it can start the background service that hands its env to the
     // user's own sessions. The clean takes the variable out of the base env, whatever it says.
     @Test func onlyAPrintRunTurnsFileMentionsOff() async {
@@ -38,6 +39,9 @@ struct ClaudeRunnerTests {
             baseEnvironment: ["PATH": "/login", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "0"],
             runner: runner)
         _ = await claude.run(["-p", "--output-format", "json", "Hello"])
+        for arguments in [["--print", "Hello"], ["--model", "haiku", "-p", "Hello"]] {
+            _ = await claude.run(arguments)
+        }
         _ = await claude.run(["-p"], extraEnvironment: ["CLAUDE_CODE_OTHER": "1"])
         let others = [
             ["agents", "--json"], ["--bg", "--name", "x", "-p"], ["attach", "abcd1234"],
@@ -47,7 +51,7 @@ struct ClaudeRunnerTests {
         let off = ["PATH": "/login", "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"]
         #expect(
             runner.commands.map(\.environment)
-                == [off, off.merging(["CLAUDE_CODE_OTHER": "1"]) { $1 }]
+                == [off, off, off, off.merging(["CLAUDE_CODE_OTHER": "1"]) { $1 }]
                 + others.map { _ in ["PATH": "/login"] })
     }
 

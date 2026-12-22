@@ -8,6 +8,16 @@ package enum TicketWrite: Sendable, Equatable {
     case written, changed
 }
 
+// What a prepare job gave.
+package enum TicketRead: Sendable, Equatable {
+    case texts(TicketTexts)
+    // The job failed and the Event log has why, or the caller stopped it.
+    case failed
+    // The job can't run on this Mac for now, whatever the ticket, and the Event log has why. The
+    // edit waits as it is, and a later read tries it again.
+    case later
+}
+
 @MainActor
 package protocol TicketBoard: AnyObject {
     // The board's name, for the texts that name it, or nil when there's no board.
@@ -18,8 +28,7 @@ package protocol TicketBoard: AnyObject {
     func canEdit(_ field: TicketField) -> Bool
 
     // The field's whole text now and with the change made, read with the board's read tools.
-    // nil: the job failed and the Event log has why, or the caller stopped it.
-    func prepare(key: String, field: TicketField, change: String) async -> TicketTexts?
+    func prepare(key: String, field: TicketField, change: String) async -> TicketRead
 
     // Write new to the field if it still holds expected. nil: the job failed and the Event log
     // has why, or the caller stopped it.

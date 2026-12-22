@@ -35,6 +35,24 @@ package enum SessionCommandArgs {
         ["--bg", "--settings", noStatusLineSettings, "--resume", id.text]
     }
 
+    // The rule that lets a session read the one file at this absolute path, or nil when the path
+    // has a character that could make the rule mean something else, and Claude then asks the user.
+    // A rule is a pattern, in which "*" and "[ ]" would match the file of a folder beside it, so
+    // they get a backslash. A letter, a digit, "/", ".", "_", "-" and a space stand for themselves.
+    // Nobody has tried any other character, so it gives no rule.
+    static func readRule(_ path: String) -> String? {
+        var pattern = ""
+        for character in path {
+            switch character {
+            case "*", "[", "]": pattern += "\\\(character)"
+            case "/", ".", "_", "-", " ": pattern.append(character)
+            case _ where character.isLetter || character.isWholeNumber: pattern.append(character)
+            default: return nil
+            }
+        }
+        return "Read(/\(pattern))"
+    }
+
     // The arguments of "claude --bg" for the New session values. The flags come first and the
     // prompt comes last, because "--worktree" takes an optional value. Only NewSessionSpec.check
     // makes a spec, so the name and the prompt passed its checks: neither starts with "-", the
@@ -47,7 +65,7 @@ package enum SessionCommandArgs {
         if spec.worktree { args += ["--worktree", NewSessionRules.worktreeName(spec.name)] }
         if spec.model != .standard { args += ["--model", spec.model.rawValue] }
         if let mode = spec.permissionMode { args += ["--permission-mode", mode.rawValue] }
-        if let file = spec.readFile { args += ["--allowedTools", "Read(/\(file))"] }
+        if let rule = spec.readFile.flatMap(readRule) { args += ["--allowedTools", rule] }
         args += ["--name", spec.name]
         if !spec.prompt.isEmpty { args.append(spec.prompt) }
         return args

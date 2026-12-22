@@ -15,12 +15,14 @@ import OSLog
 // 3. A new private folder (mode 0700) under ticket-jobs/, named by the UTC start time, as a run
 //    folder is. The newest keptJobs folders stay, which is more than can run at once, and the
 //    folders of the jobs that run now always stay too, so no job loses its folder under it.
-// 4. The probe of the MCP servers in that folder (InventoryReader), so the deny list is as new as
+// 4. The version check of Claude Code, in that folder. The job's prompt holds somebody else's
+//    text, and only a version that can turn file mentions off keeps an @path in it from being
+//    read, so an older one, or one whose version can't be read, fails here and its empty folder
+//    goes. A prepare that waits for the right version comes back at every poll, so the check is
+//    ahead of the probe, which starts all of the user's MCP servers.
+// 5. The probe of the MCP servers in that folder (InventoryReader), so the deny list is as new as
 //    it can be. A board that isn't connected fails before claude runs, and so does a board with
 //    no read tool, or no longer the field's write tool.
-// 5. The version check of Claude Code. The job's prompt holds somebody else's text, and only a
-//    version that can turn file mentions off keeps an @path in it from being read, so an older
-//    one, or one whose version can't be read, fails here.
 // 6. claude -p in the folder with TicketJobArgs, then the check of its answer (TicketJobResult).
 //
 // From its turn on, the job has a limit of 3 minutes on the clock, and a cancel of the caller
@@ -165,6 +167,14 @@ package final class TicketJobRunner {
         folders.insert(name)
         defer { folders.remove(name) }
         try stopIfCancelled()
+        let version = await ClaudeVersion.check(
+            claude, minimum: ClaudeVersionCheck.mentionsMinimum,
+            directory: folder.path(percentEncoded: false))
+        try stopIfCancelled()
+        guard version.ok else {
+            await RunFolders.remove(folder)
+            throw .claudeTooOld(version.version)
+        }
         let inventory = await InventoryReader(claude: claude).read(in: folder)
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(DailyRunner.noServers) }
@@ -172,10 +182,6 @@ package final class TicketJobRunner {
             throw .sourceUnavailable(status)
         }
         guard let args = job.args(settings, inventory) else { throw .noTool }
-        let version = await ClaudeVersion.check(
-            claude, minimum: ClaudeVersionCheck.mentionsMinimum)
-        try stopIfCancelled()
-        guard version.ok else { throw .claudeTooOld(version.version) }
         let result = await claude.run(
             args, directory: folder.path(percentEncoded: false), timeout: TicketJobArgs.limit,
             killSignal: .terminate, waitsForEnd: true)
