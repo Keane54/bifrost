@@ -119,8 +119,8 @@ test('thirtyIsRefusedByTheReleaseThatShippedFifty', () => {
   assert.deepEqual(land(at, history(30)).breaches, refused)
 })
 
-// The table in the design to its end. A revision never goes back, and once 100 ships it's 100 that
-// counts, named by the release that shipped it.
+// The table in the design to its end, in three tests as each landing takes a while. A revision
+// never goes back, and the release keeps the one it shipped and none of those between.
 test('severalRevisionsBetweenReleases', () => {
   const at = shippedRepo()
   for (const [most, revision] of [
@@ -134,16 +134,34 @@ test('severalRevisionsBetweenReleases', () => {
   }
   release(at, '1.9.0')
   assert.deepEqual(readdirSync(snapshot(at.protocol, 'slack')).sort(), ['1.json', '5.json'])
+})
+
+// 1.9.0 with a limit of 100 at slack 3, and a slack 2 nobody shipped, so a revision that's only
+// counted from the releases would come out wrong.
+function hundredShipped() {
+  const at = shippedRepo()
+  for (const most of [60, 100]) assert.deepEqual(land(at, history(most)).breaches, [])
+  release(at, '1.9.0')
+  return at
+}
+
+// Once 100 ships it's 100 that counts, named by the release that shipped it.
+test('lessThanTheNewestReleaseShippedIsRefusedByIt', () => {
+  const at = hundredShipped()
   assert.deepEqual(land(at, history(75)).breaches, [
     "capabilities/slack.json: slack.history's arg limit takes less than it did (1.9.0 shipped " +
-      'slack 5)',
+      'slack 3)',
     'capabilities/slack.json: the limit slackHistory went down from 1\u2013100 to 1\u201375 ' +
-      '(1.9.0 shipped slack 5)',
+      '(1.9.0 shipped slack 3)',
   ])
   // Below what both shipped, it's still said once, by the newer of them.
   assert.equal(land(at, history(30)).breaches.length, 2)
+})
+
+test('moreThanTheNewestReleaseShippedIsTheNextRevision', () => {
+  const at = hundredShipped()
   assert.deepEqual(land(at, history(120)).breaches, [])
-  assert.equal(slackAt(at.protocol), 6)
+  assert.equal(slackAt(at.protocol), 4)
 })
 
 // The lock doesn't have where a call sits on bifrost or the order of its args, as nothing on the
