@@ -724,6 +724,33 @@ struct HeimdallCoreTests {
         #expect(core.policy(raised).cap == 400)
     }
 
+    // Turning llm-jobs back on gives what its approval shows, as an Allow does, so a higher cap or
+    // another model picked in Settings before goes. A lower cap and the model it shows stay.
+    @Test func turningJobsBackOnGivesOnlyWhatTheAskShows() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let core = rig.core
+        let demo = rig.module("demo", asks: [.jobs], suggests: JobSuggestion(dailyCap: 5))
+        #expect(await rig.allow(demo))
+        _ = core.router(for: demo, isOn: { true })
+        let picks: [(cap: Int, model: ModelChoice, gives: Int)] = [
+            (500, .opus, 5), (3, .standard, 3),
+        ]
+        for pick in picks {
+            core.setDailyCap(pick.cap, module: "demo")
+            core.setModel(pick.model, module: "demo")
+            #expect(core.policy(demo).cap == pick.cap && core.policy(demo).model == pick.model)
+            core.setPermission(.jobs, on: false, module: "demo")
+            let switched = core.setPermission(.jobs, on: true, module: "demo")
+            #expect(await waitUntil { rig.approval != nil })
+            #expect(rig.approval?.jobs == JobTerms(demo.manifest.suggests, standardCap: 20))
+            #expect(rig.answer(true))
+            await ended(switched)
+            let policy = core.policy(demo)
+            #expect(policy.allowed && policy.cap == pick.gives && policy.model == .standard)
+        }
+    }
+
     // MARK: Slack's channels and open-links' hosts
 
     // An Allow keeps the hosts the approval showed: the ones open-links names, none when it names

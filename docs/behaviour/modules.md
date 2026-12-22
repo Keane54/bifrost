@@ -929,7 +929,9 @@ puts the channel picker up straight after it (see "The channel picker").
 One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every one
 of them No, apart from what a start asked and you never saw, and cancels a Discuss request. Turning
 a permission off in Settings > Modules works at once, and turning it back on shows an approval, so
-the switch only reads On once you've allowed it.
+the switch only reads On once you've allowed it. Turning `llm-jobs` back on gives the cap and model
+that approval shows, so a higher cap or another model you'd picked before goes, as it does with any
+Allow that gives `llm-jobs` afresh, and a lower cap stays.
 
 Bifrost deletes the module's stamp before it saves anything you take away (`module-grants` in
 `docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,

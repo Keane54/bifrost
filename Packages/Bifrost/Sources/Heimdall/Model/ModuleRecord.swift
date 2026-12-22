@@ -111,9 +111,9 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         channels = []
     }
 
-    // What an Allow that gives llm-jobs afresh leaves of the picks made in Settings, as it only
-    // gives the terms it showed: a cap above theirs goes, one at or below it stays, and so does
-    // the model only when it's theirs.
+    // What an Allow that gives llm-jobs afresh, or turns it back on, leaves of the picks made in
+    // Settings, as it only gives the terms it showed: a cap above theirs goes, one at or below it
+    // stays, and so does the model only when it's theirs.
     mutating func allowJobs(on terms: JobTerms) {
         if let dailyCap, dailyCap > terms.cap { self.dailyCap = nil }
         if model != terms.model { model = nil }

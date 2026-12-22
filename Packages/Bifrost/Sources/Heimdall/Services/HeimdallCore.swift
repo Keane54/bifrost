@@ -419,8 +419,7 @@ package final class HeimdallCore {
                 record.grants.allow(manifest, choice: choice)
                 if !record.grants.removed.contains(.jobs) { record.suggests = manifest.suggests }
                 if record.grants.allowed.contains(.jobs), !had.contains(.jobs) {
-                    record.allowJobs(
-                        on: JobTerms(manifest.suggests, standardCap: self.limits.dailyCap))
+                    record.allowJobs(on: self.jobTerms(manifest))
                 }
                 if !record.grants.removed.contains(.openLinks) {
                     record.hosts = manifest.linkHosts
@@ -755,7 +754,7 @@ package final class HeimdallCore {
         return ApprovalRequest(
             module: manifest.id, name: manifest.name, source: module.source, tier: manifest.tier,
             permissions: manifest.permissions, new: new, kind: kind,
-            jobs: jobs ? JobTerms(manifest.suggests, standardCap: limits.dailyCap) : nil,
+            jobs: jobs ? jobTerms(manifest) : nil,
             version: versioned ? manifest.version.text : nil, fromVersion: update?.from,
             notes: update?.notes, slackConnected: reads ? isSlackConnected : nil,
             fromName: update?.fromName,
@@ -857,6 +856,11 @@ package final class HeimdallCore {
     }
 
     private func openedStore() async -> HeimdallStore {
+    // The job terms an approval shows for the manifest, which are what its Allow gives.
+    private func jobTerms(_ manifest: ModuleManifest) -> JobTerms {
+        JobTerms(manifest.suggests, standardCap: limits.dailyCap)
+    }
+
         if let store { return store }
         let store = await opening.value
         opened(store)
@@ -923,7 +927,8 @@ package final class HeimdallCore {
     }
 
     // The Allow of llm-jobs allows the job terms the approval showed too, and the Allow of
-    // open-links the hosts it showed, so hosts from before the switch went off never come back.
+    // open-links the hosts it showed, so a higher cap or another model picked before the switch
+    // went off never comes back, nor do hosts from then.
     // slack-read back on reads the channels it kept, and the module hears so, or with none
     // chosen the picker comes up, as the approval said it would. It also takes the offer to clear
     // the module's data off the desk, and calls off a check for one, as the user wants the module
@@ -945,7 +950,10 @@ package final class HeimdallCore {
         else { return }
         update(id) { record in
             record.grants.set(permission, on: true)
-            if permission == .jobs { record.suggests = manifest.suggests }
+            if permission == .jobs {
+                record.suggests = manifest.suggests
+                record.allowJobs(on: jobTerms(manifest))
+            }
             if permission == .openLinks { record.hosts = manifest.linkHosts }
         }
         if permission == .jobsAuto { jobsService.refresh(id) }
