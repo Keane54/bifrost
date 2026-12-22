@@ -1,8 +1,10 @@
 // The model of the send box of the Selected Item panel (docs/behaviour/actions.md, "The send
-// box"): the draft of each session, the sends that run, the last failed send, the line of the box
-// and the draft of a focus of the box. A send goes through the action runner, so the session input
+// box"): the draft of each session, the sends that run, the line of the box and the draft of a
+// focus of the box. The runner keeps why each session's last send failed, so the reason also shows
+// while another session is selected. A send goes through the action runner, so the session input
 // types it, a /rename clears the local name and a slash command goes into the history.
 //
+// - The runner's store of unsent text has the drafts, so they're there after a restart.
 // - The draft of each session stays when the selection changes. A good send clears the draft of
 //   its session. A failed send keeps it, and its text shows as the failure of that session until
 //   the next change of that draft or the next send.
@@ -19,16 +21,8 @@ package final class SendBoxModel {
     package static let sendingLine = "Sending..."
     package static let slashHint = "This runs as a slash command."
 
-    // The last failed send: its session and the friendly text of the failure.
-    private struct Failure {
-        var sessionId: String
-        var message: String
-    }
-
     @ObservationIgnored package let runner: ActionRunner
-    private var drafts: [String: String] = [:]
     private var sending: Set<String> = []
-    private var failure: Failure?
     #if DEBUG
     // The task of the last submit of the box. A test waits for it.
     @ObservationIgnored package private(set) var lastSubmit: Task<Void, Never>?
@@ -40,13 +34,13 @@ package final class SendBoxModel {
 
     // The draft of the session: an empty text when it has none.
     package func draft(_ sessionId: String) -> String {
-        drafts[sessionId] ?? ""
+        runner.unsent.message(sessionId)
     }
 
     // A change of the text in the box. It clears a failed send of the session.
     package func setDraft(_ sessionId: String, _ text: String) {
-        store(sessionId, text)
-        if failure?.sessionId == sessionId { failure = nil }
+        runner.unsent.setMessage(sessionId, text)
+        runner.clearSendFailure(sessionId)
     }
 
     // True while a send of the session runs. The box is then read-only.
@@ -84,7 +78,7 @@ package final class SendBoxModel {
         guard state(sessionId).enabled, !sending.contains(sessionId) else { return nil }
         let text = draft(sessionId)
         guard !text.trimmed().isEmpty else { return nil }
-        failure = nil
+        runner.clearSendFailure(sessionId)
         sending.insert(sessionId)
         return text
     }
@@ -93,29 +87,24 @@ package final class SendBoxModel {
         defer { sending.remove(sessionId) }
         do throws(ActionRefusal) {
             try await runner.send(sessionId, text)
-            store(sessionId, "")
+            runner.unsent.removeMessage(sessionId)
         } catch {
-            failure = Failure(sessionId: sessionId, message: error.message)
+            runner.sendFailed(sessionId, error)
         }
     }
 
     // The line of the box for the session, or nil. The reason why Send message is off comes
     // first, then "Sending...", then the failure of the session, then the hint of a draft that
-    // starts with "/". The panel shows the line in its status icon.
+    // starts with "/". The panel shows it in its info icon, or in words for a failure.
     package func line(_ sessionId: String) -> (text: String, failed: Bool)? {
         let state = state(sessionId)
         if !state.enabled, let reason = state.reason { return (reason, false) }
         if sending.contains(sessionId) { return (Self.sendingLine, false) }
-        if let failure, failure.sessionId == sessionId { return (failure.message, true) }
+        if let failure = runner.sendFailure(sessionId) { return (failure, true) }
         if draft(sessionId).drop(while: \.isWhitespace).hasPrefix("/") {
             return (Self.slashHint, false)
         }
         return nil
-    }
-
-    // A click on the error icon of the panel clears the failed send.
-    package func clearFailure() {
-        failure = nil
     }
 
     // Send message (slash false) or Run slash command (slash true) focuses the box of the
@@ -123,11 +112,7 @@ package final class SendBoxModel {
     // focus and no text. Run slash command puts "/" in an empty draft.
     package func prepareFocus(for sessionId: String, slash: Bool) -> Bool {
         guard state(sessionId).enabled else { return false }
-        if slash && draft(sessionId).isEmpty { store(sessionId, "/") }
+        if slash && draft(sessionId).isEmpty { runner.unsent.setMessage(sessionId, "/") }
         return true
-    }
-
-    private func store(_ sessionId: String, _ text: String) {
-        drafts[sessionId] = text.isEmpty ? nil : text
     }
 }

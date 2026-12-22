@@ -19,7 +19,9 @@ package enum AccountAnswer {
             fiveHour: window(answer["five_hour"]),
             sevenDay: window(answer["seven_day"]) ?? weeklyAll(answer["limits"]))
         guard limits != RateLimits() else { return nil }
-        return AccountUsage(fetchedAt: fetchedAt, limits: limits, extraUsage: extraUsage(answer))
+        return AccountUsage(
+            fetchedAt: fetchedAt, limits: limits, extraUsage: extraUsage(answer),
+            credits: credits(answer))
     }
 
     // A window from an object with a utilization percent and a reset time.
@@ -55,5 +57,18 @@ package enum AccountAnswer {
             return nil
         }
         return enabled
+    }
+
+    // The spend, the limit and the currency of extra_usage, or nil when it has none of them. An
+    // amount must be a number of 0 or more, and it stays in the unit of the answer.
+    private static func credits(_ answer: [String: JSONValue]) -> ExtraUsageCredits? {
+        guard let fields = answer["extra_usage"]?.object else { return nil }
+        func amount(_ key: String) -> Double? {
+            fields[key]?.finiteNumber.flatMap { $0 >= 0 ? $0 : nil }
+        }
+        let credits = ExtraUsageCredits(
+            used: amount("used_credits"), limit: amount("monthly_limit"),
+            currency: fields["currency"]?.string)
+        return credits == ExtraUsageCredits() ? nil : credits
     }
 }

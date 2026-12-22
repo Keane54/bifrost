@@ -137,6 +137,7 @@ private final class ShellScope {
         if !saved { Issue.record("A save of the registry store did not end.") }
         await uiStore.saveNow()
         await windowStore.update()
+        await services.unsentText?.saveNow()
         fake.remove()
     }
 
@@ -395,6 +396,25 @@ private struct AccountAnswer: UsageFetcher {
 
     func fetch(token: String, timeout: Duration) async -> UsageResponse? {
         UsageResponse(status: 200, body: Self.body)
+    }
+}
+
+// Account answers whose spend of extra usage credits goes up with each fetch.
+private final class RisingSpend: UsageFetcher {
+    private let count = Mutex(0)
+
+    func fetch(token: String, timeout: Duration) async -> UsageResponse? {
+        let spent = count.withLock { count in
+            count += 100
+            return count
+        }
+        return UsageResponse(
+            status: 200,
+            body: Data(
+                """
+                {"seven_day":{"utilization":40,"resets_at":"2100-01-07T00:00:00+00:00"},\
+                "extra_usage":{"is_enabled":true,"used_credits":\(spent),"currency":"USD"}}
+                """.utf8))
     }
 }
 
@@ -1106,6 +1126,20 @@ struct ShellTests {
             #expect(layout.folder.path.hasPrefix(scope.fake.home.path))
             let again = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
             await again.close().value
+        }
+    }
+
+    // The quit waits for the save of the unsent text, which the runner of the shell keeps in the
+    // file of the plan.
+    @Test func theQuitSavesTheUnsentText() async throws {
+        try await withShell { scope in
+            await scope.services.start()
+            #expect(await waitUntil { scope.shell.runner != nil })
+            let runner = try #require(scope.shell.runner)
+            runner.unsent.setMessage("a", "not sent yet")
+            await withCheckedContinuation { done in scope.shell.quit { done.resume() } }
+            let saved = try String(contentsOf: scope.plan.unsentTextFile, encoding: .utf8)
+            #expect(saved.contains("not sent yet"))
         }
     }
 
@@ -2296,6 +2330,28 @@ struct ShellTests {
                         source: "account", updatedAt: fetchedAt,
                         fiveHour: UsageWindow(usedPercent: 10, resetsAt: 4_102_444_800_000),
                         sevenDay: UsageWindow(usedPercent: 95, resetsAt: 4_102_963_200_000)))
+        }
+    }
+
+    // The Usage HUD's button gets its amber dot once two answers show that the spend went up.
+    @Test func aRiseOfTheSpendGivesTheUsageDot() async throws {
+        let clock = ManualClock()
+        let poller = AccountPoller(
+            runner: FakeLogin(), fetcher: RisingSpend(), clock: clock,
+            now: { Date(timeIntervalSince1970: 1_800_000_000 + clock.now.offset / .seconds(1)) },
+            log: Recorder<AccountUsageEvent>())
+        try await withShell(moduleHost: Self.noHost, poller: poller) { scope in
+            poller.start()
+            await poller.pollTask?.value
+            #expect(scope.shell.sideBar.dot(.usageHud) == nil)
+            clock.advance(by: .seconds(61))
+            poller.hudOpened()
+            await poller.pollTask?.value
+            let dot = scope.shell.sideBar.dot(.usageHud)
+            #expect(dot?.text == SideBarView.usageAttention)
+            #expect(dot?.colour == ThemeTokens.usageRaised)
+            poller.stop()
+            #expect(scope.shell.sideBar.dot(.usageHud) == nil)
         }
     }
 

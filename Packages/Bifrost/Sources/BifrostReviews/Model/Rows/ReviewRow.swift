@@ -290,6 +290,9 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // My PRs: the CI fixes that Bifrost kept and nobody needs any more (CIHold.hasUnused). They
     // don't wait for the user, so they're a quiet note and never part of questions.
     package var unusedFixes: Int
+    // My PRs: the proposals and questions whose conversations were resolved on GitHub
+    // (Question.isQuiet), just as quiet.
+    package var unusedProposals: Int
     // My PRs: true when the writes of an earlier round that stopped wait for Try again (a kept
     // outbox) and no round runs. The row menu can drop them.
     package var unsentUpdates: Bool
@@ -309,8 +312,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         approve: ApproveOffer? = nil, draft: DraftEvent? = nil, approveCheck: ApproveCheck? = nil,
         pendingOnGitHub: Bool = false, findingsPanel: Bool = false, nits: Int = 0,
         ci: CIState? = nil, waiting: Int = 0, laterCopilot: Int = 0, questions: Int = 0,
-        unusedFixes: Int = 0, unsentUpdates: Bool = false, unsavedFiles: Int = 0,
-        resolvable: Bool = false
+        unusedFixes: Int = 0, unusedProposals: Int = 0, unsentUpdates: Bool = false,
+        unsavedFiles: Int = 0, resolvable: Bool = false
     ) {
         self.id = id
         self.state = state
@@ -335,6 +338,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.laterCopilot = laterCopilot
         self.questions = questions
         self.unusedFixes = unusedFixes
+        self.unusedProposals = unusedProposals
         self.unsentUpdates = unsentUpdates
         self.unsavedFiles = unsavedFiles
         self.resolvable = resolvable
@@ -357,7 +361,12 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var flash: Bool { state == .toReview(.newRequest) && ci != .failing }
 
     // True when the Proposals panel has a card of the PR to show, also one that needs nothing.
-    package var opensProposals: Bool { questions > 0 || unusedFixes > 0 }
+    package var opensProposals: Bool { questions + unusedFixes + unusedProposals > 0 }
+
+    // The tip of a note, for the one that needs a word more.
+    package func tip(ofNote note: String) -> String? {
+        note == RowText.unusedProposals(unusedProposals) ? RowText.unusedProposalsTip : nil
+    }
 
     // Remove hides only a row that others approved (ReviewsState.hide).
     package var isRemovable: Bool { state == .toReview(.approvedByOthers) }

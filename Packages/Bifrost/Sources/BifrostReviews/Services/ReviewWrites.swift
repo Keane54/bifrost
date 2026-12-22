@@ -83,7 +83,7 @@ package final class ReviewWrites {
 
     // How long GitHub gets to list a review before a read without it counts, and how far apart the
     // two reads that end the wait are.
-    nonisolated package static let settleTime: TimeInterval = 30
+    nonisolated package static let settleTime = Submission.settleTime
 
     // The record of each review that may have reached GitHub, or that differs there from what was
     // sent (SavedReview.submission).

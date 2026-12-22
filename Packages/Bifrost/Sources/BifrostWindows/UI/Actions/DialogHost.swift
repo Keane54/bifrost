@@ -168,12 +168,12 @@ package final class DialogHost {
         return true
     }
 
-    // Esc: the dialog cancels. The Setup dialog stays.
+    // Esc: the dialog cancels, and New session keeps its prompt. The Setup dialog stays.
     package func escape() {
         switch dialog {
         case .confirm(let model): model.cancel()
         case .rename(let model): model.cancel()
-        case .newSession(let model): model.cancel()
+        case .newSession(let model): model.dismiss()
         case .releaseNotes(let model): model.close()
         case .installModule(let model): model.cancel()
         case .setup, nil: break
@@ -185,7 +185,7 @@ package final class DialogHost {
     package func backdropClick() {
         switch dialog {
         case .rename(let model): model.cancel()
-        case .newSession(let model): model.cancel()
+        case .newSession(let model): model.dismiss()
         case .releaseNotes(let model): model.close()
         case .installModule(let model): model.backdropClick()
         case .confirm, .setup, nil: break
