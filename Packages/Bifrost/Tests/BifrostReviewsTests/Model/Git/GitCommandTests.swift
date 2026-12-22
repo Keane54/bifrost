@@ -39,7 +39,8 @@ private func samples() throws -> [GitCommand] {
         .hashObject("src/a.swift"), .diff(try commit(), try commit(other)),
         .pathDiff(try commit(), try commit(other), ["src/a.swift"]),
         .changedPaths(try commit(), try commit(other)), .push(try push()),
-        .isAncestor(try commit(), of: try commit(other)), .revList(try commit(), max: 20),
+        .isAncestor(try commit(), of: try commit(other)),
+        .commitsBetween(try commit(), try commit(other)),
         .mergeBase(try commit(), try commit(other)), .unpublished(number: 7),
         .addHeld([".github/workflows/ci.yml"]), .heldRefs(number: 7),
         .updateRef(HeldRef(number: 7, commit: try commit())),
@@ -82,7 +83,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .changedPaths: "changedPaths"
     case .push: "push"
     case .isAncestor: "isAncestor"
-    case .revList: "revList"
+    case .commitsBetween: "commitsBetween"
     case .unpublished: "unpublished"
     case .mergeBase: "mergeBase"
     case .addHeld: "addHeld"
@@ -313,18 +314,13 @@ struct GitCommandTests {
                 "merge-base", head, other,
             ])
         #expect(
-            GitCommand.revList(try commit(), max: 20).arguments == [
-                "rev-list", "--parents", "--max-count=20", head,
+            GitCommand.commitsBetween(try commit(), try commit(other)).arguments == [
+                "rev-list", "--ancestry-path", "--parents", "\(head)..\(other)",
             ])
         #expect(
             GitCommand.unpublished(number: 7).arguments == [
                 "rev-list", "--max-count=1", "HEAD", "--not", "--remotes", "refs/bifrost/pr/7",
                 "--",
-            ])
-        // A count below 1 never lists the whole history.
-        #expect(
-            GitCommand.revList(try commit(), max: -1).arguments == [
-                "rev-list", "--parents", "--max-count=1", head,
             ])
     }
 

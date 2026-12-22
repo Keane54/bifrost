@@ -120,8 +120,13 @@ package final class RoundWrites {
     // else it stays for Try again. The round of the state does not change. A cancel (a quit)
     // stops at once, also in the fix commit or the push, and keeps the state as it is. The
     // result is the outbox as the writes left it, so a round can read the pushed head from it.
+    // head: a read of the head the caller made just now, for an outbox with only a commit and a
+    // push. It takes the place of the read of the whole PR, so nothing is read between what the
+    // caller decided on it and the push.
     @discardableResult
-    package func run(_ outbox: Outbox, for pr: PRKey) async throws(RoundFailure) -> Outbox {
+    package func run(_ outbox: Outbox, for pr: PRKey, head: HeadRead? = nil)
+        async throws(RoundFailure) -> Outbox
+    {
         guard let viewer = viewer() else { throw .readFailed(.notLoggedIn) }
         var outbox = outbox
         if outbox.applying && outbox.stopped {
@@ -135,7 +140,8 @@ package final class RoundWrites {
             }
             guard saved, store.state.prs[pr]?.outbox == outbox else { throw .notSaved }
         }
-        let sending = OutboxSend(pr: pr, outbox: outbox, viewer: viewer, parts: self)
+        let sending = OutboxSend(
+            pr: pr, outbox: outbox, viewer: viewer, parts: self, head: head)
         let end: OutboxEnd
         let failure: RoundFailure?
         do throws(WriteStop) {
@@ -448,6 +454,8 @@ private final class OutboxSend {
 
     private let viewer: String
     private let parts: RoundWrites
+    // The read of the head that the caller made just before the run, or nil.
+    private let head: HeadRead?
     // The writes that were sending at the start: a quit or an unknown answer cut them off.
     private let cutOff: Set<String>
     // True after the first write of this run, for the wait between two writes.
@@ -456,7 +464,8 @@ private final class OutboxSend {
     // state of the PR.
     private var readFresh = false
 
-    init(pr: PRKey, outbox: Outbox, viewer: String, parts: RoundWrites) {
+    init(pr: PRKey, outbox: Outbox, viewer: String, parts: RoundWrites, head: HeadRead?) {
+        self.head = head
         self.pr = pr
         self.outbox = outbox
         self.viewer = viewer
@@ -471,7 +480,9 @@ private final class OutboxSend {
         // page is read. A write of another kind reads the whole PR, as before.
         var full: FullPR?
         let target: PushTarget?
-        if outbox.own {
+        if let head {
+            target = try check(head)
+        } else if outbox.own {
             target = try await freshHead()
         } else {
             let read = try await freshRead()
@@ -724,6 +735,10 @@ private final class OutboxSend {
             parts.event("Reviews: Bifrost couldn't read \(pr.text). \(error.message)")
             throw stop(error)
         }
+        return try check(read)
+    }
+
+    private func check(_ read: HeadRead) throws(WriteStop) -> PushTarget? {
         if Task.isCancelled { throw .halted }
         readFresh = true
         guard read.state == .open else { throw .drop(.prClosed) }

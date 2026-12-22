@@ -61,11 +61,11 @@ package enum CIState: Sendable, Equatable {
     // head, so it counts as running. A missing result or an unknown state gives no value, as for
     // a PR with no checks.
     package init?(rollup state: String?, commit: String?, head: String) {
-        switch state {
-        case "FAILURE", "ERROR": self = .failing
-        case "PENDING", "EXPECTED": self = .running
-        case "SUCCESS": self = .passed
-        default: return nil
+        switch Rollup(state: state) {
+        case .failing: self = .failing
+        case .running: self = .running
+        case .passed: self = .passed
+        case .absent, .unread: return nil
         }
         if !head.isEmpty && commit != head { self = .running }
     }

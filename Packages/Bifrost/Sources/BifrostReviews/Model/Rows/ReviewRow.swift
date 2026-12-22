@@ -273,6 +273,9 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var waiting: Int
     package var laterCopilot: Int
     package var questions: Int
+    // My PRs: the CI fixes that Bifrost kept and nobody needs any more (CIHold.hasUnused). They
+    // don't wait for the user, so they're a quiet note and never part of questions.
+    package var unusedFixes: Int
     // My PRs: true when the writes of an earlier round that stopped wait for Try again (a kept
     // outbox) and no round runs. The row menu can drop them.
     package var unsentUpdates: Bool
@@ -291,8 +294,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         notes: [String] = [], since: RowLabel? = nil, status: RowLabel, reviewable: Bool = false,
         approve: ApproveOffer? = nil, draft: DraftEvent? = nil, approveCheck: ApproveCheck? = nil,
         findingsPanel: Bool = false, nits: Int = 0, ci: CIState? = nil, waiting: Int = 0,
-        laterCopilot: Int = 0, questions: Int = 0, unsentUpdates: Bool = false,
-        unsavedFiles: Int = 0, resolvable: Bool = false
+        laterCopilot: Int = 0, questions: Int = 0, unusedFixes: Int = 0,
+        unsentUpdates: Bool = false, unsavedFiles: Int = 0, resolvable: Bool = false
     ) {
         self.id = id
         self.state = state
@@ -315,6 +318,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.waiting = waiting
         self.laterCopilot = laterCopilot
         self.questions = questions
+        self.unusedFixes = unusedFixes
         self.unsentUpdates = unsentUpdates
         self.unsavedFiles = unsavedFiles
         self.resolvable = resolvable
@@ -335,6 +339,9 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // the request waits for it (ReviewsState.recordNotices). The panel stops the flash when the
     // Row flash setting is off.
     package var flash: Bool { state == .toReview(.newRequest) && ci != .failing }
+
+    // True when the Proposals panel has a card of the PR to show, also one that needs nothing.
+    package var opensProposals: Bool { questions > 0 || unusedFixes > 0 }
 
     // Remove hides only a row that others approved (ReviewsState.hide).
     package var isRemovable: Bool { state == .toReview(.approvedByOthers) }

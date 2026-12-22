@@ -11,8 +11,8 @@
 //    of the worktree, which git changes by the attributes of the file and the session can still
 //    change), and the sum is at most CommitFileRule.maxSignedBytes.
 // 3. The fetch of the branch, and the search for the commit that GitHub made (an earlier run that
-//    a quit or an unknown answer cut off): a child of the head of the round, among the newest
-//    PushPlan.maxLookup commits, with the tree of the fix. A branch that moved gets nothing:
+//    a quit or an unknown answer cut off): a child of the head of the round, on the way to the
+//    branch, with the tree of the fix. A branch that moved gets nothing:
 //    GitHub would refuse it.
 // 4. The write, with expectedHeadOid of the head of the round, so GitHub refuses a branch that
 //    moved and never replaces a commit. Then a fetch finds the commit that GitHub made, and the
@@ -49,7 +49,7 @@ package struct SignedPusher {
         let tree = try await pusher.object(fix, pr: pr).tree
         let commit = try await signedCommit(fix, head: head, paths: paths, pr: pr, target)
         let remote = try await pusher.fetchBranch(target.branch, pr: pr)
-        if let found = try await made(tree, head: head, remote: remote, pr: pr) {
+        if let found = try await pusher.signedCommit(of: tree, on: head, remote: remote, pr: pr) {
             return PushResult(step: .nothing(remote), commit: found)
         }
         if remote != head {
@@ -70,7 +70,7 @@ package struct SignedPusher {
         } catch {
             throw .unknown(Self.line(failure, commit))
         }
-        if let found = try await made(tree, head: head, remote: after, pr: pr) {
+        if let found = try await pusher.signedCommit(of: tree, on: head, remote: after, pr: pr) {
             return PushResult(step: .signed(commit), commit: found)
         }
         switch failure {
@@ -86,19 +86,6 @@ package struct SignedPusher {
             // gh did not send the write (not installed or not logged in).
             throw .git(error.message)
         }
-    }
-
-    // The commit that GitHub made for the fix, or nil: a child of the head of the round, among the
-    // newest commits of the branch, with the tree of the fix. Only the files count, not the
-    // message.
-    private func made(_ tree: String, head: CommitID, remote: CommitID, pr: PRKey)
-        async throws(PushRefusal) -> CommitID?
-    {
-        for ids in try await pusher.newest(remote, pr: pr) {
-            guard ids.count == 2, ids[1] == head else { continue }
-            if try await pusher.object(ids[0], pr: pr).tree == tree { return ids[0] }
-        }
-        return nil
     }
 
     // The write of the change of the fix commit against the head, for the listed paths.

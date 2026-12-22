@@ -540,15 +540,27 @@ Each check carries its name, its outcome and where it comes from (`HeadChecks`).
 GitHub Actions (the app `github-actions`) also brings its job ID and the ID of its workflow run,
 which is what Bifrost needs to read the job's logs and re-run it. A check run of any other app, an
 Actions run that lacks either ID, and a commit status from another CI service only ever show their
-state. The checks of a head are settled once they belong to the head commit, the list isn't cut
-and nothing is still running. The failed jobs are the Actions jobs whose conclusion is a failure,
-a timeout or a startup failure, in job ID order, and their IDs together form the key of that
-failure. The failed checks that aren't Actions jobs are listed separately, as something only you
-can look at. An Actions job that was cancelled or needs an action is in neither list, and so is a
-finished check whose result Bifrost can't read. The CI state still counts both. The count of
-failed checks on the row counts a cancelled or action-required job, but a check with an unreadable
-result only through GitHub's combined result. Either way, "no failed jobs" never means the head
-passed.
+state. The failed jobs are the Actions jobs whose conclusion is a failure, a timeout or a startup
+failure, in job ID order, and their IDs together form the key of that failure. The failed checks
+that aren't Actions jobs are listed separately, as something only you can look at. An Actions job
+that was cancelled or needs an action is in neither list, and so is a finished check whose result
+Bifrost can't read. The CI state still counts both. The count of failed checks on the row counts a
+cancelled or action-required job, but a check with an unreadable result only through GitHub's
+combined result. Either way, "no failed jobs" never means the head passed.
+
+One answer says how the checks of a head are (`HeadChecks.verdict`), made from GitHub's combined
+result first and then the list, since GitHub can still list an old failure next to a pass:
+
+| Verdict | When |
+| --- | --- |
+| Passed | GitHub's combined result for the head is `SUCCESS`, and nothing on the list is still running |
+| Failing, with the jobs a round can act on | The combined result is `FAILURE` or `ERROR`, every check is done and Bifrost read all of them. The jobs can be none, when another service failed or a job was cancelled |
+| Running | The combined result is `PENDING` or `EXPECTED`, or a check on the list is still going |
+| No checks | GitHub says the head has none |
+| Unread | The result belongs to another commit, is missing or is a word Bifrost doesn't know, or the head failed and part of the list is missing |
+
+Only the first one is ever a pass. `CIRule.need` answers the narrower question, whether the jobs a
+round took still fail, by their job IDs, so a new attempt of a job is never taken for the old one.
 
 A conflict or CI round doesn't trust a poll that may be a minute old, so it reads the head of the PR
 again first (`HeadQueries`, the read `pr-head`). That read asks for the state, the author, the
@@ -561,7 +573,7 @@ The conflict and CI rounds act on the checks and the merge state, so Bifrost rea
 A check value it can't read never makes the checks look done: a check whose progress is unreadable
 counts as running, and a rollup, a list of checks, its nodes or its page info that Bifrost can't
 read, or a node that isn't a check run or a status, marks the list cut. Checks with no head commit,
-no commit ID or no head ID aren't the checks of the head, so they don't settle either. A missing or
+no commit ID or no head ID aren't the checks of the head, so they read as unread. A missing or
 unfamiliar merge state leaves the PR with no merge state at all, and the PR itself always stays.
 When GitHub leaves out one of these fields or sends it in another form, the log names that field
 the first time it happens in a run of the app, so a change on GitHub's side shows up in the log
@@ -1107,15 +1119,15 @@ and every other PR is Waiting. A round in the queue shows
 Cloning while the clone of its repository runs, and Trust needed while that clone waits for your
 trust (see "Clones and trust").
 
-The pending texts count what you haven't answered yet. A held change, a held CI fix, a ticket
-edit, a held reply and a set of choices each count as a proposal (`Ask.isProposal`, counted by
+The pending texts count what you haven't answered yet. A held change, a held CI fix, a ticket edit,
+a held reply and a set of choices each count as a proposal (`Ask.isProposal`, counted by
 `ProposalRules.openCounts`), and anything else is a question, including an off-limits comment and
 the question about failed CI while the row shows it. A proposal that's gone out of date still
-counts, since it waits for Redo it (or I'll handle it, for a held CI fix), but one you've already
-sent back, with notes, a pick or an answer, drops off the row while its round works on it. The text
-only names the kinds that are there, and the Review button opens the panel of that PR's proposals
-and questions, just as a click on the row does. That's a different action from Review on a To
-review row, which starts a review round.
+counts, since it waits for Redo it, but a held CI fix that's out of date doesn't, as nothing waits
+on it (see the notes below), and one you've already sent back, with notes, a pick or an answer,
+drops off the row while its round works on it. The text only names the kinds that are there, and the
+Review button opens the panel of that PR's proposals and questions, just as a click on the row does.
+That's a different action from Review on a To review row, which starts a review round.
 
 Has conflicts turns red, with the failure as its tip, only when Bifrost's attempt on this exact
 head and base commit failed. As soon as either branch moves there's a new pair to try, so the row
@@ -1123,13 +1135,15 @@ goes back to amber. Retrying CI lasts while CI runs on the head, or while GitHub
 same failed jobs that the CI round took, and a new result ends it, whether the jobs pass or fail
 again. The question about failed CI shows on the row, and counts as a question, while "Fix failing
 CI automatically" is on and you've confirmed it in this app, the question is still unanswered, and
-it's about the PR's current head. Has conflicts and Retrying CI don't count as needing you, so
-those rows keep their place in their status group.
+it's about the PR's current head, which hasn't passed since. Has conflicts and Retrying CI don't
+count as needing you, so those rows keep their place in their status group.
 
-The notes are "Copilot: 3 more" for the threads of later Copilot reviews and "2 older comments" for
-the items that wait for Handle now. While "Handle comments on my PRs automatically" is off, or you
-haven't yet turned it on and confirmed it in this app, the new work waits too, so it counts as
-older.
+The notes are "Copilot: 3 more" for the threads of later Copilot reviews, "2 older comments" for the
+items that wait for Handle now, and "1 unused fix" for a CI fix that Bifrost kept and nobody needs
+any more. An unused fix doesn't hold back the Merge button or make the row need you, and a click on
+the row, or Review in its menu, still opens the panel to read it. While "Handle comments on my PRs
+automatically" is off, or you haven't yet turned it on and confirmed it in this app, the new work
+waits too, so it counts as older.
 
 A row that needs you, because proposals or questions are pending or your own change is waiting,
 comes first and keeps the red box, even though the pending text itself is amber. The others follow
@@ -1845,19 +1859,19 @@ GitHub deleted it in between) fails the round with no "Fixed by" reply. If GitHu
 down outright (`[remote rejected]`, which is what a protected branch or a server hook gives), every
 later try would get the same answer, so the round fails with GitHub's reason in the Event log.
 
-**Signed commits.** With "Sign commits through GitHub" on when the round planned its writes, the
-fix goes to GitHub through `createCommitOnBranch`, and GitHub makes and signs the commit, so you
-don't need a signing key. Bifrost still makes its local commit first and sends exactly that
-change, so the same file rules apply, every changed file has to stay a plain file (GitHub can't
-keep a link or an executable bit) and the files can add up to 4 MiB at most. Each file's bytes come
-from the commit as git stores it, not from the worktree, so a `.gitattributes` rule for line ends,
-`ident` or an encoding, or a later change in the worktree, can't make the files differ from the
-commit. The write expects the head of the round, so GitHub refuses it if the branch moved, and
-Bifrost doesn't send it at all when its fetch already shows a moved branch; the fixed items then
-wait for Try again. Afterwards a fetch finds the commit that GitHub made, a child of the round's
-head with exactly the fix's files among the newest 20 commits, and the "Fixed by" replies name that
-commit. If GitHub refuses the commit, its reason goes to the Event log with any token hidden, and
-the row shows a fixed text.
+**Signed commits.** With "Sign commits through GitHub" on when the round planned its writes, the fix
+goes to GitHub through `createCommitOnBranch`, and GitHub makes and signs the commit, so you don't
+need a signing key. Bifrost still makes its local commit first and sends exactly that change, so the
+same file rules apply, every changed file has to stay a plain file (GitHub can't keep a link or an
+executable bit) and the files can add up to 4 MiB at most. Each file's bytes come from the commit as
+git stores it, not from the worktree, so a `.gitattributes` rule for line ends, `ident` or an
+encoding, or a later change in the worktree, can't make the files differ from the commit. The write
+expects the head of the round, so GitHub refuses it if the branch moved, and Bifrost doesn't send it
+at all when its fetch already shows a moved branch; the fixed items then wait for Try again.
+Afterwards a fetch finds the commit that GitHub made, a child of the round's head with exactly the
+fix's files, however many commits came after it, and the "Fixed by" replies name that commit. If
+GitHub refuses the commit, its reason goes to the Event log with any token hidden, and the row shows
+a fixed text.
 
 **The replies.**
 
@@ -1954,11 +1968,19 @@ PR (open, and not a fork) and fetches its branch:
 | Already has the held commit, or the signed commit GitHub made of it, from an Apply whose replies stopped after its push | Pushes nothing and posts the replies |
 | Anything else: a different patch, a rewritten branch, a held commit that's gone, or a git failure on the way | Pushes and posts nothing, and the card goes out of date with Redo it (only I'll handle it on a held CI fix) |
 
+Being gone means that git lists the PR's held changes and this one isn't there, or that there's no
+clone any more. When git couldn't answer, nobody knows that, so Apply pushes nothing, the card stays
+as it was and says "Bifrost couldn't read this change from its clone just now, so nothing was
+pushed. Try again in a moment." A git failure further on does the same on a held CI fix, where out
+of date means that nobody needs it, and a CI fix that's really gone has an end of its own (see
+"CI").
+
 Then every item whose question holds that change gets "Fixed by" and the short commit ID and a
 resolve, or a PR comment with the quote, so a change that two items share resolves both. A held
 reply goes the same way with the session's text and no push. A held CI fix only has its push,
 with no replies and no review requests, and the commit it leaves on the branch joins the CI chain
-it was made in. A ticket edit has steps of its own (see "Ticket edits").
+it was made in. It was made for the failure of one commit, so it's never rebuilt on a new head, and
+Apply reads CI first (see "CI"). A ticket edit has steps of its own (see "Ticket edits").
 
 The push of an applying outbox never merges: if the branch moves between the fetch and the push,
 nothing else of the outbox goes, and Apply rebuilds the change and tries once more before the card
@@ -2434,17 +2456,19 @@ the conversation that led here.
 all of this holds (`CIRule.startsRound`):
 
 - "Fix failing CI automatically" is on and you confirmed it in this app.
-- The head is settled, which means every check on it is done and Bifrost read all of them, and at
-  least one GitHub Actions job failed in a way a round can act on. A failed status or check run of
-  another CI service is shown, but it never starts a round.
+- The head is failing (see "The GitHub data"), so every check on it is done and Bifrost read all of
+  them, and at least one GitHub Actions job failed in a way a round can act on. A head that passed
+  on a re-run starts nothing, even while GitHub still lists the old failure. A failed status or
+  check run of another CI service is shown, but it never starts a round.
 - GitHub doesn't say the PR conflicts, because the conflict round goes first.
 - Nothing else is going on with the PR: no round running or queued, no own request or drop, no
   unsent updates, nobody using its request session, and none of your own work waiting for you. A
   CI round moves the worktree, so it never starts over work of yours that isn't on GitHub.
 - The same head with the same failed jobs didn't start a round before, and you haven't said that
   you fix CI yourself on this head.
-- No question about failed CI waits for your answer on this head, and no fix that Bifrost held
-  for you waits on it, unless that fix has gone out of date.
+- No question about failed CI waits for your answer on this head (a pass takes the question away,
+  with your answer once no queued round waits to read it), and no fix that Bifrost held for you
+  waits on it, unless that fix has gone out of date.
 
 **The chain and its limits.** A chain is the commit you pushed plus each commit that Bifrost pushed
 on top of it, which are its CI fixes and its conflict merges. A chain gets two fixes and one re-run,
@@ -2464,7 +2488,7 @@ the chain still allows:
 | Result | What Bifrost does | The row |
 | --- | --- | --- |
 | Fix | Makes the fix commit with the same checks as a request round's (see "What a fix commit can hold"). A fix of tests alone is pushed with the push that never merges a moved branch, and the commit joins the chain. Any other fix waits for you (see below). | "Fixing CI" while it runs, then the next poll shows the new head, or "1 proposal pending" for a fix that waits |
-| Retry | Re-runs the failed jobs, once for each failed run, in one write each. After an unknown answer from GitHub, it never sends it again. | "Retrying CI" until the checks of the head change |
+| Retry | Re-runs the failed jobs, once for each failed run, in one write each. Bifrost reads the head again first, and sends nothing unless the same jobs still fail and nothing is running, so it never goes over somebody else's re-run. After an unknown answer from GitHub, it never sends it again. | "Retrying CI" until the checks of the head change |
 | Needs you | Records Claude's question for the Proposals panel. | "1 question pending" in amber, or the question joins the row's other pending ones |
 
 Both writes need the CI consent: a `CIConsent` that only a confirmed turn-on can make, checked
@@ -2560,6 +2584,21 @@ round's clone, never from what the session says it changed (`CIFixRule`):
   details. Tell Claude what to try next, or fix it yourself.", and the Event log has git's reason,
   or "The held change is too large for Bifrost to read." for a patch past the limit.
 
+**Whether the fix is still needed.** The session can take a while, and CI can pass on a re-run or
+the branch can move in the meantime. So once the fix is committed, Bifrost reads the head again and
+asks whether one of the jobs the round took still fails (`CIRule.need`):
+
+| GitHub says | What happens to the fix |
+| --- | --- |
+| One of those jobs still fails, whatever the others do | It goes, or waits, by the rule above |
+| The head passed, even with the old failure still listed, or the PR has a newer commit | Nothing is pushed. The fix is kept as a held change that's out of date from the start, with one line in the Event log and no notification |
+| CI is running again, only another job fails, a job of the same name failed again in a new attempt, there are no checks, or Bifrost can't read them or gets no answer | It waits as a held change you can still apply, and its card says which of these it was |
+| The PR isn't open or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
+
+A kept fix counts as one of the chain's two, the same as a pushed one. When only the push finds the
+newer commit on the branch, the fix is kept in the same way. CI can still pass in the moment between
+that read and the push, since GitHub has no way to make a push depend on a check.
+
 A held fix is a question of the PR under the fixed item `bifrost-ci-fix`, with the held change as
 its ask and its commit under a held ref, so the row says "1 proposal pending" and the panel shows a
 "Code change" card. Its place is "Failed checks on 4f2a91c", its summary is the session's reason,
@@ -2571,31 +2610,91 @@ and the line under it adds why Bifrost held it to "Changes ready - 1 file, +5 âˆ
 | The session's flag | "Pending review - marked as a behaviour change" |
 | A patch Bifrost can't read | "Pending review - Bifrost couldn't read the whole change" |
 | A weakened test | "Pending review - removes or skips tests in tests/limit.test.ts" (a renamed test file shows its new path) |
+| CI is running again | "Pending review - CI is running again" |
+| Only another job fails | "Pending review - a different check is failing now" |
+| The same job failed again in a new attempt | "Pending review - the checks ran again while this was being made" |
+| Bifrost can't tell | "Pending review - Bifrost couldn't tell whether this is still needed" |
+| It may have been pushed, and Bifrost couldn't look | "Pending review - Bifrost couldn't tell whether this reached GitHub" |
+| It may have been pushed, and it isn't on the branch | "Pending review - this isn't on the branch now, and Bifrost can't tell whether it was removed or never got there" |
+
+When the rule holds a fix and CI doesn't say it's still needed either, the line gives both, as in
+"Pending review - marked as a behaviour change, and CI is running again".
 
 A long path shows its last 100 characters after an ellipsis. The round that holds a fix sends one
 notification, "CI fix pending review" with "A CI fix on <pr> is pending review.". The card's Apply
 button says "Apply and push", under the buttons it says "Apply pushes this fix.", and once it's
 gone, "Pushed 4f2a91c.", since there's no thread to reply to or resolve. Apply works as it does for
 any held change, pushing exactly the patch the card shows, and it sends no review requests, so it's
-the same push the round would have made. The pushed commit joins the chain. A held fix counts as
-one of the chain's two fixes from the moment it's held, and while it waits no CI round starts on its
-head. Once a poll shows the head has moved, or every check on it is done and none failed, the card
-goes out of date with "The checks have changed since this fix was made, so it might be outdated.",
-unless an Apply has it at that moment. There's nothing left for a round to redo then, so the card
-only offers I'll handle it, and it stops holding up its head: a new failure there gets a round, and
-a fix that round holds takes the old card's place. Until you click it, the row keeps counting the
-old card as a pending proposal, the same as the panel shows it.
+the same push the round would have made. The pushed commit joins the chain.
 
-Ask for changes sends a current fix back the way an answer to the CI card does: the held fix and its
-ref go, it becomes a CI question about the head it was made for with your notes as the answer, and
-one CI round goes into the queue with one more fix allowed. The round makes the fix again, and the
-rule checks the new one like any other. The card says it's reworking for as long as that answer
-waits. If the head moves before the round takes it, the answer belongs to the old head and the round
-only looks at the new one. It doesn't go while the PR has a question about failed CI on another
-head, answered or not, so that one's never lost. I'll handle it drops the fix and, while its head is
-still in the chain, stops the CI rounds on that head, as it does on the CI card. A held fix keeps
-the PR's request session from the idle stop until you've dealt with it, just like a comment's held
-change (see "PR sessions").
+Before it sends anything, Apply reads the head again. A click and an Apply that goes on by itself,
+after a quit or once Watch GitHub is back on, treat what they find differently, because your click
+may be hours old by then:
+
+| GitHub says | By itself | Your click |
+| --- | --- | --- |
+| One of the jobs the round took still fails | Goes on, unless its push had already begun (see below) | Goes on |
+| The head passed, or the PR has a newer commit | The card goes out of date | The card goes out of date |
+| CI is running, fails some other way or has no checks | The fix goes back to its card, with the reason in its line and one line in the Event log | The first click says so and sends nothing, and the next one goes |
+| Nothing, because Bifrost can't read the PR, or can't read the branch | Waits and looks again at the next poll. After five polls the fix goes back to its card, so it never holds up the PR's other work | The same as above, but after a pass or a newer commit it fails with the reason |
+| The fix is on the branch already | Records it and sends nothing | Records it and sends nothing |
+
+The first click puts what CI does in the card's line, as in "Pending review - changes src/app.ts,
+and CI is running again", and under the buttons it says "CI is running again. Apply again to push it
+anyway." When the line says it already, one click is enough. Try again on the row works the same
+way, with that text as the row's reason. A request round that starts while such an Apply waits puts
+the fix back on its card rather than sending it, with the same line in the Event log.
+
+An Apply saves that its push is starting just before it starts. When a quit came after that, Bifrost
+looks on the branch first. A fix that isn't there never got there, or it did and somebody took it
+off again, and nothing tells those two apart. So it never goes a second time by itself, even with
+the same failure still there. It goes back to its card, which says it isn't on the branch now, and
+one click on Apply sends it. When Bifrost can't look, the card says it couldn't tell whether the fix
+reached GitHub. Either way the fix joins the chain, and Apply looks on the branch before it sends
+anything. Those lines are about the push and say nothing about CI, so when CI is unclear by the time
+you click, the first click still says so.
+
+The read that decides is the last one before the push, and the push goes by the state, author and
+branch in that same read. Saving the outbox and fetching the branch come after it, so CI can still
+pass in those few seconds.
+
+A held fix counts as one of the chain's two fixes from the moment it's held, and while it waits no
+CI round starts on its head. Once a poll shows the head has moved or passed, even with the old
+failure still listed, the card goes out of date with "The checks have changed since this fix was
+made, so it might be outdated.", unless an Apply has it at that moment. There's nothing left for a
+round to redo then, so the card only offers I'll handle it, and it stops holding up its head: a new
+failure there gets a round, and a fix that round holds takes the old card's place. Its line then
+ends "It replaces an earlier fix that wasn't used." A fix that reached GitHub after all isn't
+unused, though. When the poll's new head is the fix itself, the card goes and the fix is recorded in
+the chain. When it's another commit and the fix may have been pushed, Bifrost looks for it on the
+branch first, under newer commits or as GitHub's signed commit, and only a fix that isn't there goes
+out of date. While it can't look, the card stays as it is until the next poll. The row stops
+counting the old card as pending and says "1 unused fix" instead, so a PR that passed can offer
+Merge.
+
+When the commit of a held CI fix is gone from the clone, after Remove all clones say, and it hadn't
+gone out of date, nothing can push it but CI may well still need it. So Bifrost doesn't call it
+unused: the card says "This fix isn't in Bifrost's clone any more, so it'll make another one if CI
+still fails.", the Event log gets the same, and the next poll that shows the failure starts a round
+for it. The lost fix still counts as one of the chain's two. It's found at a click on Apply, by an
+Apply that goes on by itself, or when the panel reads the patch.
+
+Ask for changes reads the head first in the same way, and after a pass or a newer commit it keeps
+the fix, out of date, and starts nothing. A round only starts on a head that failed, so while CI
+runs, or when Bifrost can't read what it says, the fix stays too, its line gets the reason, and the
+card says "CI is running again, so your notes weren't sent. Send them again when it's finished." or
+"Bifrost couldn't tell whether this is still needed, so your notes weren't sent. Send them again in
+a moment." The notes stay in the box. On a failed head it sends a current fix back the way an answer
+to the CI card does: the held fix and its ref go, it becomes a CI question about the head it was
+made for with your notes as the answer, and one CI round goes into the queue with one more fix
+allowed. The round makes the fix again, and the rule checks the new one like any other. The card
+says it's reworking for as long as that answer waits. If the head moves before the round takes it,
+the answer belongs to the old head and the round only looks at the new one. It doesn't go while the
+PR has a question about failed CI on another head, answered or not, so that one's never lost. I'll
+handle it drops the fix. On an unused one that's all it does, and on a current one whose head is
+still in the chain, it also stops the CI rounds on that head, as it does on the CI card. A held fix
+keeps the PR's request session from the idle stop until you've dealt with it, just like a comment's
+held change (see "PR sessions").
 
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
@@ -2605,9 +2704,10 @@ session ended partway through, so Bifrost didn't push anything. Give Claude a hi
 again, or handle it yourself." The other stops say what happened in the same flowing way and end in
 the same offer, such as "Claude spent over 30 minutes on the failed checks, so Bifrost stopped it
 before anything was pushed." or "GitHub didn't accept Claude's fix, so the branch may be protected -
-the Event log has GitHub's reason." A head that moved or a branch someone rewrote ends quietly,
-since the new head is a new chain. When git or GitHub gave a line, the Event log keeps it, such as
-"Bifrost couldn't push Claude's CI fix to acme/app#12: hook declined".
+the Event log has GitHub's reason." A head that moved or a branch someone rewrote asks nothing,
+since the new head is a new chain, and a finished fix is kept (see above). When git or GitHub gave a
+line, the Event log keeps it, such as "Bifrost couldn't push Claude's CI fix to acme/app#12: hook
+declined".
 
 **The safety net.** Changes in the worktree that no round made, found before the turn or just
 before the commit, stop the round and push nothing. The row shows "Unpushed changes" in amber with
@@ -2617,12 +2717,30 @@ poll tries again. An own request of yours goes first or right after the round, a
 rounds (see "Your own requests").
 
 **A restart.** A round that was getting ready goes back to the queue. One whose session was running
-waits for it. A round that was posting a fix pushes it again, which is safe because the push checks
-the branch first, and if that push can't go, the worktree goes back to the head. If the setting is
-off by then, nothing is pushed, and the failure gets a round again once the setting is back on, with
-the fix still counted. A round that was posting a re-run never sends it again, since GitHub may
-already have started it. It asks "Bifrost can't tell whether GitHub re-ran the failed jobs, so check
-the pull request there." instead, and the row doesn't show "Retrying CI".
+waits for it. A round that was posting a fix looks for that fix on the branch first, before anything
+else can end it, and either finds the commit Bifrost made or GitHub's signed commit of the same
+files, whatever "Sign commits through GitHub" says by then:
+
+| The fix | What the start does |
+| --- | --- |
+| Is on the branch | Records the push and sends nothing, even if CI has passed, the PR has closed or the setting is off by now |
+| Isn't on the branch, and it's still needed or may be | Pushes nothing. The fix waits on a card with "Pending review - this isn't on the branch now, and Bifrost can't tell whether it was removed or never got there", with what CI does after it when that's unclear, and it joins the chain. One click on Apply sends it |
+| Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed") |
+| May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
+| Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Drops it, with one line in the Event log |
+
+Bifrost can't tell a push that never arrived from a fix that arrived and was then taken off the
+branch, as the branch looks the same after both, and the round only saves that it's about to push.
+So a quit in the moment between that save and the push also ends on a card, although nothing went.
+The same limit works the other way when somebody rebased the fix onto something else: Bifrost only
+knows its own commit and GitHub's signed one, so a rebased copy reads as not on the branch.
+
+The fix was counted just before its push, so none of these count it again, and the worktree goes
+back to the head unless the fix is on the branch. If the setting is off by then and the fix never
+went, the failure gets a round again once it's back on, with the fix still counted. A round that was
+posting a re-run never sends it again, since GitHub may already have started it. It asks "Bifrost
+can't tell whether GitHub re-ran the failed jobs, so check the pull request there." instead, and the
+row doesn't show "Retrying CI".
 
 `ReviewRounds` runs the rounds, with the poll, the question and the ends in
 `BifrostReviews/Services/CIRounds.swift`, and the steps of one round in `CIRound.swift`. The rules,
@@ -3114,13 +3232,14 @@ you." when a choice or a question is among them, with "1 comment needs you, and 
 for it." and "1 comment needs you." for one. A held CI fix counts as one more, the way Apply all
 counts it, and with both kinds the intro names each, as in "1 comment and 1 CI fix need you.", "2
 comments and 1 CI fix need you." or "1 comment and 2 CI fixes need you.". The CI card, a card whose
-Apply went and one whose proposal has gone don't count. When only the question about failed CI or a
-held CI fix is left, the panel keeps the CI intro, "The failed checks on this PR require your input
-before Bifrost can continue.", and with nothing left it says "Nothing to review right now." Apply
-all, as "Apply all 3", sits at the right of the intro once it covers two cards (see "Applying a
-proposal" for what it does). It counts the cards it would apply, so a held change whose oldest card
-is busy with another click stays out of the count, as it stays out of the Apply. The reason of the
-last failed round shows under the intro.
+Apply went, an unused CI fix and one whose proposal has gone don't count. When only the question
+about failed CI or a held CI fix is left, the panel keeps the CI intro, "The failed checks on this
+PR require your input before Bifrost can continue.", with only an unused CI fix it says "This CI fix
+wasn't used, so there's nothing you need to do.", and with nothing left it says "Nothing to review
+right now." Apply all, as "Apply all 3", sits at the right of the intro once it covers two cards
+(see "Applying a proposal" for what it does). It counts the cards it would apply, so a held change
+whose oldest card is busy with another click stays out of the count, as it stays out of the Apply.
+The reason of the last failed round shows under the intro.
 
 The CI card comes first, then one card for each comment, oldest first. Each card starts with its
 tag ("Workflow change" in amber, "Code change" in green, "Ticket" in the accent colour, "Your call"
@@ -3180,11 +3299,12 @@ fix) with Redo it and I'll handle it, or only I'll handle it on a held CI fix. A
 apply as it is keeps its body, so you still see what it would send, and the reason takes the place
 of the line under its buttons in amber, such as the workflow scope text (see "The workflow scope"),
 "This change is too large for Bifrost to read, so it can't be applied from here." for a diff past
-git's 16 MiB output limit, or "Turn on ticket edits in Settings to apply this from here." An Apply
-that didn't go shows its reason there in the same way and keeps the buttons (see "Applying a
-proposal" for the texts), until you click again or the card's proposal changes. An Apply that ends
-out of date has already marked the card's question, so the card offers Redo it from the state, or
-only I'll handle it on a held CI fix.
+git's 16 MiB output limit, "Bifrost couldn't read this change just now, so it's trying again." when
+git failed to hand it over (the panel reads it again every few seconds), or "Turn on ticket edits in
+Settings to apply this from here." An Apply that didn't go shows its reason there in the same way
+and keeps the buttons (see "Applying a proposal" for the texts), until you click again or the card's
+proposal changes. An Apply that ends out of date has already marked the card's question, so the card
+offers Redo it from the state, or only I'll handle it on a held CI fix.
 
 A round or a poll can take a card's proposal away while the panel still shows it, just as you click
 Apply. That card says "This proposal has changed, so it can't be applied." in place of its body,
