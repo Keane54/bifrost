@@ -6,6 +6,10 @@ export interface SampleShape {
   readonly under: string
   readonly takes?: string
   readonly example: Json
+  // What goes at each place of the answer, in words, where the spec gives it a shape. A place is
+  // where it is from the answer: [] for an item of a list, {} for what's under a key of a map and
+  // {key} for that key, and .name for a field.
+  readonly expects?: { readonly [place: string]: string }
 }
 
 export function sampleSays({ under, takes, example }: SampleShape): string {

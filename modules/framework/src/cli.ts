@@ -357,7 +357,9 @@ function finding(error: unknown): Finding {
   if (!(error instanceof Error)) return { message: String(error) }
   const refusal = 'refusal' in error && typeof error.refusal === 'string' ? error.refusal : null
   const code = 'code' in error && typeof error.code === 'string' ? error.code : null
-  const remedies = error.name === 'SampleDataError' && 'remedies' in error ? error.remedies : []
+  const sample = error.name === 'SampleDataError'
+  const remedies = sample && 'remedies' in error ? error.remedies : []
+  const place = sample && 'place' in error && isRecord(error.place) ? error.place : {}
   const details = 'details' in error && isRecord(error.details) ? error.details : {}
   const files: Record<string, string> = {
     ManifestError: 'bifrost-module.json',
@@ -368,6 +370,7 @@ function finding(error: unknown): Finding {
     ...details,
     ...(code === null || error.name !== 'PublishError' ? {} : { code }),
     ...(file === undefined ? {} : { file }),
+    ...place,
     message: error.message,
     ...(refusal === null ? {} : { refusal }),
     ...(Array.isArray(remedies) && remedies.length > 0 ? { remedies } : {}),

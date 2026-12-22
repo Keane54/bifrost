@@ -15,11 +15,14 @@ import { resolve } from 'node:path'
 
 import { limits } from '../client/generated/index.ts'
 import { storageKey } from '../testing/call-args.ts'
+import { listed } from '../testing/check-answer.ts'
 import { checkBifrostDataSample } from '../testing/generated/bifrost-data.ts'
 import { sampleCallKeys, sampleShapes, sampleTopKeys } from '../testing/generated/index.ts'
 import { checkSlackSample } from '../testing/generated/slack.ts'
 import { buildDefaults, readModuleFile } from './files.ts'
 import { byCodePoint, parseModuleJSON, printableKey } from './manifest.ts'
+import type { Place } from './sample-place.ts'
+import { isObject, keyed, placeIn } from './sample-place.ts'
 import { sampleSays } from './sample-shape.ts'
 
 export const sampleRules = Object.freeze({
@@ -47,23 +50,34 @@ export type SampleRefusal = keyof typeof sampleRefusals
 export class SampleDataError extends Error {
   /** Which rule it broke. */
   readonly refusal: SampleRefusal
-  /** What the call or the storage does take, with an example, when that's what is wrong. */
+  /** Where in the file it's wrong and what goes there, when it's in one place. */
+  readonly place: { readonly path: string; readonly expected: string } | undefined
+  /**
+   * What goes at that place, then what the call or the storage does take, with an example, when
+   * that's what is wrong.
+   */
   readonly remedies: readonly string[]
 
   // about is the call or top-level key whose answer is wrong.
-  constructor(refusal: SampleRefusal, key = '', about = '') {
+  constructor(refusal: SampleRefusal, key = '', about = '', place?: Place) {
     super(sampleRefusals[refusal].replace('{key}', () => key))
     this.name = 'SampleDataError'
     this.refusal = refusal
     const shape = Object.hasOwn(sampleShapes, about) ? sampleShapes[about] : undefined
-    this.remedies = shape === undefined ? [] : [sampleSays(shape)]
+    this.place = place
+    this.remedies = [
+      ...(place === undefined ? [] : [expectedAt(place)]),
+      ...(shape === undefined ? [] : [sampleSays(shape)]),
+    ]
   }
 }
 
-type Fields = Record<string, unknown>
+const expectedAt = ({ path, expected }: Place) =>
+  `Expected ${expected} at ${path === '' ? 'the top level' : path}.`
 
-const isObject = (value: unknown): value is Fields =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
+type Fields = Readonly<Record<string, unknown>>
+
+const anObject = 'an object'
 
 // The key's path as a refusal names it, with only the author's key made printable.
 const shown = (path: string, key: string) =>
@@ -71,11 +85,14 @@ const shown = (path: string, key: string) =>
 
 // The first key in Swift's sorted order that isn't known, so the refusal doesn't change from one
 // read to the next.
-function refuseUnknownKey(fields: Fields, known: readonly string[], path: string) {
+function refuseUnknownKey(fields: Fields, known: readonly string[], inside: string) {
   const first = Object.keys(fields)
     .filter(key => !known.includes(key))
     .sort(byCodePoint)[0]
-  if (first !== undefined) throw new SampleDataError('unknownKey', shown(path, first))
+  if (first === undefined) return
+  const key = shown(inside === '' ? '' : `${inside}.`, first)
+  const expected = `only the keys ${listed(known)}`
+  throw new SampleDataError('unknownKey', key, '', { path: inside, expected })
 }
 
 /**
@@ -102,13 +119,19 @@ export function readSampleData(root: string, name?: string): Buffer | null {
 export function checkSampleData(value: unknown): void {
   if (!isObject(value)) throw new SampleDataError('notJSON')
   if (!Object.hasOwn(value, 'version') || value.version !== 1) {
-    throw new SampleDataError('badAnswer', 'version')
+    throw new SampleDataError('badAnswer', 'version', '', {
+      path: 'version',
+      expected: 'the number 1',
+    })
   }
   refuseUnknownKey(value, sampleRules.topKeys, '')
   let calls: Fields = {}
   if (Object.hasOwn(value, 'calls')) {
-    if (!isObject(value.calls)) throw new SampleDataError('badAnswer', 'calls')
-    refuseUnknownKey(value.calls, sampleRules.callKeys, 'calls.')
+    if (!isObject(value.calls)) {
+      const place = { path: 'calls', expected: anObject }
+      throw new SampleDataError('badAnswer', 'calls', '', place)
+    }
+    refuseUnknownKey(value.calls, sampleRules.callKeys, 'calls')
     calls = value.calls
   }
   if (Object.hasOwn(value, 'storage')) checkStorage(value.storage)
@@ -117,9 +140,7 @@ export function checkSampleData(value: unknown): void {
   for (const name of ['sessions.list', 'usage.get', 'serviceStatus.get']) {
     checkAnswer(calls, name, checkBifrostDataSample)
   }
-  if (Object.hasOwn(calls, 'llm.job') && !isJobAnswer(calls['llm.job'])) {
-    throw new SampleDataError('badAnswer', 'llm.job', 'llm.job')
-  }
+  if (Object.hasOwn(calls, 'llm.job')) checkJobAnswer(calls['llm.job'])
   for (const name of ['slack.channels', 'slack.history', 'slack.thread', 'slack.user']) {
     checkAnswer(calls, name, checkSlackSample)
   }
@@ -133,32 +154,53 @@ function checkAnswer(calls: Fields, name: string, check: typeof checkSlackSample
   const faults: string[] = []
   if (check(name, calls[name], undefined, field => faults.push(field)) !== null) return
   const [field] = faults
-  if (field === undefined) throw new SampleDataError('badAnswer', name, name)
+  const { [name]: shape } = sampleShapes
+  const place =
+    shape === undefined
+      ? undefined
+      : placeIn(calls[name], shape, each => check(name, each) !== null, longestKey)
+  if (field === undefined) throw new SampleDataError('badAnswer', name, name, place)
   const at = ` in ${name}`
   const key = printableKey(field, sampleRules.pathLength - at.length)
-  throw new SampleDataError('badAnswer', key + at, name)
+  throw new SampleDataError('badAnswer', key + at, name, place)
 }
+
+const longestKey = sampleRules.pathLength
 
 // Storage holds keys storage.set takes, and values that fit the storage cap as compact JSON once
 // the nulls, which storage.set would remove, are gone. The file's own cap is the same size, so
 // only a sample given to the test harness as a value can go over it.
 function checkStorage(value: unknown) {
-  if (!isObject(value)) throw new SampleDataError('badAnswer', 'storage', 'storage')
+  if (!isObject(value)) {
+    const place = { path: 'storage', expected: anObject }
+    throw new SampleDataError('badAnswer', 'storage', 'storage', place)
+  }
   const bad = Object.keys(value)
     .filter(key => storageKey(key) === null)
     .sort(byCodePoint)[0]
-  if (bad !== undefined) throw new SampleDataError('badAnswer', shown('storage.', bad))
+  if (bad !== undefined) {
+    const place = { path: `storage${keyed(bad, longestKey)}`, expected: 'a key storage.set takes' }
+    throw new SampleDataError('badAnswer', shown('storage.', bad), '', place)
+  }
   const kept = Object.fromEntries(Object.entries(value).filter(([, each]) => each !== null))
   if (Buffer.byteLength(JSON.stringify(kept), 'utf8') > limits.storageBytes) {
-    throw new SampleDataError('badAnswer', 'storage')
+    const expected = `values that come to ${limits.storageBytes} bytes or less`
+    throw new SampleDataError('badAnswer', 'storage', '', { path: 'storage', expected })
   }
 }
 
 // A job's answers, {"text": ...} for a text job and {"json": ...} for a JSON one, at least one of
 // them, where the text is a string and the JSON can be anything, null included.
-function isJobAnswer(value: unknown): boolean {
-  if (!isObject(value)) return false
-  const keys = Object.keys(value)
-  if (keys.length === 0 || !keys.every(key => key === 'text' || key === 'json')) return false
-  return !Object.hasOwn(value, 'text') || typeof value.text === 'string'
+function checkJobAnswer(value: unknown) {
+  const refuse = (expected: string, field = '') => {
+    const place = { path: `calls["llm.job"]${field}`, expected }
+    throw new SampleDataError('badAnswer', 'llm.job', 'llm.job', place)
+  }
+  const keys = isObject(value) ? Object.keys(value) : []
+  if (keys.length === 0 || !keys.every(key => key === 'text' || key === 'json')) {
+    refuse('an object with text, json or both')
+  }
+  if (isObject(value) && Object.hasOwn(value, 'text') && typeof value.text !== 'string') {
+    refuse('a string', '.text')
+  }
 }

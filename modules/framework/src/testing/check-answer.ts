@@ -172,7 +172,7 @@ function shown(value: unknown): string {
   return json.length > 50 ? `${json.slice(0, 49)}\u{2026}` : json
 }
 
-const listed = (names: readonly string[]) =>
+export const listed = (names: readonly string[]) =>
   names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
 // What's wrong with a value read turns down, and where, found by reading each of its parts in place

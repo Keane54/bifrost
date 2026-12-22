@@ -444,6 +444,8 @@ test('eachCapabilityGoesByItsSpecsTitleOrItsName', () => {
     'modules/framework/src/client/generated/catalogue.json',
     'modules/framework/src/client/generated/catalogue.ts',
     'modules/framework/src/reference/generated/protocol.json',
+    // A refused sample says a Slack user ID, by the title.
+    'modules/framework/src/testing/generated/index.ts',
   ])
 })
 

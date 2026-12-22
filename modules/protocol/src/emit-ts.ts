@@ -220,6 +220,88 @@ export function sampleEntry(
   return { under, type: tsType(shape), takes: each, example }
 }
 
+// What goes at each place of a call's sample, in words, for a refusal to say what it expected. A
+// place is where it is from the answer: [] for an item of a list, {} for what's under a key of a
+// map and {key} for that key, and .name for a field. A sample with no shape in the spec, such as a
+// job's, has none.
+export function placesIn(model: CapabilityModel, call: CallModel): { [place: string]: string } {
+  const shape = call.sample?.shape
+  const places: { [place: string]: string } = {}
+  const visit = (place: string, form: Form, or = '') => {
+    if (form.kind === 'nullable') {
+      // An object's own words end in a list, so the null needs setting apart from it.
+      return visit(place, form.inner, form.inner.kind === 'type' ? ', or null' : ' or null')
+    }
+    places[place] = `${phrase(model, form)}${or}`
+    if (form.kind === 'list') visit(`${place}[]`, form.item)
+    if (form.kind === 'map') {
+      const parts = form.keys.map(key => formatWords(model, key))
+      const joined = parts.length === 1 ? parts[0] : `${parts.join(' and ')} with a / between them`
+      places[`${place}{key}`] = `${joined} as the key`
+      visit(`${place}{}`, form.value)
+    }
+    if (form.kind === 'type') {
+      for (const field of fieldsOf(model, form.name)) visit(`${place}.${field.name}`, field.form)
+    }
+  }
+  if (shape !== undefined) visit('', shape)
+  return places
+}
+
+const fieldsOf = (model: CapabilityModel, name: string) =>
+  model.types.find(type => type.name === name)?.fields ?? []
+
+// What each format is, in words. One with none here is shown by its pattern.
+const formatNames: { readonly [format: string]: string } = {
+  channel: 'channel ID',
+  user: 'user ID',
+  ts: 'message timestamp',
+}
+
+function formatWords({ spec }: CapabilityModel, format: string): string {
+  const name = Object.hasOwn(formatNames, format) ? formatNames[format] : undefined
+  if (name === undefined) return `a string that matches ${spec.formats[format]}`
+  return `a ${spec.title ?? spec.capability} ${name}`
+}
+
+function phrase(model: CapabilityModel, form: Form): string {
+  switch (form.kind) {
+    case 'bool':
+      return 'true or false'
+    case 'time':
+      return `a time in ${timeUnit}`
+    case 'int': {
+      const limit = typeof form.range === 'string' ? model.limits.get(form.range) : undefined
+      const [low, high] =
+        typeof form.range !== 'string' ? form.range : limit && 'range' in limit ? limit.range : []
+      if (low === undefined) throw new TSError(`${form.range} isn't a range the spec has`)
+      return `a whole number from ${low} to ${high}`
+    }
+    case 'format':
+      return formatWords(model, form.name)
+    case 'enum': {
+      const { [form.name]: values } = model.spec.enums
+      if (model.spec.openEnums.includes(form.name))
+        return `a string of 1 to ${openEnumMost} characters`
+      return `${values.slice(0, -1).join(', ')} or ${values.at(-1)}`
+    }
+    case 'kept':
+      return form.trim ? "text that isn't blank" : 'a string'
+    case 'list': {
+      const most = typeof form.most === 'number' ? ` of up to ${form.most}` : ''
+      return `a list${most}${form.unique ? ` with a different ${form.unique} in each` : ''}`
+    }
+    case 'type': {
+      const names = fieldsOf(model, form.name).map(field => field.name)
+      return `an object with ${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+    }
+    case 'map':
+      return 'an object'
+    default:
+      return 'a string'
+  }
+}
+
 // The sample with one item in each list, which is all an example needs.
 function shortened(value: Json): Json {
   if (Array.isArray(value)) return value.slice(0, 1).map(shortened)
@@ -677,7 +759,11 @@ export function tsTestingIndex(specs: Specs): string {
       const key = sampleKey(model.spec, call)
       if (key === undefined) continue
       const { type: _, ...said } = sampleEntry(model, call) ?? {}
-      shapes.set('at' in key ? key.at : key.call, said)
+      const expects = 'at' in key ? {} : placesIn(model, call)
+      shapes.set('at' in key ? key.at : key.call, {
+        ...said,
+        ...(Object.keys(expects).length === 0 ? {} : { expects }),
+      })
       if ('at' in key) tops.add(key.at)
       else callKeys.push(key.call)
     }

@@ -476,10 +476,16 @@ test('aSampleRowBifrostWouldRefuseFailsTheBuild', async t => {
     const refusal = { name: 'SampleDataError', refusal: 'badAnswer', message }
     await assert.rejects(buildModule({ root }), refusal, what)
     assert.ok(!existsSync(join(root, 'dist')), what)
-    // It goes on to what the call does take, with an example, and the example passes.
+    // It goes on to the place that's wrong, then what the call does take, with an example, and the
+    // example passes.
     const { remedies } = await buildModule({ root }).catch(error => error)
-    const [, example = ''] = remedies[0].split(' such as ')
-    assert.ok(remedies[0].startsWith(`calls["${key}"] takes `), remedies[0])
+    const [expected, takes] = remedies
+    assert.ok(
+      expected.startsWith('Expected ') && expected.includes(` at calls["${key}"]`),
+      expected,
+    )
+    const [, example = ''] = takes.split(' such as ')
+    assert.ok(takes.startsWith(`calls["${key}"] takes `), takes)
     checkSampleData({ version: 1, calls: { [key]: JSON.parse(example) } })
   }
 
