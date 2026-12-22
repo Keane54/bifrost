@@ -43,6 +43,39 @@ A script or an agent can apply exactly what it previewed: `--dry-run --json` giv
 `--apply --plan <planId>` refuses if anything it rests on has changed since. A build never changes
 the manifest.
 
+## Blocks, and what goes on them
+
+A block that comes later is the same as a call: it's `undefined` on a Bifrost without it, and the
+build stops until you test for it. None has yet, so the `Divider`, the `footer` and the tones here
+are made up.
+
+```tsx
+{Divider ? <Divider /> : null}
+```
+
+For a prop, a choice, an icon or a handler that comes later, hand it to `ifSupported` with the block
+it's for, and spread what you get. That's the props as they were where the user's Bifrost has them,
+and nothing where it hasn't. You don't have to know which Bifrost brought what, only to put anything
+it should fall back to first, as the last one wins. `ifSupported` comes with the first thing there
+is to ask about, so it isn't in the SDK yet either.
+
+```tsx
+<Badge tone="accent" {...ifSupported(Badge, { tone: look.tone })}>{state}</Badge>
+```
+
+It goes by the value too, so a tone every Bifrost has still shows on an old one. Several props in
+one go are all there or none are, so ask separately for ones that can do without each other. When
+there's something to draw instead, keep the answer:
+
+```tsx
+const footer = ifSupported(Card, { footer: `Built at ${time}` })
+return (
+  <Card title={name} {...footer}>
+    {footer ? null : <Text tone="dim">Built at {time}</Text>}
+  </Card>
+)
+```
+
 ## withOptions, for a later option on a call
 
 An option that came after its call isn't in the call's type, so ask for it. `withOptions` gives back

@@ -112,6 +112,9 @@ const older = runModule(code, {
 })
 ```
 
+`ui` is the blocks' own revision, and 1 when you leave it out. Anything on screen that came after it
+is refused, as that Bifrost would refuse it.
+
 A capability you don't name isn't there. If the manifest needs one that's missing the module never
 starts, and `run.logs` has the line Bifrost would show. A run with no `inventory` plays the newest
 Bifrost your framework knows, so a field an older one leaves out only shows up missing here.
