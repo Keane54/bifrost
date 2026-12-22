@@ -33,10 +33,13 @@ package struct ModulePermissionRow: Equatable, Sendable {
     package var action: String?
     // True for one the module says it works without.
     package var optional: Bool
+    // Why what the user took away here isn't saved yet, or nil when it is.
+    package var warning: String?
 
     package init(
         id: String, title: String, reason: String, on: Bool, enabled: Bool = true,
-        detail: String? = nil, action: String? = nil, optional: Bool = false
+        detail: String? = nil, action: String? = nil, optional: Bool = false,
+        warning: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -46,6 +49,7 @@ package struct ModulePermissionRow: Equatable, Sendable {
         self.detail = detail
         self.action = action
         self.optional = optional
+        self.warning = warning
     }
 }
 
@@ -780,7 +784,8 @@ private struct DetailLine<Control: View>: View {
 }
 
 // A permission's switch, with the author's reason under it in quotes, dim, as that part is the
-// module's own words, then the row's detail and its button. The box shows what's granted now and
+// module's own words, then a warning while what was taken away isn't saved, the row's detail
+// and its button. The box shows what's granted now and
 // a change saves at once, like every other check box in Settings, unless the row says it can't
 // change. The reason and the detail are clipped to their frames, so combining marks can't paint
 // over the next permission.
@@ -813,6 +818,13 @@ struct PermissionSwitch: View {
                 .clipped()
                 .padding(.horizontal, style.points(12))
                 .padding(.bottom, style.points(4))
+            if let warning = permission.warning {
+                Text(verbatim: warning)
+                    .foregroundStyle(ThemeTokens.boxYellow.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(4))
+            }
             if let detail = permission.detail {
                 Text(verbatim: detail)
                     .fixedSize(horizontal: false, vertical: true)

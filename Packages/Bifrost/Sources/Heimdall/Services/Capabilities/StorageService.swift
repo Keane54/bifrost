@@ -1,3 +1,4 @@
+import BifrostFoundation
 import BifrostModuleHostCore
 import Foundation
 
@@ -22,6 +23,7 @@ package final class StorageService: StorageCalls {
     private let supportFolder: URL
     private let limits: CallLimits
     private let clock: any Clock<Duration>
+    private let log: any StoreLog
     // The core's forget of the module while it runs, which a call waits for.
     private let isForgetting: @MainActor (String) -> Task<Void, Never>?
     private var storages: [String: ModuleStorage] = [:]
@@ -39,11 +41,13 @@ package final class StorageService: StorageCalls {
 
     package init(
         supportFolder: URL, limits: CallLimits, clock: any Clock<Duration>,
+        log: any StoreLog = SystemStoreLog(),
         isForgetting: @escaping @MainActor (String) -> Task<Void, Never>?
     ) {
         self.supportFolder = supportFolder
         self.limits = limits
         self.clock = clock
+        self.log = log
         self.isForgetting = isForgetting
     }
 
@@ -160,7 +164,7 @@ package final class StorageService: StorageCalls {
         }
         if let storage = storages[id] { return storage }
         guard let folder = ModuleStorage.folder(for: id, in: supportFolder) else { return nil }
-        let storage = ModuleStorage(folder: folder, limits: limits, clock: clock)
+        let storage = ModuleStorage(folder: folder, limits: limits, clock: clock, log: log)
         storages[id] = storage
         return storage
     }

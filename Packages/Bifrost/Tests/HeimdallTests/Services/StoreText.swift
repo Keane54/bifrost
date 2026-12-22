@@ -22,10 +22,18 @@ enum StoreText {
         try JSONFile.write(JSONFile.encode(value), to: file)
     }
 
-    // The records of heimdall.json, each as JSON text.
-    static func writeGrants(_ records: [String: String], in support: URL) throws {
+    // The records of heimdall.json, each as JSON text, with a stamp for every module, as each has
+    // once what it's allowed is saved, or only for the ones given.
+    static func writeGrants(
+        _ records: [String: String], in support: URL, stamped: [String]? = nil
+    ) throws {
         let modules = try records.mapValues { try json($0) }
         try write(["version": 1, "modules": .object(modules)], as: grants, in: support)
+        try stamp(stamped ?? Array(records.keys), in: support)
+    }
+
+    static func stamp(_ ids: [String], in support: URL) throws {
+        for id in ids { try GrantStamps(support: support).make(id) }
     }
 
     static func json(_ text: String) throws -> JSONValue {

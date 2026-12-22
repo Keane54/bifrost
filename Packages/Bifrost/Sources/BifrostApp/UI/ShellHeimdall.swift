@@ -358,14 +358,18 @@ extension Shell {
         // With no core nothing's granted, as an empty record allows nothing.
         let record = core?.record(manifest.id) ?? ModuleRecord()
         let jobs = record.grants.has(.jobs, in: manifest)
+        let taken = core?.taken(manifest.id).flatMap { $0.state == .saving ? nil : $0 }
         return manifest.permissions.map { asked in
             let on = record.grants.has(asked.permission, in: manifest)
+            let unsaved = taken?.permissions.contains(asked.permission) == true
             return ModulePermissionRow(
                 id: asked.permission.rawValue, title: asked.permission.title,
                 reason: asked.reason, on: on, enabled: asked.permission != .jobsAuto || jobs,
                 detail: permissionDetail(asked, record: record, manifest: manifest, core: core),
                 action: asked.permission == .slackRead && on ? ModulesRows.chooseChannels : nil,
-                optional: asked.optional)
+                optional: asked.optional,
+                warning: unsaved
+                    ? ModulesRows.unsaved(on: on, afterRestart: taken?.state == .stuck) : nil)
         }
     }
 

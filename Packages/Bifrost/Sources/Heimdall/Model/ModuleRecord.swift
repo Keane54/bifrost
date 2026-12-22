@@ -78,6 +78,29 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         return (manifest.linkHosts ?? []).filter(allowed.contains)
     }
 
+    // The part of the record that says what the module may do.
+    struct Reach: Equatable {
+        let allowed: Set<ModulePermission>
+        let unknown: Set<String>
+        let channels: Set<String>
+        let hosts: Set<String>
+
+        // The permissions this has less of than the other did, and whether there's less of
+        // anything at all, as an id only a later Bifrost knows can go too.
+        func lost(since other: Reach) -> (permissions: Set<ModulePermission>, any: Bool) {
+            var permissions = other.allowed.subtracting(allowed)
+            if !other.channels.isSubset(of: channels) { permissions.insert(.slackRead) }
+            if !other.hosts.isSubset(of: hosts) { permissions.insert(.openLinks) }
+            return (permissions, !permissions.isEmpty || !other.unknown.isSubset(of: unknown))
+        }
+    }
+
+    var reach: Reach {
+        Reach(
+            allowed: grants.allowed, unknown: grants.unknownAllowed, channels: Set(channels),
+            hosts: Set(hosts ?? []))
+    }
+
     // The channels the user chose, as Heimdall keeps them: channel ids only, so never a direct or
     // a group message, each once, and the first 20 in the order given.
     package static func chosen(_ ids: [String]) -> [String] {

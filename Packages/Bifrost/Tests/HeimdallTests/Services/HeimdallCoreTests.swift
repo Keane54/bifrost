@@ -1454,6 +1454,7 @@ struct HeimdallCoreTests {
             + #""version":1}"#
         let file = HeimdallStore.file(in: CoreRig.support(of: rig.folder))
         try Data(text.utf8).write(to: file)
+        try StoreText.stamp(["demo"], in: CoreRig.support(of: rig.folder))
 
         let next = rig.anotherCore()
         defer { next.stopAll() }

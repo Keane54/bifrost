@@ -18,12 +18,14 @@ package struct ModuleHubConfig: Sendable {
     // What this build implements, which every Load, Reload and start holds a module's requires to.
     // A test hands in a smaller one to play an older Bifrost.
     package var inventory: HostInventory
+    // Hears of what dev-modules.json couldn't save.
+    package var storeLog: any StoreLog
 
     package init(
         hostPath: String?, storeFolder: URL, limits: ModuleLimits = .standard,
         environment: @escaping @Sendable () -> HostEnvironment = { .current },
         health: @escaping @Sendable (HealthEvent) -> Void = { _ in },
-        inventory: HostInventory = .current
+        inventory: HostInventory = .current, storeLog: any StoreLog = SystemStoreLog()
     ) {
         self.hostPath = hostPath
         self.storeFolder = storeFolder
@@ -31,6 +33,7 @@ package struct ModuleHubConfig: Sendable {
         self.environment = environment
         self.health = health
         self.inventory = inventory
+        self.storeLog = storeLog
     }
 }
 
@@ -188,8 +191,10 @@ package final class ModuleHub {
         self.installed = installed
         installedOpen = installed == nil
         let folder = config.storeFolder
-        let inventory = config.inventory
-        let opening = Task { await DevModuleStore.open(folder: folder, inventory: inventory) }
+        let (inventory, storeLog) = (config.inventory, config.storeLog)
+        let opening = Task {
+            await DevModuleStore.open(folder: folder, inventory: inventory, log: storeLog)
+        }
         self.opening = opening
         core?.listed = { [weak self] in self?.entry($0) }
         core?.listedFolders = { [weak self] in self?.listedFolders() ?? [] }

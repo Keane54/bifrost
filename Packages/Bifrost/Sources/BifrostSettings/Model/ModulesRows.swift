@@ -49,6 +49,22 @@ package enum ModulesRows {
 
     // Beside a permission the module says it works without.
     package static let optional = "Optional"
+    // Under a permission while Bifrost can't save what the user took away: the switch itself, or
+    // one of its channels, whose row can still be on. The restart line is for when nothing at all
+    // could be written, so what's on disk may still allow it.
+    package static func unsaved(on: Bool, afterRestart: Bool) -> String {
+        switch (on, afterRestart) {
+        case (false, false): "Off. Bifrost couldn't save this yet and is trying again."
+        case (false, true):
+            "Off for now, but Bifrost couldn't save it, so it may be on again after a restart. "
+                + "Bifrost is still trying."
+        case (true, false): "Bifrost couldn't save this change yet and is trying again."
+        case (true, true):
+            "Bifrost couldn't save this change, so it may be undone after a restart. "
+                + "Bifrost is still trying."
+        }
+    }
+
     // An entry a later Bifrost wrote that this one can't read, on a row that only has Remove.
     package static let held =
         "This version of Bifrost can't use this module. It's been kept as it was."

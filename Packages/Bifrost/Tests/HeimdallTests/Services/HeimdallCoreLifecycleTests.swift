@@ -9,7 +9,7 @@ import Testing
 
 // A service that only writes down what it hears, in order.
 @MainActor
-private final class HearingService: CapabilityService {
+final class HearingService: CapabilityService {
     private(set) var heard: [String] = []
 
     func runEnded(module: String) { heard.append("runEnded \(module)") }

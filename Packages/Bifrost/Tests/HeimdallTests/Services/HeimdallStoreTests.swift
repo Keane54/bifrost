@@ -108,6 +108,7 @@ struct HeimdallStoreTests {
             + #""good":\#(good),"later":\#(later),"worse":5"#
         let text = #"{"discussSessions":["s1",7,"s2"],"modules":{\#(modules)},"version":1}"#
         let file = try writeStore(support, text)
+        try StoreText.stamp(["good", "later"], in: support.url)
         let log = Recorder<StoreEvent>()
         let store = await openStore(support, log: log)
         #expect(store.records.keys.sorted() == ["good", "later"])

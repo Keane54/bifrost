@@ -62,6 +62,16 @@ extension ModuleGrants {
         case allowed, removed
     }
 
+    // True while the module may do anything, here or on a later Bifrost.
+    var allowsAnything: Bool { !allowed.isEmpty || !unknownAllowed.isEmpty }
+
+    // Takes back everything that was allowed, with no answer in its place, so the module asks
+    // again. What the user turned off stays off.
+    mutating func withdraw() {
+        allowed = []
+        unknownAllowed = []
+    }
+
     // An id this version doesn't know, from a later Bifrost, is kept apart and gives the module
     // nothing, and one no Bifrost could have written is dropped. One that a hand-edited file put
     // in both lists counts as removed.

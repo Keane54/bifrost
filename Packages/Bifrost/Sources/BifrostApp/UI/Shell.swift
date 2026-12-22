@@ -477,12 +477,15 @@ public final class Shell {
         let slackParts = Self.slackParts(
             slackAccount, parts: moduleParts.slack, services: services,
             log: { moduleLog.yield($0) })
+        // Health hears of anything the modules' stores couldn't save.
+        let storeLog = HealthStoreLog(health: services.health)
         let core = start.moduleHost.map { _ in
             HeimdallCore(
                 supportFolder: services.supportFolder,
                 jobsRoot: Self.jobsRoot(
                     support: services.supportFolder, temporary: start.temporaryFolder),
                 links: heimdallLinks, slack: slackParts, clock: services.clock,
+                storeLog: storeLog,
                 log: { moduleLog.yield($0) })
         }
         // The installed modules, with their installer and its code host, and the watcher of the
@@ -493,14 +496,15 @@ public final class Shell {
                 installer: ModuleInstaller(
                     host: moduleParts.codeHost(services), limits: .standard,
                     moduleLimits: .standard),
-                core: core, limits: .standard, clock: services.clock,
+                core: core, limits: .standard, clock: services.clock, storeLog: storeLog,
                 log: { moduleLog.yield($0) })
         }
         self.installed = installed
         let modules = ModuleHub(
             config: ModuleHubConfig(
                 hostPath: start.moduleHost, storeFolder: services.supportFolder,
-                health: { [health = services.health] in health.record($0) }),
+                health: { [health = services.health] in health.record($0) },
+                storeLog: storeLog),
             developerMode: { [weak services] in
                 services?.settings?.settings.developerMode ?? false
             },

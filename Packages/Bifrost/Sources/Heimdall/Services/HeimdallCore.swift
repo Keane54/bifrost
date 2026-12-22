@@ -55,6 +55,8 @@ package final class HeimdallCore {
     @ObservationIgnored private var forgetting: [String: Task<Void, Never>] = [:]
     // The save of the newest records, which waitForWrites waits for.
     @ObservationIgnored private var lastSave: Task<Void, Never>?
+    // The modules the Event log said something taken from them couldn't be saved for.
+    @ObservationIgnored private var saidUnsaved: Set<String> = []
     // Changes made before heimdall.json opened, which opened applies in order before anything
     // reads a record.
     @ObservationIgnored private var pending: [@MainActor (HeimdallStore) -> Void] = []
@@ -99,10 +101,12 @@ package final class HeimdallCore {
     @ObservationIgnored var canAsk: @MainActor (ModuleOrigin) -> Bool = { _ in true }
 
     // jobsRoot is this support folder's own folder under the per-user temporary folder, outside
-    // any git work tree. Every line of log goes to the Event log.
+    // any git work tree. Every line of log goes to the Event log, and storeLog hears of what the
+    // stores couldn't save. A test gives the steps of heimdall.json's safe write.
     package init(
         supportFolder: URL, jobsRoot: URL, links: HeimdallLinks, limits: CallLimits = .standard,
         slack: SlackParts? = nil, clock: any Clock<Duration>,
+        storeLog: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system,
         log: @escaping @Sendable (String) -> Void
     ) {
         let me = CoreRef()
@@ -113,7 +117,7 @@ package final class HeimdallCore {
         self.log = log
         timeline = Timeline(clock)
         let storage = StorageService(
-            supportFolder: supportFolder, limits: limits, clock: clock,
+            supportFolder: supportFolder, limits: limits, clock: clock, log: storeLog,
             isForgetting: { me.core?.forgetting[$0] })
         storageService = storage
         let notify = NotifyService(links: links)
@@ -243,7 +247,8 @@ package final class HeimdallCore {
         lifecycle = [storage, notify, data, jobs, discuss, slackService, linksService]
         let opening = Task {
             await jobs.emptyRoot()
-            return await HeimdallStore.open(folder: supportFolder)
+            return await HeimdallStore.open(
+                folder: supportFolder, clock: clock, log: storeLog, steps: steps)
         }
         self.opening = opening
         me.core = self
@@ -352,18 +357,26 @@ package final class HeimdallCore {
     // Load, Reload, install and update comes through here, and a module whose user cancelled the
     // picker shouldn't see it again at each Reload. A module that no longer has slack-read loses
     // a picker that's still on the desk, and one that no longer has open-links its link confirm.
-    // A manifest that drops slack-read takes it from a module that held it just as its switch
-    // does, so each service hears the module lost it, which stops the reader for it and offers to
-    // clear what it stored, and a later one that asks for it again takes that offer away, as the
-    // switch turned back on does.
+    // A manifest that drops a permission takes it from a module that held it just as its switch
+    // does, so each service hears the module lost it, which for slack-read stops the reader for it
+    // and offers to clear what it stored, and a later one that asks for that again takes the offer
+    // away, as the switch turned back on does.
     func allow(_ module: ModuleEntry) {
         let manifest = module.manifest
         let id = manifest.id
         let reads = manifest.permissions.contains { $0.permission == .slackRead }
         whenOpen { [weak self] store in
             guard let self else { return }
-            let hadSlack = store.record(id).grants.allowed.contains(.slackRead)
-            update(id) { record in
+            let had = store.record(id).grants.allowed
+            let told = {
+                let now = store.record(id).grants.allowed
+                if !now.contains(.openLinks) { self.desk.drop(module: id, only: .link) }
+                if !now.contains(.slackRead) { self.desk.drop(module: id, only: .channels) }
+                for permission in had.subtracting(now).sorted() {
+                    self.tellRevoked(permission, modules: [id])
+                }
+            }
+            update(id, told: told) { record in
                 record.grants.allow(manifest)
                 if !record.grants.removed.contains(.jobs) { record.suggests = manifest.suggests }
                 if !record.grants.removed.contains(.openLinks) {
@@ -372,11 +385,7 @@ package final class HeimdallCore {
                 if !reads, !record.grants.removed.contains(.slackRead) { record.channels = [] }
             }
             let now = store.record(id)
-            if !now.grants.allowed.contains(.openLinks) { desk.drop(module: id, only: .link) }
-            if !now.grants.allowed.contains(.slackRead) {
-                desk.drop(module: id, only: .channels)
-                if hadSlack { tellRevoked(.slackRead, modules: [id]) }
-            } else if !hadSlack {
+            if now.grants.allowed.contains(.slackRead), !had.contains(.slackRead) {
                 desk.drop(module: id, only: .clearData)
                 storageService.dropOffer(module: id)
                 if now.channels.isEmpty { startPicking(module) }
@@ -425,6 +434,12 @@ package final class HeimdallCore {
         return store?.record(id) ?? ModuleRecord()
     }
 
+    // What was taken from the module that heimdall.json doesn't say yet, for its row in Settings.
+    package func taken(_ id: String) -> HeimdallStore.Taken? {
+        _ = changes
+        return store?.taken[id]
+    }
+
     // What the job queue reads for the module: its grants, the model and cap the user picked,
     // else the manifest's suggestion the user last allowed, else the standard, the jobs it's
     // started today, and the cap for all modules with the jobs every module has started today.
@@ -471,16 +486,23 @@ package final class HeimdallCore {
         -> Task<Void, Never>
     {
         guard on else {
-            change(id) { $0.grants.set(permission, on: false) }
-            switch permission {
-            case .discuss: desk.drop(module: id, only: .discuss)
-            case .slackRead: desk.drop(module: id, only: .channels)
-            case .openLinks: desk.drop(module: id, only: .link)
-            case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto:
-                break
+            let told = {
+                switch permission {
+                case .discuss: self.desk.drop(module: id, only: .discuss)
+                case .slackRead: self.desk.drop(module: id, only: .channels)
+                case .openLinks: self.desk.drop(module: id, only: .link)
+                case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto:
+                    break
+                }
+                self.tellRevoked(permission, modules: [id])
+                if permission == .slackRead { self.tell(id, self.channels(of: id)) }
             }
-            tellRevoked(permission, modules: [id])
-            if permission == .slackRead { tell(id, channels(of: id)) }
+            if store == nil {
+                change(id) { $0.grants.set(permission, on: false) }
+                told()
+            } else {
+                update(id, told: told) { $0.grants.set(permission, on: false) }
+            }
             return Task {}
         }
         let key = SwitchOn(module: id, permission: permission)
@@ -521,10 +543,12 @@ package final class HeimdallCore {
             guard let self else { return }
             let before = store.record(id).channels
             guard before != chosen else { return }
-            update(id) { $0.channels = chosen }
             let lost = before.filter { !chosen.contains($0) }
-            slackService.moduleLeft(id, channels: lost)
-            tell(id, chosen + lost)
+            let told = {
+                self.slackService.moduleLeft(id, channels: lost)
+                self.tell(id, chosen + lost)
+            }
+            update(id, told: told) { $0.channels = chosen }
         }
     }
 
@@ -575,12 +599,13 @@ package final class HeimdallCore {
 
     // Waits until every forget has finished, each service has flushed, so each storage's newest
     // values are on disk, and heimdall.json holds the newest records, changes made before it
-    // opened included, so a quit keeps them.
+    // opened included, so a quit keeps them. One that couldn't be saved gets one more try.
     func waitForWrites() async {
         if !pending.isEmpty { _ = await openedStore() }
         for task in forgetting.values { await task.value }
         for service in lifecycle { await service.flush() }
         await lastSave?.value
+        await store?.retryNow()
     }
 
     // MARK: For the services
@@ -767,6 +792,9 @@ package final class HeimdallCore {
     private func opened(_ store: HeimdallStore) {
         guard self.store == nil else { return }
         self.store = store
+        store.takenChanged = { [weak self, weak store] id, before in
+            self?.takenChanged(id, from: before, to: store?.taken[id])
+        }
         let waiting = pending
         pending = []
         for change in waiting { change(store) }
@@ -793,10 +821,29 @@ package final class HeimdallCore {
         }
     }
 
-    private func update(_ id: String, _ edit: (inout ModuleRecord) -> Void) {
+    private func update(
+        _ id: String, told: () -> Void = {}, _ edit: (inout ModuleRecord) -> Void
+    ) {
         guard let store else { return }
-        lastSave = store.update(id, edit)
+        lastSave = store.update(id, told: told, edit)
         changes += 1
+    }
+
+    // The Event log hears when something taken from a module can't be saved, when that gets
+    // better or worse, and when it's saved after all.
+    private func takenChanged(
+        _ id: String, from before: HeimdallStore.Taken?, to now: HeimdallStore.Taken?
+    ) {
+        changes += 1
+        guard before?.state != now?.state else { return }
+        switch now?.state {
+        case .unsaved, .stuck:
+            saidUnsaved.insert(id)
+            log("\(id): \(now?.state == .stuck ? TakenText.stuck : TakenText.unsaved)")
+        case .saving: break
+        case nil:
+            if saidUnsaved.remove(id) != nil { log("\(id): \(TakenText.saved)") }
+        }
     }
 
     // The jobs every module together started on the day and the cap on them, the standard until
@@ -854,6 +901,17 @@ package final class HeimdallCore {
             if chosen.isEmpty { startPicking(now) } else { tell(id, chosen) }
         }
     }
+}
+
+// The Event log's lines about something taken from a module.
+private enum TakenText {
+    static let unsaved =
+        "Bifrost couldn't save a permission that was taken away. It stays off, and Bifrost is "
+        + "trying again."
+    static let stuck =
+        "Bifrost couldn't save a permission that was taken away, so it may be on again after a "
+        + "restart. Bifrost is still trying."
+    static let saved = "The permission that was taken away is saved now."
 }
 
 // Lets the init hand the services and the desk closures that reach the core, which only exists

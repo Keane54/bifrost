@@ -306,6 +306,79 @@ struct ShellHeimdallTests {
         #expect(bed.account.app == .bifrost)
     }
 
+    // When neither the save nor the delete of the stamp works, the permission's row says from then
+    // on that it may be on again after a restart, and once the delete works, that it's off but
+    // still not saved. The other rows say nothing, and nor does this one once it's saved.
+    @Test func whenNothingWorksTheRowSaysSo() async throws {
+        let folder = try TemporaryFolder()
+        let support = folder.url.appending(path: "support", directoryHint: .isDirectory)
+        let failing = Mutex(false)
+        let steps = WriteSteps(
+            sync: { handle in
+                if failing.withLock({ $0 }) { throw POSIXError(.ENOSPC) }
+                try WriteSteps.system.sync(handle)
+            }, rename: WriteSteps.system.rename)
+        let clock = ManualClock()
+        let core = HeimdallCore(
+            supportFolder: support,
+            jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
+            links: .none, clock: clock, steps: steps, log: { _ in })
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        let manifest = ModuleManifest(
+            id: "demo", name: "Demo", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Demo")],
+            permissions: [
+                PermissionRequest(permission: .notify, reason: "Says when it's done."),
+                PermissionRequest(permission: .readUsage, reason: "Shows your usage."),
+            ])
+        let module = DevModule(manifest: manifest, folder: folder.appending("demo"), sha256: "")
+            .entry
+        core.listed = { $0 == "demo" ? module : nil }
+        await core.waitForOpen()
+        for permission in [ModulePermission.notify, .readUsage] {
+            let asking = core.setPermission(permission, on: true, module: "demo")
+            await waitUntil { core.desk.current != nil }
+            core.desk.answer(true, item: try #require(core.desk.current?.id))
+            await asking.value
+        }
+        await core.waitForWrites()
+        let stamps = support.appending(path: "module-grants").path(percentEncoded: false)
+        #expect(FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+        let mode = { (bits: Int) in
+            try FileManager.default.setAttributes([.posixPermissions: bits], ofItemAtPath: stamps)
+        }
+        let warnings = { Shell.permissionRows(module, core: core).map(\.warning) }
+
+        failing.withLock { $0 = true }
+        try mode(0o500)
+        defer { try? mode(0o700) }
+        core.setPermission(.notify, on: false, module: "demo")
+        #expect(
+            await waitUntil {
+                warnings() == [
+                    "Off for now, but Bifrost couldn't save it, so it may be on again after a "
+                        + "restart. Bifrost is still trying.", nil,
+                ]
+            })
+        #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true])
+        try mode(0o700)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        #expect(
+            await waitUntil {
+                warnings() == ["Off. Bifrost couldn't save this yet and is trying again.", nil]
+            })
+        #expect(!FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+        failing.withLock { $0 = false }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(30))
+        #expect(await waitUntil { warnings() == [nil, nil] })
+        #expect(FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+    }
+
     // A module's slack-read row in Settings lists the channels chosen for it, and has Choose
     // channels… only while slack-read is on. Its open-links row names the hosts whose links open
     // straight away: those the user allowed that the manifest still names while it's on, and the

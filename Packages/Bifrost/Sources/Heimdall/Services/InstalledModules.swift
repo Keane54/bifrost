@@ -93,17 +93,19 @@ package final class InstalledModules {
     // support is the folder that holds Modules. Every line of log goes to the Event log.
     package convenience init(
         support: URL, installer: ModuleInstaller, core: HeimdallCore, limits: InstallLimits,
-        clock: any Clock<Duration>, log: @escaping @Sendable (String) -> Void
+        clock: any Clock<Duration>, storeLog: any StoreLog = SystemStoreLog(),
+        log: @escaping @Sendable (String) -> Void
     ) {
         self.init(
             support: support, installer: installer, core: core, limits: limits, clock: clock,
-            log: log, steps: .system)
+            storeLog: storeLog, log: log, steps: .system)
     }
 
     // The same, with the steps of installed.json's safe write, which a test can make fail.
     init(
         support: URL, installer: ModuleInstaller, core: HeimdallCore, limits: InstallLimits,
-        clock: any Clock<Duration>, log: @escaping @Sendable (String) -> Void, steps: WriteSteps
+        clock: any Clock<Duration>, storeLog: any StoreLog = SystemStoreLog(),
+        log: @escaping @Sendable (String) -> Void, steps: WriteSteps
     ) {
         self.support = support
         self.installer = installer
@@ -113,7 +115,8 @@ package final class InstalledModules {
         self.log = log
         let inventory = installer.inventory
         let opening = Task {
-            await InstalledModuleStore.open(folder: support, inventory: inventory, steps: steps)
+            await InstalledModuleStore.open(
+                folder: support, inventory: inventory, log: storeLog, steps: steps)
         }
         self.opening = opening
         Task { [weak self] in

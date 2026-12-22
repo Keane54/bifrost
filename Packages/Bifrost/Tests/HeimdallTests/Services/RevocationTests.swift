@@ -1,0 +1,421 @@
+import BifrostFoundation
+import BifrostModuleHostCore
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import Heimdall
+
+// Taking something away from a module has to hold after a restart, whatever becomes of the save:
+// the stamps in <support>/module-grants, the retries and what the user is told meanwhile. A full
+// disk is played by the steps of the store's own write, and one that refuses everything by the
+// mode of the stamps' folder as well.
+
+private let openMode = 0o700
+private let lockedMode = 0o500
+
+private func setMode(_ mode: Int, _ folder: URL) throws {
+    try FileManager.default.setAttributes(
+        [.posixPermissions: mode], ofItemAtPath: folder.path(percentEncoded: false))
+}
+
+@MainActor
+@Suite("Revocations", .testTimeLimit, .waitsForCleanup)
+struct RevocationTests {
+    private static let allowing =
+        #"{"grants":{"allowed":["notify","read-usage"],"removed":["discuss"]},"#
+        + #""channels":["C0123ABCD"],"hosts":["example.com"]}"#
+
+    private func stamps(_ support: URL) -> [String] {
+        let folder = GrantStamps(support: support).folder.path(percentEncoded: false)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted()
+    }
+
+    private func reopened(_ support: URL) async -> HeimdallStore {
+        await HeimdallStore.open(folder: support, log: Recorder<StoreEvent>())
+    }
+
+    // MARK: The stamp
+
+    // A record with no stamp keeps what the user turned off and chose, but allows nothing, and
+    // only a plain file under the module's own id is a stamp.
+    @Test func aRecordWithNoStampAllowsNothing() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let support = folder.url
+        let ids = ["bare", "linked", "nested", "stamped"]
+        try StoreText.writeGrants(
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, Self.allowing) }), in: support,
+            stamped: ["stamped"])
+        let stampFolder = GrantStamps(support: support).folder
+        try FileManager.default.createSymbolicLink(
+            at: stampFolder.appending(path: "linked"),
+            withDestinationURL: stampFolder.appending(path: "stamped"))
+        try FileManager.default.createDirectory(
+            at: stampFolder.appending(path: "nested"), withIntermediateDirectories: false)
+        let store = await reopened(support)
+        #expect(store.record("stamped").grants.allowed == [.notify, .readUsage])
+        for id in ids where id != "stamped" {
+            let record = store.record(id)
+            #expect(record.grants.allowed.isEmpty, "\(id)")
+            #expect(record.grants.removed == [.discuss], "\(id)")
+            #expect(record.channels == ["C0123ABCD"] && record.hosts == ["example.com"], "\(id)")
+        }
+        // The next save writes down that it allows nothing, so a stamp made later can't bring
+        // the old answer back.
+        await ended(store.addDiscussSession("session"))
+        try GrantStamps(support: support).make("bare")
+        #expect(await reopened(support).record("bare").grants.allowed.isEmpty)
+    }
+
+    // An Allow is on disk before its stamp is, so a stamp never vouches for a file that hasn't
+    // got it.
+    @Test func anAllowIsStampedOnlyOnceSaved() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let store = await HeimdallStore.open(folder: folder.url, steps: gate.steps)
+        let saved = store.update("demo") { $0.grants.allowed = [.notify] }
+        await gate.waitUntilWriting()
+        #expect(stamps(folder.url).isEmpty && store.taken.isEmpty)
+        gate.open()
+        await ended(saved)
+        #expect(stamps(folder.url) == ["demo"])
+        #expect(await reopened(folder.url).record("demo").grants.allowed == [.notify])
+    }
+
+    // Whatever's taken away, the services hear of it first, then the stamp goes, and only then
+    // does the write start, so a crash anywhere between leaves the module with nothing allowed.
+    @Test func aCrashBeforeTheSaveFailsClosed() async throws {
+        let edits: [(String, (inout ModuleRecord) -> Void)] = [
+            ("a switch", { $0.grants.set(.notify, on: false) }),
+            ("a channel", { $0.channels = [] }),
+            ("a host", { $0.hosts = nil }),
+            ("a dropped permission", { $0.grants.allowed = [.notify] }),
+        ]
+        for (name, edit) in edits {
+            let folder = try TemporaryFolder()
+            defer { folder.remove() }
+            let gate = WriteGate()
+            defer { gate.openAll() }
+            try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+            let store = await HeimdallStore.open(folder: folder.url, steps: gate.steps)
+            var heard: [String]?
+            let saved = store.update(
+                "demo", told: { heard = stamps(folder.url) }, edit)
+            #expect(heard == ["demo"], "\(name)")
+            #expect(stamps(folder.url).isEmpty, "\(name)")
+            #expect(store.taken["demo"]?.state == .saving, "\(name)")
+            #expect(
+                try StoreText.record("demo", in: folder.url) == StoreText.json(Self.allowing),
+                "\(name)")
+            #expect(
+                await reopened(folder.url).record("demo").grants.allowed.isEmpty, "\(name)")
+            gate.open()
+            await ended(saved)
+            #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty, "\(name)")
+            #expect(await reopened(folder.url).record("demo") == store.record("demo"), "\(name)")
+        }
+    }
+
+    // A forget takes the stamp the same way, and it doesn't come back.
+    @Test func aForgetTakesTheStampFirst() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let store = await HeimdallStore.open(folder: folder.url, steps: gate.steps)
+        let saved = store.forget("demo")
+        #expect(stamps(folder.url).isEmpty)
+        #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
+        gate.open()
+        await ended(saved)
+        #expect(stamps(folder.url).isEmpty && store.taken.isEmpty)
+    }
+
+    // A write that started before something was taken away still has it, so its landing brings no
+    // stamp back.
+    @Test func anOlderSaveDoesntBringTheStampBack() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let store = await HeimdallStore.open(folder: folder.url, steps: gate.steps)
+        store.update("demo") { $0.grants.allowed = [.notify, .readUsage] }
+        await gate.waitUntilWriting()
+        let saved = store.update("demo") { $0.grants.set(.notify, on: false) }
+        gate.open()
+        #expect(await waitUntil { gate.writes == 1 })
+        await gate.waitUntilWriting()
+        #expect(
+            try StoreText.record("demo", in: folder.url)?.object?["grants"]?.object?["allowed"]
+                == ["notify", "read-usage"])
+        #expect(stamps(folder.url).isEmpty)
+        #expect(store.taken["demo"] == .init(state: .saving, permissions: [.notify]))
+        #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
+        gate.open()
+        await ended(saved)
+        #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty)
+        #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+    }
+
+    // MARK: Disks that refuse
+
+    // A full disk refuses the write but not the delete, so what was taken is off after a restart
+    // too, and the module asks again.
+    @Test func aFullDiskStillFailsClosed() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let saves = FailingSaves()
+        try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let store = await HeimdallStore.open(
+            folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(),
+            steps: saves.steps)
+        await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
+        #expect(store.taken["demo"] == .init(state: .unsaved, permissions: [.notify]))
+        #expect(store.record("demo").grants.allowed == [.readUsage])
+        #expect(try StoreText.record("demo", in: folder.url) == StoreText.json(Self.allowing))
+        let next = await reopened(folder.url)
+        #expect(next.record("demo").grants.allowed.isEmpty)
+        let entries = [PermissionCase.entry("notify"), PermissionCase.entry("discuss")]
+        let manifest = try ModuleManifest.parse(moduleBytes(entries: entries).manifest).get()
+        #expect(next.record("demo").grants.unapproved(in: manifest) == [.notify])
+    }
+
+    @Test func otherModulesKeepTheirGrants() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let saves = FailingSaves()
+        try StoreText.writeGrants(
+            ["demo": Self.allowing, "notes": Self.allowing], in: folder.url)
+        let store = await HeimdallStore.open(
+            folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(),
+            steps: saves.steps)
+        await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
+        #expect(stamps(folder.url) == ["notes"])
+        let next = await reopened(folder.url)
+        #expect(next.record("notes").grants.allowed == [.notify, .readUsage])
+        #expect(next.record("demo").grants.allowed.isEmpty)
+    }
+
+    // With the delete refused as well, the old answer could come back after a restart, which is
+    // what stuck says, until a retry can delete the stamp or save.
+    @Test func aStampThatCantBeDeletedIsStuckUntilItCan() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let (saves, clock) = (FailingSaves(), ManualClock())
+        let log = Recorder<StoreEvent>()
+        try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let store = await HeimdallStore.open(
+            folder: folder.url, clock: clock, log: log, steps: saves.steps)
+        let stampFolder = GrantStamps(support: folder.url).folder
+        try setMode(lockedMode, stampFolder)
+        defer { try? setMode(openMode, stampFolder) }
+        await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
+        #expect(store.taken["demo"]?.state == .stuck)
+        #expect(store.record("demo").grants.allowed == [.readUsage])
+        #expect(log.values.count == 2)
+
+        try setMode(openMode, stampFolder)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        #expect(await waitUntil { store.taken["demo"]?.state == .unsaved })
+        #expect(stamps(folder.url).isEmpty && log.values.count == 2)
+        saves.letThrough()
+        await store.retryNow()
+        #expect(store.taken.isEmpty && stamps(folder.url) == ["demo"])
+        #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+    }
+
+    // A stamp that can't be made leaves the module asking after a restart, and the next save
+    // makes it.
+    @Test func aStampThatCantBeMadeIsMadeLater() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        try StoreText.writeGrants(["notes": Self.allowing], in: folder.url)
+        let log = Recorder<StoreEvent>()
+        let store = await HeimdallStore.open(folder: folder.url, log: log)
+        let stampFolder = GrantStamps(support: folder.url).folder
+        let aside = folder.url.appending(path: "aside")
+        try FileManager.default.moveItem(at: stampFolder, to: aside)
+        try Data().write(to: stampFolder)
+        await ended(store.update("demo") { $0.grants.allowed = [.notify] })
+        #expect(log.values.count == 1)
+        #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
+        try FileManager.default.removeItem(at: stampFolder)
+        try FileManager.default.moveItem(at: aside, to: stampFolder)
+        await ended(store.addDiscussSession("session"))
+        #expect(stamps(folder.url) == ["demo", "notes"])
+    }
+
+    // MARK: The core
+
+    private func core(_ folder: TemporaryFolder, _ saves: FailingSaves, _ log: Recorder<String>)
+        -> (HeimdallCore, ManualClock)
+    {
+        let clock = ManualClock()
+        let core = HeimdallCore(
+            supportFolder: folder.url,
+            jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
+            links: LinkCalls().links, clock: clock, storeLog: Recorder<StoreEvent>(),
+            steps: saves.steps, log: { log.record($0) })
+        return (core, clock)
+    }
+
+    // A switch turned off whose save fails stays off, tries again after 5 and 30 seconds, and
+    // the Event log hears once that it couldn't be saved and once that it was.
+    @Test func aFailedSwitchOffStaysOffAndTriesAgain() async throws {
+        let folder = try TemporaryFolder()
+        let (saves, log) = (FailingSaves(), Recorder<String>())
+        try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let (core, clock) = core(folder, saves, log)
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        await core.waitForOpen()
+        core.setPermission(.notify, on: false, module: "demo")
+        #expect(await waitUntil { core.taken("demo")?.state == .unsaved })
+        await clock.waitForSleepers(1)
+        #expect(clock.nextDeadline == .init(offset: .seconds(5)))
+        clock.advance(by: .seconds(5))
+        await clock.waitForSleepers(1)
+        #expect(clock.nextDeadline == .init(offset: .seconds(35)))
+        #expect(core.taken("demo") == .init(state: .unsaved, permissions: [.notify]))
+        #expect(core.record("demo").grants.allowed == [.readUsage])
+        saves.letThrough()
+        clock.advance(by: .seconds(30))
+        #expect(await waitUntil { core.taken("demo") == nil })
+        #expect(clock.sleeperCount == 0)
+        #expect(
+            log.values == [
+                "demo: Bifrost couldn't save a permission that was taken away. It stays off, and "
+                    + "Bifrost is trying again.",
+                "demo: The permission that was taken away is saved now.",
+            ])
+        #expect(await reopened(folder.url).record("demo").grants.allowed == [.readUsage])
+    }
+
+    // An unticked channel, a permission an update drops and a Remove go the same way, and each
+    // service hears of a permission that's gone.
+    @Test func everyWayOfTakingAwayGoesThroughTheStamp() async throws {
+        let folder = try TemporaryFolder()
+        let (saves, log) = (FailingSaves(), Recorder<String>())
+        let asking = #"{"grants":{"allowed":["notify","slack-read"],"removed":[]},"#
+            + #""channels":["C0123ABCD","C0456EFGH"]}"#
+        let ids = ["dropped", "forgotten", "unticked"]
+        try StoreText.writeGrants(
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, asking) }), in: folder.url)
+        let (core, _) = core(folder, saves, log)
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        let hearing = HearingService()
+        core.lifecycle.append(hearing)
+        let entry = { (id: String, asks: [ModulePermission]) throws in
+            let bytes = moduleBytes(id: id, asks: asks)
+            let manifest = try ModuleManifest.parse(bytes.manifest).get()
+            return DevModule(manifest: manifest, folder: "/tmp/\(id)", sha256: "").entry
+        }
+        let unticked = try entry("unticked", [.notify, .slackRead])
+        core.listed = { $0 == "unticked" ? unticked : nil }
+        await core.waitForOpen()
+        core.setChannels(["C0123ABCD"], module: "unticked")
+        #expect(stamps(folder.url) == ["dropped", "forgotten"])
+        core.allow(try entry("dropped", [.slackRead]))
+        #expect(stamps(folder.url) == ["forgotten"])
+        #expect(hearing.heard == ["revoked notify dropped"])
+        await ended(core.startForget("forgotten"))
+        #expect(stamps(folder.url).isEmpty)
+        #expect(core.taken("unticked")?.permissions == [.slackRead])
+        #expect(core.taken("dropped")?.permissions == [.notify])
+        #expect(core.taken("forgotten")?.state == .unsaved)
+        let next = await reopened(folder.url)
+        for id in ids { #expect(next.record(id).grants.allowed.isEmpty, "\(id)") }
+    }
+
+    // A quit tries once more, without waiting for the next retry.
+    @Test func aQuitTriesOnceMore() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let (saves, log) = (FailingSaves(), Recorder<String>())
+        try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let (core, _) = core(folder, saves, log)
+        await core.waitForOpen()
+        core.setPermission(.notify, on: false, module: "demo")
+        #expect(await waitUntil { core.taken("demo")?.state == .unsaved })
+        // Another switch turned off meanwhile is its own save, and what's logged as saved at the
+        // end is both of them.
+        core.setPermission(.readUsage, on: false, module: "demo")
+        #expect(core.taken("demo")?.permissions == [.notify, .readUsage])
+        #expect(core.taken("demo")?.state == .saving)
+        saves.letThrough()
+        core.stopAll()
+        await core.waitForWrites()
+        #expect(core.taken("demo") == nil)
+        #expect(log.values.last == "demo: The permission that was taken away is saved now.")
+        let grants = await reopened(folder.url).record("demo").grants
+        #expect(grants.allowed.isEmpty)
+        #expect(grants.removed == [.notify, .readUsage, .discuss])
+    }
+
+    // MARK: Health
+
+    // Health hears of a save that fails in each of the four stores a module has something in.
+    @Test func healthHearsAboutEachModuleStore() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let support = folder.url
+        let (reporter, events) = HealthReporter.make()
+        let log = HealthStoreLog(health: reporter)
+        let modules = support.appending(path: "Modules", directoryHint: .isDirectory)
+        let clock = ManualClock()
+        let core = HeimdallCore(
+            supportFolder: support,
+            jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
+            links: LinkCalls().links, clock: clock, storeLog: log, log: { _ in })
+        let installed = InstalledModules(
+            support: support,
+            installer: ModuleInstaller(
+                host: FakeCodeHost(), limits: .standard, moduleLimits: .standard),
+            core: core, limits: .standard, clock: clock, storeLog: log, log: { _ in })
+        let hub = ModuleHub(
+            config: ModuleHubConfig(hostPath: "/usr/bin/true", storeFolder: support, storeLog: log),
+            developerMode: { true }, open: { _ in }, close: { _ in }, clock: clock,
+            ticker: ManualTicker(), log: { _ in }, core: core, installed: installed)
+        defer { hub.stopAll() }
+        try StoreText.write(
+            ["version": 1, "modules": [["id": "demo"]]], as: StoreText.installed, in: support)
+        try StoreText.write(
+            ["version": 1, "modules": [["manifest": ["id": "ideas"]]]], as: StoreText.dev,
+            in: support)
+        hub.setDeveloperMode(true)
+        await hub.waitForOpen()
+        #expect(installed.held.count == 1 && hub.heldDevModules.count == 1)
+        try setMode(lockedMode, modules)
+        defer { try? setMode(openMode, modules) }
+
+        core.setPermission(.notify, on: false, module: "maps")
+        hub.remove("ideas")
+        hub.remove("demo")
+        let maps = try ModuleManifest.parse(moduleBytes(id: "maps").manifest).get()
+        let caller = CallingModule(
+            entry: DevModule(manifest: maps, folder: "/tmp/maps", sha256: "").entry,
+            isOn: { true }, allows: { _ in true })
+        _ = await core.storageService.set(key: "a", value: .number(1), for: caller)
+        await hub.waitForWrites()
+        var heard: Set<String> = []
+        for await event in events {
+            if case .saveFailed(let what) = event { heard.insert(what) }
+            if heard.count == 4 { break }
+        }
+        #expect(
+            heard == [
+                "the module records", "the dev modules", "the installed modules",
+                "a module's storage",
+            ])
+    }
+}
