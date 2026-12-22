@@ -1407,6 +1407,39 @@ export function policyChanges(
   return lines
 }
 
+// Each way a call takes something an older Bifrost turns down or reads differently, with nothing
+// a module could ask to find out: an arg, or a field only args have, that takes more than it did,
+// unless that's by a limit the module reads, an arg that can be left out now, and one that already
+// could and has a default now. Each is allowed, and a person looks at it.
+export function widerCalls(old: Surface, now: Surface, policy: Policy): string[] {
+  const read = Object.entries(old.limits).filter(([name]) => policy.limits[name]?.client === true)
+  const held = { ...now, limits: { ...now.limits, ...Object.fromEntries(read) } }
+  const takesMore = (before: Json, after: Json) =>
+    widens(before, old, after, held) && !sameShape(before, old, after, held)
+  const lines: string[] = []
+  for (const [call, { args }] of Object.entries(old.calls)) {
+    for (const [name, was] of Object.entries(args)) {
+      const is = now.calls[call]?.args[name]
+      if (is === undefined) continue
+      const arg = `${call}'s arg ${name}`
+      if (takesMore(was.form, is.form)) lines.push(`${arg} takes more than it did`)
+      if (was.required && !is.required) lines.push(`${arg} can be left out now`)
+      else if (!was.required && !Object.hasOwn(was, 'default') && Object.hasOwn(is, 'default')) {
+        lines.push(`${arg} has a default now`)
+      }
+    }
+  }
+  for (const type of reached(old, argForms(old)).types) {
+    for (const [field, was] of Object.entries(old.types[type] ?? {})) {
+      const is = now.types[type]?.[field]
+      if (is !== undefined && takesMore(was, is)) {
+        lines.push(`${type}'s field ${field} takes more than it did`)
+      }
+    }
+  }
+  return lines
+}
+
 // Each cap a manifest is held to that's higher than it was: the limits marked manifest and the
 // targets a manifest names. A Bifrost with the old cap takes a module over it for malformed unless
 // its requires names a revision that Bifrost hasn't got, so a person checks the module's build says

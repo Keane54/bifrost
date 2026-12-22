@@ -38,14 +38,22 @@ import { basename, dirname, join, relative } from 'node:path'
 
 import { BaseError, fileAt, filesAt, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
+import type { OldClient } from './client.ts'
+import { clientChanges, readOldClient } from './client.ts'
 import { docsPath } from './emit-docs.ts'
 import { handEdits } from './hand-edits.ts'
 import type { Lock } from './lock.ts'
 import { lockText, readLock } from './lock.ts'
 import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
 import type { EntryPlan } from './plan.ts'
-import { planLock } from './plan.ts'
-import { loadSnapshots, readReleased, releasedFolder, snapshotsUnlikeBase } from './released.ts'
+import { planLock, specFile } from './plan.ts'
+import {
+  loadSnapshots,
+  readReleased,
+  releasedFolder,
+  shippedBy,
+  snapshotsUnlikeBase,
+} from './released.ts'
 import type { ReleaseRow, Releases } from './releases.ts'
 import {
   loadReleases,
@@ -128,6 +136,8 @@ export function run(
   let baseLock: Lock | undefined
   let baseTable: Releases | undefined
   let baseSnapshots: Map<string, string> | undefined
+  // A capability's spec as the base has it, or undefined where it has none.
+  let baseSpec: (name: string) => OldClient | undefined = () => undefined
   const moved =
     options.baseLock !== undefined && options.baseLock !== lockFile ? options.baseLock : undefined
   if (options.base !== undefined) {
@@ -148,6 +158,11 @@ export function run(
       if (table !== undefined) baseTable = readReleases(table, `${at} at ${short}`)
       const folder = join(dirname(at), releasedFolder)
       baseSnapshots = filesAt(repo, found.commit, folder, '--base')
+      baseSpec = name => {
+        const file = join(dirname(at), specFile(name))
+        const text = fileAt(repo, found.commit, file, '--base')
+        return text === undefined ? undefined : readOldClient(text, `${file} at ${short}`)
+      }
     } else if (moved !== undefined) {
       throw new BaseError(`--base-lock: ${moved} isn't at ${short}.`)
     } else {
@@ -217,6 +232,12 @@ export function run(
     removed: [],
   }
   if (result.breaches.length > 0) return result
+  for (const spec of specs.specs) {
+    const [name, list] = [spec.capability, shippedBy(shipped.released, spec.capability)]
+    const old = list.length === 0 ? undefined : baseSpec(name)
+    const entry = plan.entries.find(each => each.name === name)
+    if (old !== undefined) entry?.review.push(...clientChanges(old, spec, list))
+  }
   result.byHand = handEdits(specs, plan.lock, plan.entries)
   const atTag = tagReader(repo, lockFile, releasesName)
   // A row or a snapshot the base doesn't have needs its tag here to show it's what shipped.

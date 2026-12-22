@@ -352,9 +352,19 @@ measures in its own way, whatever the unit says, so no module can tell, but the 
 docs say the limit counts. Such a limit can't change its kind on its own, as the checker holds each
 form to a value or a range limit, so it only changes with the forms that name it, which are compared
 like any other. A rate or limit that only allows more, such as a bigger burst, a call moved to a
-more generous bucket of its own or a wider range, needs no review, unless it's a cap a manifest is
-held to: a limit marked `manifest`, or the target of a permission whose manifest names it, such as
-the hosts `open-links` can have.
+more generous bucket of its own or a wider range, needs no review, apart from these, each of which
+gets a line:
+
+- An arg, or a field of a type only args have, that takes more than it did, or an arg that can be
+  left out now, as an older Bifrost refuses what's new and a module can't ask. An arg that only
+  takes more through a limit marked `client` isn't listed, as a module can read that one.
+- An arg that could be left out and has a default now, as leaving it out can mean something else.
+- A call a release has shipped that an author has to write another way: another name or place on
+  `bifrost`, args in another order, or an arg that moved into the `{ }` group. Modules that are
+  installed don't notice, but an author's code does when they update the framework. What it was
+  comes from the base's own specs, as the lock doesn't hold it.
+- A cap a manifest is held to that went up: a limit marked `manifest`, or the target of a permission
+  whose manifest names it, such as the hosts `open-links` can have.
 
 ### A manifest and an older Bifrost
 

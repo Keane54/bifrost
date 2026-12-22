@@ -1140,6 +1140,84 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
   )
 })
 
+// What an older Bifrost would refuse, or do differently, with nothing to tell a module so: an arg
+// that takes more, unless it's by a limit the module can read, and an optional arg that gains a
+// default. They're allowed, with a line each.
+describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
+  const rows: [string, string, (spec: Loose) => void, string[]][] = [
+    [
+      'aLineBreak',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.title.lines = '\n'
+      },
+      ["notes.write's arg title takes more than it did"],
+    ],
+    [
+      'null',
+      'slack',
+      s => {
+        s.calls['slack.thread'].args.ts = { nullable: 'ts' }
+      },
+      ["slack.thread's arg ts takes more than it did"],
+    ],
+    [
+      'aLimitOnlyBifrostKnows',
+      'notes',
+      s => {
+        s.limits.noteCards.value = 12
+      },
+      ["notes.write's arg cards takes more than it did"],
+    ],
+    [
+      'aLimitAModuleReads',
+      'notes',
+      s => {
+        s.limits.noteTitle.value = 100
+      },
+      [],
+    ],
+    [
+      'aFieldOnlyArgsHave',
+      'notes',
+      s => {
+        s.types.NoteCard.fields.label = { nullable: { text: 'noteLabel' } }
+      },
+      ["NoteCard's field label takes more than it did"],
+    ],
+    [
+      'anArgThatCanBeLeftOut',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.title.default = 'Untitled'
+      },
+      ["notes.write's arg title can be left out now"],
+    ],
+    [
+      'aNewDefault',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.parent = { format: 'noteId', default: 'N000001' }
+      },
+      ["notes.write's arg parent has a default now"],
+    ],
+    [
+      'aNewArg',
+      'notes',
+      s => {
+        s.calls['notes.write'].args.pinned = { type: 'bool', default: false }
+        s.calls['notes.write'].client = 'write(title, body, { cards, parent, topic, pinned })'
+      },
+      [],
+    ],
+  ]
+  test.each(rows)('%s', (_kind, name, change, wanted) => {
+    const plan = planShipped(locked, changed(name, change))
+    assert.deepEqual(plan.breaches, [])
+    assert.deepEqual(plan.entries.find(each => each.name === name)?.review, wanted)
+  })
+})
+
 // A manifest over a cap is a later Bifrost's to one that has the old cap, so raising any of them is
 // listed, as a person has to see that a module over the old one says so in requires. These are the
 // real specs, as the caps are only worth anything if the ones a manifest is held to are marked.
@@ -1642,8 +1720,8 @@ test('theSummarySaysWhatChanged', () => {
     ["NoteCard's field label takes more than it did"],
   )
 
-  // The summary puts each under its name line, and says so when nothing is at hand, as for an
-  // arg that can be left out now.
+  // The summary puts each under its name line, and says so when nothing is at hand, as for a new
+  // format, which no module can name.
   const lines = summaryLines(
     planShipped(
       locked,
@@ -1653,7 +1731,7 @@ test('theSummarySaysWhatChanged', () => {
           spec.limits.storageBytes.value = 2097152
         },
         changed('notes', spec => {
-          spec.calls['notes.write'].args.title.optional = true
+          spec.formats.spare = 'S[0-9]'
         }),
       ),
     ).entries,

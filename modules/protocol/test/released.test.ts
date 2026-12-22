@@ -146,6 +146,74 @@ test('severalRevisionsBetweenReleases', () => {
   assert.equal(slackAt(at.protocol), 6)
 })
 
+// The lock doesn't have where a call sits on bifrost or the order of its args, as nothing on the
+// wire does, but a module's source calls it that way.
+describe('aReleasedCallThatLooksDifferentNeedsReview', () => {
+  const rows: [string, (spec: Loose) => void, string[]][] = [
+    [
+      'anotherOrder',
+      s => {
+        s.calls['slack.thread'].client = 'thread(ts, channel)'
+      },
+      ['slack.thread was bifrost.slack.thread(channel, ts), now bifrost.slack.thread(ts, channel)'],
+    ],
+    [
+      'anArgInTheOptions',
+      s => {
+        s.calls['slack.thread'].client = 'thread(channel, { ts })'
+      },
+      [
+        'slack.thread was bifrost.slack.thread(channel, ts), now bifrost.slack.thread(channel, { ts })',
+      ],
+    ],
+    [
+      'anotherName',
+      s => {
+        s.calls['slack.user'].client = 'person(id)'
+      },
+      ['slack.user was bifrost.slack.user(id), now bifrost.slack.person(id)'],
+    ],
+    [
+      'anotherPlace',
+      s => {
+        s.sdk = 'bifrost.chat'
+      },
+      [
+        'slack.channels was bifrost.slack.channels(), now bifrost.chat.channels()',
+        'slack.history was bifrost.slack.history(channel, { limit }), now ' +
+          'bifrost.chat.history(channel, { limit })',
+        'slack.thread was bifrost.slack.thread(channel, ts), now bifrost.chat.thread(channel, ts)',
+        'slack.user was bifrost.slack.user(id), now bifrost.chat.user(id)',
+      ],
+    ],
+    [
+      'aNewOption',
+      s => {
+        s.calls['slack.user'].args.full = { type: 'bool', default: false }
+        s.calls['slack.user'].client = 'user( id, { full })'
+      },
+      [],
+    ],
+  ]
+  test.each(rows)('%s', (_kind, change, wanted) => {
+    const at = shippedRepo()
+    const base = git(at.root, 'rev-parse', 'HEAD')
+    edit(at.protocol, 'slack', change)
+    for (const check of [false, true]) {
+      const result = run(at.protocol, at.root, check, withBase(base))
+      assert.deepEqual([result.breaches, result.releaseRefusals], [[], []])
+      assert.deepEqual(reviewOf(result, 'slack'), wanted)
+    }
+  })
+
+  // One no release has can look any way until one does.
+  test('oneNoReleaseHas', () => {
+    const at = repo()
+    const result = land(at, rows[0][1])
+    assert.deepEqual([result.breaches, reviewOf(result, 'slack')], [[], []])
+  })
+})
+
 test('anUnreleasedCallCanGoAndComesBackNew', () => {
   const at = shippedRepo()
   const add = (spec: Loose) => {
