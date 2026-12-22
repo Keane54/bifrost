@@ -429,12 +429,17 @@ and `reviewOnly`, when `discussSessions` stopped being `reviewOnly`, as Bifrost 
 remembers to hide Discuss sessions from modules, and when the surface started keeping the kind and
 unit of each limit it names and the fingerprints stopped taking in orders nothing reads, which
 moved the core's fingerprint too. Each time the fingerprints changed while every revision and
-every item's history stayed as they were. The seeded `wire.lock.json` has this SHA-256, which
+every item's history stayed as they were.
+
+On 22 December 2026, with the lock still not on main, the reviewed lock moved on to the one step 2
+ended with. It's lock version 3, and it adds `ui` at 1 and takes `bifrost-data` to 2, which opened
+two of its enums, while every other revision stayed as it was. This is its SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`4331f26355193fd3a5844f88a650a0db6983c3420ca03a420473740a5dce0f97`
+`75faf8b0d512755e482023b0ebcc00b941d6a1f2cc3e5feff23bc62a42855406`
 
-Its entries, by revision and fingerprint:
+A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
+reviewed. These are the entries of the seed as 17 December left it, by revision and fingerprint:
 
 | Entry | Revision | Fingerprint |
 | --- | --- | --- |
