@@ -1,7 +1,7 @@
 // What the lock keeps of ui.json's blocks and the icons they can name, and of the signals any
 // spec has. They change under the same rules as a call. A tree a module drew before has to pass
 // still, so a prop can only take more than it did, and a signal can only hand a module more.
-import type { Json, PropForm, SignalForm, Spec } from './spec.ts'
+import type { Json, Prop, SignalForm, Spec } from './spec.ts'
 
 type Obj = { [key: string]: Json }
 
@@ -21,11 +21,14 @@ export interface UISurface {
 
 // A form with its kind's name as its one key, so two forms are the same kind when their first keys
 // are. A range has its numbers and not the name of the limit it ends at, so naming one changes
-// nothing.
-function propJson(form: PropForm): Json {
+// nothing. Whether a text is cut to fit and whether a handler is given a string aren't on the wire,
+// but a module relies on both, so they're kept too, without the name of the handler's argument.
+function propJson({ form, gives, ...prop }: Prop): Json {
+  const cut = prop.cut === true
+  if (form === 'handler' && gives !== undefined) return { handler: 'string' }
   if (typeof form === 'string') return form
-  if ('text' in form) return { text: form.text, lines: form.lines === true }
-  if ('line' in form) return { line: form.line }
+  if ('text' in form) return { text: form.text, lines: form.lines === true, cut }
+  if ('line' in form) return { line: form.line, cut }
   return 'int' in form ? { int: form.int } : { ...form }
 }
 
@@ -41,7 +44,7 @@ export function uiSurface(spec: Spec): UISurface {
         name,
         {
           props: Object.fromEntries(
-            Object.entries(block.props).map(([prop, { form }]) => [prop, propJson(form)]),
+            Object.entries(block.props).map(([name, prop]) => [name, propJson(prop)]),
           ),
           required: [...block.required],
           exactlyOne: [...(block.exactlyOne ?? [])],
@@ -142,8 +145,16 @@ function isProp(form: Json): boolean {
   if (!isObj(form)) return false
   const [kind, value] = Object.entries(form)[0] ?? []
   switch (kind) {
+    case 'handler':
+      return value === 'string' && Object.keys(form).length === 1
     case 'text':
-      return typeof value === 'string' && typeof form.lines === 'boolean'
+      return (
+        typeof value === 'string' &&
+        typeof form.lines === 'boolean' &&
+        typeof form.cut === 'boolean'
+      )
+    case 'line':
+      return isRange(value) && typeof form.cut === 'boolean'
     case 'choice':
       return isStrings(value)
     default:
@@ -173,6 +184,15 @@ interface Sides {
 
 // What the new form of a prop takes away from the old: nothing, or what a line says of it.
 function propCuts(before: Json, after: Json, most: Sides): string[] {
+  const [gave, gives] = [before, after].map(isGiven)
+  if (gave !== undefined && gives !== undefined) {
+    if (gave === gives) return []
+    return [
+      gives
+        ? 'gives its handler a value now, where an older Bifrost gives it nothing'
+        : 'gives its handler nothing now, where it gave it a value',
+    ]
+  }
   if (typeof before === 'string' || typeof after === 'string') {
     return before === after ? [] : ['has another type now']
   }
@@ -197,7 +217,20 @@ function propCuts(before: Json, after: Json, most: Sides): string[] {
     const [least, highest] = is[kind] as [number, number]
     takesAll = least <= low && highest >= high
   }
-  return takesAll ? [] : ['takes less than it did']
+  const lines = takesAll ? [] : ['takes less than it did']
+  if (is.cut === was.cut) return lines
+  return [
+    ...lines,
+    is.cut === true
+      ? 'is cut to fit now, so a module can lose some of it and not hear'
+      : "isn't cut to fit now, so one that's too long is refused",
+  ]
+}
+
+// Whether a handler is given a value, or undefined for a prop that isn't one.
+function isGiven(form: Json): boolean | undefined {
+  if (form === 'handler') return false
+  return isObj(form) && Object.hasOwn(form, 'handler') ? true : undefined
 }
 
 // What a block that shipped takes or lets go now, where the build has no way to tell a module that

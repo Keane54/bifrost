@@ -2592,7 +2592,7 @@ function spanned(file: SourceFile, start: number, end: number): Node | undefined
 }
 
 // Whether a node is one of the tree's own. Some errors are on a word of the syntax, such as return
-// or satisfies, which isn't in the tree: getTokenAtPosition makes a token of it here, and asking the
+// or satisfies, which isn't in the tree. getTokenAtPosition makes a token of it, and asking the
 // compiler about one of those throws.
 function isOwnChild(node: Node): boolean {
   let own = false

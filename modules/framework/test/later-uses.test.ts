@@ -487,8 +487,8 @@ export const icons = (): IconName => 'kite'
     ],
     [
       `src/module.tsx:10:60 - ${needs("Badge's festive tone requires", 3)}`,
-      'Ask for it on the Badge that draws it, with {...ifSupported(Badge, { tone })}, and hold it ' +
-        "until then with `as const` rather than the block's own type.",
+      'Ask for it on the Badge that draws it, with {...ifSupported(Badge, { tone })}, and hold ' +
+        "it until then with `as const` rather than the block's own type.",
       see('Badge'),
     ],
     [

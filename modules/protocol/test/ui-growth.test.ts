@@ -7,6 +7,8 @@ import assert from 'node:assert/strict'
 
 import { describe, test } from 'vitest'
 
+import { planLock } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import type { UIChange, UISpec } from './later-ui.ts'
 import { laterUI, steps } from './later-ui.ts'
 import { planShipped } from './shipped.ts'
@@ -77,6 +79,69 @@ describe('whatTheBuildCantTellAModuleAboutIsRefused', () => {
   ]
   test.each(rows)('%s', (_name, change, line) => {
     assert.deepEqual(refusals(change), [`capabilities/ui.json: ${line}`])
+  })
+})
+
+// Neither of these is on the wire. A handler's argument is only in the types, and a text is cut in
+// the module's own bundle, so the lock is where a change to one shows.
+describe('whatAHandlerIsGivenAndWhatIsCutStayAsTheyWere', () => {
+  const rows: [string, UIChange, string][] = [
+    [
+      'a handler that starts being given a value',
+      ({ blocks }) => {
+        blocks.Button.props.onPress = { handler: 'value' }
+      },
+      "Button's prop onPress gives its handler a value now, where an older Bifrost gives it " +
+        'nothing',
+    ],
+    [
+      'a handler that stops being given one',
+      ({ blocks }) => {
+        blocks.Select.props.onChange = 'handler'
+      },
+      "Select's prop onChange gives its handler nothing now, where it gave it a value",
+    ],
+    [
+      "a text that isn't cut",
+      ({ blocks }) => {
+        delete blocks.Card.props.title.cut
+      },
+      "Card's prop title isn't cut to fit now, so one that's too long is refused",
+    ],
+    [
+      "a line that isn't cut",
+      ({ blocks }) => {
+        delete blocks.DiscussButton.props.title.cut
+      },
+      "DiscussButton's prop title isn't cut to fit now, so one that's too long is refused",
+    ],
+    [
+      'a text that starts being cut',
+      ({ blocks }) => {
+        blocks.TextField.props.value.cut = true
+      },
+      "TextField's prop value is cut to fit now, so a module can lose some of it and not hear",
+    ],
+  ]
+  test.each(rows)('%s', (_name, change, line) => {
+    assert.deepEqual(refusals(change), [`capabilities/ui.json: ${line}`])
+    // Before a release has it, it's the next revision's like any other change.
+    assert.equal(
+      planLock(shipped.lock, laterUI([change]).specs, nothingReleased).lock.capabilities.ui
+        .revision,
+      2,
+    )
+  })
+
+  test('butTheNameOfAHandlersArgumentIsOnlyForItsDocs', () => {
+    const change = ({ blocks }: UISpec) => {
+      blocks.Select.props.onChange.handler = 'text'
+    }
+    assert.deepEqual(refusals(change), [])
+    assert.equal(
+      planShipped(shipped.lock, laterUI([change]).specs).lock.capabilities.ui.revision,
+      1,
+    )
   })
 })
 

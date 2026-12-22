@@ -487,17 +487,14 @@ describe('aBadUISpecIsRefused', () => {
   })
 })
 
-// What a block or a prop says, which text the renderer cuts and what a handler is given are for the
-// module's side alone, and a cap is the same cap by its name or by its number, so none of them is a
-// change to the wire.
-test('docsCutsAndNamedEndsStayOutOfTheLock', () => {
+// What a block or a prop says is for the module's side alone, and a cap is the same cap by its name
+// or by its number, so neither is a change.
+test('docsAndNamedEndsStayOutOfTheLock', () => {
   const { plan, entry } = planned(spec => {
     const { Badge, Field, Source } = spec.blocks
     Badge.doc = ['Another label.', '', 'On one line.']
     Badge.props.icon = { icon: true, doc: ['Before the text.'] }
     Badge.props.tone.doc = ['What it means.']
-    Field.props.label.cut = true
-    Field.props.title.cut = true
     Field.props.width = { int: [1, 'widthMost'], doc: ['How wide.'] }
     Source.props.href = { link: true, doc: ['A page.'] }
   })
@@ -506,15 +503,18 @@ test('docsCutsAndNamedEndsStayOutOfTheLock', () => {
   assert.deepEqual(plan.lock.capabilities.ui.surface.blocks?.Field.props.width, { int: [1, 10] })
 })
 
-test('aHandlerSaysWhatItGivesAndTheLockOnlyThatItsAHandler', () => {
+// The name is only the argument's in the docs, but whether there's one is a promise.
+test('theLockKeepsThatAHandlerIsGivenAValueAndNotItsName', () => {
   const change = (form: unknown) => (spec: Loose) => {
     spec.blocks.Badge.props.onPress = form
   }
-  const made = (form: unknown) => planLock(locked, specsWith(change(form)), nothingReleased).lock
-  assert.equal(
-    made({ handler: 'value', doc: ['Gets the value.'] }).capabilities.ui.sha256,
-    made('handler').capabilities.ui.sha256,
-  )
+  const kept = (form: unknown) => {
+    const { lock } = planLock(locked, specsWith(change(form)), nothingReleased)
+    return readLock(lockText(lock)).capabilities.ui.surface.blocks?.Badge.props.onPress
+  }
+  assert.equal(kept('handler'), 'handler')
+  assert.deepEqual(kept({ handler: 'value', doc: ['Gets the value.'] }), { handler: 'string' })
+  assert.deepEqual(kept({ handler: 'text' }), { handler: 'string' })
   assert.throws(() => specsWith(change({ handler: 'a value' })), SpecError)
 })
 

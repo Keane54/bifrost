@@ -147,8 +147,10 @@ Any prop can have a `doc`, and a bare name turns into an object to hold it, as i
 `{"bool": true, "doc": [...]}`. A text or a line that's only there for the user to read says
 `"cut": true`, so the renderer cuts it to its limit rather than have the module paused. A handler
 that's given the text or the value names it, as in `{"handler": "value"}`. An empty line in a `doc`
-starts a new paragraph. None of these is in the lock, and an end that's a limit's name is there as
-its number, so changing one is no change to the wire.
+starts a new paragraph. A `doc` and the name in a handler aren't in the lock, and an end that's a
+limit's name is there as its number, so changing one is no change to anything a module relies on.
+Whether a text is `cut` and whether a handler is given a value at all are in there, and neither can
+change once a release has the prop.
 
 | Key | What it holds |
 | --- | --- |
@@ -356,7 +358,9 @@ lower `callsPerSecond`. A spec that goes is refused too.
 
 `ui.json` is held to the same idea, so whatever a module drew still draws: a block, prop, choice or
 icon can't go, a prop can't take less, change type or become one the block can't do without, and a
-block can't hold something else.
+block can't hold something else. Two things that aren't on the wire are held to it as well, as a
+module relies on both: whether a handler is given a value, which an older Bifrost wouldn't start to
+do, and whether a text that's too long is cut to fit.
 
 `ui` can gain a block, a prop, a choice, an icon or children after a release, as a module's build
 says which revision each one needs. "How `ui` grows" below has what that takes, and the few changes
@@ -560,10 +564,12 @@ and `slack` to 2, where a channel's and a user's id can run to 31 characters rat
 module may read isn't the wire's to say. The framework 1 baseline moved with them. Last, the
 `update` signal went from `ui.json` to `slack.json`, as it's about Slack and a release would have
 fixed it where it was. That took no revision, and its history says it was always Slack's, as no
-release had shipped it anywhere. This is the lock's SHA-256, which
+release had shipped it anywhere. After that `ui`'s entry started keeping whether a handler is given
+a value and whether a text is cut to fit, which moved its fingerprint and nothing else, as a change
+to either would have gone by without a word. This is the lock's SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`f3aadc1fe6d120b8bf33f5f57be19210c7b67ba990f496e13fc0d13e2f331f3d`
+`bcfd8ea58d1e193e7a9cbf1dd24ff36edaad6dd423ddb8bfd10b2f545b2635fe`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the
