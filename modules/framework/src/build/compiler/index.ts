@@ -67,9 +67,13 @@ import type { Catalogue, SdkAccess, SdkBinding, Uses } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { callPath, clientDeclarations, clientInterface } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
+import type { LaterUI } from './later.ts'
 import type { Minimum, MinimumSource, Provenance } from './requirements.ts'
 import {
+  drawing,
   floorOf,
+  laterPanelIcons,
+  laterThan,
   ModuleCompilerError,
   proposedManifest,
   provenanceOf,
@@ -141,8 +145,11 @@ export interface Fingerprint {
   readonly typescript: string
 }
 
-// An unguarded call to something that came in after the revision the module counts on.
-export interface CapabilityDiagnostic {
+// An unguarded use of something that came in after the revision the module counts on: a call, or
+// something it draws with.
+export type CapabilityDiagnostic = CallDiagnostic | DrawingDiagnostic
+
+export interface CallDiagnostic {
   readonly code: 'BF-CAP-001'
   // From the module's folder, with / between folders, and line and column from 1, at the call's
   // name. The column counts UTF-16 code units, as TypeScript and editors do, so an emoji before
@@ -173,6 +180,36 @@ export interface CapabilityDiagnostic {
   // When a non-null assertion (!) or a cast on the call is why TypeScript gave no error of its
   // own. A fix that guards the call takes the assertion out too.
   readonly asserted?: 'non-null' | 'cast'
+}
+
+// The same for a block, a prop, a choice or an icon. The place is the tag, the prop or the value
+// TypeScript's own error would be at, and the other fields are as a call's are.
+export interface DrawingDiagnostic
+  extends Omit<CallDiagnostic, 'line' | 'column' | 'operation' | 'call' | 'fixes'> {
+  // null for a panel's icon, as the manifest isn't about a line.
+  readonly line: number | null
+  readonly column: number | null
+  readonly capability: 'ui'
+  // Only a call has these, so which of the two it is can be told by them.
+  readonly operation?: never
+  readonly call?: never
+  // What it is, by its path in the catalogue, such as Ribbon, Card.motto, Badge.tone.festive or
+  // icons.kite, and the same in parts. An icon's block and prop are the ones it was given to, when
+  // the types say. It's all left out when they can only say that something at this place came
+  // later, which is still certain.
+  readonly item?: string
+  readonly block?: string
+  readonly prop?: string
+  readonly choice?: string
+  readonly icon?: string
+  // Set for a choice or an icon that isn't given to anything drawn here, such as one in a typed
+  // table or one a function returns. ifSupported has nothing to be spread into at this place.
+  readonly held?: true
+  // The panel whose icon it is, by its id, for one the manifest gives.
+  readonly panel?: string
+  // Ask with ifSupported or test the block, or require the newer revision, which is all there is to
+  // do for a panel's icon apart from picking another.
+  readonly fixes: readonly ['guard', 'raise-minimum'] | readonly ['raise-minimum']
 }
 
 // Any other diagnostic, as TypeScript gave it.
@@ -322,6 +359,20 @@ export interface PermissionDiagnostic {
   readonly manifest: string
 }
 
+// A use of a global that would be BF-CAP-006, but for an import of a package for nothing but what
+// it does, as a polyfill's is. Whether one of those sets it can't be seen, so it's only a warning.
+export interface ConditionalDiagnostic {
+  readonly code: 'BF-CAP-009'
+  readonly category: 'warning'
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly message: string
+  readonly api: string
+  // Each import that could be setting it, as the module writes it. The message names the first.
+  readonly imports: readonly string[]
+}
+
 // A lower-case JSX tag in the module's own code, such as <div>. React's types take it, as it's an
 // element of a web page to them, but Bifrost only draws the SDK's blocks and refuses it.
 export interface TagDiagnostic {
@@ -343,6 +394,7 @@ export type ModuleDiagnostic =
   | UnavailableDiagnostic
   | PermissionDiagnostic
   | TagDiagnostic
+  | ConditionalDiagnostic
   | TypeScriptDiagnostic
 
 export interface Diagnostics extends Provenance {
@@ -452,10 +504,11 @@ export class ModuleCompiler {
       let uses: Uses | undefined
       const checked = this.#analyse(CompilerSession, inputs, inputs.manifest, session => {
         session.baseline(this.#declarations(inputs.manifest).text)
+        const later = this.#later(inputs.manifest)
         if (options.uses !== true) {
-          return session.diagnostics(this.#access?.missingFrom(inputs.manifest))
+          return session.diagnostics(this.#access?.missingFrom(inputs.manifest), later)
         }
-        const found = session.diagnostics(this.#access?.everything())
+        const found = session.diagnostics(this.#access?.everything(), later)
         uses = this.#access?.usesOf(found.uses)
         return found
       })
@@ -500,6 +553,7 @@ export class ModuleCompiler {
         files,
         inputs: fingerprint !== undefined,
         uses: this.#access?.missingFrom(proposed),
+        later: this.#later(proposed),
       }
       const previewed = this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
@@ -562,7 +616,7 @@ export class ModuleCompiler {
           proposed,
           session => {
             session.baseline(declarations)
-            return session.diagnostics(this.#access?.missingFrom(proposed))
+            return session.diagnostics(this.#access?.missingFrom(proposed), this.#later(proposed))
           },
           overlay,
         )
@@ -652,7 +706,10 @@ export class ModuleCompiler {
     const floor = floorOf(manifest, this.#catalogue)
     const provenance = provenanceOf(manifest, floor)
     const declarations = this.#declarations(manifest)
-    const unmet = unmetIn(manifest, this.#catalogue, inputs.name)
+    const unmet = [
+      ...unmetIn(manifest, this.#catalogue, inputs.name),
+      ...laterPanelIcons(manifest, this.#catalogue, inputs.name),
+    ]
     const kept = this.#session
     const sameFiles = JSON.stringify(this.#files) === JSON.stringify(inputs.files)
     const reuse =
@@ -716,6 +773,18 @@ export class ModuleCompiler {
     return clientDeclarations(this.#catalogue, this.#sdk, minimums)
   }
 
+  // What of ui came after the revision the manifest guarantees, for the check to tell a use of it
+  // from a mistake, or nothing when the module can count on all there is, as every module can until
+  // a block, a prop, a choice or an icon comes after the framework baseline.
+  #later(manifest: Manifest): LaterUI | undefined {
+    const minimums = revisionsOf(floorOf(manifest, this.#catalogue))
+    const items = laterThan(minimums.ui, this.#catalogue)
+    if (items.size === 0) return undefined
+    const at = (ui: number) =>
+      clientDeclarations(this.#catalogue, this.#sdk, { ...minimums, ui }).text
+    return { items, at }
+  }
+
   #inputs(module: ModuleInput): Inputs {
     const folder = resolve(module.root)
     if (!existsSync(folder)) throw new ModuleCompilerError(`There's no module folder at ${folder}.`)
@@ -754,6 +823,18 @@ export class ModuleCompiler {
     declarations: ClientDeclarations,
   ): ModuleDiagnostic | undefined {
     const file = found.file === undefined ? null : fromRoot(inputs.files.root, found.file)
+    if (found.later !== undefined && floor.ui !== undefined && file !== null) {
+      const { line = 1, column = 1, suppressedBy, asserted } = found
+      return {
+        ...drawing(found.later, floor.ui, inputs.name),
+        file,
+        line,
+        column,
+        fixes: ['guard', 'raise-minimum'],
+        ...(suppressedBy === undefined ? {} : { suppressedBy }),
+        ...(asserted === undefined ? {} : { asserted }),
+      }
+    }
     const key = found.member?.key
     const operation = key === undefined ? undefined : declarations.members.get(key)
     const minimum = operation === undefined ? undefined : floor[operation.capability]
@@ -806,7 +887,9 @@ export class ModuleCompiler {
     if (found.leak !== undefined) {
       if (file === null || found.line === undefined || found.column === undefined) return undefined
       const place = { file, line: found.line, column: found.column }
-      return unavailable(place, found.leak.api, inputs.files.root, found.leak)
+      const { api, imports } = found.leak
+      const missing = unavailable(place, api, inputs.files.root, found.leak)
+      return missing ?? (imports === undefined ? undefined : conditional(place, api, imports))
     }
     if (
       found.api !== undefined &&
@@ -937,6 +1020,19 @@ function tabled(found: FoundDiagnostic, api: string): string {
   const property = found.apiProperty
   if (property === undefined) return api
   return laterBuiltIns.has(property) || neverAvailable.has(property) ? property : api
+}
+
+// BF-CAP-009 for a use of a global that's only there if one of the imports sets it.
+function conditional(
+  place: { readonly file: string; readonly line: number; readonly column: number },
+  api: string,
+  imports: readonly string[],
+): ConditionalDiagnostic {
+  const [first, ...others] = imports
+  const named =
+    others.length > 1 ? `${first}, or one of ${others.length} others,` : imports.join(' or ')
+  const message = say('BF-CAP-009', 'conditional', { api, imports: named })
+  return { code: 'BF-CAP-009', category: 'warning', ...place, message, api, imports }
 }
 
 // BF-CAP-006 for a use of an API the table names, or of a global the compiler is certain isn't

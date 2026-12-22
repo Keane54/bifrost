@@ -27,8 +27,8 @@ test('aBlockTakesEachPropOnlyAsItsRuleTypesIt', () => {
   assertType<ReactNode>(<Stack gap={8} />)
   // @ts-expect-error A Stat needs its value as well as its label.
   assertType<ReactNode>(<Stat label="Count" />)
-  // @ts-expect-error Bifrost has no rocket icon.
-  assertType<ReactNode>(<Button icon="rocket" />)
+  // @ts-expect-error Bifrost has no unicorn icon.
+  assertType<ReactNode>(<Button icon="unicorn" />)
   // @ts-expect-error Pink isn't one of a Badge's tones.
   assertType<ReactNode>(<Badge tone="pink" />)
 })

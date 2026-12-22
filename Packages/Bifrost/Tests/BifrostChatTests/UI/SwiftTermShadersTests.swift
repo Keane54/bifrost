@@ -58,16 +58,17 @@ struct SwiftTermShadersTests {
         #expect(header.hasPrefix("// A copy of \(source) of SwiftTerm \(package) "))
     }
 
-    // The checkout of SwiftTerm is in the scratch folder of the build (.build or .build/pkg),
-    // three folders above the test bundle.
+    // The checkout of SwiftTerm is in the scratch folder of the build (.build or .build/pkg), a few
+    // folders above the test bundle. How many depends on the Xcode, so the test walks up to it.
     @Test func theCopyIsTheFileOfTheCheckout() throws {
-        let scratch = (0..<3).reduce(Bundle(for: BundleMark.self).bundleURL) { url, _ in
-            url.deletingLastPathComponent()
+        let path = "checkouts/SwiftTerm/Sources/SwiftTerm/Apple/Metal/Shaders.metal"
+        let bundle = Bundle(for: BundleMark.self).bundleURL
+        let above = sequence(first: bundle) { $0.deletingLastPathComponent() }.prefix(8)
+        let shaders = above.map { $0.appending(path: path) }.first {
+            FileManager.default.fileExists(atPath: $0.path)
         }
-        let shaders = scratch.appending(
-            path: "checkouts/SwiftTerm/Sources/SwiftTerm/Apple/Metal/Shaders.metal")
-        guard let checkout = FileManager.default.contents(atPath: shaders.path) else {
-            Issue.record("no SwiftTerm checkout at \(shaders.path)")
+        guard let shaders, let checkout = FileManager.default.contents(atPath: shaders.path) else {
+            Issue.record("no SwiftTerm checkout above \(bundle.path)")
             return
         }
         #expect(Data(try Self.copy().body.utf8) == checkout)

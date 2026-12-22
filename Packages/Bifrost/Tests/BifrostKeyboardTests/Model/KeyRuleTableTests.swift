@@ -281,23 +281,23 @@ struct SlotBindingTests {
     @Test(
         "each refusal has its text for the user",
         arguments: [
-            (BindingRefusal.reservedByMac, LabelSet.plain, "macOS keeps this shortcut for itself."),
-            (.reservedByMenu, .plain, "A Bifrost menu already uses this shortcut."),
-            (.menuNeedsCommand, .plain, "A menu shortcut needs Cmd."),
+            (BindingRefusal.reservedByMac, "macOS keeps this shortcut for itself."),
+            (.reservedByMenu, "A Bifrost menu already uses this shortcut."),
+            (.menuNeedsCommand, "A menu shortcut needs Cmd."),
             (
-                .holdForm, .plain,
+                .holdForm,
                 "A hold key must be a single letter or number, without Cmd, Ctrl, Option or Shift."
             ),
             (
-                .dictationForm, .plain,
+                .dictationForm,
                 "For dictation, use Space, a letter, a number or a symbol, without Cmd, Ctrl, "
                     + "Option or Shift."
             ),
-            (.conflict(with: keySlot("event-log:mod")), .plain, "Event log already uses this key."),
-            (.conflict(with: keySlot("open:mod")), .space, "Warp to already uses this key."),
+            (.conflict(with: keySlot("event-log:mod")), "Event log already uses this key."),
+            (.conflict(with: keySlot("open:mod")), "Open already uses this key."),
         ])
-    func message(_ refusal: BindingRefusal, _ labels: LabelSet, _ text: String) {
-        #expect(refusal.message(labels: labels) == text)
+    func message(_ refusal: BindingRefusal, _ text: String) {
+        #expect(refusal.message == text)
     }
 }
 
@@ -618,45 +618,37 @@ struct SlotTableTests {
     }
 
     @Test(
-        "a slot has a label for a plain app and for a space app",
+        "a slot has its label",
         arguments: [
-            ("new-session:mod", "New session", "Launch"),
-            ("select-row.1:mod", "Select row 1", "Select row 1"),
-            ("select-prev:mod", "Select the previous row", "Select the previous row"),
-            ("focus-overview:mod", "Move focus to the Overview", "Move focus to the Overview"),
-            ("open:mod", "Open", "Warp to"),
-            ("send-message:mod", "Send message", "Hail"),
-            ("run-slash:mod", "Run slash command", "Activate module"),
-            ("interrupt:mod", "Interrupt", "Full stop"),
-            ("show-info:mod", "Show Info", "Scan"),
-            ("copy-id:mod", "Copy session ID", "Copy transponder ID"),
-            (
-                "open-project:mod", "Open project in the default app",
-                "Open cargo hold in the default app"
-            ),
-            ("open-in-terminal:mod", "Open in terminal", "Jump to terminal"),
-            ("take-control:mod", "Take control", "Commandeer"),
-            ("resume:mod", "Resume", "Reactivate"),
-            ("resume-all:mod", "Resume all", "Reactivate all"),
-            ("set-priority.1:mod", "Set priority 1", "Set threat level 1"),
-            ("set-priority.0:mod", "Clear the priority", "Clear the priority"),
-            ("set-priority.0:key", "Clear the priority", "Clear the priority"),
-            ("stop:mod", "Stop session", "Power down"),
-            ("delete:mod", "Delete session", "Self-destruct"),
-            ("load-layout.1:mod", "Load layout 1", "Load layout 1"),
-            ("save-layout:mod", "Save the layout", "Save the layout"),
-            ("toggle-fullscreen:mod", "Toggle Fullscreen", "Toggle Fullscreen"),
-            ("rename:key", "Rename", "Set callsign"),
-            (
-                "escape:key", "Open or close Settings, or leave the send box",
-                "Open or close Settings, or leave the send box"
-            ),
-            ("dictation:hold", "Dictation key", "Dictation key"),
+            ("new-session:mod", "New session"),
+            ("select-row.1:mod", "Select row 1"),
+            ("select-prev:mod", "Select the previous row"),
+            ("focus-overview:mod", "Move focus to the Overview"),
+            ("open:mod", "Open"),
+            ("send-message:mod", "Send message"),
+            ("run-slash:mod", "Run slash command"),
+            ("interrupt:mod", "Interrupt"),
+            ("show-info:mod", "Show Info"),
+            ("copy-id:mod", "Copy session ID"),
+            ("open-project:mod", "Open project in the default app"),
+            ("open-in-terminal:mod", "Open in terminal"),
+            ("take-control:mod", "Take control"),
+            ("resume:mod", "Resume"),
+            ("resume-all:mod", "Resume all"),
+            ("set-priority.1:mod", "Set priority 1"),
+            ("set-priority.0:mod", "Clear the priority"),
+            ("set-priority.0:key", "Clear the priority"),
+            ("stop:mod", "Stop session"),
+            ("delete:mod", "Delete session"),
+            ("load-layout.1:mod", "Load layout 1"),
+            ("save-layout:mod", "Save the layout"),
+            ("toggle-fullscreen:mod", "Toggle Fullscreen"),
+            ("rename:key", "Rename"),
+            ("escape:key", "Open or close Settings, or leave the send box"),
+            ("dictation:hold", "Dictation key"),
         ])
-    func labels(_ id: String, _ plain: String, _ space: String) {
-        let slot = keySlot(id)
-        #expect(slot.label(.plain) == plain)
-        #expect(slot.label(.space) == space)
+    func label(_ id: String, _ label: String) {
+        #expect(keySlot(id).label == label)
     }
 
     @Test(

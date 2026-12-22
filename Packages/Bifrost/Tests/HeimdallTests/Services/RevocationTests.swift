@@ -507,7 +507,7 @@ struct RevocationTests {
             log.values == [
                 "demo: Bifrost couldn't save a change to what this module may do. It still "
                     + "applies, and Bifrost is trying again.",
-                "demo: The change that lets this module do less is saved now.",
+                "demo: The change to what this module may do is saved now.",
             ])
         let next = await reopened(folder.url).record("demo")
         #expect(next.grants.allowed == [.jobs] && next.dailyCap == 10)

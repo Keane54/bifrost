@@ -209,6 +209,46 @@ normal window, which means the window when it isn't full screen or borderless.
   Electron app. The shell converts the AppKit frames to and from this form, and it waits 500 ms
   after the last move or resize before it saves.
 
+## Modules/.lock
+
+Everything Bifrost keeps for modules is saved whole from what one copy of it has in memory. If two
+copies of the same app ran modules on one support folder, as `open -n` can start them, the later
+save of one could give back a permission you'd taken away in the other, on a healthy disk and with
+nothing to show for it. So one copy at a time runs modules, and holds an exclusive lock on
+`Modules/.lock` while it does (`ModulesLock`, on the same `FileLock` Reviews and the Daily update
+use).
+
+- It covers `heimdall.json`, the stamps in `module-grants`, `installed.json` with the installed
+  copies, `dev-modules.json`, every `storage.json`, the module job folders and Slack's connection.
+- The app takes it before it makes the shell, which is what opens those files, and never lets it go
+  itself. macOS frees it as the process ends, so it outlives the last save of a quit, and a crash or
+  a force quit frees it too.
+- A copy that's quitting can take 2 s over its last saves, so a start that finds the lock held tries
+  again every 100 ms for 4 s, and its window comes up that much later ("The start order" in
+  `docs/behaviour/shell.md`). A start that finds it free doesn't wait.
+- A copy that still hasn't got it runs no modules until it's opened again. It opens none of those
+  files, and Settings > Modules says "Modules were running in another copy of Bifrost when this one
+  opened. Quit that one if it's still open, then open this one again to use them here." It doesn't
+  watch the other copy, so that stays up after the other one quits. A module's panel in a saved
+  layout says the same. The rest of the copy works as usual.
+- When the lock can't be taken at all, as when the support folder can't be written, `Modules` is a
+  link or the volume has no locks, Bifrost doesn't wait, and goes without modules rather than
+  without the lock. Settings > Modules then says "Modules are off in this copy of Bifrost, as it
+  couldn't check whether another one is running them. Put that right, then open this one again to
+  use them here." with the reason after it, and so does a module's panel.
+- No program Bifrost starts gets the lock, so a Claude run, a git or a module host that's still
+  going after a crash doesn't keep modules off at the next start. The file closes on exec, and each
+  of the three ways Bifrost starts a program closes everything else it has open as well. A chat's
+  start forks first, and that fork has the lock until its exec, normally a moment later.
+- The lock is on the file that was there when it was taken and not on its name, so the file has to
+  stay while Bifrost runs. If it's deleted, or the whole of `Modules` is, the next copy makes a new
+  one and locks that. Nothing in Bifrost deletes it.
+- Bifrost and Bifrost Dev have a support folder each, so both can run modules side by side. The
+  settings and the layout have no lock and keep what the last copy saved. Neither holds what a
+  module is allowed, but Developer mode is in the settings, and it's what lets a dev module run at
+  all. So if you turn it off in one copy and then change any setting in the other, it's on again at
+  the next start, and the dev modules run with what you'd allowed them.
+
 ## Modules/dev-modules.json
 
 This file remembers the modules loaded from a folder in Developer mode, so they come back after a
@@ -466,7 +506,8 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   another version opens empty, one of a later version is copied to `heimdall.v<version>.backup.json`
   once before the first save over it, and a file that doesn't parse is copied to
   `heimdall.json.unreadable` first.
-- A write that fails is tried again until it saves, and once more at a quit.
+- A write that fails is tried again until it saves, and once more at a quit. A quit also waits for
+  the save of anything you change while it's waiting, within the 2 seconds all its saves share.
 - Remove deletes the module's record, and everything Bifrost kept for it, so loading or installing
   it again asks again. The records are kept by module id, so an update or a going back keeps what
   you allowed, and an install first forgets anything a Remove that didn't finish left under its id.
@@ -522,6 +563,12 @@ stamp is there (`GrantStamps`, `ModuleRecord.needsStamp`).
   the disk can't be made to keep that it was, both say the change may be undone after a restart. If
   the store never saw what was taken, because it couldn't read the file, the rows of every
   permission you've answered about say it.
+- When Bifrost couldn't read `heimdall.json`, nothing is saved for as long as it runs. Then there's
+  no later try to promise, so the row and the Event log say the change applies until Bifrost quits
+  and the module asks again after that. If the old stamp won't go either, they say the change may be
+  undone, as above, and so does the row of the cap for all modules, but none of them says that
+  Bifrost is still trying. A first copy that couldn't be made isn't like that, as each retry tries
+  the copy again ("Loading a file", above).
 - A power cut can undo whatever the disk hasn't been made to keep, so two things are synced. The
   `module-grants` folder is, as soon as a stamp's deleted, off the main actor and whether or not the
   save works, which takes about 3 ms. And the save doesn't count until the `Modules` folder is ("The
@@ -545,9 +592,11 @@ What's left, and why:
 | --- | --- |
 | The power goes within a few milliseconds of what you took away, before the first sync is done, and it's on again after the restart. | Power loss. Until the sync has finished the change may not be on the disk. |
 | The power goes while neither the save nor the sync of the deleted stamp has worked, which the row says. After a quit like that nothing asks the disk again until the module's next change. | Power loss, on a disk that's already refusing. |
-| The support folder refuses the delete as well as the write until Bifrost quits, as when it's read-only or the disk is failing, so the old file and its stamp are both still there. The row says so from the moment it happens. | The file system refusing. Bifrost keeps trying and the row says so, but has nowhere else it writes this. |
+| The support folder refuses the delete as well as the write until Bifrost quits, as when it's read-only or the disk is failing, so the old file and its stamp are both still there. The row says so from the moment it happens. | The file system refusing. Bifrost keeps trying, or tries once more at the quit when it couldn't read the file, but has nowhere else it writes this. |
 | A disk says it has kept something when it hasn't, or something other than Bifrost puts an older copy of the support folder back, such as a restored backup. | Bifrost can't detect it. It relies on what the disk reports. |
-| Two copies of the same app run on one support folder, as `open -n` starts them. Each saves the whole file from its own memory, so the second can bring back what you took away in the first. | Not dealt with yet. Quit the second copy. |
+| A build from before `Modules/.lock` runs beside this one on the same support folder, and either brings back what you took away in the other. | This build can't stop it, as the older one never looks for the lock. Quit the older one. |
+| Somebody deletes `Modules/.lock`, or the whole of `Modules`, while Bifrost runs, and then opens a second copy, which locks a file of its own. Either can then bring back what you took away in the other. | Not something Bifrost does itself, and it doesn't look for it. Quit both copies and open one. |
+| You turn Developer mode off in one copy and change a setting in the other, and it's on again after the restart. | A choice. The settings have no lock, and a dev module still only gets what you allowed it. |
 | The power goes, or Bifrost crashes, after a save and before its stamp is made or kept, so the module asks again and you pick its channels again. | A choice. It's the safe way round, and syncing the stamp as well would only spare you the ask. |
 | A cap or a model you change while `llm-jobs` is off, on a disk that refuses it, is the old one after a restart. | A choice. Turning `llm-jobs` on shows the cap and the model it gives, and never gives more. |
 | The cap for all modules, on a disk that refuses it, is the old one after a restart. | A choice. It isn't what any one module may do, no stamp stands for it, and its row says it isn't saved. |

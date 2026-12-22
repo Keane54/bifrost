@@ -1,18 +1,9 @@
 // What the lock keeps of ui.json's blocks and the icons they can name, and of the signals any
 // spec has. They change under the same rules as a call. A tree a module drew before has to pass
 // still, so a prop can only take more than it did, and a signal can only hand a module more.
-import type { Json, PropForm, SignalForm, Spec } from './spec.ts'
+import type { Json, Prop, SignalForm, Spec } from './spec.ts'
 
 type Obj = { [key: string]: Json }
-
-// Whether ui can have anything new once a release has shipped it. A module says which revision of
-// ui it needs, but its build can't tell yet which revision a block, a prop or a value it draws with
-// came in, so a module could use a new one and be handed to a Bifrost that refuses its tree. Before
-// this can be true, the props need types that carry a revision, ModuleCompiler has to check a
-// module at the revision it guarantees and at each later one, and an author needs blockAt to ask
-// what a Bifrost has. The README says so to whoever is refused, under "What ui needs before it can
-// grow".
-export const uiCanGrow: boolean = false
 
 export interface BlockSurface {
   props: Record<string, Json>
@@ -30,11 +21,14 @@ export interface UISurface {
 
 // A form with its kind's name as its one key, so two forms are the same kind when their first keys
 // are. A range has its numbers and not the name of the limit it ends at, so naming one changes
-// nothing.
-function propJson(form: PropForm): Json {
+// nothing. Whether a text is cut to fit and whether a handler is given a string aren't on the wire,
+// but a module relies on both, so they're kept too, without the name of the handler's argument.
+function propJson({ form, gives, ...prop }: Prop): Json {
+  const cut = prop.cut === true
+  if (form === 'handler' && gives !== undefined) return { handler: 'string' }
   if (typeof form === 'string') return form
-  if ('text' in form) return { text: form.text, lines: form.lines === true }
-  if ('line' in form) return { line: form.line }
+  if ('text' in form) return { text: form.text, lines: form.lines === true, cut }
+  if ('line' in form) return { line: form.line, cut }
   return 'int' in form ? { int: form.int } : { ...form }
 }
 
@@ -50,7 +44,7 @@ export function uiSurface(spec: Spec): UISurface {
         name,
         {
           props: Object.fromEntries(
-            Object.entries(block.props).map(([prop, { form }]) => [prop, propJson(form)]),
+            Object.entries(block.props).map(([name, prop]) => [name, propJson(prop)]),
           ),
           required: [...block.required],
           exactlyOne: [...(block.exactlyOne ?? [])],
@@ -151,8 +145,16 @@ function isProp(form: Json): boolean {
   if (!isObj(form)) return false
   const [kind, value] = Object.entries(form)[0] ?? []
   switch (kind) {
+    case 'handler':
+      return value === 'string' && Object.keys(form).length === 1
     case 'text':
-      return typeof value === 'string' && typeof form.lines === 'boolean'
+      return (
+        typeof value === 'string' &&
+        typeof form.lines === 'boolean' &&
+        typeof form.cut === 'boolean'
+      )
+    case 'line':
+      return isRange(value) && typeof form.cut === 'boolean'
     case 'choice':
       return isStrings(value)
     default:
@@ -182,6 +184,15 @@ interface Sides {
 
 // What the new form of a prop takes away from the old: nothing, or what a line says of it.
 function propCuts(before: Json, after: Json, most: Sides): string[] {
+  const [gave, gives] = [before, after].map(isGiven)
+  if (gave !== undefined && gives !== undefined) {
+    if (gave === gives) return []
+    return [
+      gives
+        ? 'gives its handler a value now, where an older Bifrost gives it nothing'
+        : 'gives its handler nothing now, where it gave it a value',
+    ]
+  }
   if (typeof before === 'string' || typeof after === 'string') {
     return before === after ? [] : ['has another type now']
   }
@@ -206,7 +217,83 @@ function propCuts(before: Json, after: Json, most: Sides): string[] {
     const [least, highest] = is[kind] as [number, number]
     takesAll = least <= low && highest >= high
   }
-  return takesAll ? [] : ['takes less than it did']
+  const lines = takesAll ? [] : ['takes less than it did']
+  if (is.cut === was.cut) return lines
+  return [
+    ...lines,
+    is.cut === true
+      ? 'is cut to fit now, so a module can lose some of it and not hear, add a new prop instead'
+      : "isn't cut to fit now, so one that's too long is refused",
+  ]
+}
+
+// Whether a handler is given a value, or undefined for a prop that isn't one.
+function isGiven(form: Json): boolean | undefined {
+  if (form === 'handler') return false
+  return isObj(form) && Object.hasOwn(form, 'handler') ? true : undefined
+}
+
+// What a block that shipped takes or lets go now, where the build has no way to tell a module that
+// an older Bifrost doesn't. A new block, prop, choice or icon has a type that says when it came,
+// but a number is a number whatever its range, and there's nothing to ask about a prop that isn't
+// given. So these are never let in, whatever else ui can gain. moved says whether a cap a module
+// can read went from the one value to the other, as a range that ends at it goes up with it.
+export function uiLoosened(
+  old: UISurface,
+  now: UISurface,
+  most: Sides,
+  moved: (from: number, to: number) => boolean,
+): string[] {
+  const lines: string[] = []
+  for (const [name, was] of Object.entries(old.blocks ?? {})) {
+    const is = now.blocks?.[name]
+    if (is === undefined) continue
+    for (const [prop, before] of Object.entries(was.props)) {
+      const after = is.props[prop]
+      if (after === undefined || !takesMore(before, after, most)) continue
+      const [from, to] = [rangeOf(before), rangeOf(after)]
+      if (from !== undefined && to?.[0] === from[0] && moved(from[1], to[1])) continue
+      lines.push(
+        `${name}'s prop ${prop} takes more than it did, and a build can't warn an author that ` +
+          'an older Bifrost refuses the new values. Add a new prop for it instead',
+      )
+    }
+    for (const prop of was.required.filter(each => !is.required.includes(each))) {
+      if (!Object.hasOwn(is.props, prop)) continue
+      lines.push(
+        `${name}'s prop ${prop} can be left out now, and a module has no way to ask whether an ` +
+          'older Bifrost lets it. Leave it in required, or make another block',
+      )
+    }
+    if (was.exactlyOne.length === 0) continue
+    const either = was.exactlyOne.join(' or ')
+    const others = is.exactlyOne.filter(each => !was.exactlyOne.includes(each))
+    const says = [
+      ...(is.exactlyOne.length === 0 ? [`${name} doesn't need one of ${either} now`] : []),
+      ...others.map(prop => `${name} takes ${prop} in place of ${either} now`),
+    ]
+    lines.push(
+      ...says.map(
+        line =>
+          `${line}, and a module has no way to ask whether an older Bifrost does. Leave ` +
+          'exactlyOne as it was, or make another block',
+      ),
+    )
+  }
+  return lines
+}
+
+// Whether a prop that was already there takes more than it did. A choice's values are items of
+// their own, so one it gained isn't this.
+const takesMore = (before: Json, after: Json, most: Sides): boolean =>
+  JSON.stringify(after) !== JSON.stringify(before) &&
+  choicesOf(before) === undefined &&
+  propCuts(before, after, most).length === 0
+
+// The ends of a prop that's a line, a number or a list of options.
+function rangeOf(form: Json): readonly [number, number] | undefined {
+  const [value] = isObj(form) ? Object.values(form) : []
+  return value !== undefined && isRange(value) ? (value as [number, number]) : undefined
 }
 
 // What the new blocks, icons and signals take away from the old ones.
@@ -275,12 +362,10 @@ const keyKind = (form: Json) =>
 // Each prop whose own form takes more than it did, for the revision summary. A value a choice gains
 // has a line of its own as a new item, and so has a limit that moved.
 export function uiChanges(old: UISurface, now: UISurface, most: Sides): string[] {
-  const text = JSON.stringify
   return Object.entries(old.blocks ?? {}).flatMap(([name, { props }]) =>
     Object.entries(props).flatMap(([prop, was]) => {
       const is = now.blocks?.[name]?.props[prop]
-      const same = is === undefined || text(is) === text(was) || choicesOf(was) !== undefined
-      if (same || propCuts(was, is, most).length > 0) return []
+      if (is === undefined || !takesMore(was, is, most)) return []
       return [`${name}'s prop ${prop} takes more than it did`]
     }),
   )
@@ -300,21 +385,5 @@ export function newSignalKeys(old: UISurface, now: UISurface): string[] {
           `the signal ${name}'s key ${key} is new, and every module that listens for ${name} ` +
           'hears it, so it has to be about the same thing',
       )
-  })
-}
-
-// Each block that asks less of a module than it did, where no line about a new item or a prop says
-// so: a prop that can be left out now, a choice between props that's gone or has another way out,
-// or children where it had none.
-export function uiWider(old: UISurface, now: UISurface): string[] {
-  return Object.entries(old.blocks ?? {}).flatMap(([name, was]) => {
-    const is = now.blocks?.[name]
-    if (is === undefined) return []
-    const wider =
-      was.required.some(prop => !is.required.includes(prop)) ||
-      (was.exactlyOne.length > 0 &&
-        (is.exactlyOne.length === 0 || is.exactlyOne.some(p => !was.exactlyOne.includes(p)))) ||
-      (was.children === 'none' && is.children !== 'none')
-    return wider ? [`${name} allows more than it did`] : []
   })
 }

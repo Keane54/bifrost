@@ -105,8 +105,10 @@ test('everyPermissionItKnewIsStillKnown', () => {
   )
 })
 
+// An icon that came later needs a later ui, which 1.7.0 hasn't got, so it never reads the icon.
+const later = frameworkCatalogue.later ?? {}
 test.each([
-  { what: 'icon', today: icons },
+  { what: 'icon', today: icons.filter(name => !Object.hasOwn(later, `icons.${name}`)) },
   { what: 'model', today: models },
 ])('every $what today takes is one 1.7.0 took', ({ what, today }) => {
   const then = what === 'icon' ? recorded.icons : recorded.models

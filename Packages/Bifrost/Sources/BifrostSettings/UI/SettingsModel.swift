@@ -348,7 +348,7 @@ package final class SettingsModel {
     // Modules shows its rows only in a build with the module host.
     package var index: [SearchSection] {
         let settings = store.settings
-        let keys = KeyEditor.groups(KeyChanges(stored: settings.keys), settings.labels)
+        let keys = KeyEditor.groups(KeyChanges(stored: settings.keys))
             .flatMap(\.rows)
             .map { SearchRow(id: $0.slot.text, text: $0.label, key: $0.binding) }
         let modulesShown = links.modules.available()

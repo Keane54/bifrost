@@ -50,8 +50,7 @@ them to stop dev, and never end its process yourself. Don't edit `dist`, which e
   An id, an option's value, a TextField's value or too many blocks pauses the module, and a call's
   args that are too long are refused. Keep those within `limits` yourself.
 - **Any call can be refused.** The hooks put a refusal in `error`, and a call you make yourself
-  rejects. Show something useful for loading, empty and refused, and write the words yourself
-  from `error.code`.
+  rejects. Show something for loading, empty and refused, in your own words for each `error.code`.
 - **Nothing watches for you.** `useCall` reads when its component appears and on Refresh, and keeps
   reading only if you give it `every`. A new Slack message only shows when something asks again.
 - **A Button's words go inside it**, as in `<Button onPress={save}>Save</Button>`.
@@ -64,9 +63,10 @@ Ask only for what the feature uses, each with a reason that tells the user what 
 one, say so. The user can turn any of them off later, so the module has to make sense without it,
 and one it can do without should be `"optional": true`.
 
-BF-CAP-001 means a call may not be on every Bifrost the module runs on. Test for the call and give
-it a fallback, or ask the person before you raise the minimum, as that leaves older Bifrosts out.
-Once they agree, two commands make the change, the second with the `planId` the first one gave:
+BF-CAP-001 means a call, a block or a prop may not be on every Bifrost the module runs on. The
+typecheck refuses it too, but only the build says what to write. Give it a fallback, as in
+`inspect guide older-bifrosts`, or ask the person before you raise the minimum, which leaves older
+ones out. Once they agree, run these two, the second with the first's `planId`:
 
 - `pnpm exec bifrost-module fix --require <capability>@<revision> --dry-run --json`
 - `pnpm exec bifrost-module fix --require <capability>@<revision> --apply --plan <planId>`

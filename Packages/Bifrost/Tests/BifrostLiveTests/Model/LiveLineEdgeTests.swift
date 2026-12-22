@@ -55,8 +55,8 @@ private let answerCases: [(String, String?)] = [
     ),
 ]
 
-// Each send time with the time its event gets. The lists of this file that do sums or join text have
-// a type out here, as the compiler gives up on them inside the Test macro.
+// Each send time with the time its event gets. The lists of this file that do sums or join text
+// have a type out here, as the compiler gives up on them inside the Test macro.
 private let sendTimes: [(JSONValue, Int)] = [
     // (at, expected time of the event)
     (JSONValue.int(R), R), (.int(R + 1), R), (.int(R + 9_999), R),

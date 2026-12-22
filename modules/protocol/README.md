@@ -147,8 +147,10 @@ Any prop can have a `doc`, and a bare name turns into an object to hold it, as i
 `{"bool": true, "doc": [...]}`. A text or a line that's only there for the user to read says
 `"cut": true`, so the renderer cuts it to its limit rather than have the module paused. A handler
 that's given the text or the value names it, as in `{"handler": "value"}`. An empty line in a `doc`
-starts a new paragraph. None of these is in the lock, and an end that's a limit's name is there as
-its number, so changing one is no change to the wire.
+starts a new paragraph. A `doc` and the name in a handler aren't in the lock, and an end that's a
+limit's name is there as its number, so changing one is no change to anything a module relies on.
+Whether a text is `cut` and whether a handler is given a value at all are in there, and neither can
+change once a release has the prop.
 
 | Key | What it holds |
 | --- | --- |
@@ -356,14 +358,13 @@ lower `callsPerSecond`. A spec that goes is refused too.
 
 `ui.json` is held to the same idea, so whatever a module drew still draws: a block, prop, choice or
 icon can't go, a prop can't take less, change type or become one the block can't do without, and a
-block can't hold something else.
+block can't hold something else. Two things that aren't on the wire are held to it as well, as a
+module relies on both: whether a handler is given a value, which an older Bifrost wouldn't start to
+do, and whether a text that's too long is cut to fit.
 
-For now none of that can grow either once a release has shipped it: no new block, prop, choice or
-icon, and nothing that takes or allows more than it did. A module says which revision of `ui` it
-needs, but its build can't tell yet which revision the blocks it draws with came in, so one that
-used something new could still say it runs on a Bifrost that would refuse its tree.
-`uiCanGrow` in `ui.ts` is what holds it back, and "What `ui` needs before it can grow" below says
-what has to be built first. Until the first release `ui` grows like any other.
+`ui` can gain a block, a prop, a choice, an icon or children after a release, as a module's build
+says which revision each one needs. "How `ui` grows" below has what that takes, and the few changes
+a build could never see, which stay refused.
 
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so
@@ -421,18 +422,45 @@ A few things the generator can't see are for whoever writes the spec:
   a call that turns it on.
 - A list of known values has no form yet. When it gets one it has to be open, as an answer's can be.
 
-### What `ui` needs before it can grow
+### How `ui` grows
 
-A release that has the notice for a paused module has to be out first, as that's what a user sees
-when a module draws something their Bifrost doesn't have. Then three things need building. The
-types of the props have to carry the revision each block, prop and value came in. `ModuleCompiler`
-has to check a module at the revision of `ui` it guarantees and again at each later one, so that an
-error that goes away at a later revision becomes BF-CAP-001 and names it, as it does for a call. And
-an author needs a way to ask for a block at a revision, so a module can draw something else on an
-older Bifrost. Once a made-up block works all the way from `ui.json` to a module's build,
-`uiCanGrow` can go and something new takes the next revision of `ui`. What the compiler still
-couldn't see stays refused: a wider number, line or options range, a required prop that becomes
-optional, a looser `exactlyOne`, and children where there were none.
+Add it to `ui.json` and run the generator. Something new takes the next revision of `ui`, and the
+lock's history says when each thing came, so you never write a revision yourself, apart from `ui` in
+the baseline in `releases.json`, which has to match until the first release. `ModuleCompiler`
+holds a module to the revision of `ui` its manifest guarantees, so one that draws something later
+without testing for it gets BF-CAP-001 with the revision that brought it, as a call does.
+`modules/test/later-blocks.test.ts` takes a made-up block all the way, from the spec to a module
+built with the packed SDK.
+
+What Bifrost draws for it is still yours to write, and the run ends with the files:
+
+- A block needs a view in `UI/Blocks` and its case in `BlockView`, which won't compile until it has
+  one. One that needs a permission goes in the framework's `client/access.ts` as well.
+- A prop, a choice or what a block can hold now needs that block's view to read it. Nothing on the
+  Swift side minds when it doesn't, so `modules/framework/test/drawn-props.test.ts` reads the views
+  for each name. It can't tell whether what they draw is any good, so look at it in Bifrost Dev.
+- An icon needs a drawing in `Icons.swift`.
+- The guide to older Bifrosts says in two lines that nothing is later yet. Once something is,
+  `tables.ts` puts in how to ask for it, from `modules/framework/tools/later-blocks.md`.
+
+Nothing can be later until a release with the module host is out and has its row, as the baseline
+goes up with `ui` until then and the generator refuses one that hasn't. Every release with the host
+has the notice for a paused module, so a user whose Bifrost doesn't have what a module draws always
+hears why.
+
+Whatever came after the framework baseline is typed by the revision that brought it, so a block is
+`undefined` until a module's minimum has it, and a prop, a choice, an icon or what a block holds is
+one it asks for with `ifSupported`, which the SDK only has once there's something to ask about. The
+harness refuses what the Bifrost it plays hasn't got.
+
+What a module's build could never see stays refused for good, whatever else `ui` gains, and the
+message says what to do instead:
+
+- A number, a line or a list of options that takes a wider range, or a text with another cap, as a
+  number is a number whatever its range. It wants a prop of its own. A range that ends at a cap
+  marked `client` can go up with it, as a module reads the cap from `limits`.
+- A required prop that can be left out, or an `exactlyOne` with another way out or none, as there's
+  nothing to ask about a prop that isn't given. It stays as it was, or it's another block.
 
 ### A manifest and an older Bifrost
 
@@ -465,7 +493,9 @@ left it, or the main you're merging in while a merge has stopped on a conflict, 
 checkout's own, which a change could rewrite to match itself. The checkout's lock is just another
 output then, which the plain run writes and `--check` checks, so a history edited by hand there only
 makes it stale. A lock reads only when its history gives every item its entry has a revision from 1
-to its entry's, and nothing else.
+to its entry's, and nothing else. The one gap it can't see is the revision at which a
+block that held nothing began to hold something, as the entry doesn't say it once held nothing, so
+there it's only the base that shows it.
 
 ### What a release promised
 
@@ -506,7 +536,7 @@ and where each runs:
 | Each revision a row names has its file, no file is there without a row, and each one's fingerprint is what its contents give | Every run, with nothing but the checkout |
 | Every row and file the base has is still there, byte for byte | Every run with a base, so CI's and a local `--check` |
 | Each row and file says what the lock at its release's tag says | Every run, for the tags that are here. A new row needs its tag here |
-| No release is missing its row | Every run that takes something away from the base, opens an enum, grows `ui` while it can't grow, or changes the table, for the tags that are here, and `--check-release` for all of them |
+| No release is missing its row | Every run that takes something away from the base, opens an enum, loosens `ui` where a build can't see it, or changes the table, for the tags that are here, and `--check-release` for all of them |
 | The specs keep everything any release tag's lock has, with or without a row | `--check-release` |
 
 A record that's missing or altered stops the run rather than leaving a promise out. In a shallow
@@ -515,11 +545,11 @@ stops when it isn't there, saying to fetch the tags.
 
 There's a gap between a release's tag and the PR that records it. CI closes it: its base step asks
 GitHub which release tags there are and fetches any the table hasn't got. A PR that takes something
-away meanwhile, opens an enum or adds to `ui` while it can't grow waits for the record, the push to
-main is checked the same way, and `--check-release` checks every tag before the next release starts.
-Those are all the changes a release refuses, so nothing else has to wait. The one thing a local run
-can't see is a tag nobody has fetched, so there it can say a change is unreleased when it isn't, and
-CI, the push run and `--check-release` are what catch that.
+away meanwhile, opens an enum or loosens `ui` where a build can't see it waits for the record, the
+push to main is checked the same way, and `--check-release` checks every tag before the next release
+starts. Those are all the changes a release refuses, so nothing else has to wait. The one thing a
+local run can't see is a tag nobody has fetched, so there it can say a change is unreleased when it
+isn't, and CI, the push run and `--check-release` are what catch that.
 
 ### The seed and the one bootstrap
 
@@ -548,10 +578,12 @@ and `slack` to 2, where a channel's and a user's id can run to 31 characters rat
 module may read isn't the wire's to say. The framework 1 baseline moved with them. Last, the
 `update` signal went from `ui.json` to `slack.json`, as it's about Slack and a release would have
 fixed it where it was. That took no revision, and its history says it was always Slack's, as no
-release had shipped it anywhere. This is the lock's SHA-256, which
+release had shipped it anywhere. After that `ui`'s entry started keeping whether a handler is given
+a value and whether a text is cut to fit, which moved its fingerprint and nothing else, as a change
+to either would have gone by without a word. This is the lock's SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`f3aadc1fe6d120b8bf33f5f57be19210c7b67ba990f496e13fc0d13e2f331f3d`
+`bcfd8ea58d1e193e7a9cbf1dd24ff36edaad6dd423ddb8bfd10b2f545b2635fe`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the
@@ -685,10 +717,11 @@ fixtures inside it.
 The baseline is set by hand and reviewed, like the lock's seed, as it's what the first release with
 the module host really ships (user decision, 2026-12-17). Until that release has a row it can move,
 down as well as up, as long as no release that's out is missing its row, and today it's the lock's
-revisions. Once there's a row it has to match the first row and never changes again, so the npm SDK
-that ships with that release already carries the right baseline. A missed release that comes before
-the row the baseline froze with has to match it too, as the baseline can't move, so a mismatch there
-is refused for someone to look into.
+revisions. A new block, prop, choice or icon takes it up with `ui` until then, as there's no release
+for it to be later than. Once there's a row it has to match the first row and never changes again,
+so the npm SDK that ships with that release already carries the right baseline. A missed release
+that comes before the row the baseline froze with has to match it too, as the baseline can't move,
+so a mismatch there is refused for someone to look into.
 
 Both commands check the table with the specs, and refuse it, writing nothing and saying what to do
 about each problem, when
@@ -699,6 +732,7 @@ about each problem, when
 - a row or the baseline has a capability above the lock's revision, or one the lock doesn't have,
   or a core above the lock's;
 - the baseline doesn't match the first row, or it changed after the base had a row;
+- no release is out and the baseline is below something `ui` has to draw with;
 - a row's tag is here and its lock says something else, or has no lock at all. CI's checkout is
   shallow, so its base step also fetches the tag of each row the table names, which holds every
   row to its tag before it can reach main, and stops on a row whose tag isn't there. It fetches the

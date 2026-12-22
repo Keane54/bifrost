@@ -4,7 +4,6 @@
 // each step, so the controls follow the row of now. RenameRules gives what each control shows and
 // what a save does.
 import AppKit
-import BifrostFoundation
 import BifrostLook
 import BifrostSessions
 import Observation
@@ -53,8 +52,8 @@ package final class RenameDialogModel {
     // The row of now, or nil when it went.
     package var row: SessionRow? { runner?.row(sessionId) }
 
-    // The title and the save button: "Rename", or "Set callsign" with the space labels.
-    package var title: String { ActionID.rename.title(runner?.labels ?? .plain) }
+    // The title and the save button.
+    package var title: String { ActionID.rename.title }
 
     // The controls for the row of now, or nil when the row went.
     package var controls: RenameControls? { row.map(RenameRules.controls) }

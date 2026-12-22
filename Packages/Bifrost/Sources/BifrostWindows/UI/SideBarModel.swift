@@ -1,4 +1,3 @@
-import BifrostFoundation
 import BifrostLayout
 import BifrostLook
 import BifrostSessions
@@ -136,9 +135,6 @@ public final class SideBarModel {
         }
         return ActionModel.globalState(id, runner.globalContext)
     }
-
-    // The label set of the action labels and tooltips.
-    package var labels: LabelSet { runner?.labels ?? .plain }
 
     // A click on a global button. It does nothing while a dialog shows, and the runner does
     // nothing for an action that is off.

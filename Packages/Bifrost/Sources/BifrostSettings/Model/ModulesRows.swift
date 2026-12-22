@@ -29,6 +29,15 @@ package enum ModulesRows {
     // texts the user approved on 2026-12-09.
     package static let notBundledHint =
         "This copy of Bifrost is missing its module host, so download Bifrost again to use modules."
+    // What a copy says that has a host but not the lock on the modules' files: another copy of
+    // Bifrost has it, or it couldn't be taken, with the reason at the end.
+    package static let otherCopyHint =
+        "Modules were running in another copy of Bifrost when this one opened. Quit that one if "
+        + "it's still open, then open this one again to use them here."
+    package static func notLockedHint(_ reason: String) -> String {
+        "Modules are off in this copy of Bifrost, as it couldn't check whether another one is "
+            + "running them. Put that right, then open this one again to use them here. \(reason)"
+    }
 
     // The installed modules, which show with the module host whether Developer mode is on or
     // off. The folder picker of Install from folder… is the system's own panel, so only its
@@ -51,19 +60,24 @@ package enum ModulesRows {
     package static let optional = "Optional"
     // Under a permission while Bifrost can't save what the user took away: the switch itself, or
     // one of its channels or a lower daily cap, whose row can still be on. The restart line is for
-    // when nothing at all could be written, so what's on disk may still allow it.
-    package static func unsaved(on: Bool, afterRestart: Bool) -> String {
-        switch (on, afterRestart) {
+    // when nothing at all could be written, so what's on disk may still allow it, and trying is
+    // false in it when there's no save to try again.
+    package static func unsaved(on: Bool, afterRestart: Bool, trying: Bool = true) -> String {
+        let still = trying ? " Bifrost is still trying." : ""
+        return switch (on, afterRestart) {
         case (false, false): "Off. Bifrost couldn't save this yet and is trying again."
         case (false, true):
-            "Off for now, but Bifrost couldn't save it, so it may be on again after a restart. "
-                + "Bifrost is still trying."
+            "Off for now, but Bifrost couldn't save it, so it may be on again after a restart."
+                + still
         case (true, false): "Bifrost couldn't save this change yet and is trying again."
         case (true, true):
-            "Bifrost couldn't save this change, so it may be undone after a restart. "
-                + "Bifrost is still trying."
+            "Bifrost couldn't save this change, so it may be undone after a restart." + still
         }
     }
+    // The same when nothing can be saved for as long as Bifrost runs, on or off.
+    package static let unsavedUntilQuit =
+        "Bifrost can't save this change. It applies until Bifrost quits, and then the module asks "
+        + "again."
 
     // An entry a later Bifrost wrote that this one can't read, on a row that only has Remove.
     package static let held =

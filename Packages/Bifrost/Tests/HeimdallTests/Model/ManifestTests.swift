@@ -237,7 +237,7 @@ struct ManifestTests {
     // M8: a module's name can't be one of the side bar's own names, matched as Bifrost and
     // Heimdall are, in any case and with what draws as nothing taken out, so a module's panel
     // button can't have exactly a built-in button's tooltip. The refusal names the side bar's
-    // own spelling, and the global buttons' Space labels count as well. A name that goes on from
+    // own spelling, and Launch and Reactivate all are on the list as well. A name that goes on from
     // a side bar name with a space and then a dash reads as that button's dot tooltip, so it's
     // refused too, with the dashes that look like a hyphen and a blank letter for the space, but
     // a dash straight after the name, as in "Settings-sync", is fine. A hidden character is a bad

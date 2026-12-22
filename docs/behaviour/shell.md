@@ -39,8 +39,19 @@ poller), so the notifier is in place before a click on a notification can arrive
 `AppServices` creates the session list model straight away in the status "starting", so the
 window has something to show at once. Before the window appears, it runs the one-time import of
 the Electron app's data (described in `docs/behaviour/import.md`) and then opens the UI stores, so
-no store ever opens a file that the import is about to replace. `start()` waits for that same
-import, then does the rest in this order:
+no store ever opens a file that the import is about to replace.
+
+A build with a module host then takes the lock on the modules' files (`Modules/.lock` in
+`docs/behaviour/stores.md`), still before the window appears. That takes no time unless another copy
+of Bifrost has it, when it's tried again for 4 s and the window comes up that much later. The window
+doesn't go ahead without it, as the shell makes the module hub, Heimdall's core and the panels'
+bodies from what it's given at the start, and opens the modules' files with them. Handing them over
+later would mean opening those files under a running window and swapping every panel and link over
+to the new parts, all for a start that only happens beside a second copy or one that's still
+quitting. A copy that doesn't get the lock is given no host, so it starts as a build without one
+does.
+
+Then the window appears. `start()` waits for that same import, then does the rest in this order:
 
 1. Open `settings.json` and `registry.json`. The window applies the settings straight away. Then
    `usage-alerts.json` opens and the usage notification starts to follow the usage values, and
@@ -82,7 +93,8 @@ the settings change. The update checks start once the window shows, and the shel
 which module panel has the focus, the focused frame's panel or the Fixed layout's front tab, and
 whether the window is key. It also gives the side bar a button for each module panel. Any other
 build has no host, so nothing can run, no code host or watcher is made, and the hub never opens or
-creates its lists of modules ("Settings > Modules" in `docs/behaviour/settings.md`).
+creates its lists of modules ("Settings > Modules" in `docs/behaviour/settings.md`). The same goes
+for a copy that didn't get the modules' lock.
 
 When the saved layout mode is Fixed, the window starts straight into the fixed layout, with the
 saved fold of its right column, and never shows the panels first ("The fixed layout" in

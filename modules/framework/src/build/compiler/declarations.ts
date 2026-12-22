@@ -1,7 +1,8 @@
 // Writes the client's declarations for one module: every call the module's minimums guarantee is
 // a plain function, and every call that came in later is optional, so calling it without a check
 // is the compiler's own possibly-undefined error, which the compiler then recognises as a
-// capability problem. Only the text is made here, and it never goes to disk.
+// capability problem. The revisions of ui the module is sure of go in beside them, as the types of
+// the SDK's blocks go by those. Only the text is made here, and it never goes to disk.
 import type { Catalogue, CatalogueOperation, SdkBinding } from './catalogue.ts'
 
 export interface ClientDeclarations {
@@ -39,7 +40,8 @@ function extending(type: string | undefined, declared: readonly string[]): strin
 }
 
 // The declarations for the given minimums: ModuleClient with the calls on bifrost itself and one
-// member for each object, and an interface for each object with its calls.
+// member for each object, an interface for each object with its calls, and GuaranteedUI, a union of
+// every revision of ui the module is sure of, up to the newest the SDK has.
 export function clientDeclarations(
   catalogue: Catalogue,
   sdk: SdkBinding,
@@ -83,6 +85,12 @@ export function clientDeclarations(
       own.map(({ member }) => member),
     )} {`
     lines.push('', heading, ...calls(own, name), '}')
+  }
+  const ui = capabilities.get('ui')
+  if (ui !== undefined) {
+    const sure = Math.max(1, Math.min(minimums.ui ?? ui.baseline, ui.latest))
+    const revisions = Array.from({ length: sure }, (_, before) => before + 1)
+    lines.push('', `export type GuaranteedUI = ${revisions.join(' | ')}`)
   }
   return { text: `${lines.join('\n')}\n`, members }
 }

@@ -35,40 +35,53 @@ export const fixture = join(import.meta.dirname, 'module-compiler', 'later-optio
 
 // Builds the SDK in a new temporary folder and gives the folder, for the caller to remove.
 export function laterWorkspace(): string {
+  const later = join(import.meta.dirname, 'fixtures', 'generated', 'slack.ts')
+  return sdkWorkspace({ 'client/generated/slack.ts': readFileSync(later, 'utf8') })
+}
+
+// The same with the files given in place of the framework's own, by their path in its src, and
+// built with each of the tsconfigs named.
+export function sdkWorkspace(
+  files: Readonly<Record<string, string>>,
+  programs: readonly string[] = ['tsconfig.build.json'],
+): string {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-later-options-')))
   const sdk = join(workspace, 'framework')
   cpSync(join(framework, 'src'), join(sdk, 'src'), { recursive: true })
-  const later = join(import.meta.dirname, 'fixtures', 'generated', 'slack.ts')
-  cpSync(later, join(sdk, 'src', 'client', 'generated', 'slack.ts'))
-  for (const name of [
-    'package.json',
-    'tsconfig.json',
-    'tsconfig.build.json',
-    'tsconfig.module.json',
-  ]) {
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(sdk, 'src', path), text)
+  for (const name of ['package.json', 'tsconfig.json', 'tsconfig.module.json', ...programs]) {
     cpSync(join(framework, name), join(sdk, name))
   }
-  cpSync(join(modules, 'tsconfig.base.json'), join(workspace, 'tsconfig.base.json'))
+  for (const name of ['tsconfig.base.json', 'tsconfig.node.json']) {
+    cpSync(join(modules, name), join(workspace, name))
+  }
   symlinkSync(join(modules, 'node_modules'), join(workspace, 'node_modules'))
   symlinkSync(join(framework, 'node_modules'), join(sdk, 'node_modules'))
-  const built = spawnSync(tsc, ['-p', 'tsconfig.build.json', '--pretty', 'false'], {
-    cwd: sdk,
-    encoding: 'utf8',
-  })
-  assert.equal(built.status, 0, `${built.stdout}${built.stderr}`)
+  for (const program of programs) {
+    const built = spawnSync(tsc, ['-p', program, '--pretty', 'false'], {
+      cwd: sdk,
+      encoding: 'utf8',
+    })
+    assert.equal(built.status, 0, `${built.stdout}${built.stderr}`)
+  }
   return workspace
 }
 
 // A module in the workspace that installs the SDK and React, with the scaffold's tsconfig, and
-// exactOptionalPropertyTypes on when it's asked for. It starts as the fixture's own src, and
-// files adds to that or replaces parts of it, by their path in the module.
+// exactOptionalPropertyTypes on when it's asked for. It starts as the src of this file's own
+// fixture, or of the one in the folder named, and files adds to that or replaces parts of it, by
+// their path in the module.
 export function laterModule(
   workspace: string,
   name: string,
-  options: { readonly exact?: boolean; readonly files?: Readonly<Record<string, string>> } = {},
+  options: {
+    readonly exact?: boolean
+    readonly from?: string
+    readonly files?: Readonly<Record<string, string>>
+  } = {},
 ): string {
   const root = join(workspace, name)
-  cpSync(join(fixture, 'src'), join(root, 'src'), { recursive: true })
+  cpSync(join(options.from ?? fixture, 'src'), join(root, 'src'), { recursive: true })
   mkdirSync(join(root, 'node_modules', '@bifrost-modules'), { recursive: true })
   symlinkSync(join(workspace, 'framework'), join(root, 'node_modules', frameworkSdk.specifier))
   const react = realpathSync(join(framework, 'node_modules', 'react'))

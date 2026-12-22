@@ -16,7 +16,7 @@
 // shows, whichever kind it is. A change Eir would make, or has made, to a file reads as a unified
 // diff.
 import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
-import { isDiagnosticCode, remedy, say } from './build/diagnostics.ts'
+import { drawingRemedy, isDiagnosticCode, remedy, say } from './build/diagnostics.ts'
 import { byCodePoint } from './build/manifest.ts'
 import { networkApis } from './build/module-runtime.ts'
 import type { Category } from './build/severity.ts'
@@ -190,9 +190,9 @@ const referring = (record: ModuleDiagnostic | Finding) => {
   return reference === undefined ? {} : { reference }
 }
 
-// What bifrost-module inspect takes to say more about a diagnostic: the call, the hook, the block
-// or the runtime's API it's about, or its own code. An error of TypeScript's has one only when it's
-// about the SDK's client, which the compiler gives.
+// What bifrost-module inspect takes to say more about a diagnostic: the call, the hook, the block,
+// the icons or the runtime's API it's about, or its own code. An error of TypeScript's has one only
+// when it's about the SDK's client, which the compiler gives.
 export function referenceOf(record: ModuleDiagnostic | Finding): string | undefined {
   const { code } = record
   const about = record as Readonly<Record<string, unknown>>
@@ -203,7 +203,7 @@ export function referenceOf(record: ModuleDiagnostic | Finding): string | undefi
   const hook = about.hook === 'useCall' ? undefined : about.hook
   const named =
     code === 'BF-CAP-001'
-      ? about.call
+      ? (about.call ?? about.block ?? (about.icon === undefined ? undefined : 'IconName'))
       : code === 'BF-CAP-006'
         ? runtimeEntry(String(about.api))
         : code === 'BF-CAP-007'
@@ -358,9 +358,13 @@ function wordsOf({ source }: Entry, options: FormatOptions): Words {
 function render(record: ModuleDiagnostic, options: FormatOptions): Words {
   switch (record.code) {
     case 'BF-CAP-001': {
-      const { operation, introduced, minimum } = record
-      const title = titleOf(record.capability, options)
-      const message = say(record.code, 'unguarded', { operation, title, introduced, minimum })
+      const { introduced, minimum } = record
+      const operation = record.operation === undefined ? drawnName(record) : record.operation
+      const revisions = { title: titleOf(record.capability, options), introduced, minimum }
+      const message =
+        operation === undefined
+          ? say(record.code, 'unnamed', revisions)
+          : say(record.code, 'unguarded', { operation, ...revisions })
       return { message, remedies: guardRemedy(record) }
     }
     case 'BF-CAP-002':
@@ -385,6 +389,8 @@ function render(record: ModuleDiagnostic, options: FormatOptions): Words {
       }
     // The message says who asks for what, and whether to ask for it is the author's to decide.
     case 'BF-CAP-007':
+    // And whether a package sets a global is the author's to know.
+    case 'BF-CAP-009':
       return { message: record.message, remedies: [] }
     case 'BF-CAP-008':
       return { message: record.message, remedies: [remedy(record.code, 'blocks', {})] }
@@ -412,13 +418,32 @@ type Typed = Extract<ModuleDiagnostic, { code: `TS${number}` }>
 // as it was, however safe it is. It names the call on bifrost, whatever the module reached it by.
 // A ! or a cast has to go too, as one on the constant would hide the same thing, and so does a
 // directive, which would have nothing left to hide.
-function guardRemedy({ code, call, asserted, suppressedBy }: Unguarded): string[] {
+function guardRemedy(record: Unguarded): string[] {
+  const { code, asserted, suppressedBy } = record
   return [
-    remedy(code, 'guard', { call }),
+    record.call === undefined ? drawnRemedy(record) : remedy(code, 'guard', { call: record.call }),
     ...(asserted === 'non-null' ? [remedy(code, 'nonNull', {})] : []),
     ...(asserted === 'cast' ? [remedy(code, 'cast', {})] : []),
     ...(suppressedBy === undefined ? [] : [remedy(code, 'directive', { directive: suppressedBy })]),
   ]
+}
+
+type Drawn = Exclude<Unguarded, { readonly call: string }>
+
+// What something a module draws with is called in a sentence, when the types could say what it is.
+function drawnName({ block, prop, choice, icon, panel }: Drawn): string | undefined {
+  if (panel !== undefined) return `The ${panel} panel's ${icon} icon`
+  if (icon !== undefined) return `The ${icon} icon`
+  if (block === undefined || prop === undefined) return block
+  return choice === undefined ? `${block}'s ${prop}` : `${block}'s ${choice} ${prop}`
+}
+
+function drawnRemedy({ block, prop, choice, icon, panel, held }: Drawn): string {
+  if (panel !== undefined) return drawingRemedy('panel')
+  if (block === undefined) return drawingRemedy(icon === undefined ? 'something' : 'icon')
+  if (prop === undefined) return drawingRemedy('block', { block })
+  if (choice === undefined && icon === undefined) return drawingRemedy('prop', { block, prop })
+  return drawingRemedy(held === true ? 'held' : 'value', { block, prop })
 }
 
 // How to have the file checked, for the reason the check skipped it.

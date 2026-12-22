@@ -31,13 +31,14 @@ import {
 } from '../build/compiler/index.ts'
 import { readManifest } from '../build/manifest.ts'
 import type { Read } from './files.ts'
-import { compareAndSwap, encode, sha256 } from './files.ts'
+import { encode, sha256 } from './files.ts'
 import type { Hint } from './hints.ts'
 import { hintsFor } from './hints.ts'
 import { Changed, Look } from './look.ts'
 import { moduleConfig } from './module-config.ts'
 import { canonical, planIdOf, toolchainOf } from './plan-id.ts'
 import { raiseMinimum } from './raise-minimum.ts'
+import { writeAll } from './write-all.ts'
 
 export type { Hint } from './hints.ts'
 export { refusalLine } from './refusal-lines.ts'
@@ -62,7 +63,7 @@ export type Refusal =
   | 'outside-module'
   | 'outside-dependencies'
 
-// A file a plan changes, with its text before and after.
+// A file a plan changes, with its text before, which is empty for a new one, and after.
 export interface Change {
   readonly file: string
   readonly before: string
@@ -96,10 +97,11 @@ export type Result = (
   readonly [detail: string]: unknown
 }
 
-// A change a remedy would make: what the compiler previews, and the text each file would have.
+// A change a remedy would make: what the compiler previews, and the text each file would have. read
+// is undefined for a file that isn't there yet.
 export interface Edit {
   readonly file: string
-  readonly read: Read
+  readonly read: Read | undefined
   readonly after: string
 }
 
@@ -120,7 +122,7 @@ export type Proposal =
 // The one interface every remedy has: what it would change for a request, worked out from a fresh
 // look, and whether a preview of that change refuses it.
 export interface Remedy<R extends Request> {
-  propose(look: Look, request: R): Promise<Proposal>
+  propose(look: Look, request: R, sdk: SdkBinding): Promise<Proposal>
   refusal(preview: Diagnostics, request: R): Refusal | undefined
 }
 
@@ -218,8 +220,9 @@ async function run(
     let shared: { readonly request: Request; readonly hints: readonly Hint[] }
     let proposal: Proposal
     try {
-      shared = { request, hints: hintsFor(look.checked, look.manifest().manifest) }
-      proposal = await propose(look, request)
+      const { manifest } = look.manifest()
+      shared = { request, hints: hintsFor(look.checked, manifest, { module, catalogue }) }
+      proposal = await propose(look, request, sdk)
     } catch (error) {
       if (!(error instanceof Changed)) throw error
       const nothing = { request, hints: [] }
@@ -254,7 +257,7 @@ async function run(
     if (refusal !== undefined) return refused(shared, refusal, previewed, proposal.details)
     const changes = proposal.edits.map(({ file, read, after }) => ({
       file,
-      before: read.text,
+      before: read?.text ?? '',
       after,
     }))
     if (preview.fingerprint === undefined) {
@@ -266,8 +269,8 @@ async function run(
       request,
       changes: proposal.edits.map(({ file, read, after }) => ({
         file,
-        before: read.sha256,
-        after: sha256(encode(after, read)),
+        before: read?.sha256 ?? 'missing',
+        after: sha256(bytesOf(after, read)),
       })),
       toolchain: toolchainOf(look.checked.fingerprint, catalogue, sdk),
     })
@@ -284,10 +287,16 @@ async function run(
     if (how.plan !== undefined && how.plan !== planId) {
       return refused(shared, 'stale-plan', previewed, { plan: how.plan })
     }
-    for (const { file, read, after } of proposal.edits) {
-      if (!compareAndSwap(look.pathOf(file), read.sha256, encode(after, read))) {
-        return refused(shared, 'changed', previewed, { file, ...planGiven(how) })
-      }
+    const moved = writeAll(
+      proposal.edits.map(({ file, read, after }) => ({
+        file,
+        path: look.pathOf(file),
+        read,
+        bytes: bytesOf(after, read),
+      })),
+    )
+    if (moved !== undefined) {
+      return refused(shared, 'changed', previewed, { file: moved.file, ...planGiven(how) })
     }
     // The change is written by now, so a check after it that can't be shown still reports the
     // change, as not verified.
@@ -301,13 +310,15 @@ async function run(
       ...(found.findings === undefined ? {} : { verified: false as const }),
       ...shared,
       ...proposal.details,
-      hints: hintsFor(checked, readManifest(module.root, look.manifestFile)),
+      hints: hintsFor(checked, readManifest(module.root, look.manifestFile), { module, catalogue }),
       ...found,
     }
   } finally {
     compiler.close()
   }
 }
+
+const bytesOf = (text: string, read: Read | undefined) => encode(text, read ?? { bom: false })
 
 // The words a build's own check stops with when the compiler doesn't say what it read.
 const unread = "Module compiler internal error: a check didn't say what it read."
@@ -328,12 +339,12 @@ function unvouched(
 // The plan an apply was given, for a file that changed under it, as that plan is stale now too.
 const planGiven = ({ plan }: { readonly plan?: string }) => (plan === undefined ? {} : { plan })
 
-function propose(look: Look, request: Request): Promise<Proposal> {
+function propose(look: Look, request: Request, sdk: SdkBinding): Promise<Proposal> {
   switch (request.remedy) {
     case 'raise-minimum':
-      return raiseMinimum.propose(look, request)
+      return raiseMinimum.propose(look, request, sdk)
     case 'extend-module-config':
-      return moduleConfig.propose(look, request)
+      return moduleConfig.propose(look, request, sdk)
   }
 }
 

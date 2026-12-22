@@ -47,8 +47,8 @@ package struct ActionButtonItem: Identifiable, Equatable {
         guard let icon = icon(action) else { return nil }
         let state = ActionModel.state(action, row, ctx)
         return ActionButtonItem(
-            action: action, icon: icon, label: action.label(ctx.labels),
-            tip: ActionModel.buttonTip(action, state, ctx.labels), enabled: state.enabled,
+            action: action, icon: icon, label: action.label,
+            tip: ActionModel.buttonTip(action, state), enabled: state.enabled,
             hint: state.enabled ? nil : state.reason,
             warn: action == .handOver && ActionModel.handOverWarning(row))
     }

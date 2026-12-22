@@ -15,7 +15,16 @@ import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
-import { aboveBaseline, hasService, laterArgs, laterFields, lockBaseline, models } from './model.ts'
+import {
+  aboveBaseline,
+  firstUI,
+  hasService,
+  laterArgs,
+  laterFields,
+  laterUI,
+  lockBaseline,
+  models,
+} from './model.ts'
 import type { Released } from './released.ts'
 import type { Releases } from './releases.ts'
 import { framework } from './releases.ts'
@@ -92,8 +101,11 @@ export function outputs(
     }
     if (Object.keys(capability.spec.blocks).length > 0) {
       files.set(`${model}/Blocks.generated.swift`, swiftBlocks(capability.spec))
-      files.set(`${blocks}/rules.ts`, tsBlockRules(capability.spec))
-      files.set(`${blocks}/blocks.ts`, tsBlocks(capability.spec))
+      const own = baseline.ui ?? 1
+      const since = laterUI(lock, Math.min(own, firstUI(releases.baselines)))
+      const later = { since, baseline: own }
+      files.set(`${blocks}/rules.ts`, tsBlockRules(capability.spec, later))
+      files.set(`${blocks}/blocks.ts`, tsBlocks(capability.spec, later))
     }
     const above = aboveBaseline(capability, lock, baseline)
     const later = laterArgs(capability, lock, baseline)

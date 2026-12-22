@@ -71,6 +71,9 @@ export interface Catalogue {
   readonly catalogueVersion: 1
   readonly capabilities: { readonly [name: string]: CatalogueCapability }
   readonly calls: { readonly [path: string]: CatalogueCall }
+  // The revision of ui that brought each block, prop, choice and icon that came after its
+  // first, such as Card, Card.title and Badge.tone.accent. Left out while there are none.
+  readonly later?: { readonly [path: string]: number }
   readonly inventory: CatalogueInventory
   // The capability revisions every supported host of each framework has, by framework.
   readonly baselines: { readonly [framework: string]: { readonly [name: string]: number } }

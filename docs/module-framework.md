@@ -54,15 +54,16 @@ means and every sentence the build has for it, and the guides are in `modules/fr
 
 A guide says how to do something, and names a hook or a call rather than repeat what its doc says.
 It opens with a title and one short paragraph, which is what `inspect guide` lists it by, and it's
-plain ASCII, as it's printed in a terminal. The table of codes and the table of permissions in them
-are written by a tool, between markers, so change the registry or the spec and then run:
+plain ASCII, as it's printed in a terminal. The table of codes, the table of permissions and what
+the guide to older Bifrosts says of blocks are written by a tool, between markers, so change the
+registry or the spec and then run:
 
 ```sh
 pnpm --dir modules build
 node modules/framework/tools/tables.ts
 ```
 
-A test fails when either table isn't what the tool would write, as does `tables.ts --check`.
+A test fails when one of them isn't what the tool would write, as does `tables.ts --check`.
 
 ## What the build checks, in full
 

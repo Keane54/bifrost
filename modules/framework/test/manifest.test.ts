@@ -371,11 +371,11 @@ test('aNinePanelManifestIsRefused', () => {
 
 test('anIconBifrostDoesntHaveIsRefused', () => {
   for (const icon of icons) withField('panels', [panel({ icon })], null)
-  for (const icon of ['rocket', 'List', '', null, 1]) {
+  for (const icon of ['unicorn', 'List', '', null, 1]) {
     withField('panels', [panel({ icon })], 'badIcon')
   }
   // Each panel is checked in turn, so the first panel's icon comes before a later panel's id.
-  withField('panels', [panel({ icon: 'rocket' }), panel({ id: 'Bad' })], 'badIcon')
+  withField('panels', [panel({ icon: 'unicorn' }), panel({ id: 'Bad' })], 'badIcon')
 })
 
 test('anUnknownPermissionIsRefused', () => {

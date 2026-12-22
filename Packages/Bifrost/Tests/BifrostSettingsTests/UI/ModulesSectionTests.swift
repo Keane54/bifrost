@@ -60,6 +60,7 @@ private final class FakeModules {
     var jobsInAll = (used: 0, cap: 200)
     var capsInAll: [Int?] = []
     var capInAllUnsaved = false
+    var canSave = true
     var installed: [InstalledModuleRow] = []
     // How the next Install from folder… and Install from GitHub… end.
     var folderAnswer = ModuleLoad.loaded
@@ -94,7 +95,7 @@ private final class FakeModules {
             setModel: { self.models.append(Change(module: $0, value: $1)) },
             setDailyCap: { self.caps.append(Change(module: $0, value: $1)) },
             setDailyCapInAll: { self.capsInAll.append($0) }, jobsInAll: { self.jobsInAll },
-            capInAllUnsaved: { self.capInAllUnsaved },
+            capInAllUnsaved: { self.capInAllUnsaved }, canSave: { self.canSave },
             installed: { self.installed },
             installFromFolder: {
                 self.folderInstalls += 1
@@ -771,7 +772,8 @@ struct ModulesSectionTests {
     }
 
     // While the cap for all modules can't be saved, its row says so under the count, in the words
-    // a module's own row uses, and stops once it has saved.
+    // a module's own row uses, and stops once it has saved. When nothing can be saved for as long
+    // as Bifrost runs, it doesn't say that Bifrost is still trying.
     @Test func theCapForAllModulesSaysWhenItIsntSaved() async throws {
         let p = try await SettingsParts()
         let fake = FakeModules()
@@ -790,6 +792,12 @@ struct ModulesSectionTests {
         fake.capInAllUnsaved = false
         await shown.wait { !shown.shows(warning) }
         #expect(shown.shows("3 of 20 used today"))
+        fake.capInAllUnsaved = true
+        fake.canSave = false
+        let section = ModulesSection(model: p.model)
+        #expect(
+            section.capInAllWarning
+                == "Bifrost couldn't save this change, so it may be undone after a restart.")
     }
 
     // A build with no host it can run shows why in place of the later text: a Bifrost Dev build

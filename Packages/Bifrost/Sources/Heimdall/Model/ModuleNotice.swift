@@ -19,6 +19,8 @@ package enum ModuleNotice: Equatable, Sendable {
     // A panel of a module that's neither installed nor loaded, or a dev module's while Developer
     // mode is off.
     case notLoaded
+    // A panel in a copy of Bifrost that runs no modules at all, with the reason Settings gives.
+    case noHost(String)
     case folderGone
     // An installed module's files aren't the ones its record pins, so it never ran, and only
     // installing it again puts that right.
@@ -50,6 +52,7 @@ package enum ModuleNotice: Equatable, Sendable {
         case .unsafe: "Bifrost couldn't start this module safely, so it didn't run it."
         case .notLoaded:
             "This module isn't installed or loaded. Add it again from Settings > Modules."
+        case .noHost(let reason): reason
         // Settings shows the same texts on the module's row, so each is kept in one place.
         case .folderGone: LoadRefusal.folderGone.text
         case .filesChanged: LoadRefusal.filesChanged.text
@@ -61,7 +64,9 @@ package enum ModuleNotice: Equatable, Sendable {
     package var action: NoticeAction? {
         switch self {
         case .paused, .pausedOnUnknown: .resume
-        case .stoppedAgain, .stoppedOnUnknown, .notLoaded, .filesChanged, .needsNewerBifrost: nil
+        case .stoppedAgain, .stoppedOnUnknown, .notLoaded, .noHost, .filesChanged,
+            .needsNewerBifrost:
+            nil
         case .crashed, .overMemory, .hung, .codeChanged, .couldntStart, .unsafe, .folderGone,
             .sampleDataInvalid:
             .reload

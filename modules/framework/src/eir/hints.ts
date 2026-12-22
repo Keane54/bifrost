@@ -2,10 +2,13 @@
 // needing a permission guarantees the revision that brought it and an optional one doesn't, and
 // which requires entries set none, as the baseline or a permission already guarantees as much. Each
 // comes from the compiler's own results, its minimums, their sources and permissions, and its
-// redundant entries, and none of them is a change Eir would make on its own.
-import type { MinimumSource, Provenance } from '../build/compiler/index.ts'
+// redundant entries. The last is an editor's types that don't go with the module's minimum of ui
+// (editor-types.ts), which the compiler never reads. None of them is a change Eir would make on its
+// own.
+import type { Catalogue, MinimumSource, ModuleInput, Provenance } from '../build/compiler/index.ts'
 import type { Manifest } from '../build/manifest.ts'
 import { byCodePoint } from '../build/manifest.ts'
+import { editorTypesDiffer } from './editor-types.ts'
 
 export type Hint =
   | {
@@ -21,6 +24,13 @@ export type Hint =
       readonly revision: number
       readonly minimum: number
       readonly source: MinimumSource
+    }
+  | {
+      readonly hint: 'editor-types'
+      readonly capability: string
+      // The file, and the revision to give fix --require to bring it up to date.
+      readonly file: string
+      readonly revision: number
     }
 
 // A minimum a permission set, for each capability one did, by name in code point order.
@@ -45,6 +55,24 @@ export function redundantHints(checked: Provenance, manifest: Manifest): Hint[] 
   })
 }
 
-export function hintsFor(checked: Provenance, manifest: Manifest): Hint[] {
-  return [...permissionHints(checked), ...redundantHints(checked, manifest)]
+// The editor's types, when they say more or less than the module's minimum of ui.
+export function editorHints(
+  { minimums }: Provenance,
+  { module, catalogue }: { readonly module: ModuleInput; readonly catalogue: Catalogue },
+): Hint[] {
+  const differ = editorTypesDiffer(module.root, module.entry, catalogue, minimums.ui)
+  return differ === undefined ? [] : [{ hint: 'editor-types', capability: 'ui', ...differ }]
+}
+
+// Every hint, with the editor's types among them when it's told where the module is.
+export function hintsFor(
+  checked: Provenance,
+  manifest: Manifest,
+  at?: { readonly module: ModuleInput; readonly catalogue: Catalogue },
+): Hint[] {
+  return [
+    ...permissionHints(checked),
+    ...redundantHints(checked, manifest),
+    ...(at === undefined ? [] : editorHints(checked, at)),
+  ]
 }

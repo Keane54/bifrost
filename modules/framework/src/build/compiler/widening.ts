@@ -46,6 +46,9 @@ export interface Leak {
   // Set on a global that certainly isn't there as the code runs, whether or not the runtime's
   // table has it: see the leaks in adapter.ts.
   readonly absent?: true
+  // Set in its place when the module imports packages for nothing but what they do, as one of them
+  // could be setting the global: each import as it's written, once.
+  readonly imports?: readonly string[]
 }
 
 // The names of the globals, and of the ones among them with a value, which tell a member's

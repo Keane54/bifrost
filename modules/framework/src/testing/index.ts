@@ -31,7 +31,7 @@ import type { SignalName } from '../client/signals.ts'
 import type { Op } from '../renderer/tree.ts'
 import { channelOf, readCall } from './call-args.ts'
 import { checkedAnswer, checkRefusal } from './check-answer.ts'
-import { BatchChecker } from './check-batch.ts'
+import { BatchChecker, undefinedBlock } from './check-batch.ts'
 import {
   datePrelude,
   losePatience,
@@ -279,7 +279,10 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   // Why that Bifrost wouldn't start the module, when it wouldn't.
   const unstarted = whyNotStarted(options.manifest, permissions, inventory, host)
   const about = answerHost(inventory, host)
-  const checker = new BatchChecker(panels, about.limits)
+  // A Bifrost that draws a module at all has the first blocks, whatever its inventory says of them,
+  // and a module's own client takes it the same way.
+  const ui = about.revision('ui') ?? 1
+  const checker = new BatchChecker(panels, about.limits, ui)
   const batches: Op[][] = []
   // The batches Heimdall took, which are what it shows.
   const taken: Op[][] = []
@@ -303,7 +306,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
 
   const log = (text: string) => {
     if (ended) return
-    logs.push(text)
+    logs.push(text.startsWith('Uncaught ') ? text + undefinedBlock(text, ui) : text)
     activity += 1
   }
   // The host's own handler, the prelude and the renderer all start one the same way.

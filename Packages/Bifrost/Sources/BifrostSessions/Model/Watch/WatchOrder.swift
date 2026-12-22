@@ -2,7 +2,6 @@
 // in watch order, the place of a drop, the move and cancel rules, and the text of an empty
 // Watchlist. The rules are pure. The colour of Add to watchlist with no colour choice is
 // RunPlan.defaultWatchColour.
-import BifrostFoundation
 
 package enum WatchOrder {
     // The watched rows, in watch order.
@@ -42,9 +41,8 @@ package enum WatchOrder {
         !cancelled && isMove(order, dragged: dragged, before: before)
     }
 
-    // The text of an empty Watchlist. It names the menu item with the label of the label set.
-    package static func emptyText(_ labels: LabelSet) -> String {
+    // The text of an empty Watchlist. It names the menu item by its label.
+    package static let emptyText =
         "Nothing on your watchlist yet. Right-click a session and choose "
-            + "\(ActionID.watchAdd.label(labels))."
-    }
+        + "\(ActionID.watchAdd.label)."
 }

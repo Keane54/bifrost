@@ -76,11 +76,8 @@ struct WatchOrderTests {
 
     @Test func theEmptyTextNamesTheMenuItem() {
         #expect(
-            WatchOrder.emptyText(.plain)
+            WatchOrder.emptyText
                 == "Nothing on your watchlist yet. Right-click a session and choose Add to "
                 + "watchlist.")
-        #expect(
-            WatchOrder.emptyText(.space)
-                == "Nothing on your watchlist yet. Right-click a session and choose Track.")
     }
 }

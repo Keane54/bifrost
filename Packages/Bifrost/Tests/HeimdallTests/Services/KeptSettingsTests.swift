@@ -37,12 +37,12 @@ private struct Launches {
 
     var support: URL { folder.url }
 
-    func launch(_ saves: FailingSaves? = nil) async -> HeimdallCore {
+    func launch(_ saves: FailingSaves? = nil, steps: WriteSteps = .system) async -> HeimdallCore {
         let core = HeimdallCore(
             supportFolder: support,
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: links.links, clock: ManualClock(), storeLog: Recorder<StoreEvent>(),
-            steps: saves?.steps ?? .system, log: { [log] in log.record($0) })
+            steps: saves?.steps ?? steps, log: { [log] in log.record($0) })
         made.record(core)
         let demo = demo
         core.listed = { $0 == demo.id ? demo : nil }
@@ -364,7 +364,9 @@ struct KeptSettingsTests {
 
     // The same with a stamp that can't be deleted either. This launch can't tell what the file has,
     // so it knows of nothing that was taken, but the old answer would be back after a restart, and
-    // the row and the Event log say so from the answer on. The quit tries the delete once more.
+    // the row and the Event log say so from the answer on. There's no save to try again, so neither
+    // says that Bifrost is still trying, nor does the core of the cap for all modules. The quit
+    // tries the delete once more.
     @Test func anAnswerWhoseOldStampWontGoSaysSo() async throws {
         let launches = try Launches(asks: [PermissionCase.entry("slack-read")])
         defer { launches.remove() }
@@ -388,17 +390,63 @@ struct KeptSettingsTests {
         let second = await launches.launch()
         second.allow(launches.demo)
         second.setChannels(generalOnly, module: "demo")
-        #expect(second.taken("demo") == .init(state: .stuck, permissions: [.slackRead]))
+        #expect(second.taken("demo") == .init(state: .stuckUntilQuit, permissions: [.slackRead]))
         #expect(
             launches.log.values.filter { $0.contains("couldn't save") } == [
-                "demo: Bifrost couldn't save a change that lets this module do less, so it may be "
-                    + "undone after a restart. Bifrost is still trying."
+                "demo: Bifrost couldn't save a change to what this module may do, so it may be "
+                    + "undone after a restart."
             ])
+        second.setDailyCapInAll(3)
+        #expect(second.capInAllUnsaved() && !second.canSave)
+        #expect(first.canSave)
         try setMode(0o700, stamps)
         await launches.quit(second)
-        #expect(second.taken("demo")?.state == .unsaved)
+        #expect(second.taken("demo")?.state == .untilQuit)
 
         try setMode(0o600, file)
+        let third = await launches.launch()
+        #expect(third.record("demo").grants.allowed.isEmpty)
+        #expect(third.channels(of: "demo").isEmpty)
+    }
+
+    // Nothing is saved over a file that can't be read. A change holds while Bifrost runs, the
+    // Event log says it ends there rather than that Bifrost is trying, and the module asks again
+    // after it.
+    @Test func aChangeNothingCanSaveHoldsUntilTheQuit() async throws {
+        let launches = try Launches(asks: [PermissionCase.entry("slack-read")])
+        defer { launches.remove() }
+        let first = await launches.launch()
+        first.allow(launches.demo)
+        first.setChannels(both, module: "demo")
+        await launches.quit(first)
+
+        let file = StoreText.url(StoreText.grants, in: launches.support)
+        let setMode = { (mode: Int) in
+            try FileManager.default.setAttributes(
+                [.posixPermissions: mode], ofItemAtPath: path(file))
+        }
+        try setMode(0)
+        defer { try? setMode(0o600) }
+        let second = await launches.launch()
+        second.allow(launches.demo)
+        second.setChannels(both, module: "demo")
+        await second.waitForWrites()
+        #expect(second.taken("demo") == nil)
+        second.setChannels(generalOnly, module: "demo")
+        #expect(
+            await waitUntil {
+                second.taken("demo") == .init(state: .untilQuit, permissions: [.slackRead])
+            })
+        #expect(second.channels(of: "demo") == generalOnly)
+        await launches.quit(second)
+        #expect(
+            launches.log.values.filter { $0.contains(" save ") || $0.contains(" saved ") } == [
+                "demo: Bifrost can't save what this module may do, so this change applies until "
+                    + "Bifrost quits, and then the module asks again."
+            ])
+
+        // The next launch can read the file, which still has both channels.
+        try setMode(0o600)
         let third = await launches.launch()
         #expect(third.record("demo").grants.allowed.isEmpty)
         #expect(third.channels(of: "demo").isEmpty)
@@ -558,7 +606,9 @@ struct KeptSettingsTests {
         disk.gate.open()
         try #require(
             await waitUntil {
-                store.taken["demo"] == .init(state: .stuck, permissions: [.slackRead])
+                store.taken["demo"]
+                    == .init(
+                        state: readable ? .stuck : .stuckUntilQuit, permissions: [.slackRead])
             })
         disk.failSyncs(false)
         let quit = Task { await store.retryNow() }
@@ -568,7 +618,7 @@ struct KeptSettingsTests {
         disk.gate.open()
         await ended(quit)
         #expect(disk.tries == 2)
-        #expect(store.taken["demo"]?.state == .unsaved)
+        #expect(store.taken["demo"]?.state == (readable ? .unsaved : .untilQuit))
         #expect(try !isStamped(folder.url))
     }
 
@@ -594,6 +644,55 @@ struct KeptSettingsTests {
         #expect(await waitUntil { store.taken["notes"]?.state == .stuck })
         #expect(store.taken["demo"]?.state == .unsaved)
         #expect(disk.tries == 2)
+    }
+
+    // A quit waits for the disk to keep the last stamp's delete, and a switch turned off in that
+    // time has a save of its own, which the quit waits for too.
+    @Test func aSwitchTurnedOffLateInAQuitIsSavedBeforeItEnds() async throws {
+        let launches = try Launches(
+            asks: [PermissionCase.entry("notify"), PermissionCase.entry("read-usage")])
+        defer { launches.remove() }
+        let first = await launches.launch()
+        first.allow(launches.demo)
+        await launches.quit(first)
+
+        let disk = StampDisk()
+        let writes = WriteGate()
+        defer {
+            disk.gate.openAll()
+            writes.openAll()
+        }
+        disk.saves.letThrough()
+        disk.failSyncs(false)
+        var steps = disk.steps
+        steps.sync = writes.steps.sync
+        let second = await launches.launch(steps: steps)
+        writes.open()
+        second.setPermission(.notify, on: false, module: "demo")
+        await disk.gate.waitUntilHolding()
+        #expect(await waitUntil { second.taken("demo") == nil })
+        let quit = Task { await launches.quit(second) }
+        #expect(await goesOn(quit, for: .milliseconds(100)))
+
+        second.setPermission(.readUsage, on: false, module: "demo")
+        await writes.waitUntilWriting()
+        disk.gate.openAll()
+        #expect(await goesOn(quit, for: .milliseconds(200)))
+        writes.openAll()
+        await ended(quit)
+        #expect(second.taken("demo") == nil)
+        #expect(await reopened(launches.support).record("demo").grants.allowed.isEmpty)
+    }
+
+    // True when the task hasn't ended by the limit. A signal that ran out stays that way, so each
+    // look has its own.
+    private func goesOn(_ task: Task<Void, Never>, for limit: Duration) async -> Bool {
+        let over = TestSignal()
+        Task {
+            await task.value
+            over.send()
+        }
+        return await !over.value(within: limit)
     }
 
     // demo with slack-read allowed and both channels, saved and stamped.

@@ -49,7 +49,7 @@ private func editRefusal(_ patch: JSONValue, old: JSONValue? = nil) -> KeyEditRe
 @Suite("the key editor")
 struct KeyEditorTests {
     @Test func theGroupsAreInOrderWithTheDictationGroupLast() {
-        let groups = KeyEditor.groups(KeyChanges(), .plain)
+        let groups = KeyEditor.groups(KeyChanges())
         #expect(groups.map(\.group) == [.always, .single, .hold, .dictation])
         #expect(groups.map(\.rows.count) == [49, 24, 10, 1])
         #expect(groups.map(\.title) == SlotGroup.allCases.map(\.title))
@@ -68,21 +68,21 @@ struct KeyEditorTests {
 
     // A changed slot is marked, and Off shows as no key. Only the changed slot is marked.
     @Test func aChangedRowIsMarkedAndOffIsNoKey() {
-        let rows = KeyEditor.groups(keyChanges(["copy-id:key": nil]), .plain).flatMap(\.rows)
+        let rows = KeyEditor.groups(keyChanges(["copy-id:key": nil])).flatMap(\.rows)
         let row = rows.first { $0.slot == keySlot("copy-id:key") }
         #expect(row?.binding == .off)
         #expect(row?.changed == true)
         #expect(rows.filter(\.changed).count == 1)
-        let off = KeyEditor.groups(keyChanges(["dictation:hold": nil]), .plain)
+        let off = KeyEditor.groups(keyChanges(["dictation:hold": nil]))
         #expect(off.last?.rows.first?.binding == .off)
     }
 
-    @Test func aRowShowsTheChangedKeyAndTheLabelOfTheLabelSet() {
-        let rows = KeyEditor.groups(keyChanges(["open:mod": "Mod+K"]), .space).flatMap(\.rows)
+    @Test func aRowShowsTheChangedKey() {
+        let rows = KeyEditor.groups(keyChanges(["open:mod": "Mod+K"])).flatMap(\.rows)
         let open = rows.first { $0.slot == keySlot("open:mod") }
         #expect(open?.binding == .chord(chord("Mod+K")))
         #expect(open?.changed == true)
-        #expect(rows.first { $0.slot == keySlot("take-control:mod") }?.label == "Commandeer")
+        #expect(rows.first { $0.slot == keySlot("take-control:mod") }?.label == "Take control")
     }
 
     // The key list shows a key as the macOS menus do: the modifier symbols in the order Control,
@@ -197,8 +197,7 @@ struct KeyEditorTests {
         }
     }
 
-    // Each refusal has a friendly text. A conflict names the other action in the label set of
-    // the user.
+    // Each refusal has a friendly text. A conflict names the other action.
     @Test func eachRefusalHasItsText() {
         let texts: [(RecordRefusal, String)] = [
             (.cannotRead, "Bifrost can't use this key. Try another one."),
@@ -209,10 +208,8 @@ struct KeyEditorTests {
                 "Take control already uses this key."),
         ]
         for (refusal, text) in texts {
-            #expect(refusal.message(labels: .plain) == text)
+            #expect(refusal.message == text)
         }
-        let conflict = RecordRefusal.binding(.conflict(with: keySlot("take-control:mod")))
-        #expect(conflict.message(labels: .space) == "Commandeer already uses this key.")
         let editTexts: [(KeyEditRefusal, String)] = [
             (.notAnObject, "Bifrost can't use that value for keys."),
             (.unknownSlot("nope:mod"), "Bifrost has no shortcut called \"nope:mod\"."),

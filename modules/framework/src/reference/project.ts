@@ -32,6 +32,8 @@ export type Check = (root: string) => Promise<Checked>
 interface Hint {
   readonly hint: string
   readonly capability: string
+  readonly file?: string
+  readonly revision?: number
 }
 export type Hints = (facts: Provenance, manifest: Manifest) => readonly Hint[]
 
@@ -136,11 +138,20 @@ function declared(
         : `${by} already needs ${covers}`
     return [`${capability} in requires, as ${why}`]
   })
+  const behind = hints.flatMap(({ hint, capability, file, revision }) =>
+    hint === 'editor-types' && revision !== undefined
+      ? [
+          `${file} doesn't match ${manifestName}, so your editor and pnpm typecheck may be ` +
+            `wrong. Run ${command} fix --require ${capability}@${revision} --apply.`,
+        ]
+      : [],
+  )
   return [
     ['Panels', listed(manifest.panels.map(({ id }) => id))],
     ['Permissions', asked.length === 0 ? 'none' : asked],
     ['Runs on', above.length === 0 ? 'every Bifrost that runs modules' : above],
     ...(idle.length === 0 ? [] : [['Can go', idle] as const]),
+    ...(behind.length === 0 ? [] : [['Editor', behind] as const]),
   ]
 }
 

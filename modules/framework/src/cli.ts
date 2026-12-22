@@ -207,7 +207,11 @@ async function answerTo(
   }
   const { buildCheck, project } = await import('./reference/project.ts')
   const { hintsFor } = await import('./eir/hints.ts')
-  return project(root, knowledge, { hintsFor, check: asked.check ? buildCheck : undefined })
+  const at = { module: { root }, catalogue: knowledge.catalogue }
+  return project(root, knowledge, {
+    hintsFor: (facts, manifest) => hintsFor(facts, manifest, at),
+    check: asked.check ? buildCheck : undefined,
+  })
 }
 
 // What analyze found: the size and the estimates on stdout, with what the bundler said on stderr as

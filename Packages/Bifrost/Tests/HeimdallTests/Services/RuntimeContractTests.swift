@@ -27,16 +27,16 @@ import Testing
 // than failing: move it to floorLimited in module-runtime.ts with the first macOS that has it,
 // update the guide's compatibility reference and run node test/runtime-contract.ts.
 //
-// What a run proves depends on the macOS it runs on, so it prints the version. On a later point
-// release of macOS 26, as a developer's Mac and CI's macos-26 image usually have, it proves the
-// declared surface is there, nothing a module never has is, and each later API is there once its
-// macOS is. It can't show that macOS 26.0 lacks those later APIs, which is what the module config
-// assumes, and only a run on 26.0 itself can, where every floor-limited API must be missing. That
-// run is this test on its own: scripts/build-module-host.sh, then swift test with
-// BIFROST_TEST_MODULE_HOST naming the host it built, --disable-sandbox and --filter
-// RuntimeContractRealHostTests, or scripts/module-host-check/old-clients.sh for every real-host
-// suite. The Xcode CI pins needs a later macOS than 26.0, so the 26.0 machine needs a toolchain
-// that runs there and builds this package, which has to be checked first.
+// What a run proves depends on the macOS it runs on, so it prints the version. On a later macOS
+// than 26.0, as a developer's Mac and CI's xcode-27 image have, it proves the declared surface is
+// there, nothing a module never has is, and each later API is there once its macOS is. It can't
+// show that macOS 26.0 lacks those later APIs, which is what the module config assumes, and only a
+// run on 26.0 itself can, where every floor-limited API must be missing. That run is this test on
+// its own: scripts/build-module-host.sh, then swift test with BIFROST_TEST_MODULE_HOST naming the
+// host it built, --disable-sandbox and --filter RuntimeContractRealHostTests, or
+// scripts/module-host-check/old-clients.sh for every real-host suite. The Xcode CI pins needs a
+// later macOS than 26.0, so the 26.0 machine needs a toolchain that runs there and builds this
+// package, which has to be checked first.
 
 // What contract.json says the probe has to find, row by row in the probe's order.
 private struct RuntimeContract: Decodable {

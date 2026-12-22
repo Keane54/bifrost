@@ -58,7 +58,6 @@ public enum SettingsRefusal: Error, Sendable, Equatable {
 public struct Settings: Sendable, Equatable {
     // Read the account usage with the Claude Code login.
     package var accountUsage = false
-    package var labels = LabelSet.plain
     // nil means the first installed app of TerminalAppID (D14).
     package var terminalApp: TerminalAppID?
     // nil means VS Code, else Zed, else the first terminal app.
@@ -137,7 +136,7 @@ public struct Settings: Sendable, Equatable {
 extension Settings: Codable {
     // The top-level keys of settings.json: "version" and the name of each field.
     public enum Key: String, CodingKey, Sendable {
-        case version, accountUsage, labels, terminalApp, projectApp, escalationMinutes, rowFlash
+        case version, accountUsage, terminalApp, projectApp, escalationMinutes, rowFlash
         case notifications, redBoxSound, startAtLogin, pollSeconds, snapDistance
         case panelTransparency, interfaceScale, animatedBackground, autoUpdate, slashCommands
         case reviewsWatch, reviewsAutoFix, reviewsResolveConflicts, reviewsFixCI
@@ -158,7 +157,6 @@ extension Settings: Codable {
         var container = encoder.container(keyedBy: Key.self)
         try container.encode(1, forKey: .version)
         try container.encode(accountUsage, forKey: .accountUsage)
-        try container.encode(labels, forKey: .labels)
         try container.encode(terminalApp, forKey: .terminalApp)
         try container.encode(projectApp, forKey: .projectApp)
         try container.encode(escalationMinutes, forKey: .escalationMinutes)
@@ -239,7 +237,6 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
             return
         }
         fields.read(.accountUsage, \.accountUsage)
-        fields.read(.labels, \.labels)
         fields.read(.terminalApp, \.terminalApp)
         fields.read(.projectApp, \.projectApp)
         fields.read(

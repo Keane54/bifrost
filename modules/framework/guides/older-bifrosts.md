@@ -43,6 +43,13 @@ A script or an agent can apply exactly what it previewed: `--dry-run --json` giv
 `--apply --plan <planId>` refuses if anything it rests on has changed since. A build never changes
 the manifest.
 
+## Blocks, and what goes on them
+
+<!-- blocks -->
+Blocks work the same way, and every block, prop, choice and icon so far is on every
+Bifrost with modules. When one comes later, the build says so and what to write.
+<!-- /blocks -->
+
 ## withOptions, for a later option on a call
 
 An option that came after its call isn't in the call's type, so ask for it. `withOptions` gives back

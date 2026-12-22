@@ -85,7 +85,7 @@ struct WindowKeyFilterTests {
                 let event = USKeyboard.keyEvent(
                     down: down, id: id, mods: mods, isRepeat: isRepeat, window: window)
             else { return }
-            window.sendEvent(event)
+            UITestApp.send(event, to: window)
         }
 
         func add<V: NSView>(_ view: V) -> V {
@@ -316,7 +316,7 @@ struct WindowKeyFilterTests {
         let repeated = try #require(
             USKeyboard.keyEvent(
                 down: true, id: "Escape", mods: [], isRepeat: true, window: p.window))
-        p.window.sendEvent(repeated)
+        UITestApp.send(repeated, to: p.window)
         #expect(p.window.cancelOperations == 1)
     }
 
@@ -367,7 +367,7 @@ struct WindowKeyFilterTests {
                     let event = USKeyboard.keyEvent(
                         down: down, id: id, mods: mods, isRepeat: false, window: p.window)
                 else { continue }
-                p.window.sendEvent(event)
+                UITestApp.send(event, to: p.window)
             }
         }
         #expect(p.window.makeFirstResponder(tab))

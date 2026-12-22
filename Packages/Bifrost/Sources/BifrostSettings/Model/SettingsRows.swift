@@ -5,7 +5,6 @@
 // The rows of Settings > General, in the order of the rows in the section. The raw value is the
 // label of the row.
 package enum GeneralRow: String, Sendable, CaseIterable {
-    case labels = "Labels"
     case terminalApp = "Terminal app"
     case projectApp = #"Default app for "Open project""#
     case escalation = "Escalation time"

@@ -322,8 +322,9 @@ package_tests() {
 
 # Runs one group of the package's tests on the build that's there. The first argument is the
 # group's name and the rest choose its tests. It fails only when the groups after it shouldn't run.
-# A group only passes with the line Swift Testing ends a run with, as the test process can leave
-# part way with exit 0, which happened once with 207 tests still going.
+# Since Xcode 27 each test target in a group is a run of its own, and a group only passes when
+# every run that started has the line Swift Testing ends a good one with, as a test process can
+# leave part way with exit 0, which happened once with 207 tests still going.
 test_group() {
     group=$1
     shift
@@ -333,8 +334,10 @@ test_group() {
     group_status=$?
     cat "$group_log"
     if [ "$group_status" -eq 0 ]; then
-        grep -q 'Test run with [0-9]* tests.* passed after' "$group_log" && return
-        echo "test group $group stopped before its run ended"
+        runs=$(LC_ALL=C grep -c 'Test run started' "$group_log")
+        passed=$(LC_ALL=C grep -c 'Test run with [0-9]* tests* .*passed after' "$group_log")
+        [ "$runs" -gt 0 ] && [ "$runs" -eq "$passed" ] && return
+        echo "test group $group: only $passed of its $runs runs got to the end"
     fi
     failed_groups="$failed_groups $group"
     [ "$keep_going" = yes ]

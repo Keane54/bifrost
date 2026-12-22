@@ -4,7 +4,6 @@
 // setting, the icons of the terminal apps, and the Open and row menu actions that the action
 // runner links (ActionRunner.attach).
 import AppKit
-import BifrostFoundation
 import BifrostLayout
 import BifrostSessions
 
@@ -12,23 +11,18 @@ import BifrostSessions
 package final class WatchlistPanels: PanelBodiesPart {
     private let model: OverviewModel
     private let registry: () -> RegistryService?
-    private let labels: () -> LabelSet
     private let look: PanelLook
     private let filter: () -> WindowKeyFilter?
     private var body: WatchlistPanel?
 
-    // registry gives the registry of a move, or nil before the start of the services made it.
-    // labels gives the label set of the settings, for the empty text; it can read observed
-    // values, so the text follows a change. The window makes the key filter after the parts, so
-    // the body reads it at each click.
+    // registry gives the registry of a move, or nil before the start of the services made it. The
+    // window makes the key filter after the parts, so the body reads it at each click.
     package init(
-        model: OverviewModel, registry: @escaping () -> RegistryService?,
-        labels: @escaping () -> LabelSet, look: PanelLook,
+        model: OverviewModel, registry: @escaping () -> RegistryService?, look: PanelLook,
         filter: @escaping () -> WindowKeyFilter?
     ) {
         self.model = model
         self.registry = registry
-        self.labels = labels
         self.look = look
         self.filter = filter
     }
@@ -36,8 +30,7 @@ package final class WatchlistPanels: PanelBodiesPart {
     package func body(for panel: PanelID) -> NSView? {
         guard panel == .watchlist else { return nil }
         if let body { return body }
-        let body = WatchlistPanel(
-            model: model, registry: registry, labels: labels, look: look, filter: filter)
+        let body = WatchlistPanel(model: model, registry: registry, look: look, filter: filter)
         self.body = body
         return body
     }
