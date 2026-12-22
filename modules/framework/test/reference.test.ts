@@ -197,7 +197,8 @@ test('itsTheSameEveryTimeAndPlainAscii', () => {
 // source, the CLI among it, nor the scaffold, the generator or the host check.
 test('onlyTheBuildRunsTheTool', () => {
   const { scripts } = JSON.parse(readFileSync(join(framework, 'package.json'), 'utf8'))
-  assert.match(scripts.build, /&& node tools\/reference\.ts$/)
+  assert.match(scripts.build, /&& pnpm reference$/)
+  assert.equal(scripts.reference, 'node tools/reference.ts')
   const files = ['framework/src', 'create-module', 'protocol', 'host-check', 'scripts'].flatMap(
     folder =>
       readdirSync(join(modules, folder), { recursive: true })
