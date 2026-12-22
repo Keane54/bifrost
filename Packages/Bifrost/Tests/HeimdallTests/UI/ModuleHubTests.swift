@@ -631,7 +631,7 @@ struct ModuleHubTests {
         #expect(refusal?.text == "Incompatible with this version of Bifrost.")
         #expect(try rig.core.desk.current == nil)
         #expect(hub.modules.isEmpty && !rig.saved("ideas"))
-        let line = "ideas 1.0.0 incompatible. Requires slack@2 (available: 1)."
+        let line = "ideas 1.0.0 incompatible. \(needsLaterSlack)"
         #expect(rig.log.values.filter { $0 == line }.count == 1)
 
         let folder = try rig.moduleFolder("ideas", code: "draw()")
@@ -651,7 +651,7 @@ struct ModuleHubTests {
         let next = rig.anotherHub(inventory: laterInventory)
         defer { next.stopAll() }
         #expect(await next.reload("ideas") == nil)
-        #expect(next.entry("ideas")?.manifest.requires == ["slack": 2])
+        #expect(next.entry("ideas")?.manifest.requires == ["slack": slackLater])
     }
 
     // Review Focus 3: a module whose folder moved or went says so, with Reload, and so does its

@@ -62,7 +62,7 @@ struct ManifestReadingTests {
             return
         }
         #expect(later.id == "notes" && later.version.text == "2.0.0")
-        #expect(later.requires == ["slack": 2] && later.codeSha256 == nil)
+        #expect(later.requires == ["slack": slackLater] && later.codeSha256 == nil)
         #expect(later.requiredUnknown == ["calendar-read"])
         #expect(later.first == .unknownKey("theme"))
     }

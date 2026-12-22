@@ -82,7 +82,7 @@ struct DevModuleStoreTests {
         var later = devModule("ideas")
         later.manifest = ModuleManifest(
             id: "ideas", name: "Ideas", framework: 1,
-            panels: [ModulePanel(id: "main", title: "Ideas")], requires: ["slack": 2])
+            panels: [ModulePanel(id: "main", title: "Ideas")], requires: ["slack": slackLater])
         #expect(HostInventory.current.incompatibility(of: later.manifest) != nil)
         let store = await openStore(support)
         await ended(store.replace([later]))

@@ -122,7 +122,7 @@ struct ModuleHubInstalledTests {
         #expect(notice?.text == "Incompatible with this version of Bifrost.")
         #expect(notice?.action == nil)
         #expect(older.problem(of: "demo") == .needsNewerBifrost(incompatibility))
-        #expect(rig.log.values.last == "demo 1.2.0 incompatible. Requires slack@2 (available: 1).")
+        #expect(rig.log.values.last == "demo 1.2.0 incompatible. \(needsLaterSlack)")
         #expect(older.sessions["demo"]?.runtime == nil && !rig.fake.started)
         older.stopAll()
 

@@ -79,16 +79,17 @@ struct DevFolderTests {
     @Test func aRequirementThisBuildCantMeetIsRefused() async throws {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
-        let manifest = String(goodManifest.dropLast()) + #","requires":{"slack":2}}"#
+        let manifest = String(goodManifest.dropLast()) + #","requires":\#(laterRequires)}"#
         let folder = try moduleFolder("ideas", in: parent, manifest: manifest)
         guard case .failure(.needsNewerBifrost(let incompatibility)) = await load(folder) else {
             Issue.record("The load wasn't refused for its requires")
             return
         }
         #expect(incompatibility.id == "ideas" && incompatibility.version.text == "1.0.0")
-        #expect(incompatibility.unmet == [UnmetRequirement(capability: "slack", needs: 2, has: 1)])
+        let slack = UnmetRequirement(capability: "slack", needs: slackLater, has: slackNow)
+        #expect(incompatibility.unmet == [slack])
         let later = await DevFolder.load(folder, limits: .standard, inventory: laterInventory)
-        #expect((try? later.get())?.manifest.requires == ["slack": 2])
+        #expect((try? later.get())?.manifest.requires == ["slack": slackLater])
         // A broken pair says what's broken first.
         let wrong = String(manifest.dropLast()) + #","codeSha256":""#
             + String(repeating: "0", count: 64) + #""}"#

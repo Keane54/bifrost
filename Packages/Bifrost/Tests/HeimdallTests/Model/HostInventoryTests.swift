@@ -5,10 +5,15 @@ import Testing
 
 @testable import Heimdall
 
-// This build's inventory with Slack at revision 2, which plays a later Bifrost than this one, and
-// a requires that only that later one meets.
-let laterInventory = HostInventory.current.with("slack", at: 2)
-let laterRequires = #"{"slack":2}"#
+// This build's Slack revision and the one after it, which has yet to come.
+let slackNow = HostInventory.current.capabilities["slack"]?.revision ?? 0
+let slackLater = slackNow + 1
+
+// This build's inventory with Slack at the later revision, which plays a later Bifrost than this
+// one, a requires that only that later one meets, and what the Event log says it needs on this one.
+let laterInventory = HostInventory.current.with("slack", at: slackLater)
+let laterRequires = #"{"slack":\#(slackLater)}"#
+let needsLaterSlack = "Requires slack@\(slackLater) (available: \(slackNow))."
 
 extension HostInventory {
     // The same inventory with the capability at another revision.

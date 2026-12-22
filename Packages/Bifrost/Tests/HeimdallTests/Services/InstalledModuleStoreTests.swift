@@ -164,7 +164,7 @@ struct InstalledModuleStoreTests {
         await ended(store.replace([later]))
         let reopened = await openInstalledStore(support)
         #expect(reopened.modules == [later])
-        #expect(reopened.modules.first?.manifest.requires == ["slack": 2])
+        #expect(reopened.modules.first?.manifest.requires == ["slack": slackLater])
     }
 
     // A hand-edited record can't point a start at a folder outside Modules/installed/<id>/, or

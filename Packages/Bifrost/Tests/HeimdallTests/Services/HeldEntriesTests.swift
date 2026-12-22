@@ -35,7 +35,7 @@ struct HeldEntriesTests {
                 .setting(["source"], to: ["kind": "registry", "name": "notes"]),
             try StoreText.json(try installed("maps"))
                 .setting(["manifest", "theme"], to: "dark")
-                .setting(["manifest", "requires"], to: ["slack": 2]),
+                .setting(["manifest", "requires"], to: ["slack": .number(Double(slackLater))]),
             trail.setting(["previous"], to: ["folder": "0123456789abcdef", "form": 2]),
         ]
     }
@@ -76,7 +76,7 @@ struct HeldEntriesTests {
             Issue.record("The entry with an unmet requirement isn't incompatible")
             return
         }
-        #expect(found.logLine == "maps 1.2.0 incompatible. Requires slack@2 (available: 1).")
+        #expect(found.logLine == "maps 1.2.0 incompatible. \(needsLaterSlack)")
         #expect(await store.save(store.modules).value)
         #expect(
             try Data(contentsOf: StoreText.url(StoreText.installed, in: support)) == before)
@@ -116,7 +116,7 @@ struct HeldEntriesTests {
             .setting(["manifest", "panels"], to: panels)
         let notes = try StoreText.json(try installed("notes"))
             .setting(["manifest", "panels"], to: panels)
-            .setting(["manifest", "requires"], to: ["slack": 2])
+            .setting(["manifest", "requires"], to: ["slack": .number(Double(slackLater))])
         try StoreText.write(
             ["version": 1, "modules": [maps, notes]], as: StoreText.installed, in: folder.url)
         let store = await InstalledModuleStore.open(
@@ -127,7 +127,7 @@ struct HeldEntriesTests {
             Issue.record("The entry with an unmet requirement isn't incompatible")
             return
         }
-        #expect(found.logLine == "notes 1.2.0 incompatible. Requires slack@2 (available: 1).")
+        #expect(found.logLine == "notes 1.2.0 incompatible. \(needsLaterSlack)")
     }
 
     // Three launches of this build, each saving something of its own, leave a later Bifrost

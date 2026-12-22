@@ -80,8 +80,8 @@ struct RequiresAbove: Sendable, CustomTestStringConvertible {
             inventory: SameBundle.withoutSlack, requires: ["slack": 1],
             line: "same-bundle-check 1.0.0 incompatible. Requires slack@1 (unavailable)."),
         RequiresAbove(
-            inventory: .current, requires: ["slack": 2],
-            line: "same-bundle-check 1.0.0 incompatible. Requires slack@2 (available: 1)."),
+            inventory: .current, requires: ["slack": slackLater],
+            line: "same-bundle-check 1.0.0 incompatible. \(needsLaterSlack)"),
     ]
 }
 

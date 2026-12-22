@@ -92,7 +92,7 @@ struct ModuleHubLaterTests {
         for name in [StoreText.installed, StoreText.dev] {
             let entries = try StoreText.entries(name, in: support).map {
                 $0.setting(["manifest", "theme"], to: "dark")
-                    .setting(["manifest", "requires"], to: ["slack": 2])
+                    .setting(["manifest", "requires"], to: ["slack": .number(Double(slackLater))])
             }
             try StoreText.write(["version": 1, "modules": .array(entries)], as: name, in: support)
         }
@@ -109,7 +109,7 @@ struct ModuleHubLaterTests {
             }
             #expect(next.sessions[id]?.run == nil && next.sessions[id]?.runtime == nil)
             let line = "\(id == "demo" ? "demo 1.2.0" : "ideas 1.0.0") incompatible. "
-                + "Requires slack@2 (available: 1)."
+                + needsLaterSlack
             #expect(rig.log.values.contains(line))
         }
         #expect(!rig.fake.started)

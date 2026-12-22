@@ -81,9 +81,9 @@ private func preparedFromFolder(
     .fromFolder(folder).get()
 }
 
-// The Event log's line for the demo module's version that needs Slack 2 on this build.
+// The Event log's line for the demo module's version that needs a later Slack than this build's.
 private func needsSlack(_ version: String) -> String {
-    "demo \(version) incompatible. Requires slack@2 (available: 1)."
+    "demo \(version) incompatible. \(needsLaterSlack)"
 }
 
 // Puts another version's two files in a folder install's folder.
@@ -1272,7 +1272,7 @@ struct InstalledUpdatesTests {
         let pair = try ModuleFolder.check(
             manifest: rehashed, code: changed, limits: .standard, inventory: nil
         ).get()
-        #expect(pair.manifest.requires == ["slack": 2])
+        #expect(pair.manifest.requires == ["slack": slackLater])
         #expect(await older.unasked(older.goingBack()) == .olderCopyDamaged)
         #expect(older.demo == updated && older.changes.isEmpty)
         #expect(older.log.values.isEmpty)
