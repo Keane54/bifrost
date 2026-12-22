@@ -539,7 +539,7 @@ struct ToReviewRulesTests {
             HeadCheck(name: "lint", outcome: .passed, source: .status, began: R.at(-9))
         ]
         checks.targetChanged = R.at(-5)
-        let answer = R.answer(toReview: [try R.pull(key.text, checks: checks)])
+        let answer = R.answer(toReview: [try R.pull(key.text, base: "main", checks: checks)])
         let row = try #require(R.toReview(answer, state).first)
         let note =
             "The only check started before the target changed to main. It may not have tested "

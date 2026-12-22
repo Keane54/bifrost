@@ -192,7 +192,8 @@ enum MyPRRules {
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
             let note = RowText.oldTarget(pr.checks, base: pr.baseRef)
             var checks = RowText.checksMark(failed: pr.failedChecks, ci: pr.ci)
-            checks?.tip = RowText.joined(checks?.tip, note)
+            let tip = RowText.joined(checks?.tip, note)
+            checks?.tip = tip
             let row = ReviewRow(
                 id: pr.key, state: .mine(status, claude), repo: pr.key.repo.name, title: pr.title,
                 dot: nil, tag: checks,

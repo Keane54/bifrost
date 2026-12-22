@@ -14,14 +14,15 @@ package enum CIUnused: Sendable, Equatable {
     case closed
 
     package func eventLine(for pr: PRKey) -> String {
-        let why =
-            switch self {
-            case .passed: "CI on \(pr.text) passed before its fix was ready"
-            case .moved: "\(pr.text) has new commits"
-            // A quit may have cut off its push, so this doesn't say that none went.
-            case .closed: return "Reviews: \(pr.text) was closed, so Bifrost kept its CI fix."
-            }
-        return "Reviews: \(why), so Bifrost kept the CI fix and didn't push it."
+        switch self {
+        case .passed:
+            "Reviews: CI on \(pr.text) passed before its fix was ready, so Bifrost kept the CI fix "
+                + "and didn't push it."
+        case .moved:
+            "Reviews: \(pr.text) has new commits, so Bifrost kept the CI fix and didn't push it."
+        // A quit may have cut off its push, so this doesn't say that none went.
+        case .closed: "Reviews: \(pr.text) was closed, so Bifrost kept its CI fix."
+        }
     }
 }
 

@@ -127,7 +127,7 @@ struct ApproveFlowTests {
     func aSettledTestMergeLetsAnApprovalGo(_ kind: String) async throws {
         let f = try await FlowFixture()
         await f.setMark(try f.mark(.approve, draft: false))
-        f.github.answers[DraftQueries.freshName] = .success(
+        let fresh =
             switch kind {
             case "passed":
                 DraftAnswers.fresh(
@@ -138,7 +138,8 @@ struct ApproveFlowTests {
             case "stack":
                 DraftAnswers.fresh(f.pr, head: f.head, stack: ["baseRefName": "main"])
             default: DraftAnswers.fresh(f.pr, head: f.head)
-            })
+            }
+        f.github.answers[DraftQueries.freshName] = .success(fresh)
         let write = GitHubWrite.approveCommit(
             pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
         f.answerWrite(write, state: "APPROVED")

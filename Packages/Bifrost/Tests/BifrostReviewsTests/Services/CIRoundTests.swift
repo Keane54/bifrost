@@ -20,18 +20,18 @@ import Testing
 // follows its arm (the record of the changes at the end of the turn). The action plays a person.
 private final class CIHookRunner: CommandRunner {
     private let real = ProcessRunner()
-    private let afterStatus = Mutex<(left: Int, action: @Sendable () -> Void)?>(nil)
+    private let waiting = Mutex<(left: Int, action: @Sendable () -> Void)?>(nil)
 
     func afterStatus(_ count: Int, _ action: @escaping @Sendable () -> Void) {
-        afterStatus.withLock { $0 = (count, action) }
+        waiting.withLock { $0 = (count, action) }
     }
 
     func run(_ command: Command) async -> ExecResult {
         let result = await real.run(command)
         if command.arguments.contains("status") {
-            let action = afterStatus.withLock { waiting -> (@Sendable () -> Void)? in
-                waiting?.left -= 1
-                return waiting?.left == 0 ? waiting.take()?.action : nil
+            let action = waiting.withLock { edit -> (@Sendable () -> Void)? in
+                edit?.left -= 1
+                return edit?.left == 0 ? edit.take()?.action : nil
             }
             action?()
         }
