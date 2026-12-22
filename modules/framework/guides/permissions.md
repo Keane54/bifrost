@@ -28,7 +28,7 @@ Some things no module can do, whatever it asks for, and every approval lists the
 access the network or local files directly, start, read, type into or change a session, change
 Bifrost's settings, skills, hooks or repo trust, or give itself more permissions. With a permission
 the user allowed, such as `slack-read` or `open-links`, it's Bifrost that reads Slack or opens the
-link for the module, and the module itself still has no way out.
+link for the module, and the module's own code still can't reach either.
 
 ## Asking
 
