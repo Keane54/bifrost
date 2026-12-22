@@ -758,7 +758,7 @@ A module hears four signals on protocol 2's signal line, each as `{"name": …, 
   whose messages have changed or whose pending read has ended, and with `"chosen": true` or
   `"connection": true` when what it can read has changed (see "The update signal").
 
-### Events and text fields
+### Buttons, events and text fields
 
 A click or a choice goes back to the module as an event for the handler the module gave the block:
 a Button's `onPress` with no value, a Segmented or Select's `onChange` with the option's value, a
@@ -766,6 +766,10 @@ TextField's `onChange` with its text and `onSubmit` with its text on Return. Eve
 they happened, and only while the module runs with no notice. One that can't go, because 64 lines
 are already waiting for the host or the line would be over the host's cap, is dropped rather than
 end the host.
+
+A Button shows the words inside it and its icon, and its `label` only names it for accessibility.
+One with no words inside and no icon this version can draw would be blank, so it shows its `label`
+instead. An icon name this version doesn't know counts as no icon.
 
 A text field owns its text while it has the focus, so a slow round trip through the module can't
 lose a key press or put two in the wrong order (`FieldValueRule`).

@@ -215,6 +215,43 @@ struct BlockViewTests {
         #expect(button.label == "Discuss")
     }
 
+    // A Button with no words inside and no icon this build can draw shows its label, drawn just as
+    // the words inside would be. With words or an icon the label only names it, so nothing drawn
+    // changes.
+    @Test(arguments: ["default", "primary", "plain"])
+    func aButtonWithNothingInsideShowsItsLabel(style: String) throws {
+        let drawn = { (texts: [String], props: [String: WireValue]) throws -> CGImage in
+            let mirror = MirrorTree()
+            let button = textBlock(2, .button, texts, props: props)
+            mirror.apply(CheckedBatch(ops: panelHolding(button, top: [2])))
+            let panel = try #require(mirror.panel("main"))
+            let renderer = ImageRenderer(
+                content: BlockView(node: panel, depth: 1, limits: .standard)
+                    .frame(width: 200, height: 60, alignment: .topLeading)
+                    .background(Color.gray))
+            renderer.scale = 2
+            return try #require(renderer.cgImage)
+        }
+        let label = WireValue.string("Save")
+        let style = WireValue.string(style)
+        let same = { (one: CGImage, other: CGImage) in
+            Snapshot.differingPixels(one, other) == 0
+        }
+        let words = try drawn(["Save"], ["style": style])
+        #expect(!same(try drawn([], ["style": style]), words))
+        #expect(same(try drawn([], ["style": style, "label": label]), words))
+        #expect(same(try drawn([" "], ["style": style, "label": label]), words))
+        let later = WireValue.string("later-icon")
+        #expect(same(try drawn([], ["style": style, "label": label, "icon": later]), words))
+        let check = WireValue.string("check")
+        let icon = try drawn([], ["style": style, "icon": check])
+        #expect(!same(icon, words))
+        #expect(same(try drawn([], ["style": style, "label": label, "icon": check]), icon))
+        let other = try drawn(["Keep"], ["style": style])
+        #expect(!same(other, words))
+        #expect(same(try drawn(["Keep"], ["style": style, "label": label]), other))
+    }
+
     @Test func aButtonPressSendsItsHandler() async throws {
         let button = textBlock(2, .button, ["Go"], props: ["onPress": handlerProp(5)])
         let shown = ShownBlocks(panelHolding(button, top: [2]))
