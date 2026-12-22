@@ -35,6 +35,7 @@ import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import { catalogueFrom, frameworkSdk, ModuleCompiler } from '../src/build/compiler/index.ts'
 import type { Catalogue as Generated } from '../src/client/generated/catalogue.ts'
 import { catalogue as generated } from '../src/client/generated/catalogue.ts'
+import { see } from './temp-module.ts'
 
 const framework = join(import.meta.dirname, '..')
 const cli = join(framework, 'src', 'cli.ts')
@@ -267,7 +268,8 @@ test('theBuildShowsTheCallWhereItsJsonPutsIt', { timeout: 60_000 }, () => {
 const unguardedLine =
   'src/module.tsx:3:45 - BF-CAP-001: slack.channels requires Slack 1. ' +
   'This module guarantees Slack 0.\n' +
-  '  Store bifrost.slack.channels in a local constant and check it before calling it.'
+  '  Store bifrost.slack.channels in a local constant and check it before calling it.\n' +
+  see('bifrost.slack.channels')
 
 // The change raising notify to 1 makes, as fix shows it.
 const diff = [

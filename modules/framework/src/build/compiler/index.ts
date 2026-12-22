@@ -39,19 +39,21 @@
 // lacks. Declarations beyond the config that a dependency or the module's own settings bring in
 // are BF-CAP-005, a warning, as a package's types alone don't prove an API is missing. A use of an
 // API the table names is BF-CAP-006, whether TypeScript refused it, where its own advice to widen
-// lib or add Node's types would mislead, or only took it because of those extra declarations.
+// lib or add Node's types would mislead and "Cannot find name" says nothing of why, or only took it
+// because of those extra declarations.
 
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { boundaries } from '../../reference/boundaries.ts'
 import { say } from '../diagnostics.ts'
-
 import { buildDefaults } from '../files.ts'
 import type { Manifest } from '../manifest.ts'
 import { byCodePoint, parseManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
+import { Access } from './access.ts'
 import type {
   CompilerSession,
   Derived,
@@ -61,19 +63,18 @@ import type {
   Overlay,
   ProjectFiles,
 } from './adapter.ts'
-import type { Catalogue, SdkBinding } from './catalogue.ts'
+import type { Catalogue, SdkAccess, SdkBinding, Uses } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
-import { callPath, clientDeclarations } from './declarations.ts'
+import { callPath, clientDeclarations, clientInterface } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
-import type { Minimum, MinimumSource } from './requirements.ts'
+import type { Minimum, MinimumSource, Provenance } from './requirements.ts'
 import {
   floorOf,
   ModuleCompilerError,
-  permissionsOf,
   proposedManifest,
-  redundantOf,
+  provenanceOf,
   revisionsOf,
-  unmeetable,
+  unmetIn,
 } from './requirements.ts'
 import { checkTypeScript } from './toolchain.ts'
 import type { Cause, Extra, Leak, OwnSettings } from './widening.ts'
@@ -86,12 +87,13 @@ export type {
   CatalogueOperation,
   CataloguePermission,
   CatalogueRelease,
+  SdkAccess,
   SdkBinding,
 } from './catalogue.ts'
 export type { JsonMemberLayout, JsonObjectLayout, JsonRange, JsonValueLayout } from './json.ts'
-export type { MinimumSource } from './requirements.ts'
+export type { MinimumSource, Provenance } from './requirements.ts'
 export { ModuleCompilerError, proposedManifest } from './requirements.ts'
-export { catalogueFrom, frameworkCatalogue, frameworkSdk } from './sdk.ts'
+export { catalogueFrom, frameworkAccess, frameworkCatalogue, frameworkSdk } from './sdk.ts'
 export { requiredTypeScript } from './toolchain.ts'
 
 // The module to check, by its folder and, where they aren't the defaults, its files in it.
@@ -123,6 +125,9 @@ export interface CheckOptions {
   // Whether to give the full path of every file the check read, and of every local import it
   // looked for and didn't find, for a caller that watches them.
   readonly files?: boolean
+  // Whether to say what of the SDK's the module uses. The check looks for what lacks a permission
+  // anyway, and this has it look for the rest on the way.
+  readonly uses?: boolean
 }
 
 // What a check read, so a caller can tell later whether anything has changed since without
@@ -180,6 +185,9 @@ export interface TypeScriptDiagnostic {
   readonly line: number | null
   readonly column: number | null
   readonly message: string
+  // For a name the SDK's client hasn't got, what bifrost-module inspect takes to say more: why a
+  // module can't do that, or what the object it was asked of does have.
+  readonly reference?: string
 }
 
 // A requires entry this SDK can't meet, as the module couldn't have typed calls for it: a
@@ -284,6 +292,33 @@ export interface UnavailableDiagnostic {
   // When a // @ts-ignore or // @ts-expect-error above the use hides TypeScript's error, which
   // directive it is. The API is still missing on the macOS it names.
   readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
+  // TypeScript's code for the error at this place, such as TS2304, when this took its place.
+  readonly typescript?: string
+}
+
+// A permission the module needs, as its code certainly uses a call, a hook or a block that does,
+// and that its manifest doesn't ask for, optional or not. Only a warning: Bifrost refuses the call
+// or draws the block off, and whether to ask the user for more is the author's to decide.
+export interface PermissionDiagnostic {
+  readonly code: 'BF-CAP-007'
+  readonly category: 'warning'
+  // Where the module's code names what it uses.
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly message: string
+  readonly permission: string
+  // The capability the permission is of.
+  readonly capability: string
+  // The operation's wire name and the call as a module makes it, for a call or a hook.
+  readonly operation?: string
+  readonly call?: string
+  // The hook that makes the call, when it isn't the module itself.
+  readonly hook?: string
+  // The block that needs the permission, with the prop that brings the need, if one does.
+  readonly block?: string
+  readonly prop?: string
+  readonly manifest: string
 }
 
 export type ModuleDiagnostic =
@@ -293,18 +328,10 @@ export type ModuleDiagnostic =
   | UncheckedDiagnostic
   | ExtraDeclarationsDiagnostic
   | UnavailableDiagnostic
+  | PermissionDiagnostic
   | TypeScriptDiagnostic
 
-export interface Diagnostics {
-  // The revision of each capability the check counted on, and where each one came from.
-  readonly minimums: Readonly<Record<string, number>>
-  readonly sources: Readonly<Record<string, MinimumSource>>
-  // For each minimum a permission the module needs set, the permission, left out when none did.
-  readonly permissions?: Readonly<Record<string, string>>
-  // The manifest's requires entries that set no minimum, as the baseline or a permission already
-  // guarantees as much, by name in code point order, left out when there are none. A fix can drop
-  // one without changing anything a host does.
-  readonly redundant?: readonly string[]
+export interface Diagnostics extends Provenance {
   readonly diagnostics: readonly ModuleDiagnostic[]
   // What the check read, when it was asked for.
   readonly fingerprint?: Fingerprint
@@ -320,11 +347,17 @@ export interface Diagnostics {
   // both, such as a JSON module the code imports that's also named in an extends, is in both.
   readonly sourceFiles?: readonly string[]
   readonly configFiles?: readonly string[]
+  // What of the SDK's the module's code uses, as far as the check could follow it, when it was
+  // asked for and the compiler was given the access to go by.
+  readonly uses?: Uses
 }
 
 export interface ModuleCompilerOptions {
   readonly catalogue: Catalogue
   readonly sdk: SdkBinding
+  // Which permission each thing in the SDK needs, for a caller that wants BF-CAP-007. Eir leaves it
+  // out, as none of its changes is to a permission.
+  readonly access?: SdkAccess
 }
 
 interface Inputs {
@@ -386,12 +419,15 @@ async function adapter(): Promise<Adapter & { readonly typescript: string }> {
 export class ModuleCompiler {
   readonly #catalogue: Catalogue
   readonly #sdk: SdkBinding
+  readonly #access: Access | undefined
   #session: CompilerSession | undefined
   #files: ProjectFiles | undefined
 
   constructor(options: ModuleCompilerOptions) {
     this.#catalogue = options.catalogue
     this.#sdk = options.sdk
+    const { catalogue, access } = options
+    this.#access = access === undefined ? undefined : new Access(catalogue, access)
   }
 
   async check(module: ModuleInput, options: CheckOptions = {}): Promise<Diagnostics> {
@@ -399,17 +435,24 @@ export class ModuleCompiler {
     const { CompilerSession, typescript } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
+      let uses: Uses | undefined
       const checked = this.#analyse(CompilerSession, inputs, inputs.manifest, session => {
         session.baseline(this.#declarations(inputs.manifest).text)
-        return session.diagnostics()
+        if (options.uses !== true) {
+          return session.diagnostics(this.#access?.missingFrom(inputs.manifest))
+        }
+        const found = session.diagnostics(this.#access?.everything())
+        uses = this.#access?.usesOf(found.uses)
+        return found
       })
-      if (options.fingerprint !== true && options.files !== true) return checked
+      const used = uses === undefined ? {} : { uses }
+      if (options.fingerprint !== true && options.files !== true) return { ...checked, ...used }
       // The fingerprint first, as the tsconfigs it opens for their texts give the files' config
       // list too, so the two don't open them twice.
       const fingerprint =
         options.fingerprint === true ? { fingerprint: this.#fingerprint(inputs, typescript) } : {}
       const files = options.files === true ? this.#read(inputs) : {}
-      return { ...checked, ...files, ...fingerprint }
+      return { ...checked, ...used, ...files, ...fingerprint }
     })
   }
 
@@ -439,7 +482,11 @@ export class ModuleCompiler {
       const inputs = this.#inputs(module)
       const proposed = proposedManifest(inputs.manifest, changes.requires)
       const preview: { derived?: Derived } = {}
-      const wanted = { files, inputs: fingerprint !== undefined }
+      const wanted = {
+        files,
+        inputs: fingerprint !== undefined,
+        uses: this.#access?.missingFrom(proposed),
+      }
       const previewed = this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
         preview.derived = session.derive(this.#declarations(proposed).text, wanted)
@@ -501,7 +548,7 @@ export class ModuleCompiler {
           proposed,
           session => {
             session.baseline(declarations)
-            return session.diagnostics()
+            return session.diagnostics(this.#access?.missingFrom(proposed))
           },
           overlay,
         )
@@ -589,25 +636,9 @@ export class ModuleCompiler {
     overlay?: Overlay,
   ): Diagnostics {
     const floor = floorOf(manifest, this.#catalogue)
-    const minimums = revisionsOf(floor)
-    const sources = sourcesOf(floor)
-    const permissions = permissionsOf(floor)
-    const redundant = redundantOf(manifest.requires ?? {}, floor)
-    const provenance = {
-      ...(Object.keys(permissions).length === 0 ? {} : { permissions }),
-      ...(redundant.length === 0 ? {} : { redundant }),
-    }
+    const provenance = provenanceOf(manifest, floor)
     const declarations = this.#declarations(manifest)
-    const unmet = unmeetable(manifest.requires ?? {}, this.#catalogue).map(
-      (each): RequirementDiagnostic => ({
-        code: 'BF-CAP-002',
-        category: 'error',
-        file: inputs.name,
-        line: null,
-        column: null,
-        ...each,
-      }),
-    )
+    const unmet = unmetIn(manifest, this.#catalogue, inputs.name)
     const kept = this.#session
     const sameFiles = JSON.stringify(this.#files) === JSON.stringify(inputs.files)
     const reuse =
@@ -647,9 +678,14 @@ export class ModuleCompiler {
         const mapped = this.#diagnostic(each, inputs, floor, declarations)
         return mapped === undefined ? [] : [mapped]
       }),
+      ...(this.#access?.warnings(
+        found.uses.map(use => ({ ...use, file: fromRoot(root, use.file) })),
+        manifest,
+        inputs.name,
+      ) ?? []),
     ]
     if (session.nullChecks) {
-      return { minimums, sources, ...provenance, diagnostics: [...unmet, ...diagnostics] }
+      return { ...provenance, diagnostics: [...unmet, ...diagnostics] }
     }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',
@@ -658,7 +694,7 @@ export class ModuleCompiler {
       column: null,
       setting: 'strictNullChecks',
     }
-    return { minimums, sources, ...provenance, diagnostics: [...unmet, setting, ...diagnostics] }
+    return { ...provenance, diagnostics: [...unmet, setting, ...diagnostics] }
   }
 
   #declarations(manifest: Manifest): ClientDeclarations {
@@ -760,7 +796,7 @@ export class ModuleCompiler {
     ) {
       const place = { file, line: found.line, column: found.column }
       const replaced = unavailable(place, tabled(found, found.api), inputs.files.root)
-      if (replaced !== undefined) return replaced
+      if (replaced !== undefined) return { ...replaced, typescript: `TS${found.code}` }
     }
     return {
       code: `TS${found.code}`,
@@ -769,7 +805,19 @@ export class ModuleCompiler {
       line: found.line ?? null,
       column: found.column ?? null,
       message: found.message,
+      ...(found.lacks === undefined ? {} : { reference: this.#lookup(found.lacks) }),
     }
+  }
+
+  // Where to read about a name the client hasn't got.
+  #lookup(lacks: NonNullable<FoundDiagnostic['lacks']>): string {
+    const groups = this.#catalogue.operations.map(({ group }) => group)
+    const group = groups.find(each => each !== null && clientInterface(each) === lacks.on)
+    const object = group == null ? [] : [group]
+    if ('member' in lacks) return ['bifrost', ...object, lacks.member].join('.')
+    const asked = [...object, lacks.name].join('.')
+    const settled = boundaries.find(({ names }) => names.includes(asked))
+    return settled?.id ?? ['bifrost', ...object].join('.')
   }
 }
 
@@ -798,10 +846,6 @@ function fingerprintOf(read: readonly Input[], typescript: string): Fingerprint 
   )
   const lines = inputs.map(({ name, sha256: hash }) => `${name}\0${hash}\n`)
   return { digest: sha256(['module inputs 1\n', ...lines].join('')), inputs, typescript }
-}
-
-function sourcesOf(floor: Readonly<Record<string, Minimum>>): Record<string, MinimumSource> {
-  return Object.fromEntries(Object.entries(floor).map(([name, { source }]) => [name, source]))
 }
 
 // What a cause is called in a diagnostic: the package's name, the module's own file from its

@@ -58,6 +58,7 @@ import { commandNamed, helpAsked, helpFor, parse, usageFor } from './commands.ts
 const exitCodes = Object.freeze({ done: 0, refused: 1, usage: 2, internal: 3 })
 
 type Format = typeof import('./format.ts')
+type Report = import('./format.ts').Report
 type Finding = import('./format.ts').Finding
 type ModuleDiagnostic = NonNullable<import('./format.ts').Report['diagnostics']>[number]
 
@@ -185,13 +186,28 @@ async function inspect(
   root: string,
 ): Promise<number> {
   const { shippedKnowledge } = await import('./reference/knowledge.ts')
-  const { answer } = await import('./reference/inspect.ts')
-  const { code, fields, text } = answer(command.asked, shippedKnowledge(), root)
+  const { asked } = command
+  const { code, fields, text, report = {} } = await answerTo(asked, shippedKnowledge(), root)
   if (command.json) {
-    const { format } = await formatter()
-    console.log(format.formatJSON({}, fields))
+    const { format, capabilities } = await formatter()
+    console.log(format.formatJSON(report, fields, { capabilities }))
   } else console.log(text.replace(/\n$/, ''))
   return code === 0 ? exitCodes.done : exitCodes.refused
+}
+
+// project is the one question whose answer can take a check, so it has a file of its own.
+async function answerTo(
+  asked: Extract<Command, { name: 'inspect' }>['asked'],
+  knowledge: import('./reference/knowledge.ts').Knowledge,
+  root: string,
+): Promise<import('./reference/inspect.ts').Answer & { readonly report?: Report }> {
+  if (asked.form !== 'project') {
+    const { answer } = await import('./reference/inspect.ts')
+    return answer(asked, knowledge, root)
+  }
+  const { buildCheck, project } = await import('./reference/project.ts')
+  const { hintsFor } = await import('./eir/hints.ts')
+  return project(root, knowledge, { hintsFor, check: asked.check ? buildCheck : undefined })
 }
 
 // What analyze found: the size and the estimates on stdout, with what the bundler said on stderr as
@@ -341,7 +357,9 @@ function finding(error: unknown): Finding {
   if (!(error instanceof Error)) return { message: String(error) }
   const refusal = 'refusal' in error && typeof error.refusal === 'string' ? error.refusal : null
   const code = 'code' in error && typeof error.code === 'string' ? error.code : null
-  const remedies = error.name === 'SampleDataError' && 'remedies' in error ? error.remedies : []
+  const sample = error.name === 'SampleDataError'
+  const remedies = sample && 'remedies' in error ? error.remedies : []
+  const place = sample && 'place' in error && isRecord(error.place) ? error.place : {}
   const details = 'details' in error && isRecord(error.details) ? error.details : {}
   const files: Record<string, string> = {
     ManifestError: 'bifrost-module.json',
@@ -352,6 +370,7 @@ function finding(error: unknown): Finding {
     ...details,
     ...(code === null || error.name !== 'PublishError' ? {} : { code }),
     ...(file === undefined ? {} : { file }),
+    ...place,
     message: error.message,
     ...(refusal === null ? {} : { refusal }),
     ...(Array.isArray(remedies) && remedies.length > 0 ? { remedies } : {}),

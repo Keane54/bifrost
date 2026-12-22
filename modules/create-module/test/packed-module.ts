@@ -3,7 +3,8 @@
 // wrong, and a module scaffolded from the tarballs.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -41,9 +42,15 @@ export function environment(root: string): NodeJS.ProcessEnv {
   })
 }
 
+// Makes a folder outside the repo, and deletes one. An installed module is about 1,900 files and
+// folders, and Vitest gives a hook 10 seconds, so a root holds one installed module at most, and
+// they go several at a time rather than one by one, which takes less than half as long.
+export const makeRoot = () => mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+export const removeRoot = (root: string) => rm(root, { recursive: true, force: true })
+
 export function tempRoot(t: TestContext): string {
-  const root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
-  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const root = makeRoot()
+  t.onTestFinished(() => removeRoot(root))
   return root
 }
 
@@ -124,4 +131,12 @@ export async function scaffoldFrom(
   const framework = ['--framework', `file:${packed.framework}`]
   const dlx = ['dlx', `file:${packed.create}`, folder, ...framework, ...more]
   await run('pnpm', dlx, root, { ...env, pnpm_config_cache_dir: join(root, 'dlx-cache') })
+}
+
+// The compiler, inspect's reference and the recipes stay in the build tools: nothing of them
+// reaches the bundle the host runs.
+export function holdsNoTools(folder: string): void {
+  const code = readFileSync(join(folder, 'dist', 'module.js'), 'utf8').toLowerCase()
+  const markers = ['typescript', 'useCaseSensitiveFileNames', 'referenceVersion', 'covers:']
+  for (const marker of markers) assert.equal(code.includes(marker.toLowerCase()), false, marker)
 }

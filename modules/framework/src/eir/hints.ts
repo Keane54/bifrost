@@ -3,7 +3,7 @@
 // which requires entries set none, as the baseline or a permission already guarantees as much. Each
 // comes from the compiler's own results, its minimums, their sources and permissions, and its
 // redundant entries, and none of them is a change Eir would make on its own.
-import type { Diagnostics, MinimumSource } from '../build/compiler/index.ts'
+import type { MinimumSource, Provenance } from '../build/compiler/index.ts'
 import type { Manifest } from '../build/manifest.ts'
 import { byCodePoint } from '../build/manifest.ts'
 
@@ -24,7 +24,7 @@ export type Hint =
     }
 
 // A minimum a permission set, for each capability one did, by name in code point order.
-export function permissionHints(checked: Diagnostics): Hint[] {
+export function permissionHints(checked: Provenance): Hint[] {
   return Object.entries(checked.permissions ?? {})
     .sort(([one], [other]) => byCodePoint(one, other))
     .flatMap(([capability, permission]): Hint[] => {
@@ -35,7 +35,7 @@ export function permissionHints(checked: Diagnostics): Hint[] {
 }
 
 // A requires entry that sets no minimum, for each the compiler found, in its order.
-export function redundantHints(checked: Diagnostics, manifest: Manifest): Hint[] {
+export function redundantHints(checked: Provenance, manifest: Manifest): Hint[] {
   return (checked.redundant ?? []).flatMap((capability): Hint[] => {
     const revision = manifest.requires?.[capability]
     const minimum = checked.minimums[capability]
@@ -45,6 +45,6 @@ export function redundantHints(checked: Diagnostics, manifest: Manifest): Hint[]
   })
 }
 
-export function hintsFor(checked: Diagnostics, manifest: Manifest): Hint[] {
+export function hintsFor(checked: Provenance, manifest: Manifest): Hint[] {
   return [...permissionHints(checked), ...redundantHints(checked, manifest)]
 }

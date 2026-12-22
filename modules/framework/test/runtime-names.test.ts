@@ -23,7 +23,7 @@ async function check(code: string): Promise<readonly ModuleDiagnostic[]> {
   return diagnostics.filter(each => each.file === 'src/uses.ts')
 }
 
-const cantUse = (api: string): ModuleDiagnostic => ({
+const cantUse = (api: string, typescript: string): ModuleDiagnostic => ({
   code: 'BF-CAP-006',
   category: 'error',
   file: 'src/uses.ts',
@@ -31,18 +31,19 @@ const cantUse = (api: string): ModuleDiagnostic => ({
   column: 21,
   message: `Bifrost modules can't use ${api}.`,
   api,
+  typescript,
 })
 
 test.each([{ name: 'Blob' }, { name: 'FormData' }, { name: 'EventTarget' }, { name: 'Event' }])(
   '$name, which React only declares as a type, is BF-CAP-006',
   async ({ name }) => {
-    assert.deepEqual(await check(`export const used = ${name}\n`), [cantUse(name)])
+    assert.deepEqual(await check(`export const used = ${name}\n`), [cantUse(name, 'TS2693')])
   },
 )
 
 test('atomicsWaitAsyncIsBfCap006ThoughTypeScriptsAdviceIsAboutAtomics', async () => {
   const found = await check('export const used = Atomics.waitAsync\n')
-  assert.deepEqual(found, [cantUse('Atomics.waitAsync')])
+  assert.deepEqual(found, [cantUse('Atomics.waitAsync', 'TS2583')])
 })
 
 // Atomics.load isn't in the table, so TypeScript's own error stays, as nothing says a module lacks

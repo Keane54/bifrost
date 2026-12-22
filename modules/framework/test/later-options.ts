@@ -87,7 +87,9 @@ export function laterModule(
   }
   const files = {
     'package.json': JSON.stringify({ name, private: true, type: 'module', dependencies }),
-    'bifrost-module.json': JSON.stringify(manifest()),
+    'bifrost-module.json': JSON.stringify(
+      manifest({ permissions: [{ id: 'slack-read', reason: 'For the tests.' }] }),
+    ),
     ...options.files,
   }
   for (const [path, text] of Object.entries(files)) writeFileSync(join(root, path), text)

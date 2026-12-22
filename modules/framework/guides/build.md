@@ -15,6 +15,17 @@ pnpm exec bifrost-module inspect BF-CAP-001
 
 A `TS` code is TypeScript's own, and any other that doesn't start with BF- comes from the bundler.
 
+With more than one, `inspect project` picks where to start:
+
+```sh
+pnpm exec bifrost-module inspect project --check
+```
+
+It says what the module asks for and which Bifrost it needs, runs the build's type check without
+building anything, and shows the one thing to fix first, with the calls, hooks and blocks it could
+see the module use. Without `--check` it only reads the manifest, so it can't tell you whether the
+code is right.
+
 ## The codes
 
 <!-- codes -->
@@ -25,7 +36,8 @@ A `TS` code is TypeScript's own, and any other that doesn't start with BF- comes
 | BF-CAP-003 | A setting the capability checks can't do without, turned off in the tsconfig. |
 | BF-CAP-004 | A file the type check couldn't look at, so nothing in it has been checked. It builds with `--allow-unchecked`. |
 | BF-CAP-005 | Types for APIs that Bifrost may not have, brought in by a package or a setting. Only a warning. |
-| BF-CAP-006 | An API the module runtime hasn't got, though a declaration says it's there. |
+| BF-CAP-006 | A use of an API the module runtime hasn't got, even if a declaration says it's there. |
+| BF-CAP-007 | Something the module uses that needs a permission its manifest doesn't ask for. Only a warning. |
 | BF-INP-001 | A file outside the module's folder and the packages it declares. |
 | BF-INP-002 | A package that whatever imports it doesn't declare. |
 | BF-INP-003 | A second copy of a package, reached some other way than the module's own. |
@@ -49,8 +61,10 @@ A `TS` code is TypeScript's own, and any other that doesn't start with BF- comes
 With `--json` the build puts one JSON document on stdout, with everything it found under
 `diagnostics`. Each has its `code`, `message` and place, `blocks` for whether it stops this build,
 `remedies` for what to do and fields of its own, so a script or an agent never has to read the text.
-It exits with 0 when it built, 1 when it refused, 2 for a usage it doesn't take and 3 when the tools
-went wrong rather than the module.
+Every `BF` one has a `reference` too, the name to give `bifrost-module inspect` for more, and so
+does TypeScript's error for a call the SDK hasn't got. In the text that's the line starting `See`,
+which comes once for each name. It exits with 0 when it built, 1 when it refused, 2 for a usage it
+doesn't take and 3 when the tools went wrong rather than the module.
 
 ## There's no Vite config
 

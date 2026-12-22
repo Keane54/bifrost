@@ -139,10 +139,17 @@ function availabilityText(facts: CallFacts, { knowledge, module }: Context): str
   return [
     `Not every Bifrost this module runs on has it (${minimum}).`,
     `Test for it first: const ${name} = ${operation}, then if (${name}) call ${name}.`,
-    `Or raise the minimum: bifrost-module fix --require ${String(entry?.capability)}@` +
-      `${support.since} --dry-run. That stops the module on an older Bifrost, so ask the user ` +
-      'first.',
+    raising(String(entry?.capability), support.since).says,
   ]
+}
+
+// The other way in to a call some Bifrosts lack, as the command to run and what to know first.
+export function raising(capability: string, revision: number): { run: string; says: string } {
+  const run = `bifrost-module fix --require ${capability}@${revision} --dry-run`
+  const says =
+    `Or raise the minimum: ${run}. That stops the module on an older Bifrost, so ask the user ` +
+    'first.'
+  return { run, says }
 }
 
 interface Context {

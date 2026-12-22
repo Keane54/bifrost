@@ -33,6 +33,7 @@ import { catalogue as generated } from '../src/client/generated/catalogue.ts'
 import { formatText, machineReport } from '../src/format.ts'
 import { withRealReact } from './module-compiler-fixture.ts'
 import { testBaseline } from './same-bundle.ts'
+import { see } from './temp-module.ts'
 
 const framework = join(import.meta.dirname, '..')
 const template = join(framework, '..', 'create-module', 'template', 'tsconfig.json')
@@ -512,7 +513,8 @@ test.each(safeStyles)('the line under BF-CAP-001 clears $how', async ({ before, 
       ],
     ],
   )
-  assert.ok(formatText({ diagnostics: refused }).endsWith(`\n  ${storeThread}`))
+  const line = `\n  ${storeThread}\n${see('bifrost.slack.thread')}`
+  assert.ok(formatText({ diagnostics: refused }).endsWith(line))
   assert.deepEqual(await check(after), [])
 })
 

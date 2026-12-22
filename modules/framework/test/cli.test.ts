@@ -12,7 +12,7 @@ import { onTestFinished, test } from 'vitest'
 
 import { sha256 } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'
-import { manifest, stops, tempModule, tsconfig, usageLine } from './temp-module.ts'
+import { manifest, see, stops, tempModule, tsconfig, usageLine } from './temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 const t = { onTestFinished }
@@ -75,6 +75,7 @@ function withJavaScript(): string {
 const uncheckedLines = [
   'src/extra.js - BF-CAP-004: Capability checks skipped for this file.',
   '  Enable checkJs or add // @ts-check.',
+  see('BF-CAP-004'),
 ]
 
 const builtLine = (root: string) => {
@@ -141,6 +142,7 @@ test.each<FoundCase>([
     stderr: [
       /^Build failed\. dist unchanged\.$/,
       /^src\/module\.tsx - BF-INP-001: Can't bundle not-installed\. It's outside the module's /,
+      /^ {2}See bifrost-module inspect BF-INP-001$/,
     ],
     found: [{ code: 'BF-INP-001', file: 'src/module.tsx', input: 'not-installed' }],
   },
@@ -195,7 +197,11 @@ test.each<FoundCase>([
       ),
     },
     status: 1,
-    stderr: [/^Build failed\. dist unchanged\.$/, /^src\/module\.tsx:5:1 - BF-SYN-001: /],
+    stderr: [
+      /^Build failed\. dist unchanged\.$/,
+      /^src\/module\.tsx:5:1 - BF-SYN-001: /,
+      /^ {2}See bifrost-module inspect BF-SYN-001$/,
+    ],
     found: [
       { code: 'BF-SYN-001', file: 'src/module.tsx', line: 5, column: 1, form: 'import defer' },
     ],
@@ -204,7 +210,11 @@ test.each<FoundCase>([
     finding: 'import.meta below them',
     files: { 'src/module.tsx': moved('__bifrostSend([import.meta.url, count])') },
     status: 1,
-    stderr: [/^Build failed\. dist unchanged\.$/, /^src\/module\.tsx:5:16 - BF-SYN-001: /],
+    stderr: [
+      /^Build failed\. dist unchanged\.$/,
+      /^src\/module\.tsx:5:16 - BF-SYN-001: /,
+      /^ {2}See bifrost-module inspect BF-SYN-001$/,
+    ],
     found: [
       { code: 'BF-SYN-001', file: 'src/module.tsx', line: 5, column: 16, form: 'import.meta' },
     ],
@@ -412,13 +422,14 @@ test('aSampleOfTheWrongShapeIsToldTheRightOne', () => {
   const sample = json({ version: 1, calls: { 'slack.user': [{ id: 'U0123ABCD' }] } })
   const root = tempModule(t, { 'sample-data.json': sample })
   const says = 'calls["slack.user"] takes string for each user, such as { "U0123ABCD": "user-a" }'
+  const place = 'Expected an object at calls["slack.user"].'
   const done = command(root, 'build')
   assert.equal(done.status, 1)
   const refused =
     "sample-data.json has an answer that isn't the shape the real call gives: slack.user"
-  assert.equal(done.stderr, `${refused}\n${says}\n`)
+  assert.equal(done.stderr, `${refused}\n${place}\n${says}\n`)
   const { diagnostics } = JSON.parse(command(root, 'build', '--json').stdout)
-  assert.deepEqual(diagnostics[0].remedies, [says])
+  assert.deepEqual(diagnostics[0].remedies, [place, says])
 })
 
 // A partially validated build says so in its JSON, with the files it couldn't check.
@@ -440,6 +451,7 @@ test('aPartiallyValidatedBuildSaysSoInJson', () => {
       category: 'error',
       blocks: false,
       remedies: ['Enable checkJs or add // @ts-check.'],
+      reference: 'BF-CAP-004',
     },
   ])
   const refused = command(root, 'build', '--json')

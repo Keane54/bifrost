@@ -16,10 +16,12 @@
 // shows, whichever kind it is. A change Eir would make, or has made, to a file reads as a unified
 // diff.
 import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
-import { remedy, say } from './build/diagnostics.ts'
+import { isDiagnosticCode, remedy, say } from './build/diagnostics.ts'
 import { byCodePoint } from './build/manifest.ts'
+import { networkApis } from './build/module-runtime.ts'
 import type { Category } from './build/severity.ts'
 import { blocks, categoryOf } from './build/severity.ts'
+import { runtimeEntry } from './reference/runtime.ts'
 
 // Any other kind of finding a command reports, as plain data: a manifest or sample data the build
 // refuses, an error from the bundler or a refusal of the build's own. Every field it has goes into
@@ -65,6 +67,8 @@ export interface MachineFields {
   readonly blocks: boolean
   // What to do about it, a line each as the text has them, left out when there's nothing to say.
   readonly remedies?: readonly string[]
+  // What bifrost-module inspect takes to say more about it, on every diagnostic of the SDK's own.
+  readonly reference?: string
 }
 
 // The JSON form, which goes up a version only when a reader of this one would misread it. A
@@ -139,8 +143,15 @@ export function formatAnalysis(analysis: {
 
 // The report as an author reads it, a diagnostic at a time, or an empty string when it's empty.
 export function formatText(report: Report, options: FormatOptions = {}): string {
+  // A place to read more is given once, under the first that has it.
+  const given = new Set<string>()
   return ordered(report)
-    .flatMap(entry => lines(entry, options))
+    .flatMap(entry => {
+      const reference = referenceOf(entry.record)
+      if (reference === undefined || given.has(reference)) return lines(entry, options)
+      given.add(reference)
+      return [...lines(entry, options), `${indent}See bifrost-module inspect ${reference}`]
+    })
     .join('\n')
 }
 
@@ -168,10 +179,73 @@ export function machineReport(
       category: categoryOf(each.record),
       blocks: blocks(each.record, options.allowUnchecked === true),
       ...(remedies.length === 0 ? {} : { remedies }),
+      ...referring(each.record),
     }
   })
   return { schemaVersion: 1, ...added, diagnostics }
 }
+
+const referring = (record: ModuleDiagnostic | Finding) => {
+  const reference = referenceOf(record)
+  return reference === undefined ? {} : { reference }
+}
+
+// What bifrost-module inspect takes to say more about a diagnostic: the call, the hook, the block
+// or the runtime's API it's about, or its own code. An error of TypeScript's has one only when it's
+// about the SDK's client, which the compiler gives.
+export function referenceOf(record: ModuleDiagnostic | Finding): string | undefined {
+  const { code } = record
+  const about = record as Readonly<Record<string, unknown>>
+  if (code === undefined || !isDiagnosticCode(code)) {
+    return typeof about.reference === 'string' ? about.reference : undefined
+  }
+  const named =
+    code === 'BF-CAP-001'
+      ? about.call
+      : code === 'BF-CAP-006'
+        ? runtimeEntry(String(about.api))
+        : code === 'BF-CAP-007'
+          ? (about.hook ?? about.block ?? about.call)
+          : undefined
+  return typeof named === 'string' ? named : code
+}
+
+// How many of a report stop a build and how many are warnings.
+export function stopping(report: Report): { readonly problems: number; readonly warnings: number } {
+  const records = ordered(report).map(({ record }) => record)
+  return {
+    problems: records.filter(each => blocks(each, false)).length,
+    warnings: records.filter(each => categoryOf(each) === 'warning').length,
+  }
+}
+
+// The one to fix first of what stops a build, as a report of its own, with its message. One about
+// the whole module or a whole file, such as a setting, goes before one at a line, as it can be why
+// the others are there.
+export function firstToFix(
+  report: Report,
+  options: FormatOptions = {},
+):
+  | {
+      readonly record: ModuleDiagnostic | Finding
+      readonly message: string
+      readonly report: Report
+    }
+  | undefined {
+  const stops = ordered(report).filter(({ record }) => blocks(record, false))
+  const first = stops.find(({ line }) => line === null) ?? stops[0]
+  if (first === undefined) return undefined
+  return { record: first.record, message: wordsOf(first, options).message, report: alone(first) }
+}
+
+// The first warning, as a report of its own.
+export function firstWarning(report: Report): Report | undefined {
+  const first = ordered(report).find(({ record }) => categoryOf(record) === 'warning')
+  return first === undefined ? undefined : alone(first)
+}
+
+const alone = ({ source }: Entry): Report =>
+  'diagnostic' in source ? { diagnostics: [source.diagnostic] } : { findings: [source.finding] }
 
 // A diagnostic or a finding, as the report said which it is, with its place and code.
 interface Entry {
@@ -302,7 +376,11 @@ function render(record: ModuleDiagnostic, options: FormatOptions): Words {
     case 'BF-CAP-005':
       return { message: record.message, ...extraWords(record) }
     case 'BF-CAP-006':
-      return { message: record.message, details: unavailableDetails(record), remedies: [] }
+      return {
+        message: record.message,
+        details: unavailableDetails(record),
+        remedies: networkApis.includes(record.api) ? [remedy('BF-CAP-006', 'network', {})] : [],
+      }
     default:
       return { message: record.message, remedies: [] }
   }

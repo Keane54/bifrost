@@ -91,15 +91,24 @@ export const diagnostics = {
       'APIs, which is BF-CAP-006.',
   },
   'BF-CAP-006': {
-    about: "An API the module runtime hasn't got, though a declaration says it's there.",
+    about: "A use of an API the module runtime hasn't got, even if a declaration says it's there.",
     blocks: 'always',
     says: {
       never: "Bifrost modules can't use {api}.",
       later: '{api} requires macOS {macOS}. This module supports {minimum}.',
     },
+    remedies: { network: 'Use a supported SDK call for the data you need.' },
     instead:
       'Do it another way, or bundle a package that does it in plain JavaScript. bifrost-module ' +
       'inspect with its name says what there is instead.',
+  },
+  'BF-CAP-007': {
+    about: "Something the module uses that needs a permission its manifest doesn't ask for.",
+    blocks: 'never',
+    says: { missing: "This module uses {used} but doesn't request {permission}." },
+    instead:
+      'Bifrost refuses it as it stands. If the module needs it, ask for the permission in ' +
+      'bifrost-module.json, with a reason for the user to read, and otherwise take it out.',
   },
   'BF-INP-001': {
     about: "A file outside the module's folder and the packages it declares.",

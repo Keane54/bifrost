@@ -83,3 +83,10 @@ export function tempModule(
   }
   return root
 }
+
+// The last line under a diagnostic in the text, with what inspect takes to say more about it.
+export const see = (reference: string): string => `  See bifrost-module inspect ${reference}`
+
+// What the text has for a file outside the module's view, which is all it says of one.
+export const refusedOutside = (file: string, message: string): string =>
+  `${file} - BF-INP-001: ${message}\n${see('BF-INP-001')}`

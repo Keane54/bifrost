@@ -48,8 +48,8 @@ const never = (api: string, line: number, column: number) =>
   `BF-CAP-006 ${line}:${column} Bifrost modules can't use ${api}.`
 
 // What the module config makes of each line: the table's APIs as BF-CAP-006, Atomics.waitAsync
-// among them though TypeScript's advice is about Atomics, which the config hides, and TypeScript's
-// own error for the rest.
+// among them though TypeScript's advice is about Atomics, which the config hides, and fetch and
+// DisposableStack though it only says it can't find them.
 const refused = {
   sumPrecise: later('Math.sumPrecise', '26.2', 2, 32),
   getOrInsert: later('Map.prototype.getOrInsert', '26.2', 3, 54),
@@ -58,8 +58,8 @@ const refused = {
   shared: never('SharedArrayBuffer', 6, 27),
   atomics: never('Atomics.waitAsync', 7, 26),
   process: never('process', 8, 20),
-  fetch: "TS2304 9:24 Cannot find name 'fetch'.",
-  stack: "TS2304 10:26 Cannot find name 'DisposableStack'.",
+  fetch: never('fetch', 9, 24),
+  stack: never('DisposableStack', 10, 26),
 }
 
 function compiler(t: TestContext): ModuleCompiler {
@@ -222,6 +222,8 @@ test('anAuthorsOwnLibOrTypesIsAWarningAndTheUsesItLetsThroughAreErrors', async t
       ['SharedArrayBuffer', 6, 'lib'],
       ['Atomics.waitAsync', 7, 'lib'],
       ['process', 8, undefined],
+      ['fetch', 9, undefined],
+      ['DisposableStack', 10, undefined],
     ],
   )
 

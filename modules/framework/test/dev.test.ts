@@ -25,6 +25,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { BroadcastChannel } from 'node:worker_threads'
 
 import { onTestFinished, test, vi } from 'vitest'
 
@@ -35,6 +37,7 @@ import { publicationNames, publish, publishCodes } from '../src/build/publish.ts
 import { CheckWorker } from '../src/dev/check-worker.ts'
 import type { DevEvent, DevOptions, DevSession } from '../src/dev/dev.ts'
 import { startDev } from '../src/dev/dev.ts'
+import { answers, ask, channelName } from './fixtures/asking-hook.ts'
 import { tempModule } from './temp-module.ts'
 
 const t = { onTestFinished }
@@ -701,40 +704,52 @@ async function frameworkCompilerOptions() {
   return { catalogue: frameworkCatalogue, sdk: frameworkSdk }
 }
 
-// How long this thread's event loop is busy while the work runs, and how long that takes in all.
-// The loop counts as busy while it runs code or sits in a call that doesn't come back, as the
-// check's calls to TypeScript don't, and as idle while it waits, ready to take whatever comes next.
-// A busy Mac can be slow to wake a thread that's waiting, but that's still waiting, so the load
-// doesn't read as the thread being held, as it did when this timed the gaps between timers.
-async function loopBusy(work: () => Promise<unknown>): Promise<{ busy: number; ms: number }> {
-  const before = performance.eventLoopUtilization()
-  await work()
-  const { active, idle } = performance.eventLoopUtilization(before)
-  return { busy: active, ms: active + idle }
+// Runs a check that asks this thread a question as it starts (fixtures/asking-hook.ts), and gives
+// back how each question went. This used to compare how busy the event loop was, but the loop
+// counts time spent waiting for a core as busy, so on a loaded Mac a few milliseconds of clearing
+// up after the last check read as the thread being held.
+async function questions(check: () => Promise<unknown>): Promise<number[]> {
+  const asked: Int32Array[] = []
+  const channel = new BroadcastChannel(channelName)
+  const heard = Promise.withResolvers<void>()
+  channel.onmessage = message => {
+    const answer = (message as { readonly data: Int32Array }).data
+    Atomics.compareExchange(answer, 0, answers.none, answers.answered)
+    Atomics.notify(answer, 0)
+    asked.push(answer)
+    heard.resolve()
+  }
+  try {
+    await check()
+    // A question asked on this thread is only heard once the check has let go of it.
+    await heard.promise
+    return asked.map(([answer]) => answer as number)
+  } finally {
+    channel.close()
+  }
 }
 
-// Enough typed code that a check takes long enough to tell whether it holds this thread.
-const bulk = Array.from(
-  { length: 3000 },
-  (_, n) =>
-    `export function f${n}(value: { readonly n: number; readonly s: string }): ` +
-    `[number, string] {\n  return [value.n + ${n}, value.s]\n}\n`,
-).join('')
-
-// A check in the worker leaves this thread free to run the bundle and the watcher, where the same
-// check here holds it for most of its length, which shows the measure can see a thread that's held.
+// A check in the worker leaves this thread free to run the bundle and the watcher, so it answers
+// the worker's question while the check waits. The same check here holds the thread, so nobody
+// answers, which shows the question can tell.
 test('thisThreadStaysFreeWhileTheWorkerChecks', async () => {
-  const worker = new CheckWorker(process.env)
+  const hook = pathToFileURL(join(import.meta.dirname, 'fixtures', 'asking-hook.ts')).href
+  const worker = new CheckWorker({ ...process.env, NODE_OPTIONS: `--import=${hook}` })
   t.onTestFinished(() => worker.close())
-  const root = tempModule(t, { 'src/module.tsx': typeError, 'src/bulk.ts': bulk })
-  await worker.diagnose({ root })
-  const here = await loopBusy(() =>
+  const root = tempModule(t, { 'src/module.tsx': typeError })
+  const there = await questions(() => worker.diagnose({ root }))
+  assert.deepEqual(there, [answers.answered])
+
+  const { check } = ModuleCompiler.prototype
+  vi.spyOn(ModuleCompiler.prototype, 'check').mockImplementation(function (
+    this: ModuleCompiler,
+    ...asked
+  ) {
+    ask(100)
+    return check.apply(this, asked)
+  })
+  const here = await questions(() =>
     checkModule({ root }, { folder: 'dist', allowUnchecked: false }).catch(() => {}),
   )
-  const there = await loopBusy(() => worker.diagnose({ root }))
-  const shown =
-    `here busy for ${here.busy} ms of ${here.ms}, ` +
-    `the worker's check for ${there.busy} ms of ${there.ms}`
-  assert.ok(here.busy > here.ms / 2, shown)
-  assert.ok(there.busy < here.busy / 4, shown)
+  assert.deepEqual(here, [answers.gaveUp])
 })

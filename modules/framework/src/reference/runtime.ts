@@ -4,6 +4,7 @@ import {
   behindEngineFlags,
   floorLimited,
   minimumMacOS,
+  networkApis,
   withheldByHost,
 } from '../build/module-runtime.ts'
 import type { Entry } from './format.ts'
@@ -12,7 +13,6 @@ import type { Entry } from './format.ts'
 // it's in a later macOS than the oldest one Bifrost runs on.
 export type Missing = 'withheld-by-host' | 'behind-engine-flag' | 'later-macos'
 
-const network = ['fetch', 'XMLHttpRequest', 'WebSocket', 'Headers', 'Request', 'Response']
 const instead: Readonly<Record<string, string>> = {
   setInterval: 'Set another setTimeout at the end of each one.',
   clearInterval: 'Set another setTimeout at the end of each one, and clear that.',
@@ -32,7 +32,7 @@ function entry(name: string, why: Missing, macOS?: string): readonly [string, En
       "is switched off in JavaScriptCore on macOS 26, so a module can't count on it.",
     'later-macos': `needs macOS ${macOS}, and a module has to work on macOS ${minimumMacOS}.`,
   }[why]
-  const online = network.includes(name)
+  const online = networkApis.includes(name)
   return [
     `runtime.${name}`,
     {

@@ -26,6 +26,7 @@ import {
   updatedUnverified,
 } from '../src/format.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
+import { see } from './temp-module.ts'
 
 const capabilities = [{ name: 'slack', title: 'Slack' }]
 
@@ -221,6 +222,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
         'This module guarantees Slack 2.',
       `  ${guardSearch}`,
+      see('bifrost.slack.search'),
     ],
   },
   {
@@ -231,6 +233,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
         'This module guarantees Slack 2.',
       `  ${guardSearch}`,
       '  Remove the non-null assertion (!).',
+      see('bifrost.slack.search'),
     ],
   },
   {
@@ -245,6 +248,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       `  ${guardSearch}`,
       '  Remove the cast.',
       '  Remove // @ts-expect-error.',
+      see('bifrost.slack.search'),
     ],
   },
   {
@@ -254,6 +258,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires slack 3. ' +
         'This module guarantees slack 2.',
       `  ${guardSearch}`,
+      see('bifrost.slack.search'),
     ],
   },
   {
@@ -262,12 +267,16 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support ' +
         '(4 requested, 3 supported).',
+      see('BF-CAP-002'),
     ],
   },
   {
     text: "BF-CAP-002 for a capability the SDK doesn't know",
     rendered: () => text({ diagnostics: unmet({ teams: 1 }) }),
-    reads: ["bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. Known: slack."],
+    reads: [
+      "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. Known: slack.",
+      see('BF-CAP-002'),
+    ],
   },
   {
     text: 'BF-CAP-003',
@@ -286,6 +295,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'tsconfig.json - BF-CAP-003: Capability checks require strictNullChecks.',
       '  Set "strictNullChecks": true in tsconfig.json.',
+      see('BF-CAP-003'),
     ],
   },
   {
@@ -294,6 +304,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'src/a.ts - BF-CAP-004: Capability checks skipped for this file.',
       '  Remove // @ts-nocheck.',
+      see('BF-CAP-004'),
     ],
   },
   {
@@ -302,6 +313,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'src/b.js - BF-CAP-004: Capability checks skipped for this file.',
       '  Enable checkJs or add // @ts-check.',
+      see('BF-CAP-004'),
     ],
   },
   {
@@ -310,6 +322,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'src/c.ts - BF-CAP-004: Capability checks skipped for this file.',
       '  This file belongs to lib/tsconfig.json. Configure tsconfig.json to check it directly.',
+      see('BF-CAP-004'),
     ],
   },
   {
@@ -333,6 +346,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       'node_modules/leaky-lib/index.d.ts - BF-CAP-005: leaky-lib adds types for APIs Bifrost ' +
         'may not support.',
       `  APIs: ${twelve.slice(0, 10).join(', ')} and 2 more.`,
+      see('BF-CAP-005'),
     ],
   },
   {
@@ -355,6 +369,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'src/dom.ts:1 - BF-CAP-005: src/dom.ts adds types for APIs Bifrost may not support.',
       '  APIs: fetch, Request.',
+      see('BF-CAP-005'),
     ],
   },
   {
@@ -379,6 +394,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       "tsconfig.json - BF-CAP-005: Use the SDK's module configuration in tsconfig.json.",
       '  Set "extends": "@bifrost-modules/module-framework/tsconfig.module.json".',
       '  Remove these overrides: target, lib.',
+      see('BF-CAP-005'),
     ],
   },
   {
@@ -392,6 +408,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       '  Declared at node_modules/leaky-lib/index.d.ts:3.',
       '  Types added by leaky-lib.',
       '  // @ts-ignore suppresses TypeScript errors. Runtime checks still apply.',
+      see('runtime.Math.sumPrecise'),
     ],
   },
   {
@@ -401,6 +418,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       sumPrecise,
       '  Declared at node_modules/leaky-lib/index.d.ts:3.',
       "  tsconfig.json doesn't extend the SDK's module configuration.",
+      see('runtime.Math.sumPrecise'),
     ],
   },
   {
@@ -410,6 +428,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
       sumPrecise,
       '  Declared at node_modules/leaky-lib/index.d.ts:3.',
       '  Types added by "lib" in tsconfig.json.',
+      see('runtime.Math.sumPrecise'),
     ],
   },
   {
@@ -456,6 +475,7 @@ test('theOrderIsTheSameWhateverOrderTheFindingsCameIn', () => {
     'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
       'This module guarantees Slack 2.',
     `  ${guardSearch}`,
+    see('bifrost.slack.search'),
     "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'.",
   ].join('\n')
   const first = machineReport({ diagnostics, findings })
@@ -495,6 +515,7 @@ test('theJsonKeepsEveryField', () => {
         ...stops,
         message: 'slack.search requires slack 3. This module guarantees slack 2.',
         remedies: [guardSearch, 'Remove // @ts-expect-error.'],
+        reference: 'bifrost.slack.search',
       },
       { ...typeError, ...stops },
     ],
@@ -561,12 +582,13 @@ const recorded: {
       ...stops,
       message: 'slack.search requires Slack 3. This module guarantees Slack 2.',
       remedies: [guardSearch],
+      reference: 'bifrost.slack.search',
     },
   },
   {
     kind: 'BF-CAP-002',
     report: { diagnostics: unmet({ slack: 4 }) },
-    adds: stops,
+    adds: { ...stops, reference: 'BF-CAP-002' },
   },
   {
     kind: 'BF-CAP-003',
@@ -575,6 +597,7 @@ const recorded: {
       ...stops,
       message: 'Capability checks require strictNullChecks.',
       remedies: ['Set "strictNullChecks": true in tsconfig.json.'],
+      reference: 'BF-CAP-003',
     },
   },
   {
@@ -584,10 +607,15 @@ const recorded: {
       ...stops,
       message: 'Capability checks skipped for this file.',
       remedies: ['Enable checkJs or add // @ts-check.'],
+      reference: 'BF-CAP-004',
     },
     whenAllowed: { blocks: false },
   },
-  { kind: 'BF-CAP-005', report: { diagnostics: [extra] }, adds: warns },
+  {
+    kind: 'BF-CAP-005',
+    report: { diagnostics: [extra] },
+    adds: { ...warns, reference: 'BF-CAP-005' },
+  },
   {
     kind: 'BF-CAP-005 for a tsconfig on its own',
     report: { diagnostics: [extendsNothing] },
@@ -597,12 +625,13 @@ const recorded: {
         'Set "extends": "@bifrost-modules/module-framework/tsconfig.module.json".',
         'Remove these overrides: lib.',
       ],
+      reference: 'BF-CAP-005',
     },
   },
   {
     kind: 'BF-CAP-006',
     report: { diagnostics: [use(declared({ dependency: 'leaky-lib' }))] },
-    adds: stops,
+    adds: { ...stops, reference: 'runtime.Math.sumPrecise' },
   },
   { kind: "TypeScript's error", report: { diagnostics: [typeError] }, adds: stops },
   {
@@ -623,7 +652,7 @@ const recorded: {
   {
     kind: "a refusal of the build's own",
     report: { findings: [{ code: 'BF-INP-002', message: "a doesn't declare b as a dependency." }] },
-    adds: stops,
+    adds: { ...stops, reference: 'BF-INP-002' },
   },
   {
     kind: 'a finding with nothing in its message',
@@ -641,6 +670,8 @@ test.each(recorded)('$kind says what it is and whether it stops the build in JSO
   assert.deepEqual(first(true), { ...record, ...adds, ...whenAllowed })
   const [line = '', ...under] = text(report).split('\n')
   assert.ok(line.endsWith(String(first(false)?.message)), line)
+  const { reference } = first(false) ?? {}
+  assert.equal(under.includes(see(String(reference))), reference !== undefined)
   for (const remedy of first(false)?.remedies ?? []) assert.ok(under.includes(`  ${remedy}`))
 })
 
@@ -656,6 +687,7 @@ test('aRealCheckReadsAsTheLayoutSays', async (t: TestContext) => {
       'src/module.tsx:6:24 - BF-CAP-001: slack.search requires Slack 3. ' +
         'This module guarantees Slack 2.',
       `  ${guardSearch}`,
+      see('bifrost.slack.search'),
       "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'.",
     ].join('\n'),
   )
@@ -749,7 +781,8 @@ const diffOut = formatDiff(changed)
 const typeErrorLine =
   "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'."
 const unmetLine =
-  'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support (4 requested, 3 supported).'
+  'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support ' +
+  `(4 requested, 3 supported).\n${see('BF-CAP-002')}`
 
 test.each([
   { what: 'a plan', report: { outcome: 'planned', changes: [changed] }, out: diffOut, err: true },
@@ -854,7 +887,8 @@ test('fixPrintsTheBfCap002ThatRefusedAnUnsupportedChange', () => {
 // naming each file it wrote as the diff names it, before what the check gave in place of its
 // findings. The diff still goes to stdout.
 const hidden = { code: 'BF-INP-001', file: '../outside.d.ts', message: typeDiagnosticsHidden }
-const hiddenLine = `../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}`
+const outside = `../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}`
+const hiddenLine = `${outside}\n${see('BF-INP-001')}`
 const unverified = { outcome: 'applied', verified: false, diagnostics: [], findings: [hidden] }
 const config = { file: 'tsconfig.json', before: '{}\n', after: '{ "a": 1 }\n' }
 

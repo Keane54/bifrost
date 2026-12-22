@@ -31,7 +31,7 @@ import type { FixtureOptions } from '../src/build/module-build.ts'
 import { bundleChecked, bundleFixture } from '../src/build/module-build.ts'
 import type { Finding } from '../src/format.ts'
 import { formatText } from '../src/format.ts'
-import { stops, tempModule, tsconfig } from './temp-module.ts'
+import { refusedOutside, see, stops, tempModule, tsconfig } from './temp-module.ts'
 
 const framework = join(import.meta.dirname, '..')
 const modules = join(framework, '..')
@@ -130,7 +130,7 @@ test('theBuildAndTheCommandShowEachFinding', async t => {
   assert.deepEqual([human.status, human.stdout], [1, ''])
   const line =
     'node_modules/dep/index.js - BF-INP-007: node_modules/dep/index.js imports fs. ' +
-    "Bifrost modules can't use Node.js APIs."
+    `Bifrost modules can't use Node.js APIs.\n${see('BF-INP-007')}`
   assert.equal(human.stderr, `Build failed. dist unchanged.\n${line}\n`)
   const machine = spawnSync(process.execPath, [cli, 'build', '--json'], {
     cwd: root,
@@ -147,6 +147,7 @@ test('theBuildAndTheCommandShowEachFinding', async t => {
         message: "node_modules/dep/index.js imports fs. Bifrost modules can't use Node.js APIs.",
         builtin: 'fs',
         ...stops,
+        reference: 'BF-INP-007',
       },
     ],
   })
@@ -392,7 +393,7 @@ test('theRulesEdgesThroughARealBuild', async t => {
   assert.equal(
     style.message,
     "src/module.tsx - BF-INP-008: Can't bundle src/panel.css. Bifrost modules can't use " +
-      'stylesheets.',
+      `stylesheets.\n${see('BF-INP-008')}`,
   )
   assert.equal(missing.message, formatText({ findings: missing.findings }))
 })
@@ -464,7 +465,10 @@ test.each(workerForms)("a dependency's %s import is refused", async form => {
     },
   ])
   // The importer is the place, once, and the message names the worker.
-  assert.equal(error.message, `node_modules/evil/index.js - BF-INP-009: ${message}`)
+  assert.equal(
+    error.message,
+    `node_modules/evil/index.js - BF-INP-009: ${message}\n${see('BF-INP-009')}`,
+  )
   assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
 })
 
@@ -627,7 +631,10 @@ test('aNewUrlVitesTokeniserTakesForCodeInATemplateIsRefused', async t => {
   assert.deepEqual(error.findings, [
     { code: 'BF-INP-010', file: 'node_modules/evil/index.js', message: newUrlWords, input: path },
   ])
-  assert.equal(error.message, `node_modules/evil/index.js - BF-INP-010: ${newUrlWords}`)
+  assert.equal(
+    error.message,
+    `node_modules/evil/index.js - BF-INP-010: ${newUrlWords}\n${see('BF-INP-010')}`,
+  )
   assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
 })
 
@@ -659,6 +666,7 @@ test('eachModuleHoldingANewUrlIsRefusedAtItsOwnPlace', async t => {
     error.message,
     [
       `node_modules/dep/index.js - BF-INP-010: ${newUrlWords}`,
+      see('BF-INP-010'),
       `src/module.tsx - BF-INP-010: ${newUrlWords}`,
     ].join('\n'),
   )
@@ -876,7 +884,7 @@ test.each(unreadable)(
       [
         1,
         '',
-        `Build failed. dist unchanged.\nnode_modules/evil/index.js - BF-INP-001: ${message}\n`,
+        `Build failed. dist unchanged.\n${refusedOutside('node_modules/evil/index.js', message)}\n`,
       ],
     )
     const machine = spawnSync(process.execPath, [cli, 'build', '--json'], {
@@ -888,7 +896,14 @@ test.each(unreadable)(
       schemaVersion: 1,
       outcome: 'refused',
       diagnostics: [
-        { code: 'BF-INP-001', file: 'node_modules/evil/index.js', message, input, ...stops },
+        {
+          code: 'BF-INP-001',
+          file: 'node_modules/evil/index.js',
+          message,
+          input,
+          ...stops,
+          ...referred,
+        },
       ],
     })
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
@@ -1034,6 +1049,8 @@ function typesLeadOutside(
 
 // The type check's own words for BF-INP-001: for the whole report, at the file outside the module
 // it read, and for one file's diagnostics, at that file.
+// What the JSON has for a file the check won't show.
+const referred = { reference: 'BF-INP-001' }
 const typesHidden =
   'Type diagnostics hidden. The check read a file outside the module and its declared dependencies.'
 const cantShowTypes =
@@ -1074,8 +1091,8 @@ const typeRoutes = [
 
 test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }) => {
   const { root, input } = typesLeadOutside({ onTestFinished }, secretText, types, code)
-  const refusal = { code: 'BF-INP-001', file: input, message: typesHidden, ...stops }
-  const line = `${input} - BF-INP-001: ${typesHidden}\n`
+  const refusal = { code: 'BF-INP-001', file: input, message: typesHidden, ...stops, ...referred }
+  const line = `${refusedOutside(input, typesHidden)}\n`
   const cli = join(framework, 'src', 'cli.ts')
   const run = (...args: string[]) => {
     const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
@@ -1270,10 +1287,10 @@ test('aDevDependencysTypesStillCantShowAFileOutside', t => {
   assert.deepEqual(human, {
     status: 1,
     stdout: '',
-    stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
+    stderr: `Type check failed. dist unchanged.\n${refusedOutside(input, typesHidden)}\n`,
   })
   assert.deepEqual(machine.document.diagnostics, [
-    { code: 'BF-INP-001', file: input, message: typesHidden, ...stops },
+    { code: 'BF-INP-001', file: input, message: typesHidden, ...stops, ...referred },
   ])
   const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
   assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
@@ -1335,13 +1352,13 @@ test('aBaseConfigInTheExtendsChainLeavesTheModulesErrorsToShowWhateverItsName', 
   const atConfig = { code: 'BF-INP-001', file: settings.extended, message: cantShowTypes }
   assert.deepEqual(hidden.findings, [atConfig])
   const { human, machine } = buildCommand(settings.root)
-  const line = `${settings.extended} - BF-INP-001: ${cantShowTypes}\n`
+  const line = `${settings.extended} - BF-INP-001: ${cantShowTypes}\n${see('BF-INP-001')}\n`
   assert.deepEqual(human, {
     status: 1,
     stdout: '',
     stderr: `Type check failed. dist unchanged.\n${line}`,
   })
-  assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops }])
+  assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops, ...referred }])
   assert.equal(
     [JSON.stringify(hidden), human.stderr, machine.stdout].join('').includes(name),
     false,
@@ -1427,10 +1444,10 @@ test('theConfigsJudgedAreTheOnesTypeScriptFollowed', async t => {
     assert.deepEqual(human, {
       status: 1,
       stdout: '',
-      stderr: `Type check failed. dist unchanged.\n${config} - BF-INP-001: ${cantShowTypes}\n`,
+      stderr: `Type check failed. dist unchanged.\n${refusedOutside(config, cantShowTypes)}\n`,
     })
     assert.equal(machine.status, 1, machine.stderr)
-    assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops }])
+    assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops, ...referred }])
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     assert.equal(shown.includes(name), false, shown)
   }
@@ -1454,10 +1471,10 @@ test.each(['tsconfig.secret.json', 'jsconfig.json'])(
     assert.deepEqual(human, {
       status: 1,
       stdout: '',
-      stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
+      stderr: `Type check failed. dist unchanged.\n${refusedOutside(input, typesHidden)}\n`,
     })
     assert.deepEqual(machine.document.diagnostics, [
-      { code: 'BF-INP-001', file: input, message: typesHidden, ...stops },
+      { code: 'BF-INP-001', file: input, message: typesHidden, ...stops, ...referred },
     ])
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     assert.equal(holdsTheSecret(shown) || shown.includes('secretKeyName'), false, shown)

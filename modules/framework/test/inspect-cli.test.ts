@@ -93,6 +93,7 @@ const cases: readonly { args: string[]; status: number; outcome: string }[] = [
     status: 0,
     outcome: 'found',
   },
+  { args: ['project'], status: 0, outcome: 'manifest-read' },
   { args: ['find', 'zebra'], status: 1, outcome: 'no-match' },
   { args: ['find'], status: 2, outcome: 'usage' },
   { args: ['search', 'save', 'settings'], status: 0, outcome: 'matched' },

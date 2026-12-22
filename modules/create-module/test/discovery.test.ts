@@ -4,13 +4,20 @@
 // prints them. It's the path an author or an agent takes, so everything it knows comes from a
 // command it ran in the module.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { afterAll, beforeAll, describe, inject, test } from 'vitest'
 
-import { environment, run, scaffoldFrom, tarballs } from './packed-module.ts'
+import {
+  environment,
+  holdsNoTools,
+  makeRoot,
+  removeRoot,
+  run,
+  scaffoldFrom,
+  tarballs,
+} from './packed-module.ts'
 
 const workspace = join(import.meta.dirname, '..', '..')
 
@@ -23,13 +30,13 @@ describe('aNewModuleFromThePackedPackages', () => {
   const write = (file: string, text: string) => writeFileSync(join(folder, file), text)
 
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'bifrost-discovery-'))
+    root = makeRoot()
     env = environment(root)
     folder = join(root, 'my-module')
     await scaffoldFrom(tarballs(inject('packed')), root, folder, env)
     await run('pnpm', ['install', '--offline'], folder, env)
   }, 120_000)
-  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  afterAll(() => removeRoot(root))
 
   test('inspectLeadsFromTheIdeaToTheHookAndItsPermission', async () => {
     const found = await inspect('find', 'slack', 'messages')
@@ -110,4 +117,18 @@ describe('aNewModuleFromThePackedPackages', () => {
       assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}\d+ passed \(\d+\)/)
     },
   )
+
+  // The notes starter pins just what minimal does, so its files go into the module that's already
+  // installed, rather than installing it all again.
+  test('theNotesStarterTestsAndBuildsToo', { timeout: 60_000 }, async () => {
+    const notes = join(root, 'notes')
+    const starter = ['--id', 'my-module', '--starter', 'notes']
+    await scaffoldFrom(tarballs(inject('packed')), root, notes, env, starter)
+    const pins = (at: string) => readFileSync(join(at, 'package.json'), 'utf8')
+    assert.equal(pins(notes), pins(folder))
+    cpSync(notes, folder, { recursive: true })
+    await run('pnpm', ['lint'], folder, env)
+    assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}1 passed \(1\)/)
+    holdsNoTools(folder)
+  })
 })

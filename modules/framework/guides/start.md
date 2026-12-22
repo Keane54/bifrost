@@ -25,6 +25,21 @@ that asks an AI model for a one-line summary. Both are recipes, whole modules th
 framework, tests and all, and there's one that reads Slack and one that watches your plan's usage
 too.
 
+## Working offline
+
+The first `pnpm install` on a machine needs the network. After that the module installs without it,
+as long as its `pnpm-lock.yaml` hasn't changed: `pnpm install --offline --frozen-lockfile`. That
+uses the packages in pnpm's store and pnpm's own record that it has checked the lockfile, so if you
+clear pnpm's store or cache you'll need to go online once more.
+
+Don't count on that for a brand-new module. It has no lockfile yet, so pnpm needs the registry's
+details for everything it might pick, starting with the pnpm version the module pins. Run the first
+install before you go offline.
+
+pnpm also waits a day before it installs a newly published version of anything, so a framework
+version published today can't be installed for 24 hours, and pnpm stops with
+`ERR_PNPM_NO_MATURE_MATCHING_VERSION`.
+
 ## What's in it
 
 | File | What it is |

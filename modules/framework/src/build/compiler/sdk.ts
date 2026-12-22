@@ -3,9 +3,11 @@
 // the module's minimums, and its catalogue is the one the protocol's generator makes, read through
 // the compiler's interface rather than copied, so a call, a permission, a baseline or a release
 // row the specs gain reaches the compiler with nothing to change by hand.
+import { blocks } from '../../blocks/schema.ts'
+import { blockAccess, hookCalls, hooksGivenACall } from '../../client/access.ts'
 import type { Catalogue as Generated } from '../../client/generated/catalogue.ts'
 import { catalogue as generated } from '../../client/generated/catalogue.ts'
-import type { Catalogue, CatalogueOperation, SdkBinding } from './catalogue.ts'
+import type { Catalogue, CatalogueOperation, SdkAccess, SdkBinding } from './catalogue.ts'
 
 export const frameworkSdk: SdkBinding = Object.freeze({
   specifier: '@bifrost-modules/module-framework',
@@ -57,3 +59,15 @@ export function catalogueFrom(source: Generated, framework = '1'): Catalogue {
 
 // The framework's catalogue, from the generated one this framework was built with.
 export const frameworkCatalogue: Catalogue = catalogueFrom(generated)
+
+// Which permission the SDK's calls, hooks and blocks need, from the same generated catalogue and
+// client/access.ts, which has what the catalogue can't say.
+export const frameworkAccess: SdkAccess = Object.freeze({
+  permissions: Object.fromEntries(
+    Object.entries(generated.calls).map(([path, { permission }]) => [path, permission]),
+  ),
+  hookCalls,
+  hooksGivenACall,
+  blockAccess,
+  blocks: Object.keys(blocks),
+})

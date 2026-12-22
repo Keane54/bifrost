@@ -68,3 +68,28 @@ export interface SdkBinding {
   // them, on bifrost and on each of its objects, and declares only the catalogue's calls itself.
   readonly client?: string
 }
+
+// Which permission each thing in the SDK needs: a call's own, by the call as a module makes it, the
+// calls each hook makes, the hooks that make whichever call they're given, and what each block
+// needs, with the prop that brings the need when it isn't always there. It's apart from the
+// catalogue and the binding because it changes no type, and Eir's plan ids are made from those two.
+export interface SdkAccess {
+  // Every block, by the name it's exported under, for a check that's asked what a module uses.
+  readonly blocks: readonly string[]
+  readonly permissions: { readonly [call: string]: string | null }
+  readonly hookCalls: { readonly [hook: string]: readonly string[] }
+  readonly hooksGivenACall: readonly string[]
+  readonly blockAccess: {
+    readonly [block: string]:
+      | readonly { readonly permission: string; readonly prop?: string }[]
+      | undefined
+  }
+}
+
+// What of the SDK's a module's code uses, as far as the walk could follow it, each once and in code
+// point order.
+export interface Uses {
+  readonly calls: readonly string[]
+  readonly hooks: readonly string[]
+  readonly blocks: readonly string[]
+}
