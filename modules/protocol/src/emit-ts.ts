@@ -194,6 +194,34 @@ export function tsType(form: Form, call?: CallModel): string {
   }
 }
 
+// What sample-data.json gives the call: the key it's under, the type and the words for its shape
+// when the spec gives one, and an example of it. The refusal of a wrong sample and the call's card
+// both show the words and the example.
+export function sampleEntry(
+  model: CapabilityModel,
+  call: CallModel,
+): { [key: string]: Json } | null {
+  const key = sampleKey(model.spec, call)
+  if (key === undefined) return null
+  const sharing = model.calls.find(each => 'at' in key && each.sample?.at === key.at)
+  const shape = (sharing ?? call).sample?.shape
+  const under = 'at' in key ? key.at : `calls["${key.call}"]`
+  const name = 'at' in key ? key.at : key.call
+  const given = Object.values(model.spec.samples).map(each => each[name] ?? null)
+  const example = shortened(given.find(each => each !== null) ?? null)
+  if (shape === undefined) return { under, example }
+  const each =
+    shape.kind === 'map' ? `${tsType(shape.value)} for each ${shape.keys.join('/')}` : tsType(shape)
+  return { under, type: tsType(shape), takes: each, example }
+}
+
+// The sample with one item in each list, which is all an example needs.
+function shortened(value: Json): Json {
+  if (Array.isArray(value)) return value.slice(0, 1).map(shortened)
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, shortened(each)]))
+}
+
 // True when a value of the form isn't a Json to TypeScript as it stands, as an interface has no
 // index signature, so the call has to say it is.
 function needsCast(form: Form): boolean {
@@ -637,10 +665,13 @@ export function tsTestingIndex(specs: Specs): string {
   const coreCodes = refusalList(specs).filter(each => Object.hasOwn(specs.core.refusals, each.code))
   const tops = new Set<string>()
   const callKeys: string[] = []
+  const shapes = new Map<string, Json>()
   for (const model of all) {
     for (const call of model.calls) {
       const key = sampleKey(model.spec, call)
       if (key === undefined) continue
+      const { type: _, ...said } = sampleEntry(model, call) ?? {}
+      shapes.set('at' in key ? key.at : key.call, said)
       if ('at' in key) tops.add(key.at)
       else callKeys.push(key.call)
     }
@@ -649,6 +680,7 @@ export function tsTestingIndex(specs: Specs): string {
     ...header('core.json and every spec it lists'),
     "import type { Json } from '../../client/calls.ts'",
     "import { catalogue } from '../../client/generated/catalogue.ts'",
+    "import type { SampleShape } from '../../build/sample-shape.ts'",
     ...imports,
     '',
     ...comment(
@@ -748,6 +780,19 @@ export function tsTestingIndex(specs: Specs): string {
     'export const sampleCallKeys = [',
     ...callKeys.map(key => `  ${tsString(key)},`),
     '] as const',
+    '',
+    ...comment(
+      [
+        'What each of them looks like, for a refusal to show: the key it goes under, its shape ' +
+          'and an example.',
+      ],
+      '',
+    ),
+    'export const sampleShapes: { readonly [key: string]: SampleShape } = {',
+    ...[...shapes].flatMap(([key, shape]) =>
+      fit(`${tsString(key)}: ${tsLiteral(shape)},`, '  ', 'ts'),
+    ),
+    '}',
     '',
     ...comment(
       [

@@ -1,0 +1,23 @@
+// What a call's sample looks like, in the words its card and a refused sample-data.json both use:
+// the key it goes under, its shape where the spec gives one, and an example that passes.
+import type { Json } from '../client/calls.ts'
+
+export interface SampleShape {
+  readonly under: string
+  readonly takes?: string
+  readonly example: Json
+}
+
+export function sampleSays({ under, takes, example }: SampleShape): string {
+  return `${under} takes ${takes === undefined ? 'a value' : `${takes},`} such as ${spaced(example)}`
+}
+
+// JSON on one line, spaced as people write it so there's somewhere to wrap it.
+function spaced(value: Json): string {
+  if (Array.isArray(value)) return `[${value.map(spaced).join(', ')}]`
+  if (typeof value !== 'object' || value === null) return JSON.stringify(value)
+  const fields = Object.entries(value).map(
+    ([key, each]) => `${JSON.stringify(key)}: ${spaced(each)}`,
+  )
+  return fields.length === 0 ? '{}' : `{ ${fields.join(', ')} }`
+}

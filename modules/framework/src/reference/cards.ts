@@ -2,6 +2,8 @@
 // needs, and what that means for the module it was asked in. The short card keeps to what someone
 // needs to use it, and --full adds the rest of what the reference has. Every kind goes through the
 // same rows, so a field one kind gains shows up without a card of its own.
+import type { SampleShape } from '../build/sample-shape.ts'
+import { sampleSays } from '../build/sample-shape.ts'
 import type { CallFacts, Module, PermissionFact } from './context.ts'
 import type { Entry } from './format.ts'
 import type { Knowledge } from './knowledge.ts'
@@ -249,6 +251,10 @@ export function card(asked: Asked, knowledge: Knowledge): string {
   if (entry.givenCall === true)
     put('Calls', 'the one you give it, and it needs what that call needs')
   if (kind === 'limit') put('Value', String(entry.value))
+  if (isRecord(entry.sample)) {
+    const shape = entry.sample as unknown as SampleShape
+    put('Sample', `In sample-data.json, ${sampleSays(shape)}`)
+  }
   const own = [...strings(entry.refusals), ...strings(entry.capabilityRefusals)]
   if (!full) put('Refusals', own.join('  '))
   else {
@@ -257,8 +263,6 @@ export function card(asked: Asked, knowledge: Knowledge): string {
       own.map(code => `${code}: ${knowledge.entries[`refusal.${code}`]?.summary}`),
     )
     if (kind === 'call') put('Any call', knowledge.anyCallRefusals.join('  '))
-    if (isRecord(entry.sample))
-      put('Sample', `sample-data.json, under ${String(entry.sample.under)}`)
     put('Import', entry.from ?? '')
     put('Source', entry.sources)
   }

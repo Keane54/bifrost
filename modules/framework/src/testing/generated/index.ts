@@ -2,6 +2,7 @@
 // Don't edit it by hand: change the spec and generate it again.
 import type { Json } from '../../client/calls.ts'
 import { catalogue } from '../../client/generated/catalogue.ts'
+import type { SampleShape } from '../../build/sample-shape.ts'
 import { storageCallPermissions, storageRefusalTexts, parseStorageCall } from './storage.ts'
 import type { StorageParsedCall } from './storage.ts'
 import { notifyCallPermissions, parseNotifyCall } from './notify.ts'
@@ -146,6 +147,96 @@ export const sampleCallKeys = [
   'slack.thread',
   'slack.user',
 ] as const
+
+// What each of them looks like, for a refusal to show: the key it goes under, its shape and an
+// example.
+export const sampleShapes: { readonly [key: string]: SampleShape } = {
+  'storage': { 'under': 'storage', 'takes': 'Json for each key', 'example': { 'theme': 'dark' } },
+  'sessions.list': {
+    'under': 'calls["sessions.list"]',
+    'takes': 'Session[]',
+    'example': [
+      { 'name': 'Notes', 'state': 'needs-you', 'folder': '/Users/example/notes', 'branch': 'main' },
+    ],
+  },
+  'usage.get': {
+    'under': 'calls["usage.get"]',
+    'takes': 'Usage | null',
+    'example': {
+      'source': 'account',
+      'updatedAt': 1_765_101_600_000,
+      'fiveHour': { 'usedPercent': 42, 'resetsAt': 1_765_112_400_000 },
+      'sevenDay': null,
+    },
+  },
+  'serviceStatus.get': {
+    'under': 'calls["serviceStatus.get"]',
+    'takes': 'ServiceStatus[]',
+    'example': [
+      {
+        'id': 'api',
+        'name': 'API',
+        'level': 'minor',
+        'since': 1_765_101_000_000,
+        'checkedAt': 1_765_101_600_000,
+        'incidents': [
+          {
+            'name': 'Slow answers',
+            'impact': 'minor',
+            'status': 'investigating',
+            'startedAt': 1_765_101_000_000,
+          },
+        ],
+      },
+    ],
+  },
+  'llm.job': {
+    'under': 'calls["llm.job"]',
+    'example': { 'text': 'Three notes need a reply.', 'json': { 'count': 3 } },
+  },
+  'slack.channels': {
+    'under': 'calls["slack.channels"]',
+    'takes': 'SlackChannel[]',
+    'example': [{ 'id': 'C0123ABCD', 'name': 'team-chat' }],
+  },
+  'slack.history': {
+    'under': 'calls["slack.history"]',
+    'takes': 'SlackMessage[] for each channel',
+    'example': {
+      'C0123ABCD': [
+        {
+          'ts': '1765101600.000100',
+          'user': 'U0123ABCD',
+          'text': 'Hello',
+          'threadTs': null,
+          'replies': 0,
+          'edited': false,
+        },
+      ],
+    },
+  },
+  'slack.thread': {
+    'under': 'calls["slack.thread"]',
+    'takes': 'SlackMessage[] for each channel/ts',
+    'example': {
+      'C0123ABCD/1765101600.000100': [
+        {
+          'ts': '1765101600.000100',
+          'user': 'U0123ABCD',
+          'text': 'Hello',
+          'threadTs': null,
+          'replies': 0,
+          'edited': false,
+        },
+      ],
+    },
+  },
+  'slack.user': {
+    'under': 'calls["slack.user"]',
+    'takes': 'string for each user',
+    'example': { 'U0123ABCD': 'user-a' },
+  },
+}
 
 // What this build of Bifrost implements for modules (HostInventory.current), which the harness's
 // simulated host can hand a module as Bifrost's code line does. It's the catalogue's own, so the

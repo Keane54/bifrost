@@ -9,7 +9,7 @@
 // Text is a list of lines, as the specs' own docs are, because a JSON string can't wrap at the
 // repo's 100 columns. Whoever reads them joins them with a space.
 import { limitText } from './emit-docs.ts'
-import { tsType } from './emit-ts.ts'
+import { sampleEntry, tsType } from './emit-ts.ts'
 import { reflow } from './layout.ts'
 import type { Lock } from './lock.ts'
 import { generatedBy } from './lock.ts'
@@ -24,7 +24,6 @@ import {
   limitsIn,
   models,
   oneOfName,
-  sampleKey,
   sdkPath,
   typeDoc,
 } from './model.ts'
@@ -273,16 +272,6 @@ function rules(model: CapabilityModel, form: Form): Obj {
     default:
       return {}
   }
-}
-
-// What sample-data.json gives the call, by the key it's under, and the type it takes there when the
-// spec gives the shape.
-function sampleEntry(model: CapabilityModel, call: CallModel): Json {
-  const key = sampleKey(model.spec, call)
-  if (key === undefined) return null
-  const shape = call.sample?.shape
-  const under = 'at' in key ? key.at : `calls["${key.call}"]`
-  return shape === undefined ? { under } : { under, type: tsType(shape) }
 }
 
 function typeEntries(

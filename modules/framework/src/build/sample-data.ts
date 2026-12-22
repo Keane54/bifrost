@@ -16,10 +16,11 @@ import { resolve } from 'node:path'
 import { limits } from '../client/generated/index.ts'
 import { storageKey } from '../testing/call-args.ts'
 import { checkBifrostDataSample } from '../testing/generated/bifrost-data.ts'
-import { sampleCallKeys, sampleTopKeys } from '../testing/generated/index.ts'
+import { sampleCallKeys, sampleShapes, sampleTopKeys } from '../testing/generated/index.ts'
 import { checkSlackSample } from '../testing/generated/slack.ts'
 import { buildDefaults, readModuleFile } from './files.ts'
 import { byCodePoint, parseModuleJSON, printableKey } from './manifest.ts'
+import { sampleSays } from './sample-shape.ts'
 
 export const sampleRules = Object.freeze({
   // The most the file can be (InstallLimits.sampleDataBytes).
@@ -46,11 +47,16 @@ export type SampleRefusal = keyof typeof sampleRefusals
 export class SampleDataError extends Error {
   /** Which rule it broke. */
   readonly refusal: SampleRefusal
+  /** What the call or the storage does take, with an example, when that's what is wrong. */
+  readonly remedies: readonly string[]
 
-  constructor(refusal: SampleRefusal, key = '') {
+  // about is the call or top-level key whose answer is wrong.
+  constructor(refusal: SampleRefusal, key = '', about = '') {
     super(sampleRefusals[refusal].replace('{key}', () => key))
     this.name = 'SampleDataError'
     this.refusal = refusal
+    const shape = Object.hasOwn(sampleShapes, about) ? sampleShapes[about] : undefined
+    this.remedies = shape === undefined ? [] : [sampleSays(shape)]
   }
 }
 
@@ -112,7 +118,7 @@ export function checkSampleData(value: unknown): void {
     checkAnswer(calls, name, checkBifrostDataSample)
   }
   if (Object.hasOwn(calls, 'llm.job') && !isJobAnswer(calls['llm.job'])) {
-    throw new SampleDataError('badAnswer', 'llm.job')
+    throw new SampleDataError('badAnswer', 'llm.job', 'llm.job')
   }
   for (const name of ['slack.channels', 'slack.history', 'slack.thread', 'slack.user']) {
     checkAnswer(calls, name, checkSlackSample)
@@ -127,17 +133,17 @@ function checkAnswer(calls: Fields, name: string, check: typeof checkSlackSample
   const faults: string[] = []
   if (check(name, calls[name], undefined, field => faults.push(field)) !== null) return
   const [field] = faults
-  if (field === undefined) throw new SampleDataError('badAnswer', name)
+  if (field === undefined) throw new SampleDataError('badAnswer', name, name)
   const at = ` in ${name}`
   const key = printableKey(field, sampleRules.pathLength - at.length)
-  throw new SampleDataError('badAnswer', key + at)
+  throw new SampleDataError('badAnswer', key + at, name)
 }
 
 // Storage holds keys storage.set takes, and values that fit the storage cap as compact JSON once
 // the nulls, which storage.set would remove, are gone. The file's own cap is the same size, so
 // only a sample given to the test harness as a value can go over it.
 function checkStorage(value: unknown) {
-  if (!isObject(value)) throw new SampleDataError('badAnswer', 'storage')
+  if (!isObject(value)) throw new SampleDataError('badAnswer', 'storage', 'storage')
   const bad = Object.keys(value)
     .filter(key => storageKey(key) === null)
     .sort(byCodePoint)[0]

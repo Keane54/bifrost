@@ -17,7 +17,7 @@ import { type BuildError, buildModule, bundle, checkManifest, sha256 } from '../
 import { manifestRefusals } from '../src/build/manifest.ts'
 import { buildModuleWithInputs, bundleChecked, bundleTarget } from '../src/build/module-build.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
-import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
+import { checkSampleData, sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
 import { parser } from '../src/build/vite.ts'
 import { runModule } from '../src/testing/index.ts'
@@ -476,6 +476,11 @@ test('aSampleRowBifrostWouldRefuseFailsTheBuild', async t => {
     const refusal = { name: 'SampleDataError', refusal: 'badAnswer', message }
     await assert.rejects(buildModule({ root }), refusal, what)
     assert.ok(!existsSync(join(root, 'dist')), what)
+    // It goes on to what the call does take, with an example, and the example passes.
+    const { remedies } = await buildModule({ root }).catch(error => error)
+    const [, example = ''] = remedies[0].split(' such as ')
+    assert.ok(remedies[0].startsWith(`calls["${key}"] takes `), remedies[0])
+    checkSampleData({ version: 1, calls: { [key]: JSON.parse(example) } })
   }
 
   const calls = { 'sessions.list': [session], 'usage.get': usage, 'serviceStatus.get': [service] }

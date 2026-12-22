@@ -16,7 +16,7 @@ import { readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
 import type { Releases } from '../src/releases.ts'
 import { loadReleases } from '../src/releases.ts'
-import type { Specs } from '../src/spec.ts'
+import type { Json, Specs } from '../src/spec.ts'
 import { laterFixture } from './later.ts'
 
 const real = join(import.meta.dirname, '..')
@@ -33,6 +33,33 @@ function reference(specs: Specs, lock: Lock, releases: Releases) {
 
 const fixture = () => reference(loadSpecs(good), lockIn(good), loadReleases(good))
 const whole = () => reference(loadSpecs(real), lockIn(real), loadReleases(real))
+
+// What an author has to know to write the call's sample: where it goes, its shape, with what a map is
+// keyed by, and a short value that passes. A list in the example has one item.
+test('aSampleSaysItsShapeAndGivesAnExample', () => {
+  const { operations } = whole()
+  const samples = Object.values(operations as Record<string, { sample: Json }>)
+    .map(each => each.sample as { under: string; takes?: string; example?: Json } | null)
+    .filter(each => each !== null)
+  for (const sample of samples) assert.notEqual(sample.example ?? null, null, sample.under)
+  const message = {
+    ts: '1765101600.000100',
+    user: 'U0123ABCD',
+    text: 'Hello',
+    threadTs: null,
+    replies: 0,
+    edited: false,
+  }
+  assert.deepEqual(operations['bifrost.slack.history'].sample, {
+    under: 'calls["slack.history"]',
+    type: '{ readonly [key: string]: SlackMessage[] }',
+    takes: 'SlackMessage[] for each channel',
+    example: { C0123ABCD: [message] },
+  })
+  assert.equal(operations['bifrost.slack.user'].sample.takes, 'string for each user')
+  assert.equal(operations['bifrost.sessions'].sample.takes, 'Session[]')
+  assert.equal(operations['bifrost.sessions'].sample.example.length, 1)
+})
 
 test('anOperationHoldsWhatItsSpecSays', () => {
   const { operations } = fixture()

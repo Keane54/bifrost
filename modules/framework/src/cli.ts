@@ -236,6 +236,7 @@ async function dev(
         return
       }
       if (failure.message !== '') console.error(failure.message)
+      for (const line of failure.remedies) console.error(line)
       const text = format.formatText(failure.text, { capabilities })
       if (text !== '') console.error(text)
       return
@@ -302,11 +303,13 @@ function failureOf(error: unknown) {
   const checked = name === 'CheckError'
   const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
   const found = findingsOf(error)
-  const findings = checked || found.length > 0 ? found : [finding(error)]
+  const own = finding(error)
+  const findings = checked || found.length > 0 ? found : [own]
   return {
     refused,
     outcome: refused ? 'refused' : 'failed',
     message: error instanceof Error ? error.message : String(error),
+    remedies: own.remedies ?? [],
     text: { diagnostics, findings: found },
     json: { diagnostics, findings },
   }
@@ -327,6 +330,7 @@ async function failed(error: unknown, command: Command): Promise<number> {
   }
   // A refused bundle with no heading has its findings to show and nothing of its own to say.
   if (failure.message !== '') console.error(failure.message)
+  for (const line of failure.remedies) console.error(line)
   await show(failure.text.diagnostics, failure.text.findings)
   return code
 }
@@ -337,6 +341,7 @@ function finding(error: unknown): Finding {
   if (!(error instanceof Error)) return { message: String(error) }
   const refusal = 'refusal' in error && typeof error.refusal === 'string' ? error.refusal : null
   const code = 'code' in error && typeof error.code === 'string' ? error.code : null
+  const remedies = error.name === 'SampleDataError' && 'remedies' in error ? error.remedies : []
   const details = 'details' in error && isRecord(error.details) ? error.details : {}
   const files: Record<string, string> = {
     ManifestError: 'bifrost-module.json',
@@ -349,6 +354,7 @@ function finding(error: unknown): Finding {
     ...(file === undefined ? {} : { file }),
     message: error.message,
     ...(refusal === null ? {} : { refusal }),
+    ...(Array.isArray(remedies) && remedies.length > 0 ? { remedies } : {}),
   }
 }
 

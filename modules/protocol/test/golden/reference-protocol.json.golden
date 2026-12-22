@@ -123,7 +123,11 @@
       ],
       "sample": {
         "under": "storage",
-        "type": "{ readonly [key: string]: Json }"
+        "type": "{ readonly [key: string]: Json }",
+        "takes": "Json for each key",
+        "example": {
+          "theme": "dark"
+        }
       }
     },
     "bifrost.storage.set": {
@@ -165,7 +169,12 @@
         "storageKey"
       ],
       "sample": {
-        "under": "storage"
+        "under": "storage",
+        "type": "{ readonly [key: string]: Json }",
+        "takes": "Json for each key",
+        "example": {
+          "theme": "dark"
+        }
       }
     },
     "bifrost.notes.list": {
@@ -205,7 +214,21 @@
       ],
       "sample": {
         "under": "calls[\"notes.list\"]",
-        "type": "Note[]"
+        "type": "Note[]",
+        "takes": "Note[]",
+        "example": [
+          {
+            "id": "N000001",
+            "state": "draft",
+            "title": "Plans",
+            "body": "Plans",
+            "savedAt": 1765101600000,
+            "pinned": false,
+            "views": 3,
+            "parent": null,
+            "tags": []
+          }
+        ]
       }
     },
     "bifrost.notes.write": {
@@ -357,7 +380,9 @@
       ],
       "sample": {
         "under": "calls[\"notes.tidy\"]",
-        "type": "string | null"
+        "type": "string | null",
+        "takes": "string | null",
+        "example": null
       }
     },
     "bifrost.slack.channels": {
@@ -381,7 +406,14 @@
       "limits": [],
       "sample": {
         "under": "calls[\"slack.channels\"]",
-        "type": "SlackChannel[]"
+        "type": "SlackChannel[]",
+        "takes": "SlackChannel[]",
+        "example": [
+          {
+            "id": "C0123ABCD",
+            "name": "team-chat"
+          }
+        ]
       }
     },
     "bifrost.slack.history": {
@@ -432,7 +464,20 @@
       ],
       "sample": {
         "under": "calls[\"slack.history\"]",
-        "type": "{ readonly [key: string]: SlackMessage[] }"
+        "type": "{ readonly [key: string]: SlackMessage[] }",
+        "takes": "SlackMessage[] for each channel",
+        "example": {
+          "C0123ABCD": [
+            {
+              "ts": "1765101600.000100",
+              "user": "U0123ABCD",
+              "text": "Hello",
+              "threadTs": null,
+              "replies": 0,
+              "edited": false
+            }
+          ]
+        }
       }
     },
     "bifrost.slack.thread": {
@@ -480,7 +525,20 @@
       "limits": [],
       "sample": {
         "under": "calls[\"slack.thread\"]",
-        "type": "{ readonly [key: string]: SlackMessage[] }"
+        "type": "{ readonly [key: string]: SlackMessage[] }",
+        "takes": "SlackMessage[] for each channel/ts",
+        "example": {
+          "C0123ABCD/1765101600.000100": [
+            {
+              "ts": "1765101600.000100",
+              "user": "U0123ABCD",
+              "text": "Hello",
+              "threadTs": null,
+              "replies": 0,
+              "edited": false
+            }
+          ]
+        }
       }
     },
     "bifrost.slack.user": {
@@ -515,7 +573,11 @@
       "limits": [],
       "sample": {
         "under": "calls[\"slack.user\"]",
-        "type": "{ readonly [key: string]: string }"
+        "type": "{ readonly [key: string]: string }",
+        "takes": "string for each user",
+        "example": {
+          "U0123ABCD": "user-a"
+        }
       }
     },
     "bifrost.cards": {
@@ -547,7 +609,14 @@
       "limits": [],
       "sample": {
         "under": "calls[\"board.cards\"]",
-        "type": "BoardCard[]"
+        "type": "BoardCard[]",
+        "takes": "BoardCard[]",
+        "example": [
+          {
+            "title": "Plans",
+            "movedAt": null
+          }
+        ]
       }
     },
     "bifrost.size": {
@@ -571,7 +640,9 @@
       "limits": [],
       "sample": {
         "under": "calls[\"board.size\"]",
-        "type": "number | null"
+        "type": "number | null",
+        "takes": "number | null",
+        "example": 1
       }
     }
   },

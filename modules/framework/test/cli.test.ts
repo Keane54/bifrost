@@ -407,6 +407,20 @@ test.each(machine)('$outcome in JSON', ({ files, args, status, wants }) => {
   assert.equal(done.stderr, '')
 })
 
+// A sample of the wrong shape is refused in Bifrost's own words, then with the shape to give it.
+test('aSampleOfTheWrongShapeIsToldTheRightOne', () => {
+  const sample = json({ version: 1, calls: { 'slack.user': [{ id: 'U0123ABCD' }] } })
+  const root = tempModule(t, { 'sample-data.json': sample })
+  const says = 'calls["slack.user"] takes string for each user, such as { "U0123ABCD": "user-a" }'
+  const done = command(root, 'build')
+  assert.equal(done.status, 1)
+  const refused =
+    "sample-data.json has an answer that isn't the shape the real call gives: slack.user"
+  assert.equal(done.stderr, `${refused}\n${says}\n`)
+  const { diagnostics } = JSON.parse(command(root, 'build', '--json').stdout)
+  assert.deepEqual(diagnostics[0].remedies, [says])
+})
+
 // A partially validated build says so in its JSON, with the files it couldn't check.
 test('aPartiallyValidatedBuildSaysSoInJson', () => {
   const root = withJavaScript()

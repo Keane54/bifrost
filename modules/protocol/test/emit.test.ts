@@ -739,6 +739,8 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
     ),
   )
   assert.ok(!slack.includes('export interface SlackHistory'))
+  // The step's own Slack sample has a later field, so the examples a refusal shows do change.
+  const examples = /^export const sampleShapes[\s\S]*?^\}$/m
   const board = clientFile(laterFiles, 'board.ts')
   assert.ok(board.includes('    cards: withOptions<BoardCards>(\n'), board)
   assert.ok(board.includes("  options?: Gated<BoardCardsOptions, 'limit', P>,\n"), board)
@@ -756,7 +758,7 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
       path.includes('/reference/')
     )
       continue
-    assert.equal(text, files.get(path), path)
+    assert.equal(text.replace(examples, ''), files.get(path)?.replace(examples, ''), path)
   }
 })
 
