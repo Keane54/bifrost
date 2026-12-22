@@ -250,6 +250,33 @@ struct SlackServiceTests {
         await rig.stop()
     }
 
+    // The service has the reader drop what it holds itself, and the reader hears of a Disconnect
+    // exactly once, so an ask checked before one is refused after it, while each ask made once
+    // Slack is connected again is answered, however often that happens.
+    @Test func theReaderHearsOfEachDisconnectOnce() async throws {
+        let rig = try await Rig()
+        rig.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
+        let reader = rig.reader
+        for ended in 0..<3 {
+            let read = await rig.service.history(channel: channel, limit: 30, for: demo())
+            #expect(read.map { $0.messages.map(\.ts) } == .success([SlackFixtures.ts(1)]))
+            let before = ReaderMark(stops: 0, leaves: 0, connections: ended)
+            #expect(await reader.names([], for: "demo", seen: before) == .success([]))
+            await rig.account.onDisconnect()
+            #expect(await reader.cachedCount(channel) == 0)
+            #expect(
+                await reader.names([], for: "demo", seen: before) == .failure(.notConnected))
+            let after = ReaderMark(stops: 0, leaves: 0, connections: ended + 1)
+            #expect(await reader.names([], for: "demo", seen: after) == .success([]))
+            let refused = await rig.service.history(channel: channel, limit: 30, for: demo())
+            #expect(refused == .failure(.slackNotConnected))
+            rig.account.onConnect()
+            rig.clock.advance(by: .seconds(61))
+        }
+        #expect(rig.web.calls(.conversationsHistory).count == 3)
+        await rig.stop()
+    }
+
     // slack-read turned off hands the reader the module's stop, so its read that waits for
     // Slack's budget is dropped and nothing reaches Slack once the budget allows it. Another
     // permission going off leaves the read to run.
@@ -286,7 +313,8 @@ struct SlackServiceTests {
         // counts them is the first it doesn't refuse, and that ask reads nothing.
         func stops(_ id: String = "demo") async -> Int {
             var counted = 0
-            while await rig.reader.names([], for: id, seen: ReaderMark(stops: counted, leaves: 0))
+            while await rig.reader.names(
+                [], for: id, seen: ReaderMark(stops: counted, leaves: 0, connections: 0))
                 == .failure(.moduleStopped)
             {
                 counted += 1

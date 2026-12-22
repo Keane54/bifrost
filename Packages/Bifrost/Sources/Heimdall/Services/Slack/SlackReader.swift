@@ -2,9 +2,9 @@ import BifrostFoundation
 import Foundation
 
 // Reads Slack for the modules that ask, within Slack's limits, and holds what it read in memory
-// only. It holds no file and no store, so message text, names and the channel list go when
-// Bifrost quits, at Disconnect or sign-out (forgetAll), when the modules that asked have stopped,
-// and 30 minutes after the last ask.
+// only. It holds no file and no store, so message text, names and the channel list go when Bifrost
+// quits, at Disconnect or sign-out (disconnected), when the modules that asked have stopped, and 30
+// minutes after the last ask.
 //
 // Each method has its own queue with the time it's next free on the clock, from the budget
 // (SlackBudget), and one fetch runs at a time from each. A 429 moves that time on by Retry-After,
@@ -36,6 +36,8 @@ import Foundation
 // it hands it over and gives it a mark of the stops and leaves it had handed the reader by then,
 // so an ask the reader's actor runs after a stop the service handed later, or a read after a later
 // leave of its channel, is refused before it queues anything, whichever reached the reader first.
+// The mark counts the Disconnects and sign-outs too, so an ask checked before one can't come in
+// after it and be answered from the workspace the user connects next.
 //
 // A channel Slack refuses, or that a lookup says isn't public, loses everything held for it at
 // once (dropHeld), so a module can't go on reading what a channel said before it turned private.
@@ -45,25 +47,29 @@ import Foundation
 // brings nothing back and tells nobody. The log names a method and Slack's error code at most,
 // and never a token or anything Slack wrote.
 
-// How many stops and leaves the module had when its ask was checked. history and thread count
-// the leaves of their own channel, so losing one channel doesn't refuse a read of another, while
-// user and names are held to stops only, as a leave already takes away the people who wrote only
-// there and the service leaves a channel the module lost out of its list. Every ask needs one, so
-// code without the mark the slack service took as it checked the ask doesn't compile.
+// How many stops and leaves the module had when its ask was checked, and how many times Slack had
+// been disconnected, which every ask is held to, the picker's list among them. history and thread
+// count the leaves of their own channel, so losing one channel doesn't refuse a read of another,
+// while user and names are held to stops only, as a leave already takes away the people who wrote
+// only there and the service leaves a channel the module lost out of its list. Every ask needs one,
+// so code without the mark the slack service took as it checked the ask doesn't compile.
 struct ReaderMark: Sendable, Equatable {
     let stops: Int
     let leaves: Int
+    let connections: Int
 
-    init(stops: Int, leaves: Int) {
+    init(stops: Int, leaves: Int, connections: Int) {
         self.stops = stops
         self.leaves = leaves
+        self.connections = connections
     }
 }
 
-// The stops and leaves handed to the reader for each module. The service counts them as it hands
-// them over and the reader as it takes them, the same way, and both only go up, so the reader can
-// tell an ask whose mark is older than what it has heard.
+// The stops and leaves handed to the reader for each module, and the connections that have ended.
+// The service counts them as it hands them over and the reader as it takes them, the same way, and
+// all of them only go up, so the reader can tell an ask whose mark is older than what it has heard.
 struct ReaderCounts: Sendable {
+    private var connections = 0
     private var stops: [String: Int] = [:]
     private var leaves: [String: [String: Int]] = [:]
 
@@ -75,13 +81,22 @@ struct ReaderCounts: Sendable {
         for channel in channels { leaves[module, default: [:]][channel, default: 0] += 1 }
     }
 
+    // A Disconnect or a sign-out, which ends every module's asks at once.
+    mutating func disconnected() {
+        connections += 1
+    }
+
     // The module's stops, and its leaves of the channel, or every leave it has had for an ask
     // that names no channel, which the reader doesn't hold that ask to.
     func mark(_ module: String, channel: String?) -> ReaderMark {
         let mine = leaves[module] ?? [:]
         let left = channel.map { mine[$0, default: 0] } ?? mine.values.reduce(0, +)
-        return ReaderMark(stops: stops[module, default: 0], leaves: left)
+        return ReaderMark(
+            stops: stops[module, default: 0], leaves: left, connections: connections)
     }
+
+    // The mark of an ask that's no module's, which is the picker's for the workspace's list.
+    var picker: ReaderMark { ReaderMark(stops: 0, leaves: 0, connections: connections) }
 }
 
 package actor SlackReader {
@@ -423,9 +438,10 @@ package actor SlackReader {
     // Every public channel that isn't archived, for Heimdall's channel picker, read 200 at a
     // time up to 10 pages and kept 10 minutes. A list that hasn't come within 30 s, as Slack
     // keeps asking Bifrost to slow down, fails as rate limited, so the picker can say to try
-    // again, and the fetch stops at Slack's next ask to slow down once nobody waits for it.
-    package func publicChannels() async -> Result<[SlackChannel], SlackProblem> {
-        guard !stopped else { return .failure(.notConnected) }
+    // again, and the fetch stops at Slack's next ask to slow down once nobody waits for it. seen
+    // refuses the ask once Slack has been disconnected since the service checked it.
+    func publicChannels(seen: ReaderMark) async -> Result<[SlackChannel], SlackProblem> {
+        guard !stopped, !isFromBefore(seen) else { return .failure(.notConnected) }
         sweep()
         if let list, elapsed() - list.at < Self.listAge { return .success(list.value) }
         let started = generation
@@ -500,14 +516,29 @@ package actor SlackReader {
     private func dropped(since mark: ReaderMark, _ module: String, _ channel: String?)
         -> SlackProblem?
     {
+        if isFromBefore(mark) { return .notConnected }
         let now = counts.mark(module, channel: channel)
         if now.stops > mark.stops { return .moduleStopped }
         if channel != nil, now.leaves > mark.leaves { return .channelLeft }
         return nil
     }
 
-    // Disconnect or sign-out: everything held goes, every waiting fetch with it, and a fetch on
-    // its way to Slack keeps nothing it brings back.
+    // True when Slack has been disconnected since the mark was taken. The ask was checked against
+    // a workspace that may not be the one connected by now, so it gets nothing from this one.
+    private func isFromBefore(_ mark: ReaderMark) -> Bool {
+        counts.picker.connections > mark.connections
+    }
+
+    // Disconnect or sign-out: every ask checked before it is refused from here on, and everything
+    // held goes. It's internal, as only the slack service may hand one over, which it counts for
+    // the marks.
+    func disconnected() {
+        counts.disconnected()
+        forgetAll()
+    }
+
+    // Everything held goes, every waiting fetch with it, and a fetch on its way to Slack keeps
+    // nothing it brings back.
     package func forgetAll() {
         generation += 1
         channels = [:]

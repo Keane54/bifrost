@@ -11,29 +11,29 @@ import Observation
 // Each call waits for what's been handed to the reader before it (the stops of runs that have ended
 // and the channels a module lost), then checks in the same turn as it asks the reader that the
 // module may read Slack now: it's on, it holds slack-read, it chose the channel when the call reads
-// one, and Slack's connected, in that order. The check also takes the ask's mark, the stops and
-// leaves the service has handed the reader so far, and the reader refuses the ask once it has heard
-// more stops, or for a read of a channel more leaves of it, so a stop, or an untick of the channel
-// a read names, that comes after the check refuses the ask whether it reaches the reader before the
-// ask or while a read waits for Slack's budget. Once the reader has answered and a page is cut to
-// fit the host's line, it checks again as the last thing it does before handing the answer over, in
-// that same turn, so a channel unticked, slack-read turned off or a Disconnect started while the
-// reader worked lets nothing through. slack.json's generated serve then measures the cut page a
-// second time, which keeps every message of a page that already fits, so nothing about the page
-// changes after that check. The router still waits for Bifrost's secrets and filters the answer
-// after that, and the runtime sends it, so a change in those last moments can't stop an answer
-// that had already passed. Slack not being connected, or having signed Bifrost out, is
-// slack-not-connected, a thread the reader hasn't seen is bad-input, a read the reader dropped as
-// the module left the channel is channel-not-chosen, even when the user ticked it again meanwhile,
-// one it dropped as the run stopped is module-off, and anything else is call-failed, with the
-// method and Slack's code in the Event log only, as the reader writes it. A read that's handed over
-// writes its Permissive line.
+// one, and Slack's connected, in that order. The check also takes the ask's mark, the stops, leaves
+// and Disconnects the service has handed the reader so far, and the reader refuses the ask once it
+// has heard more stops or Disconnects, or for a read of a channel more leaves of it, so a stop, a
+// Disconnect, or an untick of the channel a read names, that comes after the check refuses the ask
+// whether it reaches the reader before the ask or while a read waits for Slack's budget. Once the
+// reader has answered and a page is cut to fit the host's line, it checks again as the last thing
+// it does before handing the answer over, in that same turn, so a channel unticked, slack-read
+// turned off or a Disconnect started while the reader worked lets nothing through. slack.json's
+// generated serve then measures the cut page a second time, which keeps every message of a page
+// that already fits, so nothing about the page changes after that check. The router still waits for
+// Bifrost's secrets and filters the answer after that, and the runtime sends it, so a change in
+// those last moments can't stop an answer that had already passed. Slack not being connected, or
+// having signed Bifrost out, is slack-not-connected, a thread the reader hasn't seen is bad-input,
+// a read the reader dropped as the module left the channel is channel-not-chosen, even when the
+// user ticked it again meanwhile, one it dropped as the run stopped is module-off, and anything
+// else is call-failed, with the method and Slack's code in the Event log only, as the reader writes
+// it. A read that's handed over writes its Permissive line.
 //
 // A run's end and slack-read turned off hand the reader the module's stop, and a Disconnect or a
-// sign-out tells the core every module that held slack-read has lost it, once the reader has
-// dropped everything it held. Only this service hands the reader a stop or a leave, as the marks
-// count only what it hands. The reader takes neither from outside Heimdall, and nothing else here
-// can put work for the reader in its line.
+// sign-out has it drop everything it held, then tells the core every module that held slack-read
+// has lost it. Only this service hands the reader a stop, a leave or a Disconnect, as the marks
+// count only what it hands. The reader takes none of them from outside Heimdall, and nothing else
+// here can put work for the reader in its line.
 @MainActor
 @Observable
 package final class SlackService: SlackCalls {
@@ -75,8 +75,9 @@ package final class SlackService: SlackCalls {
     // The modules with a run whose end the reader hasn't heard yet, so a second end of the same
     // run, as a Remove of a running module sends, hands it nothing.
     @ObservationIgnored private var running: Set<String> = []
-    // The stops and leaves handed to the reader so far, each counted in the turn it's handed, so
-    // a call's mark, taken in the turn it's checked, counts exactly what came before the check.
+    // The stops, leaves and Disconnects handed to the reader so far, each counted in the turn it's
+    // handed, so a call's mark, taken in the turn it's checked, counts exactly what came before the
+    // check.
     @ObservationIgnored private var handed = ReaderCounts()
     // True while a Disconnect tells the core what each module lost. The reader has just dropped
     // everything, so the revoke that comes back hands it no stop.
@@ -100,16 +101,19 @@ package final class SlackService: SlackCalls {
         self.picking = picking
         self.permissive = permissive
         let me = ServiceRef()
-        // From the start of a Disconnect or a sign-out Slack counts as gone, and once the reader
-        // has dropped what it held the names and the picker's list go too and every module that
-        // reads Slack hears so. The next connect makes Slack count again, and every module that
-        // reads Slack hears that too. Each chains what the shell set before, the reader's
-        // forgetAll among them.
+        // From the start of a Disconnect or a sign-out Slack counts as gone and every ask checked
+        // before it is refused, and once the reader has dropped what it held the names and the
+        // picker's list go too and every module that reads Slack hears so. The next connect makes
+        // Slack count again, and every module that reads Slack hears that too. Each chains what
+        // was set before. The reader hears of a Disconnect straight away rather than in line, as
+        // it has nothing to wait for and Settings waits for it.
         if let account = parts?.account {
             let before = account.onDisconnect
-            account.onDisconnect = {
+            account.onDisconnect = { [weak reader = parts?.reader] in
                 me.service?.going = true
+                me.service?.handed.disconnected()
                 await before()
+                await reader?.disconnected()
                 me.service?.gone()
             }
             let connected = account.onConnect
@@ -229,7 +233,7 @@ package final class SlackService: SlackCalls {
     // that lands once a Disconnect or a sign-out has started keeps nothing.
     package func publicChannels() async -> Result<[SlackChannel], SlackProblem> {
         guard isConnected, let reader = parts?.reader else { return .failure(.notConnected) }
-        let result = await reader.publicChannels()
+        let result = await reader.publicChannels(seen: handed.picker)
         guard case .success(let list) = result else { return result }
         guard isConnected else { return .failure(.notConnected) }
         let pickers = picking()

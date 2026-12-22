@@ -197,8 +197,8 @@ extension Shell {
     }
 
     // Slack's parts for Heimdall's core: the account, and a reader that reads with its tokens on
-    // a way to Slack of its own. A Disconnect or a sign-out waits for the reader to drop every
-    // message it holds before Settings hears Slack has gone.
+    // a way to Slack of its own. The core's Slack service has the reader drop every message it
+    // holds at a Disconnect or a sign-out, before Settings hears Slack has gone.
     static func slackParts(
         _ account: SlackAccount?, parts: ShellSlackParts?, services: AppServices,
         log: @escaping @Sendable (String) -> Void
@@ -206,7 +206,6 @@ extension Shell {
         guard let account, let parts else { return nil }
         let reader = SlackReader(
             tokens: account, web: parts.web(), clock: services.clock, now: services.now, log: log)
-        account.onDisconnect = { [weak reader] in await reader?.forgetAll() }
         return SlackParts(account: account, reader: reader)
     }
 
