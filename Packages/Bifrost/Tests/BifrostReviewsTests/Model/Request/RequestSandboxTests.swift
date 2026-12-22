@@ -31,8 +31,7 @@ struct RequestSandboxTests {
         try #require(value?.array?.compactMap { $0.string })
     }
 
-    // The sandbox is on with no way out, its network allows only the package registries (no
-    // GitHub host), and neither Bash nor Edit nor Write can change the .git folder of the clone.
+    // The sandbox is on with no way out, its network allows no host, and neither Bash nor Edit nor Write can change the .git folder of the clone.
     // The writes stay in the working folders, and the session runs no hook and no statusline.
     @Test func theSandboxBlocksGitHubAndTheGitFolder() throws {
         let settings = try Self.settings()
@@ -44,8 +43,7 @@ struct RequestSandboxTests {
         let network = try #require(sandbox["network"]?.object)
         #expect(network["strictAllowlist"] == true)
         let hosts = try Self.strings(network["allowedDomains"])
-        #expect(hosts == RequestSandbox.registryDomains && hosts.contains("registry.npmjs.org"))
-        #expect(!hosts.contains { $0.lowercased().contains("github") })
+        #expect(hosts.isEmpty)
         let gitFolder = Self.clone + "/.git"
         #expect(sandbox["filesystem"]?.object?["denyWrite"] == [.string(gitFolder)])
         let permissions = try #require(settings["permissions"]?.object)
@@ -106,6 +104,20 @@ struct RequestSandboxTests {
         #expect(try Self.strings(filesystem["allowRead"]).last == tools)
         #expect(try Self.strings(filesystem["denyRead"]).contains(tools + "/credentials"))
         #expect(filesystem["allowWrite"] == nil)
+    }
+
+    // The commands don't get the secret variables, and the settings hold only their names, since
+    // other programs can see the arguments of claude.
+    @Test func theSecretVariablesAreTakenAway() throws {
+        let access = RoundAccessFinder(
+            home: Self.home, environment: ["DEPLOY_TOKEN": "made-up-value", "EDITOR": "vi"]
+        ).find()
+        let text = try #require(RequestSandbox.settings(Self.paths, access: access))
+        #expect(!text.contains("made-up-value"))
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        #expect(
+            value.object?["sandbox"]?.object?["credentials"]
+                == ["envVars": [["name": "DEPLOY_TOKEN", "mode": "deny"]]])
     }
 
     // Claude Code leaves the home open to commands when the path a session starts in has a

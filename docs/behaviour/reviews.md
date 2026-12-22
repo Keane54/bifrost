@@ -1686,7 +1686,8 @@ compares:
 | --- | --- |
 | No statusline and no hooks | A PR head can carry a `.claude` folder with hooks |
 | The sandbox on, with `allowUnsandboxedCommands` off | Bash runs inside Claude Code's sandbox with no way out |
-| A strict network allow list of package registries only (npm, Yarn, PyPI, crates.io, RubyGems, Maven, Gradle and NuGet) | No GitHub host, so nothing can be pushed or posted from the session |
+| A strict network allow list with no host in it | Nothing can be pushed, posted or fetched from the session, and that goes for the package registries too: the name of a package can carry text out, and some registries take uploads |
+| `sandbox.credentials.envVars` for each variable that looks like a secret | The session starts with the environment of your login shell, where tokens often are. Only the names go in the settings |
 | No writes to the clone's `.git` folder, by Bash, Edit or Write | The worktree's git data lives there, and Bifrost runs git on it |
 | `blockWritesOutsideWorkingDirectories` | Edit and Write stay in the worktree and the input folder |
 | `blockReadsOutsideWorkingDirectories`, with `allowRead` for the round's folders and the build tools | Bash can't read your home folder, other people's or other disks, apart from what "What a round can read" lists |
@@ -1714,6 +1715,12 @@ mise's own settings are opened only when they set no variables and have no word 
 them, since its shims need them to pick a version. Xcode's DerivedData stays closed, as it holds
 pieces of your other projects, and so do the files in which build tools keep logins, such as
 `~/.cargo/credentials.toml` and `~/.m2/settings.xml`, whatever else is opened.
+
+A command doesn't get a variable when its name has a part such as `TOKEN`, `SECRET`, `PASSWORD`,
+`KEY` or `AUTH`, or when its value has the form of a known token or of a URL with a password in it
+(`SecretVariables`). A secret with an ordinary name and an ordinary value stays, since nothing
+gives it away. With no registry to reach, a check that fetches packages while it runs can't run in
+a round, and CI has to do it.
 
 A round doesn't start when the path of Bifrost's copy holds `*`, `?`, `[`, `]`, `{` or `}`. Claude
 Code reads the first three as a pattern and then leaves the home folder open, and Bifrost takes no

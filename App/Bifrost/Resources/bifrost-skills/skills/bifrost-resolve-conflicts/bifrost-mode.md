@@ -24,7 +24,7 @@ checks your work, commits the merge and pushes it. You never commit or push.
   deleted the file never reaches you. A request of the user between rounds has its own rules (see
   "A request from the user between rounds").
 - Your tools are Bash, Read, Glob, Grep, Edit, Write and Skill. Do not start another skill.
-- Bash runs in a sandbox. Its network allows only the package registries. Never set
+- Bash runs in a sandbox. It has no network at all. Never set
   `dangerouslyDisableSandbox`, and never add a host with `allowed_domains`. When the sandbox or a
   permission rule refuses a command, do not try it again in another form.
 - Never install a package. Do not run `npm install`, `pnpm install`, `yarn`, `pip install`, `npx`,

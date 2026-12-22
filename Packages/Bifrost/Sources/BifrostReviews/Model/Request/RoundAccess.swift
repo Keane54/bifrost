@@ -7,7 +7,11 @@ package struct RoundAccess: Sendable, Equatable {
     // exist, each with its real path when it's reached through a link.
     package var folders: [String]
 
-    package init(folders: [String] = []) {
+    // The names of the variables that the round's commands don't get, sorted (SecretVariables).
+    package var secretVariables: [String]
+
+    package init(folders: [String] = [], secretVariables: [String] = []) {
         self.folders = folders
+        self.secretVariables = secretVariables
     }
 }

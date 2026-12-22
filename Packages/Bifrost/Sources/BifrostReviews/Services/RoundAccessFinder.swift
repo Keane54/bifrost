@@ -15,7 +15,8 @@ package struct RoundAccessFinder: Sendable {
     }
 
     package func find() -> RoundAccess {
-        RoundAccess(folders: folders())
+        RoundAccess(
+            folders: folders(), secretVariables: SecretVariables.of(environment).keys.sorted())
     }
 
     private func folders() -> [String] {

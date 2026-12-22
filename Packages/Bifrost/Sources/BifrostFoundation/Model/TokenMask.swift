@@ -65,6 +65,11 @@ package enum TokenMask {
         mask(text, literals: secrets, shortest: shortestSecret)
     }
 
+    // True when the text has a token of a known form in it.
+    package static func holdsToken(_ text: String) -> Bool {
+        mask(text, secrets: []) != text
+    }
+
     // True for a scalar that shows nothing, so it could sit inside a token unseen: every
     // character isUnsafeInText refuses (BifrostSessions/Model/Rules.swift) except the tab and LF,
     // plus the joiners and variation selectors that text keeps for emoji, plus anything else

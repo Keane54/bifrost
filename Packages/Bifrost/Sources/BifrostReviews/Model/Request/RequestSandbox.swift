@@ -3,9 +3,11 @@
 // making Claude post, push, read secrets or send data out:
 // - No statusline, and no hook at all: a PR head can hold a .claude folder with hooks.
 // - The sandbox is on. Bash runs in it with no prompt, and no command can run outside it.
-// - The network allows only the package registries of registryDomains, with the strict allow
-//   list, so a Bash call that asks for one more host is refused. No entry is a GitHub host, and
-//   no entry is a proxy that fetches a module from any host.
+// - The network allows no host at all, with the strict allow list, so a Bash call that asks for
+//   one is refused. A package registry would be a way out too: the name of a package can carry
+//   text, and some registries take uploads.
+// - The commands don't get the variables of RoundAccess.secretVariables. Only their names are
+//   here, since the settings are an argument that other programs can see.
 // - Bash can't write the .git folder of the clone. The worktree of the PR is a linked worktree,
 //   so its git data is in that folder, and Bifrost runs git there.
 // - Bash can't read the home of the user, the other homes or the other disks
@@ -106,14 +108,6 @@ package struct SessionPaths: Sendable, Equatable {
 }
 
 package enum RequestSandbox {
-    // The package registries that the sandbox network allows.
-    package static let registryDomains = [
-        "registry.npmjs.org", "registry.yarnpkg.com", "repo.yarnpkg.com", "pypi.org",
-        "files.pythonhosted.org", "index.crates.io", "static.crates.io", "rubygems.org",
-        "index.rubygems.org", "repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org",
-        "services.gradle.org", "api.nuget.org",
-    ]
-
     // The commands and the tools that the session can never use.
     package static let deniedTools = [
         "Bash(git push:*)", "Bash(git commit:*)", "Bash(gh:*)", "WebFetch", "WebSearch",
@@ -168,8 +162,12 @@ package enum RequestSandbox {
                     "allowRead": .array(allowRead.map(JSONValue.string)),
                 ],
                 "network": [
-                    "allowedDomains": .array(registryDomains.map(JSONValue.string)),
+                    "allowedDomains": [],
                     "strictAllowlist": true,
+                ],
+                "credentials": [
+                    "envVars": .array(
+                        access.secretVariables.map { ["name": .string($0), "mode": "deny"] })
                 ],
             ],
         ]
