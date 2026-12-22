@@ -18,6 +18,8 @@
 //   nothing more goes for the PR (ReviewWrites). The click asks for a poll, which checks it.
 // - Nothing goes either for a PR whose saved file Bifrost has to leave alone (ReviewFiles.shut), or
 //   whose result there it can't read, as that may hold a review that's on its way.
+// - Nor does anything go for a review with more than one merge base, or from the row while the
+//   user has ticked a nit or typed something in the panel, which a plain approval leaves out.
 // - An approval of the Review panel (PanelApproval) goes only for the mark that the panel showed.
 //   It never waits for an approval of the PR that runs, because that approval does not post what
 //   the panel showed.
@@ -76,7 +78,9 @@ package final class ApproveFlow {
         }
         guard let mark = offeredMark(pr, panel: panel != nil) else { throw .notSuggested }
         if let panel, panel.mark != mark { throw .notSuggested }
-        guard store.files[pr].run(of: mark) != nil else { throw .resultUnread }
+        guard let run = store.files[pr].run(of: mark) else { throw .resultUnread }
+        if let base = run.base, base.mergeBases.count > 1 { throw .severalMergeBases }
+        if panel == nil, FindingsPlan.offers(mark), run.hasMoreToSend { throw .hasMoreToSend }
         // The result is nil while a send of a review of the PR runs. The mark of Claude's draft
         // does not let the user approve, and the Review panel sends one write at a time.
         let approval = writes.approve(pr) { () async throws(ApproveRefusal) -> SubmittedReview in

@@ -165,6 +165,12 @@ package struct ReviewRun: Sendable, Equatable, Identifiable {
         return texts.filter { !$0.trimmed().isEmpty }
     }
 
+    // True when an approval with no text would leave out something you did: a nit you ticked, or a
+    // text you typed.
+    package var hasMoreToSend: Bool {
+        !typedTexts.isEmpty || included.contains { $0.finding.kind == .nit }
+    }
+
     // Drop the texts you typed.
     package mutating func deleteTyped() {
         editedSummary = nil

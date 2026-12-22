@@ -765,7 +765,8 @@ package final class ReviewsPanelModel {
     // while the row of now offers Approve and the approval of the PR has no progress. When the row
     // has a check (ReviewRow.approveCheck), Approve only opens the Review panel on Claude's
     // findings or on an old Approve draft on GitHub, and writes nothing. It also opens the panel
-    // when only the user can say whether an earlier review went. Else the task starts in
+    // when only the user can say whether an earlier review went, and when the user ticked or typed
+    // something there that a plain approval would leave out. Else the task starts in
     // the click, so the row shows Approving at once and a second click finds the progress. A
     // refusal shows in the error line.
     package func approve(_ pr: PRKey, click: UserClick) {
@@ -797,6 +798,10 @@ package final class ReviewsPanelModel {
             do throws(ApproveRefusal) {
                 try await approver.approve(pr, target: target, click: click)
             } catch {
+                if error == .hasMoreToSend {
+                    links.openFindings(pr)
+                    return
+                }
                 if let question = error.targetQuestion, await links.confirm(question.text) {
                     self?.startApproval(pr, target: question.target, click: UserClick())
                     return

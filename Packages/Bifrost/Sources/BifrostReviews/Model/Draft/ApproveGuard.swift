@@ -158,6 +158,12 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     // The review is from an older Bifrost, which saved no target. This is the one of now. Nothing
     // was sent.
     case targetUnknown(String)
+    // The review has more than one merge base. The agent saw a diff from only one of them, and that
+    // can miss a change (user decision, 2026-12-22). Nothing was sent.
+    case severalMergeBases
+    // Approve on the row sends no text, and the user ticked a nit or typed something in the Review
+    // panel, so the panel opens instead. Nothing was sent.
+    case hasMoreToSend
     // The guard refused the write: it didn't match Claude's review. Nothing was sent.
     case guardRefused
     // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
@@ -199,7 +205,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     package var linksToGitHub: Bool {
         switch self {
         case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .checksMissing,
-            .pendingReview, .unclear, .shut, .resultUnread, .targetChanged, .targetUnknown:
+            .pendingReview, .unclear, .shut, .resultUnread, .targetChanged, .targetUnknown,
+            .severalMergeBases:
             true
         default: false
         }
@@ -268,6 +275,11 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         case .targetUnknown(let target):
             "This review is from an older Bifrost, which didn't save the target branch. It's "
                 + "\(target) now. Look at the pull request, then approve again."
+        case .severalMergeBases:
+            "This branch has more than one merge base, so Bifrost can't be sure it shows every "
+                + "change. Approve it on GitHub."
+        case .hasMoreToSend:
+            "You've changed this review, so open it and approve it from there."
         case .guardRefused:
             "Bifrost stopped this approval because it didn't match Claude's review. Nothing was "
                 + "posted."

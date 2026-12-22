@@ -2888,6 +2888,7 @@ seen first:
 | --- | --- | --- |
 | Nothing | Approves straight away, with no text | "Approve this pull request on GitHub." |
 | Only nits | Approves straight away, with no text, so the nits aren't posted; See Claude's review in the row menu shows them | "Approve this pull request on GitHub without posting nits." |
+| Only nits, and you ticked one or typed something in the Review panel | Opens the Review panel, and writes nothing, as a plain approval would leave that out | The same |
 | Anything above a nit | Opens the Review panel on Claude's findings, and writes nothing | "Check Claude's findings before you approve." |
 | An old Approve draft on GitHub | Opens that draft in the Review panel, and writes nothing | "Check your pending review on GitHub." |
 
@@ -2936,6 +2937,7 @@ panel:
 | GitHub's CI result is for another commit | "GitHub has no CI result for the latest commit yet. Approve when it has passed." |
 | A required check hasn't reported | "CI has passed so far, but the required check deploy hasn't reported yet. Approve when it has passed.", or "CI has passed so far, but 2 required checks haven't reported yet. Approve when they have passed." |
 | Bifrost can't read the CI result | "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, or approve on GitHub." |
+| The review has more than one merge base, so its diff may miss a change | "This branch has more than one merge base, so Bifrost can't be sure it shows every change. Approve it on GitHub." |
 | You've already approved the head | "You already approved this commit on GitHub." |
 | You have a pending review on GitHub | "You have a pending review on GitHub. Submit or delete it before submitting this one." |
 | A review you sent from the Review panel may have reached GitHub, and nothing has settled it yet | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
@@ -2943,8 +2945,10 @@ panel:
 | GitHub refused it | "GitHub didn't accept the approval. The Event log has the details." |
 | GitHub may have saved it | "Bifrost couldn't tell if GitHub saved your approval. Click Refresh to check." |
 
-The reasons about CI, a pending review and a review that isn't the same have an **Open on GitHub**
-link next to them, both here and in the Review panel, as the next step is there.
+The reasons about CI, a pending review, the merge bases and a review that isn't the same have an
+**Open on GitHub** link next to them, both here and in the Review panel, as the next step is there.
+More than one merge base only stops an approval. A comment and Request changes still go. A result
+from an older Bifrost has no merge bases saved, so only the question about its target comes up.
 
 An approval that GitHub may have saved is never sent again by itself: Bifrost polls, and a second
 click reads the PR again first, so it can't approve twice. The same goes for a review that the

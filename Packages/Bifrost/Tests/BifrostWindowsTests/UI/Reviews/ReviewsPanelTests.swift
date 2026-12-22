@@ -1288,6 +1288,27 @@ struct ReviewsPanelTests {
         await f.end()
     }
 
+    // A nit the user ticked in the panel, or a summary they typed there, wouldn't go with a plain
+    // approval, so Approve on the row opens the panel and sends nothing.
+    @Test(arguments: [false, true])
+    func approveOnARowWithEditsOpensThePanel(_ typed: Bool) async throws {
+        let f = try await DraftPanelFixture(.approve, draft: false)
+        await f.setMark(.approve, draft: false, findings: [finding(.nit)])
+        f.answerFresh(pending: false)
+        f.row.findingsPanel = true
+        f.row.nits = 1
+        f.draft.openFindings(f.pr)
+        if typed { f.draft.findings?.summary = "Nice." } else { f.draft.findings?.ticked = [0] }
+        let findings = Recorder<PRKey>()
+        f.links.openFindings = { findings.record($0) }
+        let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
+        model.approve(f.pr, click: UserClick())
+        await model.approval?.value
+        #expect(findings.values == [f.pr] && model.error == nil && f.github.calls.isEmpty)
+        f.panels.releaseBody(for: .reviews)
+        await f.end()
+    }
+
     // See Claude's review is an item of the row menu, before Review, and not a button of the row. A
     // row with Comment or Request changes has no such item, as that one opens the same form. It
     // opens the Review panel on Claude's findings. While a review write of the PR runs, it is not

@@ -797,4 +797,59 @@ struct ApproveFlowTests {
         #expect(f.progressEnds.values.count == 3 && f.clock.sleeperCount == 0)
         await f.end()
     }
+
+    // With more than one merge base the agent saw a diff from only one of them, so nothing
+    // approves, from the row or from the panel. A comment still goes.
+    @Test func moreThanOneMergeBaseStopsAnApprovalOnly() async throws {
+        let f = try await FlowFixture()
+        let bases = [try ReviewData.commit(ReviewData.oldHex), f.head]
+        let outcome = ReviewOutcome(
+            recommendation: .approve, reason: "why", note: "", summary: "Looks good.",
+            findings: [])
+        for count in [1, 2] {
+            let run = ReviewRun(
+                outcome, id: "round-\(count)", commit: f.head, at: Rows.at(Double(count)), diff: "",
+                base: ReviewedBase(branch: "main", mergeBases: Array(bases.prefix(count))))
+            #expect(await f.store.files.save(f.pr) { $0.add(run) })
+            let mark = RecommendationMark(
+                value: .approve, why: "why", headSHA: f.head, reviewID: nil, at: run.at,
+                target: "main")
+            await f.setMark(mark)
+            f.answerFresh(ci: "FAILURE", pending: .some(nil))
+            let row = await approve(f)
+            let panel = await approve(f, panel: PanelApproval(mark: mark, run: run))
+            #expect(row == panel && row == (count == 1 ? .ciFailing : .severalMergeBases))
+            #expect(row?.linksToGitHub == true)
+        }
+        let flow = f.findingsFlow()
+        try flow.open(f.pr)
+        let comment = try f.write(of: flow, .comment)
+        try f.answerReview(comment)
+        try await flow.send(.comment, click: UserClick())
+        #expect(f.written == [comment])
+        await f.end()
+    }
+
+    // An approval from the row has no text, so it never leaves out what you did in the panel: a
+    // ticked nit, a summary or a changed text sends nothing. Anything else you did leaves nothing
+    // out.
+    @Test func anApprovalFromTheRowLeavesNothingOut() async throws {
+        let f = try await FlowFixture()
+        var mark = f.findingsMark()
+        mark.findings = [FlowFixture.findings[3]]
+        await f.setMark(mark)
+        f.answerFresh(ci: "FAILURE", pending: .some(nil))
+        let changes: [(Bool, (inout ReviewRun) -> Void)] = [
+            (true, { $0.findings[0].state = .included }), (true, { $0.editedSummary = "Mine." }),
+            (true, { $0.findings[0].edited = "Mine." }), (false, { $0.editedSummary = " " }),
+            (false, { $0.findings[0].state = .dismissed }), (false, { _ in }),
+        ]
+        for (stops, change) in changes {
+            var run = ReviewRun(mark)
+            change(&run)
+            f.store.files.type(f.pr) { $0.keep(run) }
+            #expect(await approve(f) == (stops ? .hasMoreToSend : .ciFailing))
+        }
+        await f.end()
+    }
 }
