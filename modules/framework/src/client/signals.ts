@@ -17,7 +17,10 @@ import type { Signals } from './generated/ui.ts'
 // when slack-read goes off or on, and as {slack: [ids], connection: true} with every one of them
 // when Slack connects or goes.
 export type SignalName = keyof Signals
-/** Hears one of Bifrost's signals. The value is JSON as it came, so check it before you use it. */
+/**
+ * Hears one of Bifrost's signals. The value is JSON as it came, so check it before you use it. A
+ * later Bifrost can put more in the value, so read what you know and leave the rest.
+ */
 export type SignalListener = (value: Json) => void
 
 const host = globalThis as typeof globalThis & {

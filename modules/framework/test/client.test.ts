@@ -1795,6 +1795,86 @@ test('slackConnectingOrGoingWakesAStoppedHook', async t => {
   assert.deepEqual([slack().error, list().error], [null, null])
 })
 
+// What this client makes of a signal from a later Bifrost. Once it's built into somebody's module
+// it can't be changed, so anything it doesn't know has to do no more than what's here.
+describe('aLaterBifrostsSignalsDoNoHarm', () => {
+  test('oneItHasNeverHeardOfReachesNobody', t => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const heard: string[] = []
+    for (const name of ['refresh', 'panels', 'focus', 'update'] as const) {
+      t.onTestFinished(onSignal(name, () => heard.push(name)))
+    }
+    for (const name of ['closing', 'slackPosted', '__proto__', 'constructor', '']) {
+      for (const value of [null, 'main', ['main'], { slack: [channel] }]) signal(name, value)
+    }
+    assert.deepEqual([heard, errors.mock.calls], [[], []])
+  })
+
+  // One that trips over a key it doesn't know is only heard of in the log.
+  test('aListenerGetsTheValueWholeAndOneThatThrowsStopsNobody', t => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const heard: Json[] = []
+    const strict = onSignal('update', value => {
+      for (const key of Object.keys(value as object)) {
+        if (!['slack', 'connection', 'chosen'].includes(key)) throw new Error(`What's ${key}?`)
+      }
+    })
+    const other = onSignal('update', value => heard.push(value))
+    t.onTestFinished(() => {
+      strict()
+      other()
+    })
+    const later = { slack: [channel], users: ['U0USERE01'] }
+    signal('update', later)
+    assert.deepEqual(heard, [later])
+    assert.equal(errors.mock.calls.length, 1)
+  })
+
+  // The calls each one costs, as slack.history, slack.channels and slack.user, whose name is still
+  // to come, as one that's known is never asked for again. An update about something that isn't
+  // Slack still costs two, which is why update is Slack's own and nothing else goes on it.
+  const cases: [string, string, Json, [number, number, number]][] = [
+    ['a signal it has never heard of', 'slackPosted', { channel }, [0, 0, 0]],
+    ['an update with a key more', 'update', { slack: [channel], users: [] }, [1, 1, 1]],
+    ['an update with another chosen', 'update', { slack: [], chosen: 'later' }, [0, 1, 1]],
+    ['an update about something else', 'update', { slack: [], github: ['a/b'] }, [0, 1, 1]],
+    ['an update with no slack', 'update', { github: ['a/b'] }, [0, 1, 1]],
+    ['a refresh with a value', 'refresh', { why: 'later' }, [1, 1, 1]],
+    ['panels of another type', 'panels', { open: ['main'] }, [0, 0, 0]],
+    ['a focus of another type', 'focus', { panel: 'main' }, [0, 0, 0]],
+  ]
+  for (const [what, name, value, extra] of cases) {
+    test(`theHooksGoOnAfter ${what}`, async t => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { calls } = standOrRefuse(args => {
+        if (args.channel !== undefined) return pageOf('First')
+        if (args.id === undefined) return [{ id: channel, name: 'team-chat' }]
+        throw refusal('too-fast', 'Slow down')
+      })
+      const slack = mount(t, () => useSlack(channel))
+      const list = mount(t, () => useSlackChannels())
+      mount(t, () => useSlackUser('U0USERF01'))
+      const read = () => !slack().loading && !list().loading
+      await waitFor(read, 'the first reads')
+      await settle()
+      const asked = () =>
+        ['slack.history', 'slack.channels', 'slack.user'].map(
+          each => calls.filter(([called]) => called === each).length,
+        )
+      const before = asked()
+      signal(name, value)
+      await settle()
+      await waitFor(read, 'the reads after it')
+      assert.deepEqual(
+        asked().map((count, index) => count - before[index]),
+        extra,
+      )
+      assert.equal(textOf(slack().page), 'First')
+      assert.deepEqual([slack().error, list().error, errors.mock.calls], [null, null, []])
+    })
+  }
+})
+
 // Unmounting, or moving to another channel, stops the retry that was waiting, so the old channel
 // is never asked for again.
 test('theRetryStopsOnUnmountAndOnANewChannel', async t => {
