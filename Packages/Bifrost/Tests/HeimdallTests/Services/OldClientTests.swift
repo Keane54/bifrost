@@ -114,6 +114,14 @@ struct OldClientTests {
         Self.checkDevClient(run)
     }
 
+    // Each module kept from a release sees and draws what it did in that release's own harness.
+    @Test(arguments: KeptRelease.all)
+    func aModuleKeptFromAReleaseStillWorks(_ kept: KeptRelease) async throws {
+        let run = try await OldClientRun.run(built: kept.built, host: RealModuleHost.require())
+        run.checkRan()
+        #expect(compactJSON(run.seen) == compactJSON(try kept.seen()), "\(run.log)")
+    }
+
     // A state this build doesn't know, as a later Bifrost could answer with, reaches a module built
     // before it as the string it is, and the module goes on with the states it does know.
     @Test func aModuleSeesAStateItDoesntKnow() async throws {
