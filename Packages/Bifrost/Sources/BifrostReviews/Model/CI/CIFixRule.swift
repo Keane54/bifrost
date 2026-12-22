@@ -29,10 +29,10 @@ package enum CIHoldReason: Sendable, Equatable {
     // the fix may be there already.
     case maybePushed
 
-    // The reasons that say what GitHub does now, and not what's in the fix.
-    static let unclear: [CIHoldReason] = [
-        .ranAgain, .otherFailure, .running, .cantTell, .maybePushed,
-    ]
+    // The reasons that say what CI does now, and the ones about the push. A card's line has one of
+    // each at most (ProposalTexts.ciHeld).
+    static let unclear: [CIHoldReason] = [.ranAgain, .otherFailure, .running, .cantTell]
+    static let push: [CIHoldReason] = [.maybePushed]
 }
 
 package enum CIFixRoute: Sendable, Equatable {

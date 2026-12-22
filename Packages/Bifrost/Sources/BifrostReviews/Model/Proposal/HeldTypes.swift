@@ -47,6 +47,15 @@ package enum PatchRead: Sendable, Equatable {
     case text(String)
     // More than git hands over at all (RepoGit.outputLimit).
     case overflow
-    // The commit isn't in the clone any more, or git failed.
+    // The commit isn't in the clone any more.
     case missing
+    // git couldn't hand it over just now, though the commit may well be there.
+    case unread
+}
+
+// Whether the clone still has a held commit (HeldChanges.find).
+package enum HeldFind: Sendable, Equatable {
+    case here, gone
+    // git couldn't answer, so it's neither.
+    case unread
 }

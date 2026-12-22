@@ -127,10 +127,14 @@ struct CIHoldTests {
             ProposalTexts.ciHeld(ProposalTexts.replacingUnused(line), now: .running)
                 == ProposalTexts.replacingUnused(running))
         #expect(ProposalTexts.ciHeld(nil, now: .running) == ProposalTexts.ciHeld(.running))
-        // An Apply can't name the jobs, so each way of not knowing counts for the others.
-        for why in [CIHoldReason.ranAgain, .otherFailure, .cantTell, .maybePushed] {
+        // An Apply can't name the jobs, so each way of not knowing counts for the others. A line
+        // about the push says nothing of CI.
+        for why in [CIHoldReason.ranAgain, .otherFailure, .cantTell] {
             #expect(ProposalTexts.ciSays(ProposalTexts.ciHeld(why), .cantTell))
         }
+        let pushed = ProposalTexts.ciHeld(.maybePushed)
+        #expect(!ProposalTexts.ciSays(pushed, .cantTell))
+        #expect(!ProposalTexts.ciSays(pushed, .running))
         let long = ProposalTexts.ciHeld(String(repeating: "a", count: 400), now: .running)
         #expect(long.utf16.count <= Question.maxLine && ProposalTexts.ciSays(long, .running))
     }

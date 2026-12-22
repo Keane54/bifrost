@@ -183,6 +183,15 @@ package enum ProposalTexts {
     package static let tooLargeToRead =
         "This change is too large for Bifrost to read, so it can't be applied from here."
 
+    // For a patch git couldn't hand over just now, which the panel reads again.
+    package static let couldntReadPatch =
+        "Bifrost couldn't read this change just now, so it's trying again."
+
+    // An Apply that git couldn't get at the held change for. The card stays as it is.
+    package static let couldntReadChange =
+        "Bifrost couldn't read this change from its clone just now, so nothing was pushed. Try "
+        + "again in a moment."
+
     // For a patch with a byte that isn't UTF-8, or a real U+FFFD, which HeldPatch.files refuses.
     package static let cantDisplay =
         "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. Ask for "
@@ -259,8 +268,9 @@ package enum ProposalTexts {
         "Pending review - " + ciWhy(why) + (ci.map { ", and " + ciWhy($0) } ?? "")
     }
 
-    // The line of a held fix with what CI does now at its end, in place of what it did before. The
-    // rest is cut first when it's too long, so the reason always shows.
+    // The line of a held fix with the reason at its end, in place of what it said of the same thing
+    // before (what CI does, or the push). The rest is cut first when it's too long, so the reason
+    // always shows.
     package static func ciHeld(_ line: String?, now why: CIHoldReason) -> String {
         let start = "Pending review - "
         let replacing = replacingUnused(nil)
@@ -270,8 +280,9 @@ package enum ProposalTexts {
             line = String(line.dropLast(replacing.count))
             if line.hasSuffix(". ") { line.removeLast(2) }
         }
-        for old in CIHoldReason.unclear {
+        for old in CIHoldReason.push.contains(why) ? CIHoldReason.push : CIHoldReason.unclear {
             if line == start + ciWhy(old) { line = "" }
+            line = line.replacing(start + ciWhy(old) + ", and ", with: start)
             line = line.replacing(", and " + ciWhy(old), with: "")
         }
         let end =
@@ -280,7 +291,8 @@ package enum ProposalTexts {
     }
 
     // True when the line says that already. An Apply only has the IDs of the failed jobs, so each
-    // way of not knowing counts for the others.
+    // way of not knowing what CI does counts for the others. Not knowing whether the fix reached
+    // GitHub is about the push, so it never does.
     package static func ciSays(_ line: String?, _ why: CIHoldReason) -> Bool {
         guard let line else { return false }
         let same = why == .running ? [why] : CIHoldReason.unclear.filter { $0 != .running }
@@ -290,15 +302,25 @@ package enum ProposalTexts {
     // Why the first Apply on CI that Bifrost can't go by sent nothing, on the card or the row. The
     // next one goes.
     package static func ciUnclear(_ why: CIHoldReason) -> String {
+        sentence(why) + ". Apply again to push it anyway."
+    }
+
+    // Why the notes of Ask for changes didn't go, on the card. They stay in its box.
+    package static func ciNotesWait(_ why: CIHoldReason) -> String {
+        sentence(why) + ", so your notes weren't sent. Send them again "
+            + (why == .running ? "when it's finished." : "in a moment.")
+    }
+
+    private static func sentence(_ why: CIHoldReason) -> String {
         let text = ciWhy(why)
-        return text.prefix(1).uppercased() + text.dropFirst() + ". Apply again to push it anyway."
+        return text.prefix(1).uppercased() + text.dropFirst()
     }
 
     // The Event log line of an Apply that a quit or Watch GitHub off cut off and that didn't go on
     // by itself.
-    package static func ciApplyHeld(_ pr: PRKey, _ why: CIHoldReason) -> String {
+    package static func ciApplyHeld(_ pr: PRKey, _ whys: [CIHoldReason]) -> String {
         "Reviews: Bifrost didn't go on with the CI fix you applied on \(pr.text) because "
-            + "\(ciWhy(why)). The fix is pending your review."
+            + whys.map(ciWhy).joined(separator: ", and ") + ". The fix is pending your review."
     }
 
     private static func ciWhy(_ why: CIHoldReason) -> String {
@@ -335,6 +357,16 @@ package enum ProposalTexts {
     // I'll handle it then.
     package static let ciOutOfDate =
         "The checks have changed since this fix was made, so it might be outdated."
+
+    // A held CI fix whose commit is gone from the clone, on its card and in the Event log.
+    package static let ciFixLost = "This fix " + lostWhy
+
+    package static func ciFixLostEvent(_ pr: PRKey) -> String {
+        "Reviews: the CI fix for \(pr.text) " + lostWhy
+    }
+
+    private static let lostWhy =
+        "isn't in Bifrost's clone any more, so it'll make another one if CI still fails."
 
     // A held CI fix whose Apply went.
     package static func pushedFix(_ commit: CommitID) -> String {

@@ -1968,6 +1968,13 @@ PR (open, and not a fork) and fetches its branch:
 | Already has the held commit, or the signed commit GitHub made of it, from an Apply whose replies stopped after its push | Pushes nothing and posts the replies |
 | Anything else: a different patch, a rewritten branch, a held commit that's gone, or a git failure on the way | Pushes and posts nothing, and the card goes out of date with Redo it (only I'll handle it on a held CI fix) |
 
+Being gone means that git lists the PR's held changes and this one isn't there, or that there's no
+clone any more. When git couldn't answer, nobody knows that, so Apply pushes nothing, the card stays
+as it was and says "Bifrost couldn't read this change from its clone just now, so nothing was
+pushed. Try again in a moment." A git failure further on does the same on a held CI fix, where out
+of date means that nobody needs it, and a CI fix that's really gone has an end of its own (see
+"CI").
+
 Then every item whose question holds that change gets "Fixed by" and the short commit ID and a
 resolve, or a PR comment with the quote, so a change that two items share resolves both. A held
 reply goes the same way with the session's text and no push. A held CI fix only has its push,
@@ -2440,8 +2447,9 @@ all of this holds (`CIRule.startsRound`):
   CI round moves the worktree, so it never starts over work of yours that isn't on GitHub.
 - The same head with the same failed jobs didn't start a round before, and you haven't said that
   you fix CI yourself on this head.
-- No question about failed CI waits for your answer on this head (a pass takes the question away),
-  and no fix that Bifrost held for you waits on it, unless that fix has gone out of date.
+- No question about failed CI waits for your answer on this head (a pass takes the question away,
+  with your answer once no queued round waits to read it), and no fix that Bifrost held for you
+  waits on it, unless that fix has gone out of date.
 
 **The chain and its limits.** A chain is the commit you pushed plus each commit that Bifrost pushed
 on top of it, which are its CI fixes and its conflict merges. A chain gets two fixes and one re-run,
@@ -2614,9 +2622,11 @@ The first click puts what CI does in the card's line, as in "Pending review - ch
 and CI is running again", and under the buttons it says "CI is running again. Apply again to push it
 anyway." When the line says it already, one click is enough. Try again on the row works the same
 way, with that text as the row's reason. A request round that starts while such an Apply waits puts
-the fix back on its card rather than sending it. When the push had begun before the quit and nobody
-can look, the card says "Bifrost couldn't tell whether this reached GitHub" and the fix joins the
-chain, and Apply looks on the branch before it sends anything.
+the fix back on its card rather than sending it, with the same line in the Event log. When the push
+had begun before the quit and nobody can look, the card says "Bifrost couldn't tell whether this
+reached GitHub" and the fix joins the chain, and Apply looks on the branch before it sends anything.
+That line is about the push and says nothing about CI, so when CI is unclear by the time you click,
+the first click still says so.
 
 The read that decides is the last one before the push, and the push goes by the state, author and
 branch in that same read. Saving the outbox and fetching the branch come after it, so CI can still
@@ -2631,18 +2641,29 @@ failure there gets a round, and a fix that round holds takes the old card's plac
 ends "It replaces an earlier fix that wasn't used." The row stops counting the old card as pending
 and says "1 unused fix" instead, so a PR that passed can offer Merge.
 
+When the commit of a held CI fix is gone from the clone, after Remove all clones say, and it hadn't
+gone out of date, nothing can push it but CI may well still need it. So Bifrost doesn't call it
+unused: the card says "This fix isn't in Bifrost's clone any more, so it'll make another one if CI
+still fails.", the Event log gets the same, and the next poll that shows the failure starts a round
+for it. The lost fix still counts as one of the chain's two. It's found at a click on Apply, by an
+Apply that goes on by itself, or when the panel reads the patch.
+
 Ask for changes reads the head first in the same way, and after a pass or a newer commit it keeps
-the fix, out of date, and starts nothing. Otherwise it sends a current fix back the way an answer to
-the CI card does: the held fix and its ref go, it becomes a CI question about the head it was made
-for with your notes as the answer, and one CI round goes into the queue with one more fix allowed.
-The round makes the fix again, and the rule checks the new one like any other. The card says it's
-reworking for as long as that answer waits. If the head moves before the round takes it, the answer
-belongs to the old head and the round only looks at the new one. It doesn't go while the PR has a
-question about failed CI on another head, answered or not, so that one's never lost. I'll handle it
-drops the fix. On an unused one that's all it does, and on a current one whose head is still in the
-chain, it also stops the CI rounds on that head, as it does on the CI card. A held fix keeps the
-PR's request session from the idle stop until you've dealt with it, just like a comment's held
-change (see "PR sessions").
+the fix, out of date, and starts nothing. A round only starts on a head that failed, so while CI
+runs, or when Bifrost can't read what it says, the fix stays too, its line gets the reason, and the
+card says "CI is running again, so your notes weren't sent. Send them again when it's finished." or
+"Bifrost couldn't tell whether this is still needed, so your notes weren't sent. Send them again in
+a moment." The notes stay in the box. On a failed head it sends a current fix back the way an answer
+to the CI card does: the held fix and its ref go, it becomes a CI question about the head it was
+made for with your notes as the answer, and one CI round goes into the queue with one more fix
+allowed. The round makes the fix again, and the rule checks the new one like any other. The card
+says it's reworking for as long as that answer waits. If the head moves before the round takes it,
+the answer belongs to the old head and the round only looks at the new one. It doesn't go while the
+PR has a question about failed CI on another head, answered or not, so that one's never lost. I'll
+handle it drops the fix. On an unused one that's all it does, and on a current one whose head is
+still in the chain, it also stops the CI rounds on that head, as it does on the CI card. A held fix
+keeps the PR's request session from the idle stop until you've dealt with it, just like a comment's
+held change (see "PR sessions").
 
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
@@ -3239,11 +3260,12 @@ fix) with Redo it and I'll handle it, or only I'll handle it on a held CI fix. A
 apply as it is keeps its body, so you still see what it would send, and the reason takes the place
 of the line under its buttons in amber, such as the workflow scope text (see "The workflow scope"),
 "This change is too large for Bifrost to read, so it can't be applied from here." for a diff past
-git's 16 MiB output limit, or "Turn on ticket edits in Settings to apply this from here." An Apply
-that didn't go shows its reason there in the same way and keeps the buttons (see "Applying a
-proposal" for the texts), until you click again or the card's proposal changes. An Apply that ends
-out of date has already marked the card's question, so the card offers Redo it from the state, or
-only I'll handle it on a held CI fix.
+git's 16 MiB output limit, "Bifrost couldn't read this change just now, so it's trying again." when
+git failed to hand it over (the panel reads it again every few seconds), or "Turn on ticket edits in
+Settings to apply this from here." An Apply that didn't go shows its reason there in the same way
+and keeps the buttons (see "Applying a proposal" for the texts), until you click again or the card's
+proposal changes. An Apply that ends out of date has already marked the card's question, so the card
+offers Redo it from the state, or only I'll handle it on a held CI fix.
 
 A round or a poll can take a card's proposal away while the panel still shows it, just as you click
 Apply. That card says "This proposal has changed, so it can't be applied." in place of its body,

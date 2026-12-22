@@ -881,6 +881,12 @@ struct RepoFolders: Sendable {
         return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
     }
 
+    // True when the system says that nothing is at the path. A path it can't look at isn't absent.
+    static func isAbsent(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) != 0 && errno == ENOENT
+    }
+
     // True when an item is at the path. A link counts as an item, also when its target is gone.
     func exists(_ path: String) -> Bool {
         var info = stat()

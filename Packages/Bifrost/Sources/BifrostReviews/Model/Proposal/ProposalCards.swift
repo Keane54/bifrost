@@ -53,6 +53,8 @@ package enum CardPhase: Sendable, Equatable {
     // Its proposal left the state before its Apply could go, so it says so and takes no click.
     // Like a done card, it stays until the panel closes.
     case gone
+    // A held CI fix whose commit is gone from the clone. It stays the way a gone card does.
+    case lost
 
     // The line that stands for the card's state, or nil while it's ready.
     package var text: String? {
@@ -64,6 +66,7 @@ package enum CardPhase: Sendable, Equatable {
         case .working: ProposalTexts.working
         case .noWorkflowScope: ProposalTexts.noWorkflowScope
         case .gone: ProposalTexts.notNow(.changed)
+        case .lost: ProposalTexts.ciFixLost
         }
     }
 
@@ -71,7 +74,7 @@ package enum CardPhase: Sendable, Equatable {
     // click.
     package var isSettled: Bool {
         switch self {
-        case .applying, .done, .reworking, .working, .gone: true
+        case .applying, .done, .reworking, .working, .gone, .lost: true
         case .ready, .outOfDate, .noWorkflowScope, .blocked: false
         }
     }
@@ -140,7 +143,7 @@ package struct ProposalCard: Identifiable, Equatable {
         if busy { return [] }
         let all: [CardAction]
         switch phase {
-        case .applying, .done, .reworking, .working, .gone: return []
+        case .applying, .done, .reworking, .working, .gone, .lost: return []
         // A held CI fix goes out of date when its head moves or its checks pass, which leaves a
         // round nothing to redo, so it only offers I'll handle it.
         case .outOfDate: all = isCI ? [.handleMyself] : [.redo, .handleMyself]
@@ -312,9 +315,10 @@ package enum ProposalCards {
     // A change card with its patch as the flow read it, or nil while it loads. Apply only goes
     // once the patch can show, since the user has to see what goes, but size never stops it: the
     // card shows a large one collapsed (HeldDiff). A patch past git's output limit or one that
-    // HeldPatch.files can't read turns it off with the reason, and one git can't hand over any
-    // more (the held commit is gone) sends the card out of date, with a held CI fix's own text. A
-    // card that's already out of date stays so, and a missing scope keeps its own reason.
+    // HeldPatch.files can't read turns it off with the reason, as does one git couldn't hand over
+    // just now, which is read again. One that git doesn't have any more (the held commit is gone)
+    // sends the card out of date, with a held CI fix's own text. A card that's already out of date
+    // stays so, and a missing scope keeps its own reason.
     package static func showing(_ card: ProposalCard, patch: PatchRead?, shows: Bool)
         -> ProposalCard
     {
@@ -327,6 +331,9 @@ package enum ProposalCards {
         case .missing?:
             card.phase = .outOfDate(
                 card.isCI ? ProposalTexts.ciOutOfDate : ProposalTexts.outOfDate)
+            card.canApply = false
+        case .unread?:
+            if card.phase == .ready { card.phase = .blocked(ProposalTexts.couldntReadPatch) }
             card.canApply = false
         case .overflow?:
             if card.phase == .ready { card.phase = .blocked(ProposalTexts.tooLargeToRead) }
@@ -352,7 +359,9 @@ package enum ProposalCards {
     // it's nil, so a panel with only CI cards keeps the CI intro.
     package static func intro(_ cards: [ProposalCard]) -> String? {
         let open = cards.filter { card in
-            if card.id == .ci || card.phase == .gone || card.isUnusedFix { return false }
+            if card.id == .ci || card.phase == .gone || card.phase == .lost || card.isUnusedFix {
+                return false
+            }
             if case .done = card.phase { return false }
             return true
         }

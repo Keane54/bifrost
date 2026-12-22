@@ -35,6 +35,22 @@ private final class CIHookRunner: CommandRunner {
     }
 }
 
+// The runner of git of the CI tests that fails one git command for as long as it's told to, as a
+// git that's stopped or out of memory does.
+private final class CIBrokenGit: CommandRunner {
+    private let real = ProcessRunner()
+    private let broken = Mutex<String?>(nil)
+
+    func fail(_ word: String?) { broken.withLock { $0 = word } }
+
+    func run(_ command: Command) async -> ExecResult {
+        if let word = broken.withLock({ $0 }), command.arguments.contains(word) {
+            return ExecResult(.exited(128), stderr: "fatal: unable to read the repository")
+        }
+        return await real.run(command)
+    }
+}
+
 // A failed job of GitHub Actions on the head: its job ID, the ID of its workflow run and its
 // name.
 private struct CIJob: Sendable {
@@ -2135,7 +2151,7 @@ extension CIRoundTests.Held {
             question.line
                 == "Pending review - changes src/app.ts and 1 more file")
         #expect(question.place == ProposalTexts.ciPlace(f.head))
-        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.ci?.fixes == 1 && state.ci?.chain == [f.head] && state.ci?.question == nil)
         #expect(state.round == nil && state.lastError == nil && state.waiting == nil)
@@ -2270,8 +2286,8 @@ extension CIRoundTests.Held {
                 == "Pending review - changes src/app.ts and 1 more file. It replaces an earlier "
                 + "fix that wasn't used.")
         #expect(f.mark?.fixes == 2 && f.mark?.chain == [f.head])
-        #expect(!(await HeldChanges(git: f.repos.store.git).exists(old, pr: f.pr)))
-        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: f.repos.store.git).find(old.commit, pr: f.pr) == .gone)
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
         await f.end()
     }
 
@@ -2308,7 +2324,7 @@ extension CIRoundTests.Held {
         #expect(try await f.branch() == f.head)
         let change = try #require(f.heldChange)
         #expect(change.base == f.head && change.paths == paths && f.held?.outOfDate == true)
-        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
         #expect(f.mark?.fixes == 1 && f.mark?.chain == [f.head] && f.mark?.question == nil)
         #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
         #expect(f.events.values == [CIUnused.passed.eventLine(for: f.pr)])
@@ -2376,7 +2392,7 @@ extension CIRoundTests.Held {
         let change = try #require(f.heldChange)
         #expect(change.base == f.head && f.held?.outOfDate == true)
         #expect(change.message == "fix: correct line eleven")
-        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
         #expect(f.mark?.fixes == 1 && f.mark?.question == nil && f.notices.values.isEmpty)
         #expect(f.events.values == [CIUnused.moved.eventLine(for: f.pr)])
         #expect(f.store.state.prs[f.pr]?.round == nil)
@@ -2470,7 +2486,7 @@ extension CIRoundTests.Held {
         #expect(change.commit == fix && change.base == f.head)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.round == nil && state.ci?.fixes == 1 && state.heldCommits == [fix])
-        #expect(await HeldChanges(git: git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: git).find(change.commit, pr: f.pr) == .here)
         #expect(try await f.branch() == f.head && f.notices.values == [.ciFixHeld(f.pr)])
         #expect(await f.worktreeHead() == f.head)
         await f.end()
@@ -2485,7 +2501,7 @@ extension CIRoundTests.Held {
         let change = try #require(f.heldChange)
         #expect(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test."))
         #expect(f.held == nil && f.mark?.question?.answer == "Fix only the test.")
-        #expect(!(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr)))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .gone)
         let round = try #require(f.rounds.queue.task(of: f.pr))
         await f.typedTurnWorks(sends: 1)
         let answer = try #require(f.inputFile()["answer"]?.object)
@@ -2514,7 +2530,7 @@ extension CIRoundTests.Held {
         #expect(ends == [CIHold.item: .outOfDate])
         #expect(try await f.branch() == f.head)
         #expect(f.held?.outOfDate == true && f.store.state.prs[f.pr]?.outbox == nil)
-        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
         #expect(f.mark?.chain == [f.head] && f.mark?.fixes == 1)
         await f.end()
     }
@@ -2557,7 +2573,7 @@ extension CIRoundTests.Held {
         await f.pollEnds()
         #expect(try await f.branch() == f.head)
         #expect(f.heldChange == change && f.held?.outOfDate == false)
-        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
         #expect(f.mark?.chain == [f.head] && f.mark?.fixes == 1)
         if unclear == .timedOut {
             #expect(f.store.state.prs[f.pr]?.outbox?.stopped == false)
@@ -2682,6 +2698,11 @@ extension CIRoundTests.Held {
         #expect(
             f.held?.line
                 == CIFixture.heldLine + ", and Bifrost couldn't tell whether this is still needed")
+        #expect(
+            f.events.values.contains(
+                "Reviews: Bifrost didn't go on with the CI fix you applied on Owner-A/Repo-A#7 "
+                    + "because Bifrost couldn't tell whether this is still needed. The fix is "
+                    + "pending your review."))
         await f.end()
     }
 
@@ -2764,9 +2785,132 @@ extension CIRoundTests.Held {
         }
         #expect(!(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test.")))
         #expect(f.heldChange == change && f.held?.outOfDate == true && f.held?.answer == nil)
-        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
         #expect(f.mark?.question == nil && f.store.state.queue.isEmpty)
         #expect(f.rounds.queue.task(of: f.pr) == nil)
+        await f.end()
+    }
+
+    // git can't list the held refs, or can't look at the branch, for a moment. Nobody knows that
+    // the fix is gone or unused, so the click says so, sends nothing and leaves the card as it was,
+    // and it works once git does.
+    @Test(arguments: [false, true])
+    func aBadMomentOfGitLeavesTheFixAlone(_ moved: Bool) async throws {
+        let git = CIBrokenGit()
+        let f = try await CIFixture(runner: git)
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        if moved { _ = try await f.userPush() }
+        f.givesFullRead(head: f.head)
+        let (card, before) = (f.held, try await f.branch())
+        git.fail(moved ? "merge-base" : "for-each-ref")
+        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(
+            ends == [
+                CIHold.item: .failed(
+                    "Bifrost couldn't read this change from its clone just now, so nothing was "
+                        + "pushed. Try again in a moment.")
+            ])
+        #expect(f.held == card && f.store.state.prs[f.pr]?.outbox == nil)
+        #expect(try await f.branch() == before)
+        git.fail(nil)
+        let again = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(again == [CIHold.item: moved ? .outOfDate : .done(pushed: change.commit)])
+        await f.end()
+    }
+
+    // The held commit is gone from the clone, or the whole clone is (Remove all clones), while CI
+    // still fails: the card goes, saying so, and the failure is free again, so the next poll
+    // starts a round for it. It's the same for an Apply that goes on by itself.
+    @Test(arguments: [false, true], [false, true])
+    func aFixThatsGoneFromTheCloneGetsAnotherRound(_ clone: Bool, _ kept: Bool) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        if kept { try await f.keepApply(change, landed: false, pushing: false) }
+        let folder = f.repos.clone(f.pr.repo)
+        if clone {
+            try FileManager.default.removeItem(atPath: folder)
+        } else {
+            let ref = HeldRef(number: 7, commit: change.commit).name
+            try await f.repos.setup(["update-ref", "-d", ref], in: folder)
+        }
+        f.givesFullRead(head: f.head)
+        if kept {
+            await f.restart()
+            await f.pollEnds()
+        } else {
+            let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+            #expect(ends == [CIHold.item: .lost])
+        }
+        #expect(f.held == nil && f.store.state.prs[f.pr]?.outbox == nil)
+        #expect(f.mark?.handledHead == nil && f.mark?.fixes == 1)
+        #expect(
+            f.events.values == [
+                "Reviews: the CI fix for Owner-A/Repo-A#7 isn't in Bifrost's clone any more, so "
+                    + "it'll make another one if CI still fails."
+            ])
+        _ = try f.pollNow()
+        await f.end()
+    }
+
+    // "Bifrost couldn't tell whether this reached GitHub" is about the push and says nothing of
+    // CI. When CI fails some other way by the time you click, the first click says so.
+    @Test func aCardAboutThePushStillHasToSayWhatCIDoes() async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: false)
+        f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        try #require(f.held?.outOfDate == false)
+        let unclear = CIUnclearCase.anotherJob
+        f.github.answers[HeadQueries.name] = unclear.answer(head: f.head, base: f.base)
+        f.givesFullRead(head: f.head)
+        let first = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(first == [CIHold.item: .failed(unclear.applyText)])
+        #expect(try await f.branch() == f.head)
+        #expect(
+            f.held?.line
+                == "Pending review - Bifrost couldn't tell whether this reached GitHub, and "
+                + unclear.whyAtApply)
+        let second = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(second == [CIHold.item: .done(pushed: fix)])
+        await f.end()
+    }
+
+    // Ask for changes needs a failure to work on. While CI runs again, or can't be read, the fix
+    // and its card stay and the line says why, and the notes go once CI has failed.
+    @Test(arguments: [CIUnclearCase.running, .noChecks, .timedOut])
+    func askingForChangesWaitsForCI(_ unclear: CIUnclearCase) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        f.github.answers[HeadQueries.name] = unclear.answer(head: f.head, base: f.base)
+        #expect(!(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test.")))
+        #expect(f.heldChange == change && f.held?.outOfDate == false)
+        #expect(f.held?.line == CIFixture.heldLine + ", and " + unclear.whyAtApply)
+        #expect(
+            await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .here)
+        #expect(f.mark?.question == nil && f.store.state.queue.isEmpty)
+        try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
+        #expect(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test."))
+        #expect(f.held == nil && f.mark?.question?.answer == "Fix only the test.")
+        await f.end()
+    }
+
+    // The round of an answer found CI running again, so the answer waits for the next failure. A
+    // pass means there won't be one, so it goes, and no card says it's working on it for ever.
+    @Test func aPassEndsAnAnswerThatNoRoundWaitsFor() async throws {
+        let f = try await CIFixture()
+        try await f.askedRound()
+        f.github.answers[HeadQueries.name] = CIUnclearCase.running.answer(
+            head: f.head, base: f.base)
+        #expect(await f.rounds.answerCI(f.pr, .text("Fix the test.")))
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(f.mark?.question?.answer == "Fix the test.")
+        try f.passes(polled: true)
+        f.rounds.afterPoll(f.poll)
+        #expect(f.mark?.question == nil && f.mark?.chain == [f.head])
         await f.end()
     }
 
@@ -2784,7 +2928,7 @@ extension CIRoundTests.Held {
         f.rounds.afterPoll(f.poll)
         #expect(await f.rounds.answerQuestions(f.pr, [CIHold.item: .handleMyself]))
         #expect(f.held == nil && f.mark?.userHandles == nil)
-        #expect(!(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr)))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .gone)
         await waitUntil { f.rounds.ownRuns[f.pr] == nil }
         try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
         f.rounds.afterPoll(f.poll)
@@ -2802,7 +2946,7 @@ extension CIRoundTests.Held {
         #expect(await f.rounds.answerQuestions(f.pr, [CIHold.item: .handleMyself]))
         #expect(f.held == nil && f.mark?.userHandles == f.head)
         #expect(f.store.state.prs[f.pr]?.handled[CIHold.item] == nil)
-        #expect(!(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr)))
+        #expect(await HeldChanges(git: f.repos.store.git).find(change.commit, pr: f.pr) == .gone)
         try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
         f.rounds.afterPoll(f.poll)
         #expect(f.rounds.queue.task(of: f.pr) == nil && f.bgRuns.count == 1)

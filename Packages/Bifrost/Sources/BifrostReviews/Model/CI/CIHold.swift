@@ -52,24 +52,45 @@ package enum CIHold {
     // A kept Apply of the held fix ends and the fix goes back to its card, with why it didn't go on
     // in the line. why: what CI does now, for a fix that isn't on the branch. nil: Bifrost couldn't
     // look, so once the push had begun the fix may be on GitHub, and it joins its chain. The result
-    // is the reason the card got, or nil with no such Apply.
-    package static func takeBack(_ prState: inout PRState, why: CIHoldReason?) -> CIHoldReason? {
-        guard let outbox = prState.outbox, isApply(outbox) else { return nil }
+    // is what the card says from now on, or empty with no such Apply.
+    package static func takeBack(_ prState: inout PRState, why: CIHoldReason?) -> [CIHoldReason] {
+        guard let outbox = prState.outbox, isApply(outbox) else { return [] }
         let began = outbox.posts.contains { post in
             if case .push = post.write { post.state == .sending } else { false }
         }
         let reason = why ?? (began ? .maybePushed : .cantTell)
         prState.outbox = nil
         if outbox.stopped { prState.lastError = nil }
-        guard let held = waiting(in: prState) else { return reason }
+        guard let held = waiting(in: prState) else { return [reason] }
         prState.questions[item]?.line = ProposalTexts.ciHeld(held.question.line, now: reason)
-        if reason == .maybePushed, var ci = prState.ci, ci.chain.contains(held.change.base),
-            !ci.chain.contains(held.change.commit)
-        {
-            ci.chain.append(held.change.commit)
-            prState.ci = ci
+        if reason == .maybePushed { join(held.change.commit, held.change, &prState) }
+        return [reason]
+    }
+
+    // A commit joins the chain the fix was made in, so a failure on it keeps that budget.
+    private static func join(_ commit: CommitID, _ change: HeldChange, _ prState: inout PRState) {
+        guard var ci = prState.ci, ci.chain.contains(change.base), !ci.chain.contains(commit)
+        else { return }
+        ci.chain.append(commit)
+        prState.ci = ci
+    }
+
+    // The commit of the held fix is gone from the clone, so nothing can push it. Its card goes, and
+    // the Apply that was kept for it, and the failure it was for is free again, so the next poll
+    // starts a round if CI still fails. The fix still counts in the budget, and it joins the chain
+    // when its push had begun. False when the PR holds no such fix, or it's out of date already.
+    package static func lose(_ commit: CommitID, from prState: inout PRState) -> Bool {
+        guard let held = waiting(in: prState), held.change.commit == commit,
+            !held.question.outOfDate
+        else { return false }
+        _ = takeBack(&prState, why: nil)
+        prState.questions[item] = nil
+        if prState.ci?.handledHead == held.change.base {
+            prState.ci?.handledHead = nil
+            prState.ci?.handled = []
         }
-        return reason
+        prState.dropStaleScopeReason()
+        return true
     }
 
     // True while the PR has a held fix that nobody needs any more: its head passed or moved. It

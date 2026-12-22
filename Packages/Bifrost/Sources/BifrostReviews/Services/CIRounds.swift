@@ -80,7 +80,8 @@ extension ReviewRounds {
 
     // A head that passed has nothing left to ask about and no re-run to wait for, so its unanswered
     // question and its Retrying CI go, and a later failure there starts afresh. The chain and its
-    // counts stay. An answer you've given, and a CI round that runs, end by themselves.
+    // counts stay. An answer you've given goes too once no round waits to read it, and a CI round
+    // that runs ends by itself.
     private func endPassedCI(_ poll: PollAnswer) {
         let state = store.state
         let passed = poll.mine.filter { pr in
@@ -88,16 +89,24 @@ extension ReviewRounds {
                 prState.round?.kind != .ci, let ci = prState.ci
             else { return false }
             return ci.retrying?.hex == pr.headSHA
-                || (ci.question?.answer == nil && ci.question?.head.hex == pr.headSHA)
+                || (ci.question?.head.hex == pr.headSHA && Self.isIdle(ci, pr.key, state))
         }.map(\.key)
         guard !passed.isEmpty else { return }
         store.change { state in
             for pr in passed {
                 state.prs[pr]?.ci?.retrying = nil
-                if state.prs[pr]?.ci?.question?.answer == nil { state.prs[pr]?.ci?.question = nil }
+                if let ci = state.prs[pr]?.ci, Self.isIdle(ci, pr, state) {
+                    state.prs[pr]?.ci?.question = nil
+                }
             }
         }
         changed()
+    }
+
+    // True when the CI question has no answer, or no queued round is there to read the one it has.
+    private static func isIdle(_ ci: CIMark, _ pr: PRKey, _ state: ReviewsState) -> Bool {
+        ci.question?.answer == nil
+            || !state.queue.contains(where: { $0.pr == pr && $0.kind == .ci })
     }
 
     // True while a round ended with no text on this head and these failed jobs less than
@@ -184,7 +193,9 @@ extension ReviewRounds {
     // job key of that head, and the ref of its commit goes after it. The round makes the fix
     // again, and CIFixRule checks the new one like any other. A fresh read of the head comes first:
     // when it passed or the PR moved on, there's nothing to redo, so the fix stays and goes out of
-    // date. A read that says neither lets the notes go. Nothing changes while Remove all
+    // date. A round only starts on a head that failed, so while CI runs, or when Bifrost can't read
+    // it, the fix stays too, its line says so, and the notes have to be sent again. Otherwise
+    // nothing changes while Remove all
     // clones runs, while an Apply holds the card, for a fix that's gone out of date (its head
     // moved or its checks passed, so a round would have nothing to fix, and its card only offers
     // I'll handle it), for Redo it (no notes), while the PR has a CI question about another head,
@@ -212,6 +223,19 @@ extension ReviewRounds {
                 else { return }
                 state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
                 state.prs[pr]?.dropStaleScopeReason()
+            }
+            changed()
+            return false
+        }
+        guard case .failing(let failed)? = read?.checks.verdict, !failed.isEmpty else {
+            let why = read?.checks.verdict == .running ? CIHoldReason.running : .cantTell
+            await store.update { state in
+                guard let prState = state.prs[pr],
+                    prState.questions[CIHold.item] == held.question,
+                    ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+                else { return }
+                state.prs[pr]?.questions[CIHold.item]?.line = ProposalTexts.ciHeld(
+                    held.question.line, now: why)
             }
             changed()
             return false

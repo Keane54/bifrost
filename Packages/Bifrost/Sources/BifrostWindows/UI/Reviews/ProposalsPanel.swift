@@ -246,11 +246,18 @@ package final class ProposalsPanels: PanelBodiesPart {
     }
 
     // Read the patch of each change card's held commit at the open and after each change of the
-    // cards, so a rework round's new commit shows once it comes.
+    // cards, so a rework round's new commit shows once it comes. One that git couldn't hand over is
+    // read again every few seconds while the panel is open.
     private func readPatches(_ flow: ProposalsFlow) {
         let changes = Observations { _ = flow.cards }
         patchReads = Task {
-            for await _ in changes { await flow.loadPatches() }
+            for await _ in changes {
+                await flow.loadPatches()
+                while flow.hasUnreadPatch {
+                    guard (try? await Task.sleep(for: .seconds(5))) != nil else { return }
+                    await flow.loadPatches()
+                }
+            }
         }
     }
 
@@ -448,7 +455,7 @@ private struct ProposalCardView: View {
     // keeps its body, so what it would send stays in view.
     static func compact(_ phase: CardPhase) -> Bool {
         switch phase {
-        case .applying, .done, .reworking, .working, .outOfDate, .gone: true
+        case .applying, .done, .reworking, .working, .outOfDate, .gone, .lost: true
         case .ready, .noWorkflowScope, .blocked: false
         }
     }
@@ -486,7 +493,7 @@ private struct ProposalCardView: View {
                 ButtonIcon(icon: .check, size: style.points(12))
                     .foregroundStyle(RowTone.green.colour)
                 phaseText(RowTone.green.colour)
-            case .outOfDate, .ready, .noWorkflowScope, .blocked, .gone:
+            case .outOfDate, .ready, .noWorkflowScope, .blocked, .gone, .lost:
                 phaseText(RowTone.amber.colour)
                 Spacer(minLength: 0)
                 ActionButtons(panels: panels, card: card, style: style, split: false)
