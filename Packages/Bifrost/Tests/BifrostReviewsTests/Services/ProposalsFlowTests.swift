@@ -31,6 +31,8 @@ private final class ProposalsFixture {
     // Each Apply, each answer or each rework waits at the gate while this is true.
     var holdApply = false
     var holdAnswer = false
+    // Ask for changes on a held CI fix is turned down, with what CI does on its line.
+    var ciWaits: CIHoldReason?
     var holdRework = false
     // What each Apply answers. A done item's question leaves the store, as the rounds do it.
     var ends: [NodeID: ApplyEnd] = [:]
@@ -88,6 +90,14 @@ private final class ProposalsFixture {
                 if holdRework { await gate.pass() }
                 // A held CI fix becomes an answered CI question, as ReviewRounds.reworkCI makes it.
                 if item == CIHold.item {
+                    if let ciWaits {
+                        await store.update { [pr] state in
+                            let line = state.prs[pr]?.questions[item]?.line
+                            state.prs[pr]?.questions[item]?.line = ProposalTexts.ciHeld(
+                                line, now: ciWaits)
+                        }
+                        return false
+                    }
                     await store.update { [pr] state in
                         guard let held = CIHold.waiting(in: state.prs[pr]) else { return }
                         state.prs[pr]?.questions[item] = nil
@@ -187,6 +197,37 @@ struct ProposalsFlowTests {
         #expect(done.phase == .done("Pushed 4f2a91c, replied and resolved the thread."))
         #expect(done.actions.isEmpty && flow.cards.count == 1)
         #expect(ProposalCards.intro(flow.cards) == nil)
+        await f.end()
+    }
+
+    // The first Apply on unclear CI puts the reason in the card's line and sends nothing. The card
+    // says why nothing went, with the line as it is now, and keeps Apply.
+    @Test func anUnclearApplyKeepsItsReasonOnTheCard() async throws {
+        let f = try await ProposalsFixture()
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit",
+            paths: [".github/workflows/ci.yml"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        await f.store.update { [pr = f.pr] state in
+            state.prs[pr, default: PRState()].questions[CIHold.item] = CIHold.question(
+                held, why: .changesBehaviour, summary: "The test expects 20.", at: Rows.at(-5))
+        }
+        let id = CardID.item(CIHold.item)
+        let flow = f.flow()
+        f.patches[held.commit] = .text(ProposalsFixture.patch)
+        await flow.loadPatches()
+        f.ends = [CIHold.item: .failed("CI is running again. Apply again to push it anyway.")]
+        f.holdApply = true
+        let task = Task { await flow.apply(id) }
+        try #require(await f.gate.waitUntilHolding(1))
+        await f.store.update { [pr = f.pr] state in
+            state.prs[pr]?.questions[CIHold.item]?.line = "The line of now."
+        }
+        f.gate.open()
+        await task.value
+        let card = try #require(flow.card(id))
+        #expect(card.phase == .blocked("CI is running again. Apply again to push it anyway."))
+        #expect(card.actions.contains(.apply))
         await f.end()
     }
 
@@ -350,6 +391,93 @@ struct ProposalsFlowTests {
         f.ends = [first: .done(pushed: try Self.pushed())]
         await flow.apply(.item(first))
         #expect(flow.card(.item(first))?.phase == .done(ProposalTexts.pushed(try Self.pushed())))
+        await f.end()
+    }
+
+    // A held CI fix on the PR's CI chain, in a store of its own.
+    private static func ciFix(_ f: ProposalsFixture) async throws -> HeldChange {
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit",
+            paths: [".github/workflows/ci.yml"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        let question = CIHold.question(
+            held, why: .changesBehaviour, summary: "The test expects 20.", at: Rows.at(-5))
+        let key = [try #require(JobID(101))]
+        await f.store.update { [pr = f.pr] state in
+            var prState = PRState()
+            prState.ci = CIMark(
+                chain: [held.base], fixes: 1, handledHead: held.base, handled: key)
+            prState.questions[CIHold.item] = question
+            state.prs[pr] = prState
+        }
+        return held
+    }
+
+    // CI hasn't an answer yet, so the notes for a held CI fix can't go. The card says so and keeps
+    // them in its box.
+    @Test(arguments: [
+        (
+            CIHoldReason.running,
+            "CI is running again, so your notes weren't sent. Send them again when it's finished."
+        ),
+        (
+            .cantTell,
+            "Bifrost couldn't tell whether this is still needed, so your notes weren't sent. Send "
+                + "them again in a moment."
+        ),
+    ])
+    func notesThatHaveToWaitStayInTheBox(_ why: CIHoldReason, _ text: String) async throws {
+        let f = try await ProposalsFixture()
+        _ = try await Self.ciFix(f)
+        f.ciWaits = why
+        let id = CardID.item(CIHold.item)
+        let flow = f.flow()
+        flow.askForChanges(id)
+        flow.setDraft(id, "Fix only the test.")
+        await flow.send(id)
+        #expect(flow.card(id)?.phase == .blocked(text))
+        #expect(flow.asking == [id] && flow.draft(id) == "Fix only the test.")
+        #expect(flow.card(id)?.actions.contains(.askForChanges) == true)
+        await f.end()
+    }
+
+    // git couldn't hand over the patch just now. The change isn't out of date for it, so the card
+    // says so with Apply off, and the next read shows the patch.
+    @Test func aPatchGitCantHandOverYetIsReadAgain() async throws {
+        let f = try await ProposalsFixture()
+        let held = try await Self.ciFix(f)
+        f.patches[held.commit] = .unread
+        let id = CardID.item(CIHold.item)
+        let flow = f.flow()
+        await flow.loadPatches()
+        #expect(f.store.state.prs[f.pr]?.questions[CIHold.item]?.outOfDate == false)
+        #expect(
+            flow.card(id)?.phase
+                == .blocked("Bifrost couldn't read this change just now, so it's trying again."))
+        #expect(flow.card(id)?.actions.contains(.apply) == false)
+        f.patches[held.commit] = .text(ProposalsFixture.patch)
+        await flow.loadPatches()
+        #expect(flow.card(id)?.phase == .ready && f.patchReads.count == 2)
+        #expect(flow.card(id)?.actions.contains(.apply) == true)
+        await f.end()
+    }
+
+    // The commit of a CI fix is gone, so nothing can apply it. The card says that rather than that
+    // it wasn't needed, and the failure is free for another round.
+    @Test func aCIFixThatsGoneSaysSo() async throws {
+        let f = try await ProposalsFixture()
+        _ = try await Self.ciFix(f)
+        let flow = f.flow()
+        await flow.loadPatches()
+        let state = f.store.state.prs[f.pr]
+        #expect(state?.questions[CIHold.item] == nil && state?.ci?.handledHead == nil)
+        #expect(state?.ci?.chain.count == 1 && state?.ci?.fixes == 1)
+        let card = try #require(flow.card(.item(CIHold.item)))
+        #expect(
+            card.phase.text
+                == "This fix isn't in Bifrost's clone any more, so it'll make another one if CI "
+                + "still fails.")
+        #expect(card.actions.isEmpty && f.lines.count == 1)
         await f.end()
     }
 

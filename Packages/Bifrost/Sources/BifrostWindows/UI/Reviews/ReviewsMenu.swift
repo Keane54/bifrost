@@ -1,8 +1,8 @@
 // The row menu of the Reviews panel (docs/behaviour/reviews.md, "The panel") on the Bifrost menu:
 // only the items that apply to the row, in the order of the menu of the Electron app. Only
 // Approve writes to GitHub, and only with the click of the user (a UserClick that the menu makes
-// at the choice): Review starts a round, which leaves only a pending review; Comment, Request
-// changes and See Claude's review open the Review panel, whose buttons make their own clicks; and
+// at the choice): Review starts a round, which writes nothing; Comment, Request changes, See
+// Claude's review and See your text open the Review panel, whose buttons make their own clicks; and
 // Handle now, Handle Copilot comments and Try again on a PR of the user start a request round,
 // whose result Bifrost checks before it posts. Clear on a Reviewed or Closed row only changes
 // what Bifrost keeps.
@@ -23,6 +23,8 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
     case requestChanges = "request-changes"
     // Open the Review panel on Claude's note and findings of an approval. It is not a button.
     case seeReview = "see-review"
+    // Open the Review panel on what the user typed on an earlier review, when the row offers none.
+    case seeText = "see-text"
     case review
     case tryAgain = "try-again"
     case remove
@@ -50,6 +52,7 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
         case .comment: "Comment"
         case .requestChanges: "Request changes"
         case .seeReview: "See Claude's review"
+        case .seeText: "See your text"
         case .review: "Review"
         case .tryAgain: "Try again"
         case .remove: "Remove"
@@ -71,26 +74,30 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
 
 @MainActor
 package enum ReviewsMenu {
-    // The items of the row, in their order: Open on GitHub for each row; Open session while the
-    // PR has a session that is not parked; Approve while the row offers it and CI doesn't run;
-    // Comment or Request changes while the row offers Claude's draft; See Claude's review while
-    // the row shows an approval with Claude's note or findings; Review (Try again on a failed
-    // row) while a round can start; Remove for a row that others approved; Cancel review for a
-    // review that waits; Stop session; Pause for a new request and End pause now for a paused
-    // row. A My PRs row has its own items (mineItems), and so do Reviewed and Closed rows
-    // (keptItems).
-    package static func items(_ row: ReviewRow, hasSession: Bool) -> [ReviewsMenuItem] {
+    // The items of the row, in their order: Open on GitHub for each row; Open session while the PR
+    // has a session that is not parked; Approve while the row offers it and CI doesn't run; Comment
+    // or Request changes while the row offers Claude's review; See Claude's review while the row
+    // has another result to show; See your text while there's text the user typed and the row
+    // offers no review; Review (Try again on a failed row) while a round can start; Remove for a
+    // row that others approved; Cancel review for a review that waits; Stop session; Pause for a
+    // new request and End pause now for a paused row. A My PRs row has its own items (mineItems),
+    // and so do Reviewed and Closed rows (keptItems).
+    package static func items(
+        _ row: ReviewRow, hasSession: Bool, hasText: Bool = false
+    ) -> [ReviewsMenuItem] {
         let state: ToReviewState
         switch row.state {
         case .toReview(let shown): state = shown
         case .mine: return mineItems(row, hasSession: hasSession)
-        case .reviewed, .closed: return keptItems(hasSession: hasSession)
+        case .reviewed, .closed: return keptItems(hasSession: hasSession, hasText: hasText)
         }
         var items: [ReviewsMenuItem] = [.openOnGitHub]
         if hasSession { items.append(.openSession) }
         if row.approve == .ready { items.append(.approve) }
         if let draft = row.draft { items.append(draftItem(draft)) }
-        if row.findingsPanel { items.append(.seeReview) }
+        // Comment or Request changes opens the same form.
+        if row.findingsPanel && row.draft == nil { items.append(.seeReview) }
+        if hasText { items.append(.seeText) }
         if row.reviewable {
             if case .failed = state { items.append(.tryAgain) } else { items.append(.review) }
         }
@@ -116,9 +123,12 @@ package enum ReviewsMenu {
     }
 
     // The items of a Reviewed or Closed row: Open on GitHub, Open session while the PR has a
-    // session that is not parked, and Clear.
-    static func keptItems(hasSession: Bool) -> [ReviewsMenuItem] {
-        hasSession ? [.openOnGitHub, .openSession, .clear] : [.openOnGitHub, .clear]
+    // session that is not parked, See your text while there's text the user typed, and Clear.
+    static func keptItems(hasSession: Bool, hasText: Bool) -> [ReviewsMenuItem] {
+        var items: [ReviewsMenuItem] = [.openOnGitHub]
+        if hasSession { items.append(.openSession) }
+        if hasText { items.append(.seeText) }
+        return items + [.clear]
     }
 
     // The items of a My PRs row, in their order: Open on GitHub; then, unless the PR comes from a
@@ -137,7 +147,7 @@ package enum ReviewsMenu {
         var items: [ReviewsMenuItem] = [.openOnGitHub]
         guard case .mine(_, let claude) = row.state, claude != .fork else { return items }
         if hasSession { items.append(.openSession) }
-        if row.questions > 0 { items.append(.answerClaude) }
+        if row.opensProposals { items.append(.answerClaude) }
         let handles: Bool
         switch claude {
         case .waiting, .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI,
@@ -177,7 +187,7 @@ package enum ReviewsMenu {
     }
 
     // The buttons of a To review row, in their order: Approve while the row offers it (it waits
-    // while CI runs); Comment or Request changes while the row offers Claude's draft; Remove for a
+    // while CI runs); Comment or Request changes while the row offers Claude's review; Remove for a
     // row that others approved, with Review after it while a round can start (the PR may be in a
     // repo the user owns); Review on a request that waits for the user (Try again on a failed
     // row) while a round can start, on a New commits row, and on a Looks good row with no Approve;

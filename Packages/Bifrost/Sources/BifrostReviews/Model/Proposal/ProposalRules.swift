@@ -90,9 +90,12 @@ package enum ProposalRules {
 
     // How many unanswered proposals and plain questions the PR has, for its row. Ask.isProposal
     // decides which is which, and an out-of-date proposal still counts since it waits for Redo
-    // it. The CI question isn't stored here, so MyPRRules adds it to the questions.
+    // it. A held CI fix that's out of date waits for nothing, so it doesn't (CIHold.hasUnused). The
+    // CI question isn't stored here, so MyPRRules adds it to the questions.
     package static func openCounts(_ prState: PRState) -> (proposals: Int, questions: Int) {
-        let open = prState.questions.values.filter { $0.answer == nil }
+        let open = prState.questions.filter { id, question in
+            question.answer == nil && !(id == CIHold.item && question.outOfDate)
+        }.values
         let proposals = open.count(where: \.ask.isProposal)
         return (proposals, open.count - proposals)
     }

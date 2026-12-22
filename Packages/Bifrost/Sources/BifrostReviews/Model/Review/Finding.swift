@@ -1,7 +1,6 @@
 // One finding of a review round (docs/behaviour/reviews.md, "Review rounds"): its kind, its place
-// and its text. The result file of the round gives the findings, and the mark of the PR keeps them
-// for the Review panel. A Request changes draft holds the bug and minor findings. A nit never
-// goes to GitHub in a round.
+// and its text. The result file of the round gives the findings, and Bifrost keeps them for the
+// Review panel, where the user picks what goes to GitHub. The bug and minor findings start picked.
 import BifrostFoundation
 
 // The kind of a finding. A bug blocks the PR. A minor finding is a real problem with a small
@@ -57,7 +56,7 @@ package struct Finding: Sendable, Equatable, StoredValue {
     // finding with no place is its body only.
     package var paragraph: String {
         guard let place else { return body }
-        return "\(PendingReviewPlan.codeSpan(place.path)) line \(place.line): \(body)"
+        return "\(Self.codeSpan(place.path)) line \(place.line): \(body)"
     }
 
     // The place for the user: "src/a.swift line 12", "src/a.swift lines 10-12", or the whole PR.

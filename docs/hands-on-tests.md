@@ -744,7 +744,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
 - [ ] Click Review on a To review row of a test PR. The row should say Queued, then Reviewing, and a
   session named `<repo>-<number>-review` should show in the Overview with no yellow box. When
   Claude is done, the row should show its recommendation, one notification should arrive if the
-  window isn't focused, and the pending review should be on GitHub for you alone. Make a review
+  window isn't focused, and GitHub should show no new review, pending or not. Make a review
   fail (stop its session with Stop session): the row should say "Review failed" with the reason in
   its tip and a Try again button, in the menu too, and no notification should arrive. Are the
   texts clear? ([reviews R17](ports/reviews/DELIBERATE-DIFFERENCES.md))

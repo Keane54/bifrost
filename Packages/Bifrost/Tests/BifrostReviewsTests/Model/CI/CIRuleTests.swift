@@ -22,6 +22,7 @@ private func job(_ name: String, _ id: Int, _ outcome: CheckOutcome) throws -> H
 // The checks of the head: one failed Actions job (11) and one passed job.
 private func failedChecks() throws -> HeadChecks {
     HeadChecks(
+        rollup: .failing,
         checks: [try job("test", 11, .failed("FAILURE")), try job("lint", 12, .passed)],
         cut: false, onHead: true)
 }
@@ -161,8 +162,7 @@ struct CIRuleTests {
                 == CIMark(
                     chain: [head], fixes: CIRule.maxFixes, retries: CIRule.maxRetries,
                     handled: [try #require(JobID(11))]))
-        let read = try read(try failedChecks())
-        #expect(CIRule.step(read, mark: adopted, answered: false) == .limits)
+        #expect(CIRule.step(adopted, answered: false) == .limits)
     }
 
     // The head and the job IDs of the last failure that a round took never start a second
@@ -174,7 +174,7 @@ struct CIRuleTests {
             handled: [try #require(JobID(11))])
         #expect(!inputs.startsRound)
         inputs.pr.checks = HeadChecks(
-            checks: [try job("test", 13, .failed("FAILURE"))], cut: false, onHead: true)
+            rollup: .failing, checks: [try job("test", 13, .failed("FAILURE"))], onHead: true)
         #expect(inputs.startsRound)
     }
 
@@ -183,6 +183,7 @@ struct CIRuleTests {
         var inputs = try RuleInputs()
         #expect(inputs.startsRound)
         inputs.pr.checks = HeadChecks(
+            rollup: .failing,
             checks: [
                 try job("lint", 12, .passed),
                 HeadCheck(name: "ci/legacy", outcome: .failed("ERROR"), source: .status),
@@ -220,6 +221,39 @@ struct CIRuleTests {
         otherCommit.onHead = false
         inputs.pr.checks = otherCommit
         #expect(!inputs.startsRound)
+    }
+
+    // A job failed, somebody re-ran it and it passed, and GitHub still lists the old failure:
+    // there's nothing to fix, so no round starts. The same list starts one only while GitHub's
+    // combined result says the head failed, and a result Bifrost can't read is no reason to start
+    // either.
+    @Test func aPassedPRStartsNoRound() throws {
+        var inputs = try RuleInputs()
+        #expect(inputs.startsRound)
+        for rollup in [Rollup.passed, .running, .absent, .unread] {
+            inputs.pr.checks.rollup = rollup
+            #expect(!inputs.startsRound, "\(rollup)")
+        }
+    }
+
+    // A pass on the head takes the question and Retrying CI away, also with the old failure still
+    // listed. Anything else leaves them, as running or unread isn't an answer.
+    @Test func onlyAPassEndsTheQuestionAndRetrying() throws {
+        var inputs = try RuleInputs()
+        let head = try R.commit("a")
+        let question = CIQuestion(
+            text: "Is it flaky?", head: head, jobs: ["test"], at: R.at(-5), byClaude: true)
+        let mark = CIMark(
+            chain: [head], handledHead: head, handled: [try #require(JobID(11))], retrying: head,
+            question: question)
+        for rollup in [Rollup.failing, .running, .absent, .unread] {
+            inputs.pr.checks.rollup = rollup
+            #expect(CIRule.visibleQuestion(inputs.pr, mark, allowed: true) == question)
+            #expect(CIRule.isRetrying(inputs.pr, mark), "\(rollup)")
+        }
+        inputs.pr.checks.rollup = .passed
+        #expect(CIRule.visibleQuestion(inputs.pr, mark, allowed: true) == nil)
+        #expect(!CIRule.isRetrying(inputs.pr, mark))
     }
 
     // The rule does not check the limits: a spent chain still starts its round, and the round
@@ -286,25 +320,21 @@ struct CIRuleTests {
     }
 
     // At the limits no round starts: the round asks its question with no session. A spent fix
-    // budget leaves the re-run, and a head with no failed Actions job needs nothing.
+    // budget leaves the re-run.
     @Test func theLimitsGiveNoRound() throws {
-        let read = try read(try failedChecks())
         let head = try R.commit("a")
         let spent = CIMark(chain: [head], fixes: 2, retries: 1)
-        #expect(CIRule.step(read, mark: spent, answered: false) == .limits)
+        #expect(CIRule.step(spent, answered: false) == .limits)
         let noFix = CIMark(chain: [head], fixes: 2)
-        #expect(CIRule.step(read, mark: noFix, answered: false) == .round(allowed: [.retry]))
+        #expect(CIRule.step(noFix, answered: false) == .round(allowed: [.retry]))
         let fresh = CIMark(chain: [head])
-        #expect(CIRule.step(read, mark: fresh, answered: false) == .round(allowed: [.fix, .retry]))
-        let passed = HeadChecks(checks: [try job("lint", 12, .passed)], cut: false, onHead: true)
-        #expect(CIRule.step(try self.read(passed), mark: fresh, answered: false) == .nothing)
+        #expect(CIRule.step(fresh, answered: false) == .round(allowed: [.fix, .retry]))
     }
 
     // An answer of the user allows one more fix at the limit. It never allows a second re-run.
     @Test func anAnswerAllowsOneMoreFix() throws {
-        let read = try read(try failedChecks())
         let spent = CIMark(chain: [try R.commit("a")], fixes: 2, retries: 1)
-        #expect(CIRule.step(read, mark: spent, answered: true) == .round(allowed: [.fix]))
+        #expect(CIRule.step(spent, answered: true) == .round(allowed: [.fix]))
         #expect(CIRule.allowed(spent, answered: true) == [.fix])
         #expect(CIRule.allowed(spent, answered: false) == [])
     }

@@ -402,6 +402,10 @@ package enum RowText {
         "\(Self.count(count, "older comment", "older comments"))"
     }
 
+    static func unusedFixes(_ count: Int) -> String {
+        "\(Self.count(count, "unused fix", "unused fixes"))"
+    }
+
     // "1 comment", "2 comments".
     private static func count(_ count: Int, _ one: String, _ many: String) -> String {
         "\(count) \(count == 1 ? one : many)"

@@ -176,14 +176,6 @@ package enum ReviewAnswer {
         package var next: String?
     }
 
-    // The state of a review now: GitHub's update edits a submitted review too, so Bifrost reads
-    // the state just before each write to the pending review of the viewer.
-    package struct ReviewNow: Sendable, Equatable {
-        package var pending: Bool
-        package var ownedByViewer: Bool
-        package var commit: CommitID?
-    }
-
     // The first page of the context. withHead reads the PR fields: only page 1 has them.
     package static func contextPage(_ data: Data, pr: PRKey, withHead: Bool)
         -> Result<ContextPage, GitHubError>
@@ -240,20 +232,6 @@ package enum ReviewAnswer {
                     })
             }
             return ThreadsPage(threads: threads, next: cursor(list))
-        }
-    }
-
-    // The state of one review. A node that is not a review gives a bad answer.
-    package static func reviewNow(_ data: Data) -> Result<ReviewNow, GitHubError> {
-        fields(of: data).flatMap { fields in
-            guard let node = fields["node"]?.object,
-                let state = node["state"]?.string.flatMap(ReviewState.init(rawValue:))
-            else { return .failure(.badAnswer) }
-            return .success(
-                ReviewNow(
-                    pending: state == .pending,
-                    ownedByViewer: node["viewerDidAuthor"] == .bool(true),
-                    commit: node["commit"]?.object?["oid"]?.string.flatMap(CommitID.init)))
         }
     }
 

@@ -132,12 +132,13 @@ package struct HeldChanges: Sendable {
     }
 
     // The patch of the held change for the card, as git writes it, whatever its size. The card
-    // shows a large one collapsed (HeldDiff), so only one past git's output limit can't show.
+    // shows a large one collapsed (HeldDiff), so only one past git's output limit can't show. It's
+    // only missing when the commit is gone (find), and not when git failed for another reason.
     @concurrent package func patch(_ held: HeldChange, pr: PRKey) async -> PatchRead {
         switch await diff(held.base, held.commit, held.paths, pr) {
         case .text(let text): .text(text)
         case .overflow: .overflow
-        case .failed: .missing
+        case .failed: await find(held.commit, pr: pr) == .gone ? .missing : .unread
         }
     }
 
@@ -150,10 +151,15 @@ package struct HeldChanges: Sendable {
         return text
     }
 
-    // True when the held change's ref is still there and still points at its commit.
-    @concurrent package func exists(_ held: HeldChange, pr: PRKey) async -> Bool {
-        let ref = HeldRef(number: pr.number, commit: held.commit)
-        return await refs(pr)?.contains { $0.ref == ref && $0.object == held.commit.hex } ?? false
+    // Whether the held commit's ref is still there and still points at it. The commit is only gone
+    // when git lists the refs without it, or when there's no clone at all (Remove all clones).
+    @concurrent package func find(_ commit: CommitID, pr: PRKey) async -> HeldFind {
+        guard let refs = await refs(pr) else {
+            let folder = git.layout.clone(pr.repo).plainPath + "/.git"
+            return await BlockingExecutor.run { RepoFolders.isAbsent(folder) } ? .gone : .unread
+        }
+        let ref = HeldRef(number: pr.number, commit: commit)
+        return refs.contains { $0.ref == ref && $0.object == commit.hex } ? .here : .gone
     }
 
     // Drop every held ref of the PR whose commit isn't kept.
