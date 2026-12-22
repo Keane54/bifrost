@@ -8,6 +8,10 @@
 //   card's diff is the one that's pushed. Anything else sends the card out of date, a held commit
 //   that's gone and a git failure on the way included. A change that touches a workflow file
 //   waits, before any read or git, while the gh login lacks the workflow scope.
+// - A held CI fix was made for one commit's failure, so its Apply reads that head again first, and
+//   one that passed or moved sends the card out of date instead. It's never rebuilt on a new head.
+//   One that's on the branch already is only recorded. CI that can't say either way doesn't stop
+//   the click.
 // - A held reply posts the session's text, which the card showed in full.
 // - A ticket edit goes to the board first, through its apply job, which reads the field again and
 //   writes the new text the card showed only while the field still holds the text it showed as
@@ -122,6 +126,7 @@ final class ProposalApply {
         if let outbox = prState.outbox {
             // An earlier item of this Apply all left its outbox behind when its writes stopped.
             guard outbox.applying, outbox.seen[item] != nil else { return .notNow(.unsentWrites) }
+            if let end = await endKeptCIFix(outbox, pr) { return end }
             switch await send(outbox, pr, kept: true) {
             case .ended(let end): return end
             case .moved: return await moved(Self.heldCommit(outbox), pr, tries: 1)
@@ -149,6 +154,7 @@ final class ProposalApply {
     // plans an Apply again.
     func resume(_ pr: PRKey, tries: Int = 0) async {
         guard let outbox = store.state.prs[pr]?.outbox, outbox.applying else { return }
+        if await endKeptCIFix(outbox, pr) != nil { return }
         if case .moved = await send(outbox, pr, kept: true) {
             _ = await moved(Self.heldCommit(outbox), pr, tries: tries)
         }
@@ -183,14 +189,18 @@ final class ProposalApply {
         let change: HeldChange
         do throws(Stop) {
             guard await HeldChanges(git: repos.git).exists(held, pr: pr) else { throw .outOfDate }
+            if held.owner == CIHold.item {
+                try await checkCIFix(held.commit, base: held.base, pr)
+            }
             let full = try await read(pr)
-            change = try await place(held, full: full, pr: pr)
+            let placed = try await place(held, full: full, pr: pr)
+            change = placed.change
             let prState = store.state.prs[pr] ?? PRState()
             let items = ProposalRules.sharing(change.commit, in: prState)
             guard !items.isEmpty else { throw .end(.notNow(.changed)) }
             outbox = OutboxRules.planApply(
                 items: items, change: change, reply: nil, full: full,
-                seen: Self.seen(items, prState), startedAt: now(), signed: signed(),
+                seen: Self.seen(items, prState), startedAt: now(), signed: placed.signed,
                 sent: Self.sent(items, prState))
             try await save(outbox, pr)
         } catch {
@@ -285,6 +295,61 @@ final class ProposalApply {
         }
     }
 
+    // MARK: - A held CI fix
+
+    // Stops the Apply of a held CI fix that nobody needs any more: a fresh read shows its head
+    // passed, or the PR on another commit, and the fix isn't on the branch. A fix that's there goes
+    // on, so its push is recorded and nothing is sent. CI that runs, another failure and a read
+    // that says nothing go on too, since the user read the patch and clicked. When the branch can't
+    // be read after a pass or a move, nothing goes and the card says why.
+    private func checkCIFix(_ commit: CommitID, base: CommitID, _ pr: PRKey) async throws(Stop) {
+        let read: HeadRead
+        do throws(GitHubError) {
+            read = try await HeadQueries.read(pr, client: github)
+        } catch {
+            if Task.isCancelled { throw .end(.notNow(.notReady)) }
+            return
+        }
+        guard read.head != base || read.checks.verdict == .passed,
+            let target = PushTarget(read)
+        else { return }
+        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        let landed: Bool
+        do throws(PushRefusal) {
+            let remote = try await pusher.fetchBranch(target.branch, pr: pr)
+            if try await pusher.isAncestor(commit, of: remote, pr: pr) {
+                landed = true
+            } else {
+                landed = try await Self.landed(commit, on: base, remote: remote, pusher, pr)
+            }
+        } catch {
+            if Task.isCancelled { throw .end(.notNow(.notReady)) }
+            throw .end(.failed(RoundFailure.pushFailed(error).message(for: .request)))
+        }
+        guard landed else { throw .outOfDate }
+    }
+
+    // The check of a kept Apply of the held CI fix before it goes on. nil lets it go on. A fix
+    // nobody needs loses its outbox, with the reason the row had for it, and its card goes out of
+    // date. When the branch can't be read, the outbox stays as it is.
+    private func endKeptCIFix(_ outbox: Outbox, _ pr: PRKey) async -> ApplyEnd? {
+        guard outbox.seen[CIHold.item] != nil, let commit = Self.heldCommit(outbox) else {
+            return nil
+        }
+        do throws(Stop) {
+            try await checkCIFix(commit, base: outbox.headSHA, pr)
+            return nil
+        } catch {
+            if case .end(let end) = error { return end }
+            await store.update { state in
+                guard state.prs[pr]?.outbox == outbox else { return }
+                state.prs[pr]?.outbox = nil
+                if outbox.stopped { state.prs[pr]?.lastError = nil }
+            }
+            return await outOfDate(commit, pr)
+        }
+    }
+
     // MARK: - The steps
 
     // A fresh read before any git: an open PR that isn't a fork. RoundWrites checks the rest
@@ -327,12 +392,14 @@ final class ProposalApply {
     // it is, and so does one that has the held commit already, or with signed commits GitHub's
     // commit of it (the push of an earlier Apply whose writes stopped after it), where the push
     // finds it and sends nothing. A branch with new commits on the base takes it rebuilt, but only
-    // when the patch comes out the same, and its questions hold the rebuilt change first.
+    // when the patch comes out the same, and its questions hold the rebuilt change first. A CI fix
+    // is never rebuilt, since it's for the failure of its own base. signed: whether the push looks
+    // for GitHub's commit, which it also has to for a CI fix that's there with signing off by now.
     // Anything else is out of date, and so is a git failure on the way, since a held commit that
     // git lost can't go anywhere. A change that's going takes the message Bifrost commits now
     // (RoundWrites.commitMessage), so one held before AI credit came out of it goes without.
     private func place(_ held: HeldChange, full: FullPR, pr: PRKey) async throws(Stop)
-        -> HeldChange
+        -> (change: HeldChange, signed: Bool)
     {
         guard let target = PushTarget(full) else {
             throw .end(.failed(RoundFailure.pushFailed(.target).message(for: .request)))
@@ -352,16 +419,25 @@ final class ProposalApply {
         let rebuilt: Rebuilt
         do {
             if remote == held.base {
-                guard message != held.message else { return held }
+                guard message != held.message else { return (held, signed()) }
                 rebuilt = .same(
                     try await HeldChanges(git: repos.git).reword(held, message: message, pr: pr))
             } else {
-                if try await pusher.isAncestor(held.commit, of: remote, pr: pr) { return held }
+                if try await pusher.isAncestor(held.commit, of: remote, pr: pr) {
+                    return (held, signed())
+                }
                 guard try await pusher.isAncestor(held.base, of: remote, pr: pr) else {
                     throw Stop.outOfDate
                 }
                 // Only a signed push can find GitHub's commit, so an unsigned one rebuilds.
-                if signed(), try await Self.landed(held, on: remote, pusher, pr) { return held }
+                let isCI = held.owner == CIHold.item
+                if signed() || isCI,
+                    try await Self.landed(
+                        held.commit, on: held.base, remote: remote, pusher, pr)
+                {
+                    return (held, true)
+                }
+                if isCI { throw Stop.outOfDate }
                 rebuilt = try await HeldChanges(git: repos.git).rebuild(
                     held, onto: remote, pr: pr, message: message)
             }
@@ -372,7 +448,7 @@ final class ProposalApply {
         guard await replace(held.commit, with: change, pr) else {
             throw .end(.failed(RoundFailure.notSaved.message(for: .request)))
         }
-        return change
+        return (change, signed())
     }
 
     // Save the applying outbox while the PR has none. Nothing goes when the save fails, and the
@@ -510,15 +586,10 @@ final class ProposalApply {
     // among the newest commits, with its exact tree, as SignedPusher finds it. The push then finds
     // it too and sends nothing, so the replies of an Apply that stopped after its push still go.
     private static func landed(
-        _ held: HeldChange, on remote: CommitID, _ pusher: Pusher, _ pr: PRKey
+        _ commit: CommitID, on base: CommitID, remote: CommitID, _ pusher: Pusher, _ pr: PRKey
     ) async throws(PushRefusal) -> Bool {
-        let tree = try await pusher.object(held.commit, pr: pr).tree
-        for ids in try await pusher.newest(remote, pr: pr) where ids.count == 2 {
-            if ids[1] == held.base, try await pusher.object(ids[0], pr: pr).tree == tree {
-                return true
-            }
-        }
-        return false
+        let tree = try await pusher.object(commit, pr: pr).tree
+        return try await pusher.signedCommit(of: tree, on: base, remote: remote, pr: pr) != nil
     }
 
     // The start of an earlier Apply whose answer to the item may be on GitHub, for each item that

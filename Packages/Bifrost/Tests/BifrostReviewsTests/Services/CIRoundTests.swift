@@ -672,6 +672,28 @@ private final class CIFixture {
         await ended(round)
     }
 
+    // The state of an Apply of the held fix that a quit cut off in its push. landed: the push
+    // reached GitHub first.
+    func keepApply(_ change: HeldChange, landed: Bool) async throws {
+        if landed {
+            try await repos.setup(
+                ["push", "-q", bare, "\(change.commit.hex):refs/heads/feat"],
+                in: repos.clone(pr.repo))
+        }
+        let outbox = Outbox(
+            headSHA: change.base, mergeBase: change.base, startedAt: Rows.now,
+            seen: [CIHold.item: Rows.now],
+            posts: [
+                OutboxPost(
+                    id: "commit", state: .done,
+                    write: .commit(
+                        paths: change.paths, message: change.message, commit: change.commit)),
+                OutboxPost(id: "push", state: .sending, write: .push(commit: nil, signed: false)),
+            ], applying: true)
+        let pr = pr
+        await store.update { $0.prs[pr]?.outbox = outbox }
+    }
+
     // GitHub gives the full read of PR 7 on the head with no threads or comments, for an Apply.
     func givesFullRead(head: CommitID) {
         github.answers[RequestQueries.contextName] = .success(WritesData.context(head: head))
@@ -2449,6 +2471,123 @@ extension CIRoundTests.Held {
         #expect(pushed != f.head && f.held == nil)
         #expect(f.mark?.chain == [f.head, pushed] && f.mark?.fixes == 2)
         #expect(f.mark?.question == nil)
+        await f.end()
+    }
+
+    // The poll still shows the failure, and the fresh read shows the head passed: Apply sends
+    // nothing, and the fix is kept as out of date with no outbox left.
+    @Test func applyOnAPassedHeadSendsNothing() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try f.passes()
+        f.givesFullRead(head: f.head)
+        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(ends == [CIHold.item: .outOfDate])
+        #expect(try await f.branch() == f.head)
+        #expect(f.held?.outOfDate == true && f.store.state.prs[f.pr]?.outbox == nil)
+        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(f.mark?.chain == [f.head] && f.mark?.fixes == 1)
+        await f.end()
+    }
+
+    // You read the patch and clicked, so only a pass or a moved head stops an Apply: CI that runs
+    // again, another failure or a read that says nothing lets it go.
+    @Test(arguments: [CIUnclearCase.running, .noChecks, .anotherJob, .timedOut])
+    func applyGoesWhenCICantSay(_ unclear: CIUnclearCase) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        f.github.answers[HeadQueries.name] = unclear.answer(head: f.head, base: f.base)
+        f.givesFullRead(head: f.head)
+        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(ends == [CIHold.item: .done(pushed: change.commit)])
+        #expect(try await f.branch() == change.commit && f.held == nil)
+        await f.end()
+    }
+
+    // A commit lands before the poll shows it. The fix was made for the old one, so Apply never
+    // makes it again on the new one, whether the fresh read shows the move or only the branch does.
+    @Test(arguments: [false, true])
+    func applyOfACIFixNeverMovesToANewHead(_ readShowsIt: Bool) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        let next = try await f.userPush()
+        if readShowsIt {
+            f.github.answers[HeadQueries.name] = .success(
+                CIFixture.headRead(head: next, base: f.base, jobs: [CIFixture.test]))
+        }
+        f.givesFullRead(head: readShowsIt ? next : f.head)
+        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(ends == [CIHold.item: .outOfDate])
+        #expect(try await f.branch() == next)
+        #expect(f.heldChange == change && f.held?.outOfDate == true)
+        #expect(f.store.state.prs[f.pr]?.outbox == nil)
+        await f.end()
+    }
+
+    // Bifrost quit during an Apply of the fix, before its push or after it, and CI passed since.
+    // The branch comes first: a fix that's there is finished with no second push, and one that
+    // isn't goes no further, and its card goes out of date.
+    @Test(arguments: [false, true])
+    func aKeptApplyChecksTheBranchBeforeCI(_ landed: Bool) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try await f.keepApply(change, landed: landed)
+        try f.passes(polled: true)
+        f.givesFullRead(head: f.head)
+        await f.restart()
+        f.rounds.afterPoll(f.poll)
+        _ = await f.rounds.applies[f.pr]?.value
+        #expect(try await f.branch() == (landed ? change.commit : f.head))
+        #expect(f.store.state.prs[f.pr]?.outbox == nil)
+        #expect(f.held?.outOfDate == (landed ? nil : true))
+        #expect(f.mark?.chain == (landed ? [f.head, change.commit] : [f.head]))
+        #expect(f.mark?.fixes == 1)
+        await f.end()
+    }
+
+    // GitHub's signed commit of the fix is on the branch, and "Sign commits through GitHub" is off
+    // by the time you click Apply: the commit is found, nothing goes and it joins the chain.
+    @Test func applyFindsASignedCopyWithSigningOff() async throws {
+        let f = try await CIFixture()
+        _ = try await f.postingFix(pushed: false)
+        let made = try await f.landSigned()
+        f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        try #require(f.held?.outOfDate == false)
+        f.github.answers[HeadQueries.name] = .success(
+            CIFixture.headRead(head: made, base: f.base, jobs: [CIFixture.test], done: false))
+        f.givesFullRead(head: made)
+        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(ends == [CIHold.item: .done(pushed: made)])
+        #expect(try await f.branch() == made && f.signedWrites == 0 && f.held == nil)
+        #expect(f.mark?.chain.contains(made) == true && f.mark?.fixes == 1)
+        await f.end()
+    }
+
+    // Ask for changes reads CI and the head first: after a pass or a push there's nothing left to
+    // redo, so the fix stays, out of date, and no round starts.
+    @Test(arguments: [false, true])
+    func askingForChangesAfterAPassKeepsTheFix(_ moved: Bool) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        if moved {
+            let next = try await f.userPush()
+            f.github.answers[HeadQueries.name] = .success(
+                CIFixture.headRead(head: next, base: f.base, jobs: [CIFixture.test]))
+        } else {
+            try f.passes()
+        }
+        #expect(!(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test.")))
+        #expect(f.heldChange == change && f.held?.outOfDate == true && f.held?.answer == nil)
+        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(f.mark?.question == nil && f.store.state.queue.isEmpty)
+        #expect(f.rounds.queue.task(of: f.pr) == nil)
         await f.end()
     }
 

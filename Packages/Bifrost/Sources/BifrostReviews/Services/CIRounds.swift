@@ -182,22 +182,40 @@ extension ReviewRounds {
     // a CI question about the head it was made for, which a CI round takes with one more fix, as
     // an answer to the CI card does (answerCI). The same save drops the held fix and clears the
     // job key of that head, and the ref of its commit goes after it. The round makes the fix
-    // again, and CIFixRule checks the new one like any other. Nothing changes while Remove all
+    // again, and CIFixRule checks the new one like any other. A fresh read of the head comes first:
+    // when it passed or the PR moved on, there's nothing to redo, so the fix stays and goes out of
+    // date. A read that says neither lets the notes go. Nothing changes while Remove all
     // clones runs, while an Apply holds the card, for a fix that's gone out of date (its head
     // moved or its checks passed, so a round would have nothing to fix, and its card only offers
     // I'll handle it), for Redo it (no notes), while the PR has a CI question about another head,
     // answered or not, which this one would replace, or for notes of the wrong length. The result
     // is true when the state took the answer.
     func reworkCI(_ pr: PRKey, notes: String?) async -> Bool {
-        let applying = applyItems[pr] ?? []
         guard !removing, let notes, let prState = store.state.prs[pr],
             let held = CIHold.waiting(in: prState), !held.question.outOfDate,
-            ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+            ProposalRules.takesAnswer(
+                CIHold.item, in: prState, applying: applyItems[pr] ?? [])
         else { return false }
         let answer = notes.trimmed()
         guard !answer.isEmpty, answer.utf16.count <= Question.maxAnswer else { return false }
         let base = held.change.base
         if let other = prState.ci?.question, other.head != base { return false }
+        let read = try? await HeadQueries.read(pr, client: github)
+        // The read took a moment, and an Apply or Remove all clones may have started in it.
+        guard !removing else { return false }
+        let applying = applyItems[pr] ?? []
+        if let read, read.head != base || read.checks.verdict == .passed {
+            await store.update { state in
+                guard let prState = state.prs[pr],
+                    prState.questions[CIHold.item] == held.question,
+                    ProposalRules.takesAnswer(CIHold.item, in: prState, applying: applying)
+                else { return }
+                state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
+                state.prs[pr]?.dropStaleScopeReason()
+            }
+            changed()
+            return false
+        }
         let time = now()
         let asked = CIHold.sentBack(held.question, change: held.change, answer: answer, at: time)
         var took = false

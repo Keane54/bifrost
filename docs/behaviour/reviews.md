@@ -1970,7 +1970,8 @@ Then every item whose question holds that change gets "Fixed by" and the short c
 resolve, or a PR comment with the quote, so a change that two items share resolves both. A held
 reply goes the same way with the session's text and no push. A held CI fix only has its push,
 with no replies and no review requests, and the commit it leaves on the branch joins the CI chain
-it was made in. A ticket edit has steps of its own (see "Ticket edits").
+it was made in. It was made for the failure of one commit, so it's never rebuilt on a new head, and
+Apply reads CI first (see "CI"). A ticket edit has steps of its own (see "Ticket edits").
 
 The push of an applying outbox never merges: if the branch moves between the fetch and the push,
 nothing else of the outbox goes, and Apply rebuilds the change and tries once more before the card
@@ -2593,25 +2594,30 @@ notification, "CI fix pending review" with "A CI fix on <pr> is pending review."
 button says "Apply and push", under the buttons it says "Apply pushes this fix.", and once it's
 gone, "Pushed 4f2a91c.", since there's no thread to reply to or resolve. Apply works as it does for
 any held change, pushing exactly the patch the card shows, and it sends no review requests, so it's
-the same push the round would have made. The pushed commit joins the chain. A held fix counts as one
-of the chain's two fixes from the moment it's held, and while it waits no CI round starts on its
-head. Once a poll shows the head has moved or passed, even with the old failure still listed, the
-card goes out of date with "The checks have changed since this fix was made, so it might be
-outdated.", unless an Apply has it at that moment. There's nothing left for a round to redo then, so
-the card only offers I'll handle it, and it stops holding up its head: a new failure there gets a
-round, and a fix that round holds takes the old card's place. Until you click it, the row keeps
-counting the old card as a pending proposal, the same as the panel shows it.
+the same push the round would have made. The pushed commit joins the chain. Before it sends
+anything, Apply reads the head again. If it passed or the PR has a newer commit, nothing goes and
+the card goes out of date, unless the fix is on the branch already, which only needs recording. CI
+that's running, another failure or a read that says nothing doesn't stop your click. An Apply that a
+quit cut off makes the same check when it goes on. A held fix counts as one of the chain's two fixes
+from the moment it's held, and while it waits no CI round starts on its head. Once a poll shows the
+head has moved or passed, even with the old failure still listed, the card goes out of date with
+"The checks have changed since this fix was made, so it might be outdated.", unless an Apply has it
+at that moment. There's nothing left for a round to redo then, so the card only offers I'll handle
+it, and it stops holding up its head: a new failure there gets a round, and a fix that round holds
+takes the old card's place. Until you click it, the row keeps counting the old card as a pending
+proposal, the same as the panel shows it.
 
-Ask for changes sends a current fix back the way an answer to the CI card does: the held fix and its
-ref go, it becomes a CI question about the head it was made for with your notes as the answer, and
-one CI round goes into the queue with one more fix allowed. The round makes the fix again, and the
-rule checks the new one like any other. The card says it's reworking for as long as that answer
-waits. If the head moves before the round takes it, the answer belongs to the old head and the round
-only looks at the new one. It doesn't go while the PR has a question about failed CI on another
-head, answered or not, so that one's never lost. I'll handle it drops the fix and, while its head is
-still in the chain, stops the CI rounds on that head, as it does on the CI card. A held fix keeps
-the PR's request session from the idle stop until you've dealt with it, just like a comment's held
-change (see "PR sessions").
+Ask for changes reads the head first in the same way, and after a pass or a newer commit it keeps
+the fix, out of date, and starts nothing. Otherwise it sends a current fix back the way an answer to
+the CI card does: the held fix and its ref go, it becomes a CI question about the head it was made
+for with your notes as the answer, and one CI round goes into the queue with one more fix allowed.
+The round makes the fix again, and the rule checks the new one like any other. The card says it's
+reworking for as long as that answer waits. If the head moves before the round takes it, the answer
+belongs to the old head and the round only looks at the new one. It doesn't go while the PR has a
+question about failed CI on another head, answered or not, so that one's never lost. I'll handle it
+drops the fix and, while its head is still in the chain, stops the CI rounds on that head, as it
+does on the CI card. A held fix keeps the PR's request session from the idle stop until you've dealt
+with it, just like a comment's held change (see "PR sessions").
 
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
