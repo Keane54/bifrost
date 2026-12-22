@@ -2834,10 +2834,12 @@ them only GitHub's word speaks for the rest.
 GitHub's pass only covers the checks that are there. A job that waits for another one isn't there
 until that one ends, and a required check nobody has reported isn't there at all. So the same read
 also asks whether GitHub Actions has finished its work on the commit, and which checks the base
-branch asks for, by its branch protection and its rulesets. While Actions is busy, CI is still
-running, and while a required check is missing, the reason names it. Another app can open a check
-suite on every commit and never use it, so an unfinished one of another app doesn't hold an approval
-back. If the answer doesn't say, Bifrost can't tell and doesn't approve.
+branch requires, by its branch protection and its rulesets. It doesn't look at a ruleset that asks
+for a whole workflow or a deployment. While Actions is busy, CI is still running, and while a
+required check is missing, the reason names it. Another app can open a check suite on every commit
+and never use it, so an unfinished one of another app doesn't hold an approval back. If the answer
+doesn't say, Bifrost can't tell and doesn't approve. Only an approval asks for all this, so an
+account that may not read it can still comment and request changes.
 
 No results, a result Bifrost can't read and a
 result for an older commit are never taken for a pass. That also means Bifrost can't approve a PR in

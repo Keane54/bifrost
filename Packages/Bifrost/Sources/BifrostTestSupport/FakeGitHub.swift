@@ -32,6 +32,9 @@ package final class FakeGitHub: GitHubAccess {
     // reads, for example as a person who types into a session.
     package var onRead: (@MainActor (String) async -> Void)?
 
+    // The answer to a read that depends on what it asks for, or nil for the one in answers.
+    package var onQuery: (@MainActor (GitHubQuery) -> Result<Data, GitHubError>?)?
+
     // The answer of scopes(), and the number of its reads. A scopes read is no entry of calls: it
     // is no query and no write. The default is a login with no scope header (unknown).
     package var scopes: Result<GitHubScopes?, GitHubError> = .success(nil)
@@ -51,6 +54,7 @@ package final class FakeGitHub: GitHubAccess {
         guard query.isRead else { throw .notSent }
         calls.append(.read(query.name))
         await onRead?(query.name)
+        if let answer = onQuery?(query) { return try answer.get() }
         return try answer(query.name)
     }
 

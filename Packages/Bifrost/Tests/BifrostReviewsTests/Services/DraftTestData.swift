@@ -254,14 +254,15 @@ final class FlowFixture {
 
 // How the checks of the head can come back for an approval. Only a pass of the head lets one go.
 enum CIAnswer: CaseIterable, CustomTestStringConvertible {
-    case failing, running, passedWithAJobRunning, noChecks, unknownWord, anotherCommit
+    case failing, running, expected, passedWithAJobRunning, passedWithAStatusExpected
+    case noChecks, unknownWord, anotherCommit
 
     var testDescription: String { "\(self)" }
 
     var refusal: ApproveRefusal {
         switch self {
         case .failing: .ciFailing
-        case .running, .passedWithAJobRunning: .ciRunning
+        case .running, .expected, .passedWithAJobRunning, .passedWithAStatusExpected: .ciRunning
         case .noChecks: .noChecks
         case .unknownWord: .checksUnread
         case .anotherCommit: .checksBehind
@@ -281,8 +282,19 @@ enum CIAnswer: CaseIterable, CustomTestStringConvertible {
         return switch self {
         case .failing: answer("FAILURE", checks: [DraftAnswers.job("test", conclusion: "FAILURE")])
         case .running: answer("PENDING")
+        case .expected: answer("EXPECTED")
         case .passedWithAJobRunning:
             answer("SUCCESS", checks: [done, DraftAnswers.job("test", conclusion: nil)])
+        case .passedWithAStatusExpected:
+            answer(
+                "SUCCESS",
+                checks: [
+                    done,
+                    [
+                        "__typename": "StatusContext", "context": "ci/build",
+                        "state": "EXPECTED", "targetUrl": .null,
+                    ],
+                ])
         case .noChecks: answer(nil)
         case .unknownWord: answer("NEWWORD", checks: [done])
         case .anotherCommit: answer("SUCCESS", checks: [done], checked: old)
@@ -294,6 +306,7 @@ enum CIAnswer: CaseIterable, CustomTestStringConvertible {
 enum StillToCome: CaseIterable, CustomTestStringConvertible {
     case queuedJob, waitingJob, protectedCheck, rulesetCheck
     case unknownStatus, unknownApp, cutSuites, noSuites, cutRules, noBase
+    case namelessCheck, emptyRule
 
     var testDescription: String { "\(self)" }
 
@@ -301,7 +314,9 @@ enum StillToCome: CaseIterable, CustomTestStringConvertible {
         switch self {
         case .queuedJob, .waitingJob: .ciRunning
         case .protectedCheck, .rulesetCheck: .checksMissing(["deploy"])
-        case .unknownStatus, .unknownApp, .cutSuites, .noSuites, .cutRules, .noBase: .checksUnread
+        case .unknownStatus, .unknownApp, .cutSuites, .noSuites, .cutRules, .noBase,
+            .namelessCheck, .emptyRule:
+            .checksUnread
         }
     }
 
@@ -330,6 +345,18 @@ enum StillToCome: CaseIterable, CustomTestStringConvertible {
         case .noSuites: answer(suites: .null)
         case .cutRules: answer(required: DraftAnswers.required(cut: true))
         case .noBase: answer(required: .null)
+        // The schema lets a name in the list, and a rule, be null. Bifrost can't say then what's
+        // missing.
+        case .namelessCheck:
+            answer(required: [
+                "refUpdateRule": ["requiredStatusCheckContexts": ["build", .null]],
+                "rules": ["pageInfo": ["hasNextPage": false], "nodes": []],
+            ])
+        case .emptyRule:
+            answer(required: [
+                "refUpdateRule": .null,
+                "rules": ["pageInfo": ["hasNextPage": false], "nodes": [.null]],
+            ])
         }
     }
 }

@@ -82,8 +82,9 @@ package enum PendingChecks: Sendable, Equatable {
     // The names of the checks the base branch asks for, each one time, or nil when the answer
     // doesn't say.
     private static func required(_ base: JSONValue?) -> [String]? {
+        // A null list with no error is a branch without rulesets. An error fails the whole read.
         guard let base = base?.object, let protection = base["refUpdateRule"],
-            let rules = base["rules"]?.page
+            let list = base["rules"], let rules = list == .null ? [] : list.page
         else { return nil }
         var names: [String] = []
         if protection != .null {
@@ -99,8 +100,9 @@ package enum PendingChecks: Sendable, Equatable {
             }
         }
         for rule in rules {
+            guard let rule = rule.object else { return nil }
             // Only a rule about checks has this field.
-            guard let checks = rule.object?["parameters"]?.object?["requiredStatusChecks"] else {
+            guard let checks = rule["parameters"]?.object?["requiredStatusChecks"] else {
                 continue
             }
             guard let list = checks.array else { return nil }

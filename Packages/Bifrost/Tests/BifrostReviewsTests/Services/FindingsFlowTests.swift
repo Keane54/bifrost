@@ -217,6 +217,34 @@ struct FindingsFlowTests {
         await f.end()
     }
 
+    // A sign-in that may not read the rules of the branch can't approve, but its Comment and its
+    // Request changes go, as they don't ask for them.
+    @Test(arguments: [ReviewEvent.comment, .requestChanges, .approve])
+    func onlyAnApprovalNeedsTheRulesOfTheBranch(_ verdict: ReviewEvent) async throws {
+        let f = try await FlowFixture()
+        await f.setMark(f.findingsMark())
+        f.answerFresh(pending: .some(nil))
+        let refused = GitHubError.refused("Resource not accessible.")
+        f.github.onQuery = { query in
+            query.text.contains("refUpdateRule") ? .failure(refused) : nil
+        }
+        let flow = f.findingsFlow()
+        try flow.open(f.pr)
+        flow.summary = "Two points."
+        let write = try f.write(of: flow, verdict)
+        try f.answerReview(write)
+        let refusal = await refusal { () async throws(FindingsRefusal) in
+            switch verdict {
+            case .approve: try await flow.approve(click: UserClick())
+            case .comment: try await flow.send(.comment, click: UserClick())
+            case .requestChanges: try await flow.send(.requestChanges, click: UserClick())
+            }
+        }
+        #expect(refusal == (verdict == .approve ? .approveRefused(.readFailed(refused)) : nil))
+        #expect(f.written == (verdict == .approve ? [] : [write]))
+        await f.end()
+    }
+
     // Request changes needs a summary that the user typed, also when ticked findings off the diff
     // give a review text. A Comment needs a summary or a tick, and a ticked finding needs a text.
     // Nothing is read or sent before that.

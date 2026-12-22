@@ -90,7 +90,7 @@ package final class ApproveFlow {
     ) async throws(ApproveRefusal) -> SubmittedReview {
         let fresh: FreshPR
         do throws(GitHubError) {
-            fresh = try await DraftQueries.fresh(pr, viewer: viewer, on: github)
+            fresh = try await DraftQueries.fresh(pr, viewer: viewer, approval: true, on: github)
         } catch {
             event("Reviews: GitHub couldn't load \(pr.text). It said: \(error.message)")
             throw .readFailed(error)

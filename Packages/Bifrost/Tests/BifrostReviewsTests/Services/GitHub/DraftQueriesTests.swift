@@ -24,7 +24,9 @@ struct DraftQueriesTests {
         #expect(github.calls == [.read(DraftQueries.freshName)])
         // It asks for the list too, as GitHub can give a pass while a check still runs.
         #expect(DraftQueries.freshText.contains("contexts(first: 100)"))
-        for text in [DraftQueries.freshText, DraftQueries.draftText] {
+        for text in [
+            DraftQueries.freshText, DraftQueries.approvalText, DraftQueries.draftText,
+        ] {
             #expect(GitHubQuery(name: "q", text: text, variables: [:]).isRead)
             #expect(!text.contains(pr.repo.owner) && !text.contains(Rows.viewer))
         }

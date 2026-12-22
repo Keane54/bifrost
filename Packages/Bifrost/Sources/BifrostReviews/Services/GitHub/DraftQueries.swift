@@ -16,10 +16,15 @@ package enum DraftQueries {
     // for one that's still running in them.
     static let checksLimit = 100
 
-    // The account gh is signed in to, the PR, the checks of its head and what may still be to come
-    // there, the pending reviews (only the
-    // viewer sees a pending review), and the newest opinions of the viewer.
-    static let freshText = """
+    // The account gh is signed in to, the PR, the checks of its head, the pending reviews (only the
+    // viewer sees a pending review), and the newest opinions of the viewer. An approval also asks
+    // what may still be to come (PendingChecks). The other actions don't need that, so a sign-in
+    // that may not read it can still use them.
+    static let freshText = context()
+    static let approvalText = context(PendingChecks.fields)
+
+    private static func context(_ more: String = "") -> String {
+        """
         query DraftContext($owner: String!, $repo: String!, $number: Int!, $login: String!) {
           viewer { login }
           repository(owner: $owner, name: $repo) {
@@ -27,7 +32,7 @@ package enum DraftQueries {
               id url state
               author { login }
               \(PollQuery.checks(checksLimit))
-              \(PendingChecks.fields)
+              \(more)
               pending: reviews(states: PENDING, first: 10) {
                 nodes { id body viewerDidAuthor commit { oid } }
               }
@@ -41,6 +46,7 @@ package enum DraftQueries {
           }
         }
         """
+    }
 
     // The latest finished reviews of the viewer on the PR, with all that Bifrost compares.
     static let ownReviewsText = """
@@ -81,10 +87,10 @@ package enum DraftQueries {
 
     // The PR as GitHub gives it now, for the viewer.
     package static func fresh(
-        _ pr: PRKey, viewer: String, on github: GitHubClient
+        _ pr: PRKey, viewer: String, approval: Bool = false, on github: GitHubClient
     ) async throws(GitHubError) -> FreshPR {
         let query = GitHubQuery(
-            name: freshName, text: freshText,
+            name: freshName, text: approval ? approvalText : freshText,
             variables: [
                 "owner": .string(pr.repo.owner), "repo": .string(pr.repo.name),
                 "number": .int(pr.number), "login": .string(viewer),

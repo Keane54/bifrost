@@ -117,6 +117,34 @@ struct ApproveFlowTests {
         await f.end()
     }
 
+    // A branch without rulesets can have null for its rules, and that holds nothing back. With an
+    // error next to it, GitHub just didn't say.
+    @Test(arguments: [false, true])
+    func aBranchWithoutRulesetsCanBeApproved(_ failed: Bool) async throws {
+        let f = try await FlowFixture()
+        await f.setMark(try f.mark(.approve, draft: false))
+        var answer = try JSONDecoder().decode(
+            [String: JSONValue].self,
+            from: DraftAnswers.fresh(
+                f.pr, head: f.head, required: ["refUpdateRule": .null, "rules": .null]))
+        if failed {
+            answer["errors"] = [
+                [
+                    "type": "FORBIDDEN", "message": "No access.",
+                    "path": ["repository", "pullRequest", "baseRef", "rules"],
+                ]
+            ]
+        }
+        f.github.answers[DraftQueries.freshName] = .success(try JSONEncoder().encode(answer))
+        let write = GitHubWrite.approveCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
+        f.answerWrite(write, state: "APPROVED")
+        let refusal = await approve(f)
+        #expect(f.written == (failed ? [] : [write]))
+        #expect(refusal == (failed ? .readFailed(.refused("No access.")) : nil))
+        await f.end()
+    }
+
     // Other apps open a suite on each commit and may never report on it, so theirs says nothing.
     // A required check that has reported is in the list, by either name GitHub gives.
     @Test func aSuiteOfAnotherAppNeverHoldsAnApprovalBack() async throws {
