@@ -11,8 +11,9 @@
 // and checked with them: a table or a snapshot that breaks its rules writes nothing either, and
 // --record-release adds a tag's row, and a snapshot of whatever that release is the first to ship,
 // before anything is made, so they land with everything made from them. A change is refused for
-// taking away what a snapshot has, and one that takes away anything the base has, or touches the
-// record, first has to show that no release tag is missing from it.
+// taking away what a snapshot has, opening an enum it has closed or growing the ui it has, and one
+// that does any of that to the base, or touches the record, first has to show that no release tag
+// is missing from it.
 //
 // The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
 // lock is then just another output. Only the commit that brings the lock in has a base without

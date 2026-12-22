@@ -36,9 +36,11 @@ import {
   noDocs,
   repo,
   scratch,
+  shipped,
   shippedRepo,
   tableOf,
   withBase,
+  writeTable,
 } from './releases-repo.ts'
 
 // biome-ignore lint/suspicious/noExplicitAny: a case changes it into shapes its type rules out
@@ -324,10 +326,81 @@ test('anUnrecordedReleaseStopsANarrowing', () => {
   assert.deepEqual(result.breaches, [])
   assert.deepEqual(result.releaseRefusals, [
     'v1.8.0 has the module host and no row in modules/protocol/releases.json, so this change ' +
-      'could take away something it shipped. Run node modules/protocol/generate.ts ' +
+      'could go against something it shipped. Run node modules/protocol/generate.ts ' +
       '--record-release v1.8.0 and merge that first.',
   ])
   assert.deepEqual(result.written, [])
+})
+
+// Opening an enum and growing ui are refused once they've shipped, so an unrecorded release stops
+// both as it stops a cut, whichever way the generator runs.
+describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
+  // The fixture's repo with a ui to grow and an enum only an answer gives, committed.
+  const uiRepo = () => {
+    const at = repo()
+    const core = join(at.protocol, 'core.json')
+    writeFileSync(core, readFileSync(core, 'utf8').replace('"board"]', '"board", "ui"]'))
+    const spec = {
+      capability: 'ui',
+      title: 'Blocks',
+      doc: ['The blocks a module draws with.'],
+      icons: ['check'],
+      blocks: { Badge: { props: { icon: 'icon' }, required: [], children: 'text' } },
+    }
+    writeFileSync(join(at.protocol, 'capabilities', 'ui.json'), JSON.stringify(spec, null, 2))
+    edit(at.protocol, 'notes', notes => {
+      notes.enums.NoteMood = ['calm', 'cross']
+      notes.types.Note.fields.mood = 'NoteMood'
+      notes.types.Note.sample.mood = 'calm'
+      notes.samples.demo['notes.list'][0].mood = 'calm'
+      notes.examples[0].answer[0].mood = 'calm'
+    })
+    writeTable(at.protocol, tableOf({ ...shipped, notes: 3, ui: 1 }))
+    const made = run(at.protocol, at.root, false, withBase('HEAD'))
+    assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
+    commit(at.root, 'a ui')
+    return at
+  }
+  const rows: [string, string, (spec: Loose) => void, string][] = [
+    [
+      'anOpenedEnum',
+      'notes',
+      s => {
+        s.enums.NoteMood = { values: ['calm', 'cross'], open: true }
+      },
+      'the enum NoteMood is open now',
+    ],
+    ['aNewIcon', 'ui', s => s.icons.push('plus'), 'the icon plus is new'],
+  ]
+  // What generating says, and what --check says of the same change once it's written.
+  const both = (at: ReturnType<typeof uiRepo>, name: string, change: (spec: Loose) => void) => {
+    const base = git(at.root, 'rev-parse', 'HEAD')
+    edit(at.protocol, name, change)
+    return [false, true].map(check => run(at.protocol, at.root, check, withBase(base)))
+  }
+  test.each(rows)('%s', (_kind, name, change, line) => {
+    const nothing = uiRepo()
+    const [made, checked] = both(nothing, name, change)
+    assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
+    assert.deepEqual([checked.breaches, checked.releaseRefusals, checked.stale], [[], [], []])
+
+    const unrecorded = uiRepo()
+    git(unrecorded.root, 'tag', 'v1.8.0')
+    for (const result of both(unrecorded, name, change)) {
+      assert.deepEqual([result.breaches, result.written], [[], []])
+      assert.equal(result.releaseRefusals.length, 1)
+      assert.match(result.releaseRefusals[0], /^v1\.8\.0 has the module host and no row/)
+    }
+
+    const recorded = uiRepo()
+    release(recorded, '1.8.0')
+    for (const result of both(recorded, name, change)) {
+      assert.equal(result.breaches.length, 1)
+      assert.ok(result.breaches[0].startsWith(`capabilities/${name}.json: ${line}`))
+      assert.match(result.breaches[0], / \(1\.8\.0 shipped [a-z]+ \d\)$/)
+      assert.deepEqual(result.written, [])
+    }
+  })
 })
 
 test('anUnrecordedReleaseLetsAnAdditionThrough', () => {
@@ -374,7 +447,7 @@ test('aShallowCloneCantNarrow', () => {
   const at = shallow(full.root)
   const wanted =
     "The tag v1.8.0 isn't here, so this can't tell whether a later release shipped what the " +
-    'change takes away. Run git fetch --tags origin, then this again.'
+    'change goes against. Run git fetch --tags origin, then this again.'
   const result = land(at, history(75))
   assert.deepEqual([result.breaches, result.releaseRefusals], [[], [wanted]])
   git(at.root, 'fetch', '-q', '--tags', '--depth', '1', 'origin')
@@ -384,7 +457,7 @@ test('aShallowCloneCantNarrow', () => {
   const bare = shallow(repo().root)
   assert.deepEqual(land(bare, without('slack.user')).releaseRefusals, [
     "There's no release tag here, so this can't tell whether a release shipped what the change " +
-      'takes away. Run git fetch --tags origin, then this again.',
+      'goes against. Run git fetch --tags origin, then this again.',
   ])
 })
 

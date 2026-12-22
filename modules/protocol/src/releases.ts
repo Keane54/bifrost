@@ -480,11 +480,11 @@ export function snapshotProblems(table: Releases, snapshots: Snapshots, atTag: A
   return [...new Set(lines)]
 }
 
-// Why a change that takes something away, or touches the record itself, can't go ahead yet: a
-// release may have shipped it without its record being here. It's proven by the tags, so it needs
-// them, and a clone that hasn't fetched them is told how. A tag nobody here has fetched can't show,
-// which is why CI's own step asks the remote for them. taking says whether anything is taken away,
-// for the text.
+// Why a change that takes something away, opens an enum, grows ui while it can't, or touches the
+// record itself, can't go ahead yet: a release may have shipped what it changes without its record
+// being here. It's proven by the tags, so it needs them, and a clone that hasn't fetched them is
+// told how. A tag nobody here has fetched can't show, which is why CI's own step asks the remote
+// for them. taking says whether the change does something a release would refuse, for the text.
 export function unrecorded(
   protocol: string,
   repo: string,
@@ -496,7 +496,7 @@ export function unrecorded(
   const newest = table.releases.at(-1)
   const why = taking
     ? `so this can't tell whether a ${newest === undefined ? '' : 'later '}release shipped what ` +
-      'the change takes away'
+      'the change goes against'
     : "so this can't tell whether every release has its record"
   const how = 'Run git fetch --tags origin, then this again.'
   if (newest === undefined && versions.length === 0) {
@@ -514,7 +514,7 @@ export function unrecorded(
       if (found?.found === 'unclear') return [`${unclear(tag, found)}, so look into it first.`]
       if (found?.found !== 'lock') return []
       const what = taking
-        ? 'so this change could take away something it shipped'
+        ? 'so this change could go against something it shipped'
         : 'so the record would leave it out'
       return [
         `${tag} has the module host and no row in ${file}, ${what}. Run node ${generator} ` +

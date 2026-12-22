@@ -30,16 +30,19 @@ import {
   historyOf,
   itemText,
   lockVersion,
+  openedEnums,
   policy,
   policyChanges,
   revisionOf,
   skippedTargets,
   surface,
+  uiGrowth,
 } from './lock.ts'
 import { capabilityModel } from './model.ts'
 import type { Released, Shipped } from './released.ts'
 import { breachKey, nothingReleased, releasedBreaches, shippedBy } from './released.ts'
 import type { Specs } from './spec.ts'
+import { uiCanGrow } from './ui.ts'
 
 // What the plan does to the core or to one capability.
 export interface EntryPlan {
@@ -58,8 +61,9 @@ export interface EntryPlan {
   // that was already there, or a unit only the docs read, and each new arg that skips its target,
   // which a person reviews.
   review: string[]
-  // Whether it takes anything away from the base, which is only all right while nothing that
-  // shipped is missing from the release table.
+  // Whether it does anything to the base that a release would refuse once it had shipped it, so
+  // it's only all right while nothing that shipped is missing from the release table: it takes
+  // something away, opens an enum, or gives ui something new while ui can't grow.
   narrows: boolean
 }
 
@@ -209,7 +213,10 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
           : policyChanges(old.surface, old.policy, now.surface, now.policy)),
         ...skippedTargets(old?.policy, spec, now.policy, capabilityModel(spec, specs.core)),
       ],
-      narrows: false,
+      narrows:
+        old !== undefined &&
+        (openedEnums(old.surface, now.surface).length > 0 ||
+          (name === 'ui' && !uiCanGrow && uiGrowth(old, now).length > 0)),
     })
   }
 
@@ -217,7 +224,7 @@ export function planLock(base: Lock, specs: Specs, released: Released = nothingR
   const found = releasedBreaches(released, lock)
   for (const entry of entries) {
     const taken = cuts.get(entry.name) ?? []
-    entry.narrows = taken.length > 0
+    entry.narrows ||= taken.length > 0
     entry.refused = found.filter(each => each.name === entry.name).map(each => each.line)
     const refused = new Set(entry.refused.map(breachKey))
     entry.review.unshift(

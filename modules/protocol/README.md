@@ -401,19 +401,20 @@ and where each runs:
 | Each revision a row names has its file, no file is there without a row, and each one's fingerprint is what its contents give | Every run, with nothing but the checkout |
 | Every row and file the base has is still there, byte for byte | Every run with a base, so CI's and a local `--check` |
 | Each row and file says what the lock at its release's tag says | Every run, for the tags that are here. A new row needs its tag here |
-| No release is missing its row | Every run that takes something away from the base or changes the table, for the tags that are here, and `--check-release` for all of them |
+| No release is missing its row | Every run that takes something away from the base, opens an enum, grows `ui` while it can't grow, or changes the table, for the tags that are here, and `--check-release` for all of them |
 | The specs keep everything any release tag's lock has, with or without a row | `--check-release` |
 
 A record that's missing or altered stops the run rather than leaving a promise out. In a shallow
-clone, a change that takes something away needs the newest row's tag, or any release's while there's
-no row, and stops when it isn't there, saying to fetch the tags.
+clone, any of those changes needs the newest row's tag, or any release's while there's no row, and
+stops when it isn't there, saying to fetch the tags.
 
 There's a gap between a release's tag and the PR that records it. CI closes it: its base step asks
-GitHub which release tags there are and fetches any the table hasn't got, so a PR that takes
-something away meanwhile is refused, the push to main is checked the same way, and `--check-release`
-checks every tag before the next release starts. The one thing a local run can't see is a tag nobody
-has fetched, so there it can say a change is unreleased when it isn't, and CI, the push run and
-`--check-release` are what catch that.
+GitHub which release tags there are and fetches any the table hasn't got. A PR that takes something
+away meanwhile, opens an enum or adds to `ui` while it can't grow waits for the record, the push to
+main is checked the same way, and `--check-release` checks every tag before the next release starts.
+Those are all the changes a release refuses, so nothing else has to wait. The one thing a local run
+can't see is a tag nobody has fetched, so there it can say a change is unreleased when it isn't, and
+CI, the push run and `--check-release` are what catch that.
 
 ### The seed and the one bootstrap
 
