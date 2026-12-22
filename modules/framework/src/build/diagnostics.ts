@@ -1,0 +1,281 @@
+// Every BF code there is, once: what it means, whether it stops a build, the sentences the build
+// prints it with, what the build prints under it, and what to do about it. The compiler, the input
+// rule, the syntax guard and the publisher take their words from here, severity.ts what blocks,
+// and `bifrost-module inspect` and the guides' table the rest, so a code can't mean one thing in
+// a build and another where someone looks it up. It's data and loads nothing.
+//
+// A sentence has {names} in it for what it's about, which say() fills in. inspect goes the other
+// way: a sentence somebody pastes is matched to the one it was made from.
+
+export interface DiagnosticInfo {
+  // What it's about, in a sentence.
+  readonly about: string
+  // Whether it stops the build: always, unless the build was given --allow-unchecked, or never, as
+  // for a warning.
+  readonly blocks: 'always' | 'unless-allowed' | 'never'
+  readonly says: Readonly<Record<string, string>>
+  // The lines a build prints under it, each only when it applies.
+  readonly remedies?: Readonly<Record<string, string>>
+  // What to do, for someone who's looked it up.
+  readonly instead: string
+}
+
+const cantRunForm = "macOS 26.0 can't run {form} in module.js."
+
+export const diagnostics = {
+  'BF-CAP-001': {
+    about: 'A call that not every Bifrost the module runs on has, made without testing for it.',
+    blocks: 'always',
+    says: {
+      unguarded:
+        '{operation} requires {title} {introduced}. This module guarantees {title} {minimum}.',
+    },
+    remedies: {
+      guard: 'Store {call} in a local constant and check it before calling it.',
+      nonNull: 'Remove the non-null assertion (!).',
+      cast: 'Remove the cast.',
+      directive: 'Remove // @{directive}.',
+    },
+    instead:
+      'Put the call in a constant, check the constant before you call it, and have a fallback ' +
+      "for when it's missing. If the module makes no sense without the call, bifrost-module " +
+      'fix raises the minimum instead, which leaves older Bifrosts out.',
+  },
+  'BF-CAP-002': {
+    about: "Something in the manifest's requires that this version of the framework can't meet.",
+    blocks: 'always',
+    says: {
+      unknown: "requires.{capability} isn't a capability.",
+      tooNew:
+        'requires.{capability} exceeds SDK support ({requested} requested, {supported} supported).',
+    },
+    instead:
+      'Require a revision the framework supports, or update the framework to one that has it. ' +
+      'bifrost-module inspect list capability has the names.',
+  },
+  'BF-CAP-003': {
+    about: "A setting the capability checks can't do without, turned off in the tsconfig.",
+    blocks: 'always',
+    says: { setting: 'Capability checks require {setting}.' },
+    remedies: { set: 'Set "{setting}": true in {file}.' },
+    instead: "Turn it on, or take your own setting out, as the framework's tsconfig has it on.",
+  },
+  'BF-CAP-004': {
+    about: "A file the type check couldn't look at, so nothing in it has been checked.",
+    blocks: 'unless-allowed',
+    says: { skipped: 'Capability checks skipped for this file.' },
+    remedies: {
+      noCheck: 'Remove // @ts-nocheck.',
+      checkJs: 'Enable checkJs or add // @ts-check.',
+      project: 'This file belongs to {project}. Configure {tsconfig} to check it directly.',
+    },
+    instead:
+      "Have the file checked. --allow-unchecked builds without it, for JavaScript you don't want " +
+      'checked, and a call in there can then fail on an older Bifrost with no warning.',
+  },
+  'BF-CAP-005': {
+    about: 'Types for APIs that Bifrost may not have, brought in by a package or a setting.',
+    blocks: 'never',
+    says: {
+      extends: "Use the SDK's module configuration in tsconfig.json.",
+      setting: "Remove the {setting} override to use the SDK's module settings.",
+      dependency: '{dependency} adds types for APIs Bifrost may not support.',
+    },
+    remedies: {
+      extends: 'Set "extends": "{config}".',
+      remove: 'Remove these overrides: {settings}.',
+    },
+    instead:
+      "When it's your tsconfig, extend the framework's and take your own target, lib and " +
+      "types out. When it's a package, there's nothing to do unless you use one of those " +
+      'APIs, which is BF-CAP-006.',
+  },
+  'BF-CAP-006': {
+    about: "An API the module runtime hasn't got, though a declaration says it's there.",
+    blocks: 'always',
+    says: {
+      never: "Bifrost modules can't use {api}.",
+      later: '{api} requires macOS {macOS}. This module supports {minimum}.',
+    },
+    instead:
+      'Do it another way, or bundle a package that does it in plain JavaScript. bifrost-module ' +
+      'inspect with its name says what there is instead.',
+  },
+  'BF-INP-001': {
+    about: "A file outside the module's folder and the packages it declares.",
+    blocks: 'always',
+    says: {
+      bundle: "Can't bundle {input}. It's outside the module's dependencies.",
+      types:
+        "Can't show type errors for this file. It's outside the module and its declared " +
+        'dependencies.',
+      hidden:
+        'Type diagnostics hidden. The check read a file outside the module and its declared ' +
+        'dependencies.',
+    },
+    instead: "Move the file into the module's folder, or declare the package it belongs to.",
+  },
+  'BF-INP-002': {
+    about: "A package that whatever imports it doesn't declare.",
+    blocks: 'always',
+    says: { undeclared: "{importer} doesn't declare {package} as a dependency." },
+    instead:
+      "When the importer is your module, add the package with pnpm add. When it's another " +
+      'package, update that one or use something else.',
+  },
+  'BF-INP-003': {
+    about: "A second copy of a package, reached some other way than the module's own.",
+    blocks: 'always',
+    says: { otherCopy: '{input} resolves to a different copy of {package}.' },
+    instead:
+      'Import the package by its name and take out whatever leads to the other copy, such as an ' +
+      'alias, a link or a path into node_modules. Then run pnpm install.',
+  },
+  'BF-INP-004': {
+    about: "A package that's only in devDependencies, imported by the module's code.",
+    blocks: 'always',
+    says: { development: "Can't bundle {file}. It's a development dependency." },
+    instead:
+      'Move it to dependencies if the module needs it to run. If you only want its types, use ' +
+      'import type.',
+  },
+  'BF-INP-005': {
+    about: "A build or test tool, imported by the module's code.",
+    blocks: 'always',
+    says: { tool: "Can't bundle {file}. It's a build or test tool." },
+    instead: 'Take the import out. The testing and build exports are for tests and scripts.',
+  },
+  'BF-INP-006': {
+    about: "A file in dist, which the build writes, imported by the module's code.",
+    blocks: 'always',
+    says: { outFolder: "Can't bundle {input}. It's in the output folder." },
+    instead: 'Import the source it was built from.',
+  },
+  'BF-INP-007': {
+    about: "One of Node's own modules, such as node:fs.",
+    blocks: 'always',
+    says: { builtin: "{importer} imports {name}. Bifrost modules can't use Node.js APIs." },
+    instead:
+      'Do it in plain JavaScript, or use a package that runs without Node. What a module reads ' +
+      'comes from the calls on bifrost.',
+  },
+  'BF-INP-008': {
+    about: 'A stylesheet.',
+    blocks: 'always',
+    says: { stylesheet: "Can't bundle {input}. Bifrost modules can't use stylesheets." },
+    instead: 'Take the import out. Bifrost draws the blocks, and props such as tone style them.',
+  },
+  'BF-INP-009': {
+    about: 'A worker.',
+    blocks: 'always',
+    says: { worker: "Can't bundle {input}. Bifrost modules don't support workers." },
+    instead: "Do the work in the module's own code, a bit at a time with setTimeout if it's long.",
+  },
+  'BF-INP-010': {
+    about: 'A file named in new URL(..., import.meta.url), which Vite would read into the bundle.',
+    blocks: 'always',
+    says: {
+      assetUrl:
+        "Bifrost modules don't support new URL(\u2026, import.meta.url). Remove it from code, " +
+        'comments and strings.',
+    },
+    instead:
+      'Take it out, comments and strings included, as Vite reads those too. If the module needs ' +
+      "the file's data, import it as JSON.",
+  },
+  'BF-SYN-001': {
+    about: "A form macOS 26.0's JavaScript engine can't run, such as a decorator or import.meta.",
+    blocks: 'always',
+    says: { form: cantRunForm },
+    instead:
+      'Write it without that form. When a package has it, use a version built for older engines.',
+  },
+  'BF-SYN-002': {
+    about: "A regular expression macOS 26.0's JavaScript engine can't run.",
+    blocks: 'always',
+    says: {
+      flag: "macOS 26.0 can't run a regular expression with the {flag} flag in module.js.",
+      pattern: "macOS 26.0 can't run this regular expression in module.js.",
+    },
+    instead: 'Write the pattern without the flag or the syntax it names.',
+  },
+  'BF-SYN-003': {
+    about: "Newer syntax that macOS 26.0's JavaScript engine doesn't know.",
+    blocks: 'always',
+    says: { syntax: "macOS 26.0 can't run {node} syntax in module.js.", form: cantRunForm },
+    instead: 'Write it in older syntax, or use a version of the package that is.',
+  },
+  'BF-SYN-004': {
+    about: "A module.js that isn't a script Bifrost could run at all.",
+    blocks: 'always',
+    says: { parse: "module.js doesn't parse as a script: {reason}" },
+    instead:
+      'Look at the place it names, which is usually in a package that expects to be a module.',
+  },
+  'BF-SYN-005': {
+    about: "A package that uses something modules don't have in Bifrost, such as process or URL.",
+    blocks: 'never',
+    says: { host: "{who} uses {name}, which modules don't have in Bifrost." },
+    instead:
+      'It only matters if that part of the package runs, so try what you use it for. A test ' +
+      "can't tell you for certain, so look in Bifrost Dev as well.",
+  },
+  'BF-LIM-001': {
+    about: 'A module.js over the 4 MiB Bifrost takes.',
+    blocks: 'always',
+    says: { codeBytes: 'module.js is {bytes} bytes. Bifrost allows up to 4 MiB.' },
+    instead: 'Run bifrost-module analyze, which says which packages take the most room.',
+  },
+  'BF-PUB-001': {
+    about: 'A dist that another build, or bifrost-module dev, is using.',
+    blocks: 'always',
+    says: {
+      locked:
+        "Couldn't update {folder}: another build or bifrost-module dev is using it (process " +
+        '{pid}).',
+    },
+    instead: 'Let the other build finish, or stop dev with Ctrl-C, and build again.',
+  },
+  'BF-PUB-002': {
+    about: "A dist that couldn't be written.",
+    blocks: 'always',
+    says: { writeFailed: "Couldn't update {folder}: {reason}" },
+    instead: "Check there's room on the disk and that you can write to the folder.",
+  },
+} as const satisfies Readonly<Record<`BF-${string}`, DiagnosticInfo>>
+
+type Registry = typeof diagnostics
+export type DiagnosticCode = keyof Registry
+
+// The {names} in a sentence, which whoever says it has to give.
+type Slots<Text> = Text extends `${string}{${infer Name}}${infer Rest}` ? Name | Slots<Rest> : never
+type Values<Text> = Readonly<Record<Slots<Text>, string | number>>
+
+const fill = (text: string, values: Readonly<Record<string, string | number>>) =>
+  text.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name]))
+
+// One of a code's sentences, with what it's about filled in.
+export function say<Code extends DiagnosticCode, Which extends keyof Registry[Code]['says']>(
+  code: Code,
+  which: Which,
+  values: Values<Registry[Code]['says'][Which]>,
+): string {
+  return fill(diagnostics[code].says[which as never], values)
+}
+
+type Remedied = {
+  [Code in DiagnosticCode]: Registry[Code] extends { remedies: object } ? Code : never
+}[DiagnosticCode]
+type Remedies<Code extends Remedied> = Registry[Code]['remedies']
+
+// One of the lines a build prints under a code.
+export function remedy<Code extends Remedied, Which extends keyof Remedies<Code>>(
+  code: Code,
+  which: Which,
+  values: Values<Remedies<Code>[Which]>,
+): string {
+  return fill(diagnostics[code].remedies[which as never], values)
+}
+
+export const isDiagnosticCode = (code: unknown): code is DiagnosticCode =>
+  typeof code === 'string' && Object.hasOwn(diagnostics, code)

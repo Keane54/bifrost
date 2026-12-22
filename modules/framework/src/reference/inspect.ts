@@ -21,6 +21,7 @@ import type { Row } from './layout.ts'
 import { ascii, listed, rows, table, wrap } from './layout.ts'
 import { distance, resolve } from './lookup.ts'
 import { bundling, globalNamed, packageNamed, reactNamed } from './outside.ts'
+import { pasted } from './printed.ts'
 import type { PropAnswer, PropOn } from './props.ts'
 import { propNamed } from './props.ts'
 import type { Recipe } from './recipes.ts'
@@ -41,8 +42,10 @@ export function answer(asked: Inspect, knowledge: Knowledge, root: string): Answ
   switch (asked.form) {
     case 'overview':
       return overview(knowledge)
-    case 'find':
-      return find(asked.words, asked.all, knowledge)
+    case 'find': {
+      const about = explained(asked.words.join(' '), false, knowledge, root)
+      return about ?? find(asked.words, asked.all, knowledge)
+    }
     case 'list':
       return list(asked.kind, knowledge)
     case 'recipe':
@@ -65,9 +68,28 @@ function reply(
 const version = ({ sdk }: Knowledge) =>
   `SDK ${sdk.version}${sdk.build === 'local' ? ' (a local build)' : ''}`
 
+// What a line somebody pasted from a build, or from a call's refusal, is about.
+function explained(
+  text: string,
+  full: boolean,
+  knowledge: Knowledge,
+  root: string,
+): Answer | undefined {
+  const ids = pasted(text, knowledge.entries)
+  if (ids.length > 1) {
+    const entries = ids.map(id => brief(id, knowledge))
+    return reply('listed', 0, knowledge, { entries }, ascii(lines(entries, knowledge)))
+  }
+  const [id = ''] = ids
+  const entry = knowledge.entries[id]
+  return entry && found(id, entry, full, knowledge, moduleIn(root))
+}
+
 // One entry by name, or which kind of no it comes to.
 function look(name: string, full: boolean, knowledge: Knowledge, root: string): Answer {
   const { entries } = knowledge
+  const about = explained(name, full, knowledge, root)
+  if (about !== undefined) return about
   const ids = resolve(name, knowledge)
   if (ids.length > 1) {
     const candidates = ids.map(id => brief(id, knowledge))
@@ -243,8 +265,6 @@ function aboutProp(asked: string, answered: PropAnswer, knowledge: Knowledge): A
 
 // What the reference says it hasn't got to, by how those names start.
 const uncovered: Readonly<Record<string, RegExp>> = {
-  diagnostics: /^(?:BF-|TS\d|diagnostic\.)/i,
-  commands: /^command\./i,
   guides: /^guide\./i,
 }
 
@@ -255,6 +275,16 @@ function missing(name: string, plain: string, knowledge: Knowledge): Answer {
   const kind = knowledge.coverage.missing.find(each => uncovered[each]?.test(plain))
   if (kind !== undefined || knowledge.exports(plain)) {
     const text = `${name} isn't covered by this reference yet, so this says nothing either way.`
+    return reply('not-covered', 1, knowledge, { requested: name }, ascii(wrap(text, '')))
+  }
+  if (/^BF-/i.test(plain)) {
+    const text = `${name} isn't a code this SDK gives. List them with ${command} list diagnostic.`
+    return reply('not-in-sdk', 1, knowledge, { requested: name }, ascii(wrap(text, '')))
+  }
+  if (/^TS\d+$/i.test(plain)) {
+    const text =
+      `${name} is TypeScript's own code, and the build prints it with TypeScript's message. This ` +
+      "reference only has Bifrost's, which start with BF-."
     return reply('not-covered', 1, knowledge, { requested: name }, ascii(wrap(text, '')))
   }
   const groups = new Set(
@@ -396,6 +426,7 @@ function overview(knowledge: Knowledge): Answer {
     ['inspect <name>', 'one call, hook, block, type, permission or refusal'],
     ['inspect list <kind>', 'every entry of a kind'],
     ['inspect recipe', 'working examples to build on'],
+    ['inspect <BF code>', 'what a build said, by its code or the sentence itself'],
   ]
   const text = [
     `Bifrost module ${version(knowledge)}, framework ${sdk.framework}${from}`,

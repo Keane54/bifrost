@@ -40,10 +40,12 @@
 // are BF-CAP-005, a warning, as a package's types alone don't prove an API is missing. A use of an
 // API the table names is BF-CAP-006, whether TypeScript refused it, where its own advice to widen
 // lib or add Node's types would mislead, or only took it because of those extra declarations.
+
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { say } from '../diagnostics.ts'
 
 import { buildDefaults } from '../files.ts'
 import type { Manifest } from '../manifest.ts'
@@ -828,7 +830,7 @@ function extraDeclarations(
   if (cause.kind === 'setting' && cause.setting === 'extends') {
     return {
       ...shared,
-      message: "Use the SDK's module configuration in tsconfig.json.",
+      message: say(shared.code, 'extends', {}),
       setting: 'extends',
       extends: `${sdk.specifier}/tsconfig.module.json`,
       remove: overriding(cause.own, moduleSettings()),
@@ -839,8 +841,8 @@ function extraDeclarations(
   // the fields already say which it is.
   const message =
     'setting' in by
-      ? `Remove the ${by.setting} override to use the SDK's module settings.`
-      : `${by.dependency} adds types for APIs Bifrost may not support.`
+      ? say(shared.code, 'setting', { setting: by.setting })
+      : say(shared.code, 'dependency', { dependency: by.dependency })
   return { ...shared, message, ...by, names: extra.names }
 }
 
@@ -884,8 +886,8 @@ function unavailable(
   if (macOS === undefined && !neverAvailable.has(api)) return undefined
   const message =
     macOS === undefined
-      ? `Bifrost modules can't use ${api}.`
-      : `${api} requires macOS ${macOS}. This module supports ${minimumMacOS}.`
+      ? say('BF-CAP-006', 'never', { api })
+      : say('BF-CAP-006', 'later', { api, macOS, minimum: minimumMacOS })
   const declaration =
     leak?.declaration === undefined
       ? undefined

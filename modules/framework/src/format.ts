@@ -16,6 +16,7 @@
 // shows, whichever kind it is. A change Eir would make, or has made, to a file reads as a unified
 // diff.
 import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
+import { remedy, say } from './build/diagnostics.ts'
 import { byCodePoint } from './build/manifest.ts'
 import type { Category } from './build/severity.ts'
 import { blocks, categoryOf } from './build/severity.ts'
@@ -81,10 +82,8 @@ export const typeCheckFailed = (folder: string): string => `Type check failed. $
 // need to, as the place in front is the file. The first takes the place of one file's
 // diagnostics, the second of everything a check found once it read a file outside the module's
 // view, at that file.
-export const cantShowTypeErrors =
-  "Can't show type errors for this file. It's outside the module and its declared dependencies."
-export const typeDiagnosticsHidden =
-  'Type diagnostics hidden. The check read a file outside the module and its declared dependencies.'
+export const cantShowTypeErrors = say('BF-INP-001', 'types', {})
+export const typeDiagnosticsHidden = say('BF-INP-001', 'hidden', {})
 
 // The line a build whose bundle was refused starts with, naming the folder it left as it was.
 export const buildFailed = (folder: string): string => `Build failed. ${folder} unchanged.`
@@ -105,8 +104,7 @@ export const moduleSize = (bytes: number): string => `module.js is ${bytes} byte
 
 // The size of module.js against the most Bifrost takes, which the build refuses with when it's over
 // and analyze starts with whatever the size.
-export const sizeAgainstLimit = (bytes: number): string =>
-  `${moduleSize(bytes)} Bifrost allows up to 4 MiB.`
+export const sizeAgainstLimit = (bytes: number): string => say('BF-LIM-001', 'codeBytes', { bytes })
 
 // The heading over analyze's estimates.
 export const estimatedBytesHeading = 'Estimated bytes by package'
@@ -284,22 +282,21 @@ function wordsOf({ source }: Entry, options: FormatOptions): Words {
 function render(record: ModuleDiagnostic, options: FormatOptions): Words {
   switch (record.code) {
     case 'BF-CAP-001': {
+      const { operation, introduced, minimum } = record
       const title = titleOf(record.capability, options)
-      const message =
-        `${record.operation} requires ${title} ${record.introduced}. ` +
-        `This module guarantees ${title} ${record.minimum}.`
+      const message = say(record.code, 'unguarded', { operation, title, introduced, minimum })
       return { message, remedies: guardRemedy(record) }
     }
     case 'BF-CAP-002':
       return { message: record.message, remedies: [] }
     case 'BF-CAP-003':
       return {
-        message: `Capability checks require ${record.setting}.`,
-        remedies: [`Set "${record.setting}": true in ${record.file}.`],
+        message: say(record.code, 'setting', { setting: record.setting }),
+        remedies: [remedy(record.code, 'set', { setting: record.setting, file: record.file })],
       }
     case 'BF-CAP-004':
       return {
-        message: 'Capability checks skipped for this file.',
+        message: say(record.code, 'skipped', {}),
         remedies: uncheckedRemedy(record),
       }
     case 'BF-CAP-005':
@@ -325,21 +322,20 @@ type Unavailable = Extract<ModuleDiagnostic, { code: 'BF-CAP-006' }>
 // as it was, however safe it is. It names the call on bifrost, whatever the module reached it by.
 // A ! or a cast has to go too, as one on the constant would hide the same thing, and so does a
 // directive, which would have nothing left to hide.
-function guardRemedy({ call, asserted, suppressedBy }: Unguarded): string[] {
+function guardRemedy({ code, call, asserted, suppressedBy }: Unguarded): string[] {
   return [
-    `Store ${call} in a local constant and check it before calling it.`,
-    ...(asserted === 'non-null' ? ['Remove the non-null assertion (!).'] : []),
-    ...(asserted === 'cast' ? ['Remove the cast.'] : []),
-    ...(suppressedBy === undefined ? [] : [`Remove // @${suppressedBy}.`]),
+    remedy(code, 'guard', { call }),
+    ...(asserted === 'non-null' ? [remedy(code, 'nonNull', {})] : []),
+    ...(asserted === 'cast' ? [remedy(code, 'cast', {})] : []),
+    ...(suppressedBy === undefined ? [] : [remedy(code, 'directive', { directive: suppressedBy })]),
   ]
 }
 
 // How to have the file checked, for the reason the check skipped it.
-function uncheckedRemedy({ reason, project, tsconfig }: Unchecked): string[] {
-  if (reason === 'ts-nocheck') return ['Remove // @ts-nocheck.']
-  if (reason === 'checkJs') return ['Enable checkJs or add // @ts-check.']
-  if (project === undefined) return []
-  return [`This file belongs to ${project}. Configure ${tsconfig} to check it directly.`]
+function uncheckedRemedy({ code, reason, project, tsconfig }: Unchecked): string[] {
+  if (reason === 'ts-nocheck') return [remedy(code, 'noCheck', {})]
+  if (reason === 'checkJs') return [remedy(code, 'checkJs', {})]
+  return project === undefined ? [] : [remedy(code, 'project', { project, tsconfig })]
 }
 
 // The most APIs a BF-CAP-005 lists by name before it says how many more there are.
@@ -347,15 +343,16 @@ const namesShown = 10
 
 // What BF-CAP-005 gives beyond its message: the APIs the declarations add, or for a tsconfig that
 // doesn't extend the module config, the extends to set and its own settings to take out.
-function extraWords({ names = [], extends: config, remove = [] }: Extra): Omit<Words, 'message'> {
+function extraWords(record: Extra): Omit<Words, 'message'> {
+  const { code, names = [], extends: config, remove = [] } = record
   const details: string[] = []
   const remedies: string[] = []
   if (names.length > 0) {
     const more = names.length > namesShown ? ` and ${names.length - namesShown} more` : ''
     details.push(`APIs: ${names.slice(0, namesShown).join(', ')}${more}.`)
   }
-  if (config !== undefined) remedies.push(`Set "extends": "${config}".`)
-  if (remove.length > 0) remedies.push(`Remove these overrides: ${remove.join(', ')}.`)
+  if (config !== undefined) remedies.push(remedy(code, 'extends', { config }))
+  if (remove.length > 0) remedies.push(remedy(code, 'remove', { settings: remove.join(', ') }))
   return { details, remedies }
 }
 

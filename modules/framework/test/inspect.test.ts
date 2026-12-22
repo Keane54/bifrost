@@ -376,7 +376,7 @@ describe('theAnswersThatSayNo', () => {
 // The reference is partial, so what it hasn't got to is never the same answer as what the SDK
 // hasn't got.
 describe('notCoveredYetIsNeverNotSupported', () => {
-  test.each(['BF-CAP-001', 'guide.testing', 'command.build'])('%s', name => {
+  test.each(['guide.testing'])('%s', name => {
     const { outcome, code, json, text } = ask(name)
     assert.deepEqual([outcome, code], ['not-covered', 1])
     assert.equal(json.requested, name)
@@ -531,11 +531,11 @@ describe('findAndList', () => {
   test('onItsOwnItSaysWhatThereIsAndWhereToStart', () => {
     const { outcome, code, json, text } = ask('')
     assert.deepEqual([outcome, code], ['listed', 0])
-    assert.deepEqual(json.coverage.missing, ['diagnostics', 'commands', 'guides'])
+    assert.deepEqual(json.coverage.missing, ['guides'])
     assert.match(text, /^Bifrost module SDK \S+/)
     assert.match(text, /12 calls {2}11 hooks {2}19 blocks/)
     assert.match(text, /inspect find <words>/)
-    assert.match(text, /doesn't cover diagnostics, commands or guides yet/)
+    assert.match(text, /doesn't cover guides yet/)
   })
 })
 

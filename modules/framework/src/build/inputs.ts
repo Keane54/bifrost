@@ -35,10 +35,11 @@
 // didn't read only when it's the module's own or belongs to a package the rule let in or a
 // declared one. Anything else is refused as outside the module's dependencies in place of whatever
 // would quote it.
+
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-
 import type { Finding } from '../format.ts'
+import { say } from './diagnostics.ts'
 
 // One module the bundler read, by its id, with every module that imports it, statically or not.
 // external is true for one it left out of the bundle, as it does an import it couldn't resolve.
@@ -116,7 +117,8 @@ export interface Judged {
   readonly outside: (name: string) => Finding | null
 }
 
-// The codes the rule refuses with.
+// The codes the rule refuses with, which diagnostics.ts has the words for. The formatter shows a
+// finding's file as its place, so the words never name it.
 export const inputCodes = Object.freeze({
   outside: 'BF-INP-001',
   undeclared: 'BF-INP-002',
@@ -125,16 +127,13 @@ export const inputCodes = Object.freeze({
   tool: 'BF-INP-005',
   outFolder: 'BF-INP-006',
   builtin: 'BF-INP-007',
-  // A stylesheet, which module.js has no use for, as the host has no page to style.
+  // file is where the stylesheet is imported.
   stylesheet: 'BF-INP-008',
-  // A worker, which the host has no way to start. file is where it's imported, which the formatter
-  // shows as the place, so the message only names the worker. When Vite began the worker from a
-  // URL there's no import to name, so file is the worker itself. input is the worker's file.
+  // file is where the worker is imported, or the worker itself when Vite began it from a URL, as
+  // there's no import to name then. input is the worker's file.
   worker: 'BF-INP-009',
-  // new URL('<path>', import.meta.url), which has Vite read the file the path names outside what
-  // the rule judges. file is the module whose text holds it, which the formatter shows as the
-  // place, so the words only say what to do. input is the path as written, or that module again
-  // when only Vite's rewrite of it was seen.
+  // file is the module whose text holds the new URL, and input the path as it's written there, or
+  // that module again when only Vite's rewrite of it was seen.
   assetUrl: 'BF-INP-010',
 })
 
@@ -299,14 +298,14 @@ export async function checkInputs(
     const input = shown(file)
     const where = at ?? input
     if (owner.module && out !== null && inside(out, file)) {
-      const message = `Can't bundle ${input}. It's in the output folder.`
+      const message = say(inputCodes.outFolder, 'outFolder', { input })
       refuse({ code: inputCodes.outFolder, file: where, message, input })
       judge(file, false)
       continue
     }
     const inPackage = relative(owner.dir, file).split(sep).join('/')
     if (!owner.module && (buildTools.test(owner.name) || isFrameworkTool(owner, inPackage))) {
-      const message = `Can't bundle ${owner.name}/${inPackage}. It's a build or test tool.`
+      const message = say(inputCodes.tool, 'tool', { file: `${owner.name}/${inPackage}` })
       refuse({ code: inputCodes.tool, file: where, message, package: owner.name, input })
       judge(file, false)
       continue
@@ -330,18 +329,23 @@ export async function checkInputs(
       const fields = { file: shown(importerFile), package: owner.name, input }
       if (!declares(declarations, owner.name, from.module)) {
         if (from.module && Object.hasOwn(declarations.devDependencies ?? {}, owner.name)) {
-          const message = `Can't bundle ${owner.name}/${inPackage}. It's a development dependency.`
+          const message = say(inputCodes.development, 'development', {
+            file: `${owner.name}/${inPackage}`,
+          })
           refuse({ code: inputCodes.development, ...fields, message })
         } else {
           const importing = from.name === '' ? shown(importerFile) : from.name
-          const message = `${importing} doesn't declare ${owner.name} as a dependency.`
+          const message = say(inputCodes.undeclared, 'undeclared', {
+            importer: importing,
+            package: owner.name,
+          })
           refuse({ code: inputCodes.undeclared, ...fields, importer: importing, message })
         }
         passed = false
         continue
       }
       if ((await leadsTo(owner.name, importer, from)) !== owner.dir) {
-        const message = `${input} resolves to a different copy of ${owner.name}.`
+        const message = say(inputCodes.otherCopy, 'otherCopy', { input, package: owner.name })
         refuse({ code: inputCodes.otherCopy, ...fields, message })
         passed = false
       }
@@ -358,7 +362,7 @@ export async function checkInputs(
     // without in a browser build, and the bundler gives it an empty module, so no Node API runs.
     if (mapsToFalse(ownerOfId(importer), packages, name)) continue
     const importing = importingFile(importer)
-    const message = `${importing} imports ${name}. Bifrost modules can't use Node.js APIs.`
+    const message = say(inputCodes.builtin, 'builtin', { importer: importing, name })
     refuse({ code: inputCodes.builtin, file: importing, message, builtin: name })
   }
   for (const { importer, name } of [...record.standIns].sort(byImporter)) {
@@ -373,7 +377,7 @@ export async function checkInputs(
   for (const { importer, name } of [...record.stylesheets].sort(byImporter)) {
     const file = fileOf(name)
     const input = file === null ? name.replace('\0', '') : shown(file)
-    const message = `Can't bundle ${input}. Bifrost modules can't use stylesheets.`
+    const message = say(inputCodes.stylesheet, 'stylesheet', { input })
     refuse({ code: inputCodes.stylesheet, file: importingFile(importer), message, input }, true)
   }
   // A worker Vite began as a bundle of its own has no import in the record to name it by, so the
@@ -385,7 +389,10 @@ export async function checkInputs(
   for (const { importer, name } of [...record.assetUrls].sort(byImporter)) {
     const file = importingFile(importer)
     const input = name === '' ? file : name
-    refuse({ code: inputCodes.assetUrl, file, message: newUrlUnsupported, input }, true)
+    refuse(
+      { code: inputCodes.assetUrl, file, message: say(inputCodes.assetUrl, 'assetUrl', {}), input },
+      true,
+    )
   }
   // A file the bundle read shows only when the rule let it in. One it didn't read, such as the
   // package.json the resolver failed on, shows only when it belongs to the module, to a package
@@ -464,15 +471,8 @@ export function typeView(options: {
   }
 }
 
-const cantBundle = (input: string) =>
-  `Can't bundle ${input}. It's outside the module's dependencies.`
-
-const cantBundleWorker = (input: string) =>
-  `Can't bundle ${input}. Bifrost modules don't support workers.`
-
-const newUrlUnsupported =
-  "Bifrost modules don't support new URL(\u2026, import.meta.url). Remove it from code, comments " +
-  'and strings.'
+const cantBundle = (input: string) => say(inputCodes.outside, 'bundle', { input })
+const cantBundleWorker = (input: string) => say(inputCodes.worker, 'worker', { input })
 
 // Who owns a file: the module, for one inside its folder and outside its node_modules, and
 // otherwise the nearest folder above it whose package.json has a name, or no one. Each package.json

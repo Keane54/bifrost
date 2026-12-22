@@ -10,7 +10,7 @@ const clean = (name: string) => name.trim().replace(/\(.*\)?$/, '')
 // Each way an id is written without what says its kind, such as history for bifrost.slack.history,
 // is an alias in the reference already, so only the entries kept beside it add theirs here.
 function named(id: string): string[] {
-  return /^(?:recipe|boundary)\./.test(id) ? [id, id.slice(id.indexOf('.') + 1)] : [id]
+  return /^(?:recipe|boundary|command)\./.test(id) ? [id, id.slice(id.indexOf('.') + 1)] : [id]
 }
 
 export function resolve(asked: string, { entries, aliases }: Names): readonly string[] {

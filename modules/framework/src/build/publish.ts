@@ -24,6 +24,7 @@
 // folder's files, so a publication that starts meanwhile can't hand it some of each build. That
 // order matters, as it looks at two moments: a publication that finishes between the two looks
 // has taken its marker away by the second, but only once its record was in.
+
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -38,6 +39,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { say } from './diagnostics.ts'
 
 import { sha256 } from './files.ts'
 
@@ -248,7 +250,7 @@ async function writing<T>(folder: string, write: () => T | Promise<T>): Promise<
     if (error instanceof PublishError || !isSystemError(error)) throw error
     throw new PublishError(
       publishCodes.writeFailed,
-      `Couldn't update ${folder}: ${error.message}`,
+      say(publishCodes.writeFailed, 'writeFailed', { folder, reason: error.message }),
       {
         folder,
         reason: error.code,
@@ -331,13 +333,17 @@ async function takeLock(out: string, wait: number, folder: string): Promise<Lock
       continue
     }
     if (Date.now() >= until) {
-      const by = `another build or bifrost-module dev is using it (process ${found.holder.pid})`
-      throw new PublishError(publishCodes.locked, `Couldn't update ${folder}: ${by}.`, {
-        folder,
-        lock: publicationNames.lock,
-        pid: found.holder.pid,
-        startedAt: found.holder.startedAt,
-      })
+      const { pid } = found.holder
+      throw new PublishError(
+        publishCodes.locked,
+        say(publishCodes.locked, 'locked', { folder, pid }),
+        {
+          folder,
+          lock: publicationNames.lock,
+          pid,
+          startedAt: found.holder.startedAt,
+        },
+      )
     }
     await new Promise(resolve => setTimeout(resolve, 100))
   }

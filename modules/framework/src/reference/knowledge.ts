@@ -1,5 +1,6 @@
 // Everything `bifrost-module inspect` answers from: the reference the build wrote, with what's
-// kept beside it, the boundaries, the built-ins the runtime lacks and the recipes. It reads files
+// kept beside it: the boundaries, the built-ins the runtime lacks, the BF codes, the commands and
+// the recipes. It reads files
 // of the package's own and nothing else, and loads neither TypeScript, Vite nor Vitest.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -9,6 +10,7 @@ import { frameworkCatalogue } from '../build/compiler/sdk.ts'
 import { boundaries } from './boundaries.ts'
 import type { Entry, Reference } from './format.ts'
 import { referenceVersion } from './format.ts'
+import { commandEntries, diagnosticEntries } from './printed.ts'
 import type { Recipe } from './recipes.ts'
 import { RecipeError, readRecipes } from './recipes.ts'
 import { runtimeEntries } from './runtime.ts'
@@ -56,6 +58,8 @@ export function shippedKnowledge({
       ...entries,
       ...Object.fromEntries(boundaries.map(boundaryEntry)),
       ...runtimeEntries,
+      ...diagnosticEntries,
+      ...commandEntries,
       ...Object.fromEntries(made.map(recipeEntry)),
     },
     aliases,

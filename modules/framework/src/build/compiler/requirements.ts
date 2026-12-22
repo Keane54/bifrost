@@ -2,6 +2,7 @@
 // can't meet. check and simulate both come through here, the saved manifest for a check and the
 // one with the proposed change for a preview, so a preview gets exactly what a check of that
 // manifest would.
+import { say } from '../diagnostics.ts'
 import type { Manifest, Requires } from '../manifest.ts'
 import { byCodePoint, checkManifest } from '../manifest.ts'
 import type { Catalogue } from './catalogue.ts'
@@ -127,13 +128,12 @@ export function unmeetable(requires: Readonly<Requires>, catalogue: Catalogue): 
     if (capability === undefined) {
       const names = catalogue.capabilities.map(each => each.name)
       const known = names.length === 0 ? '' : ` Known: ${names.join(', ')}.`
-      const message = `requires.${name} isn't a capability.${known}`
+      const message = say('BF-CAP-002', 'unknown', { capability: name }) + known
       return [{ capability: name, requested, supported: null, message }]
     }
     const supported = capability.latest
     if (requested <= supported) return []
-    const counts = `${requested} requested, ${supported} supported`
-    const message = `requires.${name} exceeds SDK support (${counts}).`
+    const message = say('BF-CAP-002', 'tooNew', { capability: name, requested, supported })
     return [{ capability: name, requested, supported, message }]
   })
 }

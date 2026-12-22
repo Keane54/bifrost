@@ -47,9 +47,9 @@ test('itSaysWhichSdkItsFor', () => {
     revision: 'a'.repeat(40),
     dirty: false,
   })
-  // Until AD-2 it covers part of the SDK, and says which parts it doesn't.
+  // The codes and the commands are kept beside it, and the guides aren't in yet.
   assert.equal(coverage.partial, true)
-  assert.deepEqual(coverage.missing, ['diagnostics', 'commands', 'guides'])
+  assert.deepEqual(coverage.missing, ['guides'])
 })
 
 // The Release workflow writes the version in before it builds, which also leaves the checkout

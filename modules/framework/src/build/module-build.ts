@@ -17,10 +17,10 @@
 // changes where the check runs, which lock the publication uses and when a newer edit makes the
 // build outdated, and hears what the bundle read, and nothing about the order or what stops a
 // build.
+
 import { Buffer } from 'node:buffer'
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-
 import { moduleLimits } from '../blocks/schema.ts'
 import type { Finding } from '../format.ts'
 import { buildFailed, formatText, sizeAgainstLimit } from '../format.ts'
@@ -28,6 +28,7 @@ import type { Checked, Diagnose, Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { checkReact } from './compiler/toolchain.ts'
+import { say } from './diagnostics.ts'
 import { BuildError, buildDefaults, sha256 } from './files.ts'
 import type { Declarations, InputRecord, Judged, Owner } from './inputs.ts'
 import { checkInputs, inputCodes } from './inputs.ts'
@@ -249,7 +250,7 @@ function missingFromHost(
         code: syntaxCodes.host,
         level: 'warn',
         ...place,
-        message: `${who} uses ${name}, which modules don't have in Bifrost.`,
+        message: say(syntaxCodes.host, 'host', { who, name }),
         name,
         package: dependency,
         version,

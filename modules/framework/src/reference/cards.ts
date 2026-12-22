@@ -170,10 +170,22 @@ function moduleRows(asked: Asked, knowledge: Knowledge): Row[] {
   return [['Module', [...said, ...needed, ...grant]]]
 }
 
+// What a BF code does to the build that finds it.
+const stops: Readonly<Record<string, string>> = {
+  always: 'stops the build',
+  'unless-allowed': 'stops the build, unless it has --allow-unchecked',
+  never: 'a warning, so the build goes on',
+}
+
+// A sentence of the build's with <name> where it puts what it's about.
+const slotted = (sentence: string) =>
+  sentence.replace(/\{(\w+)\}/g, '<$1>').replaceAll('\u2026', '...')
+
 export function card(asked: Asked, knowledge: Knowledge): string {
   const { id, entry, full } = asked
   const { kind, since, capability, tier } = entry
   const told = [id, kind]
+  if (kind === 'diagnostic') told.push(stops[String(entry.blocks)] ?? '')
   if (typeof tier === 'string') told.push(tier)
   if (typeof since === 'number' && kind !== 'refusal') {
     told.push(`since ${titleOf(capability, knowledge)} ${since}`)
@@ -195,6 +207,13 @@ export function card(asked: Asked, knowledge: Knowledge): string {
   const put = (label: string, value: string | readonly string[]) => {
     if (value.length > 0) all.push([label, value])
   }
+  put('Says', strings(entry.says).map(slotted))
+  put('Adds', strings(entry.remedies).map(slotted))
+  if (kind === 'diagnostic') put('To do', String(entry.instead))
+  put(
+    'Options',
+    records(entry.options).map(({ name, says }) => `${name}  ${says}`),
+  )
   const needs = kind === 'call' ? strings([entry.permission]) : strings(entry.permissions)
   if (kind !== 'capability') put('Needs', needs.join('  '))
   put(

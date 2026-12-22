@@ -12,7 +12,9 @@
 // which catches a pattern no engine takes, such as an unknown property name, but not one V8 knows
 // and 26.0's JavaScriptCore doesn't, such as a Unicode property newer than 26.0's ICU, nor any
 // other difference between the two engines' regular expression parsers.
+
 import type { Finding } from '../format.ts'
+import { say } from './diagnostics.ts'
 import { withheldByHost } from './module-runtime.ts'
 
 // The parser the build passes in: Oxc's parseSync, as Vite carries it.
@@ -118,7 +120,7 @@ export const syntaxCodes = Object.freeze({
 })
 
 // The sentence for a form, as the approved one for using declarations reads.
-export const cantRun = (form: string): string => `macOS 26.0 can't run ${form} in module.js.`
+export const cantRun = (form: string): string => say('BF-SYN-001', 'form', { form })
 
 // The names of the forms the guard and the build refuse.
 export const forms = Object.freeze({
@@ -164,7 +166,7 @@ function refusalsOf(parsed: ReturnType<Parse>): SyntaxRefusal[] {
   const refusals: SyntaxRefusal[] = parsed.errors.map(error => ({
     code: syntaxCodes.parse,
     offset: error.labels?.[0]?.start ?? 0,
-    message: `module.js doesn't parse as a script: ${error.message}`,
+    message: say(syntaxCodes.parse, 'parse', { reason: error.message }),
     fields: { reason: error.message },
   }))
   const named = (offset: number, node: string, form: string) =>
@@ -200,13 +202,13 @@ function refusalsOf(parsed: ReturnType<Parse>): SyntaxRefusal[] {
       const phase = node.phase === 'defer' || node.phase === 'source' ? node.phase : 'import'
       named(offset, type, forms[phase])
     } else if (allowed[type] === undefined) {
-      const message = cantRun(`${type} syntax`)
+      const message = say(syntaxCodes.node, 'syntax', { node: type })
       refusals.push({ code: syntaxCodes.node, offset, message, fields: { node: type } })
     } else if (type === 'VariableDeclaration') {
       const kind = String(node.kind)
       if (kind === 'using' || kind === 'await using') named(offset, type, forms[kind])
       else if (kind !== 'var' && kind !== 'let' && kind !== 'const') {
-        const message = cantRun(`'${kind}' declarations`)
+        const message = say(syntaxCodes.node, 'form', { form: `'${kind}' declarations` })
         refusals.push({ code: syntaxCodes.node, offset, message, fields: { node: type, kind } })
       }
     } else if (type === 'MetaProperty') {
@@ -332,7 +334,7 @@ function regexpRefusal(regex: {
   const fields = { node: 'Literal', pattern, flags }
   const unknown = [...flags].find(flag => !regexpFlags.has(flag))
   if (unknown !== undefined) {
-    const message = cantRun(`a regular expression with the ${unknown} flag`)
+    const message = say(syntaxCodes.regexp, 'flag', { flag: unknown })
     return { message, fields: { ...fields, reason: 'flags' } }
   }
   try {
@@ -340,7 +342,7 @@ function regexpRefusal(regex: {
     return null
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    return { message: cantRun('this regular expression'), fields: { ...fields, reason } }
+    return { message: say(syntaxCodes.regexp, 'pattern', {}), fields: { ...fields, reason } }
   }
 }
 
