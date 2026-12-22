@@ -136,15 +136,15 @@ test('tries again after a failed read', async () => {
 })
 
 // Asking again would only be refused again, and the select above still offers the others.
-test.each(['channel-not-readable', 'channel-not-chosen'] as const)(
-  'offers no retry after %s',
-  async code => {
-    const run = await open({ answer: answering({ 'slack.history': () => refuse(code) }) })
-    run.find('ErrorLine', refusalTexts[code])
-    run.find('Select')
-    expect(() => run.find('Button', 'Try again')).toThrow()
-  },
-)
+test.each([
+  ['channel-not-readable', 'This channel is no longer accessible.'],
+  ['channel-not-chosen', "You haven't chosen this channel for this module."],
+] as const)('offers no retry after %s', async (code, text) => {
+  const run = await open({ answer: answering({ 'slack.history': () => refuse(code) }) })
+  run.find('ErrorLine', text)
+  run.find('Select')
+  expect(() => run.find('Button', 'Try again')).toThrow()
+})
 
 test('keeps the messages it has when a later read fails', async () => {
   let failing = false
