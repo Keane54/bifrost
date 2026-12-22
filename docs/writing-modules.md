@@ -176,6 +176,7 @@ stops without it.
 | `tsconfig.json` | The type check, with only what the host gives a module |
 | `pnpm-workspace.yaml` | Makes the module's folder a pnpm workspace of its own, so its lockfile and `node_modules` stay in it even inside another workspace |
 | `.github/workflows/release.yml` | Releases the module when you push a version tag |
+| `AGENTS.md`, `CLAUDE.md` | What a coding agent should know. It's yours to add to, and it points at the framework's own AGENTS.md, which stays in step with the version you have |
 | `.gitignore`, `README.md` | Keep `node_modules` and `dist` out of git, and say how to work on the module |
 
 `package.json` has five scripts. `pnpm build` runs `bifrost-module build`, which checks the manifest

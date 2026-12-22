@@ -1,9 +1,9 @@
 // What npm gets. test/pack-first.ts packs both packages once for the run, as npm publish would
 // take them, and each tarball's file list and package.json are checked. The framework ships only
-// its build, README and module config, and the scaffold its build, README and template. Neither has
-// a licence file (the packages are UNLICENSED), a test outside the template or a workspace: range,
-// and the scaffold depends on nothing at all. The framework's declarations are type-checked as they
-// ship too, as a module's own check leaves every package's to the package.
+// its build, README, AGENTS.md and module config, and the scaffold its build, README and template.
+// Neither has a licence file (the packages are UNLICENSED), a test outside the template or a
+// workspace: range, and the scaffold depends on nothing at all. The framework's declarations are
+// type-checked as they ship too, as a module's own check leaves every package's to the package.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
@@ -155,6 +155,7 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
   assert.deepEqual(
     framework.files,
     [
+      'package/AGENTS.md',
       'package/README.md',
       ...lib,
       'package/lib/reference/reference.json',

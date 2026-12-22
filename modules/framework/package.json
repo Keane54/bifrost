@@ -31,6 +31,7 @@
   "files": [
     "lib",
     "tsconfig.module.json",
+    "AGENTS.md",
     "README.md"
   ],
   "publishConfig": {

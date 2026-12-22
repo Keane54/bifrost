@@ -271,5 +271,6 @@ export function refusalCard(entry: Entry, id: string, full: boolean): string {
   const settled = isRecord(entry.settled) ? entry.settled : undefined
   if (full && settled) all.push(['Settled', `${String(settled.path)}, ${String(settled.heading)}`])
   const more = !full && settled ? `\n\nMore: bifrost-module inspect ${id} --full` : ''
-  return ascii(`${wrap(entry.summary ?? '', '')}\n\n${rows(all)}${more}`)
+  const says = [entry.summary, entry.detail].filter(Boolean).join(' ')
+  return ascii(`${wrap(says, '')}\n\n${rows(all)}${more}`)
 }
