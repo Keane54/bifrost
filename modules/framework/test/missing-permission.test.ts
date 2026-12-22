@@ -85,6 +85,20 @@ test('aPanelThatReadsSlackWithoutAskingIsWarnedOnce', async () => {
   const [machine] = machineReport({ diagnostics }).diagnostics
   assert.equal(machine?.category, 'warning')
   assert.equal(machine?.blocks, false)
+  assert.equal(machine?.reference, 'useSlack')
+})
+
+// useCall's own card only says it needs whatever the call needs.
+test('aCallUseCallIsHandedIsTheOneToLookUp', async () => {
+  const body = '  const { value } = useCall(bifrost.usage)\n  return <Text>{value?.source}</Text>'
+  const files = { 'src/module.tsx': panel(['useCall', 'bifrost'], body) }
+  const diagnostics = await checked(linkedModule(t, { permissions: [], files }))
+  assert.deepEqual(
+    diagnostics.map(each => ('hook' in each ? each.hook : undefined)),
+    ['useCall'],
+  )
+  const [machine] = machineReport({ diagnostics }).diagnostics
+  assert.equal(machine?.reference, 'bifrost.usage')
 })
 
 test('anOptionalPermissionCountsAsAsked', async () => {

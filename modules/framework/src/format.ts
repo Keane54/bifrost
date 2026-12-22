@@ -199,13 +199,15 @@ export function referenceOf(record: ModuleDiagnostic | Finding): string | undefi
   if (code === undefined || !isDiagnosticCode(code)) {
     return typeof about.reference === 'string' ? about.reference : undefined
   }
+  // useCall makes whichever call it's handed, so the call's card is the one with something to say.
+  const hook = about.hook === 'useCall' ? undefined : about.hook
   const named =
     code === 'BF-CAP-001'
       ? about.call
       : code === 'BF-CAP-006'
         ? runtimeEntry(String(about.api))
         : code === 'BF-CAP-007'
-          ? (about.hook ?? about.block ?? about.call)
+          ? (hook ?? about.block ?? about.call)
           : undefined
   return typeof named === 'string' ? named : code
 }

@@ -36,8 +36,8 @@ hasn't got it, so don't declare it, cast to it or write a stand-in. When the ans
 
 1. `pnpm typecheck` checks the types and `pnpm lint` the code. `pnpm format` fixes the layout.
 2. `pnpm test` builds the module and runs its tests.
-3. `pnpm exec bifrost-module build --json` gives what the build found as data, each with a code and
-   what to do about it in `remedies`.
+3. `pnpm exec bifrost-module build --json` gives what the build found as data, each with a code, and
+   what to do about it in `remedies`, or a `reference` to look up with `inspect`.
 
 `pnpm exec bifrost-module inspect project --check` says what the module asks for and what to fix
 first, and `pnpm exec bifrost-module analyze` shows what's in a bundle that's too big. Leave
