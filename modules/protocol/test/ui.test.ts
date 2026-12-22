@@ -162,8 +162,10 @@ test('aPropThatTakesMoreTakesTheNextRevision', () => {
 // can be added to the blocks or widened, whatever a module could make of it.
 describe('uiCantGrowUntilTheCompilerKnows', () => {
   const why =
-    ", but ui can't grow once it's shipped until ModuleCompiler can tell which revision a block " +
-    'came in, as docs/specs/2026-12-22-later-blocks-design.md works out'
+    ", but ui can't grow once it's shipped until ModuleCompiler checks a module against the " +
+    'revision each block, prop and value came in, and a module can ask for a block at a ' +
+    'revision. modules/protocol/README.md says what that takes, under "What ui needs before it ' +
+    'can grow"'
   const cases: [string, (spec: Loose) => void, string[]][] = [
     [
       'a block',

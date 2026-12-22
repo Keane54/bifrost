@@ -352,9 +352,8 @@ For now nothing in `ui` can grow either once a release has shipped it: no new bl
 icon, signal or key, and nothing that takes or allows more than it did. A module says which revision
 of `ui` it needs, but its build can't tell yet which revision the blocks it draws with came in, so
 one that used something new could still say it runs on a Bifrost that would refuse its tree.
-`uiCanGrow` in `ui.ts` is what holds it back. Before that can change, the compiler has to learn
-which revision brought what, as `docs/specs/2026-12-22-later-blocks-design.md` works out. Until the
-first release `ui` grows like any other.
+`uiCanGrow` in `ui.ts` is what holds it back, and "What `ui` needs before it can grow" below says
+what has to be built first. Until the first release `ui` grows like any other.
 
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so
@@ -383,6 +382,19 @@ gets a line:
   says some capability has to take a new revision too, as the next section explains.
 - A minimum a manifest is held to that went down, such as `manifestPanels` from 1 to 0, as every
   older Bifrost calls a manifest under the old one malformed.
+
+### What `ui` needs before it can grow
+
+A release that has the notice for a paused module has to be out first, as that's what a user sees
+when a module draws something their Bifrost doesn't have. Then three things need building. The
+types of the props have to carry the revision each block, prop and value came in. `ModuleCompiler`
+has to check a module at the revision of `ui` it guarantees and again at each later one, so that an
+error that goes away at a later revision becomes BF-CAP-001 and names it, as it does for a call. And
+an author needs a way to ask for a block at a revision, so a module can draw something else on an
+older Bifrost. Once a made-up block works all the way from `ui.json` to a module's build,
+`uiCanGrow` can go and something new takes the next revision of `ui`. What the compiler still
+couldn't see stays refused: a wider number, line or options range, a required prop that becomes
+optional, a looser `exactlyOne`, and children where there were none.
 
 ### A manifest and an older Bifrost
 
