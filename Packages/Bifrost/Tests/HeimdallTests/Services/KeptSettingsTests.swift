@@ -406,7 +406,7 @@ struct KeptSettingsTests {
         try setMode(0o600, file)
         let third = await launches.launch()
         #expect(third.record("demo").grants.allowed.isEmpty)
-        #expect(third.channels(of: "demo").isEmpty)
+        #expect(third.kept("demo").isEmpty)
     }
 
     // Nothing is saved over a file that can't be read. A change holds while Bifrost runs, the
@@ -437,7 +437,7 @@ struct KeptSettingsTests {
             await waitUntil {
                 second.taken("demo") == .init(state: .untilQuit, permissions: [.slackRead])
             })
-        #expect(second.channels(of: "demo") == generalOnly)
+        #expect(second.kept("demo") == generalOnly)
         await launches.quit(second)
         #expect(
             launches.log.values.filter { $0.contains(" save ") || $0.contains(" saved ") } == [
@@ -449,7 +449,7 @@ struct KeptSettingsTests {
         try setMode(0o600)
         let third = await launches.launch()
         #expect(third.record("demo").grants.allowed.isEmpty)
-        #expect(third.channels(of: "demo").isEmpty)
+        #expect(third.kept("demo").isEmpty)
     }
 
     // MARK: A power cut
