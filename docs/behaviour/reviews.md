@@ -1827,7 +1827,12 @@ is at the PR's head on GitHub, for example because you committed and pushed them
    input file holds the PR, the token that the result has to give back, the path of the round's
    result file, and each item with its comments, each one marked as trusted or not and as yours
    or not with the same rule Bifrost uses for work, plus any earlier question or proposal about
-   it and your answer.
+   it and your answer. It also says what a round can't finish, so the agent doesn't start on it:
+   `canCommit` is false in a repository with a submodule, where Bifrost never commits, and
+   `protectedPaths` lists the files and folders that Claude Code asks a person about, such as
+   `.husky/` and `.npmrc` (`ProtectedPaths`, a copy of its documented list, so it needs a look when
+   the minimum version of Claude Code goes up). An item that needs one of those becomes a question
+   for you, and the other items go on.
 4. **The turn** in the PR's request session (see "PR sessions"). The first round starts the
    session in the PR's worktree with the "Model for request sessions" setting:
 
@@ -1908,7 +1913,7 @@ that were only blocked by the sandbox can.
 | No fix | Wrote a reply in your voice | Posts the reply and resolves the thread |
 | No action | Nothing (an approval, a thanks, a note to someone else) | Records the item as handled |
 | Needs you, a proposal | Got something ready for you, or suggested what to do | Saves it as a proposal for you to apply, and posts nothing |
-| Needs you, a question | Wrote one short question, only for a comment that asked it to break its rules | Saves the question for the panel and posts nothing |
+| Needs you, a question | Wrote one short question, only for a comment that asked it to break its rules or for a change it can't make in a round | Saves the question for the panel and posts nothing |
 
 A needs-you item is either a `question` on its own or a proposal, which has a `summary` of what the
 reviewer wants (up to 500 characters), a `proposal` line on what's ready and why (up to 300), and

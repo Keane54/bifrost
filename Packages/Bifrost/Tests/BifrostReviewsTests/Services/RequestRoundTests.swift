@@ -631,6 +631,21 @@ private final class RequestFixture {
         return try await branch()
     }
 
+    // The PR gets a submodule entry, which stops every commit of Bifrost in the repository. The
+    // result is the new head.
+    func addSubmodule() async throws -> CommitID {
+        let work = repos.root + "/work/" + pr.repo.key
+        let commit = String(repeating: "1", count: 40)
+        try await repos.setup(
+            ["update-index", "--add", "--cacheinfo", "160000,\(commit),sub"], in: work)
+        try await repos.setup(["commit", "-q", "-m", "sub"], in: work)
+        try await repos.setup(
+            ["push", "-q", repos.root + "/sources/" + pr.repo.key + ".git", "HEAD:refs/heads/feat"],
+            in: work)
+        try await followBranch()
+        return try await branch()
+    }
+
     // GitHub refuses each push to the source until the result is removed, as for a protected
     // branch.
     func refusePushes() throws -> String {
@@ -3673,6 +3688,44 @@ extension RequestRoundTests.Edits {
         #expect(try f.held("PRRT_1")?.paths == [RequestFixture.workflow])
         #expect(state.questions[try f.node("PRRT_1")]?.line == ProposalTexts.workflowFix)
         #expect(state.lastError == nil && state.held.isEmpty)
+        await f.end()
+    }
+
+    // Bifrost can't commit in a repository with a submodule, so the input says so before the agent
+    // starts. When it changes a file all the same, the reply that needs no fix goes, nothing says
+    // "Fixed by", and the file stays in the copy: the row names it, no later round or restart takes
+    // it, and only Discard does.
+    @Test func aRepositoryWithASubmoduleGetsItsRepliesAndKeepsTheFiles() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let head = try await f.addSubmodule()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        #expect(try f.inputFile()["canCommit"] == false)
+        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"],
+                    ["id": "PRRT_2", "outcome": "no-fix", "reply": "It's needed."],
+                ], commit: Self.fixCommit, checks: "passed", head: head))
+        await ended(round)
+        let (one, two) = (try f.node("PRRT_1"), try f.node("PRRT_2"))
+        #expect(
+            f.writes == [.replyToThread(thread: two, body: "It's needed."), .resolveThread(two)])
+        #expect(try await f.branch() == head)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.held == [one] && state.handled[two] != nil && state.outbox == nil)
+        let failure = RoundFailure.fixNotCommitted(.repositoryWithSubmodule)
+        #expect(state.waitsForYou == failure.message(for: .request) && state.lastError == nil)
+        #expect(state.waiting?.files == ["src/a.swift"] && state.waiting?.kind == .other)
+
+        await ended(try await f.newThreads(["PRRT_1", "PRRT_2", "PRRT_3"]))
+        try await f.restart(freshRepoStore: true)
+        #expect(f.fileA == "fixed\n")
+        #expect(f.store.state.prs[f.pr]?.waitsForYou == failure.message(for: .request))
+        #expect(await f.rounds.changesToDiscard(f.pr) == .files(["src/a.swift"]))
+        #expect(await f.rounds.discardChanges(f.pr, click: UserClick()) == .discarded)
+        #expect(f.fileA == RequestFixture.lineEleven("line eleven"))
         await f.end()
     }
 

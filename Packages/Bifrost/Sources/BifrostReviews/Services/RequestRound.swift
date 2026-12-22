@@ -333,8 +333,11 @@ final class RequestRound {
             try await repos.placeWorktree(pr, head: fetched.head)
         }
         if Task.isCancelled { throw .stopped }
+        // When git can't say, the commit asks again and refuses, and the files stay in the copy.
+        let canCommit = await repos.git.holdsSubmodule(pr) != true
         let input = try await writeInput(
-            full: full, items: items, fetched: fetched, viewer: viewer, token: token)
+            full: full, items: items, fetched: fetched, viewer: viewer, token: token,
+            canCommit: canCommit)
         if Task.isCancelled { throw .stopped }
         let mine = try await shared.sandboxTurn(
             worktree: worktree, resultFile: input.files.result,
@@ -424,12 +427,12 @@ final class RequestRound {
         -> RequestOutcome
     {
         guard let commit = outcome.commit else { return outcome }
-        let state = store.state
-        let isOver = OutboxRules.isOver(
-            outcome.fixedByRound, full: full, viewer: hooks.viewer() ?? input.viewer,
         if commit.paths.contains(where: { CommitFileRule.pathRefusal($0) == .workflow }) {
             return outcome.holdingFix(ProposalTexts.workflowFix)
         }
+        let state = store.state
+        let isOver = OutboxRules.isOver(
+            outcome.fixedByRound, full: full, viewer: hooks.viewer() ?? input.viewer,
             posted: Set(state.posted.map(\.id)), seen: state.prs[pr]?.round?.items ?? [:])
         guard let isOver else { return outcome.holdingFix(ProposalTexts.uncheckedMeanwhile) }
         if isOver { return outcome.holdingFix(ProposalTexts.finishedMeanwhile) }
@@ -897,7 +900,8 @@ final class RequestRound {
     // name. The full diff comes from git in the clone, the rules from the skills. A full diff
     // over ReviewInput.maxDiffBytes stays out: the session reads the files.
     private func writeInput(
-        full: FullPR, items: [WorkItem], fetched: FetchedPR, viewer: String, token: String
+        full: FullPR, items: [WorkItem], fetched: FetchedPR, viewer: String, token: String,
+        canCommit: Bool
     ) async throws(RoundFailure) -> RequestInput {
         let (pr, repos) = (pr, repos)
         let text = try await RequestSessionTurn.repoStep { () async throws(RepoError) in
@@ -920,10 +924,11 @@ final class RequestRound {
         }
         hooks.changed()
         let held = await heldDiffs(of: items, in: questions)
-        let input = RequestInput(
+        var input = RequestInput(
             full: full, items: items, questions: questions, heldDiffs: held, round: token,
             viewer: viewer, baseSHA: fetched.base, headSHA: fetched.head,
             mergeBase: fetched.mergeBase, files: RequestInput.Files(round, fullDiff: diff != nil))
+        input.canCommit = canCommit
         let (skills, modeFile) = (parts.skills, Self.modeFile)
         let rules = await BlockingExecutor.run { () -> (mode: Data, rules: Data)? in
             guard
