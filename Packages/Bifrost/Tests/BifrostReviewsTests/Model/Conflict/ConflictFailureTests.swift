@@ -124,6 +124,7 @@ struct ConflictFailureTests {
                     + "time." + again
             ),
             (.startFailed, "Bifrost couldn't get Claude started on these conflicts." + again),
+            (.accountUnknown, RoundFailure.accountUnknown.message),
             (.prepareFailed, "Bifrost couldn't get Claude started on these conflicts." + again),
         ]
         for (failure, text) in texts {

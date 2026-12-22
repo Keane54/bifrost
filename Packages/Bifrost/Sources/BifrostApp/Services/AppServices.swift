@@ -183,6 +183,9 @@ public final class AppServices {
     // Which account pays for the runs, for Settings, or nil before the first check.
     package private(set) var payer: AccountPayer?
     @ObservationIgnored private var payerRead: Task<Void, Never>?
+    // The checks after a first one that failed.
+    @ObservationIgnored private var payerRetries: Task<Void, Never>?
+    private static let payerWaits: [Duration] = [.seconds(2), .seconds(10), .seconds(30)]
 
     // What step 4 needs, kept while the start waits for a claude (findClaudeAgain()).
     private struct Opened {
@@ -464,6 +467,7 @@ public final class AppServices {
         phase = .stopped
         search?.cancel()
         payerRead?.cancel()
+        payerRetries?.cancel()
         if settings == nil { settingsWontOpen = true }
         // The microphone closes at a quit.
         dictation.stopAll()
@@ -773,17 +777,33 @@ public final class AppServices {
     // Find claude. With an API key in its env, the check of the account comes before anything can
     // start a run, as the first one can start the background service of Claude Code, which hands
     // its env to every session. Without a key nothing depends on it, so it waits for Settings.
+    // A check that failed doesn't hold the start up: a few more follow on their own, and until one
+    // works, each run that needs the answer asks again and says why it doesn't start.
     private func findClaude() async -> ClaudeRunner? {
         let claude = await lookUpClaude()
         if let claude, claude.hasKey {
-            await claude.checkAccount()
+            let known = await claude.mayStart()
             payer = claude.payer
+            if !known { checkAccountAgain(claude) }
         }
         return claude
     }
 
-    // Read which account pays again, each time Settings opens, as the user can sign in or out in a
-    // terminal while Bifrost runs. A call during a read does nothing.
+    private func checkAccountAgain(_ claude: ClaudeRunner) {
+        payerRetries?.cancel()
+        payerRetries = Task { [weak self, clock] in
+            for wait in Self.payerWaits {
+                guard (try? await clock.sleep(for: wait)) != nil else { return }
+                let known = await claude.mayStart()
+                guard let self, !Task.isCancelled else { return }
+                payer = claude.payer
+                if known { return }
+            }
+        }
+    }
+
+    // Read which account pays again, each time Settings opens and at its Check again, as the user
+    // can sign in or out in a terminal while Bifrost runs. A call during a read does nothing.
     package func readPayerAgain() {
         guard let claude, payerRead == nil else { return }
         payerRead = Task {

@@ -182,7 +182,12 @@ package final class TicketJobRunner {
             await RunFolders.remove(folder)
             throw .claudeTooOld(version.version)
         }
-        let inventory = await InventoryReader(claude: claude).read(in: folder)
+        let inventory: MCPInventory?
+        do throws(ActionRefusal) {
+            inventory = try await InventoryReader(claude: claude).read(in: folder)
+        } catch {
+            throw .claudeFailed(error.message)
+        }
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(DailyRunner.noServers) }
         if let status = Inventory.problem(of: board, in: inventory) {

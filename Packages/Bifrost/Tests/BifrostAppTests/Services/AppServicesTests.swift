@@ -305,7 +305,10 @@ struct AppServicesTests {
             try fake.setSignIn("claude.ai")
             let environment = fake.environment.merging(["ANTHROPIC_API_KEY": "sk-test"]) { $1 }
             let (services, _) = try scope.services(environment: environment)
+            await services.openUIStores()
             await services.start()
+            let unsent = try #require(services.unsentText)
+            unsent.setMessage("a", "not sent yet")
             #expect(services.payer == .plan(leavesKeyOut: true))
             await waitUntil { services.sessions.rows.count == 2 }
             #expect(fake.runs().first == "auth status --json")
@@ -313,6 +316,8 @@ struct AppServicesTests {
             try FileManager.default.removeItem(atPath: fake.signInFile)
             services.readPayerAgain()
             #expect(await waitUntil { services.payer == .shellKey })
+            // What's not sent belongs to the sessions, not to the account.
+            #expect(unsent.message("a") == "not sent yet")
         }
     }
 
@@ -327,6 +332,28 @@ struct AppServicesTests {
             await waitUntil { services.sessions.rows.count == 2 }
             #expect(fake.keyedRuns().contains("agents --json"))
             #expect(!fake.keyedRuns().contains("auth status --json"))
+        }
+    }
+
+    // A first check that fails doesn't hold the start up. It's tried again by itself, and until one
+    // works no run gets the key.
+    @Test func aFailedFirstCheckIsTriedAgain() async throws {
+        try await withScope { scope in
+            let fake = scope.fake
+            try Data("not an answer".utf8).write(to: URL(filePath: fake.signInFile))
+            let environment = fake.environment.merging(["ANTHROPIC_API_KEY": "sk-test"]) { $1 }
+            let clock = ManualClock()
+            let (services, _) = try scope.services(environment: environment, clock: clock)
+            await services.start()
+            #expect(services.payer == .unknown(leavesKeyOut: true))
+            await waitUntil { services.sessions.rows.count == 2 }
+            #expect(fake.keyedRuns().isEmpty)
+            try FileManager.default.removeItem(atPath: fake.signInFile)
+            #expect(
+                await waitUntil {
+                    if services.payer != .shellKey { clock.advance(by: .seconds(2)) }
+                    return services.payer == .shellKey
+                })
         }
     }
 

@@ -14,7 +14,7 @@ struct InventoryReaderTests {
         let home = try RunHome()
         defer { home.finish() }
         let reader = InventoryReader(claude: home.claude)
-        let found = await reader.read(in: home.folder.url)
+        let found = try await reader.read(in: home.folder.url)
         #expect(found == inventory)
         #expect(home.calls == [RunArgs.inventory().joined(separator: " ")])
         #expect(home.printRuns == ["stream-json 1"])
@@ -26,6 +26,6 @@ struct InventoryReaderTests {
         let initFile = home.folder.url.appending(path: "fake-mcp-init.json")
         try FileManager.default.removeItem(at: initFile)
         let reader = InventoryReader(claude: home.claude)
-        #expect(await reader.read(in: home.folder.url) == nil)
+        #expect(try await reader.read(in: home.folder.url) == nil)
     }
 }

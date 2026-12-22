@@ -111,6 +111,13 @@ package struct ClaudeRunner: Sendable {
         await account.check(base, path: path, runner: runner)
     }
 
+    // True when a run that a model answers may start now. false: which account pays isn't known,
+    // and the caller says so (ClaudeAccount.unknownText). run asks this itself. A caller that
+    // starts claude some other way asks it just before it takes the env.
+    package func mayStart() async -> Bool {
+        await account.mayStart(base, path: path, runner: runner)
+    }
+
     // On top of the env of every print run (-p). Claude Code reads each file that an @path in a
     // prompt names, anywhere on the Mac, with no tool call and without asking, and these prompts
     // can hold a review comment's or a ticket's text. The variable turns that off. It says nothing
@@ -123,11 +130,17 @@ package struct ClaudeRunner: Sendable {
     // other command can start the background service of Claude Code, which hands its own env to
     // every session, and the user's sessions keep their mentions.
     package func environment(for arguments: [String]) -> [String: String] {
-        let prints = arguments.contains { $0 == "-p" || $0 == "--print" }
-        guard prints, arguments.first != "--bg" else { return environment }
+        guard arguments.first != "--bg", Self.prints(arguments) else { return environment }
         return environment.merging(Self.printEnvironment) { _, own in own }
     }
 
+    private static func prints(_ arguments: [String]) -> Bool {
+        arguments.contains { $0 == "-p" || $0 == "--print" }
+    }
+
+    // A session (--bg) or a print run, which a model answers, starts only when mayStart says so.
+    // Else the result is notStarted with ClaudeAccount.unknownText as its stderr. The other
+    // commands, such as the session list, bill nothing and never wait for a check.
     // A cancel of the calling task stops the run. The kill signal stops the run at the timeout
     // and at a cancel: SIGKILL by default. Give terminate only for a command that a SIGKILL can
     // leave half done. A program that still runs at the end of terminateGrace then gets SIGKILL;
@@ -147,6 +160,11 @@ package struct ClaudeRunner: Sendable {
         extraEnvironment: [String: String] = [:], ownsGroup: Bool = false,
         started: (@Sendable (pid_t) -> Void)? = nil
     ) async -> ExecResult {
+        if arguments.first == "--bg" || Self.prints(arguments) {
+            guard await mayStart() else {
+                return ExecResult(.notStarted, stderr: ClaudeAccount.unknownText)
+            }
+        }
         let env = environment(for: arguments).merging(extraEnvironment) { _, extra in extra }
         let command = Command(
             path, arguments, directory: directory, environment: env, timeout: timeout,

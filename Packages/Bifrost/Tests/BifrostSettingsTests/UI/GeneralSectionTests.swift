@@ -328,12 +328,18 @@ struct GeneralSectionTests {
         #expect(GeneralSection.payerText(.plan(leavesKeyOut: false)).hint == nil)
         let plan = GeneralSection.payerText(.plan(leavesKeyOut: true))
         #expect(plan.text == "Your plan")
-        #expect(plan.hint?.contains("nothing is billed to it") == true)
+        // What the background service has isn't known, so the hint says how to clear it.
+        #expect(plan.hint?.contains("claude daemon stop --any --keep-workers") == true)
+        #expect(plan.hint?.contains("nothing is billed") == false)
         let key = GeneralSection.payerText(.shellKey)
         #expect(key.text == "The API key in your shell")
         #expect(key.hint?.contains("billed to this key") == true)
         p.model.links.payer = { .plan(leavesKeyOut: true) }
         #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
+        #expect(GeneralSection.checksAgain(.unknown(leavesKeyOut: true)))
+        #expect(GeneralSection.checksAgain(.nobody))
+        #expect(!GeneralSection.checksAgain(.plan(leavesKeyOut: true)))
+        #expect(!GeneralSection.checksAgain(.shellKey))
     }
 
     // The last line of General is the version of the app, or "Bifrost" with no version. The

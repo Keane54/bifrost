@@ -61,6 +61,16 @@ struct ChildEnvironmentTests {
             ])
     }
 
+    // The token of a plan has the prefix of the session variables, but it's the user's sign-in and
+    // says nothing about a session.
+    @Test("the child environment keeps the token of a plan")
+    func keepsThePlansToken() {
+        let env = source.merging(["CLAUDE_CODE_OAUTH_TOKEN": "t"]) { $1 }
+        for pty in [true, false] {
+            #expect(ChildEnvironment.make(from: env, pty: pty)["CLAUDE_CODE_OAUTH_TOKEN"] == "t")
+        }
+    }
+
     @Test("a PTY child gets TERM and COLORTERM")
     func pty() {
         let env = ChildEnvironment.make(from: source, pty: true)

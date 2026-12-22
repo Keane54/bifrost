@@ -108,7 +108,18 @@ package struct GeneralSection: View {
         }
     }
 
-    // Who pays, and the hint under it.
+    package static let checkAgainText = "Check again"
+
+    // True when the user can do something about the answer, so the row has Check again.
+    package static func checksAgain(_ payer: AccountPayer?) -> Bool {
+        switch payer {
+        case .nobody, .unknown: true
+        case nil, .plan, .shellKey, .other: false
+        }
+    }
+
+    // Who pays, and the hint under it. What the background service got when it started can't be
+    // read, so the hint for a plan never promises that nothing goes to the key.
     package static func payerText(_ payer: AccountPayer?) -> (text: String, hint: String?) {
         switch payer {
         case nil: ("Not checked yet", nil)
@@ -117,7 +128,11 @@ package struct GeneralSection: View {
             (
                 "Your plan",
                 "There's an API key in your shell too. Bifrost leaves it out of everything it "
-                    + "runs, so nothing is billed to it. Terminals you open keep it."
+                    + "starts, and terminals you open keep it. The agent's background service can "
+                    + "still have it, if it started before you signed in or from a terminal, and "
+                    + "new sessions could then be billed to it. To clear that, run claude daemon "
+                    + "stop --any --keep-workers in a terminal and start a new session in Bifrost "
+                    + "within a minute, or the sessions that are running stop too."
             )
         case .shellKey:
             (
@@ -134,18 +149,20 @@ package struct GeneralSection: View {
         case .nobody:
             (
                 "Nobody yet",
-                "The agent isn't signed in. Sign in from a terminal, then reopen Settings."
+                "The agent isn't signed in. Sign in from a terminal, then check again."
             )
         case .unknown(false):
             (
                 "Not known",
-                "Bifrost couldn't check how the agent signs in. Reopen Settings to try again."
+                "Bifrost couldn't tell how the agent signs in. Run claude auth status in a "
+                    + "terminal to see why."
             )
         case .unknown(true):
             (
                 "Not known",
-                "Bifrost couldn't check how the agent signs in, so it leaves the API key in your "
-                    + "shell out of everything it runs. Reopen Settings to try again."
+                "Bifrost couldn't tell how the agent signs in, so it leaves the API key in your "
+                    + "shell out of everything it starts. Run claude auth status in a terminal to "
+                    + "see why."
             )
         }
     }
@@ -360,9 +377,14 @@ package struct GeneralSection: View {
                 RowNoteView(model: model, text: model.links.accountUsageProblem()?.message) {}
             }
         case .payer:
-            let payer = Self.payerText(model.links.payer())
-            SettingRow(model: model, row: id, label: label, hint: payer.hint) {
-                Text(payer.text).textSelection(.enabled)
+            let payer = model.links.payer()
+            let shown = Self.payerText(payer)
+            SettingRow(model: model, row: id, label: label, hint: shown.hint) {
+                Text(shown.text).textSelection(.enabled)
+                if Self.checksAgain(payer) {
+                    Button(Self.checkAgainText) { model.links.readPayer() }
+                        .buttonStyle(DialogButtonStyle(style: PanelStyle(model)))
+                }
             }
         case .rowFlash, .notifications, .redBoxSound, .animatedBackground:
             if let setting = Self.checkSetting(row) {

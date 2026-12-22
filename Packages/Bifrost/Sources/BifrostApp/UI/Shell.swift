@@ -1310,6 +1310,7 @@ public final class Shell {
             loginItemProblem: { [weak services] in services?.loginItemProblem },
             accountUsageProblem: { [weak services] in services?.poller?.problem },
             payer: { [weak services] in services?.payer },
+            readPayer: { [weak services] in services?.readPayerAgain() },
             openLoginItems: { SystemLoginItem.openSystemSettings() },
             onPanelOpen: { [weak services] in
                 services?.readLoginItemAgain()

@@ -87,11 +87,18 @@ package enum ClaudeOutput {
     // The refusal of a failed claude command. A raw text of claude gets the lead sentence of
     // claudeReported, so the user knows that the text comes from Claude Code. An exit code with
     // no text gives claudeExited, with no command line. A command that the runner ended gives
-    // the plain text of claudeFailed.
+    // the plain text of claudeFailed. One that Bifrost held back gives accountUnknown.
     package static func claudeFailure(_ result: ExecResult) -> ActionRefusal {
+        if isAccountUnknown(result) { return .accountUnknown }
         guard case .exited(let code) = result.end else { return .claudeFailed }
         let raw = rawText(result)
         return raw.isEmpty ? .claudeExited(code: code) : .claudeReported(raw)
+    }
+
+    // True when Bifrost didn't start the command, as it doesn't know which account would pay
+    // (ClaudeRunner.run).
+    package static func isAccountUnknown(_ result: ExecResult) -> Bool {
+        result.end == .notStarted && result.stderr == ClaudeAccount.unknownText
     }
 
     // The raw text of a failed command: the stderr, else the stdout, cut to maxFailure, or "" when

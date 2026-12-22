@@ -159,8 +159,30 @@ struct SessionActionsTests {
         await c.waitForSleepers(1)
         await c.deps.show(home.agents)
         #expect(await c.result(of: job) == .success(.created(sessionId: newId)))
-        #expect(home.calls.count == 2)
-        #expect(home.text("claude-key-calls.log") == (plan ? nil : home.calls[1] + "\n"))
+        // With only the key, the account is checked once more just before the start.
+        #expect(home.calls.count == (plan ? 2 : 3))
+        #expect(home.text("claude-key-calls.log") == (plan ? nil : home.calls[2] + "\n"))
+    }
+
+    // With a key and an account that can't be checked, a new session doesn't start, and the reason
+    // says why. The next try checks again.
+    @Test func aNewSessionSaysWhenTheAccountIsntKnown() async throws {
+        let home = try FakeClaudeHome()
+        defer { home.remove() }
+        let folder = try home.makeFolder("alpha")
+        try home.write("fake-auth.json", "not an answer")
+        let claude = home.runner(more: ["ANTHROPIC_API_KEY": "sk-test"])
+        let c = await CommandHarness(claude: { _ in claude })
+        let refused = c.start(.create(try newSession(cwd: folder)))
+        #expect(await c.result(of: refused) == .failure(.accountUnknown))
+        #expect(home.calls == ["auth status --json"])
+        #expect(ActionRefusal.accountUnknown.message.contains("Try again"))
+        try home.write("fake-auth.json", #"{"loggedIn":false,"authMethod":"none"}"#)
+        let job = c.start(.create(try newSession(cwd: folder)))
+        await c.waitForSleepers(1)
+        await c.deps.show(home.agents)
+        #expect(await c.result(of: job) == .success(.created(sessionId: newId)))
+        #expect(home.text("claude-key-calls.log") == home.calls[2] + "\n")
     }
 
     // A session that the fake started stops with its short ID, and its process ends.

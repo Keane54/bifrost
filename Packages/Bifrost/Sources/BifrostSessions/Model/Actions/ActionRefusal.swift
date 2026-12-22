@@ -30,6 +30,8 @@ package enum ActionRefusal: Error, Sendable, Hashable {
     // cancel), or the command did not start. That text can hold the raw arguments, so the user
     // gets a plain text.
     case claudeFailed
+    // Bifrost didn't start the claude command, as it doesn't know which account would pay.
+    case accountUnknown
     // Bifrost found no claude command in the login environment.
     case claudeNotFound
 
@@ -122,6 +124,7 @@ package enum ActionRefusal: Error, Sendable, Hashable {
         case .claudeExited(let code):
             "Claude Code stopped before it finished (code \(code)). Try again in a moment."
         case .claudeFailed: "A Claude Code command failed. Try again in a moment."
+        case .accountUnknown: ClaudeAccount.unknownText
         case .claudeNotFound:
             "Bifrost can't find Claude Code. Check that the claude command works in a terminal."
         case .startGaveNoId: "Claude Code didn't give the new session an ID. Try again in a moment."

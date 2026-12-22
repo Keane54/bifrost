@@ -797,6 +797,27 @@ struct PRSessionsTests {
         await f.end()
     }
 
+    // While it isn't known which account pays, a round starts nothing and says so. A session that
+    // would have resumed stays, as only the account is in the way.
+    @Test func anUnknownAccountStartsNothingAndKeepsTheSession() async throws {
+        let f = try await SessionsFixture()
+        await f.startParked()
+        let turn = f.turn()
+        await f.keep(rounds: 2, profile: f.profile(turn))
+        let held = ExecResult(.notStarted, stderr: ClaudeAccount.unknownText)
+        f.answer(resume: held, start: held)
+        #expect(await f.failure(f.begin(turn)) == .accountUnknown)
+        #expect(f.bgRuns == [["--bg", "--resume", F.requestID, turn.prompt]])
+        #expect(f.deps.calls.claudeRuns == f.bgRuns)
+        #expect(f.ref?.sessionID == f.requestID)
+        await #expect(throws: RoundFailure.accountUnknown) {
+            try await f.sessions.start(
+                try ReviewData.pr("Owner-A/Repo-A#9"), .review,
+                args: ["--bg", "--name", "bifrost-test-y", "p"], in: f.input)
+        }
+        await f.end()
+    }
+
     // A resume that fails starts a new session, after the old one goes.
     @Test func aResumeThatFailsStartsAFreshSession() async throws {
         let f = try await SessionsFixture()

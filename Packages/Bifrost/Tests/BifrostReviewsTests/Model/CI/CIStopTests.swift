@@ -65,6 +65,7 @@ struct CIStopTests {
                 .session(.prepareFailed),
                 "Bifrost couldn't get Claude started on the failed checks." + s
             ),
+            (.session(.accountUnknown), RoundFailure.accountUnknown.message + s),
             (
                 .session(.notSaved),
                 "Bifrost couldn't get Claude started on the failed checks." + s

@@ -57,8 +57,8 @@ Then the window appears. `start()` waits for that same import, then does the res
    `usage-alerts.json` opens and the usage notification starts to follow the usage values, and
    the account usage poller starts when Account usage from Anthropic is on.
 2. Find claude and the base environment of each claude run. With an API key in that environment, it
-   also checks which account pays before anything runs ("Which account pays" in
-   [process.md](process.md)).
+   also checks which account pays before anything runs. A check that fails doesn't hold the start
+   up, and is tried again on its own ("Which account pays" in [process.md](process.md)).
 3. If there's no claude, the list shows "claude not found" and nothing more starts for now. Try
    again in Settings or in the Setup dialog looks for it once more, and the start goes on from here
    when it's there.
