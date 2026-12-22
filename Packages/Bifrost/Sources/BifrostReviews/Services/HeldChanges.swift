@@ -191,11 +191,6 @@ package struct HeldChanges: Sendable {
         await drop(pr) { !keeping.contains($0.commit) }
     }
 
-    // Drop every held ref of the PR.
-    @concurrent package func dropAll(_ pr: PRKey) async {
-        await drop(pr) { _ in true }
-    }
-
     // Drop the held refs of just these commits of the PR, so a round that holds new changes at the
     // same time keeps its own.
     @concurrent package func drop(_ commits: Set<CommitID>, of pr: PRKey) async {

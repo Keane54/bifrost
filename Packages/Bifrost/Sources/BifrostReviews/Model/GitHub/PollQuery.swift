@@ -3,7 +3,8 @@
 
 package enum PollQuery {
     package static let name = "poll"
-    package static let toReviewSearch = "is:pr is:open review-requested:@me archived:false"
+    package static let toReviewSearch =
+        "is:pr is:open review-requested:@me -author:@me archived:false"
     package static let mineSearch = "is:pr is:open author:@me archived:false"
     // Someone else's PRs that you've reviewed, open and closed, newest update first. GitHub drops
     // a PR from the review-requested search once you review it, and these keep it in sight.

@@ -1846,23 +1846,33 @@ extension CIRoundTests.Writes {
         await f.end()
     }
 
-    // The PR closed and the fix never reached its branch: the fix is dropped, with one line in the
-    // Event log. A branch that's gone from GitHub by then ends it the same way.
-    @Test(arguments: [false, true])
-    func aPostingFixOfAClosedPRIsDropped(_ branchGone: Bool) async throws {
+    // The PR closed and the fix never reached its branch: the fix is kept as out of date, as the PR
+    // can open again, and the failure is free for a round then. After a merge the fix is dropped.
+    // Either way there's one line in the Event log, and a branch that's gone from GitHub by then
+    // ends it the same way.
+    @Test(arguments: [false, true], ["CLOSED", "MERGED"])
+    func aPostingFixOfAClosedPRIsKept(_ branchGone: Bool, _ now: String) async throws {
         let f = try await CIFixture()
-        _ = try await f.postingFix(pushed: false)
+        let fix = try await f.postingFix(pushed: false)
         f.github.answers[HeadQueries.name] = .success(
             CIFixture.headRead(
-                head: f.head, base: f.base, jobs: [CIFixture.test], state: "CLOSED"))
+                head: f.head, base: f.base, jobs: [CIFixture.test], state: now))
         if branchGone {
             try await f.repos.setup(["update-ref", "-d", "refs/heads/feat"], in: f.bare)
         }
         await f.restart()
         await ended(f.rounds.queue.task(of: f.pr))
-        let why: CIDropped = branchGone ? .branchGone : .closed
-        #expect(f.events.values == [why.eventLine(for: f.pr)])
-        #expect(f.held == nil && f.mark?.fixes == 1 && f.mark?.question == nil)
+        if now == "CLOSED" {
+            #expect(
+                f.events.values
+                    == ["Reviews: Owner-A/Repo-A#7 was closed, so Bifrost kept its CI fix."])
+            #expect(f.heldChange?.commit == fix && f.held?.outOfDate == true)
+            #expect(try await f.heldRefs() == 1)
+        } else {
+            let why: CIDropped = branchGone ? .branchGone : .merged
+            #expect(f.events.values == [why.eventLine(for: f.pr)] && f.held == nil)
+        }
+        #expect(f.mark?.fixes == 1 && f.mark?.question == nil && f.mark?.handled == [])
         #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
         #expect(await f.worktreeHead() == f.head)
         await f.end()
@@ -2566,17 +2576,60 @@ extension CIRoundTests.Held {
         await f.end()
     }
 
-    // A PR that closed, or a setting you turned off, drops the fix as it always has, and now one
-    // line in the Event log says so.
-    @Test(arguments: [CIDropped.closed, .turnedOff])
+    // GitHub shows the PR merged or closed while Bifrost reads it for the finished fix, and a poll
+    // that no longer lists it comes in the same moment. The round isn't cut off, so its commit
+    // never stays in the copy as if a person had made it. A merge takes the copy at the next poll,
+    // and a closed PR keeps the fix as out of date. When it opens again with that failure, it gets
+    // a round.
+    @Test(arguments: ["MERGED", "CLOSED"])
+    func aPollInTheLastReadDoesntCutTheRoundOff(_ now: String) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        f.github.answers[HeadQueries.name] = .success(
+            CIFixture.headRead(
+                head: f.head, base: f.base, jobs: [CIFixture.test], state: now))
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(now))
+        var polled = false
+        f.github.onRead = { name in
+            guard name == HeadQueries.name, !polled else { return }
+            polled = true
+            f.rounds.afterPoll(Rows.answer(mine: []))
+            await f.rounds.drops[f.pr]?.value
+        }
+        try f.fix()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        f.github.onRead = nil
+        try #require(polled)
+        #expect(try await f.branch() == f.head && f.store.state.prs[f.pr]?.round == nil)
+        #expect(await f.worktreeHead() == f.head)
+        f.rounds.afterPoll(Rows.answer(mine: []))
+        await f.rounds.drops[f.pr]?.value
+        if now == "MERGED" {
+            #expect(!FileManager.default.fileExists(atPath: f.worktree))
+            #expect(f.held == nil && f.mark == nil)
+        } else {
+            #expect(f.held?.outOfDate == true && f.mark?.fixes == 1)
+            #expect(FileManager.default.fileExists(atPath: f.worktree))
+            try f.github(head: f.head)
+            _ = try f.pollNow()
+        }
+        #expect(!f.events.values.contains { $0.contains("aren't on GitHub") })
+        await f.end()
+    }
+
+    // A PR that merged, or a setting you turned off, drops the fix as it always has, and one line
+    // in the Event log says so.
+    @Test(arguments: [CIDropped.merged, .turnedOff])
     func aDroppedFixLeavesALine(_ why: CIDropped) async throws {
         let f = try await CIFixture()
         let round = try f.pollNow()
         await f.sessionWorks()
-        if why == .closed {
+        if why == .merged {
             f.github.answers[HeadQueries.name] = .success(
                 CIFixture.headRead(
-                    head: f.head, base: f.base, jobs: [CIFixture.test], state: "CLOSED"))
+                    head: f.head, base: f.base, jobs: [CIFixture.test], state: "MERGED"))
         } else {
             f.rounds.apply(ReviewsConfig(fixCI: false))
         }

@@ -168,17 +168,6 @@ struct HeldChangesTests {
         #expect(try await refs(f) == (other + [held(made[0].commit)]).sorted())
     }
 
-    // Drop all takes every held ref of PR 7 and leaves PR 70's, and a moved ref, alone.
-    @Test func dropAllDeletesEveryHeldRefOfThePR() async throws {
-        let f = try await threeChanges()
-        defer { f.remove() }
-        let made = try await snapshot(f, try twoPlans())
-        let other = try await otherRefs(f, made[1].commit)
-        await HeldChanges(git: f.git).dropAll(f.pr)
-        #expect(try await refs(f) == other.sorted())
-        #expect(await HeldChanges(git: f.git).find(made[0].commit, pr: f.pr) == .gone)
-    }
-
     // A patch is git's text as it is, whatever its size up to git's own limit, so one over the
     // 200,000 bytes the card used to cap it at still reads, and a commit that isn't there is
     // missing.

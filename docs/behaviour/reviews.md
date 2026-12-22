@@ -485,14 +485,14 @@ out of scope, so a test can name the writes it checks.
 
 Each poll asks GitHub for everything in one call, a single GraphQL query (`PollQuery`) that `gh`
 sends through the same read path as every other read. The query has four searches, written as
-variables so nothing changes the query text: the open pull requests that ask for your review
-(`is:pr is:open review-requested:@me archived:false`), the open ones you wrote (`is:pr is:open
-author:@me archived:false`), and for Reviewed and Closed the open and the closed PRs of other
-people that you've reviewed (`is:pr is:open reviewed-by:@me -author:@me archived:false
-sort:updated-desc`, and the same with `is:closed`). The answer comes back as a `PollAnswer`, which
-`GitHubClient.poll` reads off the main thread, so a busy account never stalls the app. The two
-searches for the PRs you've reviewed add about two points of GitHub's GraphQL rate limit to each
-poll.
+variables so nothing changes the query text: the open pull requests that ask for your review (`is:pr
+is:open review-requested:@me -author:@me archived:false`, so one of your own that a team of yours is
+asked to review is only in My PRs), the open ones you wrote (`is:pr is:open author:@me
+archived:false`), and for Reviewed and Closed the open and the closed PRs of other people that
+you've reviewed (`is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc`, and
+the same with `is:closed`). The answer comes back as a `PollAnswer`, which `GitHubClient.poll` reads
+off the main thread, so a busy account never stalls the app. The two searches for the PRs you've
+reviewed add about two points of GitHub's GraphQL rate limit to each poll.
 
 A search gives at most 50 PRs, and each list inside a PR has a limit too. When GitHub has more, the
 list is marked cut, so the rows know that a missing PR may only be on the next page. A list that
@@ -1883,8 +1883,9 @@ the Event log names them.
 
 Nothing goes while a session is in use, whatever GitHub says, and Bifrost looks again at the next
 read. A merge or a close does stop the PR's running or queued round, with nothing more posted. A PR
-that's open or not found keeps its round. If you made a commit in the copy while that round ran, the
-copy stays as it is.
+that's open or not found keeps its round, and so does a CI round that has just finished its fix.
+That one reads the PR itself before it pushes, then keeps the fix after a close or drops it after a
+merge (see "CI"). If you made a commit in the copy while that round ran, the copy stays as it is.
 
 Each deletion gets one line in the Event log, with the proposals that went: "Reviews: owner/repo#7
 was merged, so Bifrost deleted its copy and 2 proposals." There's no line when there was neither a
@@ -2713,7 +2714,8 @@ asks whether one of the jobs the round took still fails (`CIRule.need`):
 | One of those jobs still fails, whatever the others do | It goes, or waits, by the rule above |
 | The head passed, even with the old failure still listed, or the PR has a newer commit | Nothing is pushed. The fix is kept as a held change that's out of date from the start, with one line in the Event log and no notification |
 | CI is running again, only another job fails, a job of the same name failed again in a new attempt, there are no checks, or Bifrost can't read them or gets no answer | It waits as a held change you can still apply, and its card says which of these it was |
-| The PR isn't open or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
+| The PR was closed without a merge | Nothing is pushed. The fix is kept as out of date, like after a pass, and it stays as long as the PR's other cards (30 days). When the PR is reopened and still fails, it gets a round as usual |
+| The PR was merged or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
 
 A kept fix counts as one of the chain's two, the same as a pushed one. When only the push finds the
 newer commit on the branch, the fix is kept in the same way. CI can still pass in the moment between
@@ -2863,7 +2865,7 @@ files, whatever "Sign commits through GitHub" says by then:
 | Isn't on the branch, and it's still needed or may be | Pushes nothing. The fix waits on a card with "Pending review - this isn't on the branch now, and Bifrost can't tell whether it was removed or never got there", with what CI does after it when that's unclear, and it joins the chain. One click on Apply sends it |
 | Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed") |
 | May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
-| Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Drops it, with one line in the Event log |
+| Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Keeps it as out of date when the PR was closed, and drops it when it was merged, with one line in the Event log |
 | Should wait on a card, but git can't read it just now | Keeps it in the CI question, which says "There's a finished fix for this, but git couldn't read it just now. Bifrost will keep trying, or you can tell it what to try next.", and it joins the chain. The next three polls do the same look again, and once git answers the fix is on its card. If it never does, the question changes to "There's a finished fix for this, but git can't read it, so Bifrost has stopped trying. Say what to try next to start another one, or fix it yourself.", with one line in the Event log, and a new commit gets its rounds as usual. A restart gives it another three polls |
 
 Bifrost can't tell a push that never arrived from a fix that arrived and was then taken off the

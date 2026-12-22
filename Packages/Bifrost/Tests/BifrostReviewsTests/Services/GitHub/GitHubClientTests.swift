@@ -21,7 +21,8 @@ struct GitHubClientTests {
         #expect(query.isRead)
         #expect(
             query.variables == [
-                "toReview": .string("is:pr is:open review-requested:@me archived:false"),
+                "toReview": .string(
+                    "is:pr is:open review-requested:@me -author:@me archived:false"),
                 "mine": .string("is:pr is:open author:@me archived:false"),
                 "reviewed": .string(
                     "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc"),
