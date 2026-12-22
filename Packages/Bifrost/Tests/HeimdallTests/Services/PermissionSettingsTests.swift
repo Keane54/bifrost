@@ -92,16 +92,17 @@ struct PermissionSettingsTests {
         }
     }
 
-    // A switch that's off keeps what its permission reached for when it's turned back on. One this
-    // Bifrost doesn't know goes back as it came, and so does a field only a later one knows inside
-    // the settings of a permission this one has.
-    @Test func aSwitchThatsOffKeepsItsSettings() async throws {
+    // A permission keeps its settings through a change to something else, and while its switch is
+    // off, for when it's turned back on. One this Bifrost doesn't know goes back as it came, and so
+    // does a field only a later one knows inside the settings of a permission this one has.
+    @Test(arguments: [true, false])
+    func anAnsweredPermissionKeepsItsSettings(on: Bool) async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let slack = #""slack-read":{"channels":["C0123ABCD"],"threads":false}"#
+        let answered = everything + [laterPermission]
         let text = record(
-            ["read-usage"],
-            removed: ["notify", "llm-jobs", "slack-read", "open-links", laterPermission],
+            on ? answered : ["read-usage"], removed: on ? ["read-usage"] : answered,
             settings(jobs, links, slack, later, #""notify":{"quiet":true}"#))
         try StoreText.writeGrants(["demo": text], in: folder.url)
         let store = await open(folder.url)
@@ -117,21 +118,32 @@ struct PermissionSettingsTests {
     // MARK: What takes them
 
     // An update that no longer asks for a permission takes its settings with the grant, known or
-    // not, the picks for its jobs among them.
-    @Test func anUpdateThatDropsAPermissionTakesItsSettings() async throws {
+    // not, the picks for its jobs among them. One that's off goes the same way when this Bifrost
+    // doesn't know it, while one it knows stays off and keeps its settings, as nothing is given
+    // back until the user turns it on again.
+    @Test(arguments: [true, false])
+    func anUpdateThatDropsAPermissionTakesItsSettings(on: Bool) async throws {
         let rig = try CoreRig()
         defer { rig.remove() }
         await rig.core.waitForOpen()
         let support = CoreRig.support(of: rig.folder)
         try StoreText.writeGrants(
-            ["demo": record(everything + [laterPermission], settings(jobs, links, slack, later))],
-            in: support)
+            [
+                "demo": on
+                    ? record(everything + [laterPermission], settings(jobs, links, slack, later))
+                    : record(
+                        ["notify"], removed: ["slack-read", laterPermission],
+                        settings(slack, later))
+            ], in: support)
         let demo = try entry(["notify"])
         let core = await launch(rig, demo)
         defer { core.stopAll() }
         core.allow(demo)
         await core.waitForWrites()
-        #expect(try written(support) == StoreText.json(record(["notify"], settings())))
+        let left = on
+            ? record(["notify"], settings())
+            : record(["notify"], removed: ["slack-read"], settings(slack))
+        #expect(try written(support) == StoreText.json(left))
     }
 
     enum Lost: CaseIterable { case withdrawn, dropped }
