@@ -171,18 +171,30 @@ struct PermissionSwitchTests {
 
     // What a module's start asks says why, that nothing's given meanwhile and that Not now lasts.
     @Test func theStartsAskSaysWhy() {
-        let ending =
+        let one =
+            " It runs without it until you allow it, and Not now leaves it off. You can change "
+            + "it later in Settings > Modules."
+        let more =
             " It runs without these until you allow them, and Not now leaves them off. You can "
             + "change any of them later in Settings > Modules."
-        let new = approval([asked(.readUsage)], kind: .newPermissions)
-        #expect(
-            ApprovalView.intro(new)
-                == "This version of Bifrost can give Ideas something it asked for before." + ending)
-        let again = approval([asked(.readUsage)], kind: .askAgain)
-        #expect(
-            ApprovalView.intro(again)
-                == "Bifrost has no saved answer for what Ideas may do." + ending)
-        for ask in [new, again] {
+        // What counts is what it lists, the unanswered ones, not all the module asks for.
+        let both = [asked(.readUsage), asked(.notify)]
+        let cases: [(Set<ModulePermission>, String)] = [
+            ([.readUsage], one), ([.readUsage, .notify], more),
+        ]
+        for (unanswered, ending) in cases {
+            let new = approval(both, kind: .newPermissions, new: unanswered)
+            #expect(
+                ApprovalView.intro(new)
+                    == "This version of Bifrost can give Ideas something it asked for before."
+                    + ending)
+            let again = approval(both, kind: .askAgain, new: unanswered)
+            #expect(
+                ApprovalView.intro(again)
+                    == "Bifrost has no saved answer for what Ideas may do." + ending)
+        }
+        for kind in [ApprovalRequest.Kind.newPermissions, .askAgain] {
+            let ask = approval([asked(.readUsage)], kind: kind)
             #expect(ApprovalView.heading(ask) == "Allow Ideas?")
             #expect(ApprovalView.buttons(ask.kind) == ("Not now", "Allow"))
             #expect(ApprovalView.rows(ask).allSatisfy { !$0.new })

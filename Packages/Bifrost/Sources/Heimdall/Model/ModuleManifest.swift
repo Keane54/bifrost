@@ -716,8 +716,9 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
         case .olderFramework:
             "This module was built for an older version of Bifrost."
         case .badPermissions:
-            "bifrost-module.json needs each permission declared, with a known id, and a reason "
-                + "of 1-200 characters. llm-jobs-auto needs llm-jobs too."
+            "bifrost-module.json needs up to 32 permissions, each declared once, with a known id, "
+                + "a reason of 1-200 characters, and optional only ever true. llm-jobs-auto needs "
+                + "llm-jobs too, and can't need it when llm-jobs is optional."
         case .unknownPermission(let id):
             "This module asks for a permission this version of Bifrost doesn't support: \(id)"
         case .badSuggests:

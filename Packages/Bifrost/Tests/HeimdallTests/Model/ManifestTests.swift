@@ -412,8 +412,10 @@ struct ManifestTests {
                 == "This module was built for an older version of Bifrost.")
         #expect(
             ManifestRefusal.badPermissions.text
-                == "bifrost-module.json needs each permission declared, with a known id, and a "
-                + "reason of 1-200 characters. llm-jobs-auto needs llm-jobs too.")
+                == "bifrost-module.json needs up to 32 permissions, each declared once, with a "
+                + "known id, a reason of 1-200 characters, and optional only ever true. "
+                + "llm-jobs-auto needs llm-jobs too, and can't need it when llm-jobs is "
+                + "optional.")
         #expect(
             ManifestRefusal.badSuggests.text
                 == "bifrost-module.json suggests only supports opus, sonnet or haiku models, with "

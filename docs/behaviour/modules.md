@@ -178,7 +178,7 @@ under Load from folder… or Install from folder…, and the install dialog show
 | Bad panels | bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 lower-case letters, digits and hyphens, and a title of 1 to 40 characters. |
 | A panel icon Bifrost doesn't have | bifrost-module.json gives a panel an icon Bifrost doesn't have. |
 | No version, or a bad one | bifrost-module.json needs a version like 1.2.0. |
-| Bad permissions or a repeated one, or a reason with a quote mark | bifrost-module.json needs each permission declared, with a known id, and a reason of 1-200 characters. llm-jobs-auto needs llm-jobs too. |
+| Bad permissions, a repeated one or more than 32, a reason with a quote mark, or an `optional` that isn't `true` | bifrost-module.json needs up to 32 permissions, each declared once, with a known id, a reason of 1-200 characters, and optional only ever true. llm-jobs-auto needs llm-jobs too, and can't need it when llm-jobs is optional. |
 | A permission this version doesn't know that isn't optional, in a folder you load in Developer mode | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
 | `hosts` on anything but `open-links`, or a list that isn't 1 to 10 good patterns, each once | bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names such as example.com or *.example.com. |
@@ -662,19 +662,24 @@ The file looks like this, with every key optional apart from `version`:
            "llm.job": {"text": "A sample answer.", "json": {"items": [1, 2]}}}}
 ```
 
-Each answer has exactly the keys the real call gives (see "Calls"), storage keys are ones
-`storage.set` takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16
-deep and can't be a link. The framework's `bifrost-module build` checks the file the same way and
-copies it into the folder it builds. The demo module's `demo-sample-data.json` in
-`modules/host-check` has an answer for every call, and its build puts it in `dist-demo` as
-`sample-data.json`. A file Bifrost won't use stops the module with "This module's sample data
-couldn't be read, so it didn't start." and Reload, and the row says why:
+Each answer needs every key the real call gives (see "Calls"), storage keys are ones `storage.set`
+takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16 deep and
+can't be a link. A call this version doesn't know, or a field it doesn't know in an answer, is most
+likely from a later Bifrost, so it's left out and the module runs on the rest. Each start then
+writes one line to the Event log, such as "notes: sample-data.json has answers this version doesn't
+use: calendar.upcoming, pins in sessions.list.", which names the first eight and says "and 2 more"
+for the rest. Only a key it doesn't know at the top of the file stops the module. The framework's
+`bifrost-module build` is the one that catches a typo, as it refuses any call or field its SDK
+doesn't know, and it copies the file into the folder it builds. The demo module's
+`demo-sample-data.json` in `modules/host-check` has an answer for every call, and its build puts it
+in `dist-demo` as `sample-data.json`. A file Bifrost won't use stops the module with "This module's
+sample data couldn't be read, so it didn't start." and Reload, and the row says why:
 
 | Refused | Text |
 | --- | --- |
 | No file, a link or not a plain file | This module's folder has no sample-data.json. |
 | Not JSON, too deep or too big | sample-data.json isn't valid JSON. |
-| A key Bifrost doesn't know | sample-data.json has a key Bifrost doesn't know: \<key\> |
+| A key Bifrost doesn't know at the top of the file | sample-data.json has a key Bifrost doesn't know: \<key\> |
 | A version other than 1, or an answer or storage of the wrong shape | sample-data.json has an answer that isn't the shape the real call gives: \<key\> |
 
 ## A module's panels
@@ -901,8 +906,8 @@ buttons are Not now and Allow. The intro line depends on why it shows:
 | Reload, or going back, that asks for more | \<name\> now asks for more. The new permissions are marked. | The new ones, listed first |
 | Update | You're on \<current\>. Here's what the release says is new: (then the notes, and "It asks for nothing new." or the line above) | The new ones, listed first |
 | You turn a permission back on in Settings | You turned the marked permission back on in Settings, so it needs your Allow again. | That permission |
-| A start, when Bifrost now knows a permission it asked for | This version of Bifrost can give \<name\> something it asked for before. It runs without these until you allow them, and Not now leaves them off. You can change any of them later in Settings > Modules. | Nothing, as the list is only what's unanswered |
-| A start with nothing allowed on record | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without these") | Nothing, for the same reason |
+| A start, when Bifrost now knows a permission it asked for | This version of Bifrost can give \<name\> something it asked for before. It runs without these until you allow them, and Not now leaves them off. You can change any of them later in Settings > Modules. With one permission it ends "It runs without it until you allow it, and Not now leaves it off. You can change it later in Settings > Modules." | Nothing, as the list is only what's unanswered |
+| A start with nothing allowed on record | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without") | Nothing, for the same reason |
 
 Two permissions get a line of Bifrost's own under the author's reason (user decisions, 2026-12-09
 and 2026-12-10). Under `slack-read`, when an Allow would give it to a module with no channels chosen
@@ -1069,11 +1074,14 @@ cap on every call, and the revision that brought each call, arg, code and the li
 this doc's "since" notes come from. Nobody types a revision: the generator works each one out
 against the lock as the base commit has it, so anything a module could notice that changed goes up
 by one from the base however many edits made it, and a change can't rewrite the lock to suit itself.
-It refuses a change that would break a module whatever else changes, such as a call, an arg, a
-code or a cap that goes, a cap that allows less, read the way it means it, so a lower value, a
-narrower range, a shorter time allowed or a longer wait, a rate that lets a call be made less
-often, any change to a permission's target but a higher limit, as saved grants would need a
-migration, or a new value in an enum an answer gives, and the protocol README lists every rule. A
+Once a release has shipped something, it refuses a change to it that would break a module whatever
+else changes, such as a call, an arg, a code or a cap that goes, a cap that allows less, read the
+way it means it, so a lower value, a narrower range, a shorter time allowed or a longer wait, a rate
+that lets a call be made less often, any change to a permission's target but a higher limit, as
+saved grants would need a migration, or a new value in an enum an answer gives, unless the spec says
+the enum is open. The protocol README lists every rule. What the releases shipped is in
+`modules/protocol/released/`, a file for each revision of the core and of each capability, and the
+same change to something no release has shipped only comes up for review, marked as unreleased. A
 cap whose spec marks it `reviewOnly`, as a default the user can change or something about how
 Bifrost works, such as when storage writes to disk, only gets a review, like any other change of
 policy, such as a permission's tier. Wording such as a refusal's message stays out of it, and so

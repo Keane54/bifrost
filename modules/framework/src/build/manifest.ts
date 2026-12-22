@@ -154,8 +154,9 @@ export const manifestRefusals = Object.freeze({
   newerFramework: 'This module needs a newer version of Bifrost.',
   olderFramework: 'This module was built for an older version of Bifrost.',
   badPermissions:
-    'bifrost-module.json needs each permission declared, with a known id, and a reason ' +
-    'of 1-200 characters. llm-jobs-auto needs llm-jobs too.',
+    'bifrost-module.json needs up to 32 permissions, each declared once, with a known id, ' +
+    'a reason of 1-200 characters, and optional only ever true. llm-jobs-auto needs llm-jobs ' +
+    "too, and can't need it when llm-jobs is optional.",
   unknownPermission:
     "This module asks for a permission this version of Bifrost doesn't support: {id}",
   badSuggests:
