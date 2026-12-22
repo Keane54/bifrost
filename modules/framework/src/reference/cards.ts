@@ -95,15 +95,18 @@ function targetText(target: Fields): string {
 
 // The facts of one permission in the module, as a sentence or two.
 function permissionText({ id, prop, declared, optional }: PermissionFact): string {
-  const whose = prop === undefined ? '' : ` for ${prop}`
-  if (declared === false) return `Add ${id} to bifrost-module.json${whose}.`
+  if (declared === false) {
+    const add = `dd ${id} to bifrost-module.json.`
+    return prop === undefined ? `A${add}` : `To use ${prop}, a${add}`
+  }
   if (optional === true) {
     return (
       `${id} is optional in bifrost-module.json, so the module also runs without it and has to ` +
       'handle a refusal.'
     )
   }
-  return `bifrost-module.json asks for ${id}${whose}.`
+  const why = prop === undefined ? '' : `, which ${prop} needs`
+  return `bifrost-module.json asks for ${id}${why}.`
 }
 
 // Whether every Bifrost the module runs on has the call, and the two ways in when some don't.
@@ -142,12 +145,16 @@ function moduleRows(asked: Asked, knowledge: Knowledge): Row[] {
   const { module, calls, permissions } = asked
   if (calls.length === 0 && permissions.length === 0) return []
   if (!module.available) {
-    return [['Module', `${module.reason} In a module's folder this says what's missing from it.`]]
+    // With no manifest at all, as anywhere outside a module, it says what one would add.
+    const adds = module.missing ? " In a module's folder this says what's missing from it." : ''
+    return [['Module', `${module.reason}${adds}`]]
   }
-  const said = calls.flatMap(each => {
-    const lines = availabilityText(each, { module, knowledge })
-    return calls.length === 1 ? lines : lines.map(line => `${each.operation}: ${line}`)
-  })
+  const each = calls.map(call => availabilityText(call, { module, knowledge }))
+  // Calls that all come to the same say it once.
+  const same = new Set(each.map(lines => lines.join(' '))).size === 1
+  const said = same
+    ? (each[0] ?? [])
+    : each.flatMap((lines, at) => lines.map(line => `${calls[at]?.operation}: ${line}`))
   const needed = [...new Set(permissions.map(permissionText))]
   const channels = permissions.some(({ id }) => id === 'slack-read')
   const which = channels ? ', and for which channels,' : ''

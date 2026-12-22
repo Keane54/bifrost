@@ -72,6 +72,8 @@ function look(name: string, full: boolean, knowledge: Knowledge, root: string): 
     const text = `${head}\n\n${lines(candidates, knowledge)}`
     return reply('ambiguous', 1, knowledge, { requested: name, candidates }, ascii(text))
   }
+  const on = ids.length === 0 ? group(name, knowledge) : undefined
+  if (on !== undefined) return on
   const id = ids[0] ?? runtimeEntry(name) ?? boundaryFor(name, knowledge)
   const entry = id === undefined ? undefined : entries[id]
   if (id === undefined || entry === undefined) return missing(name, knowledge)
@@ -87,6 +89,18 @@ function look(name: string, full: boolean, knowledge: Knowledge, root: string): 
     return reply(outcome, 1, knowledge, fields, refusalCard(entry))
   }
   return found(id, entry, full, knowledge, moduleIn(root))
+}
+
+// What's on an object of bifrost's, such as bifrost.slack, which has no entry of its own.
+function group(name: string, knowledge: Knowledge): Answer | undefined {
+  const on = `${name.toLowerCase()}.`
+  const ids = Object.keys(knowledge.entries).filter(id => id.toLowerCase().startsWith(on))
+  const [first] = ids
+  if (!on.startsWith('bifrost.') || first === undefined) return undefined
+  const written = first.slice(0, name.length)
+  const entries = ids.map(id => brief(id, knowledge))
+  const text = `${written} has:\n\n${lines(entries, knowledge)}`
+  return reply('listed', 0, knowledge, { group: written, entries }, ascii(text))
 }
 
 function boundaryFor(name: string, { entries }: Knowledge): string | undefined {

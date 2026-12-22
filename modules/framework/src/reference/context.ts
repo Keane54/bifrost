@@ -16,19 +16,24 @@ import type { Knowledge } from './knowledge.ts'
 
 export type Module =
   | { readonly available: true; readonly manifest: Manifest }
-  | { readonly available: false; readonly reason: string }
+  // missing when there's no manifest, rather than one that can't be read.
+  | { readonly available: false; readonly missing: boolean; readonly reason: string }
 
 // The module in the folder, if there is one. It never throws, as a lookup answers either way.
 export function moduleIn(root: string): Module {
   const name = buildDefaults.manifest
   if (!existsSync(join(root, name))) {
-    return { available: false, reason: `There's no ${name} in this folder.` }
+    return { available: false, missing: true, reason: `There's no ${name} in this folder.` }
   }
   try {
     return { available: true, manifest: readManifest(root) }
   } catch (error) {
     const known = error instanceof Error && error.name === 'ManifestError'
-    return { available: false, reason: known ? error.message : `${name} can't be read.` }
+    return {
+      available: false,
+      missing: false,
+      reason: known ? error.message : `${name} can't be read.`,
+    }
   }
 }
 

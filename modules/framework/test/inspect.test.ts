@@ -110,6 +110,8 @@ describe('aCallAnswersFourQuestionsApart', () => {
       ['bifrost.slack.history'],
     )
     assert.equal(json.calls[0].permission.declared, false)
+    const twice = ask('useStorage', folder(manifest())).text.match(/Every Bifrost/g)
+    assert.equal(twice?.length, 1)
   })
 
   test('aBlockSaysWhichPropNeedsWhat', () => {
@@ -119,6 +121,10 @@ describe('aCallAnswersFourQuestionsApart', () => {
       { id: 'open-links', prop: 'href', declared: false, grant: 'unknown' },
       { id: 'slack-read', prop: 'slack', declared: true, grant: 'unknown' },
     ])
+    // Only the prop needs it, so the card never tells an author who uses the other to add it.
+    const { text } = ask('SourceLink', folder(manifest()))
+    assert.match(text, /To use slack, add slack-read to bifrost-module\.json\./)
+    assert.doesNotMatch(text, /^(?:Module)? +Add /m)
     assert.equal(ask('DiscussButton', folder(manifest())).outcome, 'permission-missing')
   })
 })
@@ -181,7 +187,9 @@ describe('aModuleItCannotReadNeverStopsAnAnswer', () => {
       reason: /\S/,
     },
   ])('$name', ({ contents, reason }) => {
-    const { outcome, code, json } = ask('slack.history', folder(contents))
+    const { outcome, code, json, text } = ask('slack.history', folder(contents))
+    assert.match(text, /^Module +\S/m)
+    assert.doesNotMatch(text, /In a\s+module's/)
     assert.deepEqual([outcome, code], ['found', 0])
     assert.equal(json.context.available, false)
     assert.match(json.context.reason, reason)
@@ -282,6 +290,20 @@ describe('theAnswersThatSayNo', () => {
     for (const id of json.closest) assert.ok(knowledge.entries[id] !== undefined, id)
     assert.match(text, /^slack\.react isn't in SDK \S+/)
     assert.equal(ask('useSlak').json.closest[0], 'useSlack')
+  })
+
+  // bifrost.slack is there, as what its calls sit on, so it's never said to be missing.
+  test('aGroupOfCallsSaysWhatIsOnIt', () => {
+    for (const [name, on] of [
+      ['bifrost.slack', 'bifrost.slack.history'],
+      ['bifrost.storage', 'bifrost.storage.get'],
+      ['bifrost.host', 'bifrost.host.revision'],
+    ] as const) {
+      const { outcome, code, json, text } = ask(name)
+      assert.deepEqual([outcome, code, json.group], ['listed', 0, name])
+      assert.ok(json.entries.some((each: { id: string }) => each.id === on))
+      assert.match(text, new RegExp(`^${name} has:`))
+    }
   })
 
   test('ambiguousGivesTheCandidates', () => {
