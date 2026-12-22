@@ -1,5 +1,4 @@
 import AppKit
-import BifrostFoundation
 import BifrostLook
 import BifrostSessions
 import Observation
@@ -117,13 +116,11 @@ package final class FixedSessionsModel {
 
     // MARK: - New session
 
-    private var labels: LabelSet { runner()?.labels ?? .plain }
-
-    package var newSessionLabel: String { ActionID.newSession.label(labels) }
+    package var newSessionLabel: String { ActionID.newSession.label }
 
     package var newSessionTip: String {
         let state = ActionState(enabled: newSessionEnabled, reason: nil)
-        return ActionModel.buttonTip(.newSession, state, labels)
+        return ActionModel.buttonTip(.newSession, state)
     }
 
     // Off with no runner, and while a dialog shows, as the side bar's button is, so a second click

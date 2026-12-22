@@ -91,16 +91,16 @@ package enum RunPlan: Sendable, Equatable {
         case .resume: return .call(.resume, confirm: nil, after: .restartAndOpenChat)
         case .takeControl:
             return .call(
-                .takeControl, confirm: Confirm.text(.takeControl, row, ctx.labels),
+                .takeControl, confirm: Confirm.text(.takeControl, row),
                 after: .restartChat)
         // A session that does not work gets no confirmation.
         case .stop:
             return .call(
-                .stop, confirm: Confirm.text(.stop, row, ctx.labels), after: .closeWindow)
+                .stop, confirm: Confirm.text(.stop, row), after: .closeWindow)
         // The runner makes the final text after the check for unmerged work.
         case .delete:
             return .call(
-                .remove, confirm: Confirm.text(.delete(.unchecked), row, ctx.labels),
+                .remove, confirm: Confirm.text(.delete(.unchecked), row),
                 after: .closeChat)
         // New session and Resume all need no row.
         case .newSession, .resumeAll: return .none

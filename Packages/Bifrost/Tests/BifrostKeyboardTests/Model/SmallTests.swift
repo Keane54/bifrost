@@ -6,37 +6,34 @@ import Testing
 
 @testable import BifrostKeyboard
 
-private func label(_ id: String, _ labels: LabelSet) -> String {
-    keySlot(id).label(labels)
+private func label(_ id: String) -> String {
+    keySlot(id).label
 }
 
 @Suite("key labels")
 struct KeyLabelsTests {
     @Test
     func actionAndArg() {
-        #expect(label("set-priority.3:mod", .plain) == "Set priority 3")
-        #expect(label("set-priority.3:mod", .space) == "Set threat level 3")
-        #expect(label("set-priority.0:key", .plain) == "Clear the priority")
-        #expect(label("open-project:mod", .plain) == "Open project in the default app")
-        #expect(label("open-project:mod", .space) == "Open cargo hold in the default app")
-        #expect(label("select-row.4:mod", .plain) == "Select row 4")
-        #expect(label("load-layout.2:mod", .plain) == "Load layout 2")
-        #expect(label("escape:key", .plain) == "Open or close Settings, or leave the send box")
-        #expect(label("dictation:hold", .plain) == "Dictation key")
+        #expect(label("set-priority.3:mod") == "Set priority 3")
+        #expect(label("set-priority.0:key") == "Clear the priority")
+        #expect(label("open-project:mod") == "Open project in the default app")
+        #expect(label("select-row.4:mod") == "Select row 4")
+        #expect(label("load-layout.2:mod") == "Load layout 2")
+        #expect(label("escape:key") == "Open or close Settings, or leave the send box")
+        #expect(label("dictation:hold") == "Dictation key")
     }
 
     @Test("a slot label has no trailing dots")
     func noDots() {
-        #expect(label("send-message:mod", .plain) == "Send message")
-        #expect(label("stop:key", .plain) == "Stop session")
+        #expect(label("send-message:mod") == "Send message")
+        #expect(label("stop:key") == "Stop session")
     }
 
     @Test("every slot has a label")
     func eachSlot() {
         for slot in KeySlot.all {
-            #expect(!slot.label(.plain).isEmpty, "\(slot)")
-            #expect(!slot.label(.space).isEmpty, "\(slot)")
-            #expect(!slot.label(.plain).hasSuffix("..."), "\(slot)")
+            #expect(!slot.label.isEmpty, "\(slot)")
+            #expect(!slot.label.hasSuffix("..."), "\(slot)")
         }
     }
 

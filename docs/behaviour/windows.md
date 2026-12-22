@@ -144,8 +144,7 @@ has saved.
 - After a separator come New session and Resume all, the session actions that don't need a row
   (`docs/behaviour/actions.md`). Each button shows the state the action model gives it: Resume
   all is greyed out while it runs or when no parked session was running at the last close, and
-  its tooltip then gives the reason on a second line. The labels follow the label set, so with
-  the space labels they read Launch and Reactivate all. A click on a greyed-out button does
+  its tooltip then gives the reason on a second line. A click on a greyed-out button does
   nothing. While a dialog is open, both buttons are greyed out with no reason, because the
   dialog's backdrop covers only the canvas and not the side bar.
 - Below those come the minimised frames in z-order, after a second separator that only shows

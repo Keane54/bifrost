@@ -20,7 +20,6 @@ private let defaultsJSON: JSONValue = [
     "developerMode": false,
     "escalationMinutes": 10,
     "interfaceScale": 100,
-    "labels": "plain",
     "notifications": true,
     "panelTransparency": 15,
     "pollSeconds": 2,
@@ -69,7 +68,6 @@ private struct FieldKind: Sendable, CustomTestStringConvertible {
 private let fieldKinds = [
     FieldKind(key: "rowFlash", kept: false, saved: false, refused: "false"),
     FieldKind(key: "reviewsAICoAuthor", kept: true, saved: true, refused: "true"),
-    FieldKind(key: "labels", kept: "space", saved: "space", refused: "Space"),
     FieldKind(key: "reviewsReviewModel", kept: "haiku", saved: "haiku", refused: "fable"),
     FieldKind(key: "terminalApp", kept: "warp", saved: "warp", refused: "finder"),
     FieldKind(key: "projectApp", kept: .null, saved: .null, refused: 7),
@@ -131,7 +129,7 @@ struct SettingsDecodeTests {
         settings.keys = ["open:key": "K"]
         settings.dailyUpdate = .defaults
         let fields = try #require(try encoded(settings).fields, "the JSON form is an object")
-        #expect(fields.count == 35)
+        #expect(fields.count == 34)
         let data = try JSONEncoder().encode(settings)
         #expect(try JSONDecoder().decode(Settings.self, from: data).unknown.values.isEmpty)
     }
@@ -161,6 +159,23 @@ struct SettingsDecodeTests {
         #expect(savedField(decodedSettings(value), "theme") == "light")
         #expect(decodedSettings(value).pollSeconds == 5)
     }
+
+    // Bifrost had a labels setting once, "plain" or "space", and the files it saved still hold
+    // the key. It's an unknown key now, so the other settings load as they were and nothing is
+    // listed for the log.
+    @Test(arguments: ["plain", "space"])
+    func theOldLabelsKeyChangesNothing(labels: String) {
+        let old = stored([
+            "labels": .string(labels), "pollSeconds": 5, "rowFlash": false, "terminalApp": "warp",
+        ])
+        var expected = Settings()
+        expected.pollSeconds = 5
+        expected.rowFlash = false
+        expected.terminalApp = .warp
+        expected.unknown = UnknownFields(["labels": .string(labels)])
+        #expect(decodedSettings(old) == expected)
+        #expect(defaultedKeys(old) == [])
+    }
 }
 
 // The decode also gives the keys that it did not keep, so the store can log them.
@@ -168,13 +183,14 @@ struct SettingsDecodeTests {
 struct DefaultedKeyTests {
     @Test func theListHasTheKeysThatGotTheirDefaultsInSortedOrder() {
         let value = stored([
-            "pollSeconds": 4, "labels": "fancy", "snapDistance": 32, "rowFlash": "yes",
+            "pollSeconds": 4, "reviewsRequestModel": "fancy", "snapDistance": 32, "rowFlash": "yes",
             "terminalApp": .null, "projectApp": "notepad", "theme": "light", "keys": "x",
             "dailyUpdate": 7, "escalationMinutes": 2.5,
         ])
         #expect(
             defaultedKeys(value) == [
-                "escalationMinutes", "labels", "pollSeconds", "projectApp", "rowFlash",
+                "escalationMinutes", "pollSeconds", "projectApp", "reviewsRequestModel",
+                "rowFlash",
             ])
         var expected = Settings()
         expected.snapDistance = 32
@@ -205,9 +221,9 @@ struct DefaultedKeyTests {
     // A version that is not 1 gives the defaults for all fields, so each known key of the object
     // is listed. A value that is not an object has no keys.
     @Test func aBadVersionListsEachKnownKey() {
-        let later: JSONValue = ["version": 2, "labels": "space", "theme": "light"]
-        #expect(defaultedKeys(later) == ["labels", "version"])
-        #expect(defaultedKeys(["labels": "space"]) == ["labels"])
+        let later: JSONValue = ["version": 2, "terminalApp": "warp", "theme": "light"]
+        #expect(defaultedKeys(later) == ["terminalApp", "version"])
+        #expect(defaultedKeys(["terminalApp": "warp"]) == ["terminalApp"])
         let others: [JSONValue] = [.null, [], "x", 7]
         #expect(others.allSatisfy { defaultedKeys($0).isEmpty })
     }
@@ -220,7 +236,7 @@ struct DefaultedKeyTests {
         #expect(later(1e21) == 1e21)
         let none: [JSONValue] = [1, 0, -1, 1.0, "2", .null, true, [2]]
         #expect(none.allSatisfy { later($0) == nil })
-        #expect(storedSettings(["labels": "space"])?.laterVersion == nil)
+        #expect(storedSettings(["terminalApp": "warp"])?.laterVersion == nil)
     }
 }
 
@@ -346,7 +362,6 @@ struct ValidatedTests {
     // The forms that the types refuse are not in the Swift test (docs/behaviour/stores.md).
     @Test func eachBadValueIsRefusedWithItsReason() {
         #expect(reasonOf { $0.pollSeconds = 4 } == .field(.pollSeconds))
-        #expect(LabelSet(rawValue: "fancy") == nil)
         #expect(reasonOf { $0.escalationMinutes = 121 } == .field(.escalationMinutes))
         #expect(TerminalAppID(rawValue: "finder") == nil)
         #expect(reasonOf { $0.panelTransparency = 7 } == .field(.panelTransparency))
@@ -372,7 +387,6 @@ struct ValidatedTests {
             $0.accountUsage = true
             $0.animatedBackground = false
             $0.autoUpdate = false
-            $0.labels = .space
             $0.terminalApp = .warp
             $0.projectApp = .finder
             $0.setupDone = true
@@ -380,7 +394,6 @@ struct ValidatedTests {
         #expect(result.accountUsage)
         #expect(!result.animatedBackground)
         #expect(!result.autoUpdate)
-        #expect(result.labels == .space)
         #expect(result.setupDone)
         #expect(result.terminalApp == .warp)
         #expect(result.projectApp == .finder)
@@ -391,7 +404,7 @@ struct ValidatedTests {
     @Test func goodSettingsPassTheCheckWithNoChange() throws {
         #expect(try Settings().validated() == Settings())
         let stored: JSONValue = [
-            "version": 1, "labels": "space", "reviewsIgnore": [" Acme/API "],
+            "version": 1, "terminalApp": "warp", "reviewsIgnore": [" Acme/API "],
             "slashCommands": [" /review "], "terminalFont": ["family": " Menlo ", "size": 14],
         ]
         let loaded = decodedSettings(stored)
@@ -400,13 +413,13 @@ struct ValidatedTests {
 
     @Test func anEditKeepsItsValuesAndTrimsACommand() throws {
         let result = try edited {
-            $0.labels = .space
+            $0.terminalApp = .warp
             $0.escalationMinutes = 0
             $0.slashCommands = ["  /review  "]
         }
         var expected = Settings()
         expected.escalationMinutes = 0
-        expected.labels = .space
+        expected.terminalApp = .warp
         expected.slashCommands = ["/review"]
         #expect(result == expected)
     }

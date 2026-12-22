@@ -75,8 +75,8 @@ package final class NewSessionDialogModel {
         startCheck()
     }
 
-    // The title and the start button: "New session", or "Launch" with the space labels.
-    package var title: String { ActionID.newSession.label(runner?.labels ?? .plain) }
+    // The title and the start button.
+    package var title: String { ActionID.newSession.label }
 
     // The state of the worktree check box, with its reason when it is off.
     package var worktree: ActionState { NewSessionForm.worktreeState(cwd: form.cwd, check) }

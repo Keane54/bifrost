@@ -91,14 +91,15 @@ The manifest holds these keys and no others:
   Heimdall in any case, so a notification or a heading can't pass for one of Bifrost's own. Both
   checks first take out every character that draws as nothing (white space, line breaks, format
   characters such as joiners, the blank braille pattern and the Hangul fillers), so "Bifrost" with
-  one of them added is still refused, and a name, title or reason made only of them is blank. A
-  name also can't read as one of the side bar's own buttons (`BuiltInNames`, such as Overview,
-  Event log, Daily update or Settings, and New session and Resume all with their Space labels),
-  checked the same way, as a module's panel button would then have a tooltip that's exactly the
-  built-in one. Nor can one that goes on from such a name with a space and then a dash, as "Daily
-  update - Not sent yet" would read as that button's dot tooltip, while "Settings-sync" is fine. A
-  module that took one of these names before the rule came in keeps running until an update or a
-  Reload brings a new manifest, which refuses it (user decision, 2026-12-09).
+  one of them added is still refused, and a name, title or reason made only of them is blank. A name
+  also can't read as one of the side bar's own buttons (`BuiltInNames`, such as Overview, Event log,
+  Daily update or Settings), checked the same way, as a module's panel button would then have a
+  tooltip that's exactly the built-in one. Nor can one that goes on from such a name with a space
+  and then a dash, as "Daily update - Not sent yet" would read as that button's dot tooltip, while
+  "Settings-sync" is fine. The list also holds Launch and Reactivate all, which no button is called,
+  because the framework's build refuses them too. A module that took one of these names before the
+  rule came in keeps running until an update or a Reload brings a new manifest, which refuses it
+  (user decision, 2026-12-09).
 - `version`: `MAJOR.MINOR.PATCH`, each part a whole number up to 999999 with no leading zero, then
   optionally a `-` and dot-separated identifiers of letters, digits and hyphens, 40 characters in
   all and no `+` build part. An identifier can't be empty, and one made only of digits can't start

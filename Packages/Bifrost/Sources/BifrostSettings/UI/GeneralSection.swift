@@ -70,9 +70,6 @@ package struct GeneralSection: View {
     package static let openLoginItemsText = "Open System Settings"
     // The font families that the menu next to the family field offers.
     package static let fontFamilies = ["SF Mono", "Menlo", "Monaco", "Courier New"]
-    package static let labelChoices = [
-        RowChoice(LabelSet.plain, "Plain"), RowChoice(.space, "Space"),
-    ]
     package static let displayChoices = [
         RowChoice(DisplayMode.window, "Window"), RowChoice(.borderless, "Borderless"),
         RowChoice(.fullscreen, "Fullscreen"),
@@ -195,11 +192,6 @@ package struct GeneralSection: View {
     }
 
     @discardableResult
-    package func choose(labels: LabelSet) -> Task<Bool, Never> {
-        model.save(.general(.labels)) { $0.labels = labels }
-    }
-
-    @discardableResult
     package func choose(terminalApp: TerminalAppID?) -> Task<Bool, Never> {
         model.save(.general(.terminalApp)) { $0.terminalApp = terminalApp }
     }
@@ -297,12 +289,6 @@ package struct GeneralSection: View {
         let id = SettingsRowID.general(row)
         let label = row.rawValue
         switch row {
-        case .labels:
-            SettingRow(model: model, row: id, label: label) {
-                ChoiceButtons(
-                    model: model, label: label, value: settings.labels,
-                    choices: Self.labelChoices, choose: { choose(labels: $0) })
-            }
         case .terminalApp:
             SelectRow(
                 model: model, row: id, label: label, value: settings.terminalApp,

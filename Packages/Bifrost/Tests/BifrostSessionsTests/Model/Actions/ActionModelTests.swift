@@ -29,11 +29,11 @@ private func context(
     apps: [ProjectApp] = [
         ProjectApp(id: .finder, label: "Finder"), ProjectApp(id: .warp, label: "Warp"),
     ],
-    labels: LabelSet = .plain, running: Bool = false
+    running: Bool = false
 ) -> ActionContext {
     ActionContext(
-        chatOpen: chatOpen, folderShared: folderShared, apps: apps, labels: labels,
-        running: running, slashFavourites: [], slashRecent: [])
+        chatOpen: chatOpen, folderShared: folderShared, apps: apps, running: running,
+        slashFavourites: [], slashRecent: [])
 }
 
 // The reason of the action for the row, or nil when the action is on.
@@ -49,39 +49,41 @@ private let watched = RowWatch(colour: .green, order: 0)
 
 @Suite("the labels of the actions")
 struct ActionLabelTests {
-    // The plain and the space label of each action.
-    static let titles: [ActionID: (plain: String, space: String)] = [
-        .newSession: ("New session", "Launch"), .open: ("Open", "Warp to"),
-        .sendMessage: ("Send message", "Hail"), .runSlash: ("Run slash command", "Activate module"),
-        .compact: ("Compact", "Compress cargo"), .handOver: ("Hand over", "Transfer command"),
-        .interrupt: ("Interrupt", "Full stop"), .rename: ("Rename", "Set callsign"),
-        .setPriority: ("Set priority", "Set threat level"), .resume: ("Resume", "Reactivate"),
-        .resumeAll: ("Resume all", "Reactivate all"), .showInfo: ("Show Info", "Scan"),
-        .copyId: ("Copy session ID", "Copy transponder ID"),
-        .openProject: ("Open project", "Open cargo hold"),
-        .openInTerminal: ("Open in terminal", "Jump to terminal"),
-        .takeControl: ("Take control", "Commandeer"), .closeWindow: ("Close window", "Disengage"),
-        .stop: ("Stop session", "Power down"), .delete: ("Delete session", "Self-destruct"),
-        .watchAdd: ("Add to watchlist", "Track"),
-        .watchColour: ("Change colour", "Change colour"),
-        .watchRemove: ("Remove from watchlist", "Stop tracking"),
+    static let titles: [ActionID: String] = [
+        .newSession: "New session",
+        .open: "Open",
+        .sendMessage: "Send message",
+        .runSlash: "Run slash command",
+        .compact: "Compact",
+        .handOver: "Hand over",
+        .interrupt: "Interrupt",
+        .rename: "Rename",
+        .setPriority: "Set priority",
+        .resume: "Resume",
+        .resumeAll: "Resume all",
+        .showInfo: "Show Info",
+        .copyId: "Copy session ID",
+        .openProject: "Open project",
+        .openInTerminal: "Open in terminal",
+        .takeControl: "Take control",
+        .closeWindow: "Close window",
+        .stop: "Stop session",
+        .delete: "Delete session",
+        .watchAdd: "Add to watchlist",
+        .watchColour: "Change colour",
+        .watchRemove: "Remove from watchlist",
     ]
 
     @Test(arguments: ActionID.allCases)
-    func eachActionHasAPlainAndASpaceTitle(id: ActionID) throws {
-        let titles = try #require(Self.titles[id])
-        #expect(id.title(.plain) == titles.plain)
-        #expect(id.title(.space) == titles.space)
+    func eachActionHasItsTitle(id: ActionID) {
+        #expect(id.title == Self.titles[id])
     }
 
     // An action that asks for more input gets three full stops in its label.
     @Test(arguments: ActionID.allCases)
     func onlyAnActionThatAsksForMoreGetsThreeFullStops(id: ActionID) {
         let asks: Set<ActionID> = [.sendMessage, .rename, .stop, .delete]
-        for labels in LabelSet.allCases {
-            let dots = asks.contains(id) ? "..." : ""
-            #expect(id.label(labels) == id.title(labels) + dots)
-        }
+        #expect(id.label == id.title + (asks.contains(id) ? "..." : ""))
     }
 
     @Test func theIdsAreTheTextsOfTheStoredForm() {
@@ -96,17 +98,15 @@ struct ActionLabelTests {
     // second line.
     @Test func theTipIsTheTitleAndTheReasonOfAnActionThatIsOff() {
         let on = ActionModel.state(.stop, owned, context())
-        #expect(ActionModel.buttonTip(.stop, on, .plain) == "Stop session")
+        #expect(ActionModel.buttonTip(.stop, on) == "Stop session")
         let off = ActionModel.state(.stop, parked, context())
-        #expect(
-            ActionModel.buttonTip(.stop, off, .plain) == "Stop session\n\(ActionReasons.noProcess)")
-        let space = ActionModel.state(.open, parked, context())
-        #expect(ActionModel.buttonTip(.open, space, .space) == "Warp to\n\(ActionReasons.parked)")
+        #expect(ActionModel.buttonTip(.stop, off) == "Stop session\n\(ActionReasons.noProcess)")
+        let open = ActionModel.state(.open, parked, context())
+        #expect(ActionModel.buttonTip(.open, open) == "Open\n\(ActionReasons.parked)")
         let idle = row(state: .working)
         let compact = ActionModel.state(.compact, idle, context())
         #expect(
-            ActionModel.buttonTip(.compact, compact, .space) == "Compress cargo\n"
-                + "Wait until the session is idle.")
+            ActionModel.buttonTip(.compact, compact) == "Compact\nWait until the session is idle.")
     }
 }
 
@@ -368,7 +368,7 @@ struct ActionStateTests {
 @Suite("the actions with no row")
 struct GlobalActionTests {
     private func global(resumable: Int = 2, running: Bool = false) -> GlobalContext {
-        GlobalContext(resumable: resumable, resumeAllRunning: running, labels: .plain)
+        GlobalContext(resumable: resumable, resumeAllRunning: running)
     }
 
     @Test func newSessionIsAlwaysOn() {

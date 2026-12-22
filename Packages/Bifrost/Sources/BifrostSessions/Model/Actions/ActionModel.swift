@@ -1,7 +1,6 @@
 // The action model (docs/behaviour/actions.md, "Which actions are on"): which session action is
 // on for a row, and the reason when it is off. The buttons, the menus and the keys show the
 // state that it gives. The session commands check their own rules again when they run.
-import BifrostFoundation
 
 // The session actions. The raw value is the stored form of the ID.
 package enum ActionID: String, Sendable, CaseIterable {
@@ -28,43 +27,38 @@ package enum ActionID: String, Sendable, CaseIterable {
 
     // The label of a button or a menu item. An action that asks for more input (a text, a name
     // or a confirmation) gets three full stops after its title.
-    package func label(_ labels: LabelSet) -> String {
+    package var label: String {
         switch self {
-        case .sendMessage, .rename, .stop, .delete: title(labels) + "..."
-        default: title(labels)
+        case .sendMessage, .rename, .stop, .delete: title + "..."
+        default: title
         }
     }
 
-    // The plain or the space title, with no three full stops. A tooltip shows it.
-    package func title(_ labels: LabelSet) -> String {
-        let (plain, space) = titles
-        return labels == .plain ? plain : space
-    }
-
-    private var titles: (plain: String, space: String) {
+    // The title, with no three full stops. A tooltip shows it.
+    package var title: String {
         switch self {
-        case .newSession: ("New session", "Launch")
-        case .open: ("Open", "Warp to")
-        case .sendMessage: ("Send message", "Hail")
-        case .runSlash: ("Run slash command", "Activate module")
-        case .compact: ("Compact", "Compress cargo")
-        case .handOver: ("Hand over", "Transfer command")
-        case .interrupt: ("Interrupt", "Full stop")
-        case .rename: ("Rename", "Set callsign")
-        case .setPriority: ("Set priority", "Set threat level")
-        case .resume: ("Resume", "Reactivate")
-        case .resumeAll: ("Resume all", "Reactivate all")
-        case .showInfo: ("Show Info", "Scan")
-        case .copyId: ("Copy session ID", "Copy transponder ID")
-        case .openProject: ("Open project", "Open cargo hold")
-        case .openInTerminal: ("Open in terminal", "Jump to terminal")
-        case .takeControl: ("Take control", "Commandeer")
-        case .closeWindow: ("Close window", "Disengage")
-        case .stop: ("Stop session", "Power down")
-        case .delete: ("Delete session", "Self-destruct")
-        case .watchAdd: ("Add to watchlist", "Track")
-        case .watchColour: ("Change colour", "Change colour")
-        case .watchRemove: ("Remove from watchlist", "Stop tracking")
+        case .newSession: "New session"
+        case .open: "Open"
+        case .sendMessage: "Send message"
+        case .runSlash: "Run slash command"
+        case .compact: "Compact"
+        case .handOver: "Hand over"
+        case .interrupt: "Interrupt"
+        case .rename: "Rename"
+        case .setPriority: "Set priority"
+        case .resume: "Resume"
+        case .resumeAll: "Resume all"
+        case .showInfo: "Show Info"
+        case .copyId: "Copy session ID"
+        case .openProject: "Open project"
+        case .openInTerminal: "Open in terminal"
+        case .takeControl: "Take control"
+        case .closeWindow: "Close window"
+        case .stop: "Stop session"
+        case .delete: "Delete session"
+        case .watchAdd: "Add to watchlist"
+        case .watchColour: "Change colour"
+        case .watchRemove: "Remove from watchlist"
         }
     }
 
@@ -94,20 +88,18 @@ package struct ActionContext: Sendable, Equatable {
     package var folderShared: Bool
     // The installed apps of Open project.
     package var apps: [ProjectApp]
-    package var labels: LabelSet
     // True while another action runs on the session.
     package var running: Bool
     package var slashFavourites: [String]
     package var slashRecent: [String]
 
     package init(
-        chatOpen: Bool, folderShared: Bool, apps: [ProjectApp], labels: LabelSet, running: Bool,
+        chatOpen: Bool, folderShared: Bool, apps: [ProjectApp], running: Bool,
         slashFavourites: [String], slashRecent: [String]
     ) {
         self.chatOpen = chatOpen
         self.folderShared = folderShared
         self.apps = apps
-        self.labels = labels
         self.running = running
         self.slashFavourites = slashFavourites
         self.slashRecent = slashRecent
@@ -149,12 +141,10 @@ package struct GlobalContext: Sendable, Equatable {
     // The number of parked rows that Resume all resumes.
     package var resumable: Int
     package var resumeAllRunning: Bool
-    package var labels: LabelSet
 
-    package init(resumable: Int, resumeAllRunning: Bool, labels: LabelSet) {
+    package init(resumable: Int, resumeAllRunning: Bool) {
         self.resumable = resumable
         self.resumeAllRunning = resumeAllRunning
-        self.labels = labels
     }
 }
 
@@ -199,12 +189,9 @@ package enum ActionModel {
 
     // The tooltip of a button or a menu item: the title, and for an action that is off, the
     // reason on a second line.
-    package static func buttonTip(_ id: ActionID, _ state: ActionState, _ labels: LabelSet)
-        -> String
-    {
-        let title = id.title(labels)
-        guard !state.enabled, let reason = state.reason else { return title }
-        return "\(title)\n\(reason)"
+    package static func buttonTip(_ id: ActionID, _ state: ActionState) -> String {
+        guard !state.enabled, let reason = state.reason else { return id.title }
+        return "\(id.title)\n\(reason)"
     }
 
     // The buttons of the Selected Item panel. Open shows only while the chat window is closed.

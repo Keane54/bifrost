@@ -44,13 +44,13 @@ package enum RecordRefusal: Error, Sendable, Equatable {
     // The key map refuses the key for the slot.
     case binding(BindingRefusal)
 
-    // A conflict names the action of the other slot in the label set of the user.
-    package func message(labels: LabelSet) -> String {
+    // A conflict names the action of the other slot.
+    package var message: String {
         switch self {
         case .cannotRead: "Bifrost can't use this key. Try another one."
         case .typesCharacter: "That key types a character. Try another one."
         case .space: "The space bar can't be a shortcut. Try another one."
-        case .binding(let refusal): refusal.message(labels: labels)
+        case .binding(let refusal): refusal.message
         }
     }
 }
@@ -58,12 +58,12 @@ package enum RecordRefusal: Error, Sendable, Equatable {
 package enum KeyEditor {
     // The groups in the order always, single, hold, dictation (the order of SlotGroup), each
     // with its rows in slot order.
-    package static func groups(_ changes: KeyChanges, _ labels: LabelSet) -> [KeyRowGroup] {
+    package static func groups(_ changes: KeyChanges) -> [KeyRowGroup] {
         let keys = KeyMap(changes)
         return SlotGroup.allCases.map { group in
             let rows = KeySlot.all.filter { $0.group == group }.map { slot in
                 KeyRow(
-                    slot: slot, label: slot.label(labels), binding: keys[slot],
+                    slot: slot, label: slot.label, binding: keys[slot],
                     changed: changes[slot] != nil)
             }
             return KeyRowGroup(group: group, title: group.title, rows: rows)

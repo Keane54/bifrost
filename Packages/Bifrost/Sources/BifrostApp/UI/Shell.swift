@@ -47,11 +47,10 @@ import Heimdall
 // panel then run their actions through it. Until then, their actions do nothing, and the Selected
 // Item panel is empty. Show Info has the app actions of the runner (AppActions, with the installed
 // apps), so its Copy session ID and its open of the PR use the same opens and the same clipboard.
-// The runner reads the settings of the store at each read, so the labels and the states follow
-// each change of the settings. The installed apps come from InstalledAppList, which follows the
-// Terminal app setting from the open of the settings store. At the start of the runner, the files
-// that an earlier run left in the run folder of Open in terminal go
-// (TerminalLauncher.removeOldFiles).
+// The runner reads the settings of the store at each read, so the states follow each change of the
+// settings. The installed apps come from InstalledAppList, which follows the Terminal app setting
+// from the open of the settings store. At the start of the runner, the files that an earlier run
+// left in the run folder of Open in terminal go (TerminalLauncher.removeOldFiles).
 //
 // The Settings panel: the shell makes its part with the window. When the settings store of the
 // services opens (step 1 of their start), the shell makes the model of the panel with the live
@@ -101,7 +100,7 @@ import Heimdall
 // Event log reads its model, the names of the rows and the Live details notice of the live model
 // (its hint shows while the notice is not on), the Usage HUD the session usage and the account
 // poller, Show Info the PR lookup after the start made it, and the Watchlist the registry for a
-// move and the label set of the settings.
+// move.
 //
 // The window delegate gives the key state of the window: the background moves only in the key
 // window, and a drag of a frame turns the cursor rects on again when the window stops being the key
@@ -448,7 +447,6 @@ public final class Shell {
             look: look, clock: services.clock, now: services.now, zone: .autoupdatingCurrent)
         watchlist = WatchlistPanels(
             model: overviews, registry: { [weak services] in services?.registry },
-            labels: { [weak services] in services?.settings?.settings.labels ?? .plain },
             look: look, filter: { keyFilter })
         // The row menu of the Reviews panel is the Bifrost menu of the canvas, which the shared
         // Overview model holds.
@@ -919,8 +917,8 @@ public final class Shell {
             actions: actions, input: input, registry: registry, apps: appActions,
             terminals: terminals, layout: layout, selection: selection, chats: chats,
             dialogs: dialogs, uiState: uiStore,
-            // The store is observable, so a reader of the labels or of an action state follows
-            // each change of the settings.
+            // The store is observable, so a reader of an action state follows each change of the
+            // settings.
             settings: { [weak services] in
                 services?.settings?.settings ?? BifrostSettings.Settings()
             },

@@ -18,13 +18,6 @@ import Testing
 @testable import BifrostKeyboard
 @testable import BifrostWindows
 
-// The label set of the settings, as an observed value.
-@MainActor
-@Observable
-final class LabelsValue {
-    var labels = LabelSet.plain
-}
-
 // The Watchlist body in a window that is never ordered front, on the rows of a real registry. The
 // action runner links the shared model, so a double-click runs Open and a right-click shows the
 // row menu on the Bifrost menu. The key filter of the app is on the window, with the key commands,
@@ -36,7 +29,6 @@ final class WatchlistParts {
 
     let h: ActionsHarness
     let overviews: OverviewModel
-    let labels = LabelsValue()
     let driver = MenuDriver()
     let window = MenuDriver.window()
     let panels: WatchlistPanels
@@ -61,10 +53,9 @@ final class WatchlistParts {
         h.runner.attach(overviews, menu: driver.menu)
         let registry = h.deps.registry
         weak var parts: WatchlistParts?
-        let labels = labels
         panels = WatchlistPanels(
             model: overviews, registry: { parts?.registryGone == true ? nil : registry },
-            labels: { labels.labels }, look: h.look, filter: { parts?.filter })
+            look: h.look, filter: { parts?.filter })
         let commands = KeyCommands(
             layout: h.layout, sideBar: SideBarModel(layout: h.layout, store: h.store),
             selection: h.selection,
@@ -94,7 +85,7 @@ final class WatchlistParts {
     // Wait until the panel shows the values of now.
     func settle(sourceLocation: SourceLocation = #_sourceLocation) async {
         await waitUntil(sourceLocation: sourceLocation) { [self] in
-            body.input == WatchlistInput(model: overviews, labels: labels.labels, look: h.look)
+            body.input == WatchlistInput(model: overviews, look: h.look)
                 && body.input?.rows.count == table.numberOfRows
         }
         body.layoutSubtreeIfNeeded()
@@ -303,11 +294,6 @@ struct WatchlistPanelTests {
             p.body.emptyText.stringValue
                 == "Nothing on your watchlist yet. Right-click a session and choose Add to "
                 + "watchlist.")
-        p.labels.labels = .space
-        await p.settle()
-        #expect(
-            p.body.emptyText.stringValue
-                == "Nothing on your watchlist yet. Right-click a session and choose Track.")
         // A watched row hides the text.
         #expect(p.h.deps.registry.watchAdd(s2, .white))
         await p.settle()

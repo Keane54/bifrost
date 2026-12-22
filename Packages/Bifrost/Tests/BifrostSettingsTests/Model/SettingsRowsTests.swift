@@ -28,7 +28,7 @@ struct SettingsRowsTests {
     @Test func eachGeneralRowHasItsExactLabel() {
         #expect(
             GeneralRow.allCases.map(\.rawValue) == [
-                "Labels", "Terminal app", #"Default app for "Open project""#, "Escalation time",
+                "Terminal app", #"Default app for "Open project""#, "Escalation time",
                 "Row flash", "macOS notification", "Sound for a red box", "Start at login",
                 "Account usage from Anthropic", "Poll interval", "Snap distance",
                 "Panel transparency", "Animated background", "Interface scale", "Terminal font",

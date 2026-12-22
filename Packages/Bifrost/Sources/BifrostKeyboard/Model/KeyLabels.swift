@@ -1,52 +1,45 @@
 // The texts of the key editor (docs/behaviour/keys.md, "Slots and bindings"): the label of each key
 // slot, the title of each slot group and the shown form of a key. A label of an action has no
-// three full stops, as a menu item has. The label set is the labels setting (Settings.labels).
-import BifrostFoundation
+// three full stops, as a menu item has.
 
 extension KeySlot {
     // The label of the slot in the key editor.
-    package func label(_ labels: LabelSet) -> String {
-        // The label of an action that has a space label.
-        func action(_ plain: String, _ space: String) -> String {
-            labels == .plain ? plain : space
-        }
+    package var label: String {
         switch command {
-        case .newSession: return action("New session", "Launch")
-        case .selectRow(let row): return "Select row \(row)"
-        case .selectPrev: return "Select the previous row"
-        case .selectNext: return "Select the next row"
-        case .focusOverview: return "Move focus to the Overview"
-        case .open: return action("Open", "Warp to")
-        case .sendMessage: return action("Send message", "Hail")
-        case .runSlash: return action("Run slash command", "Activate module")
-        case .interrupt: return action("Interrupt", "Full stop")
-        case .rename: return action("Rename", "Set callsign")
-        case .showInfo: return action("Show Info", "Scan")
-        case .copyId: return action("Copy session ID", "Copy transponder ID")
-        case .openProject:
-            return action("Open project", "Open cargo hold") + " in the default app"
-        case .openInTerminal: return action("Open in terminal", "Jump to terminal")
-        case .takeControl: return action("Take control", "Commandeer")
-        case .resume: return action("Resume", "Reactivate")
-        case .resumeAll: return action("Resume all", "Reactivate all")
-        case .setPriority(0): return "Clear the priority"
-        case .setPriority(let priority):
-            return action("Set priority", "Set threat level") + " \(priority)"
-        case .closePanel: return "Close the focused panel"
-        case .stop: return action("Stop session", "Power down")
-        case .delete: return action("Delete session", "Self-destruct")
-        case .prevStackTab: return "Previous tab in the stack"
-        case .nextStackTab: return "Next tab in the stack"
-        case .nextOverviewTab: return "Next Overview tab"
-        case .prevOverviewTab: return "Previous Overview tab"
-        case .loadLayout(let number): return "Load layout \(number)"
-        case .saveLayout: return "Save the layout"
-        case .eventLog: return "Event log"
-        case .usageHud: return "Usage HUD"
-        case .settings: return "Settings"
-        case .toggleFullscreen: return "Toggle Fullscreen"
-        case .escape: return "Open or close Settings, or leave the send box"
-        case .dictation: return "Dictation key"
+        case .newSession: "New session"
+        case .selectRow(let row): "Select row \(row)"
+        case .selectPrev: "Select the previous row"
+        case .selectNext: "Select the next row"
+        case .focusOverview: "Move focus to the Overview"
+        case .open: "Open"
+        case .sendMessage: "Send message"
+        case .runSlash: "Run slash command"
+        case .interrupt: "Interrupt"
+        case .rename: "Rename"
+        case .showInfo: "Show Info"
+        case .copyId: "Copy session ID"
+        case .openProject: "Open project in the default app"
+        case .openInTerminal: "Open in terminal"
+        case .takeControl: "Take control"
+        case .resume: "Resume"
+        case .resumeAll: "Resume all"
+        case .setPriority(0): "Clear the priority"
+        case .setPriority(let priority): "Set priority \(priority)"
+        case .closePanel: "Close the focused panel"
+        case .stop: "Stop session"
+        case .delete: "Delete session"
+        case .prevStackTab: "Previous tab in the stack"
+        case .nextStackTab: "Next tab in the stack"
+        case .nextOverviewTab: "Next Overview tab"
+        case .prevOverviewTab: "Previous Overview tab"
+        case .loadLayout(let number): "Load layout \(number)"
+        case .saveLayout: "Save the layout"
+        case .eventLog: "Event log"
+        case .usageHud: "Usage HUD"
+        case .settings: "Settings"
+        case .toggleFullscreen: "Toggle Fullscreen"
+        case .escape: "Open or close Settings, or leave the send box"
+        case .dictation: "Dictation key"
         }
     }
 }

@@ -27,7 +27,7 @@ struct GeneralSectionTests {
     // The labels of the rows in the order of the section: the Electron app's General section,
     // with Layout after Display mode.
     private static let rowOrder = [
-        "Labels", "Terminal app", #"Default app for "Open project""#, "Escalation time",
+        "Terminal app", #"Default app for "Open project""#, "Escalation time",
         "Row flash", "macOS notification", "Sound for a red box", "Start at login",
         "Account usage from Anthropic", "Poll interval", "Snap distance", "Panel transparency",
         "Animated background", "Interface scale", "Terminal font", "Display mode", "Layout",
@@ -136,21 +136,6 @@ struct GeneralSectionTests {
                 == ["1 second", "2 seconds", "3 seconds", "5 seconds", "10 seconds"])
         #expect(await section.choose(poll: 5).value)
         #expect(p.store.settings.pollSeconds == 5)
-    }
-
-    // The space labels rename the session actions, and the key rows of Settings take the new
-    // names, so the search finds a key by them.
-    @Test func aLabelsChangeRenamesTheActions() async throws {
-        let p = try await SettingsParts()
-        let section = GeneralSection(model: p.model)
-        #expect(GeneralSection.labelChoices.map(\.text) == ["Plain", "Space"])
-        #expect(ActionID.open.label(p.store.settings.labels) == "Open")
-        #expect(await section.choose(labels: .space).value)
-        #expect(p.store.settings.labels == .space)
-        #expect(ActionID.open.label(p.store.settings.labels) == "Warp to")
-        let keys = p.model.index.first { $0.id == .keys }
-        #expect(keys?.rows.contains { $0.text == "Warp to" } == true)
-        #expect(keys?.rows.contains { $0.text == "Open" } == false)
     }
 
     // The Terminal app select offers Automatic, then the installed terminal apps in their order.

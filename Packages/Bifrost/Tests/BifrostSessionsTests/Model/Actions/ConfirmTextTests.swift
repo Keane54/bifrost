@@ -32,10 +32,8 @@ private func check(
         worktree: worktree)
 }
 
-private func delete(
-    _ check: DeleteCheck, _ row: SessionRow = row(), labels: LabelSet = .plain
-) -> ConfirmText? {
-    Confirm.text(.delete(check), row, labels)
+private func delete(_ check: DeleteCheck, _ row: SessionRow = row()) -> ConfirmText? {
+    Confirm.text(.delete(check), row)
 }
 
 // The sentence for changed files: claude rm keeps such a worktree.
@@ -48,10 +46,10 @@ private let plainDelete = "Delete fix-a? This removes the session from Claude Co
 struct ConfirmTextTests {
     @Test func stopAsksOnlyForAWorkingSession() {
         for state in [SessionState.idle, .needsYou, .error, .parked] {
-            #expect(Confirm.text(.stop, row(state: state), .plain) == nil)
+            #expect(Confirm.text(.stop, row(state: state)) == nil)
         }
         #expect(
-            Confirm.text(.stop, row(state: .working), .plain)
+            Confirm.text(.stop, row(state: .working))
                 == ConfirmText(
                     title: "Stop session",
                     body: "fix-a is working right now. Stop it anyway? The current turn will end.",
@@ -62,7 +60,7 @@ struct ConfirmTextTests {
         var working = aliased
         working.state = .working
         #expect(
-            Confirm.text(.stop, working, .plain)?.body
+            Confirm.text(.stop, working)?.body
                 == "\(bothNames) is working right now. Stop it anyway? The current turn will end.")
         let delete = delete(.unchecked, aliased)
         #expect(
@@ -70,7 +68,7 @@ struct ConfirmTextTests {
                 == "Delete \(bothNames)? This removes the session from Claude Code and Bifrost.")
         #expect(delete?.title == "Delete \(bothNames)")
         #expect(
-            Confirm.text(.takeControl, aliased, .plain)?.body
+            Confirm.text(.takeControl, aliased)?.body
                 == "This closes the session \(bothNames) in Warp and moves it into Bifrost.")
     }
 
@@ -107,8 +105,7 @@ struct ConfirmTextTests {
         }
         let named = row(name: "bifrost-a1b2")
         #expect(delete(.unchecked, named)?.title == "Delete bifrost-a1b2")
-        #expect(delete(.unchecked, named, labels: .space)?.title == "Self-destruct bifrost-a1b2")
-        #expect(delete(.failed, named, labels: .space)?.title == "Self-destruct bifrost-a1b2")
+        #expect(delete(.failed, named)?.title == "Delete bifrost-a1b2")
     }
 
     @Test func deleteUsesTheSingularAndLeavesOutAZeroPart() {
@@ -175,7 +172,7 @@ struct ConfirmTextTests {
     @Test func takeControlNamesTheTerminalApp() {
         let external = row(kind: .external) { $0.terminalApp = "Warp" }
         #expect(
-            Confirm.text(.takeControl, external, .plain)
+            Confirm.text(.takeControl, external)
                 == ConfirmText(
                     title: "Take control",
                     body: "This closes the session in Warp and moves it into Bifrost.",
@@ -183,32 +180,9 @@ struct ConfirmTextTests {
         for app in [nil, ""] {
             let unknown = row(kind: .external) { $0.terminalApp = app }
             #expect(
-                Confirm.text(.takeControl, unknown, .plain)?.body
+                Confirm.text(.takeControl, unknown)?.body
                     == "This closes the session in its terminal and moves it into Bifrost.")
         }
-        #expect(Confirm.text(.takeControl, external, .space)?.title == "Commandeer")
-        #expect(Confirm.text(.takeControl, external, .space)?.confirm == "Commandeer")
-    }
-
-    @Test func theBodiesUseTheVerbsOfTheLabelSet() {
-        #expect(
-            Confirm.text(.stop, row(state: .working), .space)?.body
-                == "fix-a is working right now. Power it down anyway? The current turn will end.")
-        let plain = "Self-destruct fix-a? This removes the session from Claude Code and Bifrost."
-        #expect(delete(.unchecked, labels: .space)?.body == plain)
-        #expect(delete(.checked(check()), labels: .space)?.body == plain)
-        let unmerged = delete(.checked(check(unmergedCommits: 1)), labels: .space)
-        #expect(
-            unmerged?.body
-                == "This session has 1 commit that is not merged on worktree-fix-a. Are you sure "
-                + "you want to self-destruct this?")
-        #expect(unmerged?.confirmAgain == "Self-destruct anyway")
-        let failed = delete(.failed, labels: .space)
-        #expect(
-            failed?.body
-                == "Bifrost could not check this session for unmerged work. Are you sure you want "
-                + "to self-destruct this?")
-        #expect(failed?.confirmAgain == "Self-destruct anyway")
     }
 
     // Another session uses the folder, so the Delete keeps it, runs no check and asks once.
@@ -222,20 +196,6 @@ struct ConfirmTextTests {
                 == ConfirmText(
                     title: "Delete \(bothNames)", body: "\(first) Delete \(bothNames)? \(later)",
                     confirm: "Delete session"))
-        #expect(
-            delete(.shared, aliased, labels: .space)
-                == ConfirmText(
-                    title: "Self-destruct \(bothNames)",
-                    body: "\(first) Self-destruct \(bothNames)? \(later)",
-                    confirm: "Self-destruct"))
-    }
-
-    @Test func theConfirmLabelsUseTheLabelSet() {
-        let working = row(name: "a", state: .working)
-        #expect(Confirm.text(.stop, working, .space)?.confirm == "Power down")
-        #expect(Confirm.text(.stop, working, .space)?.title == "Power down")
-        #expect(delete(.unchecked, row(name: "a"), labels: .space)?.confirm == "Self-destruct")
-        #expect(delete(.unchecked, row(name: "a"), labels: .space)?.title == "Self-destruct a")
     }
 
     // A bidi control could reverse the rest of the text, so the names, the branch and the
@@ -248,7 +208,7 @@ struct ConfirmTextTests {
         let name = "fix-a (Claude Code name: claude-a1)"
         #expect(delete(.unchecked, tricky)?.title == "Delete \(name)")
         #expect(
-            Confirm.text(.takeControl, tricky, .plain)?.body
+            Confirm.text(.takeControl, tricky)?.body
                 == "This closes the session \(name) in Warp and moves it into Bifrost.")
         #expect(
             delete(.checked(check(branch: "main\u{061C}", unmergedCommits: 1)))?.body

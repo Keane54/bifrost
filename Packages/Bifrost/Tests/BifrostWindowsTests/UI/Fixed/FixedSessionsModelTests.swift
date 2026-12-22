@@ -207,14 +207,11 @@ struct FixedSessionsModelTests {
         #expect(c.model.error == nil)
     }
 
-    @Test func spaceLabelsRenameNewSession() async throws {
+    @Test func newSessionHasItsLabelAndTip() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let c = Column(h)
         #expect(c.model.newSessionLabel == "New session")
         #expect(c.model.newSessionTip == "New session")
-        h.values.settings.labels = .space
-        #expect(c.model.newSessionLabel == "Launch")
-        #expect(c.model.newSessionTip == "Launch")
     }
 
     @Test func theSettingsButtonOpensSettingsWithTheSideBarsDot() async throws {

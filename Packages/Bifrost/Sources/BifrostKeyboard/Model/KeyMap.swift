@@ -243,9 +243,8 @@ package enum BindingRefusal: Error, Equatable, Sendable {
         return nil
     }
 
-    // The text for the user. A conflict names the action of the other slot in the label set of
-    // the user.
-    package func message(labels: LabelSet) -> String {
+    // The text for the user. A conflict names the action of the other slot.
+    package var message: String {
         switch self {
         case .reservedByMac: "macOS keeps this shortcut for itself."
         case .reservedByMenu: "A Bifrost menu already uses this shortcut."
@@ -255,7 +254,7 @@ package enum BindingRefusal: Error, Equatable, Sendable {
         case .dictationForm:
             "For dictation, use Space, a letter, a number or a symbol, without Cmd, Ctrl, Option "
                 + "or Shift."
-        case .conflict(let other): "\(other.label(labels)) already uses this key."
+        case .conflict(let other): "\(other.label) already uses this key."
         }
     }
 

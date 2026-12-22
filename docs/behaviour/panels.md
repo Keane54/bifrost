@@ -238,12 +238,12 @@ found" error when the file is missing), and refuses to run unless `HOME` is the 
 
 The Watchlist is a short list of the sessions you've chosen to keep an eye on, each in a colour
 you picked and in an order you set yourself. You add a session with Add to watchlist in its row
-menu (Track, with the space labels), change its colour or take it off from the same menu, and drag
-the rows into the order you want. The colour and the place belong to the session in the registry,
-next to its local name and its priority, so the panel reads the rows from the session list like
-every other panel and never keeps a copy of its own. It shares the Overview's model
-(`OverviewModel`) for the selection, the Row flash setting, the terminal app icons and the Open
-and row menu actions, so a row behaves here as it does in the Overview.
+menu, change its colour or take it off from the same menu, and drag the rows into the order you
+want. The colour and the place belong to the session in the registry, next to its local name and
+its priority, so the panel reads the rows from the session list like every other panel and never
+keeps a copy of its own. It shares the Overview's model (`OverviewModel`) for the selection, the
+Row flash setting, the terminal app icons and the Open and row menu actions, so a row behaves here
+as it does in the Overview.
 
 - Each watched session gets one row, 26 units high, in watch order. A row shows the session's row
   icon with its box, its name and its state, on a tint of its watch colour at 12 % with a 3-unit
@@ -259,8 +259,7 @@ and row menu actions, so a row behaves here as it does in the Overview.
 - The rows never take the keyboard focus, so clicking one leaves your focus where it was, and the
   Bifrost keys act on the selection as usual.
 - With nothing watched, the panel says "Nothing on your watchlist yet. Right-click a session and
-  choose Add to watchlist." The name of the menu item follows your label set, so with the space
-  labels the text ends "choose Track."
+  choose Add to watchlist."
 
 ### Reordering
 

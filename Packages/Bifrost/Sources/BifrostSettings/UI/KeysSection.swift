@@ -62,8 +62,7 @@ package struct KeysSection: View {
     // The groups that show, in the order of SlotGroup, each with its rows that show. During a
     // search a group with no row that shows does not show.
     package var groups: [KeyRowGroup] {
-        let settings = model.store.settings
-        let all = KeyEditor.groups(KeyChanges(stored: settings.keys), settings.labels)
+        let all = KeyEditor.groups(KeyChanges(stored: model.store.settings.keys))
         guard !whole else { return all }
         return all.compactMap { group in
             var shown = group
@@ -112,10 +111,10 @@ package struct KeysSection: View {
     // store.settings. A refused key gives its reason and no save. nil: the key is refused.
     @discardableResult
     package func record(_ event: KeyEvent, for slot: KeySlot) -> Task<Bool, Never>? {
-        let settings = model.store.settings
-        switch KeyEditor.checkRecorded(event, slot: slot, old: KeyMap(stored: settings.keys)) {
+        let old = KeyMap(stored: model.store.settings.keys)
+        switch KeyEditor.checkRecorded(event, slot: slot, old: old) {
         case .failure(let refusal):
-            setRefusal(refusal.message(labels: settings.labels), of: slot)
+            setRefusal(refusal.message, of: slot)
             return nil
         case .success(let chord):
             setRefusal(nil, of: slot)
