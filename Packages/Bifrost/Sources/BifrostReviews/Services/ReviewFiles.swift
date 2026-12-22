@@ -107,6 +107,30 @@ package final class ReviewFiles {
         return await queue.saved(queue.generation)
     }
 
+    // How long what's saved of a PR stays after the PR has gone.
+    nonisolated package static let goneTime: TimeInterval = 30 * 86_400
+
+    // A good poll came, and isGone says for a PR whether it has closed or left every list, or nil
+    // when the poll can't tell. What's saved of a PR that has been gone for goneTime goes, unless
+    // it holds a text you haven't sent or a review that may be on its way. Its file goes at the
+    // next start.
+    package func tidy(now: Date, isGone: (PRKey) -> Bool?) {
+        for pr in prs where !self[pr].isEmpty {
+            guard let gone = isGone(pr) else { continue }
+            guard gone else {
+                type(pr) { $0.goneSince = nil }
+                continue
+            }
+            guard let since = self[pr].goneSince else {
+                type(pr) { $0.goneSince = now }
+                continue
+            }
+            if self[pr].isSpent, now.timeIntervalSince(since) >= Self.goneTime {
+                type(pr) { $0 = SavedReview() }
+            }
+        }
+    }
+
     // The wait of the typed text of the PR for its write, or nil. A test waits for it.
     func typingTask(_ pr: PRKey) -> Task<Void, Never>? { timers[pr]?.task }
 
@@ -165,7 +189,16 @@ package final class ReviewFiles {
             return opened
         }
         for file in files {
+            if file.pathExtension == "tmp" {
+                removeLeftover(file)
+                continue
+            }
             guard let pr = pr(of: file) else { continue }
+            if file.pathExtension != "json" {
+                // A file that an earlier start moved aside still counts, until you delete it.
+                opened.movedAside[pr] = opened.movedAside[pr] ?? file.lastPathComponent
+                continue
+            }
             let path = file.path(percentEncoded: false)
             let data: Data
             do {
@@ -198,8 +231,9 @@ package final class ReviewFiles {
         return opened
     }
 
-    // Every <owner>/<name>/<n>.json of the folder. A folder that isn't there has none. A name can
-    // start with a dot, as .github does, so no hidden folder is passed over.
+    // Every file of a <owner>/<name> of the folder: each <n>.json, and what's left of a write or
+    // was moved aside. A folder that isn't there has none. A name can start with a dot, as .github
+    // does, so no hidden folder is passed over.
     nonisolated private static func jsonFiles(_ folder: URL) throws -> [URL] {
         func items(_ folder: URL) throws -> [URL] {
             do {
@@ -211,14 +245,29 @@ package final class ReviewFiles {
         }
         func folders(_ folder: URL) throws -> [URL] { try items(folder).filter(\.hasDirectoryPath) }
         return try folders(folder).flatMap(folders).flatMap(items)
-            .filter { $0.pathExtension == "json" }
     }
 
-    // The PR of a file, by its place.
+    // A crash in the middle of a write leaves <n>.json.<id>.tmp. It goes once a later write has
+    // put the file in its place, as until then it may be the only one with your last words.
+    nonisolated private static func removeLeftover(_ file: URL) {
+        func changed(_ file: URL) -> Date? {
+            try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        let saved = file.deletingPathExtension().deletingPathExtension()
+        guard saved.pathExtension == "json", let left = changed(file), let newer = changed(saved),
+            newer > left
+        else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    // The PR of a file, by its place: <n>.json, or <n>.json.unreadable-<id>.
     nonisolated private static func pr(of file: URL) -> PRKey? {
-        let parts = file.deletingPathExtension().pathComponents.suffix(3)
-        guard parts.count == 3 else { return nil }
-        return PRKey(text: parts.prefix(2).joined(separator: "/") + "#" + (parts.last ?? ""))
+        let parts = file.pathComponents.suffix(3)
+        let name = (parts.last ?? "").split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, name.count == 2 || name.count == 3, name[1] == "json",
+            name.count == 2 || name[2].hasPrefix("unreadable-")
+        else { return nil }
+        return PRKey(text: parts.prefix(2).joined(separator: "/") + "#" + name[0])
     }
 
     // Give a file that Bifrost can't make sense of a name of its own next to the old one, so

@@ -1318,6 +1318,64 @@ struct ShellReviewsTests {
         await h.end()
     }
 
+    // What's saved of a PR goes 30 days after the PR closed or left every list, but never a text
+    // you haven't sent or a review that may be on its way. An answer that GitHub cut can't tell
+    // whether a PR is gone, and one that's listed again starts the 30 days again.
+    @Test func whatIsSavedOfAPRGoesThirtyDaysAfterThePR() async throws {
+        let h = try await Harness()
+        try await h.watch()
+        let files = try #require(h.parts.store).files
+        let head = try #require(CommitID(String(repeating: "a", count: 40)))
+        let mark = RecommendationMark(
+            value: .approve, why: "", headSHA: head, reviewID: nil, at: h.wall.date)
+        let ticks = TypedReview(mark, summary: "", form: .findings([1]))
+        let text = TypedReview(mark, summary: "Two points.", form: .findings([]))
+        func pr(_ number: Int) throws -> PRKey {
+            try #require(PRKey(text: "owner-a/repo-a#\(number)"))
+        }
+        let (listed, gone, closed) = (try pr(101), try pr(102), try pr(103))
+        let (typed, unsure) = (try pr(104), try pr(105))
+        for pr in [listed, gone, closed] {
+            #expect(await files.save(pr) { $0.typed = ticks })
+        }
+        #expect(await files.save(typed) { $0.typed = text })
+        #expect(
+            await files.save(unsure) {
+                $0.submission = Submission(
+                    .comment, account: Poll.viewer, commit: head, at: h.wall.date)
+            })
+        h.github.answers[DraftQueries.ownReviewsName] = .failure(.timedOut)
+        func poll(_ toReview: [Int], after days: Double, cut: Bool = false) async throws {
+            h.wall.date += days * 86_400
+            var answer = try Poll.answer(
+                toReview.map { Poll.pr($0, head: head.hex) }, closed: [merged])
+            if cut {
+                answer = Data(
+                    String(decoding: answer, as: UTF8.self)
+                        .replacing("\"hasNextPage\":false", with: "\"hasNextPage\":true").utf8)
+            }
+            h.github.answers["poll"] = .success(answer)
+            h.parts.run(.refresh)
+            await h.settle()
+        }
+        // The first answer starts the 30 days of the closed one only, as it's cut.
+        try await poll([101], after: 0, cut: true)
+        try await poll([101], after: 29)
+        #expect(Set(files.prs.filter { !files[$0].isEmpty }).count == 5)
+        try await poll([101], after: 1)
+        #expect(files[closed].isEmpty && !files[gone].isEmpty)
+        // Back in a list, then gone again: 30 days from there.
+        try await poll([101, 102], after: 27)
+        try await poll([101], after: 1)
+        try await poll([101], after: 29.5)
+        #expect(!files[gone].isEmpty)
+        try await poll([101], after: 1)
+        #expect(files[gone].isEmpty && !files[listed].isEmpty)
+        try await poll([101], after: 400)
+        #expect(files[typed].typed == text && files[unsure].submission != nil)
+        await h.end()
+    }
+
     // The check usually finds an unsure Comment after the poll that dropped its request. The
     // comment still makes its Reviewed mark, from the To review PR of the answer before and at
     // GitHub's time for it, so the PR is in Reviewed though GitHub's search doesn't list the

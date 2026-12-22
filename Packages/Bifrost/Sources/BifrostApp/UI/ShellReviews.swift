@@ -613,11 +613,13 @@ package final class ReviewsParts {
                     },
                     approver: approver, merger: merger, writes: writes))
             // After each good poll, also check any unsure Comment against your own reviews, as
-            // no poll can show a comment. This wraps whatever the setup and the rounds hooked up.
+            // no poll can show a comment, and clear up what's saved of PRs that have been gone for
+            // long. This wraps whatever the setup and the rounds hooked up.
             let answered = watcher.answered
-            watcher.answered = { [weak writes] answer in
+            watcher.answered = { [weak writes, files = store.files, now] answer in
                 answered(answer)
                 writes?.checkComments()
+                files.tidy(now: now(), isGone: answer.isGone)
             }
             settleConsents(store)
         case .failure(let failure):

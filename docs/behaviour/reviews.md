@@ -747,6 +747,7 @@ them alone.
 | `typed` | The text you haven't sent: the suggestion it was typed for, your summary, and your ticks (`ticked`) or the draft it was typed on (`draft`), with the text of each comment on GitHub (`was`) next to yours |
 | `earlier` | Texts you typed on a review that has gone since, until you delete them |
 | `submission` | A Comment that may have reached GitHub, or that Bifrost found there: when you clicked, the account, the commit, and a list of `operations`, which holds one review for now, with its `state` |
+| `goneSince` | When a poll first said that the PR has closed or left every list |
 
 Your text is saved within a second of typing, and at once when Reviews closes or Bifrost quits. Each
 save is a whole new file that takes the old one's place, so a crash in the middle leaves the text
@@ -772,7 +773,15 @@ that's true of every PR.
 
 A field this Bifrost doesn't know survives a save, in the
 submission and its operations too, and an operation of an unknown kind or state keeps the buttons of
-that PR off. A file with nothing left in it goes at the next start.
+that PR off.
+
+What's saved of a PR goes 30 days after it merged or closed, or after it left every list of the
+poll, unless it holds a text you typed and haven't sent, a review that isn't settled, or something
+only a newer Bifrost can read. A poll that GitHub cut short, or that came back with errors, can't
+tell whether a PR has gone, so it doesn't start or end those 30 days, and a PR that comes back
+starts again. A file with nothing left in it goes at the next start. A file that was moved aside
+stays, and the panel keeps mentioning it, until you delete it. What a crash left of a write (`.tmp`)
+goes once a later write is in place.
 
 `SavedReview` is the form of the file, `ReviewFiles` reads and writes them for the store, and
 `ReviewFilesTests` and `KeptReviewTextTests` cover them.

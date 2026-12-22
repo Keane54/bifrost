@@ -21,12 +21,25 @@ package struct SavedReview: Sendable, Equatable {
     package var earlier: [String] = []
     // The review that may have reached GitHub, or that a check found there.
     package var submission: Submission?
+    // When a poll first said that the PR has closed or left every list, or nil while it's open.
+    package var goneSince: Date?
     package private(set) var unknown = UnknownFields()
 
     package init() {}
 
     // True when the file holds nothing worth keeping.
-    package var isEmpty: Bool { self == SavedReview() }
+    package var isEmpty: Bool {
+        var rest = self
+        rest.goneSince = nil
+        return rest == SavedReview()
+    }
+
+    // True when nobody would miss anything in the file: it has no text you typed, no review that
+    // may be on its way, and nothing that only a later Bifrost can read.
+    package var isSpent: Bool {
+        earlier.isEmpty && unknown.values.isEmpty && submission?.isSpent != false
+            && typed?.isSpent != false
+    }
 
     // Put the typed text with the texts whose draft has gone, so nothing you wrote is lost.
     package mutating func setAside() {
@@ -82,8 +95,12 @@ package struct SavedReview: Sendable, Equatable {
             guard let submission = Submission(submission) else { return .unreadable }
             review.submission = submission
         }
+        if let goneSince = fields["goneSince"] {
+            guard let time = goneSince.time else { return .unreadable }
+            review.goneSince = time
+        }
         review.unknown = UnknownFields(
-            fields, known: ["version", "pr", "typed", "earlier", "submission"])
+            fields, known: ["version", "pr", "typed", "earlier", "submission", "goneSince"])
         return .review(review)
     }
 
@@ -94,6 +111,7 @@ package struct SavedReview: Sendable, Equatable {
         fields["typed"] = typed?.json
         if !earlier.isEmpty { fields["earlier"] = .array(earlier.map(JSONValue.string)) }
         fields["submission"] = submission?.json
+        if let goneSince { fields["goneSince"] = .time(goneSince) }
         return .object(unknown.merged(with: fields))
     }
 }
@@ -133,6 +151,9 @@ package struct TypedReview: Sendable, Equatable {
         self.summary = summary
         self.form = form
     }
+
+    // Ticks alone aren't worth keeping once the PR has gone.
+    fileprivate var isSpent: Bool { texts.isEmpty && unknown.values.isEmpty }
 
     // The texts you typed: the summary, and each comment you changed with its place above it.
     package var texts: [String] {
@@ -222,6 +243,15 @@ package struct Submission: Sendable, Equatable {
             review.state == .sent || review.state == .unsure
         else { return nil }
         return review
+    }
+
+    // True when a read settled it, and it holds nothing that only a later Bifrost can read.
+    fileprivate var isSpent: Bool {
+        !isOpen && unknown.values.isEmpty
+            && operations.allSatisfy {
+                $0.kind == Operation.review && $0.verdict != nil && $0.unknown.values.isEmpty
+                    && $0.unknownContent.values.isEmpty
+            }
     }
 
     // True when a read found the review on GitHub.

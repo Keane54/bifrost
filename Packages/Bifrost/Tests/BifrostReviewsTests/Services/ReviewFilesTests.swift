@@ -171,6 +171,42 @@ struct ReviewFilesTests {
         folder.remove()
     }
 
+    // The file that was moved aside still counts at the next start, until you delete it.
+    @Test func aFileThatWasMovedAsideIsStillMentionedLater() async throws {
+        try put("[]")
+        await ended(try await open().close())
+        var store = try await open()
+        let name = try #require(store.files.unreadable(pr))
+        await ended(store.close())
+        try FileManager.default.removeItem(
+            at: file.deletingLastPathComponent().appending(path: name))
+        store = try await open()
+        #expect(store.files.unreadable(pr) == nil)
+        await ended(store.close())
+        folder.remove()
+    }
+
+    // What a crash left of a write goes once a later write is in place. Without one it stays, as
+    // it may hold the last thing you typed.
+    @Test(arguments: [false, true])
+    func theRestOfAWriteGoesAfterTheNextOne(_ later: Bool) async throws {
+        try put("{\"version\": 1, \"earlier\": [\"Before.\"]}")
+        let left = URL(filePath: file.path(percentEncoded: false) + ".0f3c.tmp")
+        try Data("{".utf8).write(to: left)
+        let saved = try #require(
+            try file.resourceValues(forKeys: [.contentModificationDateKey])
+                .contentModificationDate)
+        try FileManager.default.setAttributes(
+            [.modificationDate: saved.addingTimeInterval(later ? -1 : 1)],
+            ofItemAtPath: left.path(percentEncoded: false))
+        let store = try await open()
+        #expect(store.files[pr].earlier == ["Before."])
+        #expect(
+            FileManager.default.fileExists(atPath: left.path(percentEncoded: false)) == !later)
+        await ended(store.close())
+        folder.remove()
+    }
+
     // A file of a later Bifrost stays as it is, so nothing is saved for its PR, and a review that
     // needs a record first can't go.
     @Test func aFileOfALaterBifrostIsLeftAlone() async throws {
