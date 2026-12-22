@@ -60,6 +60,41 @@ struct FileSaverTests {
         #expect(try names(dir) == ["probe.json"])
         #expect(log.values.isEmpty)
     }
+
+    // Each save tries a copy that failed again, and writes nothing over the file until there is
+    // one. Only the first failure goes to the log.
+    @Test func aFailedCopyIsTriedAgainAtTheNextSave() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let (file, copy) = try blockedCopy(folder.url)
+        let log = Recorder<StoreEvent>()
+        let opened = await FileSaver.open(file, default: Probe(), what: "the probe", log: log)
+        let saver = try #require(opened.saver)
+        for _ in 0..<2 {
+            #expect(await saver.save(Probe()) == .skipped)
+            #expect(try String(contentsOf: file, encoding: .utf8) == unparsed)
+        }
+        let error = FileError.system(.copy(to: path(copy)), path: path(file), code: EISDIR)
+        let failed = StoreEvent.copyFailed(
+            file: path(file), copy: path(copy), what: "the probe", error: error)
+        #expect(log.values == [failed])
+        try FileManager.default.removeItem(at: copy)
+        #expect(await saver.save(Probe()) == .saved)
+        #expect(try String(contentsOf: copy, encoding: .utf8) == unparsed)
+        #expect(try readSaved(file) == ["number": 0])
+        #expect(log.values == [failed, .keptUnreadableCopy(file: path(file), copy: path(copy))])
+    }
+}
+
+private let unparsed = #"{"number":1"#
+
+// A file that does not parse, with a folder in the place of its copy, which makes the copy fail.
+private func blockedCopy(_ folder: URL) throws -> (file: URL, copy: URL) {
+    let file = folder.appending(path: "probe.json")
+    let copy = folder.appending(path: "probe.json.unreadable")
+    try Data(unparsed.utf8).write(to: file)
+    try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+    return (file, copy)
 }
 
 // The one save task of a store file: the generation of each save and the result of its write.
@@ -143,6 +178,31 @@ struct SaveQueueTests {
         #expect(try readSaved(file) == ["number": 3])
         await clock.waitUntilNoSleepers()
         #expect(await queue.retryNow() == 1 && ends.count == 7)
+    }
+
+    // A queue with retries tries the copy before the first save again too, and saves once there is
+    // one.
+    @Test func aFailedCopyIsTriedAgainUntilItSaves() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let (file, copy) = try blockedCopy(folder.url)
+        let (clock, log) = (ManualClock(), Recorder<StoreEvent>())
+        let opened = await FileSaver.open(file, default: Probe(), what: "the probe", log: log)
+        let queue = SaveQueue<Probe>(try #require(opened.saver), retries: clock, ended: nil)
+        var probe = Probe()
+        probe.number = 3
+        queue.save(probe)
+        #expect(await !queue.saved(1))
+        #expect(await queue.retryNow() == nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == unparsed)
+        #expect(log.values.count == 1)
+        try FileManager.default.removeItem(at: copy)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(60))
+        #expect(await waitUntil { !queue.lastWriteFailed })
+        #expect(try String(contentsOf: copy, encoding: .utf8) == unparsed)
+        #expect(try readSaved(file) == ["number": 3])
+        await clock.waitUntilNoSleepers()
     }
 
     // A new save takes the place of the retry that waits, so an older value never lands after it.

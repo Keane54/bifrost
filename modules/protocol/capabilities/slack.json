@@ -130,5 +130,17 @@
       "args": { "channel": "general" }, "refused": "bad-input" },
     { "name": "aKelvinSignIsntAK", "call": "slack.user", "args": { "id": "U0123ABC\u212A" },
       "refused": "bad-input" }
-  ]
+  ],
+  "signals": {
+    "update": {
+      "slack": { "list": "string" },
+      "connection": { "only": true, "optional": true },
+      "chosen": { "only": true, "optional": true }
+    }
+  },
+  "signalDocs": {
+    "update": ["The module's Slack channels, by id, with something new to read. chosen is there",
+               "when the user has just chosen or unticked them, or turned slack-read on or off,",
+               "and connection when Slack has just connected or gone."]
+  }
 }

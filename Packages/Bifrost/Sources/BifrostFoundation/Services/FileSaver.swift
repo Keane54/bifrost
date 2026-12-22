@@ -13,8 +13,9 @@ import Synchronization
 //   (a raw value or an unknown field with no JSON form).
 // - The store can ask for a backup copy before the first save, for example of a file of a later
 //   version. That copy logs nothing.
-// - If a copy fails, the saver logs it and turns the save off, so the file stays. Then each save
-//   writes nothing. A new copy replaces an old copy.
+// - If a copy fails, the save writes nothing, so the file stays. Each later save tries the copy
+//   again and writes only once there is one, as a full disk can have room again. The saver logs
+//   the first failure. A new copy replaces an old copy.
 // - Another read error, for example a folder at the path or no permission, gives the default
 //   value and no saver, so the store never writes over a file that it did not read.
 // - With a size limit, a value whose compact JSON has more bytes than the limit is not saved,
@@ -27,7 +28,8 @@ package final class FileSaver: Sendable {
     // The result of one save.
     package enum SaveResult: Sendable, Equatable {
         case saved
-        // No write ran: the save is off, or the value is larger than the limit.
+        // No write ran: the copy before the first save failed, or the value is larger than the
+        // limit.
         case skipped
         // The write failed.
         case failed(FileError)
@@ -42,11 +44,10 @@ package final class FileSaver: Sendable {
 
     // What the first save does before its write.
     private enum Step {
-        // Copy the file to this path. logged is true for the copy of a file that does not parse.
-        case copyFirst(String, logged: Bool)
+        // Copy the file to this path. logged is true for the copy of a file that does not parse,
+        // and failed once a copy has failed, so the log hears of it one time.
+        case copyFirst(String, logged: Bool, failed: Bool)
         case save
-        // The copy failed, so no save writes.
-        case off
     }
 
     package let path: String
@@ -73,7 +74,7 @@ package final class FileSaver: Sendable {
         self.form = form
         self.steps = steps
         self.log = log
-        step = Mutex(copy.map { .copyFirst($0, logged: unreadable) } ?? .save)
+        step = Mutex(copy.map { .copyFirst($0, logged: unreadable, failed: false) } ?? .save)
     }
 
     // Read and decode a store file off the main actor (see openNow).
@@ -149,18 +150,21 @@ package final class FileSaver: Sendable {
             return .skipped
         }
         return step.withLock { state in
-            if case .copyFirst(let target, let logged) = state {
+            if case .copyFirst(let target, let logged, let failed) = state {
                 do {
                     try JSONFile.copy(path, to: target)
                     if logged { log.record(.keptUnreadableCopy(file: path, copy: target)) }
                     state = .save
                 } catch {
-                    let failure = FileError(error, call: .copy(to: target), path: path)
-                    log.record(.copyFailed(file: path, copy: target, what: what, error: failure))
-                    state = .off
+                    if !failed {
+                        let failure = FileError(error, call: .copy(to: target), path: path)
+                        log.record(
+                            .copyFailed(file: path, copy: target, what: what, error: failure))
+                    }
+                    state = .copyFirst(target, logged: logged, failed: true)
+                    return .skipped
                 }
             }
-            guard case .save = state else { return .skipped }
             do {
                 try JSONFile.write(data, to: URL(fileURLWithPath: path), steps: steps)
                 return .saved

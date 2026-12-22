@@ -85,6 +85,32 @@ struct OldClient: Sendable, CustomTestStringConvertible {
     }
 }
 
+// The module kept from a release by modules/scripts/keep-release.ts, which wrote what it saw then
+// to seen.json. modules/test/kept-releases.test.ts holds the folder to its digests.
+struct KeptRelease: Sendable, CustomTestStringConvertible {
+    let folder: URL
+
+    var testDescription: String { folder.lastPathComponent }
+    var built: URL { folder.appending(path: "built", directoryHint: .isDirectory) }
+
+    // Every folder in Fixtures/OldClients with a kept.json. There are none until 2.0.0 is out.
+    static let all: [KeptRelease] = {
+        guard let fixtures = Bundle.module.url(forResource: "Fixtures", withExtension: nil),
+            let folders = try? FileManager.default.contentsOfDirectory(
+                at: fixtures.appending(path: "OldClients"), includingPropertiesForKeys: nil)
+        else { return [] }
+        return folders.map(KeptRelease.init).filter {
+            FileManager.default.fileExists(
+                atPath: $0.folder.appending(path: "kept.json").path(percentEncoded: false))
+        }
+    }()
+
+    func seen() throws -> WireValue {
+        try JSONDecoder().decode(
+            WireValue.self, from: Data(contentsOf: folder.appending(path: "seen.json")))
+    }
+}
+
 // The built module host the real-host suites run a module in: the old clients here, and the
 // module runtime's own in ModuleRuntimeTests. The host puts its own sandbox on before it reads
 // anything, and macOS won't let a process that's already in a sandbox do that, so the host can't
@@ -211,9 +237,17 @@ struct OldClientRun: Sendable {
         edit: (from: String, to: String)? = nil,
         routing: (HeimdallRouter) -> any CallRouter = { $0 }
     ) async throws -> OldClientRun {
-        var dev = try await DevFolder.load(
-            client.built(), limits: .standard, inventory: .current
-        ).get()
+        try await run(
+            built: client.built(), host: host, sample: sample, edit: edit, routing: routing)
+    }
+
+    @MainActor
+    static func run(
+        built: URL, host: String, sample: SampleData? = nil,
+        edit: (from: String, to: String)? = nil,
+        routing: (HeimdallRouter) -> any CallRouter = { $0 }
+    ) async throws -> OldClientRun {
+        var dev = try await DevFolder.load(built, limits: .standard, inventory: .current).get()
         dev.sampleData = true
         let entry = dev.entry
         var code = try await ModuleFolder.code(of: entry, limits: .standard).get()
@@ -280,6 +314,15 @@ struct OldClientRun: Sendable {
         panel.compactMap { op in
             if case .create(_, .sourceLink, let props) = op { .object(props) } else { nil }
         }
+    }
+
+    // What the module saw and drew, in the shape of a kept release's seen.json.
+    var seen: WireValue {
+        .object([
+            "reports": .object(reports.mapValues { .object($0.filter { $0.key != "step" }) }),
+            "texts": .array(texts.sorted().map(WireValue.string)),
+            "links": .array(sourceLinks),
+        ])
     }
 
     // MARK: Checks

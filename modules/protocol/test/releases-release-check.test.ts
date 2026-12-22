@@ -3,7 +3,7 @@
 // The cases make their repos with releases-repo.ts. Vitest runs this file as it is:
 // pnpm exec vitest run protocol/test/releases-release-check.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, test } from 'vitest'
@@ -22,6 +22,7 @@ import {
   good,
   missingRow,
   noDocs,
+  ownFolder,
   releasesRepo,
   repo,
   row180,
@@ -36,15 +37,14 @@ import {
 
 // The Release workflow's check holds every release whose tag has the lock to its own row, so a
 // table without the first, a middle one, the newest or the two newest is refused, each missing row
-// with the command that adds it, and every row needs its tag. The cases share one repo with v1.8.0,
-// v1.9.0 and v1.10.0 tagged, and each writes its own table. The lines are written out here, as the
-// check reads the same tags the cases are made from.
+// with the command that adds it, and every row needs its tag. Each case has v1.8.0, v1.9.0 and
+// v1.10.0 tagged and writes its own table. The lines are written out here, as the check reads the
+// same tags the cases are made from.
 describe('everyReleaseWithTheModuleHostNeedsItsRow', () => {
-  let made: ReturnType<typeof releasesRepo> | undefined
   const check = (table: Releases) => {
-    made ??= releasesRepo()
-    writeTable(made.protocol, table)
-    return releaseCheck(made.protocol, made.root)
+    const { root, protocol } = releasesRepo()
+    writeTable(protocol, table)
+    return releaseCheck(protocol, root)
   }
 
   test.each([
@@ -226,7 +226,7 @@ test('aTagWithTwoProtocolFoldersIsLookedInto', () => {
 test('theReleaseCheckNeedsTheFullHistory', () => {
   const { root } = repo()
   git(root, 'tag', 'v1.8.0')
-  const clone = join(mkdtempSync(join(scratch, 'clone-')), 'repo')
+  const clone = join(ownFolder('clone-'), 'repo')
   git(scratch, 'clone', '-q', '--depth', '1', `file://${root}`, clone)
   assert.deepEqual(releaseCheck(join(clone, 'modules', 'protocol'), clone), {
     lines: [],

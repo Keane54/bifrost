@@ -502,38 +502,23 @@ test('aDeadWritersLockIsTakenOver', async t => {
   assert.ok(!existsSync(join(out, names.lock)))
 })
 
+// A read through the link says there's no file, while a new lock can't take its name.
+test('aLinkToNothingWithTheLocksNameIsTakenOver', async t => {
+  const out = folder(t)
+  mkdirSync(out)
+  symlinkSync(join(out, 'nowhere'), join(out, names.lock))
+  // The loop this is about never lets a timer run, so it goes in a process that can be stopped.
+  const { child, ended } = writer(out, buildA)
+  t.onTestFinished(() => void child.kill('SIGKILL'))
+  const stop = setTimeout(() => child.kill('SIGKILL'), 10_000)
+  t.onTestFinished(() => clearTimeout(stop))
+  assert.deepEqual(await ended, { code: 0, signal: null })
+  assert.equal(holding(out, buildA), buildA)
+  assert.deepEqual(listing(out), withSample)
+})
+
 // A live process that isn't the writer, as its start time isn't the lock's, has only been given
 // the dead writer's pid.
-// A read through the link says there's no file, while a new lock can't take its name.
-test('aLinkToNothingWithTheLocksNameIsTakenOver', async t => {
-  const out = folder(t)
-  mkdirSync(out)
-  symlinkSync(join(out, 'nowhere'), join(out, names.lock))
-  // The loop this is about never lets a timer run, so it goes in a process that can be stopped.
-  const { child, ended } = writer(out, buildA)
-  t.onTestFinished(() => void child.kill('SIGKILL'))
-  const stop = setTimeout(() => child.kill('SIGKILL'), 10_000)
-  t.onTestFinished(() => clearTimeout(stop))
-  assert.deepEqual(await ended, { code: 0, signal: null })
-  assert.equal(holding(out, buildA), buildA)
-  assert.deepEqual(listing(out), withSample)
-})
-
-// A read through the link says there's no file, while a new lock can't take its name.
-test('aLinkToNothingWithTheLocksNameIsTakenOver', async t => {
-  const out = folder(t)
-  mkdirSync(out)
-  symlinkSync(join(out, 'nowhere'), join(out, names.lock))
-  // The loop this is about never lets a timer run, so it goes in a process that can be stopped.
-  const { child, ended } = writer(out, buildA)
-  t.onTestFinished(() => void child.kill('SIGKILL'))
-  const stop = setTimeout(() => child.kill('SIGKILL'), 10_000)
-  t.onTestFinished(() => clearTimeout(stop))
-  assert.deepEqual(await ended, { code: 0, signal: null })
-  assert.equal(holding(out, buildA), buildA)
-  assert.deepEqual(listing(out), withSample)
-})
-
 test('aLockWhosePidWasGivenToAnotherProcessIsTakenOver', async t => {
   const out = folder(t)
   mkdirSync(out)

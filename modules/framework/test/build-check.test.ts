@@ -299,6 +299,20 @@ test('anEditSavedAfterTheCheckIsCheckedAndBuilt', async () => {
   assert.equal(check.mock.calls.length, 2)
 })
 
+// The sample data is in neither the check nor the bundle, and it goes into dist all the same.
+test.each([
+  ['changed', { 'sample-data.json': '{ "version": 1 }' }],
+  ['added', {}],
+])('sampleDataThatIs %s DuringABuildIsTheOnePublished', async (_, files) => {
+  const root = tempModule(t, files)
+  const sample = '{ "version": 1, "calls": {} }'
+  const check = savesAfterEachCheck(() => writeFileSync(join(root, 'sample-data.json'), sample))
+  await new Promise(resolve => setTimeout(resolve, 5))
+  await buildModule({ root })
+  assert.equal(readFileSync(join(root, 'dist', 'sample-data.json'), 'utf8'), sample)
+  assert.equal(check.mock.calls.length, 2)
+})
+
 test('aBuildNothingIsSavedDuringChecksOnce', async () => {
   const check = savesAfterEachCheck()
   const root = tempModule(t)

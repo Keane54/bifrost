@@ -27,6 +27,8 @@ class StoredKey {
   // the newest call that said so, which takenBy numbers, so a late answer to an older one never
   // replaces it.
   private latest = 0
+  // The newest save's own number, as a load since then takes the next one.
+  private newestSave = 0
   private taken: Json | undefined
   private takenBy = 0
   // The saves Bifrost hasn't answered, oldest first, by their numbers.
@@ -85,6 +87,7 @@ class StoredKey {
   // anyway.
   async save(value: Json): Promise<boolean> {
     const mine = ++this.latest
+    this.newestSave = mine
     this.saving.set(mine, value)
     this.show({ error: null })
     let took = true
@@ -98,7 +101,7 @@ class StoredKey {
     } catch (error) {
       took = false
       this.saving.delete(mine)
-      this.show(mine === this.latest ? { error: error as BifrostCallError } : {})
+      this.show(mine === this.newestSave ? { error: error as BifrostCallError } : {})
     }
     forget(this.key, this)
     return took

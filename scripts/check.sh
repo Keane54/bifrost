@@ -294,21 +294,59 @@ resolve_package() {
     swift package resolve --package-path Packages/Bifrost --scratch-path .build/pkg
 }
 
-# Runs the tests of all modules of the package in the test sandbox. The first swift test builds
-# each module one time and runs the test targets that open no window: Foundation, Layout,
-# Sessions, Live, Settings and Dictation. The second swift test uses the same build and runs the
-# other test targets, which open windows. Some tests of the first group run timers on the real
-# clock (the tag timing), and the window tests load the main actor, so the two groups do not run
-# at the same time. Warnings are errors. The tests open no window in front and never activate
-# the test process.
+# Runs the tests of all modules of the package in the test sandbox, in three groups that share one
+# build. The first group opens no window: Foundation, Layout, Sessions, Live, Settings and
+# Dictation. The second is HeimdallTests, and the third is the rest, most of which open windows.
+# Some tests of the first group run timers on the real clock (the tag timing), and the others load
+# the main actor, so no two groups run at the same time. Every test of a group starts at once and
+# its time limit runs while it waits for the main actor, so in one group with the window tests
+# Heimdall's tests spent most of theirs in that queue. Warnings are errors. The tests open no window
+# in front and never activate the test process.
+#
+# With --keep-going every group runs, as one test that fails in the first says nothing about the
+# others, and the step still fails at the end. The build comes first by itself, so when it fails no
+# group runs against an older one.
 no_window_tests='^Bifrost(Foundation|Layout|Sessions|Live|Settings|Dictation)Tests\.'
+heimdall_tests='^HeimdallTests\.'
 package_tests() {
-    scripts/run-sandboxed.sh swift test --package-path Packages/Bifrost \
-        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
-        --filter "$no_window_tests" &&
-        scripts/run-sandboxed.sh swift test --package-path Packages/Bifrost \
-            --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
-            --skip-build --skip "$no_window_tests"
+    failed_groups=""
+    package_swift build --build-tests || return 1
+    test_group no-window --filter "$no_window_tests" &&
+        test_group heimdall --filter "$heimdall_tests" &&
+        test_group rest --skip "$no_window_tests" --skip "$heimdall_tests"
+    if [ -n "$failed_groups" ]; then
+        echo "failed test groups:$failed_groups"
+        return 1
+    fi
+}
+
+# Runs one group of the package's tests on the build that's there. The first argument is the
+# group's name and the rest choose its tests. It fails only when the groups after it shouldn't run.
+# A group only passes with the line Swift Testing ends a run with, as the test process can leave
+# part way with exit 0, which happened once with 207 tests still going.
+test_group() {
+    group=$1
+    shift
+    echo "test group $group"
+    group_log="$logs/tests-$group.log"
+    package_swift test --skip-build "$@" >"$group_log" 2>&1
+    group_status=$?
+    cat "$group_log"
+    if [ "$group_status" -eq 0 ]; then
+        grep -q 'Test run with [0-9]* tests.* passed after' "$group_log" && return
+        echo "test group $group stopped before its run ended"
+    fi
+    failed_groups="$failed_groups $group"
+    [ "$keep_going" = yes ]
+}
+
+# Runs swift build or swift test on the package in the test sandbox, with the flags both need to
+# share one build. The first argument is the command and the rest are its own.
+package_swift() {
+    swift_command=$1
+    shift
+    scripts/run-sandboxed.sh swift "$swift_command" --package-path Packages/Bifrost \
+        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors "$@"
 }
 
 # Builds the modules of the app in the release configuration with SwiftPM, with warnings as
@@ -384,9 +422,10 @@ run_step package-release --after resolve package_release
 # into .build/module-host. It reuses the test step's build folder.
 run_step module-host --after resolve scripts/build-module-host.sh
 # The modules built with older SDKs in the real module host, with Heimdall's router answering their
-# calls, so a router change that breaks a module someone already built fails here. It reuses the
-# test step's build and the host from the step above.
-run_step old-clients --after tests,module-host scripts/module-host-check/old-clients.sh
+# calls, so a router change that breaks a module someone already built fails here. It runs the host
+# from the step above. It reuses the test step's build but doesn't need that step to pass, as it
+# builds the tests itself when they aren't there.
+run_step old-clients --after resolve,module-host scripts/module-host-check/old-clients.sh
 run_step build-debug xcode_build Debug "$debug_data"
 # The self-test of the release scripts. It needs the Sparkle tools that the Debug build resolves
 # into .build/spm. The test of the semantic-release config needs the pnpm packages, so CI runs it

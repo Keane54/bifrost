@@ -18,11 +18,14 @@ permissions:
 jobs:
   checks:
     name: Checks, tests and builds (macOS)
-    runs-on: macos-26
+    runs-on: xcode-27
+    # About twice what a run takes, so it only stops one that hangs, and well before GitHub's own
+    # limit of 6 hours.
+    timeout-minutes: 75
     env:
       # The pinned Xcode. The Release workflow pins the same version. docs/release.md tells how to
       # change it.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code

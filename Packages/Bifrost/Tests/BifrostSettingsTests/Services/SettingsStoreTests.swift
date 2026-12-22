@@ -485,10 +485,10 @@ struct SettingsStoreTests {
         #expect(try names(dir) == ["settings.json", "settings.json.unreadable"])
     }
 
-    // A failed copy turns the save off, so the file of the later version stays. The edit still
+    // While the copy fails nothing is saved, so the file of the later version stays. The edit still
     // changes the settings. The load also logs the keys that got their defaults, so the log has
-    // two lines.
-    @Test func aFailedCopyKeepsTheFileAndTurnsTheSaveOff() async throws {
+    // two lines. Each edit tries the copy again, and the first after it works saves them all.
+    @Test func aFailedCopyKeepsTheFileUntilAnEditCanCopyIt() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let dir = folder.url
@@ -511,6 +511,11 @@ struct SettingsStoreTests {
         #expect(try await store.edit { $0.pollSeconds = 5 }.pollSeconds == 5)
         #expect(try readSaved(file) == ["version": 4])
         #expect(log.values.count == 2)
+        try FileManager.default.removeItem(at: backup)
+        try await store.edit { $0.rowFlash = false }
+        #expect(try readSaved(backup) == ["version": 4])
+        #expect(await openStore(file).settings == store.settings)
+        #expect(store.settings.labels == .space && store.settings.pollSeconds == 5)
     }
 
     // A file from a newer app has fields that this app does not know. Each save keeps them.
@@ -671,8 +676,8 @@ struct SettingsStoreTests {
         #expect(try names(dir) == ["settings.json"])
     }
 
-    // A failed copy of a file that does not parse logs only the failure, and the save
-    // is off. The edit still changes the settings.
+    // A failed copy of a file that does not parse logs only the failure, and nothing is
+    // saved. The edit still changes the settings.
     @Test func aFailedCopyOfAFileThatDoesNotParseLogsOnlyTheFailure() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }

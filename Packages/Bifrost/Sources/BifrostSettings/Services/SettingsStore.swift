@@ -54,7 +54,8 @@ public final class SettingsStore {
     // - A file that does not parse at all gives the defaults. Before the first write over it,
     //   the store copies it to <file>.unreadable, one time, and logs where the copy is
     //   (docs/behaviour/stores.md, Loading a file).
-    // - If a copy fails, the store does not save. So the old file stays.
+    // - If a copy fails, the store does not save, so the old file stays. The next edit tries the
+    //   copy again, and saves every change since once there is one.
     // A test gives its own log, and the steps of the safe write to hold a write.
     package static func open(
         file: URL, log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
@@ -82,7 +83,8 @@ public final class SettingsStore {
     // - An edit that changes nothing writes nothing, and no observer hears of it.
     // - A failed write throws .notSaved with the error of the write, and the settings stay. The
     //   log of the store gets the failure (StoreEvent.saveFailed).
-    // - With the save off, the settings change and nothing is written.
+    // - With no saver, or while the copy before the first save fails, the settings change and
+    //   nothing is written.
     @discardableResult
     public func edit(
         _ change: @escaping (inout Settings) -> Void

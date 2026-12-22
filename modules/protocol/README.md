@@ -81,6 +81,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Blocks.generated.swift` | `ui.json`'s blocks as `BlockKind` and `BlockSchema.of`, its icons, and its caps as `UILimits`, which `ModuleLimits.standard` takes |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it, and an option that came after its call and the baseline only through `withOptions` (see "The baseline and the client") |
+| `modules/framework/src/client/generated/signals.ts` | `Signals`, what each signal hands a module by its name, from every spec that has any |
 | `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's title, revision, permissions and `client` limits, each with the values it has had, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
 | `modules/framework/src/blocks/generated/rules.ts` and `blocks.ts` | `ui.json`'s icons and each block's rules, which the renderer's clean and the harness go by, and the props and the component an author draws each block with, with the spec's docs on them |
 | `modules/framework/src/reference/generated/protocol.json` | The specs' half of the reference `bifrost-module inspect` reads, which `modules/framework/tools/reference.ts` joins with the SDK's own declarations: each call with its doc, args, answer and limits, and each permission, refusal, limit, type and signal, all with the revision that brought them. A call's `refusals` are the ones its spec ties to it, and `capabilityRefusals` the ones that could belong to any of its capability's calls |
@@ -128,9 +129,12 @@ is the smallest that still has a bit of everything.
 | `calls` | Each call by its wire name (below) |
 | `samples` | Named sample-data.json contents the examples run on |
 | `examples` | Calls in sample mode, each with the answer or the refusal it gives |
+| `signals` | What each signal about the capability hands a module: `"null"`, `"string"`, `{"list": "string"}` or an object of keys, where one that isn't always there says `"optional": true` and one that's only ever true is `{"only": true}`. A module hears one by its name alone, so no two specs can have the same one |
+| `signalDocs` | What each of those says, as a `doc` by the signal's name, which goes on the `Signals` type in the client. It's apart from `signals` because the lock keeps those whole, and rewording a doc is no change to the wire |
+| `signalsWithout` | What a module does on a Bifrost that never sends it, as a `doc` by the signal's name, or by a key's as `update.slack`, for each one that came after the framework baseline. It goes on the `Signals` type after the revision it came in, and it isn't in the lock |
 | `caps` | The rows in the docs' call caps table, a capability's in its spec and the router's own in `core.json`, each the cap's name and its value as text, where `{limitName}` stands for that limit as the docs write it, such as "1 MiB" or "10 min" |
 
-`ui.json` is the one spec with these three keys and with no calls or permissions, so it has no
+`ui.json` is the one spec with these two keys and with no calls or permissions, so it has no
 service. Both sides' rules for a block and the components an author draws with are generated from
 it. What each kind of prop means stays written by hand, in `Heimdall/Model/Blocks.swift` and in
 `src/blocks` in the framework, and so does the view Bifrost draws.
@@ -149,8 +153,6 @@ its number, so changing one is no change to the wire.
 | Key | What it holds |
 | --- | --- |
 | `icons` | The icons a block or a panel can name |
-| `signals` | What each signal hands a module: `"null"`, `"string"`, `{"list": "string"}` or an object of keys, where one that isn't always there says `"optional": true` and one that's only ever true is `{"only": true}` |
-| `signalDocs` | What each of those says, as a `doc` by the signal's name, which goes on the `Signals` type in the client. It's apart from `signals` because the lock keeps those whole, and rewording a doc is no change to the wire |
 
 A call takes `client`, its signature in the framework as `name(arg, arg, { arg, arg })`, its `args`,
 its `answer` (a value, or `"null"` for a call that answers `null`), a `doc`, its `table` (the Answer
@@ -352,15 +354,14 @@ limits are compared by value, and a refill of another kind counts as fewer. In `
 code of the core's or the host's that goes, or a limit or bucket that goes or allows less, such as a
 lower `callsPerSecond`. A spec that goes is refused too.
 
-`ui.json` is held to the same idea, so whatever a module drew still draws and whatever it heard it
-still hears: a block, prop, choice, icon, signal or signal's key can't go, a prop can't take less,
-change type or become one the block can't do without, a block can't hold something else, and a key
-that was always there can't become optional.
+`ui.json` is held to the same idea, so whatever a module drew still draws: a block, prop, choice or
+icon can't go, a prop can't take less, change type or become one the block can't do without, and a
+block can't hold something else.
 
-For now nothing in `ui` can grow either once a release has shipped it: no new block, prop, choice,
-icon, signal or key, and nothing that takes or allows more than it did. A module says which revision
-of `ui` it needs, but its build can't tell yet which revision the blocks it draws with came in, so
-one that used something new could still say it runs on a Bifrost that would refuse its tree.
+For now none of that can grow either once a release has shipped it: no new block, prop, choice or
+icon, and nothing that takes or allows more than it did. A module says which revision of `ui` it
+needs, but its build can't tell yet which revision the blocks it draws with came in, so one that
+used something new could still say it runs on a Bifrost that would refuse its tree.
 `uiCanGrow` in `ui.ts` is what holds it back, and "What `ui` needs before it can grow" below says
 what has to be built first. Until the first release `ui` grows like any other.
 
@@ -393,6 +394,32 @@ gets a line:
   that went up, as every older Bifrost calls a manifest past the old one malformed.
 - A new value in an enum a manifest names, such as a model, as a module that names it needs the new
   revision in its `requires`.
+- A new key on a signal that was already there, as every module that listens for it hears that too.
+
+### How a signal can grow
+
+Whatever a module heard it still hears, so a signal or one of its keys can't go, a signal can't get
+another value, a key that was always there can't become optional, and one that wasn't can't become
+always there, as an older Bifrost still leaves it out. A new signal, or a new key, can come at any
+time and takes the next revision of its capability. A module that's never heard of it does nothing
+with it, whichever SDK built it, which `client.test.ts` and `old-client.test.ts` hold the client
+and two compiled modules to.
+
+What a new one can't be is something a module relies on. An older Bifrost never sends it, and any
+Bifrost can drop one when a module's queue is full, so a signal is a hint and a call is the promise.
+The spec says in `signalsWithout` what a module does without it, and the generator stops until it
+does. If there's nothing true to say there, it needs a call as well, one that turns the signal on or
+gives the state it's about, which an author then guards or requires like any other call.
+
+A few things the generator can't see are for whoever writes the spec:
+
+- A signal goes in the spec of the capability it's about, and a key on a signal has to be about the
+  same thing. Everything that listens for an `update` hears it, whatever it says. The Slack hooks
+  leave one alone that names no channels and doesn't say `chosen` or `connection`, but a module's
+  own listener may well ask again for it, for as long as the module's installed.
+- Sending a signal more often costs the same way, so anything frequent gets a signal of its own and
+  a call that turns it on.
+- A list of known values has no form yet. When it gets one it has to be open, as an answer's can be.
 
 ### What `ui` needs before it can grow
 
@@ -518,11 +545,13 @@ before it reached main, it took the core to 3, which gave it the lengths a manif
 the `manifest` mark on each of its caps, `jobs` to 3, which gave it the models a manifest can name,
 and `slack` to 2, where a channel's and a user's id can run to 31 characters rather than 13. Then
 `slack` went to 3, where a channel's id can start with any capital letter, as which channels a
-module may read isn't the wire's to say. The framework 1 baseline moved with them. This is its
-SHA-256, which `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the
-lock in:
+module may read isn't the wire's to say. The framework 1 baseline moved with them. Last, the
+`update` signal went from `ui.json` to `slack.json`, as it's about Slack and a release would have
+fixed it where it was. That took no revision, and its history says it was always Slack's, as no
+release had shipped it anywhere. This is the lock's SHA-256, which
+`shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`5cf6d5c0a2736ae202231b678092d1883d1aec7dc77d5cf23b0dc42365bc2cf5`
+`f3aadc1fe6d120b8bf33f5f57be19210c7b67ba990f496e13fc0d13e2f331f3d`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the

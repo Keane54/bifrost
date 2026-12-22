@@ -9,7 +9,8 @@ package enum StoreEvent: Sendable, Equatable {
     // The file does not parse at all. Before its first save, the store kept a copy
     // (docs/behaviour/stores.md, Loading a file).
     case keptUnreadableCopy(file: String, copy: String)
-    // The copy before the first save failed. The store does not save, so the old file stays.
+    // The copy before the first save failed. The store does not save, so the old file stays, and
+    // each later save tries the copy again.
     case copyFailed(file: String, copy: String, what: String, error: FileError)
     // The compact JSON of the value is larger than the limit, so the store did not save it.
     case tooLarge(file: String, what: String, limit: Int)

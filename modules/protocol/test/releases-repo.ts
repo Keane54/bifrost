@@ -1,9 +1,17 @@
-// What the release table's tests share. Each case makes a git repo of its own with the good fixture
-// as its protocol package and tags of its own, as base.test.ts does, so no tag is ever made in the
-// real repo, and the rows, tables and refusals the cases compare against.
+// What the tests that need a git repo share. Each case gets a repo of its own with the good fixture
+// as its protocol package and tags of its own, so no tag is ever made in the real repo, and here
+// are the rows, tables and refusals the release table's cases compare against too.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,8 +24,16 @@ import type { RunOptions } from '../src/run.ts'
 import { run } from '../src/run.ts'
 
 export const good = join(import.meta.dirname, 'fixtures', 'good')
-export const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-releases-'))
+export const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-repos-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+// A folder in scratch for the test that's running, which goes when that test ends. Leaving them all
+// for the end of the file took longer than a hook may.
+export function ownFolder(name: string): string {
+  const folder = mkdtempSync(join(scratch, name))
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+  return folder
+}
 
 export const noDocs: RunOptions = { noDocs: true }
 export const withBase = (base: string): RunOptions => ({ ...noDocs, base })
@@ -42,10 +58,44 @@ export function git(root: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd: root, env: gitEnv, encoding: 'utf8' }).trim()
 }
 
-export function commit(root: string, message: string): string {
+// Commits everything in the repo, and commit gives the commit too, which is another process.
+export function save(root: string, message: string) {
   git(root, 'add', '-A')
   git(root, 'commit', '-q', '--no-verify', '-m', message)
+}
+
+export function commit(root: string, message: string): string {
+  save(root, message)
   return git(root, 'rev-parse', 'HEAD')
+}
+
+export function newRepo(): string {
+  const root = ownFolder('repo-')
+  // No template, as its sample hooks are only more files to copy and delete.
+  git(root, 'init', '-q', '--template=', '-b', 'main')
+  return root
+}
+
+export type Repo = { root: string; protocol: string; base: string }
+
+// Making a repo starts a dozen git processes or more and copying one starts none, so the first
+// test to ask has it made, and it and each one after get a copy of their own.
+export function copies(make: () => Repo): () => Repo {
+  let first: { root: string; base: string } | undefined
+  return () => {
+    if (first === undefined) {
+      const { root, base } = make()
+      // One pack rather than a file for each object, as every test copies it.
+      git(root, 'repack', '-q', '-a', '-d')
+      // Moved out of the way of the test that made it, which removes its own folders.
+      const kept = join(mkdtempSync(join(scratch, 'first-')), 'repo')
+      renameSync(root, kept)
+      first = { root: kept, base }
+    }
+    const root = ownFolder('copy-')
+    cpSync(first.root, root, { recursive: true })
+    return { root, protocol: join(root, 'modules', 'protocol'), base: first.base }
+  }
 }
 
 // The fixture's lock, which has the core at 1 and notes at 2, as a row would record it, and the
@@ -97,12 +147,10 @@ export function writeTable(protocol: string, table: Releases) {
 
 // A repo whose first commit is from before the lock, tagged v1.7.0, and whose second adds the
 // good fixture as its protocol package with the table given, generated.
-export function repo(table = tableOf(shipped)): { root: string; protocol: string; base: string } {
-  const root = mkdtempSync(join(scratch, 'repo-'))
-  // No template, as its sample hooks are only more files to copy and delete.
-  git(root, 'init', '-q', '--template=', '-b', 'main')
+export function repoWith(table: Releases): Repo {
+  const root = newRepo()
   writeFileSync(join(root, 'README.md'), 'Before the lock.\n')
-  commit(root, 'before the lock')
+  save(root, 'before the lock')
   git(root, 'tag', 'v1.7.0')
   const protocol = join(root, 'modules', 'protocol')
   cpSync(good, protocol, { recursive: true })
@@ -111,6 +159,7 @@ export function repo(table = tableOf(shipped)): { root: string; protocol: string
   assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
   return { root, protocol, base: commit(root, 'the protocol with its lock') }
 }
+export const repo = copies(() => repoWith(tableOf(shipped)))
 
 // Changes one spec file in the copy, writing it back as ASCII as a spec has to be.
 // biome-ignore lint/suspicious/noExplicitAny: a case changes a spec into shapes its type rules out
@@ -136,43 +185,30 @@ export const pinNotes = (protocol: string) =>
   })
 
 // The repo above with v1.8.0 tagged at the fixture's lock and recorded on main, so slack 1, notes 2
-// and the rest have shipped. It's made once and copied, as many cases start from it, and each copy
-// goes when its test ends, so they don't all wait for the end.
-let shippedOnce: { root: string; base: string } | undefined
-export function shippedRepo(): { root: string; protocol: string; base: string } {
-  shippedOnce ??= makeShipped()
-  const root = mkdtempSync(join(scratch, 'shipped-'))
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-  cpSync(shippedOnce.root, root, { recursive: true })
-  return { root, protocol: join(root, 'modules', 'protocol'), base: shippedOnce.base }
-}
-
-function makeShipped(): { root: string; base: string } {
+// and the rest have shipped.
+export const shippedRepo = copies(() => {
   const { root, protocol, base } = repo()
   git(root, 'tag', 'v1.8.0')
   const made = run(protocol, root, false, { ...withBase(base), record: 'v1.8.0' })
   assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
-  const recorded = commit(root, 'record 1.8.0')
-  // One pack rather than a file for each object, as every case copies it.
-  git(root, 'repack', '-q', '-a', '-d')
-  return { root, base: recorded }
-}
+  return { root, protocol, base: commit(root, 'record 1.8.0') }
+})
 
 // The repo above with three releases that bundle the module host: v1.8.0 with the fixture's
 // lock, then v1.9.0 with notes at 3 and v1.10.0 after it with the same lock. Its table has no
 // rows.
-export function releasesRepo(): { root: string; protocol: string } {
+export const releasesRepo = copies(() => {
   const { root, protocol } = repo()
   git(root, 'tag', 'v1.8.0')
   pinNotes(protocol)
   run(protocol, root, false, noDocs)
-  commit(root, 'notes 3')
+  save(root, 'notes 3')
   git(root, 'tag', 'v1.9.0')
   writeFileSync(join(root, 'README.md'), 'After 1.9.0.\n')
-  commit(root, 'after 1.9.0')
+  const base = commit(root, 'after 1.9.0')
   git(root, 'tag', 'v1.10.0')
-  return { root, protocol }
-}
+  return { root, protocol, base }
+})
 
 // A commit on top of v1.7.0 whose tree is only a wire.lock.json with no protocol folder around
 // it, made without touching the checkout.

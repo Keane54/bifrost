@@ -129,6 +129,29 @@ export function answerHost(inventory: unknown, host: PlayedHost | null): AnswerH
   })
 }
 
+// Why the Bifrost a run plays would never send a signal, or a key of its value, or null when it
+// could. Whatever the baseline has, every Bifrost that runs modules sends, so only what came after
+// it is held to the revisions a test gives, which can leave out the ones it isn't about.
+export function neverSent(host: PlayedHost | null, name: string, value: unknown): string | null {
+  const { capabilities }: Catalogue = catalogue
+  for (const [capability, { signals = {}, title }] of Object.entries(capabilities)) {
+    if (!Object.hasOwn(signals, name)) continue
+    const { since, keys } = signals[name]
+    const floor = baseline[capability]?.revision ?? 0
+    const has = host === null ? floor : (host.revisions.get(capability) ?? 0)
+    const missing = (came: number) => came > floor && came > has
+    const say = (what: string, came: number) =>
+      `This Bifrost never sends ${what}. It came in ${title} ${came}, and this one has ` +
+      `${has === 0 ? `no ${title}` : has}.`
+    if (missing(since)) return say(`"${name}"`, since)
+    const late = Object.entries(keys).find(
+      ([key, came]) => missing(came) && isObject(value) && value[key] !== undefined,
+    )
+    return late === undefined ? null : say(`${late[0]} in "${name}"`, late[1])
+  }
+  return `Bifrost has no signal called "${name}".`
+}
+
 // A requirement the host can't meet (UnmetRequirement): the capability as the manifest names it,
 // made printable, the revision the module needs, and the one the host has, or null for none.
 export interface Unmet {

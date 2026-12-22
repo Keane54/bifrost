@@ -186,7 +186,7 @@
       "revision": 1,
       "doc": [
         "The building blocks a module draws with, the icons they can name, the signals",
-        "Bifrost sends it and the caps on what it draws. There are no calls and nothing",
+        "about its panels and the caps on what it draws. There are no calls and nothing",
         "to allow, so it has no service."
       ],
       "operations": [],
@@ -1641,6 +1641,28 @@
     }
   },
   "signals": {
+    "update": {
+      "capability": "slack",
+      "since": 1,
+      "value": {
+        "slack": {
+          "list": "string"
+        },
+        "connection": {
+          "only": true,
+          "optional": true
+        },
+        "chosen": {
+          "only": true,
+          "optional": true
+        }
+      },
+      "doc": [
+        "The module's Slack channels, by id, with something new to read. chosen is there",
+        "when the user has just chosen or unticked them, or turned slack-read on or off,",
+        "and connection when Slack has just connected or gone."
+      ]
+    },
     "refresh": {
       "capability": "ui",
       "since": 1,
@@ -1668,28 +1690,6 @@
       "doc": [
         "The id of a panel that just got the focus, and again when the window comes back",
         "to it."
-      ]
-    },
-    "update": {
-      "capability": "ui",
-      "since": 1,
-      "value": {
-        "slack": {
-          "list": "string"
-        },
-        "connection": {
-          "only": true,
-          "optional": true
-        },
-        "chosen": {
-          "only": true,
-          "optional": true
-        }
-      },
-      "doc": [
-        "The module's Slack channels, by id, with something new to read. chosen is there",
-        "when the user has just chosen or unticked them, or turned slack-read on or off,",
-        "and connection when Slack has just connected or gone."
       ]
     }
   }
