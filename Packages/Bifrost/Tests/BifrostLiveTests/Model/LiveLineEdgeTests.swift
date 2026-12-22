@@ -55,6 +55,22 @@ private let answerCases: [(String, String?)] = [
     ),
 ]
 
+// Each send time with the time its event gets. The lists of this file that do sums or join text have
+// a type out here, as the compiler gives up on them inside the Test macro.
+private let sendTimes: [(JSONValue, Int)] = [
+    // (at, expected time of the event)
+    (JSONValue.int(R), R), (.int(R + 1), R), (.int(R + 9_999), R),
+    (.int(R - 9_999), R - 9_999), (.int(R + 10_000), R), (.int(R - 10_000), R - 10_000),
+    (.int(R + 10_001), R), (.int(R - 10_001), R), (.int(R + 1_000_000_000), R),
+    (.int(0), R), (.int(-1), R),
+    (.double(R.asDouble + 10_000.5), R), (.double(R.asDouble - 10_000.5), R),
+    // A fraction inside the drift gives the whole millisecond toward zero (L3).
+    (.double(R.asDouble + 0.5), R), (.double(R.asDouble + 9_999.9), R),
+    (.double(R.asDouble - 0.5), R - 1), (.double(R.asDouble - 9_999.9), R - 10_000),
+    (.double(1.5), R), (.double(1e300), R), (.double(-1e300), R),
+    (.double(Double.greatestFiniteMagnitude), R),
+]
+
 @Suite("a Live details line: the header")
 struct LiveHeaderEdgeTests {
     @Test(
@@ -96,19 +112,7 @@ struct LiveHeaderEdgeTests {
     // A time after the receipt gives the receipt time (L4).
     @Test(
         "the send time stays up to 10 s before the receive time, or the receive time is used",
-        arguments: [
-            // (at, expected time of the event)
-            (JSONValue.int(R), R), (.int(R + 1), R), (.int(R + 9_999), R),
-            (.int(R - 9_999), R - 9_999), (.int(R + 10_000), R), (.int(R - 10_000), R - 10_000),
-            (.int(R + 10_001), R), (.int(R - 10_001), R), (.int(R + 1_000_000_000), R),
-            (.int(0), R), (.int(-1), R),
-            (.double(R.asDouble + 10_000.5), R), (.double(R.asDouble - 10_000.5), R),
-            // A fraction inside the drift gives the whole millisecond toward zero (L3).
-            (.double(R.asDouble + 0.5), R), (.double(R.asDouble + 9_999.9), R),
-            (.double(R.asDouble - 0.5), R - 1), (.double(R.asDouble - 9_999.9), R - 10_000),
-            (.double(1.5), R), (.double(1e300), R), (.double(-1e300), R),
-            (.double(Double.greatestFiniteMagnitude), R),
-        ])
+        arguments: sendTimes)
     func sendTime(at: JSONValue, expected: Int) {
         #expect(state(header(at: at))?.at == expected)
     }
@@ -172,6 +176,24 @@ struct LiveHeaderEdgeTests {
     }
 }
 
+// Each tool name with what stays of it.
+private let toolNames: [(String, String)] = [
+    (String(repeating: "x", count: 200), String(repeating: "x", count: 200)),
+    (String(repeating: "x", count: 201), String(repeating: "x", count: 200)),
+    (String(repeating: "😀", count: 201), String(repeating: "😀", count: 200)),
+    (
+        String(repeating: "x", count: 199) + "e\u{301}x",
+        String(repeating: "x", count: 199) + "e\u{301}"
+    ),
+    (
+        String(repeating: "x", count: 199) + "👨\u{200D}👩\u{200D}👧x",
+        String(repeating: "x", count: 199) + "👨\u{200D}👩\u{200D}👧"
+    ),
+    (String(repeating: "x", count: 199) + "🇬🇧x", String(repeating: "x", count: 199) + "🇬🇧"),
+    // The clean takes the line break away before the cut (cleanText).
+    (String(repeating: "x", count: 199) + "\r\nx", String(repeating: "x", count: 200)),
+]
+
 @Suite("a Live details line: the texts of a state")
 struct LiveStateTextEdgeTests {
     private func complete(reason: JSONValue, answer: JSONValue?) -> HookEvent? {
@@ -222,22 +244,7 @@ struct LiveStateTextEdgeTests {
 
     @Test(
         "a tool name over 200 characters is cut by characters",
-        arguments: [
-            (String(repeating: "x", count: 200), String(repeating: "x", count: 200)),
-            (String(repeating: "x", count: 201), String(repeating: "x", count: 200)),
-            (String(repeating: "😀", count: 201), String(repeating: "😀", count: 200)),
-            (
-                String(repeating: "x", count: 199) + "e\u{301}x",
-                String(repeating: "x", count: 199) + "e\u{301}"
-            ),
-            (
-                String(repeating: "x", count: 199) + "👨\u{200D}👩\u{200D}👧x",
-                String(repeating: "x", count: 199) + "👨\u{200D}👩\u{200D}👧"
-            ),
-            (String(repeating: "x", count: 199) + "🇬🇧x", String(repeating: "x", count: 199) + "🇬🇧"),
-            // The clean takes the line break away before the cut (cleanText).
-            (String(repeating: "x", count: 199) + "\r\nx", String(repeating: "x", count: 200)),
-        ])
+        arguments: toolNames)
     func toolCut(text: String, expected: String) {
         let fields: [String: JSONValue] = [
             "v": 1, "sid": .string(S), "at": .int(R), "kind": "tool.done", "tool": .string(text),
@@ -254,6 +261,28 @@ struct LiveStateTextEdgeTests {
         #expect(state(json(fields)) == HookEvent(.userPromptSubmit, S, at: R))
     }
 }
+
+// Each transcript path with whether it stays.
+private let transcriptPaths: [(String, Bool)] = [
+    ("/h/.claude/projects/p/S.jsonl", true),
+    ("/Users/dev-user/Mes projets été/日本/S.jsonl", true),
+    ("rel/p.jsonl", false), ("", false), ("/", true),
+    // The first byte is the slash. With a combining mark, the two are one Character.
+    ("/\u{301}x.jsonl", true),
+    ("/" + String(repeating: "p", count: 1023), true),
+    ("/" + String(repeating: "p", count: 1024), false),
+    ("/" + String(repeating: "😀", count: 511) + "x", true),
+    ("/" + String(repeating: "😀", count: 512), false),
+    ("/h/p\u{0}x.jsonl", false), ("/h/p\u{7}x.jsonl", false), ("/h/p\nx.jsonl", false),
+    ("/h/p\rx.jsonl", false), ("/h/p\u{1B}x.jsonl", false), ("/h/p\u{1F}x.jsonl", false),
+    ("/h/p\u{7F}x.jsonl", false), ("/h/p\u{202A}x.jsonl", false),
+    ("/h/p\u{202E}x.jsonl", false), ("/h/p\u{2066}x.jsonl", false),
+    ("/h/p\u{2067}x.jsonl", false), ("/h/p\u{2069}x.jsonl", false),
+    ("/h/p\u{200B}x.jsonl", false), ("/h/p\u{2028}x.jsonl", false),
+    ("/h/p\u{85}x.jsonl", false), ("/h/p\u{E0041}x.jsonl", false),
+    ("/h/p\u{AD}x.jsonl", false), ("/h/p\u{200D}x.jsonl", true),
+    ("/h/p\u{FE0F}x.jsonl", true),
+]
 
 @Suite("a Live details line: the usage fields")
 struct LiveUsageEdgeTests {
@@ -373,26 +402,7 @@ struct LiveUsageEdgeTests {
     // a default-ignorable character such as U+200B.
     @Test(
         "a transcript path stays when it is absolute and has no unsafe character",
-        arguments: [
-            ("/h/.claude/projects/p/S.jsonl", true),
-            ("/Users/dev-user/Mes projets été/日本/S.jsonl", true),
-            ("rel/p.jsonl", false), ("", false), ("/", true),
-            // The first byte is the slash. With a combining mark, the two are one Character.
-            ("/\u{301}x.jsonl", true),
-            ("/" + String(repeating: "p", count: 1023), true),
-            ("/" + String(repeating: "p", count: 1024), false),
-            ("/" + String(repeating: "😀", count: 511) + "x", true),
-            ("/" + String(repeating: "😀", count: 512), false),
-            ("/h/p\u{0}x.jsonl", false), ("/h/p\u{7}x.jsonl", false), ("/h/p\nx.jsonl", false),
-            ("/h/p\rx.jsonl", false), ("/h/p\u{1B}x.jsonl", false), ("/h/p\u{1F}x.jsonl", false),
-            ("/h/p\u{7F}x.jsonl", false), ("/h/p\u{202A}x.jsonl", false),
-            ("/h/p\u{202E}x.jsonl", false), ("/h/p\u{2066}x.jsonl", false),
-            ("/h/p\u{2067}x.jsonl", false), ("/h/p\u{2069}x.jsonl", false),
-            ("/h/p\u{200B}x.jsonl", false), ("/h/p\u{2028}x.jsonl", false),
-            ("/h/p\u{85}x.jsonl", false), ("/h/p\u{E0041}x.jsonl", false),
-            ("/h/p\u{AD}x.jsonl", false), ("/h/p\u{200D}x.jsonl", true),
-            ("/h/p\u{FE0F}x.jsonl", true),
-        ])
+        arguments: transcriptPaths)
     func transcriptPath(path: String, kept: Bool) {
         let result = usage(["transcriptPath": .string(path)])
         #expect(result != nil)
