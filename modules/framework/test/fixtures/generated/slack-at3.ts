@@ -33,6 +33,7 @@ export interface SlackMessage {
  */
 export interface SlackPage {
   readonly messages: SlackMessage[]
+  /** In milliseconds since 1970. */
   readonly fetchedAt: number | null
   readonly pending: boolean
 }

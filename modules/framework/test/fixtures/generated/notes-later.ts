@@ -13,6 +13,7 @@ export interface Note {
   readonly state: NoteState
   readonly title: string
   readonly body: string
+  /** In milliseconds since 1970. */
   readonly savedAt: number
   readonly pinned: boolean
   readonly views: number

@@ -10,6 +10,7 @@ import type { Gated, Requested } from '../options.ts'
 /** One card, with when it last moved, or null when it never has. */
 export interface BoardCard {
   readonly title: string
+  /** In milliseconds since 1970. */
   readonly movedAt: number | null
 }
 
