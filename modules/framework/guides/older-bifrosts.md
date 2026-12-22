@@ -20,8 +20,9 @@ helper of your own, may be just as safe, but the check can't tell. In a componen
 `useCall(search && (() => search(query)), { deps: [query] })`, whose `error` is `not-available-yet`
 where the call isn't there.
 
-A `!`, a cast or a `// @ts-ignore` doesn't get past the check, and would only fail on the user's Mac
-instead.
+A `!`, a cast or a `// @ts-ignore` on the call itself doesn't get past the check, but a cast one
+step away does, such as `const host = bifrost as any`. The call would only fail on the user's Mac
+instead, so don't use one.
 
 ## Or require it
 

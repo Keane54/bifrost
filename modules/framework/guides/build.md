@@ -77,8 +77,9 @@ of yours isn't read. A plugin has nowhere to go either.
 The type check covers your own code, and any other source the module imports from outside
 `node_modules`. A few things get past it:
 
-- A call by a name worked out as the module runs, such as `bifrost.slack[name]`, or through a cast
-  one step away. Bifrost still refuses it if it isn't there.
+- A call by a name worked out as the module runs, such as `bifrost.slack[name]`. A `!`, a cast or a
+  `// @ts-ignore` on the call itself doesn't get past the check, but a cast one step away does, such
+  as `const host = bifrost as any`. Bifrost still refuses the call if it isn't there.
 - What's wrong inside a `.d.ts` file. A misspelt type in one turns into `any` without a word, so
   keep your types in `.ts` files.
 - A dependency's code. BF-SYN-005 warns about what it can see there, so test the part that needs the
