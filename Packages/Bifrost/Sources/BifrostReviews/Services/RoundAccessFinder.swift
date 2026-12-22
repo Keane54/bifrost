@@ -23,7 +23,7 @@ package struct RoundAccessFinder: Sendable {
         let (tools, copies) = closedTools(folders)
         return RoundAccess(
             folders: folders, secretVariables: SecretVariables.of(environment).keys.sorted(),
-            closedTools: tools, closedCopies: copies, closedFiles: nodeSettings(folders))
+            closedTools: tools, closedCopies: copies, closedFiles: loginFiles(folders))
     }
 
     private func folders() -> [String] {
@@ -78,23 +78,33 @@ package struct RoundAccessFinder: Sendable {
         return inFolders + alone
     }
 
-    // The settings of npm next to each version of Node in the opened folders, by where the version
-    // managers put them. "npm login" can keep a token there when it's told to.
-    private func nodeSettings(_ folders: [String]) -> [String] {
-        let versions = [
-            "node", "installs/nodejs", "versions/node", "node-versions", "tools/image/node",
-        ]
+    // Files in the opened folders that can hold a login, as patterns below an opened folder where
+    // "*" is any one name: npm's settings next to each version of Node ("npm login" can keep a
+    // token there), the variables of a conda environment, and how pipx installed a tool, which can
+    // have the login of a package index in it.
+    private static let loginFiles = [
+        "node/*/etc/npmrc", "installs/nodejs/*/etc/npmrc", "versions/node/*/etc/npmrc",
+        "node-versions/*/installation/etc/npmrc", "tools/image/node/*/etc/npmrc",
+        "etc/conda/activate.d", "conda-meta/state", "envs/*/etc/conda/activate.d",
+        "envs/*/conda-meta/state", "*/pipx_metadata.json",
+    ]
+
+    private func loginFiles(_ folders: [String]) -> [String] {
         let found = folders.flatMap { folder in
-            versions.map { folder + "/" + $0 }.flatMap { place -> [String] in
-                let names = (try? FileManager.default.contentsOfDirectory(atPath: place)) ?? []
-                return names.flatMap { name in
-                    ["etc/npmrc", "installation/etc/npmrc"].map { place + "/" + name + "/" + $0 }
+            Self.loginFiles.flatMap { pattern in
+                pattern.split(separator: "/").reduce([folder]) { places, part in
+                    guard part == "*" else { return places.map { $0 + "/" + part } }
+                    return places.flatMap { place in
+                        ((try? FileManager.default.contentsOfDirectory(atPath: place)) ?? [])
+                            .map { place + "/" + $0 }
+                    }
                 }
             }
         }
-        return Set(found.filter { FileManager.default.fileExists(atPath: $0) }.flatMap { file in
-            [file, RealPath.of(file) ?? file]
-        }).sorted()
+        return Set(
+            found.filter { FileManager.default.fileExists(atPath: $0) }
+                .flatMap { [$0, RealPath.of($0) ?? $0] }
+        ).sorted()
     }
 
     // The tools whose first copy on the PATH, the one the user's own shell starts, is closed to

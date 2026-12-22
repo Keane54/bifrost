@@ -115,14 +115,23 @@ struct RoundAccessFinderTests {
         try home.write(".local/share/uv/credentials/credentials.toml", "made up")
         try home.write(".local/share/gem/credentials", "made up")
         try home.make(".local/share/uv/tools", ".local/share/gem/ruby")
-        try home.write(".nvm/versions/node/v26/etc/npmrc", "made up")
+        // The places inside an opened folder that hold a login.
+        let inside = [
+            ".local/share/pipx/venvs/a/pipx_metadata.json", ".nvm/versions/node/v26/etc/npmrc",
+            "miniconda3/conda-meta/state", "miniconda3/envs/a/conda-meta/state",
+            "miniconda3/envs/a/etc/conda/activate.d", "miniconda3/etc/conda/activate.d",
+        ]
+        for path in inside {
+            try home.write(path + (path.hasSuffix(".d") ? "/env_vars.sh" : ""), "made up")
+        }
+        try home.write("miniconda3/envs/a/conda-meta/history", "made up")
         let access = home.access()
         #expect(
             home.opened() == [
                 "~/.config/mise/conf.d", "~/.config/mise/config.toml", "~/.local/share/gem/ruby",
-                "~/.local/share/uv/tools", "~/.nvm",
+                "~/.local/share/pipx/venvs", "~/.local/share/uv/tools", "~/.nvm", "~/miniconda3",
             ])
-        #expect(access.closedFiles == [home.path + "/.nvm/versions/node/v26/etc/npmrc"])
+        #expect(access.closedFiles == inside.map { home.path + "/" + $0 })
         #expect(access.closedTools.isEmpty)
         // A wider folder that the user adds doesn't open them either.
         for path in [

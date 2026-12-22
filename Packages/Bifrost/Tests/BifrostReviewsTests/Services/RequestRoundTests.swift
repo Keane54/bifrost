@@ -681,6 +681,14 @@ private final class RequestFixture {
         return try #require(try held("PRRT_1"))
     }
 
+    // Claude Code's record of the session, with the lines.
+    func writeRecord(_ lines: [JSONValue]) throws {
+        let folder = home.plainPath + "/.claude/projects/a-project"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try lines.map { String(decoding: ReviewData.json($0), as: UTF8.self) + "\n" }.joined()
+            .write(toFile: folder + "/\(Self.id).jsonl", atomically: false, encoding: .utf8)
+    }
+
     // The items of the input file of the round that runs.
     func inputItems() throws -> [[String: JSONValue]] {
         try #require(try inputFile()["items"]?.array?.compactMap { $0.object })
@@ -824,20 +832,14 @@ extension RequestRoundTests.Rounds {
         await f.sessionWorks()
         let files = try f.files()
         #expect(try f.accessFile()["refusedBefore"] == [])
-        let folder = f.home.plainPath + "/.claude/projects/a-project"
-        try FileManager.default.createDirectory(
-            atPath: folder, withIntermediateDirectories: true)
         let refused = "cat: \(f.home.plainPath)/.foo/a: Operation not permitted"
-        let lines: [JSONValue] = [
+        try f.writeRecord([
             ["type": "user", "message": ["content": .string("input-\(files.id).json")]],
             [
                 "type": "user",
                 "message": ["content": [["type": "tool_result", "content": .string(refused)]]],
             ],
-        ]
-        try lines.map { String(decoding: ReviewData.json($0), as: UTF8.self) + "\n" }.joined()
-            .write(
-                toFile: folder + "/\(RequestFixture.id).jsonl", atomically: false, encoding: .utf8)
+        ])
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         var fields = try #require(
             try JSONDecoder().decode(
@@ -876,6 +878,75 @@ extension RequestRoundTests.Rounds {
         // A folder that the user adds counts from the next turn on.
         f.rounds.apply(ReviewsConfig(folders: ["~/.foo"]))
         #expect(f.rounds.sessions.addedFolders == ["~/.foo"])
+        // Other settings give the PR a new session, and the list starts again with it, also for a
+        // place that's still closed: only a folder inside it is open now.
+        try FileManager.default.createDirectory(
+            atPath: f.home.plainPath + "/.foo/bin", withIntermediateDirectories: true)
+        f.rounds.apply(ReviewsConfig(folders: ["~/.foo/bin"]))
+        _ = try await f.newThreads(["PRRT_1", "PRRT_2", "PRRT_3"])
+        #expect(f.store.state.prs[f.pr]?.checksNote?.refused == note.refused)
+        await waitUntil { f.bgRuns.count == 2 }
+        #expect(f.store.state.prs[f.pr]?.checksNote == nil)
+        await f.end()
+    }
+
+    // The card of a held fix names the check that ran on it, from the record of the session. A
+    // file that changed after the check, here by no tool that the record shows, takes that away.
+    @Test(arguments: [false, true])
+    func aHeldFixSaysWhatWasTested(changedLater: Bool) async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write(RequestFixture.workflow, "on: push\n")
+        let changed = try #require(await f.repos.store.lastChange(f.pr))
+        let time = changed.addingTimeInterval(changedLater ? -1 : 1)
+            .formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let files = try f.files()
+        try f.writeRecord([
+            ["type": "user", "message": ["content": .string("input-\(files.id).json")]],
+            [
+                "type": "assistant", "cwd": .string(try #require(RealPath.of(f.worktree))),
+                "message": [
+                    "content": [
+                        [
+                            "type": "tool_use", "id": "1", "name": "Bash",
+                            "input": ["command": "npm test"],
+                        ]
+                    ]
+                ],
+            ],
+            [
+                "type": "user", "timestamp": .string(time),
+                "message": [
+                    "content": [
+                        [
+                            "type": "tool_result", "tool_use_id": "1", "is_error": false,
+                            "content": "ok",
+                        ]
+                    ]
+                ],
+            ],
+            [
+                "type": "assistant",
+                "message": [
+                    "content": [
+                        [
+                            "type": "tool_use", "id": "2", "name": "Write",
+                            "input": ["file_path": .string(files.result.plainPath)],
+                        ]
+                    ]
+                ],
+            ],
+        ])
+        try await f.endTurn(
+            result: f.result(
+                [
+                    RequestFixture.proposal(
+                        "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow]))
+                ], checks: "passed"))
+        await ended(round)
+        let question = f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")]
+        #expect(question?.checks == (changedLater ? .unclear : .passed(["npm test"])))
         await f.end()
     }
 

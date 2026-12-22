@@ -37,6 +37,13 @@ struct OutgoingCheckTests {
         #expect(Self.check.hit(patch: "+++ b/\(Self.token).txt\n") == .token)
     }
 
+    // Nobody has looked at the lines that git couldn't give, so they count as a hit.
+    @Test func linesThatGitCouldNotRead() {
+        #expect(Self.check.hit(read: nil) == .unread)
+        #expect(Self.check.hit(read: "+fine\n") == nil)
+        #expect(Self.check.hit(read: "+\(Self.token)\n") == .token)
+    }
+
     // A line of a merge counts only when neither side had it.
     @Test func onlyTheLinesThatNeitherSideHad() {
         let start = "diff --cc src/a.swift\nindex 1,2..3\n--- a/src/a.swift\n+++ b/src/a.swift\n"

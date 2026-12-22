@@ -17,34 +17,40 @@ struct ChecksProofTests {
         ChecksClaim(state: state, missed: missed).proof(record, access: access, home: home)
     }
 
-    // The four answers, and unclear when nothing can tell. The record counts for more than the
-    // session's word.
+    // The record decides. The session's own word only ever makes the answer weaker, and "blocked"
+    // doesn't hide a check that failed.
     @Test func theRecordCountsForMore() {
-        let runs: [ChecksProof] = [.passed, .failed, .notTried, .unclear]
-        for run in runs {
-            let record = RoundRecord(checks: run)
-            #expect(Self.proof(.passed, record) == run)
-            #expect(Self.proof(.failed, record) == (run == .notTried ? .notTried : .failed))
-            #expect(Self.proof(.blocked, record) == .couldNotRun)
-            #expect(Self.proof(ChecksState.none, record) == .notTried)
+        let passed = ChecksProof.passed(["npm test"])
+        let failed = ChecksProof.failed(["npm test"])
+        let states: [ChecksState?] = [.passed, .failed, .blocked, ChecksState.none, nil]
+        for state in states {
+            func proof(_ checks: ChecksProof) -> ChecksProof {
+                Self.proof(state, RoundRecord(checks: checks))
+            }
+            let isBlocked = state == .blocked
+            #expect(proof(failed) == failed)
+            let weaker: ChecksProof = isBlocked ? .couldNotRun : .unclear
+            #expect(proof(passed) == (state == .passed ? passed : weaker))
+            #expect(proof(.notTried) == (isBlocked ? .couldNotRun : .notTried))
+            #expect(proof(.unclear) == weaker)
+            #expect(Self.proof(state, nil) == weaker)
         }
-        #expect(Self.proof(.passed, nil) == .unclear)
-        #expect(Self.proof(nil, RoundRecord(checks: .passed)) == .unclear)
     }
 
-    // A closed folder or tool makes a pass, and a failure that doesn't name it, one that couldn't
-    // run. A failure next to a check that's listed stays a failure.
+    // A closed folder or tool that the session doesn't name makes any result doubtful. A failure
+    // next to a check that's listed stays a failure.
     @Test func aRefusalIsNeverAPassOrAFailure() {
         let foo = RefusedPlace("/Users/me/.foo", .closed)
         let missed = [ChecksClaim.Missed("make test", path: "/Users/me/.foo/a")]
-        let refused = RoundRecord(places: [foo], checks: .failed)
-        #expect(Self.proof(.passed, RoundRecord(places: [foo], checks: .passed)) == .couldNotRun)
-        #expect(Self.proof(.passed, RoundRecord(checks: .passed), missed: missed) == .couldNotRun)
-        #expect(Self.proof(.failed, refused) == .couldNotRun)
-        #expect(Self.proof(.failed, refused, missed: missed) == .failed)
+        let failed = RoundRecord(places: [foo], checks: .failed(["npm test"]))
+        let passed = ChecksProof.passed(["npm test"])
+        #expect(Self.proof(.passed, RoundRecord(places: [foo], checks: passed)) == .couldNotRun)
+        #expect(Self.proof(.passed, RoundRecord(checks: passed), missed: missed) == .couldNotRun)
+        #expect(Self.proof(.failed, failed) == .couldNotRun)
+        #expect(Self.proof(.blocked, failed, missed: missed) == .failed(["npm test"]))
         let access = RoundAccess(closedTools: [ClosedTool(name: "npm", folder: "/Users/me/tools")])
         #expect(
-            Self.proof(.passed, RoundRecord(others: ["npm"], checks: .passed), access: access)
+            Self.proof(.passed, RoundRecord(others: ["npm"], checks: passed), access: access)
                 == .couldNotRun)
     }
 
@@ -58,16 +64,20 @@ struct ChecksProofTests {
         #expect(!CheckCommand(text).isCheck)
     }
 
-    // A good exit code says something only when nothing after the check can hide it.
+    // An exit code says something only when nothing else can have given it.
     @Test(arguments: [
         ("npm test", true, true), ("cd a && CI=1 npm test 2>&1", true, true),
-        ("npm run lint && npm test", true, false), ("npm test && git status", true, false),
+        ("npm run lint && npm test", true, false), ("npm test && git status", false, false),
         ("npm test > out.txt", true, true), ("(cd a && make test)", true, true),
-        ("npm test\n", true, true), ("set -o pipefail; npm test | tail -5", true, false),
+        ("npm test\n", true, true), ("# Don't stop\nnpm test", true, true),
+        ("cd a 2>/dev/null && npm test", true, false), ("ls && npm test", true, false),
+        ("set -o pipefail; npm test | tail -5", false, false),
+        ("npm test && grep x a.txt", false, false), ("cd a; npm test", false, false),
         ("npm test; echo \"exit=$?\"", false, false), ("npm test | tail -5", false, false),
         ("npm test || true", false, false), ("npm test &", false, false),
         ("npm test\nls", false, false), ("bash -c 'npm test; ls'", false, false),
         ("if npm test; then ls; fi", false, false), ("cat > a <<'X'\nX", false, false),
+        ("npm test 'a", false, false),
     ])
     func whatAnExitCodeShows(text: String, pass: Bool, failure: Bool) {
         let command = CheckCommand(text)
@@ -75,9 +85,15 @@ struct ChecksProofTests {
         #expect(command.showsPass == pass && command.showsFailure == failure)
     }
 
-    static func use(_ name: String, _ input: JSONValue, id: String = "1") -> JSONValue {
+    // The lines of a record as Claude Code writes them. The worktree is /w, and its last change was
+    // at 10:00:00.
+    static let secret = "ghp_" + String(repeating: "a", count: 36)
+
+    static func use(
+        _ name: String, _ input: JSONValue, id: String = "1", in folder: JSONValue = "/w"
+    ) -> JSONValue {
         [
-            "type": "assistant",
+            "type": "assistant", "cwd": folder,
             "message": [
                 "content": [
                     ["type": "tool_use", "id": .string(id), "name": .string(name), "input": input]
@@ -86,62 +102,143 @@ struct ChecksProofTests {
         ]
     }
 
-    static func result(_ text: String, isError: Bool = false, id: String = "1") -> JSONValue {
-        [
-            "type": "user",
-            "message": [
-                "content": [
-                    [
-                        "type": "tool_result", "tool_use_id": .string(id),
-                        "is_error": .bool(isError), "content": .string(text),
-                    ]
-                ]
-            ],
+    static func result(
+        _ text: String, isError: JSONValue? = false, id: String = "1", at time: String = "10:00:05"
+    ) -> JSONValue {
+        var block: [String: JSONValue] = [
+            "type": "tool_result", "tool_use_id": .string(id), "content": .string(text),
+        ]
+        if let isError { block["is_error"] = isError }
+        return [
+            "type": "user", "timestamp": .string("2026-12-22T\(time).000Z"),
+            "message": ["content": [.object(block)]],
         ]
     }
 
-    static func checks(_ lines: [JSONValue]) -> ChecksProof? {
+    static func run(
+        _ command: String, _ output: String = "ok", isError: JSONValue? = false,
+        in folder: JSONValue = "/w", at time: String = "10:00:05", background: Bool = false
+    ) -> [JSONValue] {
+        var input: [String: JSONValue] = ["command": .string(command)]
+        if background { input["run_in_background"] = true }
+        let id = "\(command) \(folder)"
+        return [
+            use("Bash", .object(input), id: id, in: folder),
+            result(output, isError: isError, id: id, at: time),
+        ]
+    }
+
+    static func failure(_ command: String, _ text: String = "Exit code 1\nno") -> [JSONValue] {
+        run(command, text, isError: true)
+    }
+
+    static let ownResult = [use("Write", ["file_path": "/x/io/7/result-abc.json"], id: "own")]
+
+    static func checks(
+        _ lines: [JSONValue], wrote: [JSONValue] = ownResult, extra: String = "",
+        changed: Date? = try? Date("2026-12-22T10:00:00Z", strategy: .iso8601)
+    ) -> ChecksProof? {
         let prompt: JSONValue = ["type": "user", "message": ["content": .string(marker)]]
-        let text = ([prompt] + lines).map {
+        let text = ([prompt] + lines + wrote).map {
             String(decoding: (try? JSONEncoder().encode($0)) ?? Data(), as: UTF8.self)
         }.joined(separator: "\n")
         return RoundRecord(
-            text, marker: marker, access: RoundAccess(), home: home, exists: { _ in false }
+            text + extra, marker: marker, access: RoundAccess(), home: home,
+            fix: CheckedFix(
+                worktree: "/w", changed: changed,
+                outgoing: OutgoingCheck(environment: [:], homes: [home])),
+            exists: { _ in false }
         )?.checks
-    }
-
-    static func run(_ command: String, _ output: String, isError: Bool = false) -> [JSONValue] {
-        [
-            use("Bash", ["command": .string(command)], id: command),
-            result(output, isError: isError, id: command),
-        ]
     }
 
     @Test func howTheLastRunEnded() {
         #expect(Self.checks([]) == .notTried)
-        #expect(Self.checks(Self.run("git status", "ok")) == .notTried)
-        #expect(Self.checks(Self.run("npm test", "ok")) == .passed)
-        let failed = Self.run("npm test", "Exit code 1\nno", isError: true)
-        #expect(Self.checks(failed) == .failed)
-        #expect(Self.checks(failed + Self.run("npm test", "ok")) == .passed)
-        #expect(Self.checks(failed + Self.run("npm run lint", "ok")) == .unclear)
-        #expect(Self.checks(Self.run("npm test; echo $?", "1")) == .unclear)
-        // It never started, or its end isn't in the record.
-        #expect(Self.checks(Self.run("npm test", "has been denied.", isError: true)) == .notTried)
-        #expect(Self.checks([Self.use("Bash", ["command": "npm test"])]) == .unclear)
+        #expect(Self.checks(Self.run("git status")) == .notTried)
+        #expect(Self.checks(Self.run("npm test")) == .passed(["npm test"]))
+        let failed = Self.failure("npm test")
+        #expect(Self.checks(failed) == .failed(["npm test"]))
+        #expect(Self.checks(failed + Self.run("npm test")) == .passed(["npm test"]))
+        #expect(Self.checks(failed + Self.run("npm run lint")) == .failed(["npm test"]))
         #expect(
-            Self.checks(Self.run("npm test", "Command running in background with ID: a"))
-                == .unclear)
+            Self.checks(Self.run("npm test") + Self.run("npm run lint"))
+                == .passed(["npm test", "npm run lint"]))
+        #expect(Self.checks(Self.run("npm test") + Self.run("make; ls")) == .unclear)
+        #expect(Self.checks([Self.use("Bash", ["command": "npm test"])]) == .unclear)
+        #expect(Self.checks(Self.run("npm test", background: true)) == .unclear)
+        let moved = "Command running in background with ID: a"
+        #expect(Self.checks(Self.run("npm test", moved)) == .unclear)
     }
 
-    // A check from before the last change of a file says nothing of the final files. The round's
-    // own result file isn't one of those.
+    // A program that isn't there or can't start, a folder that isn't there, a refusal by name and
+    // one by the sandbox: the check didn't get to say anything about the code.
+    @Test(arguments: [
+        "Exit code 127\nzsh: command not found: jest", "Exit code 126\npermission denied",
+        "Exit code 1\n(eval):cd:1: no such file or directory: b",
+        "Exit code 1\ncat: /Users/me/.foo/a: Operation not permitted",
+        "Permission to use Bash with command npm test has been denied.",
+    ])
+    func aCheckThatDidNotStart(output: String) {
+        #expect(Self.checks(Self.failure("cd b && npm test", output)) == .couldNotRun)
+    }
+
+    // mise complains about its own state at each start, and the failure is still one of the code.
+    @Test func aHarmlessRefusalHidesNoFailure() {
+        let output =
+            "Exit code 1\nfailed to ln -sf /Users/me/.local/state/mise/a: Operation not permitted"
+        #expect(Self.checks(Self.failure("npm test", output)) == .failed(["npm test"]))
+    }
+
+    // A change after the check ended, by whatever means, and a change by a tool.
     @Test func aChangeAfterTheCheckCounts() {
-        let passed = Self.run("npm test", "ok")
-        let edit = Self.use("Edit", ["file_path": "/x/src/a.swift"], id: "2")
-        let own = Self.use("Write", ["file_path": "/x/io/7/result-abc.json"], id: "2")
-        #expect(Self.checks(passed + [edit]) == .notTried)
-        #expect(Self.checks([edit] + passed) == .passed)
-        #expect(Self.checks(passed + [own]) == .passed)
+        let passed = Self.run("npm test")
+        #expect(Self.checks(Self.run("npm test", at: "09:59:59")) == .unclear)
+        #expect(Self.checks(passed, changed: nil) == .unclear)
+        for tool in ["Edit", "Write", "NotebookEdit", "SomeNewTool"] {
+            let change = Self.use(tool, ["file_path": "/w/src/a.swift"], id: "2")
+            #expect(Self.checks(passed + [change]) == .unclear, "\(tool)")
+            #expect(Self.checks([change] + passed) == .passed(["npm test"]), "\(tool)")
+        }
+        let look = Self.use("Read", ["file_path": "/w/src/a.swift"], id: "2")
+        #expect(Self.checks(passed + [look]) == .passed(["npm test"]))
+    }
+
+    // Another form of the record, or one that stops too early, never gives an answer.
+    @Test func aRecordThatBifrostDoesNotKnow() {
+        let passed = Self.run("npm test")
+        #expect(Self.checks(passed, wrote: []) == .unclear)
+        #expect(Self.checks([], wrote: []) == .unclear)
+        #expect(Self.checks(passed, extra: "\n{\"tool_use\": ") == .unclear)
+        #expect(Self.checks([Self.use("SomeNewTool", [:])]) == .unclear)
+        #expect(Self.checks(Self.run("ls | xargs npm test")) == .unclear)
+        for isError in [nil, .null, "false", true] as [JSONValue?] {
+            #expect(Self.checks(Self.run("npm test", isError: isError)) == .unclear)
+        }
+        #expect(Self.checks(Self.run("npm test", "Exit code 1\nno")) == .unclear)
+        #expect(Self.checks(Self.run("npm test", at: "soon")) == .unclear)
+    }
+
+    // The card names the command, and the folder when that's another one, so a formatter or a
+    // check somewhere else can be seen for what it is.
+    @Test func theNameOfTheCheck() {
+        #expect(
+            Self.checks(Self.run("cd /w && npm test -- /w/a.js")) == .passed(["npm test -- a.js"]))
+        #expect(Self.checks(Self.run("npm test", in: "/w/b")) == .passed(["npm test in b"]))
+        #expect(
+            Self.checks(Self.run("npm test", "Exit code 1", isError: true, in: "/w/a")
+                + Self.run("npm test", in: "/w/b")) == .failed(["npm test in a"]))
+        for folder in ["/other", .null] as [JSONValue] {
+            #expect(Self.checks(Self.run("npm test", in: folder)) == .unclear)
+        }
+        let long = "npm test -- " + String(repeating: "a", count: 80)
+        #expect(
+            Self.checks(Self.run(long)) == .passed([String(long.prefix(57)) + "..."]))
+        // A command with something private in it is never shown, also when the cut would hide it.
+        let hidden = [
+            "TOKEN=\(Self.secret) npm test", "npm test /Users/me/a", long + Self.secret,
+        ]
+        for command in hidden {
+            #expect(Self.checks(Self.run(command)) == .unclear)
+            #expect(Self.checks(Self.failure(command)) == .failed([]))
+        }
     }
 }

@@ -236,8 +236,8 @@ package struct ReviewsSection: View {
     nonisolated package static let ignoreDraftID = 2
 
     nonisolated package static let foldersHint =
-        "Rounds can read these as well as the folders of your build tools. Places that hold logins "
-        + "always stay closed."
+        "Rounds can read these as well as the folders of your build tools. Known places that hold "
+        + "logins stay closed."
     nonisolated package static let folderFieldLabel = "New folder that rounds may read"
     nonisolated package static let folderPlaceholder = "~/.foo"
     // The ID of the draft of the field of the folders.

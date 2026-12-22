@@ -35,8 +35,8 @@ package struct RoundAccess: Sendable, Equatable {
     package var closedTools: [ClosedTool]
     // The other copies of the closed tools, for the sandbox to close.
     package var closedCopies: [String]
-    // Files with logins inside the opened folders, for the sandbox to close: npm's settings that go
-    // with one version of Node.
+    // Places with logins inside the opened folders, for the sandbox to close
+    // (RoundAccessFinder.loginFiles).
     package var closedFiles: [String]
 
     package init(

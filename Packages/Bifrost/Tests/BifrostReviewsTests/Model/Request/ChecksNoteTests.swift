@@ -123,14 +123,14 @@ struct ChecksNoteTests {
             before = note.refused
         }
         let quiet = ChecksNote(
-            ChecksClaim(state: .passed), record: RoundRecord(checks: .passed),
+            ChecksClaim(state: .passed), record: RoundRecord(checks: .passed(["npm test"])),
             access: RoundAccess(), home: Self.home, before: before)
         #expect(quiet == ChecksNote(tip: nil, refused: [Self.foo]))
         let open = RoundAccess(folders: ["/Users/me/.foo"])
         #expect(
             ChecksNote(
-                ChecksClaim(state: .passed), record: RoundRecord(checks: .passed), access: open,
-                home: Self.home, before: before) == nil)
+                ChecksClaim(state: .passed), record: RoundRecord(checks: .passed(["a"])),
+                access: open, home: Self.home, before: before) == nil)
         #expect(
             Self.tip(.blocked, missed, record: RoundRecord(), access: open, before: before)
                 == "\"make test\" couldn't run.")
@@ -139,13 +139,19 @@ struct ChecksNoteTests {
     // A fix that goes with no check behind it says so on the row, whatever the session said.
     @Test func aFixThatNobodyTested() {
         let none = "No checks ran on this fix."
-        #expect(Self.tip(ChecksState.none, record: nil, hasFix: true) == none)
-        #expect(Self.tip(.passed, record: RoundRecord(), hasFix: true) == none)
-        #expect(Self.tip(ChecksState.none, record: nil) == nil)
+        let quiet = RoundRecord(checks: .notTried)
+        #expect(Self.tip(ChecksState.none, record: quiet, hasFix: true) == none)
+        #expect(Self.tip(.passed, record: quiet, hasFix: true) == none)
+        #expect(Self.tip(ChecksState.none, record: quiet) == nil)
+        #expect(Self.tip(ChecksState.none, record: nil, hasFix: true) == nil)
+        let failed = RoundRecord(checks: .failed(["npm test"]))
         #expect(
-            Self.tip(.passed, record: RoundRecord(checks: .failed), hasFix: true)
+            Self.tip(.blocked, record: failed, hasFix: true)
+                == "Some checks couldn't run. A check failed on this fix.")
+        #expect(
+            Self.tip(.passed, record: failed, hasFix: true)
                 == "A check failed on this fix, although the round said that they passed.")
-        #expect(Self.tip(.passed, record: RoundRecord(checks: .passed), hasFix: true) == nil)
+        #expect(Self.tip(.passed, record: RoundRecord(checks: .passed(["a"])), hasFix: true) == nil)
         #expect(Self.tip(.passed, record: nil, hasFix: true) == nil)
     }
 }

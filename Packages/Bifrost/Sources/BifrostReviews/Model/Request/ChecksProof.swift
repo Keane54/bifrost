@@ -1,38 +1,82 @@
 // Whether a fix of a round was really tested (docs/behaviour/reviews.md, "Was the fix tested").
 // The session says how its checks went, and Claude Code's own record shows which commands ran and
-// how they ended. The record counts for more, so a fix is only called tested when both agree.
+// how they ended. Bifrost only calls a fix tested when that record leaves no doubt, and it names
+// the command, so the user can judge what it was worth.
+import BifrostFoundation
 import Foundation
 
-package enum ChecksProof: String, Sendable, Equatable {
-    case passed
-    // A check ran and failed.
-    case failed
-    // A check couldn't run, so whatever did run isn't the whole answer.
+package enum ChecksProof: Sendable, Equatable {
+    // The checks that ran on the files as they are now, by their commands. Each one passed.
+    case passed([String])
+    // The checks that ran and failed. It's empty when a command can't be shown.
+    case failed([String])
     case couldNotRun
-    // No check ran on the final files.
     case notTried
-    // Bifrost couldn't read the record, or a command that hides how its check ended.
     case unclear
+}
 
-    // refused: the record shows a closed folder or a closed tool that the session didn't name.
-    package init(_ claim: ChecksClaim, record: RoundRecord?, refused: Bool) {
-        switch claim.state {
-        case nil: self = .unclear
-        case ChecksState.none?: self = .notTried
-        case .blocked?: self = .couldNotRun
-        case .passed?:
-            if refused || !claim.missed.isEmpty {
-                self = .couldNotRun
-            } else {
-                self = record?.checks ?? .unclear
-            }
-        case .failed?:
-            if refused {
-                self = .couldNotRun
-            } else {
-                self = record?.checks == .notTried ? .notTried : .failed
-            }
+extension ChecksProof: StoredValue {
+    package static let maxName = 60
+    private static let maxNames = 10
+
+    package init?(stored value: JSONValue, dropped: inout DroppedFields) {
+        let names = (value.object?["names"]?.array ?? []).prefix(Self.maxNames).compactMap(\.string)
+        switch value.object?["state"]?.string {
+        case "passed" where !names.isEmpty: self = .passed(names)
+        case "failed": self = .failed(names)
+        case "couldNotRun": self = .couldNotRun
+        case "notTried": self = .notTried
+        case "unclear": self = .unclear
+        default: return nil
         }
+    }
+
+    package var stored: JSONValue {
+        let (state, names): (String, [String]) =
+            switch self {
+            case .passed(let names): ("passed", names)
+            case .failed(let names): ("failed", names)
+            case .couldNotRun: ("couldNotRun", [])
+            case .notTried: ("notTried", [])
+            case .unclear: ("unclear", [])
+            }
+        var fields: [String: JSONValue] = ["state": .string(state)]
+        if !names.isEmpty {
+            fields["names"] = .array(names.prefix(Self.maxNames).map(JSONValue.string))
+        }
+        return .object(fields)
+    }
+}
+
+// The fix that the record of a turn is compared with.
+package struct CheckedFix: Sendable {
+    // The real path of the PR's worktree.
+    package var worktree: String
+    // The last change of a changed file in it, or nil when Bifrost can't tell.
+    package var changed: Date?
+    package var outgoing: OutgoingCheck
+
+    package init(worktree: String, changed: Date?, outgoing: OutgoingCheck) {
+        self.worktree = worktree
+        self.changed = changed
+        self.outgoing = outgoing
+    }
+
+    // The command as a card shows it, with the folder when that's below the worktree. nil when it
+    // may hold a token or something else private, or can't be shown on one line.
+    func name(_ command: String, in folder: String) -> String? {
+        var name = command.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        for start in ["cd \(worktree) && ", "cd \"\(worktree)\" && "] where name.hasPrefix(start) {
+            name.removeFirst(start.count)
+        }
+        name = name.replacing(worktree + "/", with: "")
+        if folder.count > worktree.count { name += " in " + folder.dropFirst(worktree.count + 1) }
+        guard outgoing.hit(name) == nil, outgoing.hit(command) != .token,
+            outgoing.hit(command) != .variable,
+            !name.unicodeScalars.contains(where: TokenMask.isHidden)
+        else { return nil }
+        let short = name.cut(utf16: ChecksProof.maxName - 3)
+        return short == name ? name : short + "..."
     }
 }
 
@@ -42,23 +86,27 @@ package enum ChecksProof: String, Sendable, Equatable {
 package struct CheckCommand: Sendable, Equatable {
     // True when a part of the command is more than looking at files, git or a version.
     package private(set) var isCheck = false
-    // True when a good exit code means that each check in the command passed.
+    // True when a command that only looks can start another one, such as xargs.
+    package private(set) var mayRunMore = false
+    // True when a good exit code means that the check at the end, and all before it, passed.
     package private(set) var showsPass = false
-    // True when a bad exit code can only come from the check at the end.
+    // True when a bad exit code can only come from the check at the end, or from a "cd" before it.
     package private(set) var showsFailure = false
 
     package init(_ text: String) {
-        let parts = Self.parts(text)
-        guard let first = parts.firstIndex(where: { Self.isCheck($0.words) }) else { return }
-        isCheck = true
-        let plain = !text.contains("<<") && !parts.contains { Self.hidesResult($0.words) }
-        let pipesTell = text.contains("pipefail")
+        guard let parts = Self.parts(text) else {
+            isCheck = true
+            return
+        }
+        isCheck = parts.contains { Self.isCheck($0.words) }
+        mayRunMore = ["$(", "`", "xargs", "-exec", " -e ", " -c "].contains(where: text.contains)
+        guard let last = parts.last, Self.isCheck(last.words) else { return }
         showsPass =
-            plain
-            && parts[first...].dropLast().allSatisfy {
-                $0.end == "&&" || (pipesTell && $0.end == "|")
-            } && ["", ";", "\n"].contains(parts.last?.end)
-        showsFailure = showsPass && first == parts.count - 1
+            !text.contains("<<") && !parts.contains { Self.hidesResult($0.words) }
+            && parts.dropLast().allSatisfy { $0.end == "&&" } && last.end != "&"
+        showsFailure =
+            showsPass
+            && parts.dropLast().allSatisfy { $0.words.count == 2 && $0.words[0] == "cd" }
     }
 
     // A loop, a condition, or a line for another shell, whose exit code can be anything.
@@ -123,9 +171,9 @@ package struct CheckCommand: Sendable, Equatable {
         return !(managers.contains(name) && verb.map(managing.contains) == true)
     }
 
-    // The parts of the command, each with its words, without its quotes and without where its
-    // output goes.
-    private static func parts(_ text: String) -> [Part] {
+    // The parts of the command, each with its words, without its quotes and its comments. nil when
+    // a quote has no end.
+    private static func parts(_ text: String) -> [Part]? {
         var parts: [Part] = []
         var words: [String] = []
         var word = ""
@@ -153,6 +201,8 @@ package struct CheckCommand: Sendable, Equatable {
             } else if character == "\\" {
                 if let escaped = next(1), escaped != "\n" { word.append(escaped) }
                 at += 1
+            } else if character == "#", word.isEmpty {
+                while let after = next(1), after != "\n" { at += 1 }
             } else if character == "'" || character == "\"" {
                 quote = character
             } else if character == "&", at > 0, all[at - 1] == ">" || next(1) == ">" {
@@ -171,6 +221,6 @@ package struct CheckCommand: Sendable, Equatable {
             at += 1
         }
         endPart("")
-        return parts
+        return quote == nil ? parts : nil
     }
 }

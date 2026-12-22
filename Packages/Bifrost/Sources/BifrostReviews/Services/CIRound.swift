@@ -800,7 +800,7 @@ final class CIRound {
         let choice = CIFixRule.route(
             paths: paths, patch: patch, changesBehaviour: changesBehaviour)
         let check = shared.outgoing()
-        let hit = check.hit(message) ?? check.hit(patch: patch ?? "")
+        let hit = check.hit(message) ?? check.hit(read: patch)
         if choice == .push, let hit { return (.hold(.mayHold(hit)), paths, hit) }
         return (choice, paths, hit)
     }

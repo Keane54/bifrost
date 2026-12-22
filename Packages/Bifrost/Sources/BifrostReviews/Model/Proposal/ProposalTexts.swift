@@ -353,12 +353,20 @@ package enum ProposalTexts {
     // Whether the change of a card was tested in its round.
     static func tested(_ checks: ChecksProof) -> String {
         switch checks {
-        case .passed: "Tested - the checks that ran passed."
-        case .failed: "Tested - a check failed."
+        case .passed(let names): "Tested - \(list(names)) passed."
+        case .failed([]): "Tested - a check failed."
+        case .failed(let names): "Tested - \(list(names)) failed."
         case .couldNotRun: "Not fully tested - some checks couldn't run."
         case .notTried: "Not tested - no checks ran."
         case .unclear: "Bifrost couldn't confirm if this was tested."
         }
+    }
+
+    // One command, two, or the first two and how many more there are.
+    private static func list(_ names: [String]) -> String {
+        let shown = names.prefix(2)
+        guard names.count > 2 else { return shown.joined(separator: " and ") }
+        return shown.joined(separator: ", ") + " and \(names.count - 2) more"
     }
 
     private static func ciWhy(_ why: CIHoldReason) -> String {

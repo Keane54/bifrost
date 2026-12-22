@@ -389,8 +389,10 @@ struct ProposalCardsTests {
             ).notes
         }
         let texts: [(ChecksProof, String)] = [
-            (.passed, "Tested - the checks that ran passed."),
-            (.failed, "Tested - a check failed."),
+            (.passed(["npm test"]), "Tested - npm test passed."),
+            (.passed(["a", "b"]), "Tested - a and b passed."),
+            (.failed(["a", "b", "c", "d"]), "Tested - a, b and 2 more failed."),
+            (.failed([]), "Tested - a check failed."),
             (.couldNotRun, "Not fully tested - some checks couldn't run."),
             (.notTried, "Not tested - no checks ran."),
             (.unclear, "Bifrost couldn't confirm if this was tested."),

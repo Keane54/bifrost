@@ -1796,11 +1796,13 @@ Bifrost asks for a later one anyway. Inside them a command can still read:
 
 A tool that also keeps a login in its folder is opened in parts: Cargo's registry but not
 `~/.cargo`, and uv's `python` and `tools` but not its `credentials`. The files in which tools are
-known to keep logins stay closed by name as well, such as `~/.m2/settings.xml` and the `etc/npmrc`
-of each Node version, whatever else is opened. mise's settings files are opened only when they set
-no variables and have no word such as "token" in them, since its shims need them to pick a version,
-and its key and its GitHub tokens in the same folder stay closed. Xcode's DerivedData stays closed
-too, as it holds pieces of your other projects.
+known to keep logins stay closed by name as well, such as `~/.m2/settings.xml`, the `etc/npmrc` of
+each Node version, pipx's `pipx_metadata.json` and conda's `activate.d` folders, whatever else is
+opened. A conda environment that needs those scripts for more than its logins can miss something in
+a round. mise's settings files are opened only when they set no variables and have no word such as
+"token" in them, since its shims need them to pick a version, and its key and its GitHub tokens in
+the same folder stay closed. Xcode's DerivedData stays closed too, as it holds pieces of your other
+projects.
 
 That's a list of known places, so it can't cover a login that's somewhere unusual: a script of
 yours in `~/.local/bin`, the address of a private repository that a package cache was cloned from,
@@ -1852,8 +1854,8 @@ A closed folder can stop a check, and that must never look like a check that fai
   the PR's code.
 - **The round hears it first.** `access-<round ID>.json`, next to the input file, lists the closed
   tools and the places that earlier rounds of the PR were refused, so the session doesn't try them
-  again. A place stays on that list until you open it or the PR's copy goes, and the note goes on
-  naming it.
+  again. A place stays on that list until you open it, the PR's copy goes, or other settings give
+  the PR a new session, as a check may work again by then. Until then the note goes on naming it.
   The mode file tells it to run a refused command once only, and to put each check that couldn't
   run in `couldNotRun` of the result, `{check, path}`, 10 at most. An entry Bifrost can't use is
   left out, and never costs the fix.
@@ -1885,29 +1887,45 @@ that needs its cache there, such as Go, SwiftPM or Xcode, can't finish its check
 #### Was the fix tested
 
 A fix can be tested and pass, be tested and fail, have checks that couldn't run, or have none that
-ran, and those are four different things. The session says which in `checks`, and Bifrost compares
-that with Claude Code's record of the turn (`ChecksProof`). The record counts for more:
+ran, and those are four different things. Bifrost reads which one it was from Claude Code's record
+of the turn (`RoundRecord`), and it only says "Tested" when that record leaves no doubt:
 
-| The record shows | The session says it passed | The session says it failed |
-| --- | --- | --- |
-| A check ran and ended with exit code 0 | Tested - the checks that ran passed. | Tested - a check failed. |
-| A check ran and ended with another code | Tested - a check failed. | Tested - a check failed. |
-| No check since the last change of a file | Not tested - no checks ran. | Not tested - no checks ran. |
-| A folder or a tool was refused, and the result doesn't say so | Not fully tested - some checks couldn't run. | Not fully tested - some checks couldn't run. |
-| Nothing that tells | Bifrost couldn't confirm if this was tested. | Tested - a check failed. |
+| The record shows | The card says |
+| --- | --- |
+| Every check that ran on the files as they are now ended with exit code 0, and the session says so too | Tested - npm test passed. |
+| One of them ended with another code | Tested - npm test failed. |
+| A check couldn't start, or a folder or a tool was refused | Not fully tested - some checks couldn't run. |
+| The whole turn, with no check in it | Not tested - no checks ran. |
+| Anything else | Bifrost couldn't confirm if this was tested. |
 
-When the session says itself that a check couldn't run, that's "Not fully tested", whatever else
-passed, and when it says that it ran none, that's "Not tested". The line is on the card of each
-held change, for comments and for CI. A fix that goes without a card gets the row's amber note
-instead when no check ran on it, or when one failed and the session said otherwise. None of this
-holds back a fix.
+The session's own word only makes the answer weaker. When it says that a check couldn't run, that's
+"Not fully tested", unless the record shows one that ran and failed. The line is on the card of
+each held change, for comments and for CI. A fix that goes without a card gets the row's amber note
+instead when no check ran on it, or when one failed and the session didn't say so. It gets no note
+when Bifrost couldn't confirm, and none of this holds back a fix.
 
-A command counts as a check when it's more than looking at files, git or a version
-(`CheckCommand`). Its exit code counts only when nothing can hide it: after `npm test; echo $?` or
-`npm test | tail` the code says nothing about the test, so Bifrost says that it couldn't confirm.
+The card names the command, cut short, so you can see what it was worth: a formatter counts as a
+check too, and "npm test in packages/a" ran in that folder. A command that may hold a token or
+another private value isn't shown. A pass then becomes "couldn't confirm", and a failure is "a
+check failed".
+
+These are the rules that make it certain:
+
+- The record has to show the round writing its own result file. Otherwise it stops too early or has
+  a form Bifrost doesn't know, and so does a line that Bifrost can't read.
+- A check counts only when it ended after the last change of every changed file in the worktree.
+  That's the change time of the file system, so it doesn't matter which tool or command made the
+  change. A tool that Bifrost doesn't know starts the count again as well.
+- An exit code counts only when nothing else can have given it (`CheckCommand`): the check comes
+  last, after nothing but `&&`, with no pipe and not in the background. After `npm test; echo $?`
+  or `npm test | tail` the code says nothing about the test.
+- Exit codes 126 and 127, a `cd` that failed before the check, and a refusal in the check's own
+  output are "couldn't run".
+
 It can't tell whether the right checks ran, or whether a script of the project gives exit code 0
-for a failed test, and it doesn't see a file that a command changed after the check. So "Tested"
-says what ran here, and CI still has the last word.
+for a failed test. A file that was changed for the check and put back afterwards isn't seen either.
+And a check that failed only because it had no network says "failed", as nothing in the record
+gives that away. So "Tested" says what ran here, and CI still has the last word.
 
 #### The check on what goes out
 
@@ -3741,7 +3759,7 @@ want this shown, so you can turn it on." It saves straight away with no confirm 
 "AI credit" covers what it adds and when a round takes it.
 
 Folders that rounds may read has the hint "Rounds can read these as well as the folders of your
-build tools. Places that hold logins always stay closed." Add checks the folder on your disk first
+build tools. Known places that hold logins stay closed." Add checks the folder on your disk first
 and says on the row why it doesn't take one: "Type a full path, such as ~/.foo.", "There's no folder
 at that path.", "That's too much to open. Pick a folder inside it.", "That folder holds logins, so
 it stays closed.", "A path with * ? [ ] { or } can't be opened.", "That folder is already in the

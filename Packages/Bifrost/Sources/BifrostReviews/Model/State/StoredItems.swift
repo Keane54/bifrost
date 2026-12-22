@@ -147,7 +147,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let mark = object["mayHold"] {
             mayHold = mark.string.flatMap(OutgoingCheck.Hit.init(rawValue:)) ?? .unread
         }
-        checks = object.read("checks", &dropped) { $0.string.flatMap(ChecksProof.init(rawValue:)) }
+        checks = object.read("checks", &dropped, ChecksProof.init(stored:dropped:))
     }
 
     package var stored: JSONValue {
@@ -163,7 +163,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let url { fields["url"] = .string(url.absoluteString) }
         if let kind { fields["kind"] = .string(kind.rawValue) }
         if let mayHold { fields["mayHold"] = .string(mayHold.rawValue) }
-        if let checks { fields["checks"] = .string(checks.rawValue) }
+        if let checks { fields["checks"] = checks.stored }
         return .object(fields)
     }
 

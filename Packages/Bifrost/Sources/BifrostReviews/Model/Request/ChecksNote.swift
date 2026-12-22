@@ -111,10 +111,13 @@ package struct ChecksNote: Sendable, Equatable, StoredValue {
             told.formUnion(left)
         }
         if lines.isEmpty, claim.state == .blocked { lines.append(ChecksTexts.some) }
-        if lines.isEmpty, claim.hasFix {
-            let proof = ChecksProof(claim, record: record, refused: false)
-            if proof == .notTried { lines.append(ChecksTexts.notTried) }
-            if proof == .failed, claim.state == .passed { lines.append(ChecksTexts.failed) }
+        if claim.hasFix {
+            switch claim.proof(record, access: access, home: home) {
+            case .notTried where lines.isEmpty: lines.append(ChecksTexts.notTried)
+            case .failed where claim.state == .passed: lines.append(ChecksTexts.failed)
+            case .failed where claim.state != .failed: lines.append(ChecksTexts.oneFailed)
+            default: break
+            }
         }
         let new = told.sorted { $0.path < $1.path }
         let refused = (new + still.filter { !told.contains($0) }).prefix(Self.maxRefused)
@@ -162,12 +165,17 @@ extension ChecksClaim {
         }
     }
 
-    // Whether the fix was tested, by the record first.
+    // Whether the fix was tested, by the record first. A closed folder or tool that the session
+    // didn't name makes any result doubtful.
     package func proof(_ record: RoundRecord?, access: RoundAccess, home: String) -> ChecksProof {
         let closed = Set(access.closedTools.map(\.name))
         let tools = record.map { !$0.tools.union($0.others).isDisjoint(with: closed) } ?? false
-        let refused = tools || !unsaid(record?.places ?? [], home: home).isEmpty
-        return ChecksProof(self, record: record, refused: refused)
+        let isDoubtful = tools || !unsaid(record?.places ?? [], home: home).isEmpty
+        let checks = record?.checks ?? .unclear
+        if case .failed = checks, !isDoubtful { return checks }
+        if isDoubtful || state == .blocked || !missed.isEmpty { return .couldNotRun }
+        if case .passed = checks, state != .passed { return .unclear }
+        return checks
     }
 }
 
@@ -176,6 +184,7 @@ package enum ChecksTexts {
     static let some = "Some checks couldn't run."
     static let notTried = "No checks ran on this fix."
     static let failed = "A check failed on this fix, although the round said that they passed."
+    static let oneFailed = "A check failed on this fix."
     static let settings = "You can open a folder in Settings > Reviews."
 
     static func missed(_ check: String, place: RefusedPlace?, home: String) -> String {

@@ -495,8 +495,8 @@ final class RequestRound {
     }
 
     // What the outgoing check finds in each held change, by its owner. The user sees a held change
-    // anyway, so a hit only keeps it out of Apply all. A card whose patch Bifrost can't read has no
-    // Apply, so that isn't a hit.
+    // anyway, so a hit only keeps it out of Apply all. One whose lines git can't read now counts as
+    // a hit, since git may read them again by the time of an Apply.
     private func heldHits(
         _ held: [NodeID: Result<HeldChange, HeldFailure>], _ check: OutgoingCheck
     ) async -> [NodeID: OutgoingCheck.Hit] {
@@ -505,7 +505,7 @@ final class RequestRound {
             guard case .success(let change) = result else { continue }
             let patch = try? await repos.diff(
                 pr.repo, from: change.base, to: change.commit, paths: change.paths)
-            found[owner] = check.hit(change.message) ?? patch.flatMap { check.hit(patch: $0) }
+            found[owner] = check.hit(change.message) ?? check.hit(read: patch)
         }
         return found
     }

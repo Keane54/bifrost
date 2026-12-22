@@ -148,8 +148,14 @@ struct RequestSessionTurn {
         guard let settings = RequestSandbox.settings(paths, access: access) else {
             throw .startFailed
         }
-        // The session reads what it can't use before it runs a check.
+        let turn = MineTurn(
+            pr: pr, model: model,
+            inputFolder: URL(filePath: paths.inputFolder, directoryHint: .isDirectory),
+            skills: skills, settings: settings, prompt: prompt, worktree: worktree)
+        // The session reads what it can't use before it runs a check. With other settings a place
+        // that was refused may work, so the list starts again.
         let round = Self.roundID(resultFile)
+        if sessions.hasOtherFlags(turn) { await sessions.forgetRefused(pr) }
         let before = sessions.refusedBefore(pr)
         guard let file = access.file(refusedBefore: before, home: paths.home) else {
             throw .inputFailed
@@ -160,10 +166,7 @@ struct RequestSessionTurn {
             Self.logger.error("\(error.message, privacy: .private)")
             throw .inputFailed
         }
-        let folder = paths.inputFolder
-        return MineTurn(
-            pr: pr, model: model, inputFolder: URL(filePath: folder, directoryHint: .isDirectory),
-            skills: skills, settings: settings, prompt: prompt, worktree: worktree)
+        return turn
     }
 
     // The turn in the one session of the PR. A prepared turn that waits again checks the worktree
@@ -271,12 +274,17 @@ struct RequestSessionTurn {
         let (environment, added) = (sessions.environment, sessions.addedFolders)
         let (homePath, marker) = (userHome.plainPath, "input-\(Self.roundID(resultFile)).json")
         let before = sessions.refusedBefore(pr)
+        let (changed, outgoing) = (await repos.lastChange(pr), outgoing())
+        let treePath = repos.layout.worktree(pr.repo, number: pr.number).plainPath
         let (note, proof) = await BlockingExecutor.run { () -> (ChecksNote?, ChecksProof) in
             guard let home = RealPath.of(homePath) else { return (nil, .unclear) }
             let access = RoundAccessFinder(home: home, environment: environment, added: added)
                 .find()
+            let fix = RealPath.of(treePath).map {
+                CheckedFix(worktree: $0, changed: changed, outgoing: outgoing)
+            }
             let record = text.flatMap {
-                RoundRecord($0, marker: marker, access: access, home: home) {
+                RoundRecord($0, marker: marker, access: access, home: home, fix: fix) {
                     FileManager.default.fileExists(atPath: $0)
                 }
             }

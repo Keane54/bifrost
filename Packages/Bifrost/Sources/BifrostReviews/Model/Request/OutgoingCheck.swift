@@ -47,6 +47,12 @@ package struct OutgoingCheck: Sendable {
         hit(Self.added(patch, marks: "+"))
     }
 
+    // The same for a patch that git may not have given: nobody has looked at those lines.
+    package func hit(read patch: String?) -> Hit? {
+        guard let patch else { return .unread }
+        return hit(patch: patch)
+    }
+
     // The first file of a merge's patch (git diff-tree --cc) with a hit in a line that neither
     // side had, which git marks with "++".
     package func hit(merge patch: String) -> (hit: Hit, path: String)? {

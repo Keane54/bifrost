@@ -130,6 +130,18 @@ package final class PRSessions {
         store.state.prs[pr]?.checksNote?.refused ?? []
     }
 
+    // True when the turn's settings or another flag differ from those of the PR's session, so the
+    // turn starts a new one.
+    func hasOtherFlags(_ turn: MineTurn) -> Bool {
+        ref(turn.pr, .request).map { $0.profile != Self.profile(turn) } ?? false
+    }
+
+    // Empty the list of refused places and keep what the row says.
+    func forgetRefused(_ pr: PRKey) async {
+        guard let note = store.state.prs[pr]?.checksNote, !note.refused.isEmpty else { return }
+        await keepNote(note.tip.map { ChecksNote(tip: $0, refused: []) }, for: pr)
+    }
+
     // What the user should know about the checks of the turn that ended, or nil for nothing.
     func keepNote(_ note: ChecksNote?, for pr: PRKey) async {
         guard store.state.prs[pr]?.checksNote != note else { return }
