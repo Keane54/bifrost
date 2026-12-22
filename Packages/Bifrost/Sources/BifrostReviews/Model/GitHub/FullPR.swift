@@ -394,7 +394,7 @@ private struct FullThreadWire: Decodable {
         guard let id = id.flatMap(NodeID.init) else { return nil }
         let first = comments?.nodes.first
         let thread = PRThread(
-            id: id, isResolved: isResolved ?? false, path: path ?? "", line: line,
+            id: id, resolved: isResolved, path: path ?? "", line: line,
             reviewID: first?.comment.pullRequestReview?.id.flatMap(NodeID.init),
             comments: (comments?.nodes ?? []).compactMap(\.comment.comment))
         return FullThread(

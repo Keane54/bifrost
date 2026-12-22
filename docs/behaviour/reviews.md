@@ -645,14 +645,17 @@ An open question also says what kind of ask it is, in its `ask` field. Most need
 proposals you can apply, and each kind keeps what Apply needs. A held change keeps its commit, the
 base it sits on, its message, paths and diffstat, and the item whose result made it, since one held
 change can cover two items that need the same file; the commit itself waits in the PR's clone under
-`refs/bifrost/held/<number>/<commit>` (see "Running git"). A ticket edit keeps the ticket's key,
-the field, a short description of the edit and the reply to post once it's done, and later the
-field's whole text now and after the edit, or `prepareFailed` when Bifrost couldn't work that out
-with the board. A held reply keeps its text, and choices keep two to four labels with exactly one
-suggested. For a proposal, the question's text is its summary and `proposal` is the one line that
-says what's ready and why, while `outOfDate` is only there once the PR has moved on and the
-proposal no longer applies as it is. A CI fix that Bifrost held for you is one of these questions
-too, a held change under the fixed item `bifrost-ci-fix` rather than a GitHub ID (see "CI").
+`refs/bifrost/held/<number>/<commit>` (see "Running git"). A ticket edit keeps the ticket's key, the
+field, a short description of the edit and the reply to post once it's done, and later the field's
+whole text now and after the edit, or `prepareFailed` when Bifrost couldn't work that out with the
+board. A held reply keeps its text, and choices keep two to four labels with exactly one suggested.
+For a proposal, the question's text is its summary and `proposal` is the one line that says what's
+ready and why, while `outOfDate` is only there once the PR has moved on and the proposal no longer
+applies as it is. `thread` is only there once something has happened to the question's conversation
+on GitHub (see "Finished on GitHub"): `resolved`, `reopened`, or `broughtBack` when you want to use
+the proposal anyway. An older Bifrost drops the field and shows the question as pending, as it
+always did. A CI fix that Bifrost held for you is one of these questions too, a held change under
+the fixed item `bifrost-ci-fix` rather than a GitHub ID (see "CI").
 
 A plain question has a reason instead: `off-limits` for a comment that asked the session to break
 its rules, and `unrelated-ticket` for a ticket edit whose key isn't one of the PR's. A question
@@ -1608,6 +1611,30 @@ would simply queue it again. Instead, while that error shows on the row, the pol
 alone for 15 minutes (`WorkRule.readRetry`) before they queue it again. A read that keeps failing
 then costs one read every 15 minutes, a short GitHub outage still ends in a good round, and Try
 again or Handle now never waits.
+
+### Finished on GitHub
+
+Somebody else can finish a conversation while Bifrost still has a question or a proposal about it:
+you on GitHub, a reviewer, or another session. GitHub knows whether a conversation is resolved, so
+Bifrost only goes by that. An answer that says it's resolved proves it, and one that says it isn't
+proves it's open, even when the rest of the list is cut. Anything else is "can't tell" and changes
+nothing: a poll that failed, a conversation the answer doesn't list or doesn't say it for, a new
+commit, a rewritten branch or a reply. The body of a review and a PR comment can't be resolved on
+GitHub, so what Bifrost has about those stays until you deal with it.
+
+Each good poll passes what GitHub says on to the PR's questions (`PRState.hear`), which keep one
+small mark:
+
+| The mark | What it means | What ends it |
+| --- | --- | --- |
+| None | GitHub hasn't said anything new since the round asked | |
+| `resolved` | The conversation is finished, so the question is quiet: it's kept whole, and nothing waits for it | GitHub says it's open |
+| `reopened` | It was finished and is open again, so the question counts again, but it may not fit any more | GitHub says it's resolved |
+| `broughtBack` | It's finished, and you want to use the proposal anyway | GitHub says it's open |
+
+The mark is saved because the poll only lists the newest 20 conversations and a start has no answer
+yet, so without it a quiet proposal would come back as pending. Your own reply is no mark:
+`ThreadNeed` reads that from the conversation itself whenever it matters.
 
 ### A round step by step
 

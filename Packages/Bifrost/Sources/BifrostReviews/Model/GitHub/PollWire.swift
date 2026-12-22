@@ -799,8 +799,9 @@ extension ThreadWire {
         guard let id = id.flatMap(NodeID.init) else { return nil }
         let first = comments?.nodes.first
         return PRThread(
-            id: id, isResolved: isResolved ?? false, path: path ?? "", line: line,
+            id: id, resolved: isResolved, path: path ?? "", line: line,
             reviewID: first?.pullRequestReview?.id.flatMap(NodeID.init),
-            comments: (comments?.nodes ?? []).compactMap(\.comment))
+            comments: (comments?.nodes ?? []).compactMap(\.comment),
+            commentsCut: comments?.mayLack ?? true)
     }
 }

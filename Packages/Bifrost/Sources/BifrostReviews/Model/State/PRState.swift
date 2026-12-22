@@ -406,6 +406,13 @@ package struct PRState: Sendable, Equatable, StoredValue {
         return .object(fields)
     }
 
+    // Take what a good read says about the conversations of the questions (Question.hear). One
+    // that the read doesn't list keeps its mark. A question about the body of a review or a PR
+    // comment has no conversation, so it never gets one.
+    package mutating func hear(_ threads: [PRThread]) {
+        for thread in threads { questions[thread.id]?.hear(resolved: thread.resolved) }
+    }
+
     // A round spends the rework click (reworkOnly) only when it took every item the user has
     // answered. A rework the user asked for while another round ran or posted keeps the click, so
     // its own round still takes only the answered items after a restart.

@@ -20,6 +20,8 @@ extension ReviewsState {
     //   keeps its entry, its pause and its remove.
     // - A removed PR shows again after a new request for the review.
     // - A pause that ended goes.
+    // - Each question about a PR of the user takes what GitHub says about its conversation
+    //   (PRState.hear), before the rows count the questions.
     // The first sight of a request is never before its request time, so a late clock of this
     // computer never makes a request new at each poll.
     @discardableResult
@@ -62,6 +64,7 @@ extension ReviewsState {
             // New request work starts at the first turn-on, as it does after a take-over.
             fixFrom = fixFrom ?? now
         }
+        for pr in answer.mine { prs[pr.key]?.hear(pr.threads) }
         return arrived
     }
 

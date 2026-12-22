@@ -82,12 +82,18 @@ package struct PRComment: Sendable, Equatable {
 
 package struct PRThread: Sendable, Equatable {
     package var id: NodeID
-    package var isResolved: Bool
+    // What GitHub says about the conversation, or nil when the answer doesn't say.
+    package var resolved: Bool?
     package var path: String
     package var line: Int?
     // The review of the first comment of the thread.
     package var reviewID: NodeID?
     package var comments: [PRComment]
+    // True when the thread has comments that comments doesn't hold.
+    package var commentsCut = false
+
+    // A thread is open until GitHub says otherwise.
+    package var isResolved: Bool { resolved ?? false }
 }
 
 package struct PRReview: Sendable, Equatable {

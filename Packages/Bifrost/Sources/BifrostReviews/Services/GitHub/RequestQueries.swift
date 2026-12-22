@@ -216,6 +216,7 @@ package enum RequestQueries {
         var threads: [FullThread] = []
         for entry in entries {
             var thread = entry.thread
+            thread.thread.commentsCut = entry.cut
             cut = cut || entry.cut
             if let more = entry.moreComments {
                 // The first page of the comments came with the thread.
@@ -230,6 +231,7 @@ package enum RequestQueries {
                     thread.thread.comments += answer.comments
                     return (answer.next, answer.cut)
                 }
+                thread.thread.commentsCut = longCut
                 cut = cut || longCut
             }
             threads.append(thread)

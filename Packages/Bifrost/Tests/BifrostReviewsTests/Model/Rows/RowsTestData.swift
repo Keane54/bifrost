@@ -47,11 +47,11 @@ enum Rows {
     }
 
     static func thread(
-        _ id: String, by author: Author, at time: Date = Rows.at(-120), resolved: Bool = false,
+        _ id: String, by author: Author, at time: Date = Rows.at(-120), resolved: Bool? = false,
         review: String? = nil, replies: [PRComment] = []
     ) throws -> PRThread {
         PRThread(
-            id: try node(id), isResolved: resolved, path: "src/a.swift", line: 4,
+            id: try node(id), resolved: resolved, path: "src/a.swift", line: 4,
             reviewID: try review.map(node),
             comments: [try comment("\(id)c", by: author, at: time)] + replies)
     }
