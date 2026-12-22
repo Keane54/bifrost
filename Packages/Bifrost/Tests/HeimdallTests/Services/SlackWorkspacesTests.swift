@@ -61,7 +61,9 @@ private final class Bed {
         await core.waitForOpen()
     }
 
-    // Signs in to the workspace, as the user would in the browser.
+    // Signs in to the workspace, as the user would in the browser. That takes them a few seconds,
+    // by which time Slack can be asked for the next list: the reader leaves 3 s between two, across
+    // a Disconnect too, and here only the test moves the clock.
     func connect(_ team: String) async throws {
         web.answer(.oauthAccess, .body(SlackFixtures.grant(team: team)))
         await account.connect()
@@ -71,6 +73,7 @@ private final class Bed {
         let back = "bifrost-dev://slack-auth?code=test-code-1&state=\(state)"
         #expect(account.handle(try #require(URL(string: back))))
         try #require(await waitUntil { self.core.slackService.workspace == team })
+        rig.clock.advance(by: .seconds(5))
     }
 
     func change(to team: String) async throws {
@@ -82,9 +85,12 @@ private final class Bed {
         await rig.call(router, "slack.history", ["channel": .string(id)])
     }
 
+    // True when the read gives the channel's message, and not just a page that's still pending.
     func canRead(_ id: String) async -> Bool {
-        guard case .value = await read(id) else { return false }
-        return true
+        guard case .value(.object(let page)) = await read(id),
+            case .array(let messages)? = page["messages"]
+        else { return false }
+        return !messages.isEmpty
     }
 
     // Allows demo with the channels in the workspace that's connected.
@@ -211,6 +217,7 @@ struct SlackWorkspacesTests {
         #expect(await ended(reading) == notConnected)
         #expect(await ended(listing) == .failure(.notConnected))
         let reader = try #require(bed.core.slackService.parts?.reader)
+        #expect(await readerSettles(reader))
         #expect(await reader.cachedCount(channel) == 0)
         #expect(bed.core.channelName(channel) == nil)
         #expect(await bed.canRead(channel))
