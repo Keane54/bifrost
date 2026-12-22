@@ -73,14 +73,38 @@ test('aSaveSaysWhetherBifrostTookIt', async () => {
   expectTypeOf(all).toEqualTypeOf<boolean[]>()
 })
 
-// In 1.7.0 a save gave a Promise<void>, and a module that types the set function so still compiles.
-test('aSetFunctionTypedAs1Point7HadItStillCompiles', () => {
+// In 1.7.0 a save gave a Promise<void>, so a module's own functions can be declared to give one, and
+// a save still fits wherever 1.7.0's did.
+test('aSaveFitsWhereAPromiseOfNothingIsWanted', () => {
   const stored: [string, (value: string) => Promise<void>, unknown] = useStorage('note', '')
-  const [, save] = useStorage<string>('note', '')
-  const props: { readonly onSave: (value: string) => Promise<void> } = { onSave: save }
-  const press: () => void = () => save('pressed')
-  const wait = async (): Promise<void> => {
-    await save('waited')
+  const [note, save] = useStorage<string>('note', '')
+  function returned(value: string): Promise<void> {
+    return save(value.trim())
   }
-  expectTypeOf([stored, props, press, wait]).not.toBeAny()
+  async function returnedFromAsync(): Promise<void> {
+    return save('')
+  }
+  const either = (): Promise<void> => (note === '' ? Promise.resolve() : save(''))
+  const chained = (): Promise<void> => save('a').then(() => save('b'))
+  const props: {
+    readonly onSave: (value: string) => Promise<void>
+    readonly onChange: (value: string) => void | Promise<void>
+    readonly onPress: () => void
+  } = { onSave: save, onChange: value => save(value), onPress: () => save('pressed') }
+  expectTypeOf([stored, returned, returnedFromAsync, either, chained, props]).not.toBeAny()
+})
+
+// The boolean is there wherever nothing asks for less, however the save gets there.
+test('aSaveGivesABooleanWhereNothingAsksForLess', async () => {
+  const [, save] = useStorage('note', '')
+  const trimmed = (value: string) => save(value.trim())
+  expectTypeOf(await trimmed('a')).toEqualTypeOf<boolean>()
+  expectTypeOf(await save('a').catch(() => false)).toEqualTypeOf<boolean>()
+  expectTypeOf(await Promise.all(['a', 'b'].map(save))).toEqualTypeOf<boolean[]>()
+  const [shown, setShown] = useStorage('shown', false)
+  setShown(!shown && (await save('a')))
+  const typed: (value: string) => Promise<boolean> = save
+  // @ts-expect-error A save never gives a string.
+  const text: Promise<string> = save('a')
+  expectTypeOf([typed, text]).not.toBeAny()
 })
