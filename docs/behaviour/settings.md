@@ -83,7 +83,7 @@ it appears.
 | 5 | macOS notification | A check box |
 | 6 | Sound for a red box | A check box |
 | 7 | Start at login | A check box |
-| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog. After you refuse the Keychain read or leave the question unanswered, "Bifrost didn't get permission to read your Claude Code login, so updates have stopped until you turn this off and on again." shows under the row, until you do (`SettingsLinks.accountUsageNote`) |
+| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
 | 9 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
 | 10 | Snap distance | Pixels from 0 to 32 |
 | 11 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |

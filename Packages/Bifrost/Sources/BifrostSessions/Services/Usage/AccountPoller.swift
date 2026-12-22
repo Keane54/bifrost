@@ -36,11 +36,8 @@ package final class AccountPoller {
     // The result of the last poll. nil before the first poll and after a stop.
     package private(set) var lastResult: PollResult?
 
-    // True after a Keychain read that was not allowed, until a stop. Nothing polls meanwhile, so
-    // Settings and the Setup dialog say so.
-    package var notAllowed: Bool {
-        if case .notAllowed = phase { true } else { false }
-    }
+    // The problem that the last poll found, until the next poll or a stop.
+    package private(set) var problem: AccountUsageProblem?
 
     private enum Phase {
         case stopped
@@ -66,7 +63,7 @@ package final class AccountPoller {
     @ObservationIgnored private let log: any AccountUsageLog
     @ObservationIgnored private let health: HealthReporter
     @ObservationIgnored private let timer: TimerSlot
-    private var phase = Phase.stopped
+    @ObservationIgnored private var phase = Phase.stopped
     // The start of the last poll on the timeline. A stop forgets it.
     @ObservationIgnored private var lastPollAt: Duration?
     // The end of the wait after a 429 on the timeline. The wait holds across a stop.
@@ -123,6 +120,7 @@ package final class AccountPoller {
         timer.stop()
         lastPollAt = nil
         lastResult = nil
+        problem = nil
         value = nil
     }
 
@@ -181,6 +179,7 @@ package final class AccountPoller {
         let token: String
         switch await AccessToken.read(runner, now: now) {
         case .token(let read): token = read
+        case .noLogin: return .problem(.noLogin)
         case .noToken: return .problem(.noToken)
         case .notAllowed: return .problem(.notAllowed)
         }
@@ -208,11 +207,13 @@ package final class AccountPoller {
         switch outcome {
         case .values(let usage):
             value = usage
+            problem = nil
             result = .ok
         case .problem(let event):
             log.record(event)
             if event == .rateLimited { waitUntil = timeline.now() + Self.rateLimitWait }
             if event.clearsValues { value = nil }
+            problem = event.problem
             result = event.result
         }
         lastResult = result

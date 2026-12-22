@@ -302,23 +302,18 @@ struct GeneralSectionTests {
         #expect(section.loginItemNote == nil)
     }
 
-    // Account usage says under its row that its polls stopped, and how to try again.
-    @Test func theStoppedAccountUsageShowsUnderItsRow() async throws {
+    // Account usage says under its row why it gets no updates.
+    @Test(arguments: [AccountUsageProblem.notAllowed, .noLogin])
+    func theProblemOfAccountUsageShowsUnderItsRow(problem: AccountUsageProblem) async throws {
         let p = try await SettingsParts()
         let section = GeneralSection(model: p.model)
         UITestApp.prepare()
         let plain = NSHostingView(rootView: section).fittingSize
-        #expect(p.model.links.accountUsageNote == nil)
         let links = LinkValues()
-        p.model.links.accountUsageStopped = { links.usageStopped }
-        links.usageStopped = true
-        #expect(
-            p.model.links.accountUsageNote
-                == "Bifrost didn't get permission to read your Claude Code login, so updates have "
-                + "stopped until you turn this off and on again.")
+        p.model.links.accountUsageProblem = { links.usageProblem }
+        links.usageProblem = problem
         #expect(NSHostingView(rootView: section).fittingSize.height > plain.height)
-        links.usageStopped = false
-        #expect(p.model.links.accountUsageNote == nil)
+        links.usageProblem = nil
         #expect(NSHostingView(rootView: section).fittingSize.height == plain.height)
     }
 
@@ -412,7 +407,7 @@ struct GeneralSectionTests {
     @MainActor
     private final class LinkValues {
         var problem: LoginItemError?
-        var usageStopped = false
+        var usageProblem: AccountUsageProblem?
         var opened = 0
         var modes: [DisplayMode] = []
         var layouts: [LayoutMode] = []

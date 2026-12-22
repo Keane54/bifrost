@@ -651,11 +651,11 @@ struct ShellTests {
             await scope.services.start()
             let store = try #require(scope.services.settings)
             let links = scope.shell.settingsLinks()
-            #expect(links.accountUsageNote == nil)
+            #expect(links.accountUsageProblem() == nil)
             try await store.edit { $0.accountUsage = true }
-            #expect(await waitUntil { links.accountUsageNote != nil })
+            #expect(await waitUntil { links.accountUsageProblem() == .notAllowed })
             try await store.edit { $0.accountUsage = false }
-            #expect(await waitUntil { links.accountUsageNote == nil })
+            #expect(await waitUntil { links.accountUsageProblem() == nil })
         }
     }
 
@@ -951,6 +951,10 @@ struct ShellTests {
             await scope.services.start()
             await waitUntil { scope.shell.dialogs.isOpen }
             #expect(scope.shell.dialogs.isOpen)
+            // The note that it has shown is in the support folder.
+            await scope.shell.setup?.noting?.value
+            let note = scope.services.supportFolder.appending(path: SetupSeen.fileName)
+            #expect(FileManager.default.fileExists(atPath: note.path(percentEncoded: false)))
         }
     }
 

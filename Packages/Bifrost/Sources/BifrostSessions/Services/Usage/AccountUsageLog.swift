@@ -5,7 +5,9 @@ import OSLog
 // log. SECURITY: no event holds a text. Each event is a fixed reason, with an HTTP status at most,
 // so no log line can hold the token or the answer.
 package enum AccountUsageEvent: Sendable, Hashable {
-    // The Keychain read gave no token: no login, an expired token or another shape.
+    // The Keychain has no Claude Code login.
+    case noLogin
+    // The Keychain read gave no token: a failed read, an expired token or another shape.
     case noToken
     // The user refused the Keychain read, or nobody answered the question of macOS. The poller
     // reads nothing more until its next start.
@@ -28,7 +30,7 @@ package enum AccountUsageEvent: Sendable, Hashable {
     // The result of the poll for the health log.
     package var result: PollResult {
         switch self {
-        case .noToken, .notAllowed, .loginRefused, .rateLimited: .noData
+        case .noLogin, .noToken, .notAllowed, .loginRefused, .rateLimited: .noData
         case .badStatus, .fetchFailed, .readFailed, .badAnswer, .pastDeadline: .failed
         }
     }
@@ -37,15 +39,27 @@ package enum AccountUsageEvent: Sendable, Hashable {
     package var clearsValues: Bool {
         switch self {
         case .loginRefused, .badAnswer: true
-        case .noToken, .notAllowed, .rateLimited, .badStatus, .fetchFailed, .readFailed,
-            .pastDeadline:
+        case .noLogin, .noToken, .notAllowed, .rateLimited, .badStatus, .fetchFailed,
+            .readFailed, .pastDeadline:
             false
+        }
+    }
+
+    // What the user can do about it, or nil when only the next poll can help.
+    package var problem: AccountUsageProblem? {
+        switch self {
+        case .noLogin: .noLogin
+        case .notAllowed: .notAllowed
+        case .noToken, .loginRefused, .rateLimited, .badStatus, .fetchFailed, .readFailed,
+            .badAnswer, .pastDeadline:
+            nil
         }
     }
 
     // The line of the log, in fixed words and numbers only.
     package var message: String {
         switch self {
+        case .noLogin: "Account usage: no Claude Code login, so no request."
         case .noToken: "Account usage: no token, so no request."
         case .notAllowed:
             "Account usage: macOS didn't allow the Keychain read. The next read is after a "
@@ -78,7 +92,7 @@ package struct SystemAccountUsageLog: AccountUsageLog {
         let log = Self.logger
         switch event {
         // No login is a normal state, so it does not show in the default log.
-        case .noToken:
+        case .noLogin, .noToken:
             log.info("\(event.message, privacy: .public)")
         case .notAllowed, .loginRefused, .rateLimited:
             log.notice("\(event.message, privacy: .public)")

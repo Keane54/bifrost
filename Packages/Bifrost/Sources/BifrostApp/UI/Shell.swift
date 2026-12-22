@@ -1219,7 +1219,10 @@ public final class Shell {
             for await notice in notices { model?.versionNotice = notice }
         }
         let dialogs = dialogs
-        setup = SetupDialog(settings: model, atStart: setupAtStart) { dialogs.setup($0) }
+        setup = SetupDialog(
+            settings: model, atStart: setupAtStart,
+            seen: SetupSeen(folder: services.supportFolder)
+        ) { dialogs.setup($0) }
         releaseNotes.startWhatsNew(version: Self.appVersion, settings: store, dialogs: dialogs)
         dailyUpdate.start(settings: store, environment: DailyEnvironment(services)) {
             [weak self] in
@@ -1265,7 +1268,7 @@ public final class Shell {
                 GeneralApps.find(home: home, terminal: $0, exists: ProjectApps.fileExists)
             },
             loginItemProblem: { [weak services] in services?.loginItemProblem },
-            accountUsageStopped: { [weak services] in services?.poller?.notAllowed ?? false },
+            accountUsageProblem: { [weak services] in services?.poller?.problem },
             openLoginItems: { SystemLoginItem.openSystemSettings() },
             onPanelOpen: { [weak services] in services?.readLoginItemAgain() },
             appVersion: Self.appVersion,

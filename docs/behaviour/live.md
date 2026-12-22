@@ -561,27 +561,46 @@ dialogs" in `actions.md`), 640 units wide. The rules and the texts are in
 Once the start has read both the Live details status and the skills status, the dialog opens if
 you haven't made a choice yet (`setupDone` is false in the settings) and the Live details plugin
 is either not installed or in a state Bifrost can't read (`LiveRules.shouldShowSetup`). An
-installed plugin, on or off, already counts as your choice, so Bifrost saves `setupDone` and shows
-nothing.
+installed plugin, on or off, already counts as your choice, so Bifrost saves `setupDone`.
+
+People who already use Bifrost, so with a choice made, get the panel once too, because it offers
+things the older dialogs didn't (user decision, 2026-12-22). It shows everything as it is and
+changes nothing by itself: what's on shows as on, what you turned down stays off, and Account usage
+stays off until you turn it on.
+
+That it has shown is kept in an empty file of its own, `setup-panel-seen` in the support folder
+(`SetupSeen`), whichever way it opened:
+
+- `setupDone` can't say it, as it's already true for the people who only saw the older dialogs. And
+  two copies of Bifrost each write the whole of `settings.json`, so one could undo the other's note.
+- For somebody who already uses Bifrost the file comes first and the panel second, so quitting or a
+  crash while it's open doesn't bring it back. If the file can't be made, the panel doesn't open
+  and the reason goes to the log, as otherwise it would come back at every start. The next start
+  tries again.
+- Only one copy of Bifrost can make the file, so when two start at once only one shows the panel.
+- An older Bifrost doesn't know the file and leaves it alone, so going back to one and forward again
+  doesn't bring the panel back.
+- Before you've made a choice the file changes nothing: the panel opens at each start until you
+  press Done or install Live details, as it always has.
 
 If another dialog is open at that moment, the Setup dialog waits and opens as soon as that one
-closes. It opens by itself at most once in each run of the app, and not at all once you've opened
-it from Settings. With a test home it never opens by itself unless the environment has
-`BIFROST_TEST_SETUP=1` (`SetupDialog.opensAtStart`), so it can't cover the window of a test that
-doesn't ask for it.
+closes. It opens by itself at most once in each run of the app, and not at all once you've opened it
+from Settings. After an update, What's new can come first, and the panel follows when you close it.
+With a test home it never opens by itself unless the environment has `BIFROST_TEST_SETUP=1`
+(`SetupDialog.opensAtStart`), so it can't cover the window of a test that doesn't ask for it.
 
 ### What it shows
 
-The title is "Welcome to Bifrost" at the first start and "Get started with Bifrost" when you open
-the panel from Settings, and everything else is the same. Under it is "Make the most of Bifrost with
-these optional features. You can change them at any time in Settings.", then a row for each feature,
-and Done at the bottom.
+The title is "Welcome to Bifrost" at the first start, and "Get started with Bifrost" when you open
+the panel from Settings or already use Bifrost, and everything else is the same. Under it is "Make
+the most of Bifrost with these optional features. You can change them at any time in Settings.",
+then a row for each feature, and Done at the bottom.
 
 | Row | Its text | The part that opens |
 | --- | --- | --- |
 | Live details | "See when Claude finishes or needs your attention, alongside live model, context usage and cost information." | What this changes: the numbered Install steps of Live details |
 | Bifrost skills | "Give Claude additional skills for reviewing pull requests, resolving comments, refining plans and handing over sessions." | What this changes: the two Install steps of the skills |
-| Account usage | "Track your Claude plan usage across all your devices, even when you have no active sessions.", with the dim line "Uses your existing Claude Code credentials from Keychain. macOS may ask for permission." always under it | How this works: what the token is used for, how often, and where the values come from when it's off |
+| Account usage | "Track your Claude plan usage across all your devices, even when you have no active sessions.", with the dim line "Uses your existing Claude Code credentials from Keychain. macOS may ask for permission." always under it | How this works: what the token is used for, how often, what Allow and Always Allow mean when macOS asks, and where the values come from when it's off |
 
 The control at the right of a row shows its state, so there's no "On." or "Off." beside it:
 
@@ -600,9 +619,8 @@ without a word beside it and takes the place of Install in the same column.
 - Each row stands alone. A change that fails shows its reason under its own row, and the section in
   Settings doesn't get that error. It stays until you press that row's control again. A change that
   fails after you've pressed Done shows its reason in the section instead. The problem of a plugin's
-  status and the version notes of Live details show in the same place, and so does the line that
-  says account usage has stopped because Bifrost didn't get permission to read your login
-  ([usage.md](usage.md), "What each answer does").
+  status and the version notes of Live details show in the same place, and so does the reason that
+  account usage gets no updates ([usage.md](usage.md), "What each answer does").
 - Only one plugin change runs at a time, wherever it started, so the other plugin's control is
   greyed out until it ends. Account usage and Done always work.
 - "Sessions that run now get the change after /reload-plugins or a restart." shows once, beside

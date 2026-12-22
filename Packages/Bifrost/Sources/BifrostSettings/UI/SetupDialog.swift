@@ -1,13 +1,15 @@
 // The Setup dialog (docs/behaviour/live.md, "The Setup dialog"): one panel with a row for each
 // optional feature (Live details, the Bifrost skills and Account usage), which shows at the first
-// start and again from the Introduction row of Settings > General.
+// start, one time to people who already use Bifrost, and again from the Introduction row of
+// Settings > General.
 //
 // - SetupDialog opens the dialog. At a start it opens one dialog when the rule of the start
 //   allows it (LiveRules.shouldShowSetup, after the first reads of the Live details status and of
 //   the skills status). It waits while another dialog shows. After any open of the dialog, the
 //   dialog does not open again by itself. Each request of the Introduction row opens a new
-//   dialog. An installed plugin, on or off, is already a choice, so then SetupDialog saves the
-//   choice and opens nothing.
+//   dialog. An installed plugin, on or off, is already a choice, and SetupDialog saves it.
+//   After a choice, the dialog still opens one time when it never showed before (SetupSeen). The
+//   note that it showed comes first, so a crash or a full disk can't bring it back at each start.
 // - SetupDialogModel is one open of the dialog: what each row shows, its control and its last
 //   error. The two plugins change through the live model (LiveModel) and account usage through
 //   the settings, so Settings shows the same state.
@@ -18,10 +20,12 @@
 // home, the dialog does not open by itself unless the test asks (opensAtStart).
 import BifrostFoundation
 import BifrostLive
+import BifrostSessions
 import Observation
 import OSLog
 
-// first: the dialog of the first start. again: the dialog of the Introduction row.
+// first: the dialog of the first start. again: the dialog of the Introduction row, and the one for
+// people who already use Bifrost.
 package enum SetupMode: Sendable {
     case first, again
 
@@ -88,6 +92,9 @@ package enum SetupRow: Sendable, CaseIterable {
         "Bifrost uses your Claude Code access token to request usage information directly from "
             + "Anthropic approximately every five minutes, and when you open the Usage HUD. Your "
             + "credentials are never saved or logged by Bifrost.",
+        "Bifrost reads the login with Apple's security tool, so that's the name macOS shows if it "
+            + "asks. Allow covers one read, so macOS can ask again at the next. Always Allow stops "
+            + "the question, but then any program you run can read this login with the same tool.",
         "Claude Code renews this token, so updates may pause if you haven't used it for a while.",
         "When disabled, Bifrost uses the usage information reported by your sessions through Live "
             + "details.",
@@ -125,17 +132,17 @@ package final class SetupDialogModel {
     @ObservationIgnored package var onClose: @MainActor (SetupDialogModel) -> Void = { _ in }
     @ObservationIgnored private let live: LiveModel
     @ObservationIgnored private let store: SettingsStore
-    // The line under account usage while its polls have stopped (SettingsLinks.accountUsageNote).
-    @ObservationIgnored private let usageNote: @MainActor () -> String?
+    // Why account usage gets no updates (SettingsLinks.accountUsageProblem).
+    @ObservationIgnored private let usageProblem: @MainActor () -> AccountUsageProblem?
 
     package init(
         mode: SetupMode, live: LiveModel, store: SettingsStore,
-        usageNote: @escaping @MainActor () -> String?
+        usageProblem: @escaping @MainActor () -> AccountUsageProblem?
     ) {
         self.mode = mode
         self.live = live
         self.store = store
-        self.usageNote = usageNote
+        self.usageProblem = usageProblem
     }
 
     // MARK: - What the rows show
@@ -168,8 +175,8 @@ package final class SetupDialogModel {
         }
     }
 
-    // The lines under the row: the problem of its status and its version notes, or that account
-    // usage has stopped, then the reason of its last failed change.
+    // The lines under the row: the problem of its status and its version notes, or why account
+    // usage gets no updates, then the reason of its last failed change.
     package func notes(_ row: SetupRow) -> [String] {
         var notes: [String?] = []
         switch row {
@@ -179,7 +186,7 @@ package final class SetupDialogModel {
             notes.append(LiveRules.liveVersionNote(live.status))
         case .skills:
             if case .problem(let message) = live.skillsNotice { notes.append(message) }
-        case .usage: notes.append(usageNote())
+        case .usage: notes.append(usageProblem()?.message)
         }
         if let error = errors[row], !notes.contains(error) { notes.append(error) }
         return notes.compactMap(\.self)
@@ -271,12 +278,20 @@ package final class SetupDialog {
         }
     }
 
+    private static let logger = Logger(bifrost: "setup")
+
     private let settings: SettingsModel
     private let atStart: Bool
+    private let seen: SetupSeen
     private let show: @MainActor (SetupDialogModel) -> Bool
-    // True after the dialog of the start opened, or after any other open of the dialog. Then
-    // the dialog does not open again by itself.
-    private var startHandled = false
+    // True after the dialog of the start opened, after any other open of the dialog, or when this
+    // start has nothing to show. Then the dialog does not open again by itself. A test waits for
+    // it.
+    package private(set) var startHandled = false
+    // True after this copy of Bifrost noted that the dialog shows (SetupSeen).
+    private var noted = false
+    // The note that an open of the dialog started, or nil. A test waits for it.
+    package private(set) var noting: Task<Void, Never>?
     // True after the save of an installed plugin as the choice started.
     private var choiceSaved = false
     private var follow: Task<Void, Never>?
@@ -286,19 +301,20 @@ package final class SetupDialog {
     // settings: the model of the Settings panel, with its live model and its state of the
     // dialogs (SettingsLinks.dialogShows), which the shell gives at its init. The dialog links
     // itself to the model for the Introduction row. atStart: the dialog can open by itself at
-    // this start (opensAtStart). show: show the dialog in the dialog layer; false when another
-    // dialog shows.
+    // this start (opensAtStart). seen: the note that the dialog has shown. show: show the dialog
+    // in the dialog layer; false when another dialog shows.
     package init(
-        settings: SettingsModel, atStart: Bool,
+        settings: SettingsModel, atStart: Bool, seen: SetupSeen,
         show: @escaping @MainActor (SetupDialogModel) -> Bool
     ) {
         self.settings = settings
         self.atStart = atStart
+        self.seen = seen
         self.show = show
         settings.setup = self
         let changes = Observations { [settings] in State(settings) }
         follow = Task { [weak self] in
-            for await state in changes { self?.check(state) }
+            for await state in changes { await self?.check(state) }
         }
     }
 
@@ -313,26 +329,51 @@ package final class SetupDialog {
     }
 
     // The rules, in order: the save of an installed plugin as the choice, then the open at the
-    // start.
-    private func check(_ state: State) {
+    // start. Before the first choice the dialog opens at each start. After it, the dialog opens
+    // only when this copy of Bifrost could note it first, so it can't come back.
+    private func check(_ state: State) async {
         if !state.setupDone, !choiceSaved, LiveRules.setupChosen(state.status) {
             choiceSaved = true
             _ = SetupDialogModel.saveDone(settings.store)
         }
-        if atStart, !startHandled, state.skillsRead,
-            LiveRules.shouldShowSetup(setupDone: state.setupDone, state.status)
-        {
-            if !state.dialogShows { open(.first) }
-            waitsForDialog = !startHandled
-        } else {
+        guard atStart, !startHandled, state.skillsRead, state.status != nil else {
             waitsForDialog = false
+            return
+        }
+        guard !state.dialogShows else {
+            waitsForDialog = true
+            return
+        }
+        if LiveRules.shouldShowSetup(setupDone: state.setupDone, state.status) {
+            open(.first)
+        } else {
+            if !noted {
+                await note()
+                if !noted { startHandled = true }
+            }
+            // The Introduction row can open the dialog during the note.
+            if !startHandled { open(.again) }
+        }
+        waitsForDialog = !startHandled
+    }
+
+    // Note that the dialog shows. A note that fails goes to the log.
+    private func note() async {
+        switch await seen.claim() {
+        case .first: noted = true
+        case .seen: break
+        case .failed(let error):
+            Self.logger.error(
+                "Bifrost can't note that the setup has shown: \(error.message, privacy: .private)")
         }
     }
 
     private func open(_ mode: SetupMode) {
         let model = SetupDialogModel(
             mode: mode, live: settings.live, store: settings.store,
-            usageNote: { [settings] in settings.links.accountUsageNote })
-        if show(model) { startHandled = true }
+            usageProblem: { [settings] in settings.links.accountUsageProblem() })
+        guard show(model) else { return }
+        startHandled = true
+        if !noted { noting = Task { await self.note() } }
     }
 }

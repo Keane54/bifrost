@@ -18,6 +18,9 @@ package enum AccessToken {
     // How security ends when the user refuses the read: the low byte of errSecAuthFailed (-25293),
     // or of errSecUserCanceled (-128).
     static let refusedCodes: Set<Int32> = [51, 128]
+    // How security ends when the Keychain has no such item: the low byte of errSecItemNotFound
+    // (-25300).
+    static let noItemCode: Int32 = 44
     // A token that ends within this time could expire during the request, so it counts as
     // expired.
     package static let expiryMargin = Duration.seconds(60)
@@ -25,8 +28,9 @@ package enum AccessToken {
     // What a read gave.
     package enum Answer: Sendable, Equatable {
         case token(String)
-        // A failed command (exit 44 with no login in the Keychain), bad JSON, a missing field, or
-        // a token that has expired.
+        // The Keychain has no item of Claude Code, or the item has no login in it.
+        case noLogin
+        // Another failed command, bad JSON, a missing field, or a token that has expired.
         case noToken
         // The user refused the read, or nobody answered the question within the time limit.
         case notAllowed
@@ -40,28 +44,33 @@ package enum AccessToken {
     ) async -> Answer {
         let result = await runner.run(securityPath, arguments, timeout: timeout)
         if result.succeeded {
-            return token(in: result.stdout, now: now()).map(Answer.token) ?? .noToken
+            return answer(in: result.stdout, now: now())
         }
         switch result.end {
         case .timedOut: return .notAllowed
         case .exited(let code) where refusedCodes.contains(code): return .notAllowed
+        case .exited(noItemCode): return .noLogin
         default: return .noToken
         }
     }
 
-    // The access token in the JSON of the login, or nil.
-    private static func token(in text: String, now: Date) -> String? {
+    // The access token in the JSON of the item. The item can hold other things of Claude Code, so
+    // an item with no login in it is no login.
+    private static func answer(in text: String, now: Date) -> Answer {
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
+            let item = json.object
+        else { return .noToken }
+        guard let stored = item["claudeAiOauth"], stored != .null else { return .noLogin }
         guard
-            let json = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
-            let login = json.object?["claudeAiOauth"]?.object,
+            let login = stored.object,
             let token = login["accessToken"]?.string, !token.isEmpty,
             // A token with no expiry time is another shape.
             let expiresAt = login["expiresAt"]?.finiteNumber
-        else { return nil }
+        else { return .noToken }
         // The expiry time is in milliseconds since 1970. The compare uses Double, so a far time
         // cannot overflow.
         let nowMs = now.timeIntervalSince1970 * 1000
-        guard expiresAt > nowMs + expiryMargin / .milliseconds(1) else { return nil }
-        return token
+        guard expiresAt > nowMs + expiryMargin / .milliseconds(1) else { return .noToken }
+        return .token(token)
     }
 }

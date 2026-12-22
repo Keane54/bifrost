@@ -6,8 +6,8 @@
 // Three rows show values that the settings file does not keep. Display mode asks the window for its
 // mode, and Layout asks the shell to switch between the panels and the Fixed layout. Start at login
 // shows why the last change of the login item failed, with a button to the Login Items of System
-// Settings when macOS waits for the approval of the user. Account usage says when its polls have
-// stopped, because the Keychain read was not allowed.
+// Settings when macOS waits for the approval of the user. Account usage says why it gets
+// no updates, after a refused Keychain read or with no Claude Code login.
 //
 // The section finds the installed apps of its two app selects when it shows, and again after each
 // change of the Terminal app (SettingsModel.findApps()).
@@ -314,7 +314,7 @@ package struct GeneralSection: View {
             }
         case .accountUsage:
             CheckRow(model: model, row, hint: Self.hint(row), \.accountUsage) {
-                RowNoteView(model: model, text: model.links.accountUsageNote) {}
+                RowNoteView(model: model, text: model.links.accountUsageProblem()?.message) {}
             }
         case .rowFlash, .notifications, .redBoxSound, .animatedBackground:
             if let setting = Self.checkSetting(row) {

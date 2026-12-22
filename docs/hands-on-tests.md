@@ -609,7 +609,9 @@ one. What opens can depend on the default apps of your Mac.
   introduction, and it shouldn't ask again in the next ten minutes, or when you open the Usage HUD.
   Turn the setting off and on, wait half a minute before you press Allow, and the line should stay
   away while the source line of the HUD names your Anthropic account. Then wait six minutes, so
-  another read comes, and note whether macOS asks again.
+  another read comes, and note whether macOS asks again. Last, press Always Allow, then take
+  `security` off the item's Access Control list in Keychain Access: macOS should ask again at the
+  next read, and a Deny there should bring the line back.
   ([usage US12](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] With VoiceOver on, move through the Usage HUD. Each bar should read as one item, with its
   label, percent and reset text together.
@@ -1137,6 +1139,10 @@ tests can't: how the tabs look, and what real GitHub does.
   Install is greyed out, and then a switch that's on, with nothing above it moving. The reload note
   should show beside Done. Turn it off and on with the switch, then press Done. Start again with the
   same test home: no dialog. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Start Bifrost Dev with a test home whose `settings.json` has `"setupDone": true` and that has
+  no `setup-panel-seen`, with `BIFROST_TEST_SETUP=1`. "Get started with Bifrost" should open once,
+  with everything as it is. Quit without pressing Done and start again: no dialog.
+  ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Scroll to the end of Settings > General and press "Show introduction". The same panel should
   open as "Get started with Bifrost", with the switches as things are now. A search for
   "introduction" should find the row. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))

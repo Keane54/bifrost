@@ -211,12 +211,65 @@ struct AccountPollerTests {
     @Test func noTokenGivesNoDataAndKeepsTheValues() async {
         let fixture = PollerFixture([ok(37)])
         await fixture.start()
-        fixture.keychain.set(noKeychain)
+        fixture.keychain.set(ExecResult(.exited(0), stdout: keychainText(validFor: 0)))
         await fixture.nextPoll(after: .seconds(300))
         #expect(fixture.fetches == 1)
         #expect(fixture.poller.value == usage(percent: 37))
         #expect(fixture.poller.lastResult == .noData)
         #expect(fixture.log.values == [.noToken])
+        // Claude Code renews an expired login, so there's nothing to tell the user.
+        #expect(fixture.poller.problem == nil)
+    }
+
+    // The login can go away after good polls, when the user signs out of Claude Code. The polls go
+    // on, so a new login works with no more than that.
+    @Test func aMissingLoginIsAProblemUntilTheNextGoodPoll() async {
+        let fixture = PollerFixture([ok(37), ok(41)])
+        await fixture.start()
+        fixture.keychain.set(noKeychain)
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.problem == .noLogin)
+        #expect(fixture.poller.value == usage(percent: 37))
+        #expect(fixture.poller.lastResult == .noData)
+        #expect(fixture.log.values == [.noLogin])
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.problem == .noLogin)
+        fixture.keychain.set(goodKeychain)
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.problem == nil)
+        #expect(fixture.poller.value == usage(percent: 41))
+        fixture.keychain.set(noKeychain)
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.problem == .noLogin)
+        fixture.poller.stop()
+        #expect(fixture.poller.problem == nil)
+    }
+
+    // A refusal says the same at the first question as after good reads, when the access was
+    // taken away in Keychain Access and macOS asks again. The other test has the good reads first.
+    @Test func aRefusalOfTheFirstReadIsAProblemToo() async {
+        let fixture = PollerFixture([ok(37)])
+        fixture.keychain.set(ExecResult(.exited(128)))
+        await fixture.start()
+        #expect(fixture.poller.problem == .notAllowed)
+        #expect(fixture.poller.value == nil)
+        #expect(fixture.fetches == 0)
+        fixture.poller.stop()
+        fixture.keychain.set(goodKeychain)
+        await fixture.start()
+        #expect(fixture.poller.problem == nil)
+        #expect(fixture.poller.value == usage(percent: 37))
+    }
+
+    @Test func eachProblemSaysWhatHappenedAndWhatToDo() {
+        #expect(
+            AccountUsageProblem.notAllowed.message
+                == "Bifrost didn't get permission to read your Claude Code login, so updates have "
+                + "stopped until you turn this off and on again.")
+        #expect(
+            AccountUsageProblem.noLogin.message
+                == "Bifrost can't find a Claude Code login, so there are no updates until you sign "
+                + "in to Claude Code.")
     }
 
     // A refused Keychain read, or a question that nobody answered, ends the polling, so macOS
@@ -225,11 +278,11 @@ struct AccountPollerTests {
     func aReadThatIsNotAllowedStopsTheReadsUntilTheNextStart(end: ExecEnd) async {
         let fixture = PollerFixture([ok(37), ok(41)])
         await fixture.start()
-        #expect(!fixture.poller.notAllowed)
-        // Settings and the Setup dialog follow the flag.
+        #expect(fixture.poller.problem == nil)
+        // Settings and the Setup dialog follow the problem.
         let changes = Recorder<Bool>()
         withObservationTracking {
-            _ = fixture.poller.notAllowed
+            _ = fixture.poller.problem
         } onChange: {
             changes.record(true)
         }
@@ -238,7 +291,7 @@ struct AccountPollerTests {
         #expect(fixture.poller.value == usage(percent: 37))
         #expect(fixture.poller.lastResult == .noData)
         #expect(fixture.log.values == [.notAllowed])
-        #expect(fixture.poller.notAllowed)
+        #expect(fixture.poller.problem == .notAllowed)
         #expect(!changes.values.isEmpty)
         await fixture.clock.waitUntilNoSleepers()
         fixture.clock.advance(by: .seconds(3600))
@@ -246,15 +299,15 @@ struct AccountPollerTests {
         fixture.poller.start()
         #expect(fixture.poller.pollTask == nil)
         #expect(fixture.keychain.readCount == 2)
-        #expect(fixture.poller.notAllowed)
+        #expect(fixture.poller.problem == .notAllowed)
         fixture.poller.stop()
-        #expect(!fixture.poller.notAllowed)
+        #expect(fixture.poller.problem == nil)
         #expect(fixture.poller.value == nil)
         fixture.keychain.set(goodKeychain)
         await fixture.start()
         #expect(fixture.keychain.readCount == 3)
         #expect(fixture.poller.value == usage(percent: 41))
-        #expect(!fixture.poller.notAllowed)
+        #expect(fixture.poller.problem == nil)
         #expect(await fixture.nextTimer() == .seconds(4200))
     }
 
@@ -541,7 +594,7 @@ struct AccountPollerTests {
         #expect(
             events == [
                 .loginRefused(status: 401), .rateLimited, .badStatus(500), .fetchFailed,
-                .readFailed, .badAnswer, .noToken,
+                .readFailed, .badAnswer, .noLogin,
             ])
         for event in events {
             #expect(!String(reflecting: event).contains(fakeToken))

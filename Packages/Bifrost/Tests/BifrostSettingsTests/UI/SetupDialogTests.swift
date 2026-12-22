@@ -89,6 +89,10 @@ struct SetupDialogTests {
                 "Bifrost uses your Claude Code access token to request usage information directly "
                     + "from Anthropic approximately every five minutes, and when you open the "
                     + "Usage HUD. Your credentials are never saved or logged by Bifrost.",
+                "Bifrost reads the login with Apple's security tool, so that's the name macOS "
+                    + "shows if it asks. Allow covers one read, so macOS can ask again at the "
+                    + "next. Always Allow stops the question, but then any program you run can "
+                    + "read this login with the same tool.",
                 "Claude Code renews this token, so updates may pause if you haven't used it for a "
                     + "while.",
                 "When disabled, Bifrost uses the usage information reported by your sessions "
@@ -96,8 +100,8 @@ struct SetupDialogTests {
             ])
     }
 
-    // The dialog opens by itself only at a first start with no saved choice, and with a test
-    // home only when the test asks for it.
+    // The dialog opens by itself only at a start with no saved choice, or when it never showed
+    // before, and with a test home only when the test asks for it.
     @Test func theDialogOpensByItselfOnlyWhenTheStartAllowsIt() async throws {
         #expect(SetupDialog.opensAtStart(testHome: false, environment: [:]))
         #expect(!SetupDialog.opensAtStart(testHome: true, environment: [:]))
@@ -106,7 +110,10 @@ struct SetupDialogTests {
         for (atStart, setupDone) in [(false, false), (true, true)] {
             let s = try await SetupParts(atStart: atStart)
             defer { s.finish() }
-            if setupDone { try await s.settings.store.edit { $0.setupDone = true } }
+            if setupDone {
+                try await s.settings.store.edit { $0.setupDone = true }
+                #expect(await s.seen.claim() == .first)
+            }
             await s.live.attach()
             s.settings.model.showIntroduction()
             #expect(try await s.shown().mode == .again)
@@ -177,15 +184,106 @@ struct SetupDialogTests {
         #expect(try await s.shown().mode == .again)
     }
 
-    // An installed plugin, on or off, is already a choice: the start saves it with no dialog.
+    // People who already use Bifrost get the panel one time, as "Get started with Bifrost". It
+    // changes no setting and no plugin. The note comes before it opens, so it doesn't come back
+    // after a quit or a crash while it shows.
+    @Test func peopleWhoAlreadyUseBifrostGetItOneTime() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let seen = SetupSeen(folder: folder.url)
+        let s = try await SetupParts(
+            live: FakePlugins(.live, installed: true, enabled: true),
+            skills: FakePlugins(.skills, installed: true, enabled: false), seen: seen)
+        defer { s.finish() }
+        try await s.settings.store.edit { $0.setupDone = true }
+        let before = s.settings.store.settings
+        await s.live.attach()
+        let model = try await s.shown()
+        #expect(model.mode == .again)
+        #expect(model.control(.skills) == .toggle(on: false))
+        #expect(model.control(.usage) == .toggle(on: false))
+        #expect(s.settings.store.settings == before)
+        #expect(s.live.livePlugins.writes == [] && s.live.skillsPlugins.writes == [])
+
+        // The next start, with no Done in this one.
+        let next = try await SetupParts(seen: seen)
+        defer { next.finish() }
+        try await next.settings.store.edit { $0.setupDone = true }
+        await next.live.attach()
+        await waitUntil { next.setup.startHandled }
+        #expect(!next.host.isOpen)
+        // Show introduction still opens it.
+        next.settings.model.showIntroduction()
+        #expect(try await next.shown().mode == .again)
+    }
+
+    // Somebody new installs Live details in the panel and quits with no Done. The next start
+    // counts the plugin as the choice, and doesn't take them for somebody who never saw it.
+    @Test func somebodyWhoSawItAsNewDoesNotGetItAgain() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let seen = SetupSeen(folder: folder.url)
+        let s = try await SetupParts(seen: seen)
+        defer { s.finish() }
+        await s.live.attach()
+        #expect(try await s.shown().mode == .first)
+        await s.setup.noting?.value
+        let next = try await SetupParts(
+            live: FakePlugins(.live, installed: true, enabled: true), seen: seen)
+        defer { next.finish() }
+        await next.live.attach()
+        await waitUntil { next.setup.startHandled && next.settings.store.settings.setupDone }
+        #expect(!next.host.isOpen)
+    }
+
+    // With no way to note it, the panel would come back at each start, so it doesn't open. It
+    // opens at the first start that can note it.
+    @Test func withNoNoteItDoesNotOpenForPeopleWhoAlreadyUseBifrost() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let missing = folder.url.appending(path: "missing")
+        for start in 1...3 {
+            if start == 3 {
+                try FileManager.default.createDirectory(
+                    at: missing, withIntermediateDirectories: false)
+            }
+            let s = try await SetupParts(seen: SetupSeen(folder: missing))
+            defer { s.finish() }
+            try await s.settings.store.edit { $0.setupDone = true }
+            await s.live.attach()
+            await waitUntil { s.setup.startHandled }
+            #expect(s.host.isOpen == (start == 3))
+        }
+    }
+
+    // Two copies of Bifrost that start at once: one of them shows the panel.
+    @Test func twoCopiesShowItOneTime() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let seen = SetupSeen(folder: folder.url)
+        let one = try await SetupParts(seen: seen)
+        defer { one.finish() }
+        let two = try await SetupParts(seen: seen)
+        defer { two.finish() }
+        for s in [one, two] { try await s.settings.store.edit { $0.setupDone = true } }
+        async let first: Void = one.live.attach()
+        async let second: Void = two.live.attach()
+        _ = await (first, second)
+        await waitUntil { one.setup.startHandled && two.setup.startHandled }
+        #expect(one.host.isOpen != two.host.isOpen)
+    }
+
+    // An installed plugin, on or off, is already a choice: the start saves it.
     // Show introduction in Settings > General opens the same panel with the state as it is.
     @Test func showIntroductionOpensItAgainWithTheState() async throws {
         let s = try await SetupParts(
             live: FakePlugins(.live, installed: true, enabled: false),
             skills: FakePlugins(.skills, installed: true, enabled: true))
         defer { s.finish() }
+        #expect(await s.seen.claim() == .first)
         await s.live.attach()
-        await waitUntil { s.settings.store.settings.setupDone }
+        await waitUntil { s.settings.store.settings.setupDone && s.setup.startHandled }
+        #expect(!s.host.isOpen)
         // The Introduction row of General asks for the introduction.
         #expect(GeneralSection.rows.last == .introduction)
         s.settings.model.showIntroduction()
@@ -293,17 +391,16 @@ struct SetupDialogTests {
         #expect(errors == (row == .live ? ["boom", nil] : [nil, "boom"]))
     }
 
-    // After a Keychain read that was not allowed, the line shows under Account usage only, and
-    // goes when the reads start again.
-    @Test func theStoppedReadsShowUnderAccountUsage() async throws {
+    // Why account usage gets no updates shows under its own row only, and goes with the problem.
+    @Test(arguments: [AccountUsageProblem.notAllowed, .noLogin])
+    func theProblemOfAccountUsageShowsUnderItsRow(problem: AccountUsageProblem) async throws {
         let s = try await SetupParts()
         defer { s.finish() }
         await s.live.attach()
         let model = try await s.shown()
-        s.usage.stopped = true
-        let note = try #require(s.settings.model.links.accountUsageNote)
-        #expect(SetupRow.allCases.map(model.notes) == [[], [], [note]])
-        s.usage.stopped = false
+        s.usage.problem = problem
+        #expect(SetupRow.allCases.map(model.notes) == [[], [], [problem.message]])
+        s.usage.problem = nil
         #expect(SetupRow.allCases.map(model.notes) == [[], [], []])
     }
 
@@ -322,7 +419,7 @@ struct SetupDialogTests {
         await model.press(.install, .live)
         await waitUntil { s.hiddenBelow() > 8 }
         #expect(s.hiddenAbove() == 0)
-        s.usage.stopped = true
+        s.usage.problem = .notAllowed
         await waitUntil { s.hiddenAbove() > 0 && s.hiddenBelow() <= 8 }
         model.done()
         s.settings.model.showIntroduction()
@@ -483,6 +580,7 @@ private final class SetupParts {
     let host = DialogHost(look: PanelLook(), clock: ManualClock())
     let setup: SetupDialog
     let usage = UsageState()
+    let seen: SetupSeen
 
     // The content of the smallest window of the app.
     static let smallestWindow = NSWindow.contentRect(
@@ -490,16 +588,22 @@ private final class SetupParts {
             x: 0, y: 0, width: WindowPlacement.minWidth, height: WindowPlacement.minHeight),
         styleMask: [.titled, .closable, .miniaturizable, .resizable])
 
-    init(live plugins: FakePlugins? = nil, skills: FakePlugins? = nil, atStart: Bool = true)
-        async throws
-    {
+    // seen: the note that the panel has shown, for two starts of one Bifrost. Without it, each
+    // start has its own.
+    init(
+        live plugins: FakePlugins? = nil, skills: FakePlugins? = nil, atStart: Bool = true,
+        seen: SetupSeen? = nil
+    ) async throws {
         live = try LiveParts(live: plugins, skills: skills)
         settings = try await SettingsParts(live: live.model)
         let host = host
         let usage = usage
         settings.model.links.dialogShows = { host.isOpen }
-        settings.model.links.accountUsageStopped = { usage.stopped }
-        setup = SetupDialog(settings: settings.model, atStart: atStart) { host.setup($0) }
+        settings.model.links.accountUsageProblem = { usage.problem }
+        self.seen = seen ?? SetupSeen(folder: settings.folder.url)
+        setup = SetupDialog(settings: settings.model, atStart: atStart, seen: self.seen) {
+            host.setup($0)
+        }
     }
 
     // The model of the Setup dialog, after it shows.
@@ -566,11 +670,11 @@ private final class SetupParts {
     }
 }
 
-// Whether the reads of account usage stopped, as the shell's link tells.
+// Why account usage gets no updates, as the shell's link tells.
 @MainActor
 @Observable
 private final class UsageState {
-    var stopped = false
+    var problem: AccountUsageProblem?
 }
 
 // A view outside the dialog layer that can take the focus.

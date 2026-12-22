@@ -64,7 +64,7 @@ struct AccessTokenTests {
     }
 
     @Test(arguments: [
-        ExecEnd.exited(1), .exited(36), .exited(44), .overflow, .cancelled, .notStarted, .signal(9),
+        ExecEnd.exited(1), .exited(36), .overflow, .cancelled, .notStarted, .signal(9),
     ])
     func aFailedReadGivesNoToken(end: ExecEnd) async throws {
         #expect(await read(try keychainText(), end: end) == .noToken)
@@ -78,13 +78,22 @@ struct AccessTokenTests {
     }
 
     @Test(arguments: [
-        "", "\n", "not json", "null", "[]", "\"text\"", "{}", "{\"claudeAiOauth\":null}",
-        "{\"claudeAiOauth\":[]}", "{\"claudeAiOauth\":\"x\"}", "{\"claudeAiOauth\":{}}",
+        "", "\n", "not json", "null", "[]", "\"text\"", "{\"claudeAiOauth\":[]}",
+        "{\"claudeAiOauth\":\"x\"}", "{\"claudeAiOauth\":{}}",
         // A number that a Double cannot hold makes the whole text bad JSON.
         "{\"claudeAiOauth\":{\"accessToken\":\"t\",\"expiresAt\":1e400}}",
     ])
     func textThatIsNotALoginGivesNoToken(text: String) async {
         #expect(await read(text) == .noToken)
+    }
+
+    // security ends with 44 when the Keychain has no item of Claude Code. The item can also be
+    // there with no login in it.
+    @Test func aMissingLoginIsNoLogin() async {
+        #expect(await read("", end: .exited(44)) == .noLogin)
+        for text in ["{}", "{\"claudeAiOauth\":null}", "{\"other\":{\"accessToken\":\"t\"}}"] {
+            #expect(await read(text) == .noLogin)
+        }
     }
 
     @Test(arguments: badLogins)
