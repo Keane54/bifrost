@@ -1776,11 +1776,20 @@ the two, and GitHub has no resolve that checks first.
 A poll that doesn't say whether a conversation is resolved starts no round on it, and it still
 counts as open on the row.
 
-**A push that was cut off** may have reached GitHub. When its conversations have all been resolved
-or deleted since, Bifrost only looks for it on the branch, whether you choose Try again or Apply or
-it goes on by itself after a start. If it's there, that's recorded and nothing more is needed. If it
-isn't, it never goes: an Apply's card goes quiet with its change, and a round's fix is dropped with
-a line in the Event log.
+**A push that was cut off** may have reached GitHub, so Bifrost looks for it on the branch first. If
+it's there, that's recorded and the rest goes on. If it isn't, only a click of yours since the start
+sends it again: Apply on its card, Try again, Handle now or Handle Copilot comments. A round that
+starts for any other reason, one that waited in the queue at the quit, or your answer on another
+card, sends the PR's earlier writes first and leaves such a push alone. An Apply's change goes back
+to its card, which says that it isn't on the branch, and the round goes on without it. A round's or
+your own request's waits for Try again. After a poll, an Apply that was cut off goes on before any
+round of the PR starts.
+
+When its conversations have all been resolved or deleted since, a click doesn't send it either, and
+neither does Try again on a round's fix once you've answered them all yourself. An Apply's card goes
+quiet with its change, and a round's fix goes on a card like any other fix nobody waits for, so
+nothing is thrown away (`RoundWrites.holdFix`). If the round hadn't committed the fix yet, Bifrost
+does that first, and the round's other writes still go.
 
 Clear is final. A quiet card can still have an Apply that stopped or was cut off, and Clear drops
 that with the card, so neither Try again nor a start sends it. Another card that shared the change

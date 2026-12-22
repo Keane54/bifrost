@@ -110,6 +110,14 @@ package enum RoundFailure: Error, Sendable, Equatable {
 
     // The text of the failure for a round of the kind. The request rounds have their own texts
     // for the failures that both kinds share.
+    // True for the ends of an Apply that sent nothing and left its proposal on the card.
+    package var isBackOnCard: Bool {
+        switch self {
+        case .pushFailed, .alreadyResolved, .commentGone, .notChecked, .newComment: true
+        default: false
+        }
+    }
+
     package func message(for kind: PRSessionKind) -> String {
         // A conflict round keeps its failures in its mark (ConflictFailure), and a CI round in its
         // CI question (CIStop). Only the safety net gives them a reason of the row (Needs you).

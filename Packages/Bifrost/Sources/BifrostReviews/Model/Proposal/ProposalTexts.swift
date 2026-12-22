@@ -228,6 +228,11 @@ package enum ProposalTexts {
         "Reviews: Bifrost didn't go on with what you applied on \(pr.text). \(why)"
     }
 
+    package static func applyHeld(_ pr: PRKey, _ why: RoundFailure) -> String {
+        if case .pushFailed(.unknown) = why { return applyHeld(pr, notOnBranch) }
+        return applyHeld(pr, why.message(for: .request))
+    }
+
     package static let notOnBranch = sentence(.notOnBranch) + "."
 
     // MARK: - A conversation finished on GitHub
@@ -250,13 +255,13 @@ package enum ProposalTexts {
     // Apply on it, which sends nothing. The next one goes.
     package static let youReplied =
         "You've replied here since this was written. Check it's still needed."
+    package static let youEdited =
+        "You've changed your comment here since this was written. Check it's still needed."
 
     // MARK: - Why a card can't apply
 
     package static let outOfDate =
         "Someone pushed to the PR and this change doesn't apply cleanly any more."
-    package static let youEdited =
-        "You've changed your comment here since this was written. Check it's still needed."
 
     package static func ticketOutOfDate(_ key: String) -> String {
         "Someone changed \(key) since this was written."

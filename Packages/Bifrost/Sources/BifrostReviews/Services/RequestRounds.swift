@@ -528,7 +528,8 @@ extension ReviewRounds {
             state.queue.append(QueueEntry(pr: pr, kind: .request, at: time))
         }
         changed()
-        queue.add(QueuedJob(pr: pr, kind: .request, since: time, trigger: trigger))
+        queue.add(
+            QueuedJob(pr: pr, kind: .request, since: time, trigger: trigger, isClick: true))
     }
 
     // MARK: - The jobs
@@ -579,7 +580,7 @@ extension ReviewRounds {
             parts: RequestRound.Parts(
                 store: store, github: github, repos: repos, setup: setup, sessions: sessions,
                 writes: writes, own: own, skills: skills, userHome: userHome, now: now),
-            trigger: job.trigger ?? Self.requestTrigger(store.state.prs[pr]),
+            trigger: job.trigger ?? Self.requestTrigger(store.state.prs[pr]), isClick: job.isClick,
             model: config.requestModel, signed: config.signedCommits, coAuthor: config.coAuthor,
             autoFix: { [weak self] in self?.config.autoFix ?? false },
             hooks: roundHooks(pr),

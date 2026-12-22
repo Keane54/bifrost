@@ -118,6 +118,7 @@ final class RequestRound {
 
     private let parts: Parts
     private let trigger: RoundTrigger
+    private let isClick: Bool
     private let model: ModelChoice
     // The setting "Sign commits through GitHub" at the start of the round. The outbox keeps it.
     private let signed: Bool
@@ -135,13 +136,14 @@ final class RequestRound {
     private let releaseHalts: () -> Bool
 
     init(
-        pr: PRKey, parts: Parts, trigger: RoundTrigger, model: ModelChoice, signed: Bool,
-        coAuthor: CoAuthor?, autoFix: @escaping () -> Bool, hooks: RoundHooks,
+        pr: PRKey, parts: Parts, trigger: RoundTrigger, isClick: Bool, model: ModelChoice,
+        signed: Bool, coAuthor: CoAuthor?, autoFix: @escaping () -> Bool, hooks: RoundHooks,
         holdHalts: @escaping () -> Void, releaseHalts: @escaping () -> Bool
     ) {
         self.pr = pr
         self.parts = parts
         self.trigger = trigger
+        self.isClick = isClick
         self.model = model
         self.signed = signed
         self.coAuthor = coAuthor
@@ -653,10 +655,10 @@ final class RequestRound {
     // Step 9, and the writes of an earlier round: send the writes of the outbox. A cancel (a
     // quit) keeps the state for the next start. The result is the outbox as the writes left it.
     @discardableResult
-    private func send(_ outbox: Outbox) async throws(Stop) -> Outbox {
+    private func send(_ outbox: Outbox, byItself: Bool = false) async throws(Stop) -> Outbox {
         let final: Outbox
         do throws(RoundFailure) {
-            final = try await parts.writes.run(outbox, for: pr)
+            final = try await parts.writes.run(outbox, for: pr, byItself: byItself)
         } catch {
             try checkHalt()
             // The files of the fix with an edit that no round made, for the row.
@@ -673,18 +675,26 @@ final class RequestRound {
     // The writes of an own request of the user go through OwnRequests, with its texts, its Event
     // log lines and its Needs you. When they do not go, the round stops: the change of the user
     // is in the worktree (or in its commit, which the outbox keeps), so the round must not move
-    // the worktree. The row keeps the reason of the own request.
+    // the worktree. The row keeps the reason of the own request. Only a click of this start sends a
+    // push again that may have gone (QueuedJob.isClick). An Apply that doesn't go on goes back to
+    // its card, so the round goes on without it.
     private func sendEarlier(_ outbox: Outbox) async throws(Stop) {
         holdHalts()
         var went = true
         if outbox.own {
-            went = await parts.own.resend(pr)
+            went = await parts.own.resend(pr, byItself: !isClick)
         } else {
             do throws(Stop) {
-                try await send(outbox)
+                try await send(outbox, byItself: !isClick)
             } catch {
-                _ = releaseHalts()
-                throw error
+                guard !isClick, outbox.applying, store.state.prs[pr]?.outbox == nil,
+                    case .wrote(let why) = error, why.isBackOnCard
+                else {
+                    _ = releaseHalts()
+                    throw error
+                }
+                hooks.changed()
+                parts.writes.event(ProposalTexts.applyHeld(pr, why))
             }
         }
         let halted = releaseHalts()

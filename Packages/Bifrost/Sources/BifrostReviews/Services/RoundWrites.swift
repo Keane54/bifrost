@@ -179,6 +179,10 @@ package final class RoundWrites {
             }
         }
         await finish(pr, sending.outbox, end, asked: sending.asked)
+        // An Apply only stops like this when no click sends it again.
+        if outbox.applying && end == .drop, case .pushFailed(.unknown)? = failure {
+            await sayNotOnBranch(outbox, pr)
+        }
         // The proposals that went left the questions, so their held refs can go too. An Apply
         // runs this only while no round of the PR runs, and a round only in its own job, so it
         // never overlaps a round's snapshot of held changes.
@@ -281,6 +285,20 @@ package final class RoundWrites {
             state.posted = Array(
                 (state.posted + posted.filter { !known.contains($0.id) })
                     .suffix(ReviewsState.maxPosted))
+        }
+    }
+
+    // The change of an Apply that a quit cut off isn't on the branch, and the Apply is gone: its
+    // cards say why they wait for a click.
+    private func sayNotOnBranch(_ outbox: Outbox, _ pr: PRKey) async {
+        await store.update { state in
+            for (id, question) in state.prs[pr]?.questions ?? [:] {
+                if case .change(let change) = question.ask, outbox.seen[id] != nil,
+                    change.commit == OutboxRules.fixCommit(outbox)
+                {
+                    state.prs[pr]?.questions[id]?.line = ProposalTexts.notOnBranch(question.line)
+                }
+            }
         }
     }
 
@@ -430,24 +448,6 @@ package final class RoundWrites {
             pr, to: head, repos: repos, inUse: inUse(pr), stoppedIt: false)
     }
 
-    // The push of the fix: a commit that GitHub signs (SignedPusher), or a git push (Pusher).
-    // onMove: what the git push does on a branch with new commits. A signed push always stops
-    // there, because GitHub refuses a branch that moved.
-    func push(
-        _ fix: CommitID, head: CommitID, paths: [String], signed: Bool, pr: PRKey,
-        target: PushTarget, onMove: BranchMoved = .merge, sends: Bool = true
-    ) async throws(PushRefusal) -> PushResult {
-        let address = repos.address(of: pr.repo)
-        if signed {
-            return try await SignedPusher(
-                git: repos.git, address: address, github: github, coAuthor: coAuthor()
-            ).push(fix, head: head, paths: paths, pr: pr, to: target, sends: sends)
-        }
-        return try await Pusher(git: repos.git, address: address)
-            .push(fix, head: head, pr: pr, to: target, onMove: onMove, sends: sends)
-    }
-
-    // A line for the Event log, with each secret hidden.
     // A round's made fix that doesn't go by itself any more: each item it was for gets the card
     // that a round's end gives such a fix (RequestOutcome.holdingFix), and its writes leave the
     // outbox. The fix gets its held ref and the worktree goes back to the head before the save, so
@@ -500,6 +500,24 @@ package final class RoundWrites {
         return rest
     }
 
+    // The push of the fix: a commit that GitHub signs (SignedPusher), or a git push (Pusher).
+    // onMove: what the git push does on a branch with new commits. A signed push always stops
+    // there, because GitHub refuses a branch that moved.
+    func push(
+        _ fix: CommitID, head: CommitID, paths: [String], signed: Bool, pr: PRKey,
+        target: PushTarget, onMove: BranchMoved = .merge, sends: Bool = true
+    ) async throws(PushRefusal) -> PushResult {
+        let address = repos.address(of: pr.repo)
+        if signed {
+            return try await SignedPusher(
+                git: repos.git, address: address, github: github, coAuthor: coAuthor()
+            ).push(fix, head: head, paths: paths, pr: pr, to: target, sends: sends)
+        }
+        return try await Pusher(git: repos.git, address: address)
+            .push(fix, head: head, pr: pr, to: target, onMove: onMove, sends: sends)
+    }
+
+    // A line for the Event log, with each secret hidden.
     func event(_ text: String) {
         eventLine(TokenMask.mask(text, token: nil))
     }
@@ -628,18 +646,6 @@ private final class OutboxSend {
                 if refusal == .notChecked { throw .keep(refusal) }
                 if try await isOnBranch(push.index, signed: push.signed, target) { return }
             }
-        }
-    }
-
-    private func stopApply(_ reason: RoundFailure, _ full: FullPR) async throws(WriteStop) {
-        guard outbox.applying else { return }
-        await parts.hear(full.prThreads, of: pr)
-        throw .drop(reason)
-    }
-
-    // The newest full read of this run, or else a fresh one.
-    private func whole() async throws(WriteStop) -> FullPR {
-        if let full { return full }
         } else if !outbox.posts.allSatisfy({ $0.state == .todo }) {
             // Once a reply may be there, it's looked for before its conversation is checked.
             return
@@ -681,6 +687,18 @@ private final class OutboxSend {
         } catch {
             guard case .drop(.pushFailed) = error else { throw error }
             return false
+        }
+    }
+
+    private func stopApply(_ reason: RoundFailure, _ full: FullPR) async throws(WriteStop) {
+        guard outbox.applying else { return }
+        await parts.hear(full.prThreads, of: pr)
+        throw .drop(reason)
+    }
+
+    // The newest full read of this run, or else a fresh one.
+    private func whole() async throws(WriteStop) -> FullPR {
+        if let full { return full }
         return try await freshRead()
     }
 

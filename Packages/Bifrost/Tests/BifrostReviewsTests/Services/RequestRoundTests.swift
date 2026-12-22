@@ -2117,6 +2117,140 @@ extension RequestRoundTests.OwnPushes {
         await f.end()
     }
 
+    // Bifrost quit during a push of a round, of Try again's own round while it still prepared, or
+    // of an own request, and the change isn't on the branch. A round that's still to come sends an
+    // earlier outbox first, but nobody clicked since the start, so it pushes nothing. Try again
+    // does.
+    @Test(arguments: ["posting", "preparing", "own"])
+    func aQueuedRoundDoesntRepeatACutOffPush(_ how: String) async throws {
+        let f = try await RequestFixture()
+        _ = try await f.firstRound()
+        let (pr, head) = (f.pr, f.head)
+        let (one, two) = (try f.node("PRRT_1"), try f.node("PRRT_2"))
+        try RequestFixture.lineEleven("line eleven, fixed").write(
+            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let (paths, message) = (["src/a.swift"], "fix: line eleven")
+        let fix = try await FixCommit.make(
+            paths: paths, message: message, head: head, pr: pr, git: f.repos.git)
+        let seen: [NodeID: Date] = how == "own" ? [:] : [one: RequestFixture.threadTime]
+        let replies = [try Posts.reply("PRRT_1", nil), try Posts.resolve("PRRT_1")]
+        let outbox = Outbox(
+            headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: seen,
+            posts: [
+                OutboxPost(
+                    id: OutboxRules.commitID, state: .done,
+                    write: .commit(paths: paths, message: message, commit: fix)),
+                Posts.push(.sending),
+            ] + (how == "own" ? [] : replies), own: how == "own")
+        let question = Question(
+            text: "Keep the old name?", place: "src/a.swift line 12", kind: .thread,
+            at: Rows.at(-30), answer: "Yes.", seenUntil: RequestFixture.threadTime)
+        await f.store.update { state in
+            state.prs[pr]?.outbox = outbox
+            state.prs[pr]?.questions[two] = question
+            switch how {
+            case "posting":
+                state.prs[pr]?.round = ActiveRound(
+                    phase: .posting, startedAt: Rows.at(-20), at: Rows.at(-25), headSHA: head,
+                    baseSHA: head, kind: .request, items: seen)
+            case "preparing":
+                state.prs[pr]?.handleOlder = true
+                state.prs[pr]?.round = ActiveRound(
+                    phase: .preparing, startedAt: Rows.at(-6), at: Rows.at(-6), kind: .request)
+            default: break
+            }
+            if how != "preparing" {
+                state.queue = [QueueEntry(pr: pr, kind: .request, at: Rows.at(-5))]
+            }
+        }
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1", "PRRT_2"]))
+        try await f.restartFromFile()
+        let both = try f.answer(threads: ["PRRT_1", "PRRT_2"])
+        f.rounds.answer = { both }
+        f.rounds.afterPoll(both)
+        let rounds = f.rounds
+        await waitUntil {
+            f.store.state.queue.isEmpty && rounds.queue.running.isEmpty
+                && rounds.ownRuns[pr] == nil
+        }
+        #expect(try await f.branch() == head && f.writes.isEmpty)
+        var state = try #require(f.store.state.prs[pr])
+        #expect(state.outbox?.posts.prefix(2).map(\.state) == [.done, .sending])
+        #expect(state.round == nil && state.questions[two]?.answer == "Yes.")
+        if how == "own" {
+            #expect(state.waitsForYou != nil)
+        } else {
+            #expect(
+                state.lastError == RoundFailure.pushFailed(.unknown("")).message(for: .request))
+        }
+
+        await rounds.tryAgain(pr)
+        await waitUntil { f.store.state.prs[pr]?.outbox == nil }
+        #expect(try await f.branch() == fix)
+        state = try #require(f.store.state.prs[pr])
+        #expect(
+            f.writes
+                == (how == "own"
+                    ? []
+                    : [
+                        .replyToThread(thread: one, body: "Fixed by \(fix.short)"),
+                        .resolveThread(one),
+                    ]))
+        await f.end()
+    }
+
+    // The same with an Apply that was cut off, and the round of an answer on another card: queued
+    // before the quit, or asked for now while the Apply waits for a click. The card says that its
+    // change isn't on the branch, the round goes on without it, and a click on the card pushes it.
+    @Test(arguments: [false, true])
+    func anAnswerElsewhereDoesntRepeatACutOffApply(_ stopped: Bool) async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        let (pr, head) = (f.pr, f.head)
+        let (one, two) = (try f.node("PRRT_1"), try f.node("PRRT_2"))
+        let outbox = Outbox(
+            headSHA: head, mergeBase: head, startedAt: Rows.at(-10),
+            seen: [one: RequestFixture.threadTime],
+            posts: [
+                OutboxPost(
+                    id: OutboxRules.commitID, state: .done,
+                    write: .commit(paths: held.paths, message: held.message, commit: held.commit)),
+                Posts.push(.sending), try Posts.reply("PRRT_1", nil), try Posts.resolve("PRRT_1"),
+            ], applying: true, stopped: stopped)
+        let question = Question(
+            text: "Keep the old name?", place: "src/a.swift line 12", kind: .thread,
+            at: Rows.at(-30), answer: stopped ? nil : "Yes.", seenUntil: RequestFixture.threadTime)
+        await f.store.update { state in
+            state.prs[pr]?.outbox = outbox
+            state.prs[pr]?.questions[two] = question
+            if !stopped { state.queue = [QueueEntry(pr: pr, kind: .request, at: Rows.at(-5))] }
+        }
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1", "PRRT_2"]))
+        try await f.restartFromFile()
+        let both = try f.answer(threads: ["PRRT_1", "PRRT_2"])
+        f.rounds.answer = { both }
+        f.rounds.afterPoll(both)
+        #expect((f.rounds.applies[pr] != nil) == !stopped && f.rounds.queue.running.isEmpty)
+        if stopped { #expect(await f.rounds.answerQuestions(pr, [two: .text("Yes.")])) }
+        await f.typedTurnWorks(sends: 1)
+        #expect(try f.inputItems().map { $0["id"] } == ["PRRT_2"])
+        #expect(try await f.branch() == head && f.writes.isEmpty)
+        let state = try #require(f.store.state.prs[pr])
+        #expect(state.outbox == nil && state.questions[one]?.ask == .change(held))
+        #expect(state.questions[one]?.line?.hasPrefix(ProposalTexts.notOnBranch) == true)
+        #expect(
+            f.events.values.contains(ProposalTexts.applyHeld(pr, ProposalTexts.notOnBranch)))
+        let round = try #require(f.rounds.queue.task(of: pr))
+        try await f.endTurn(result: f.result([["id": "PRRT_2", "outcome": "no-action"]]))
+        await ended(round)
+        #expect(
+            await f.rounds.applyProposals(pr, items: [one]) == [one: .done(pushed: held.commit)])
+        #expect(try await f.branch() == held.commit)
+        await f.end()
+    }
+
     // Try again on a kept own outbox sends it through the own request: a push that goes clears
     // the reason and writes the line of the own request in the Event log; a conflict shows Needs
     // you with the text of the own request, not an error of a round, and keeps the change.
@@ -3393,6 +3527,9 @@ extension RequestRoundTests.Edits {
         let round = try await f.poll()
         await f.sessionWorks()
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let mine = WritesData.Comment(
+            id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-1))
+        let resolved: Bool? = how == "unsaid" ? nil : how == "resolved"
         f.github.answers[RequestQueries.threadsName] = .success(
             WritesData.threads(
                 how == "deleted"
@@ -3534,9 +3671,6 @@ extension RequestRoundTests.Edits {
         let round = try #require(f.rounds.queue.task(of: f.pr))
         try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
         try await f.endTurn(
-        let mine = WritesData.Comment(
-            id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-1))
-        let resolved: Bool? = how == "unsaid" ? nil : how == "resolved"
             result: f.result(
                 [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
         await ended(round)
@@ -4319,6 +4453,15 @@ extension RequestRoundTests.Proposals {
         #expect(asked() == 3 && f.store.state.prs[pr]?.questions[item]?.isQuiet == true)
         await f.poll(watcher)
         #expect(asked() == 3 && f.store.state.prs[pr]?.questions[item]?.isQuiet == true)
+        // A failed round held a PR comment. GitHub has no conversation for it, so one call is all.
+        let comment = try f.node("IC_9")
+        await f.store.update { state in
+            state.prs[pr]?.lastError = "The session ended."
+            state.prs[pr]?.held = [comment]
+        }
+        await f.poll(watcher)
+        await f.poll(watcher)
+        #expect(asked() == 4 && f.store.state.prs[pr]?.held == [comment])
         watcher.stop()
         await f.end()
     }
@@ -4453,15 +4596,6 @@ extension RequestRoundTests.Proposals {
         #expect(!FileManager.default.fileExists(atPath: f.worktree + "/b.txt"))
         #expect(await f.repos.store.changedPaths(f.pr) == [])
         // An own request that lists the held files finds nothing changed to commit.
-        // A failed round held a PR comment. GitHub has no conversation for it, so one call is all.
-        let comment = try f.node("IC_9")
-        await f.store.update { state in
-            state.prs[pr]?.lastError = "The session ended."
-            state.prs[pr]?.held = [comment]
-        }
-        await f.poll(watcher)
-        await f.poll(watcher)
-        #expect(asked() == 4 && f.store.state.prs[pr]?.held == [comment])
         try await f.personTurn { try f.writeOwnRequest(paths: ["b.txt"], head: fix) }
         await f.ownEnded()
         let refusal = ResultRefusal("path 1 of the commit did not change")

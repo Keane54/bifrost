@@ -31,7 +31,7 @@
 //   on as it is, never planned again. One that stopped with a reason waits for the next Apply of
 //   its item or Try again, and one that a quit cut off goes on after the next poll
 //   (ReviewRounds.checkApplies). When the quit was during its push and the change isn't on the
-//   branch, it goes back to its card instead and waits for a click (sendBack).
+//   branch, it goes back to its card instead and waits for a click (RoundWrites.run).
 // - Each Apply runs in a task of ReviewRounds apart from the queue, one for each PR, and only
 //   while nothing else of the PR runs, so its push and its prune of held refs never meet a round's.
 //   One that can't go ends notNow with the reason (NotNowReason), which the card shows and the
@@ -744,8 +744,7 @@ final class ProposalApply {
             case .pushFailed(.moved), .pushFailed(.rewritten): return .moved
             case .pushFailed(.workflowScope): return .ended(await scopeRefused(pr))
             case .pushFailed(.unknown) where byItself && store.state.prs[pr]?.outbox == nil:
-                await sendBack(Self.heldCommit(outbox), pr)
-                return .ended(.notNow(.notReady))
+                return .ended(.failed(ProposalTexts.notOnBranch))
             default:
                 let text = error.message(for: .request)
                 // An outbox that stays is marked stopped (RoundWrites) and waits for Try again or
@@ -766,21 +765,6 @@ final class ProposalApply {
             .done(
                 pushed: OutboxRules.fixCommit(final), unanswered: OutboxRules.unanswered(final),
                 leftOpen: OutboxRules.leftOpen(final)))
-    }
-
-    // The change of an Apply that a quit cut off isn't on the branch, so the Apply is gone and
-    // the cards say why they wait for a click. The Event log says it too, since nobody is looking
-    // at a card.
-    private func sendBack(_ commit: CommitID?, _ pr: PRKey) async {
-        await store.update { state in
-            for (id, question) in state.prs[pr]?.questions ?? [:] {
-                if case .change(let change) = question.ask, change.commit == commit {
-                    state.prs[pr]?.questions[id]?.line = ProposalTexts.notOnBranch(question.line)
-                }
-            }
-        }
-        changed()
-        event(ProposalTexts.applyHeld(pr, ProposalTexts.notOnBranch))
     }
 
     // A workflow change that the gh login can't push: the card says so while the panel is open,

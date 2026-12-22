@@ -131,12 +131,13 @@ final class OwnRequests {
 
     // Try again on a PR with a kept own outbox: send the rest of its writes. The result is true
     // when they went (or the PR has no own outbox), and false when they stopped, with the reason
-    // on the row, or when a cancel (a quit) stopped them.
-    func resend(_ pr: PRKey) async -> Bool {
+    // on the row, or when a cancel (a quit) stopped them. byItself: the round that sends them came
+    // from no click (RoundWrites.run).
+    func resend(_ pr: PRKey, byItself: Bool) async -> Bool {
         guard let outbox = store.state.prs[pr]?.outbox, outbox.own else { return true }
         await store.update { $0.prs[pr]?.waiting = nil }
         changed()
-        return await send(outbox, for: pr)
+        return await send(outbox, for: pr, byItself: byItself)
     }
 
     // A conflict round found the own request file of the PR at the end of its turn: the file goes
