@@ -132,6 +132,12 @@ export interface FoundDiagnostic {
   // Set on a call a non-null assertion (!) or a cast told TypeScript was there, so it gave no
   // error, to which of the two it was.
   readonly asserted?: 'non-null' | 'cast'
+  // For a property TypeScript says isn't there on an object of the SDK's client, that object's
+  // interface in the replaced client file and the property's name, or the member of the object it
+  // was looked for on, as with bifrost.host.version.
+  readonly lacks?:
+    | { readonly on: string; readonly name: string }
+    | { readonly on: string; readonly member: string }
   // For one of TypeScript's errors that advise a wider lib or Node's types, or that say a name only
   // refers to a type, the API it's about as JavaScript names it, such as Math.sumPrecise or
   // process.
@@ -204,6 +210,9 @@ export interface Found {
 const possiblyUndefinedCall = 2722
 const possiblyUndefinedName = 18048
 const possiblyUndefinedObject = 2532
+
+// TypeScript's errors for a property a type hasn't got, the second when another name is close.
+const noSuchProperty = new Set([2339, 2551])
 
 // TypeScript's errors that tell an author to widen lib or add Node's types, which for a module is
 // the wrong advice: "Property 'x' does not exist on type 'y'. Do you need to change your target
@@ -1503,6 +1512,8 @@ export class CompilerSession {
       }
       const unresolved = unresolvedGlobal(program, checker, diagnostic, root ?? '')
       if (unresolved !== undefined) return { ...found, api: unresolved, unresolved: true }
+      const lacks = lackedBy(program, checker, diagnostic, clientKey, root ?? '')
+      if (lacks !== undefined) return { ...found, lacks }
       const read = reads.get(spanOf(diagnostic))
       if (read !== undefined) return { ...found, member: read }
       const member = members.get(spanOf(diagnostic))
@@ -2205,6 +2216,35 @@ function declaredIn(symbol: CompilerSymbol | undefined, clientKey: string): stri
   if (!symbol.declarations.every(handle => handle.path === clientKey)) return
   const owner = symbol.getParent()
   return owner === undefined ? undefined : `${owner.name}.${symbol.name}`
+}
+
+// What a property TypeScript can't find was looked for on, when that's an object of the client or
+// one of its members, by a read or by destructuring.
+function lackedBy(
+  program: Program,
+  checker: Checker,
+  { code, fileName, pos, end }: Diagnostic,
+  clientKey: string | undefined,
+  root: string,
+): FoundDiagnostic['lacks'] {
+  if (!noSuchProperty.has(code) || clientKey === undefined || fileName === undefined) return
+  const file = isModuleCode(root, fileName) ? program.getSourceFile(fileName) : undefined
+  const name = file === undefined ? undefined : spanned(file, pos, end)
+  if (name === undefined || !isIdentifier(name)) return
+  const clientInterface = (node: Node): string | undefined => {
+    const symbol = checker.getTypeAtLocation(node).getSymbol()
+    const declarations = symbol?.declarations ?? []
+    const all = declarations.every(handle => handle.path === clientKey)
+    return all && declarations.length > 0 ? symbol?.name : undefined
+  }
+  const object = isPropertyAccessExpression(name.parent)
+    ? unasserted(name.parent.expression)
+    : name.parent.parent
+  const on = clientInterface(object)
+  if (on !== undefined) return { on, name: name.text }
+  if (!isPropertyAccessExpression(object)) return
+  const holder = clientInterface(object.expression)
+  return holder === undefined ? undefined : { on: holder, member: object.name.text }
 }
 
 // The line and column of an offset in a file, both from 1. The offset and the column count UTF-16

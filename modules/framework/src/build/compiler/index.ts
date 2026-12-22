@@ -46,8 +46,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { boundaries } from '../../reference/boundaries.ts'
 import { say } from '../diagnostics.ts'
-
 import { buildDefaults } from '../files.ts'
 import type { Manifest } from '../manifest.ts'
 import { byCodePoint, parseManifest } from '../manifest.ts'
@@ -65,7 +65,7 @@ import type {
 } from './adapter.ts'
 import type { Catalogue, SdkAccess, SdkBinding, Uses } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
-import { callPath, clientDeclarations } from './declarations.ts'
+import { callPath, clientDeclarations, clientInterface } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
 import type { Minimum, MinimumSource, Provenance } from './requirements.ts'
 import {
@@ -185,6 +185,9 @@ export interface TypeScriptDiagnostic {
   readonly line: number | null
   readonly column: number | null
   readonly message: string
+  // For a name the SDK's client hasn't got, what bifrost-module inspect takes to say more: why a
+  // module can't do that, or what the object it was asked of does have.
+  readonly reference?: string
 }
 
 // A requires entry this SDK can't meet, as the module couldn't have typed calls for it: a
@@ -802,7 +805,19 @@ export class ModuleCompiler {
       line: found.line ?? null,
       column: found.column ?? null,
       message: found.message,
+      ...(found.lacks === undefined ? {} : { reference: this.#lookup(found.lacks) }),
     }
+  }
+
+  // Where to read about a name the client hasn't got.
+  #lookup(lacks: NonNullable<FoundDiagnostic['lacks']>): string {
+    const groups = this.#catalogue.operations.map(({ group }) => group)
+    const group = groups.find(each => each !== null && clientInterface(each) === lacks.on)
+    const object = group == null ? [] : [group]
+    if ('member' in lacks) return ['bifrost', ...object, lacks.member].join('.')
+    const asked = [...object, lacks.name].join('.')
+    const settled = boundaries.find(({ names }) => names.includes(asked))
+    return settled?.id ?? ['bifrost', ...object].join('.')
   }
 }
 

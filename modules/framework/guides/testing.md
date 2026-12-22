@@ -58,6 +58,13 @@ Slack's answers are keyed by channel, by thread and by person:
 }
 ```
 
+When an answer's wrong, the build says which key it's at and what goes there, and with `--json`
+those are the finding's `path` and `expected`:
+
+```text
+Expected a Slack channel ID at calls["slack.channels"][0].id.
+```
+
 `inspect` shows the shape and an example on each call's card, as `Sample`. A thread goes under
 `slack.thread`, by its channel and `ts` with a `/` between. The channels listed
 count as the ones the user chose. Everything but `version` can be left out, and a call with no

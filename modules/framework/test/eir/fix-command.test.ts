@@ -17,7 +17,7 @@ import { ManifestError } from '../../src/build/manifest.ts'
 import { catalogue } from '../../src/client/generated/catalogue.ts'
 import { typeDiagnosticsHidden, updatedUnverified } from '../../src/format.ts'
 import { project, tree } from '../module-compiler-fixture.ts'
-import { manifest, stops, tempModule, usageLine } from '../temp-module.ts'
+import { manifest, refusedOutside, see, stops, tempModule, usageLine } from '../temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', '..', 'src', 'cli.ts')
 const t = { onTestFinished }
@@ -85,7 +85,8 @@ const newest = catalogue.capabilities.slack.revision
 const tooNew = newest + 1
 const tooNewLine =
   'bifrost-module.json - BF-CAP-002: ' +
-  `requires.slack exceeds SDK support (${tooNew} requested, ${newest} supported).`
+  `requires.slack exceeds SDK support (${tooNew} requested, ${newest} supported).\n` +
+  see('BF-CAP-002')
 
 const tooNewWhy =
   `This framework doesn't have slack@${tooNew}, as it stops at slack@${newest}. ` +
@@ -108,7 +109,7 @@ test.each([
       'Ask for one of those BF-CAP-002 lists.',
     line:
       "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. " +
-      `Known: ${Object.keys(catalogue.capabilities).join(', ')}.`,
+      `Known: ${Object.keys(catalogue.capabilities).join(', ')}.\n${see('BF-CAP-002')}`,
   },
 ])('$how is refused with BF-CAP-002 and exits 1', ({ require, why, line }) => {
   const root = tempModule(t)
@@ -174,7 +175,7 @@ test('anApplyRefusedBeforeTheWriteSaysNothingOfUpdatingAndWritesNothing', () => 
     'The check read node_modules/stray/types.d.ts, outside the module and its declared ' +
     "dependencies, so fix can't vouch for this change. Nothing was written. " +
     'Add stray to package.json, then run the command again.'
-  const line = `node_modules/stray/types.d.ts - BF-INP-001: ${typeDiagnosticsHidden}\n`
+  const line = `${refusedOutside('node_modules/stray/types.d.ts', typeDiagnosticsHidden)}\n`
   assert.deepEqual(command(root, 'fix', '--require', 'slack@1', '--apply'), {
     status: 1,
     stdout: '',
@@ -342,14 +343,19 @@ test('aPlannedRaiseIsRefusedBeforeTheWriteWhenItsPreviewCantBeShown', () => {
     assert.deepEqual(commandWith(hook, root, 'fix', '--require', 'slack@3', how), {
       status: 1,
       stdout: '',
-      stderr: `${why}\n../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}\n`,
+      stderr: `${why}\n${refusedOutside('../outside.d.ts', typeDiagnosticsHidden)}\n`,
     })
     const done = commandWith(hook, root, 'fix', '--require', 'slack@3', how, '--json')
     assert.equal(done.status, 1, done.stderr)
     const document = JSON.parse(done.stdout)
     assert.deepEqual(
       [document.outcome, document.refusal, document.message, document.diagnostics],
-      ['refused', 'outside-dependencies', why, [{ ...outsideFinding, ...stops }]],
+      [
+        'refused',
+        'outside-dependencies',
+        why,
+        [{ ...outsideFinding, ...stops, reference: 'BF-INP-001' }],
+      ],
     )
     assert.equal('planId' in document, false)
     assert.equal('changes' in document, false)
@@ -366,7 +372,7 @@ test('anApplyItCouldntVerifyExits1', () => {
   const human = commandWith(hook, text, 'fix', '--require', 'slack@3', '--apply')
   assert.equal(human.status, 1, human.stderr)
   assert.match(human.stdout, /^--- bifrost-module\.json\n/)
-  const line = `../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}`
+  const line = refusedOutside('../outside.d.ts', typeDiagnosticsHidden)
   assert.equal(human.stderr, `${updatedUnverified(['bifrost-module.json'])}\n${line}\n`)
   assert.equal(
     JSON.parse(readFileSync(join(text, 'bifrost-module.json'), 'utf8')).requires.slack,
@@ -383,7 +389,7 @@ test('anApplyItCouldntVerifyExits1', () => {
       'applied',
       false,
       updatedUnverified(['bifrost-module.json']),
-      [{ ...outsideFinding, ...stops }],
+      [{ ...outsideFinding, ...stops, reference: 'BF-INP-001' }],
     ],
   )
 })

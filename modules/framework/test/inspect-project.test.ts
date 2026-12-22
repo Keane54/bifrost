@@ -186,12 +186,15 @@ describe('theCheckGivesOneThingToDoNext', () => {
     const { why, commands, ...at } = json.next
     assert.deepEqual(at, { code: 'BF-CAP-001', file: 'src/module.tsx', line: 3, column: 5 })
     assert.deepEqual(commands, [
+      'bifrost-module inspect bifrost.slack.search',
       'bifrost-module inspect BF-CAP-001',
       'bifrost-module fix --require slack@3 --dry-run',
     ])
     assert.match(why, /stops the module on an older Bifrost, so ask the user first/)
     assert.match(text, /^1 problem stops the build\.$/m)
     assert.match(text, /^src\/module\.tsx:3:5 - BF-CAP-001: slack\.search requires Slack 3\./m)
+    assert.match(text, /^ {2}See bifrost-module inspect bifrost\.slack\.search$/m)
+    assert.match(text, /^More about it: bifrost-module inspect BF-CAP-001$/m)
     assert.doesNotMatch(text, /build --json/)
   })
 

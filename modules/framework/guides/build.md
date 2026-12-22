@@ -61,8 +61,10 @@ code is right.
 With `--json` the build puts one JSON document on stdout, with everything it found under
 `diagnostics`. Each has its `code`, `message` and place, `blocks` for whether it stops this build,
 `remedies` for what to do and fields of its own, so a script or an agent never has to read the text.
-It exits with 0 when it built, 1 when it refused, 2 for a usage it doesn't take and 3 when the tools
-went wrong rather than the module.
+Every `BF` one has a `reference` too, the name to give `bifrost-module inspect` for more, and so
+does TypeScript's error for a call the SDK hasn't got. In the text that's the line starting `See`,
+which comes once for each name. It exits with 0 when it built, 1 when it refused, 2 for a usage it
+doesn't take and 3 when the tools went wrong rather than the module.
 
 ## There's no Vite config
 

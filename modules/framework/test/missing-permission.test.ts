@@ -1,6 +1,6 @@
 // BF-CAP-007, the warning for a permission a module provably needs and doesn't ask for: what gives
-// it, everything that's too uncertain to, and the four things it never does, which are failing a
-// build, changing the manifest, raising a minimum and having Eir ask for the permission. The
+// it, everything that's too uncertain to, and what it never does, which is fail a build, change the
+// manifest, raise a minimum, have Eir ask for the permission or change any other answer. The
 // modules are linked to this framework, so what a call, a hook and a block need comes from the real
 // catalogue and client/access.ts, and inspect's answer is held to the same. Vitest runs this file
 // as it is: pnpm exec vitest run framework/test/missing-permission.test.ts, from modules/.
@@ -298,6 +298,41 @@ describe('whatItNeverDoes', () => {
       diagnostics.map((each: { code: string }) => each.code),
       ['BF-CAP-007'],
     )
+  })
+
+  // A plan's id hashes the fingerprint, the catalogue and the SDK's binding, so what the warning
+  // reads can't be on any of them, or a plan from yesterday would be out of date.
+  test.each([
+    { asks: 'everything it needs', permissions: ['slack-read'], warnings: 0 },
+    { asks: 'nothing', permissions: [], warnings: 1 },
+  ])('changeAnyOtherAnswerForAModuleThatAsksFor$asks', async ({ permissions, warnings }) => {
+    const root = linkedModule(t, { permissions, files })
+    const { access, ...before } = againstFramework
+    const check = async (options: typeof before & { access?: typeof access }) => {
+      const compiler = new ModuleCompiler(options)
+      onTestFinished(() => compiler.close())
+      return compiler.check({ root }, { fingerprint: true })
+    }
+    const without = await check(before)
+    const { diagnostics, ...rest } = await check(againstFramework)
+    assert.equal(diagnostics.filter(isMissing).length, warnings)
+    assert.deepEqual(
+      { ...rest, diagnostics: diagnostics.filter(each => !isMissing(each)) },
+      without,
+    )
+    assert.deepEqual(without.diagnostics, [])
+    const fields = (value: object) => Object.keys(value).sort()
+    assert.deepEqual(fields(frameworkSdk), ['client', 'clientDeclaration', 'imports', 'specifier'])
+    const { operations, permissions: known } = frameworkCatalogue
+    assert.deepEqual(fields(frameworkCatalogue), [
+      'capabilities',
+      'operations',
+      'permissions',
+      'releases',
+    ])
+    const operation = ['capability', 'group', 'introduced', 'member', 'name', 'type']
+    for (const each of operations) assert.deepEqual(fields(each), operation)
+    for (const each of known) assert.deepEqual(fields(each), ['capability', 'id', 'introduced'])
   })
 
   test('changeTheManifest', () => {

@@ -11,7 +11,7 @@ import { floorOf, provenanceOf, unmetIn } from '../build/compiler/requirements.t
 import { buildDefaults } from '../build/files.ts'
 import type { Manifest } from '../build/manifest.ts'
 import type { Report } from '../format.ts'
-import { firstToFix, firstWarning, formatText, stopping } from '../format.ts'
+import { firstToFix, firstWarning, formatText, referenceOf, stopping } from '../format.ts'
 import { raising, titleOf } from './cards.ts'
 import { moduleIn } from './context.ts'
 import type { Answer } from './inspect.ts'
@@ -205,8 +205,12 @@ function nextFor(report: Required<Report>, checked: boolean, knowledge: Knowledg
     diagnostic?.code === 'BF-CAP-001'
       ? raising(diagnostic.capability, diagnostic.introduced)
       : undefined
+  const reference = referenceOf(first.record)
+  // The text has the reference's own line already, so only another place to read goes under it.
+  const more = own && reference !== code
   const commands = [
-    ...(own ? [`${command} inspect ${code}`] : []),
+    ...(reference === undefined ? [] : [`${command} inspect ${reference}`]),
+    ...(more ? [`${command} inspect ${code}`] : []),
     ...(raise === undefined ? [] : [raise.run]),
   ]
   const shown = formatText(first.report, { capabilities })
@@ -220,7 +224,7 @@ function nextFor(report: Required<Report>, checked: boolean, knowledge: Knowledg
     text: [
       problems > 1 ? `${head}. Start with this one:` : `${head}.`,
       [shown, ...(raise === undefined ? [] : [wrap(raise.says, '  ')])].join('\n'),
-      ...(own ? [`More about it: ${command} inspect ${code}`] : []),
+      ...(more ? [`More about it: ${command} inspect ${code}`] : []),
       ...(problems + warnings > 1 && checked ? [`For all of them: ${command} build --json`] : []),
       ...(checked ? [] : [manifestOnly]),
     ],
