@@ -1127,12 +1127,15 @@ from eb0222a9. `scripts/module-host-check/old-clients.sh`, which `scripts/check.
 each one in the real module host with the router answering over the samples and checks what the
 old client saw, so a change that breaks a module built with an older SDK fails there even when the
 specs and the generated code still agree. Each fixture's README says which commit it came from, how
-it was built and the digest a test holds it to. The same script runs `Fixtures/SameBundle` too, a
-module built from today's client against a test baseline of v1.7.0's surface, so Slack sits above
-it. That one bundle runs on a Bifrost without Slack, where it falls back without a Slack call, on
-one with Slack, where its read reaches the sample service, and on one where `slack-read` isn't
-allowed, where the read comes back `not-allowed`. Its build is committed as well, and a modules test
-fails until it's rebuilt whenever the client or the generator changes it.
+it was built and the digest a test holds it to. The first release with the module host adds a third,
+built with the packages it published, and `kept-releases.test.ts` fails until it's there
+([release.md](../release.md#keep-a-module-from-the-first-release) has the steps). The same script
+runs `Fixtures/SameBundle` too, a module built from today's client against a test baseline of
+v1.7.0's surface, so Slack sits above it. That one bundle runs on a Bifrost without Slack, where it
+falls back without a Slack call, on one with Slack, where its read reaches the sample service, and
+on one where `slack-read` isn't allowed, where the read comes back `not-allowed`. Its build is
+committed as well, and a modules test fails until it's rebuilt whenever the client or the generator
+changes it.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,

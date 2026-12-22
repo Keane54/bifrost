@@ -360,14 +360,89 @@ that takes away or narrows any of it is refused rather than put up for review. N
 those files, and nobody edits them by hand. There's no `released/` folder until the first release
 with the module host is recorded, and v1.7.0 and every release before it needs no row.
 
-After 2.0.0, and then after any release whose SDK changed the client in a way that matters, such as
-how it makes a call, reads the inventory or draws, keep a module built with it too. Build a small
-one with the SDK that release published, as an author would, and put what it's made from and what
-the build wrote in `Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/<tag>`, as `source` and
-`built`, with a README like the ones the two there already have. Then add it to `OldClient.all` in
-`OldClientRun.swift`, and every later Bifrost has to go on running it as it was built.
+### Keep a module from the first release
 
-Do both straight after each release, dry runs aside. The next release's check job stops until every
+The first release with a row, which is 2.0.0, also gets a module built with the packages it
+published, kept for good, so every later Bifrost can be shown to go on running what that release's
+authors made. From the moment the row's in, `modules/test/kept-releases.test.ts` fails until it's
+there, so both go in the same PR. Once both packages are on npm:
+
+1. Make it:
+
+   ```sh
+   pnpm --dir modules install --frozen-lockfile && pnpm --dir modules build
+   node modules/scripts/keep-release.ts v2.0.0
+   ```
+
+   It downloads the framework and the scaffold and holds each to the integrity npm lists for it.
+   With those, outside the repo, it makes a module as an author would, from the source in
+   `modules/test/fixtures/released-client`, which makes every call and uses the storage, reading,
+   job and Discuss hooks. When a release has a new call, add it there first. It builds the module
+   twice, which has to give the same bytes, and runs it in the release's own test harness.
+   Everything goes in `Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/v2.0.0`: `source`
+   with its lockfile, `built`, the host inventory that release hands a module (`host.json`), what
+   the module saw and drew (`seen.json`) and the integrities and digests (`kept.json`).
+
+   If the release never got to npm, download the `npm-packages` artifact from its run within the
+   seven days it's kept, and add `--from <the artifact's folder>`. Once that's gone too, pack them
+   again from the tag, as the run's npm-pack job does, and add `--rebuilt`, which has the fixture's
+   README say so:
+
+   ```sh
+   git worktree add --detach .worktrees/v2.0.0-packages v2.0.0
+   (
+     cd .worktrees/v2.0.0-packages
+     pnpm --dir modules install --frozen-lockfile --ignore-scripts
+     for package in modules/framework modules/create-module; do
+       (cd "$package" && npm pkg set version=2.0.0 repository.type=git \
+         repository.url=git+https://github.com/Keane54/bifrost.git)
+     done
+     node modules/scripts/pack.ts --out .build/npm
+   )
+   node modules/scripts/keep-release.ts v2.0.0 --rebuilt \
+     --from .worktrees/v2.0.0-packages/.build/npm
+   ```
+
+   Run step 2 before `git worktree remove --force .worktrees/v2.0.0-packages`, as it needs them too.
+
+2. Check that somebody else would get the same from the same packages:
+
+   ```sh
+   node modules/scripts/keep-release.ts v2.0.0 --check
+   ```
+
+   It builds the source that's kept, so it goes on working after the module in `fixtures` changes.
+   Packages that didn't come from npm need the same `--from` again.
+
+3. Run it in the module host that was released, which needs a checkout of the tag:
+
+   ```sh
+   git worktree add --detach .worktrees/v2.0.0 v2.0.0
+   kept=Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/v2.0.0
+   cp -R "$kept" ".worktrees/v2.0.0/$kept"
+   .worktrees/v2.0.0/scripts/build-module-host.sh
+   .worktrees/v2.0.0/scripts/module-host-check/old-clients.sh
+   git worktree remove --force .worktrees/v2.0.0
+   ```
+
+   "Old clients in the real host" compares what the module saw there with `seen.json`. This is the
+   one time the released host itself is tried, as its source stays at the tag and can be built
+   again. No binary of it is kept, since a host only ever ships inside its own app.
+4. Run `pnpm --dir modules exec vitest run test/kept-releases.test.ts` and commit the folder with
+   the row.
+
+From then on every run of the tests holds the three ways round to it. The kept build runs in today's
+harness and in today's real host. The kept source builds with today's SDK. What that builds runs on
+the released Bifrost, played from `host.json`. Nothing in the folder changes again, and the older
+fixtures beside it stay as they are.
+
+A later release only needs one of its own when its SDK changed the client in a way that matters,
+such as how it makes a call, reads the inventory or draws. The same steps make it, and nothing says
+when one's missing, so decide it as you add the row.
+
+### When to do it
+
+Do this straight after each release, dry runs aside. The next release's check job stops until every
 release has its row, and says which command to run for one that was missed. The protocol README
 (`modules/protocol/README.md`, "What a release promised" and "The release table") has the rest.
 
