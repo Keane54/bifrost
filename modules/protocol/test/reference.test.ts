@@ -1,0 +1,191 @@
+// Tests the half of the SDK's reference that comes from the specs: what it says about each call,
+// permission, refusal, limit, type and signal, on the good fixture, on the fixture one step on,
+// where some args and fields came later, and on the real specs. emit.test.ts holds the whole file
+// to its golden copies. Vitest runs this file as it is:
+// pnpm exec vitest run protocol/test/reference.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { test } from 'vitest'
+
+import { loadSpecs } from '../src/check.ts'
+import { protocolReferenceText } from '../src/emit-reference.ts'
+import type { Lock } from '../src/lock.ts'
+import { readLock } from '../src/lock.ts'
+import { outputs } from '../src/outputs.ts'
+import type { Releases } from '../src/releases.ts'
+import { loadReleases } from '../src/releases.ts'
+import type { Specs } from '../src/spec.ts'
+import { laterFixture } from './later.ts'
+
+const real = join(import.meta.dirname, '..')
+const good = join(import.meta.dirname, 'fixtures', 'good')
+const path = 'modules/framework/src/reference/generated/protocol.json'
+
+const lockIn = (folder: string) => readLock(readFileSync(join(folder, 'wire.lock.json'), 'utf8'))
+
+function reference(specs: Specs, lock: Lock, releases: Releases) {
+  const text = outputs(specs, lock, releases).get(path)
+  assert.ok(text !== undefined, `nothing writes ${path}`)
+  return JSON.parse(text)
+}
+
+const fixture = () => reference(loadSpecs(good), lockIn(good), loadReleases(good))
+const whole = () => reference(loadSpecs(real), lockIn(real), loadReleases(real))
+
+test('anOperationHoldsWhatItsSpecSays', () => {
+  const { operations } = fixture()
+  const history = operations['bifrost.slack.history']
+  assert.equal(history.wire, 'slack.history')
+  assert.equal(history.capability, 'slack')
+  assert.equal(history.since, 1)
+  assert.equal(history.permission, 'slack-read')
+  assert.deepEqual(history.doc, [
+    "The channel's newest messages, newest first, up to limit of them.",
+  ])
+  assert.deepEqual(history.answer, { type: 'SlackPage' })
+  assert.deepEqual(history.limits, ['slackHistory', 'slackHistoryDefault'])
+  const [channel, limit] = history.args
+  assert.deepEqual(channel, {
+    name: 'channel',
+    type: 'string',
+    since: 1,
+    later: false,
+    optional: false,
+    options: false,
+    format: 'channel',
+    pattern: 'C[A-Z0-9]{8,12}',
+    target: 'slack-read',
+  })
+  assert.deepEqual(limit, {
+    name: 'limit',
+    type: 'number',
+    since: 1,
+    later: false,
+    optional: true,
+    options: true,
+    min: 1,
+    max: 50,
+    default: 30,
+  })
+  const get = operations['bifrost.storage.get']
+  assert.equal(get.permission, null)
+  // The spec's pattern names the limit, which means nothing outside it.
+  assert.equal(get.args[0].pattern, '[a-z0-9._-]{1,64}')
+  assert.deepEqual(get.limits, ['storageKey'])
+})
+
+// A module that never asked for the permission is only one of the ways a call is turned down, and
+// a code is only put down to a call when its spec ties the two together.
+test('aCallsRefusalsAreOnlyTheOnesItsSpecTiesToIt', () => {
+  const { operations, anyCallRefusals } = fixture()
+  const history = operations['bifrost.slack.history']
+  assert.deepEqual(history.refusals, ['not-allowed', 'channel-not-chosen'])
+  assert.deepEqual(history.capabilityRefusals, ['slack-not-connected'])
+  // user takes no channel, so it can't be refused one.
+  const user = operations['bifrost.slack.user']
+  assert.deepEqual(user.refusals, ['not-allowed'])
+  assert.deepEqual(user.capabilityRefusals, ['slack-not-connected'])
+  assert.deepEqual(operations['bifrost.storage.get'].refusals, [])
+  // The only call its capability has, so there's nobody else to give them.
+  const job = whole().operations['bifrost.job']
+  assert.ok(job.refusals.includes('job-timed-out'))
+  assert.deepEqual(job.capabilityRefusals, [])
+  assert.ok(anyCallRefusals.includes('bad-input'))
+  assert.ok(!anyCallRefusals.includes('not-allowed'))
+})
+
+test('whatCameLaterSaysSo', () => {
+  const { specs, lock } = laterFixture()
+  const { operations, types } = reference(specs, lock, loadReleases(good))
+  const args = Object.fromEntries(
+    operations['bifrost.slack.history'].args.map(
+      (arg: { name: string; since: number; later: boolean }) => [arg.name, [arg.since, arg.later]],
+    ),
+  )
+  assert.deepEqual(args, {
+    channel: [1, false],
+    limit: [1, false],
+    cursor: [2, true],
+    since: [3, true],
+  })
+  const { fields } = types.SlackMessage
+  assert.deepEqual(
+    fields
+      .filter((field: { later: boolean }) => field.later)
+      .map((field: { name: string; since: number }) => [field.name, field.since]),
+    [['reactions', 2]],
+  )
+  // notes.list came after its capability, but with every arg it had then.
+  const list = operations['bifrost.notes.list']
+  assert.equal(list.since, 2)
+  assert.deepEqual(
+    list.args
+      .filter((arg: { later: boolean }) => arg.later)
+      .map((arg: { name: string }) => arg.name),
+    ['after'],
+  )
+})
+
+test('everyCallPermissionRefusalLimitAndSignalIsThere', () => {
+  const specs = loadSpecs(real)
+  const made = whole()
+  const every = <T>(pick: (spec: Specs['specs'][number]) => T[]) => specs.specs.flatMap(pick).sort()
+  assert.deepEqual(
+    Object.values<{ wire: string }>(made.operations)
+      .map(call => call.wire)
+      .sort(),
+    every(spec => Object.keys(spec.calls)),
+  )
+  assert.deepEqual(
+    Object.keys(made.permissions).sort(),
+    every(spec => Object.keys(spec.permissions)),
+  )
+  assert.deepEqual(
+    Object.keys(made.refusals).sort(),
+    [
+      ...every(spec => Object.keys(spec.refusals)),
+      ...Object.keys(specs.core.refusals),
+      ...specs.core.hostRefusals,
+    ].sort(),
+  )
+  assert.deepEqual(
+    Object.keys(made.limits).sort(),
+    every(spec =>
+      Object.entries(spec.limits)
+        .filter(([, limit]) => limit.client === true)
+        .map(([name]) => name),
+    ),
+  )
+  assert.deepEqual(Object.keys(made.signals).sort(), ['focus', 'panels', 'refresh', 'update'])
+  for (const kind of ['operations', 'permissions', 'refusals', 'limits', 'signals']) {
+    for (const [name, entry] of Object.entries<{ since: unknown }>(made[kind])) {
+      assert.ok(Number.isInteger(entry.since), `${kind}.${name} has no revision`)
+    }
+  }
+  for (const kind of ['operations', 'types', 'signals']) {
+    for (const [name, entry] of Object.entries<{ doc: string[] }>(made[kind])) {
+      assert.ok(entry.doc.join(' ') !== '', `${kind}.${name} has no doc`)
+    }
+  }
+})
+
+// open-links belongs to no call, as only a SourceLink uses it.
+test('aPermissionNamesItsCallsAndItsTarget', () => {
+  const { permissions } = whole()
+  assert.deepEqual(permissions['open-links'].operations, [])
+  assert.equal(permissions['open-links'].target.chosenBy, 'manifest')
+  assert.ok(permissions['slack-read'].operations.includes('bifrost.slack.history'))
+  assert.equal(permissions['slack-read'].tier, 'permissive')
+  assert.equal(permissions.notify.target, null)
+})
+
+// The docs' own tables refuse one, as Markdown has no escape, but JSON has.
+test('aCharacterOutsideASCIIIsAnEscape', () => {
+  const specs = loadSpecs(good)
+  specs.core.refusals['module-off'].message = 'It\u2019s off.'
+  const text = protocolReferenceText(specs, lockIn(good))
+  assert.ok(text.includes('It\\u2019s off.'))
+  assert.deepEqual(JSON.parse(text).refusals['module-off'].message, ['It\u2019s off.'])
+})

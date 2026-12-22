@@ -7,6 +7,7 @@
 import { tsBaseline } from './emit-baseline.ts'
 import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
+import { protocolReferenceText } from './emit-reference.ts'
 import { swiftCapabilities, swiftCapability, swiftExamples, swiftUI } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
@@ -40,6 +41,10 @@ export const generatedFolders: readonly GeneratedFolder[] = [
     isGenerated: name => name.endsWith('.ts') || name.endsWith('.json'),
   },
   { folder: 'modules/framework/src/testing/generated', isGenerated: name => name.endsWith('.ts') },
+  {
+    folder: 'modules/framework/src/reference/generated',
+    isGenerated: name => name.endsWith('.json'),
+  },
 ]
 
 export class OutputError extends Error {}
@@ -61,7 +66,7 @@ export function outputs(
 ): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
-  const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
+  const [model, tests, client, testing, reference] = generatedFolders.map(each => each.folder)
   for (const capability of models(specs)) {
     const name = capability.spec.capability
     const fields = laterFields(capability, lock)
@@ -103,6 +108,7 @@ export function outputs(
   files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline, released))
   files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases, released))
   files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases, released))
+  files.set(`${reference}/protocol.json`, protocolReferenceText(specs, lock))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)

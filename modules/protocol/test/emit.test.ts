@@ -71,6 +71,7 @@ const laterSets: [string, Map<string, string>, RegExp][] = [
   ['later-at2-', laterAt(2), /\/client\/generated\/(slack|baseline)\.ts$/],
   ['later-at3-', laterAt(3), /\/client\/generated\/(slack|baseline)\.ts$/],
   ['later-', laterFiles, /\/testing\/generated\/slack\.ts$/],
+  ['later-', laterFiles, /\/reference\/generated\/protocol\.json$/],
 ]
 
 // The golden copy's name for an output: its file name, with the TypeScript ones saying which
@@ -79,6 +80,7 @@ function goldenName(path: string): string {
   const name = path.split('/').at(-1) ?? path
   if (path.includes('/client/generated/')) return `client-${name}.golden`
   if (path.includes('/testing/generated/')) return `testing-${name}.golden`
+  if (path.includes('/reference/generated/')) return `reference-${name}.golden`
   return `${name}.golden`
 }
 
@@ -133,6 +135,7 @@ test('aFixtureSpecGivesTheCommittedTypeScript', () => {
     'client-notes.ts.golden',
     'client-slack.ts.golden',
     'client-storage.ts.golden',
+    'reference-protocol.json.golden',
     'testing-board.ts.golden',
     'testing-index.ts.golden',
     'testing-notes.ts.golden',
@@ -417,7 +420,7 @@ test('theCatalogueListsEachCallByItsPathWithItsHistory', () => {
 
 // Each capability goes by the title its spec gives it, as Slack does in the fixture, and by its
 // name when its spec gives none, as notes does, in the JSON and the TypeScript alike, and only the
-// catalogue changes when a title does.
+// catalogue and the reference change when a title does.
 test('eachCapabilityGoesByItsSpecsTitleOrItsName', () => {
   const json = JSON.parse(files.get('modules/framework/src/client/generated/catalogue.json') ?? '')
   const titles = Object.entries(json.capabilities).map(([name, each]) => [
@@ -440,6 +443,7 @@ test('eachCapabilityGoesByItsSpecsTitleOrItsName', () => {
   assert.deepEqual(differ.sort(), [
     'modules/framework/src/client/generated/catalogue.json',
     'modules/framework/src/client/generated/catalogue.ts',
+    'modules/framework/src/reference/generated/protocol.json',
   ])
 })
 
@@ -694,7 +698,7 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
   for (const [name, text] of goldens) {
     assert.equal(text, readFileSync(join(golden, name), 'utf8'), `${name} differs from its copy`)
   }
-  assert.equal(goldens.length, 9)
+  assert.equal(goldens.length, 10)
   const slack = clientFile(laterFiles, 'slack.ts')
   assert.equal(slack.match(/^ +\w+: withOptions</gm)?.length, 1)
   assert.ok(
@@ -748,7 +752,8 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
     if (
       !path.startsWith('modules/framework/') ||
       /\/(slack|board|notes)\.ts$/.test(path) ||
-      path.includes('/catalogue.')
+      path.includes('/catalogue.') ||
+      path.includes('/reference/')
     )
       continue
     assert.equal(text, files.get(path), path)
@@ -898,7 +903,8 @@ test('aSpecTypeWithALaterTypesNameClashes', () => {
   assert.ok(slack !== undefined)
   slack.types.SlackHistoryOptions = { fields: { reason: 'string' } }
   slack.types.SlackHistoryLater = { fields: { reason: 'string' } }
-  const clashing = clientFile(outputs(specs, later.lock, goodReleases), 'slack.ts')
+  const { lock } = planLock(later.lock, specs)
+  const clashing = clientFile(outputs(specs, lock, goodReleases), 'slack.ts')
   const errors = typeErrors('slack.ts', clashing)
   for (const type of ['SlackHistoryOptions', 'SlackHistoryLater']) {
     const declared = [

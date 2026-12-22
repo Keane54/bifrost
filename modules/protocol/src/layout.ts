@@ -5,7 +5,7 @@
 export const lineMost = 100
 
 // The doc lines as one paragraph, reflowed into lines of up to room columns.
-function reflow(lines: readonly string[], room: number): string[] {
+export function reflow(lines: readonly string[], room: number): string[] {
   const words = lines
     .join(' ')
     .split(/\s+/)

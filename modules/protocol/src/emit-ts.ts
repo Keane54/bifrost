@@ -160,7 +160,7 @@ function tsLiteral(value: Json): string {
 }
 
 // The TypeScript type of a form.
-function tsType(form: Form, call?: CallModel): string {
+export function tsType(form: Form, call?: CallModel): string {
   switch (form.kind) {
     case 'json':
       return 'Json'
