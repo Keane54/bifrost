@@ -3,6 +3,7 @@ import BifrostModuleHostCore
 import BifrostSessions
 import BifrostTestSupport
 import Foundation
+import Observation
 import Testing
 
 @testable import Heimdall
@@ -439,6 +440,45 @@ struct RevocationTests {
             ])
         let next = await reopened(folder.url).record("demo")
         #expect(next.grants.allowed == [.jobs] && next.dailyCap == 10)
+    }
+
+    // The cap for all modules has no stamp, so while it can't be saved its row in Settings has to
+    // say so, from the first write that fails until one that has the cap in it lands. A save of
+    // something else that fails doesn't say it of a cap that's already on disk.
+    @Test func aCapForAllModulesThatCantBeSavedSaysSo() async throws {
+        let folder = try TemporaryFolder()
+        let (saves, log) = (FailingSaves(), Recorder<String>())
+        let (core, clock) = core(folder, saves, log)
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        await core.waitForOpen()
+        core.setDailyCap(5, module: "demo")
+        await core.waitForWrites()
+        #expect(!core.capInAllUnsaved())
+        core.setDailyCapInAll(3)
+        let changed = Recorder<Bool>()
+        withObservationTracking {
+            #expect(!core.capInAllUnsaved())
+        } onChange: {
+            changed.record(true)
+        }
+        #expect(await waitUntil { core.capInAllUnsaved() })
+        #expect(changed.values == [true] && core.jobsInAll().cap == 3)
+        #expect(await reopened(folder.url).dailyCapInAll == nil)
+
+        // The third failure in a row, as waitForWrites tries again itself, so the next try is a
+        // minute away.
+        saves.letThrough()
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(60))
+        #expect(await waitUntil { !core.capInAllUnsaved() })
+        #expect(await reopened(folder.url).dailyCapInAll == 3)
+        saves.failAgain()
+        core.setDailyCap(6, module: "demo")
+        await core.waitForWrites()
+        #expect(!core.capInAllUnsaved())
     }
 
     // An unticked channel, a permission an update drops and a Remove go the same way, and each

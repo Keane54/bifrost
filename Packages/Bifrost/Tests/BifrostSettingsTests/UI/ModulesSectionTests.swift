@@ -59,6 +59,7 @@ private final class FakeModules {
     // modules the section set.
     var jobsInAll = (used: 0, cap: 200)
     var capsInAll: [Int?] = []
+    var capInAllUnsaved = false
     var installed: [InstalledModuleRow] = []
     // How the next Install from folder… and Install from GitHub… end.
     var folderAnswer = ModuleLoad.loaded
@@ -93,6 +94,7 @@ private final class FakeModules {
             setModel: { self.models.append(Change(module: $0, value: $1)) },
             setDailyCap: { self.caps.append(Change(module: $0, value: $1)) },
             setDailyCapInAll: { self.capsInAll.append($0) }, jobsInAll: { self.jobsInAll },
+            capInAllUnsaved: { self.capInAllUnsaved },
             installed: { self.installed },
             installFromFolder: {
                 self.folderInstalls += 1
@@ -759,6 +761,28 @@ struct ModulesSectionTests {
         await shown.wait { !shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("4 of 300 used today"))
         #expect(await shownLabels(section) == ["Daily jobs for all modules"])
+    }
+
+    // While the cap for all modules can't be saved, its row says so under the count, in the words
+    // a module's own row uses, and stops once it has saved.
+    @Test func theCapForAllModulesSaysWhenItIsntSaved() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.jobsInAll = (used: 3, cap: 20)
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        let warning = "Bifrost couldn't save this change, so it may be undone after a restart. "
+            + "Bifrost is still trying."
+        await shown.wait { shown.shows("3 of 20 used today") }
+        #expect(!shown.shows(warning))
+        fake.capInAllUnsaved = true
+        await shown.wait { shown.shows(warning) }
+        #expect(shown.shows("3 of 20 used today"))
+        fake.capInAllUnsaved = false
+        await shown.wait { !shown.shows(warning) }
+        #expect(shown.shows("3 of 20 used today"))
     }
 
     // A build with no host it can run shows why in place of the later text: a Bifrost Dev build

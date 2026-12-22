@@ -148,6 +148,8 @@ package struct ModulesLinks {
     // How many jobs every module together has started today, and that cap. It reads observed
     // values.
     package var jobsInAll: @MainActor () -> (used: Int, cap: Int)
+    // True while the last change to that cap can't be saved. It reads observed values.
+    package var capInAllUnsaved: @MainActor () -> Bool
     // The installed modules, in the order they were installed. It reads observed values.
     package var installed: @MainActor () -> [InstalledModuleRow]
     // Asks for a folder and installs the module in it, once the user allows it in Heimdall's
@@ -187,6 +189,7 @@ package struct ModulesLinks {
         setDailyCap: @escaping @MainActor (String, Int) -> Void = { _, _ in },
         setDailyCapInAll: @escaping @MainActor (Int?) -> Void = { _ in },
         jobsInAll: @escaping @MainActor () -> (used: Int, cap: Int) = { (used: 0, cap: 0) },
+        capInAllUnsaved: @escaping @MainActor () -> Bool = { false },
         installed: @escaping @MainActor () -> [InstalledModuleRow] = { [] },
         installFromFolder: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
         installFromGitHub: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
@@ -210,6 +213,7 @@ package struct ModulesLinks {
         self.setDailyCap = setDailyCap
         self.setDailyCapInAll = setDailyCapInAll
         self.jobsInAll = jobsInAll
+        self.capInAllUnsaved = capInAllUnsaved
         self.installed = installed
         self.installFromFolder = installFromFolder
         self.installFromGitHub = installFromGitHub
@@ -309,6 +313,12 @@ package struct ModulesSection: View {
 
     // How many jobs every module together has started today, and the cap on them.
     package var jobsInAll: (used: Int, cap: Int) { links.jobsInAll() }
+
+    // What's under the cap for all modules while it can't be saved, in the words a module's own
+    // row uses. Nothing but the file holds this cap, so a restart may always undo the change.
+    package var capInAllWarning: String? {
+        links.capInAllUnsaved() ? ModulesRows.unsaved(on: true, afterRestart: true) : nil
+    }
 
     // MARK: - The actions
 
@@ -900,7 +910,14 @@ private struct JobsInAllRow: View {
                     .foregroundStyle(style.dim)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, style.points(12))
-                    .padding(.bottom, style.points(8))
+                    .padding(.bottom, style.points(section.capInAllWarning == nil ? 8 : 4))
+                if let warning = section.capInAllWarning {
+                    Text(verbatim: warning)
+                        .foregroundStyle(ThemeTokens.boxYellow.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, style.points(12))
+                        .padding(.bottom, style.points(8))
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .bottom) {

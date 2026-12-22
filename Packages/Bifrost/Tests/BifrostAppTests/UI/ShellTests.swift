@@ -1679,6 +1679,18 @@ struct ShellTests {
             #expect(links.jobsInAll() == (used: 0, cap: 350))
             links.setDailyCapInAll(nil)
             #expect(links.jobsInAll().cap == 200)
+            await core.waitForWrites()
+            #expect(!links.capInAllUnsaved())
+            let folder = scope.services.supportFolder.appending(path: "Modules")
+                .path(percentEncoded: false)
+            let mode = { (bits: Int) in
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: bits], ofItemAtPath: folder)
+            }
+            try mode(0o500)
+            defer { try? mode(0o700) }
+            links.setDailyCapInAll(5)
+            #expect(await waitUntil { links.capInAllUnsaved() })
         }
     }
 

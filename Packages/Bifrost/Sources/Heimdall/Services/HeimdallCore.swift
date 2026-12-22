@@ -502,6 +502,12 @@ package final class HeimdallCore {
         jobsInAll(on: JobsService.today())
     }
 
+    // True while the cap for all modules that was last set can't be saved, for its row in Settings.
+    package func capInAllUnsaved() -> Bool {
+        _ = changes
+        return store?.capInAllUnsaved ?? false
+    }
+
     // The cap on every module's jobs together. One Settings wouldn't take is ignored, and nil is
     // the standard. Lowering it ends no job that's running, but a waiting one ends at its turn.
     package func setDailyCapInAll(_ cap: Int?) {
@@ -848,6 +854,7 @@ package final class HeimdallCore {
         store.takenChanged = { [weak self, weak store] id, before in
             self?.takenChanged(id, from: before, to: store?.taken[id])
         }
+        store.capInAllUnsavedChanged = { [weak self] in self?.changes += 1 }
         let waiting = pending
         pending = []
         for change in waiting { change(store) }

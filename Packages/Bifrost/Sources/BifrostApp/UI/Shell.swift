@@ -1340,6 +1340,7 @@ public final class Shell {
             setDailyCap: { core?.setDailyCap($1, module: $0) },
             setDailyCapInAll: { core?.setDailyCapInAll($0) },
             jobsInAll: { core?.jobsInAll() ?? (used: 0, cap: CallLimits.standard.dailyCapInAll) },
+            capInAllUnsaved: { core?.capInAllUnsaved() ?? false },
             installed: { Self.installedRows(installed, hub: modules, home: home) },
             installFromFolder: { [weak self] in
                 guard let installed else { return .cancelled }
