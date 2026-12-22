@@ -18,7 +18,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { scaffold } from '../create-module/src/scaffold.ts'
+import { writeStarters } from '../create-module/tools/starters.ts'
 
+// This runs before anything's built, so the starters may not be there yet.
+writeStarters()
 const framework = `file:${resolve(import.meta.dirname, '..', 'framework')}`
 const temp = mkdtempSync(join(tmpdir(), 'bifrost-seed-'))
 try {

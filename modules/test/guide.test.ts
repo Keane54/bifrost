@@ -29,7 +29,9 @@ function jsonBlocks(text: string): Record<string, unknown>[] {
 
 test('theManifestsAndSampleDataTheGuideShowsPassTheBuildsChecks', () => {
   const blocks = jsonBlocks(guide)
-  const base = moduleManifest('my-module', 'My module')
+  const minimal = join(import.meta.dirname, '../framework/recipes/minimal/bifrost-module.json')
+  const starter = JSON.parse(readFileSync(minimal, 'utf8'))
+  const base = moduleManifest(starter, 'my-module', 'My module')
   const manifests = blocks.filter(each => 'framework' in each)
   const permissions = blocks.flatMap(each => {
     if ('permissions' in each && !('framework' in each)) return [each.permissions]

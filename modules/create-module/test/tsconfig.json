@@ -1,9 +1,9 @@
-// create-module's tests and the command they run, checked with Node's types like the rest of the
+// create-module's tests, the command they run and the build's own tool, checked with Node's types like the rest of the
 // tools. The package's own tsconfig takes in only src, as it's the one the build uses.
 {
   "extends": "../../tsconfig.node.json",
   "compilerOptions": {
     "noEmit": true
   },
-  "include": [".", "../src"]
+  "include": [".", "../src", "../tools"]
 }
