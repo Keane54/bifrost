@@ -1731,7 +1731,8 @@ These are known and left as they are for now.
   the change. `docs/behaviour/stores.md` lists what's left under `module-grants`.
 - An install, an update or a Go back saves the module's record first and the permissions you
   allowed after it, and a quit waits for both, but a crash between the two leaves the new
-  permissions unanswered, so the module's next start asks you for them. One
+  permissions unanswered, so the module's next start asks you for them. A permission the module has
+  that you switch off in that approval goes before either, so it's never left on. One
   that hasn't started saving when you quit isn't saved at all, so after the restart an update or a
   Go back leaves the module on the version it was on, and an install leaves it uninstalled.
 - A module job's CLI is a child of Bifrost, and Bifrost ends it when the job ends, but if Bifrost

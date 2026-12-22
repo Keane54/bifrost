@@ -491,6 +491,9 @@ stamp is there (`GrantStamps`, `ModuleRecord.needsStamp`).
   model counts, as Bifrost doesn't say that one costs less than another. The stamp only comes back
   once a write that has the change in it has landed, and an older write that lands meanwhile doesn't
   count.
+- A permission you switch off in the approval of an update or a Go back is taken away as you answer,
+  before the new version is saved, so it stays off when that save fails and the module stays on the
+  version it was on.
 - A stamp only vouches for a record this Bifrost read or wrote. When the stamps or `heimdall.json`
   can't be read at the open, or the record can't, an old stamp may still be there, so the first
   answer about the module deletes it whatever the answer is, and it's made again once that answer's

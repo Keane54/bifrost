@@ -432,6 +432,23 @@ package final class HeimdallCore {
         }
     }
 
+    // Takes away what the user switched off in an approval of another version of a module that
+    // holds it. It goes as they answer, ahead of everything that can still keep that version out,
+    // so neither a save that fails nor a crash on the way leaves the module with it.
+    func takeAway(_ choice: PermissionChoice, asked module: ModuleEntry) {
+        let id = module.id
+        let optional = Set(module.manifest.permissions.filter(\.optional).map(\.permission))
+        whenOpen { [weak self] store in
+            guard let self else { return }
+            let off = choice.declined.intersection(optional)
+                .intersection(store.record(id).grants.allowed)
+            guard !off.isEmpty else { return }
+            update(id, told: { self.lost(off, module: id) }) { record in
+                for permission in off { record.grants.set(permission, on: false) }
+            }
+        }
+    }
+
     // Removes everything Bifrost keeps for the module: its jobs end, its Discuss request and
     // channel picker go, its Reload and switch approvals are answered No, its record is deleted,
     // and each service forgets it, which deletes its storage and, once the module's jobs have

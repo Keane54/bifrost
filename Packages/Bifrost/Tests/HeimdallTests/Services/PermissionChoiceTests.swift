@@ -89,6 +89,39 @@ struct PermissionChoiceTests {
         #expect(hearing.heard.filter { $0.hasPrefix("revoked") } == ["revoked read-usage demo"])
     }
 
+    // It's taken away as the user answers, so it holds when the update or the Go back never goes
+    // in, and the version that stays runs without it. Each asks as the version it's for wants
+    // read-sessions too.
+    @Test(arguments: [false, true])
+    func decliningOneItHoldsStandsWhenTheVersionCantBeSaved(goingBack: Bool) async throws {
+        let saves = FailingSaves()
+        saves.letThrough()
+        let rig = try InstallRig(steps: saves.steps)
+        defer { rig.remove() }
+        let (few, more) = ([usageEntry], [usageEntry, sessionsEntry])
+        let install = rig.installing(try demo("1.2.0", goingBack ? more : few))
+        _ = try await allow(rig)
+        #expect(await ended(install) == nil)
+        let next = moduleBytes("1.3.0", entries: goingBack ? few : more)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: next)
+        if goingBack { #expect(await rig.answering(rig.updating()) == nil) }
+        let version = rig.demo?.current.version.text
+        #expect(version == (goingBack ? "1.3.0" : "1.2.0"))
+        #expect(rig.core.record("demo").grants.allowed == [.readUsage])
+        await rig.core.waitForWrites()
+
+        saves.failAgain()
+        let change = goingBack ? rig.goingBack() : rig.updating()
+        let approval = try await allow(rig, PermissionChoice(declined: [.readUsage]))
+        #expect(approval.switches.contains(.readUsage))
+        #expect(await ended(change) == .couldntSave)
+        #expect(rig.demo?.current.version.text == version)
+        let grants = rig.core.record("demo").grants
+        #expect(grants.allowed.isEmpty && grants.removed == [.readUsage])
+        await rig.core.waitForWrites()
+        #expect(await rig.savedGrants("demo").isEmpty)
+    }
+
     // A version that no longer asks for a permission takes it away in the same way, whichever it
     // is: each service hears once, and what the module had on the desk for it goes.
     @Test(arguments: ModulePermission.allCases)
