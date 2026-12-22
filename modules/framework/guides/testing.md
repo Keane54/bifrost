@@ -23,7 +23,7 @@ expect(run.refusals).toEqual([])
 `errors` first, as a module that fails while it loads just draws nothing. `refusals` says why
 Bifrost would pause the module, naming the block and the prop.
 
-## Sample data
+## The format of sample-data.json
 
 `sample-data.json` answers the module's calls, in tests and with Use sample data on in Bifrost:
 
@@ -58,7 +58,8 @@ Slack's answers are keyed by channel, by thread and by person:
 }
 ```
 
-A thread goes under `slack.thread`, by its channel and `ts` with a `/` between. The channels listed
+`inspect` shows the shape and an example on each call's card, as `Sample`. A thread goes under
+`slack.thread`, by its channel and `ts` with a `/` between. The channels listed
 count as the ones the user chose. Everything but `version` can be left out, and a call with no
 answer gets `no-sample-data`. The build names any key that's missing or that Bifrost doesn't know.
 Make the data up, with no real names or messages, as it ships with the module's source.

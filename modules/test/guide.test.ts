@@ -42,6 +42,13 @@ test('theManifestsAndSampleDataTheGuidesShowPassTheBuildsChecks', () => {
   for (const sample of samples) checkSampleData(sample)
 })
 
+// Somebody adding a module by hand copies this one, so it has to be the scaffold's own.
+test('theTsconfigTheGuideShowsIsTheScaffolds', () => {
+  const own = join(import.meta.dirname, '..', 'create-module', 'template', 'tsconfig.json')
+  const [shown] = jsonBlocks(read('start.md')).filter(each => 'extends' in each)
+  assert.deepEqual(shown, JSON.parse(readFileSync(own, 'utf8').replace(/^\/\/.*$/gm, '')))
+})
+
 test('theStepsFrom170EndWhereANewModuleStarts', async t => {
   const root = mkdtempSync(join(tmpdir(), 'module-guide-'))
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }))

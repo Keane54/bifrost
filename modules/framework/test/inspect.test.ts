@@ -223,6 +223,19 @@ test('everyEntryHasACardInTextAndJSON', () => {
   }
 })
 
+// Dates and numbers are JavaScript's own, so what's worth saying is that they work and whose locale
+// they go by.
+test('aDateOrANumberIsFormattedByTheRuntime', () => {
+  const works = ['Date', 'Date.now', 'Intl', 'Intl.DurationFormat', 'toLocaleString', 'locale']
+  for (const name of [...works, 'toLocaleTimeString()', 'localeCompare', 'timezone', 'timeZone']) {
+    const { outcome, code, text } = ask(name)
+    assert.deepEqual([outcome, code], ['found', 0], name)
+    assert.match(text, /leave\s+the\s+locale\s+out/, name)
+    assert.match(text, /inspect\s+guide\s+panels/, name)
+  }
+  for (const name of ['Intl.Zebra', 'toLocaleZebra']) assert.equal(ask(name).code, 1, name)
+})
+
 test('aFieldSaysItsUnitAndItsRange', () => {
   const { text } = ask('type.UsageWindow')
   assert.match(text, /usedPercent: number, 0 to 100$/m)
@@ -591,7 +604,8 @@ describe('recipes', () => {
     assert.deepEqual([outcome, code, json.recipes], ['no-match', 1, ['slack-reader']])
   })
 
-  // A recipe that's wrong is the SDK's fault, so it's never told as a refusal of the module's.
+  // A recipe that's wrong is the SDK's fault, so it's never told as a refusal of the module's, and
+  // it only gets in the way of somebody asking for that recipe.
   test.each([
     { name: 'noFrontMatter', file: 'README.md', text: '# Slack reader\n', why: /no front matter/ },
     {
@@ -617,9 +631,33 @@ describe('recipes', () => {
     const copy = folder()
     cpSync(recipes, copy, { recursive: true })
     writeFileSync(join(copy, 'slack-reader', file), text)
-    assert.throws(
-      () => shippedKnowledge({ recipes: copy }),
-      (error: Error) => error.name === 'RecipeError' && why.test(error.message),
-    )
+    cpSync(join(recipes, 'slack-reader'), join(copy, 'another'), { recursive: true })
+    const some = shippedKnowledge({ recipes: copy })
+    const ways = ['recipe slack-reader', 'recipe slack-reader src/module.tsx', 'slack-reader']
+    for (const asked of ways) {
+      assert.throws(
+        () => ask(asked, folder(), some),
+        (error: Error) =>
+          error.name === 'RecipeError' &&
+          error.message.startsWith("The recipe slack-reader can't be read: ") &&
+          why.test(error.message),
+      )
+    }
+    assert.equal(ask('recipe another', folder(), some).outcome, 'found')
+    assert.equal(ask('slack.history', folder(), some).outcome, 'found')
+    // These go on without it and say so.
+    for (const asked of ['recipe', 'list', 'list recipe', 'find channel picker']) {
+      const { code, json, text } = ask(asked, folder(), some)
+      assert.equal(code, 0, asked)
+      assert.deepEqual(json.unreadRecipes, ['slack-reader'], asked)
+      assert.match(text, /The\s+recipe\s+slack-reader\s+can't\s+be\s+read/, asked)
+    }
+  })
+
+  test('everyOneThatShipsCanBeRead', () => {
+    const shipped = shippedKnowledge()
+    assert.deepEqual([...shipped.unreadRecipes.keys()], [])
+    assert.ok(shipped.recipes.length > 0)
+    assert.equal(ask('list recipe', folder(), shipped).json.unreadRecipes, undefined)
   })
 })

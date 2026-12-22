@@ -74,6 +74,35 @@ test('theKnownQuestionsAreAnsweredInTheFirstFive', () => {
   assert.ok(!misses.some(miss => miss.startsWith(guard)), misses.join('\n'))
 })
 
+// What somebody who'd never seen the SDK asked while they wrote a Slack reader and a monitor, and
+// what they were after, which has to come first.
+test.each([
+  ['render the app', ['render']],
+  ['every minute', ['useCall']],
+  ['poll', ['useCall']],
+  ['stop polling', ['recipe.monitor', 'useCall']],
+  ['retry', ['useSlack', 'useCall', 'useRefresh', 'useSlackChannels']],
+  ['test a module', ['testing.runModule']],
+  ['sample-data.json format', ['guide.testing', 'testing.sampleAnswers']],
+  ['vite config', ['guide.build']],
+  ['optional permission', ['guide.permissions']],
+  ['add a module by hand', ['guide.start']],
+  ['package.json', ['guide.start']],
+  ['tsconfig.json', ['guide.start']],
+  ['date format', ['guide.panels']],
+  ['intl', ['guide.panels']],
+  ['slack reader', ['recipe.slack-reader']],
+])('%s is answered in the first line', (query, wanted) => {
+  const ids = shown(query).map(each => each.id)
+  assert.ok(wanted.includes(ids[0] ?? ''), ids.join(' '))
+})
+
+// Retry is a reload for whichever read failed, so it's more than the hook that hears Refresh.
+test('retryFindsTheReadsThatReload', () => {
+  const ids = search(['retry'], knowledge).matches.map(each => each.id)
+  for (const id of ['useCall', 'useSlack']) assert.ok(ids.includes(id), ids.join(' '))
+})
+
 // A boundary shares slack and message with half the SDK, so it's only offered to a question that
 // asks for what it says no to.
 test('aBoundaryOnlyAnswersAQuestionAboutIt', () => {
@@ -168,5 +197,6 @@ test('wordsSplitNamesAndTakeEndingsOff', () => {
   assert.deepEqual(words('messages'), words('message'))
   assert.deepEqual(words('running replies'), words('run reply'))
   assert.deepEqual(words('slack-not-connected'), words('Slack not connect'))
+  assert.deepEqual(words('adding'), words('add'))
   assert.deepEqual(words('access'), ['access'])
 })

@@ -78,9 +78,22 @@ so show a page at a time. `limits` has the numbers, for the Bifrost the module i
 A call is the other way round. Its text is checked rather than cleaned, so Bifrost never sends
 something other than what you gave it, and one that's too long is refused.
 
-Dates, numbers and sorting follow the user when you leave the locale out, as in
-`toLocaleTimeString([], { hour: '2-digit' })`. If you need to know which locale that is, to pick a
-translation say, Bifrost sets it on a global, which you declare in the file that reads it:
+## Formatting dates and numbers for the user's locale
+
+`Date`, `Intl`, `toLocaleString` and `localeCompare` all work, and follow the user's language,
+region and time zone when you leave the locale out. Every time Bifrost gives you is in milliseconds
+since 1970, apart from a Slack `ts`, which is seconds with a part after the point:
+
+```ts
+new Date(usage.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+new Date(Number(message.ts) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+```
+
+Nothing redraws as time passes, so a line such as "2 minutes ago" goes stale unless something sets
+state again. A plain time doesn't.
+
+If you need to know which locale it is, to pick a translation say, Bifrost sets it on a global,
+which you declare in the file that reads it:
 
 ```ts
 declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }

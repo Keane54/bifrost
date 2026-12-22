@@ -35,6 +35,28 @@ export function globalNamed(name: string): Outside | undefined {
   return { outcome: 'found', kind: 'global', name: of, says }
 }
 
+// Dates, numbers and sorting, by the names people look for. JavaScript has them, and the host gives
+// each one that takes a locale the user's own when the module leaves it out.
+export function formattingNamed(name: string): Outside | undefined {
+  const [, of = '', member] = /^(Date|Intl)(?:\.(?:prototype\.)?(\w+))?$/.exec(name) ?? []
+  const has =
+    of === ''
+      ? /^(?:locales?|time-?zone)$/i.test(name) || (/locale/i.test(name) && inPrototypes(name))
+      : member === undefined || inBuiltIn(of === 'Date' ? Date : Intl, member)
+  if (!has) return undefined
+  const says =
+    'Date, Intl, toLocaleString and localeCompare all work in a module. They follow the ' +
+    "user's language, region and time zone when you leave the locale out, as in new " +
+    "Date(at).toLocaleString(undefined, { dateStyle: 'medium' }). bifrost-module inspect guide " +
+    'panels has more on it.'
+  return { outcome: 'found', kind: 'global', name, says }
+}
+
+const inPrototypes = (name: string) =>
+  [Date, Number, String, Array].some(each => Object.hasOwn(each.prototype, name))
+const inBuiltIn = (of: typeof Date | typeof Intl, name: string) =>
+  Object.hasOwn(of, name) || (of === Date && Object.hasOwn(Date.prototype, name))
+
 export function reactNamed(asked: string): Outside | undefined {
   const name = asked.replace(/^React\./, '')
   const about = { kind: 'react', name, from: 'react' } as const

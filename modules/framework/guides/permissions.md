@@ -61,12 +61,14 @@ those calls. So it should still make sense without each one. `runModule` takes `
 `inspect` in the module's folder says whether the manifest asks for what a call needs. Whether the
 user has allowed it is only known when the module runs.
 
-## One the module can do without
+## An optional permission
 
 A Bifrost that doesn't know a permission the manifest asks for won't start the module, as it can't
 tell the user what they'd be allowing. If the module does something useful without it, add
 `"optional": true` and that Bifrost runs it all the same. Every permission so far is one that every
 Bifrost knows, so it starts to matter with the first that comes later.
 
-It promises your code nothing. A call it covers can be missing on an older Bifrost, and refused with
-`not-allowed` where it's there.
+That's all it means. The user is still asked, and can turn off any permission, optional or not.
+Nothing tells the module what they chose, so the only way to know is to make the call: it answers,
+or it's refused with `not-allowed`, or with `not-available-yet` on a Bifrost that hasn't got it.
+Draw the rest of the panel either way, and leave out or explain the part that needed it.

@@ -44,6 +44,33 @@ then runs the tests, `pnpm typecheck` and `pnpm lint` check without building, an
 fixes the layout. Every version is pinned, so the module keeps building with what it was tested with
 until you change one.
 
+## Adding a module by hand: package.json and tsconfig.json
+
+`pnpm create` writes everything above, so if you can, make one that way and move your code in. By
+hand a module needs `bifrost-module.json`, `src/module.tsx` and these two.
+
+`package.json` has `"type": "module"`, with `react` and `@bifrost-modules/module-framework` in its
+`dependencies`, and `typescript`, `vite`, `vitest` and `@types/react` in its `devDependencies`. Give
+`react`, `typescript` and `vite` the exact versions in the framework's `peerDependencies`, which are
+the ones it's tested with.
+
+`tsconfig.json` extends the framework's, which has what JavaScriptCore can run and no DOM or Node:
+
+```json
+{
+  "extends": "@bifrost-modules/module-framework/tsconfig.module.json",
+  "compilerOptions": {
+    "strict": true,
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "verbatimModuleSyntax": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}
+```
+
 ## The manifest
 
 ```json

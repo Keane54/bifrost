@@ -32,7 +32,7 @@ const fillers = new Set(
     'a an and any are as at be by can could display do does for from get give gives has ' +
     'have how i if in is it its many me much my of on need one or our show tell that the ' +
     'their them then there these this to use user want was we what when where which will ' +
-    'with without would you your module bifrost'
+    'with without would you your module app bifrost'
   ).split(' '),
 )
 
@@ -66,7 +66,10 @@ const synonyms: readonly (readonly [string, string])[] = [
   ['thread', 'reply conversation'],
   ['history', 'message latest newest recent'],
   ['revision', 'older newer version optional compatible'],
-  ['refresh', 'retry reload again poll'],
+  ['refresh', 'retry reload again'],
+  ['reload', 'retry again'],
+  ['every', 'poll minute hourly repeat interval'],
+  ['locale', 'intl timezone language region i18n'],
   ['session', 'agent terminal'],
   ['network', 'http api request download online'],
   ['run', 'test testing harness'],
@@ -80,7 +83,9 @@ function stem(word: string): string {
   const plural = word.replace(/ies$/, 'y').replace(/s$/, '')
   const cut = plural.replace(/(?:ing|ed)$/, '')
   if (cut === plural || cut.length < 3) return plural.replace(/e$/, '')
-  return cut.replace(/([^aeiou])\1$/, '$1').replace(/e$/, '')
+  // Running is run, but adding is add.
+  const single = cut.length > 3 ? cut.replace(/([^aeiou])\1$/, '$1') : cut
+  return single.replace(/e$/, '')
 }
 
 // The words of a name or a sentence, each without its ending: useSlackChannels, slack-read and
@@ -132,13 +137,16 @@ interface Indexed {
   readonly id: string
   readonly entry: Entry
   readonly name: ReadonlySet<string>
+  // The names in its signature, and the words of its title and of each of its headings.
+  readonly given: ReadonlySet<string>
+  readonly headings: readonly ReadonlySet<string>[]
   readonly body: ReadonlySet<string>
 }
 
 // An entry's name words, and what's said about it. A hook has the names of the calls it makes as
 // well, and until somebody describes it, what's said about them.
 function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
-  const { title, summary, detail, calls, props, covers, sections, names } = entry
+  const { title, summary, detail, calls, props, covers, sections, names, signature } = entry
   const called = Array.isArray(calls) ? calls : []
   const said = [
     title,
@@ -149,6 +157,10 @@ function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
     ...(summary === null ? called.map(call => knowledge.entries[call]?.summary) : []),
     ...(typeof props === 'object' && props !== null ? Object.keys(props) : []),
   ]
+  // What a hook or a function takes and gives back, by name, which is often what's asked for:
+  // every, limit or reload. A call's args are too close to the wire to be somebody's words.
+  const own = entry.kind === 'hook' || entry.kind === 'function' ? String(signature ?? '') : ''
+  const given = [...own.matchAll(/(\w+)(?=\??:|\(\):)/g)].map(([name]) => name).join(' ')
   const others = [...(Array.isArray(names) ? names : []), ...called]
     .join(' ')
     .replaceAll('bifrost.', '')
@@ -158,6 +170,10 @@ function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
     name: new Set(
       words(`${id.replace(/^(?:bifrost|type|limit|runtime|boundary)\./, '')} ${others}`),
     ),
+    given: new Set(words(given)),
+    headings: [title, ...(Array.isArray(sections) ? sections : [])]
+      .filter(each => typeof each === 'string')
+      .map(each => new Set(words(each))),
     body: new Set(words(said.filter(each => typeof each === 'string').join(' ')).slice(0, longest)),
   }
 }
@@ -172,14 +188,18 @@ export function search(query: readonly string[], knowledge: Knowledge): Found {
   if (asked.length === 0) return { sure: false, matches: [] }
 
   const having = new Map<string, number>()
-  for (const { name, body } of entries) {
-    for (const word of new Set([...name, ...body])) having.set(word, (having.get(word) ?? 0) + 1)
+  for (const { name, given, body } of entries) {
+    const all = new Set([...name, ...given, ...body])
+    for (const word of all) having.set(word, (having.get(word) ?? 0) + 1)
   }
   const rarity = (word: string) => Math.log(1 + entries.length / (having.get(word) ?? 1))
 
   // How well one entry has one word of the question, directly or as another word for it.
-  const hit = ({ name, body }: Indexed, word: string) => {
+  // Its name counts for most, then what it takes and gives back, then what's said about it. A
+  // heading with the whole question in it is as good as a name.
+  const hit = ({ name, given, headings, body }: Indexed, word: string) => {
     const parts = words(word)
+    const others = words(asked.filter(each => each !== word).join(' '))
     const tries = [
       { found: parts, share: 1 },
       ...parts.flatMap(part =>
@@ -188,10 +208,12 @@ export function search(query: readonly string[], knowledge: Knowledge): Found {
     ]
     let best: { score: number; as?: string } | undefined
     for (const { found, share, ...rest } of tries) {
-      if (!found.every(each => name.has(each) || body.has(each))) continue
-      const inName = found.every(each => name.has(each))
+      if (!found.every(each => name.has(each) || given.has(each) || body.has(each))) continue
+      const heads = headings.some(heading => [...others, ...found].every(each => heading.has(each)))
+      const inName = found.every(each => name.has(each)) || heads
+      const weight = inName ? 3 : found.every(each => given.has(each)) ? 2 : 1
       const rare = Math.max(...found.map(rarity))
-      const score = rare * share * (inName ? 3 : 1)
+      const score = rare * share * weight
       if (best === undefined || score > best.score) best = { score, ...rest }
     }
     return best
@@ -213,8 +235,13 @@ export function search(query: readonly string[], knowledge: Knowledge): Found {
     // Its name is the question, in letters the words above leave out.
     if (matched.length === 0) matched.push({ word: said.join(' ') })
     // How much of its own name the question has, so bifrost.sessions comes before a longer name.
-    const names = [...each.name]
-    const wanted = new Set(matched.flatMap(({ word, as }) => words(as ?? word)))
+    // What an entry point is called says nothing of one name in it, and a word that says little is
+    // still a reason to put runModule before replay.
+    const names = words(each.id.replace(prefix, ''))
+    const wanted = new Set([
+      ...matched.flatMap(({ word, as }) => words(as ?? word)),
+      ...words(said.filter(word => fillers.has(word.toLowerCase())).join(' ')),
+    ])
     const share = names.filter(word => wanted.has(word)).length / Math.max(names.length, 1)
     const { id, entry } = each
     return [
@@ -260,6 +287,9 @@ function asksAbout({ kind, about }: Entry, matched: readonly Matched[]): boolean
   const own = new Set(words(about.join(' ')))
   return matched.some(({ word, as }) => words(`${word} ${as ?? ''}`).some(each => own.has(each)))
 }
+
+// What comes before the name itself in an id.
+const prefix = /^(?:bifrost|type|limit|runtime|testing|build|release)\./
 
 // What the build, the tests and the release import, which a question about a panel rarely means.
 const tool = (id: string) => /^(?:build|release)\./.test(id)

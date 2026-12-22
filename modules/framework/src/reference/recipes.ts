@@ -45,13 +45,31 @@ export class RecipeError extends Error {
   }
 }
 
-export function readRecipes(folder: string): Recipe[] {
-  if (!existsSync(folder)) return []
-  return readdirSync(folder, { withFileTypes: true })
+// Every recipe in the folder, and the error for each that can't be read, by its name. known says
+// whether an id in a recipe's uses is an entry of the reference.
+export function readRecipes(
+  folder: string,
+  known: (id: string) => boolean,
+): { recipes: Recipe[]; unread: Map<string, RecipeError> } {
+  const recipes: Recipe[] = []
+  const unread = new Map<string, RecipeError>()
+  if (!existsSync(folder)) return { recipes, unread }
+  const names = readdirSync(folder, { withFileTypes: true })
     .filter(each => each.isDirectory())
     .map(each => each.name)
     .sort()
-    .map(name => readRecipe(join(folder, name), name))
+  for (const name of names) {
+    try {
+      const recipe = readRecipe(join(folder, name), name)
+      const unknown = recipe.uses.find(id => !known(id))
+      if (unknown !== undefined) throw new RecipeError(name, `its uses has no entry ${unknown}.`)
+      recipes.push(recipe)
+    } catch (error) {
+      if (!(error instanceof RecipeError)) throw error
+      unread.set(name, error)
+    }
+  }
+  return { recipes, unread }
 }
 
 function readRecipe(root: string, name: string): Recipe {

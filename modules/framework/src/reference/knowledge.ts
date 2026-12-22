@@ -13,8 +13,8 @@ import { referenceVersion } from './format.ts'
 import type { Guide } from './guides.ts'
 import { readGuides } from './guides.ts'
 import { commandEntries, diagnosticEntries } from './printed.ts'
-import type { Recipe } from './recipes.ts'
-import { RecipeError, readRecipes } from './recipes.ts'
+import type { Recipe, RecipeError } from './recipes.ts'
+import { readRecipes } from './recipes.ts'
 import { runtimeEntries } from './runtime.ts'
 
 export interface Knowledge
@@ -22,6 +22,8 @@ export interface Knowledge
   readonly catalogue: Catalogue
   readonly recipes: readonly Recipe[]
   readonly recipesFolder: string
+  // The ones that can't be read, by name, which only asking for that recipe fails over.
+  readonly unreadRecipes: ReadonlyMap<string, RecipeError>
   readonly guides: readonly Guide[]
   // Whether the package's own declarations export a name, for one the reference hasn't got.
   exports(name: string): boolean
@@ -55,12 +57,8 @@ export function shippedKnowledge({
   readonly guides?: string
 } = {}): Knowledge {
   const { sdk, coverage, anyCallRefusals, entries, aliases } = readReference(reference)
-  const made = readRecipes(recipes)
+  const { recipes: made, unread } = readRecipes(recipes, id => Object.hasOwn(entries, id))
   const written = readGuides(guides)
-  for (const { name, uses } of made) {
-    const unknown = uses.find(id => !Object.hasOwn(entries, id))
-    if (unknown !== undefined) throw new RecipeError(name, `its uses has no entry ${unknown}.`)
-  }
   return {
     sdk,
     coverage,
@@ -78,6 +76,7 @@ export function shippedKnowledge({
     catalogue: frameworkCatalogue,
     recipes: made,
     recipesFolder: recipes,
+    unreadRecipes: unread,
     guides: written,
     exports: exported,
   }

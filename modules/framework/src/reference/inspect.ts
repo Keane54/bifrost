@@ -21,7 +21,7 @@ import type { Knowledge } from './knowledge.ts'
 import type { Row } from './layout.ts'
 import { ascii, listed, rows, table, wrap } from './layout.ts'
 import { distance, resolve } from './lookup.ts'
-import { bundling, globalNamed, packageNamed, reactNamed } from './outside.ts'
+import { bundling, formattingNamed, globalNamed, packageNamed, reactNamed } from './outside.ts'
 import { pasted } from './printed.ts'
 import type { PropAnswer, PropOn } from './props.ts'
 import { propNamed } from './props.ts'
@@ -45,10 +45,10 @@ export function answer(asked: Inspect, knowledge: Knowledge, root: string): Answ
       return overview(knowledge)
     case 'find': {
       const about = explained(asked.words.join(' '), false, knowledge, root)
-      return about ?? find(asked.words, asked.all, knowledge)
+      return about ?? withoutUnread(find(asked.words, asked.all, knowledge), knowledge)
     }
     case 'list':
-      return list(asked.kind, knowledge)
+      return withoutUnread(list(asked.kind, knowledge), knowledge)
     case 'guide':
       return guide(asked.guide, knowledge)
     case 'recipe':
@@ -56,6 +56,16 @@ export function answer(asked: Inspect, knowledge: Knowledge, root: string): Answ
     case 'entry':
       return look(asked.name, asked.full, knowledge, root)
   }
+}
+
+// A find or a list goes on without a recipe that can't be read, and says so, where asking for that
+// recipe fails.
+function withoutUnread(answer: Answer, { unreadRecipes }: Knowledge): Answer {
+  if (unreadRecipes.size === 0) return answer
+  const says = [...unreadRecipes.values()].map(({ message }) => `${message} It's left out here.`)
+  const fields = { ...answer.fields, unreadRecipes: [...unreadRecipes.keys()] }
+  const text = [answer.text, ...says.map(each => ascii(wrap(each, '')))].join('\n\n')
+  return { ...answer, fields, text }
 }
 
 function reply(
@@ -99,6 +109,9 @@ function look(name: string, full: boolean, knowledge: Knowledge, root: string): 
     const head = `${name} is the name of ${ids.length} entries. Ask for one of them:`
     const text = `${head}\n\n${lines(candidates, knowledge)}`
     return reply('ambiguous', 1, knowledge, { requested: name, candidates }, ascii(text))
+  }
+  if (ids.length === 0 && knowledge.unreadRecipes.has(name.replace(/^recipe\./, ''))) {
+    return recipe(name.replace(/^recipe\./, ''), undefined, knowledge)
   }
   const on = ids.length === 0 ? group(name, knowledge) : undefined
   if (on !== undefined) return on
@@ -210,7 +223,7 @@ function beside(name: string, bare: string, knowledge: Knowledge): Answer | unde
     return reply('listed', 0, knowledge, { package: bare, entries: from }, text)
   }
   if (bare.startsWith(sdk.package)) return undefined
-  const plain = globalNamed(bare) ?? reactNamed(bare)
+  const plain = globalNamed(bare) ?? formattingNamed(bare) ?? reactNamed(bare)
   const prop = plain === undefined ? propNamed(bare, knowledge) : undefined
   if (prop !== undefined) return aboutProp(name, prop, knowledge)
   const members = plain === undefined ? membersCalled(bare, knowledge) : []
@@ -452,8 +465,10 @@ function recipe(name: string | undefined, file: string | undefined, knowledge: K
       recipes.length === 0
         ? 'This SDK has no recipes yet.'
         : table(recipes.map(each => [each.name, needs(each), each.summary]))
-    return reply('listed', 0, knowledge, { recipes }, ascii(text))
+    return withoutUnread(reply('listed', 0, knowledge, { recipes }, ascii(text)), knowledge)
   }
+  const unread = knowledge.unreadRecipes.get(name.toLowerCase())
+  if (unread !== undefined) throw unread
   const wanted = recipes.find(each => each.name === name.toLowerCase())
   if (wanted === undefined) {
     const which = names.length === 0 ? 'This SDK has none yet.' : `There are ${listed(names)}.`

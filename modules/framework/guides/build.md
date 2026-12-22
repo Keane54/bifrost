@@ -52,6 +52,11 @@ With `--json` the build puts one JSON document on stdout, with everything it fou
 It exits with 0 when it built, 1 when it refused, 2 for a usage it doesn't take and 3 when the tools
 went wrong rather than the module.
 
+## There's no Vite config
+
+The framework runs Vite and Vitest with settings of its own, so there's no config to write, and one
+of yours isn't read. A plugin has nowhere to go either.
+
 ## What it can't see
 
 The type check covers your own code, and any other source the module imports from outside
