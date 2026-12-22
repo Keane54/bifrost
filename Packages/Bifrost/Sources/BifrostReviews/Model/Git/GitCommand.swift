@@ -83,6 +83,8 @@ package enum GitCommand: Sendable, Equatable {
     case revParse(String)
     // The raw form of a commit: its tree, its parents and its message.
     case catFile(String)
+    // Whether the clone has the object: exit 1 says it doesn't, and any other failure says nothing.
+    case hasObject(CommitID)
     // The bytes of a blob as git keeps them: no filter, no change of the line ends and no other
     // attribute. RepoGit keeps the bytes of its stdout (ExecResult.stdoutBytes).
     case blob(String)
@@ -183,6 +185,7 @@ package enum GitCommand: Sendable, Equatable {
         case .revParse(let revision):
             ["rev-parse", "--verify", "--quiet", "--end-of-options", revision]
         case .catFile(let object): ["cat-file", "commit", "--end-of-options", object]
+        case .hasObject(let commit): ["cat-file", "-e", commit.hex]
         case .blob(let object): ["cat-file", "blob", "--end-of-options", object]
         case .configGetAll(let key): ["config", "--get-all", "--end-of-options", key]
         case .remoteURLs(let push):

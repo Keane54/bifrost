@@ -23,6 +23,11 @@ private final class ConflictHookRunner: CommandRunner {
     private let real = ProcessRunner()
     private let afterStatus = Mutex<(@Sendable () -> Void)?>(nil)
     private let beforeAdd = Mutex<(@Sendable () -> Void)?>(nil)
+    private let broken = Mutex<String?>(nil)
+
+    // From now on, each git command with this word fails as a git that can't read or reach a
+    // repository does. nil: git works again.
+    func fail(_ word: String?) { broken.withLock { $0 = word } }
 
     func afterFirstStatus(_ action: @escaping @Sendable () -> Void) {
         afterStatus.withLock { $0 = action }
@@ -33,6 +38,9 @@ private final class ConflictHookRunner: CommandRunner {
     }
 
     func run(_ command: Command) async -> ExecResult {
+        if let word = broken.withLock({ $0 }), command.arguments.contains(word) {
+            return ExecResult(.exited(128), stderr: "fatal: unable to access the repository")
+        }
         if command.arguments.contains("add"), let action = beforeAdd.withLock({ $0.take() }) {
             action()
         }
@@ -419,6 +427,11 @@ private final class ConflictFixture {
         return merge
     }
 
+    // True while the clone keeps the commit under its held ref.
+    func keepsRef(_ commit: CommitID) async -> Bool {
+        await HeldChanges(git: repos.store.git).find(commit, pr: pr) == .here
+    }
+
     var bgRuns: [[String]] { deps.calls.claudeRuns.filter { $0.first == "--bg" } }
 
     // The stop of the session ran, and its wait for the park sleeps on the clock, so a move of the
@@ -766,18 +779,129 @@ extension ConflictRoundTests.Stops {
         await f.end()
     }
 
-    // A round that was posting when Bifrost quit pushes its merge after the next start. A merge
-    // that reached GitHub before the quit goes no second time: the push checks the branch first.
-    @Test(arguments: [false, true])
-    func aPostingRoundPushesAfterARestart(_ alreadyPushed: Bool) async throws {
+    // A round was posting when Bifrost quit, and its merge reached GitHub: the start records it
+    // and pushes nothing.
+    @Test func aPostingMergeThatLandedGoesNoSecondTime() async throws {
         let f = try await ConflictFixture()
-        let merge = try await f.postingRound(pushed: alreadyPushed)
+        let merge = try await f.postingRound(pushed: true)
         await f.restart()
         let round = try #require(f.rounds.queue.task(of: f.pr))
         await ended(round)
         #expect(try await f.branch() == merge)
         #expect(f.mark?.outcome == .pushed(merge) && f.store.state.prs[f.pr]?.round == nil)
         #expect(f.bgRuns.isEmpty)
+        await f.end()
+    }
+
+    // The merge isn't on the branch: it never got there, or it did and somebody took it off again.
+    // So nothing goes by itself, not at the start and not when the base branch moves. The row says
+    // so, and one Resolve now pushes that same merge with no new session.
+    @Test func aPostingMergeThatIsntOnTheBranchWaitsForAClick() async throws {
+        let f = try await ConflictFixture()
+        let merge = try await f.postingRound(pushed: false)
+        let (pr, head) = (f.pr, f.head)
+        await f.store.update { $0.prs[pr]?.ci = CIMark(chain: [head]) }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        let reason =
+            "This merge isn't on the branch now, and Bifrost can't tell whether it was removed or "
+            + "never got there. Choose Resolve now to push it."
+        #expect(try await f.branch() == f.head)
+        #expect(await f.worktreeHead() == f.head)
+        #expect(f.mark?.outcome == .failed(reason) && f.mark?.kept == merge)
+        var state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.ci?.chain == [f.head, merge])
+        #expect(await f.keepsRef(merge))
+        let base = try await f.pushMain(lineEleven: "line main again")
+        try f.github(head: f.head, base: base)
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        let rows = Rows.mine(f.poll, f.store.state)
+        #expect(rows.first?.mineState?.claude == .conflicts(reason))
+        await f.rounds.resolveNow(f.pr)
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == merge && f.bgRuns.isEmpty)
+        #expect(await f.worktreeHead() == merge)
+        state = try #require(f.store.state.prs[f.pr])
+        #expect(state.conflict?.outcome == .pushed(merge) && state.conflict?.kept == nil)
+        #expect(state.round == nil && !state.resolveNow && state.ci?.chain == [f.head, merge])
+        #expect(await !f.keepsRef(merge))
+        await f.end()
+    }
+
+    // Bifrost can't read the PR or fetch its branch at the start, so the merge may be there. It's
+    // kept, a click that can't look either sends nothing and keeps it, and a click that can look
+    // finds the merge that had landed after all.
+    @Test(arguments: ["read", "fetch"])
+    func aPostingMergeBifrostCantLookForIsKept(_ what: String) async throws {
+        let git = ConflictHookRunner()
+        let f = try await ConflictFixture(runner: git)
+        let merge = try await f.postingRound(pushed: true)
+        let read = f.github.answers[HeadQueries.name]
+        if what == "read" {
+            f.github.answers[HeadQueries.name] = .failure(.refused("Bad gateway"))
+        } else {
+            git.fail("fetch")
+        }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(
+            f.mark?.outcome
+                == .failed(
+                    "Bifrost couldn't tell whether this merge reached GitHub. Choose Resolve now "
+                        + "to check again, and push it if it isn't there."))
+        #expect(f.mark?.kept == merge && f.store.state.prs[f.pr]?.round == nil)
+        await f.rounds.resolveNow(f.pr)
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(f.mark?.kept == merge && f.store.state.prs[f.pr]?.resolveNow == false)
+        f.github.answers[HeadQueries.name] = read
+        git.fail(nil)
+        await f.rounds.resolveNow(f.pr)
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == merge && f.bgRuns.isEmpty)
+        #expect(f.mark?.outcome == .pushed(merge) && f.mark?.kept == nil)
+        await f.end()
+    }
+
+    // The push of the click is cut off by a quit as well: the merge waits for another click.
+    @Test func aQuitInThePushOfAClickKeepsTheMergeAgain() async throws {
+        let f = try await ConflictFixture()
+        let merge = try await f.postingRound(pushed: false)
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.resolveNow = true }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == f.head && f.mark?.kept == merge)
+        #expect(f.store.state.prs[f.pr]?.resolveNow == false)
+        await f.end()
+    }
+
+    // The branch got a new commit, or the kept merge is gone from the clone: Resolve now makes a
+    // new merge in the session. A new head doesn't wait for the click either.
+    @Test(arguments: [false, true])
+    func aKeptMergeThatNoLongerFitsGivesWay(_ moved: Bool) async throws {
+        let f = try await ConflictFixture()
+        _ = try await f.postingRound(pushed: false)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        let pr = f.pr
+        if moved {
+            let head = try await f.otherPush()
+            try await f.followBranch()
+            try f.github(head: head, base: f.base)
+            f.rounds.afterPoll(f.poll)
+        } else {
+            let gone = try #require(CommitID(String(repeating: "f", count: 40)))
+            await f.store.update { $0.prs[pr]?.conflict?.kept = gone }
+            await f.rounds.resolveNow(f.pr)
+        }
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.sessionWorks()
+        #expect(f.mark?.kept == nil)
+        try f.resolve()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(f.mark?.outcome == .pushed(try await f.branch()) && f.bgRuns.count == 1)
         await f.end()
     }
 

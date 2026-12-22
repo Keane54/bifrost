@@ -33,6 +33,7 @@ private func samples() throws -> [GitCommand] {
         .writeTree,
         .commitTree(tree: other, parents: [try commit(), try commit(other)], message: "Merge"),
         .revParse("HEAD^{commit}"), .catFile(head), .blob(other),
+        .hasObject(try commit()),
         .configGetAll("remote.origin.url"), .remoteURLs(push: true),
         .treeEntries(try commit(), ["src/a.swift"]), .treeSizes(try commit(), ["src/a.swift"]),
         .lsFilesStage(["src/a.swift"]), .headTree, .checkAttrFilter(["src/a.swift"]),
@@ -69,6 +70,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .commitTree: "commitTree"
     case .revParse: "revParse"
     case .catFile: "catFile"
+    case .hasObject: "hasObject"
     case .blob: "blob"
     case .configGetAll: "configGetAll"
     case .remoteURLs: "remoteURLs"
@@ -96,7 +98,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 38)
+        #expect(Set(try samples().map(caseName)).count == 39)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {

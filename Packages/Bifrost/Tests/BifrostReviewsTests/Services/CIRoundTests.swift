@@ -1551,6 +1551,92 @@ extension CIRoundTests.Writes {
         await f.end()
     }
 
+    // git can't read the finished fix at the start, so no card can hold it yet. The CI question
+    // keeps it and says so, each poll tries again without asking or logging twice, and once git
+    // answers the fix is on its card.
+    @Test func aPostingFixGitCantReadIsTriedAgainAtThePolls() async throws {
+        let git = CIBrokenGit()
+        let f = try await CIFixture(runner: git)
+        let fix = try await f.postingFix(pushed: false)
+        git.fail("cat-file")
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        let asked = f.mark?.question
+        #expect(
+            asked?.text
+                == "There's a finished fix for this, but git couldn't read it just now. Bifrost "
+                + "will keep trying, or you can tell it what to try next.")
+        #expect(asked?.fix == fix && f.held == nil)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.polls.values.isEmpty)
+        #expect(f.mark?.chain == [f.head, fix] && f.mark?.fixes == 1)
+        let lines = f.events.values
+        #expect(lines.count == 1)
+        await ended(try f.pollNow())
+        #expect(f.mark?.question == asked && f.held == nil && f.events.values == lines)
+        git.fail(nil)
+        await ended(try f.pollNow())
+        #expect(f.heldChange?.commit == fix && f.held?.outOfDate == false)
+        #expect(f.mark?.question == nil && f.mark?.chain == [f.head, fix] && f.mark?.fixes == 1)
+        #expect(try await f.branch() == f.head && f.bgRuns.isEmpty)
+        await f.end()
+    }
+
+    // While git couldn't read the fix, its head passed: the fix is kept as unused, as any finished
+    // fix is, and the question goes only then.
+    @Test func aFixGitCouldntReadIsKeptAfterAPass() async throws {
+        let git = CIBrokenGit()
+        let f = try await CIFixture(runner: git)
+        let fix = try await f.postingFix(pushed: false)
+        git.fail("cat-file")
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        try f.passes(polled: true)
+        await ended(try f.pollNow())
+        #expect(f.mark?.question?.fix == fix && f.held == nil)
+        git.fail(nil)
+        await ended(try f.pollNow())
+        #expect(f.heldChange?.commit == fix && f.held?.outOfDate == true)
+        #expect(f.mark?.question == nil)
+        #expect(try await f.branch() == f.head && f.bgRuns.isEmpty)
+        await f.end()
+    }
+
+    // An answer to that question goes to a new round like any other, and the fix goes with it.
+    // While a poll has the fix in hand, the answer isn't taken, so its text stays in the box.
+    @Test func anAnswerTakesOverFromAFixGitCantRead() async throws {
+        let git = CIBrokenGit()
+        let f = try await CIFixture(runner: git)
+        _ = try await f.postingFix(pushed: false)
+        git.fail("cat-file")
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        let again = try f.pollNow()
+        #expect(await !f.rounds.answerCI(f.pr, .text("Pin the version.")))
+        await ended(again)
+        git.fail(nil)
+        #expect(await f.rounds.answerCI(f.pr, .text("Pin the version.")))
+        #expect(f.mark?.question?.answer == "Pin the version.")
+        await f.sessionWorks()
+        #expect(f.held == nil)
+        await f.end()
+    }
+
+    // The commit is gone from the clone, so no later try could find it: the round ends with the
+    // question it always had, and no poll tries again.
+    @Test func aPostingFixThatsGoneFromTheCloneIsntTriedAgain() async throws {
+        let f = try await CIFixture()
+        _ = try await f.postingFix(pushed: false)
+        let (pr, gone) = (f.pr, try #require(CommitID(String(repeating: "f", count: 40))))
+        await f.store.update { $0.prs[pr]?.round?.fixSHA = gone }
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(f.mark?.question?.text.hasPrefix("Bifrost couldn't push Claude's fix") == true)
+        #expect(f.mark?.question?.fix == nil && f.held == nil)
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil)
+        await f.end()
+    }
+
     // The same with Sign commits through GitHub on: nothing goes by itself, and the click goes as
     // one createCommitOnBranch write with the paths of the fix, whose commit joins the chain.
     @Test func aSignedPostingFixWaitsForAClickToo() async throws {

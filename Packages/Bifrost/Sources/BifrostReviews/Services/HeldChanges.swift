@@ -77,6 +77,31 @@ package struct HeldChanges: Sendable {
         try await keep(commit, plan, head: head, pr: pr)
     }
 
+    // Keep a commit that Bifrost made under its held ref, as it is, so git's clean-up leaves it
+    // until a click or a later try. One that can't get its ref now is still in the clone for weeks,
+    // so the caller goes on.
+    @concurrent package func keep(_ commit: CommitID, pr: PRKey) async {
+        do {
+            try await mustRun(.updateRef(HeldRef(number: pr.number, commit: commit)), pr)
+        } catch {
+            Self.logger.error(
+                "Bifrost couldn't add a ref for a commit of \(pr.text, privacy: .private).")
+        }
+    }
+
+    // True when the clone has no such commit, or there's no clone at all. False while git can't
+    // say.
+    @concurrent package func isGone(_ commit: CommitID, pr: PRKey) async -> Bool {
+        let asked = await git.run(.hasObject(commit), in: .clone(pr.repo))
+        if asked.succeeded { return false }
+        return asked.end == .exited(1) ? true : await hasNoClone(pr)
+    }
+
+    private func hasNoClone(_ pr: PRKey) async -> Bool {
+        let folder = git.layout.clone(pr.repo).plainPath + "/.git"
+        return await BlockingExecutor.run { RepoFolders.isAbsent(folder) }
+    }
+
     // The held change made again on the head with git's merge, from its own base. It's the same
     // only when it touches the same paths and HeldPatch.same holds for the two patches, and only
     // then does a ref keep the new commit. A conflict, a patch too large to compare and a commit
@@ -155,8 +180,7 @@ package struct HeldChanges: Sendable {
     // when git lists the refs without it, or when there's no clone at all (Remove all clones).
     @concurrent package func find(_ commit: CommitID, pr: PRKey) async -> HeldFind {
         guard let refs = await refs(pr) else {
-            let folder = git.layout.clone(pr.repo).plainPath + "/.git"
-            return await BlockingExecutor.run { RepoFolders.isAbsent(folder) } ? .gone : .unread
+            return await hasNoClone(pr) ? .gone : .unread
         }
         let ref = HeldRef(number: pr.number, commit: commit)
         return refs.contains { $0.ref == ref && $0.object == commit.hex } ? .here : .gone

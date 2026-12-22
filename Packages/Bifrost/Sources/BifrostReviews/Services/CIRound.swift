@@ -139,17 +139,6 @@ final class CIRound {
         case maybePushed(question: String?)
     }
 
-    // Where the fix of a round that was posting when Bifrost quit is now (look).
-    private enum Landed {
-        // On the branch, as this commit.
-        case yes(CommitID)
-        case no
-        // Bifrost can't look.
-        case unknown
-        // The PR isn't open and its branch is gone.
-        case branchGone
-    }
-
     // A finished fix, with what its card shows. counted: the save before the push counted it in
     // the chain already, so a hold after it doesn't.
     private struct MadeFix {
@@ -186,6 +175,9 @@ final class CIRound {
     // The local fix of an unsigned push whose outcome Bifrost can't tell, so it can join the
     // chain.
     private(set) var unknownFix: CommitID?
+    // The fix of a posting round that git couldn't read, so no card can hold it yet. The CI
+    // question keeps it for the next poll.
+    private(set) var unreadFix: CommitID?
     // The head of a re-run that the round saved and did not send: the gate closed before the
     // first write. nil once a write goes, because GitHub can then have the re-run.
     private(set) var unsentRetry: CommitID?
@@ -381,7 +373,10 @@ final class CIRound {
             let posted = try await postedFix(fix, head: head)
             return try await hold(posted, as: .maybePushed(question: stop.question))
         }
-        switch try await look(for: fix, head: head, read: read) {
+        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        let found = await pusher.look(for: fix, on: head, read: read, pr: pr, signed: true)
+        if case .yes = found {} else { try checkHalt() }
+        switch found {
         case .yes(let commit): return .pushed(commit)
         case .branchGone: throw await drop(.branchGone, head: head)
         case .unknown:
@@ -395,33 +390,6 @@ final class CIRound {
         case .needed: return try await hold(posted, as: .waiting(.notOnBranch))
         case .unclear(let why): return try await hold(posted, as: .waiting(.notOnBranch, and: why))
         case .over(let why): return try await hold(posted, as: .unused(why))
-        }
-    }
-
-    // Look for the fix on the branch as GitHub has it now: the commit Bifrost made, or GitHub's
-    // signed commit of the same files, whatever the signing setting says today. It never goes by
-    // the head of the read, which can be behind the branch.
-    private func look(for fix: CommitID, head: CommitID, read: HeadRead) async throws(Stop)
-        -> Landed
-    {
-        guard let target = PushTarget(read), !target.isFork else { return .unknown }
-        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
-        do throws(PushRefusal) {
-            let remote = try await pusher.fetchBranch(target.branch, pr: pr)
-            if try await pusher.isAncestor(fix, of: remote, pr: pr) { return .yes(fix) }
-            let tree = try await pusher.object(fix, pr: pr).tree
-            let signed = try await pusher.signedCommit(
-                of: tree, on: head, remote: remote, pr: pr)
-            return signed.map(Landed.yes) ?? .no
-        } catch {
-            try checkHalt()
-            if case .deleted = error, read.state != .open { return .branchGone }
-            Self.logger.error(
-                """
-                Bifrost couldn't look for the CI fix of \
-                \(self.pr.text, privacy: .private). \(error.detail ?? "", privacy: .private)
-                """)
-            return .unknown
         }
     }
 
@@ -813,6 +781,7 @@ final class CIRound {
             await resetWorktree(to: head)
             switch error {
             case .refused(let refusal): throw .failed(.commit(.refused(refusal)))
+            case .git(let line) where fix.counted: throw await unread(fix.commit, line)
             case .git(let line): throw .failed(.commit(.git(line)))
             }
         }
@@ -844,7 +813,7 @@ final class CIRound {
                     .cut(utf16: Question.maxLine)
             }
             if !fix.counted { ci.fixes += 1 }
-            if ci.question?.answer != nil { ci.question = nil }
+            if ci.question?.answer != nil || ci.question?.fix == fix.commit { ci.question = nil }
             let (reached, text): (Bool, String?) =
                 switch kept {
                 case .maybePushed(let text): (true, text)
@@ -933,20 +902,33 @@ final class CIRound {
 
     // The fix of a round that was posting when Bifrost quit, from its commit: the paths against the
     // head and the message. The session's reason isn't in the state, so the first line of the
-    // message stands for it. The save before the push counted it.
+    // message stands for it. The save before the push counted it. When git can't read it, the fix
+    // stays for the next poll (unread), unless its commit is gone.
     private func postedFix(_ fix: CommitID, head: CommitID) async throws(Stop) -> MadeFix {
         let listed = await repos.git.run(.changedPaths(head, fix), in: .clone(pr.repo))
         let read = await repos.git.run(.catFile(fix.hex), in: .clone(pr.repo))
         guard listed.succeeded, read.succeeded, let object = CommitObject(read.stdout) else {
             try checkHalt()
             await resetWorktree(to: head)
-            throw .failed(.push(.git(RepoStore.reason(listed.succeeded ? read : listed))))
+            let line = RepoStore.reason(listed.succeeded ? read : listed)
+            if await HeldChanges(git: repos.git).isGone(fix, pr: pr) {
+                throw .failed(.push(.git(line)))
+            }
+            throw await unread(fix, line)
         }
         let message = object.message.trimmed()
         return MadeFix(
             commit: fix, head: head, message: message,
             paths: listed.stdout.split(separator: "\0").map(String.init),
             summary: String(message.prefix { $0 != "\n" }), counted: true)
+    }
+
+    // The finished fix that git couldn't read stays under its held ref, and the round ends with a
+    // question that keeps it (failCI).
+    private func unread(_ fix: CommitID, _ line: String) async -> Stop {
+        await HeldChanges(git: repos.git).keep(fix, pr: pr)
+        unreadFix = fix
+        return .failed(.unread(line))
     }
 
     // The reason of the row and the files for a round that the work of a person stopped.

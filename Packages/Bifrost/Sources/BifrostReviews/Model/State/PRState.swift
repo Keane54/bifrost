@@ -501,8 +501,9 @@ package struct PRState: Sendable, Equatable, StoredValue {
         }
     }
 
-    // The held commits the PR still needs: each one a question holds, and the one an applying
-    // outbox has yet to push. Every other held ref of the PR can go (HeldChanges.prune).
+    // The held commits the PR still needs: each one a question holds, the one an applying outbox
+    // has yet to push, the merge a conflict mark keeps and the fix a CI question keeps. Every other
+    // held ref of the PR can go (HeldChanges.prune).
     package var heldCommits: Set<CommitID> {
         var commits: Set<CommitID> = []
         for question in questions.values {
@@ -511,6 +512,8 @@ package struct PRState: Sendable, Equatable, StoredValue {
         for post in outbox?.posts ?? [] where outbox?.applying == true {
             if case .commit(_, _, let commit?) = post.write { commits.insert(commit) }
         }
+        if let merge = conflict?.kept { commits.insert(merge) }
+        if let fix = ci?.question?.fix { commits.insert(fix) }
         return commits
     }
 

@@ -608,13 +608,13 @@ the round that's running, the items it has handled (each with the time of its la
 trusted comment makes it work again), the items held back by a failed round, Claude's open
 questions, the writes of the last request round (the outbox), the reviewers it asked for a new
 review, and a Handle now or Handle Copilot comments click that's waiting for its round. The record
-also keeps Bifrost's attempt at the merge conflicts of the last head and base (`conflict`), the CI
-budget of the current chain of commits with the failure it took and its question for you (`ci`),
-and a Resolve now click that's waiting for its round, or whose round is still running
-(`resolveNow`). Bifrost writes these fields
-only when they have a value, so a file from an older release reads without them. The types
-are in `BifrostReviews/Model/State/`, and the store in `Services/ReviewsStore.swift`. Its lock is
-the shared `FileLock` of BifrostFoundation, which the Daily update store uses too.
+also keeps Bifrost's attempt at the merge conflicts of the last head and base (`conflict`, with the
+finished merge that waits for Resolve now as `kept`), the CI budget of the current chain of commits
+with the failure it took and its question for you (`ci`), and a Resolve now click that's waiting for
+its round, or whose round is still running (`resolveNow`). Bifrost writes these fields only when
+they have a value, so a file from an older release reads without them. The types are in
+`BifrostReviews/Model/State/`, and the store in `Services/ReviewsStore.swift`. Its lock is the
+shared `FileLock` of BifrostFoundation, which the Daily update store uses too.
 
 Bifrost adds a few fields of its own. A review request has `noticeWaitsForCI` while its
 notification waits for its CI to stop failing (see "What each poll records"). A PR's record has
@@ -2347,14 +2347,16 @@ and how it ends.
 
 **When a round starts.** After each good poll, a PR of yours gets a round by itself only when
 "Resolve merge conflicts automatically" is on and you confirmed it in this app, GitHub says the PR
-conflicts, and Bifrost hasn't tried this head and base before (`ConflictRule`). Nothing else may be
-going on with the PR either: no round of any kind running or queued, no own request or drop
-running, no Discard these changes in progress, nobody using its request session, no unsent updates,
-and none of your own work waiting for you. Resolve now queues one round on a row that conflicts,
-isn't from a fork, and has no round, no queued round of its own and no unsent updates. It works with
-the setting off and on a pair that was already tried, and the click is kept in the state until its
-round ends, so a restart in between doesn't lose it. It's the "Resolve now" item of the row menu
-(see "The panel"), and it shows only while the row is resolvable (`MyPRRules.isResolvable`).
+conflicts, Bifrost hasn't tried this head and base before, and no finished merge for this head waits
+for your click (`ConflictRule`). Nothing else may be going on with the PR either: no round of any
+kind running or queued, no own request or drop running, no Discard these changes in progress, nobody
+using its request session, no unsent updates, and none of your own work waiting for you. Resolve now
+queues one round on a row that conflicts, isn't from a fork, and has no round, no queued round of
+its own and no unsent updates. It works with the setting off and on a pair that was already tried,
+and the click is kept in the state until its round ends, so a restart in between doesn't lose it.
+It's the "Resolve now" item of the row menu (see "The panel"), and it shows only while the row is
+resolvable (`MyPRRules.isResolvable`). When a finished merge is waiting, Resolve now pushes that one
+instead (see "A merge that a quit cut off" below).
 
 **A round step by step.**
 
@@ -2392,6 +2394,7 @@ round ends, so a restart in between doesn't lose it. It's the "Resolve now" item
 | --- | --- | --- |
 | The merge reached GitHub | Kept with the merge, which also joins the CI chain of the head; the worktree moves to the merge, and a poll runs at once | The next poll shows the new head |
 | A failure | Kept with the reason, which only Resolve now or a new head or base clears | "Has conflicts" in red, with the reason |
+| A quit cut off the push, and the merge isn't on the branch or Bifrost can't look | Kept with the reason and the merge, which joins the CI chain of the head | "Has conflicts" in red, with the reason |
 | A quiet end (closed, no conflict now, a moved head or branch, the setting off) | Dropped, so the pair counts as not tried | As GitHub shows the PR |
 | Your work in the way (the safety net, an own request in the turn) | Dropped, and the worktree stays as it is | "Unpushed changes" or "Ask again" in amber, with Discard changes or Discard edits |
 
@@ -2403,9 +2406,26 @@ Stop session during a round records "You stopped Claude, so Bifrost pushed nothi
 now to try again." on the attempt. When the PR merges or closes, the round stops and its session,
 worktree, attempt and click go, along with the rest of the PR's work. Remove all clones stops the
 round and drops its attempt. At the next start, a round that was getting ready goes back to the
-queue, one whose session was running waits for it and goes on with the merge it saved, one that
-was posting pushes again (the push checks the branch first, so a merge that already landed isn't
-pushed twice), and one you stopped before the quit fails with the stop text.
+queue, one whose session was running waits for it and goes on with the merge it saved, one that was
+posting looks for its merge on the branch, and one you stopped before the quit fails with the stop
+text.
+
+**A merge that a quit cut off.** It goes by the same rule as a CI fix (see "A restart" under failing
+CI, and `PushedLook`), so Bifrost never pushes it a second time by itself. A merge that's on the
+branch is recorded, even with the setting off by now. One that isn't there never got there, or it
+did and somebody took it off again, and nothing tells those apart. So the row says "This merge isn't
+on the branch now, and Bifrost can't tell whether it was removed or never got there. Choose Resolve
+now to push it." When Bifrost can't read the PR or fetch the branch, it says "Bifrost couldn't tell
+whether this merge reached GitHub. Choose Resolve now to check again, and push it if it isn't
+there." Either way Bifrost keeps the merge under a held ref and in the attempt, and no conflict
+round starts on that head by itself, not even when the base branch gets new commits.
+
+Resolve now looks on the branch once more, then pushes that same merge with no new session. While it
+can't look it sends nothing and keeps the merge. A new head lets the merge go, since it's a new
+pair, and so does a clone that has lost it: Resolve now then resolves the conflicts afresh. A merge
+that nobody needs any more at the start (the PR closed, the head moved, the conflicts are gone, the
+setting is off with no click) ends quietly. An older Bifrost doesn't know about the kept merge. It
+shows the same reason, and its Resolve now makes a new merge in the session.
 
 A session that ends by itself during a round (its row goes, and nobody stopped it) records "Claude's
 session ended before the round finished, so Bifrost pushed nothing." in the same way. A request
@@ -2709,12 +2729,21 @@ files, whatever "Sign commits through GitHub" says by then:
 | Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed") |
 | May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
 | Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Drops it, with one line in the Event log |
+| Should wait on a card, but git can't read it just now | Keeps it in the CI question, which says "There's a finished fix for this, but git couldn't read it just now. Bifrost will keep trying, or you can tell it what to try next.", and it joins the chain. Each poll then does the same look again, and once git answers the fix is on its card |
 
 Bifrost can't tell a push that never arrived from a fix that arrived and was then taken off the
 branch, as the branch looks the same after both, and the round only saves that it's about to push.
 So a quit in the moment between that save and the push also ends on a card, although nothing went.
 The same limit works the other way when somebody rebased the fix onto something else: Bifrost only
 knows its own commit and GitHub's signed one, so a rebased copy reads as not on the branch.
+
+A fix that git can't read isn't given up on. It keeps its place through a pass or a new head, so it
+still ends up as unused rather than lost, and the retries add no further lines to the Event log. An
+answer you give takes over from it, like an answer to any CI question, though not in the moment a
+retry runs: the answer isn't taken then and you send it again. Only a commit that git says isn't in
+the clone any more ends the round for good, with "Bifrost couldn't push Claude's fix, the Event log
+has the details." and the usual offer. An older Bifrost shows the question and doesn't try again by
+itself.
 
 The fix was counted just before its push, so none of these count it again, and the worktree goes
 back to the head unless the fix is on the branch. If the setting is off by then and the fix never

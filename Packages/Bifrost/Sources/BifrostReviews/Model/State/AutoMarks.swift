@@ -19,18 +19,24 @@ package enum ConflictOutcome: Sendable, Equatable {
 
 // The conflict attempt of a PR. Bifrost tries one time for each pair of a head commit and a base
 // commit. File: conflict, with head, base, at, outcome (working, pushed or failed), merge (only
-// when pushed) and reason (only when failed).
+// when pushed), reason (only when failed) and kept (only when a finished merge waits for a click).
 package struct ConflictMark: StoredValue, Sendable, Equatable {
     package var head: CommitID
     package var base: CommitID
     package var at: Date
     package var outcome: ConflictOutcome
+    // The finished merge of a failed attempt whose push a quit cut off. Resolve now pushes it, and
+    // nothing else does.
+    package var kept: CommitID?
 
-    package init(head: CommitID, base: CommitID, at: Date, outcome: ConflictOutcome) {
+    package init(
+        head: CommitID, base: CommitID, at: Date, outcome: ConflictOutcome, kept: CommitID? = nil
+    ) {
         self.head = head
         self.base = base
         self.at = at
         self.outcome = outcome
+        self.kept = kept
     }
 
     // A mark keeps the pair that it tried, so no automatic round tries that pair again. A bad
@@ -52,7 +58,8 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
             }
         if outcome == nil { dropped.add(object.name("outcome")) }
         self.init(
-            head: head, base: base, at: at ?? .distantPast, outcome: outcome ?? .failed(""))
+            head: head, base: base, at: at ?? .distantPast, outcome: outcome ?? .failed(""),
+            kept: object.read("kept", &dropped, \.commitID))
     }
 
     package var stored: JSONValue {
@@ -69,6 +76,7 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
             fields["outcome"] = "failed"
             fields["reason"] = .string(reason)
         }
+        if let kept { fields["kept"] = .string(kept.hex) }
         return .object(fields)
     }
 
@@ -76,12 +84,19 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
     package func matches(_ pr: PullRequest) -> Bool {
         head.hex == pr.headSHA && base.hex == pr.baseSHA
     }
+
+    // True when the mark stops an automatic round on the PR and gives its row the reason: it's for
+    // this pair, or it keeps a finished merge for this head, which waits for a click whatever the
+    // base branch does.
+    package func holds(_ pr: PullRequest) -> Bool {
+        matches(pr) || (kept != nil && head.hex == pr.headSHA)
+    }
 }
 
 // The question of the CI rounds for the Proposals panel: the text, the head commit and the names of
 // the failed jobs that it is about. Claude asks it, or Bifrost asks it when the limits are
 // reached or a CI round fails. File: question of the CI mark, with text, head, jobs, at, byClaude
-// (only when true) and answer (only when the user answered).
+// (only when true), answer (only when the user answered) and fix (only while git can't read it).
 package struct CIQuestion: StoredValue, Sendable, Equatable {
     // The most names of failed jobs that a question keeps. The first stay.
     package static let maxJobs = 5
@@ -102,10 +117,13 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
     package var answer: String? {
         didSet { answer = answer?.cut(utf16: Question.maxAnswer) }
     }
+    // The finished fix that git couldn't read when Bifrost started, so no card could hold it. Each
+    // poll tries again while the question has no answer.
+    package var fix: CommitID?
 
     package init(
         text: String, head: CommitID, jobs: [String], at: Date, byClaude: Bool,
-        answer: String? = nil
+        answer: String? = nil, fix: CommitID? = nil
     ) {
         self.text = text.cut(utf16: Question.maxText)
         self.head = head
@@ -113,6 +131,7 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
         self.at = at
         self.byClaude = byClaude
         self.answer = answer?.cut(utf16: Question.maxAnswer)
+        self.fix = fix
     }
 
     // A text over its limit, or an answer of the wrong form, refuses the question, as for the
@@ -128,7 +147,8 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
         }
         self.init(
             text: text, head: head, jobs: object.list("jobs", &dropped, \.string), at: at,
-            byClaude: object.flag("byClaude", &dropped), answer: answer?.string)
+            byClaude: object.flag("byClaude", &dropped), answer: answer?.string,
+            fix: object.read("fix", &dropped, \.commitID))
     }
 
     package var stored: JSONValue {
@@ -138,6 +158,7 @@ package struct CIQuestion: StoredValue, Sendable, Equatable {
         if !jobs.isEmpty { fields["jobs"] = .array(jobs.map(JSONValue.string)) }
         if byClaude { fields["byClaude"] = true }
         if let answer { fields["answer"] = .string(answer) }
+        if let fix { fields["fix"] = .string(fix.hex) }
         return .object(fields)
     }
 }

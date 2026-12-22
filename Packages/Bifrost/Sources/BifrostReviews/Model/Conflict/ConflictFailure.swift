@@ -28,6 +28,11 @@ package enum ConflictFailure: Error, Sendable, Equatable {
     case session(RoundFailure)
     // The merge did not go to GitHub, or Bifrost can't tell.
     case push(PushRefusal)
+    // A quit cut off the push of the merge, which is kept for Resolve now (ConflictMark.kept). It
+    // isn't on the branch, so it never got there or somebody took it off again.
+    case notOnBranch
+    // The same, while Bifrost can't look on the branch, so the merge may be there.
+    case maybePushed
 
     // The text for the Event log, or nil.
     package var detail: String? {
@@ -75,6 +80,12 @@ package enum ConflictFailure: Error, Sendable, Equatable {
             return "Bifrost couldn't make the merge. The Event log has the details." + again
         case .session(let failure): return Self.message(failure, again)
         case .push(let refusal): return Self.message(refusal, again)
+        case .notOnBranch:
+            return "This merge isn't on the branch now, and Bifrost can't tell whether it was "
+                + "removed or never got there. Choose Resolve now to push it."
+        case .maybePushed:
+            return "Bifrost couldn't tell whether this merge reached GitHub. Choose Resolve now to "
+                + "check again, and push it if it isn't there."
         }
     }
 
