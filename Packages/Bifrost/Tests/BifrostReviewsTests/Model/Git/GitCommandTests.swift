@@ -42,11 +42,11 @@ private func samples() throws -> [GitCommand] {
         .isAncestor(try commit(), of: try commit(other)),
         .commitsBetween(try commit(), try commit(other)),
         .mergeBase(try commit(), try commit(other)), .onlyHere([try commit()], number: 7),
-        .onlyInClone, .marks, .filtered, .refill, .worktreeRemove(folder),
+        .onlyInClone, .marks, .filtered(lfs: true), .refill, .worktreeRemove(folder),
         .save(id: "7-a", try commit()), .unsave(id: "7-a", try commit()),
-        .savedCommits(id: "7-a"),
+        .savedRefs, .ownRefs(try commit()),
         .published(after: try commit(), number: 7), .place(number: 7, try commit()),
-        .ignored, .keepReflogs(unreachable: true),
+        .ignored, .neverExpire(.reflog),
         .addHeld([".github/workflows/ci.yml"]), .heldRefs(number: 7),
         .updateRef(HeldRef(number: 7, commit: try commit())),
         .deleteRef(HeldRef(number: 7, commit: try commit())), .seenRefs(number: 7),
@@ -98,11 +98,12 @@ private func caseName(_ command: GitCommand) -> String {
     case .worktreeRemove: "worktreeRemove"
     case .save: "save"
     case .unsave: "unsave"
-    case .savedCommits: "savedCommits"
+    case .savedRefs: "savedRefs"
+    case .ownRefs: "ownRefs"
     case .published: "published"
     case .place: "place"
     case .ignored: "ignored"
-    case .keepReflogs: "keepReflogs"
+    case .neverExpire: "neverExpire"
     case .mergeBase: "mergeBase"
     case .addHeld: "addHeld"
     case .updateRef: "updateRef"
@@ -117,7 +118,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 52)
+        #expect(Set(try samples().map(caseName)).count == 53)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -197,7 +198,7 @@ struct GitCommandTests {
         let workTree: Set = [
             "resetHard", "resetIndex", "clean", "checkoutPaths", "status", "add", "addHeld",
             "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter", "hashObject",
-            "ignored",
+            "ignored", "marks", "filtered", "refill",
         ]
         for command in try samples() {
             let name = caseName(command)
@@ -437,8 +438,10 @@ struct GitCommandTests {
                 "--template=", "--", "https://github.com/o/r.git", ".",
             ])
         #expect(
-            GitCommand.keepReflogs(unreachable: true).arguments == [
-                "config", "gc.reflogExpireUnreachable", "never",
+            GitExpiry.allCases.map { GitCommand.neverExpire($0).arguments } == [
+                ["config", "gc.reflogExpire", "never"],
+                ["config", "gc.reflogExpireUnreachable", "never"],
+                ["config", "gc.worktreePruneExpire", "never"],
             ])
         #expect(
             GitCommand.resetHard(try commit()).arguments == [

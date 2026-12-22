@@ -1302,7 +1302,7 @@ lower case:
 | `repos/<owner>/<repo>` | The clone: a partial clone with no checkout and no file contents (`--no-checkout --filter=blob:none`), so it's quick to make and holds none of the repository's settings, hooks or `CLAUDE.md` |
 | `<clone>/.bifrost-worktrees/<number>` | The worktree of one PR, detached at the head that the round looks at, with mode 0700. It's the folder the PR session works in. A review round uses it as it is when it's at the right commit with no change in it, and otherwise makes a new one. A request round keeps it from round to round and moves it to the new head |
 | `saved/<id>` in the Reviews folder | A finished copy with something in it that isn't on GitHub, with its note `saved.json` (see "When a copy is finished") |
-| `<clone>/.bifrost-io/<number>` | The input folder of one PR, with mode 0700. A review round makes it afresh each time. A request round keeps the folder but empties it, and gives each file the round's ID in its name, such as `input-0f8a2c1e5b7d.json` |
+| `<clone>/.bifrost-io/<number>` | The input folder of one PR, with mode 0700. Each round starts with an empty one: Bifrost's own files of the last round go by name, and with anything else in it the folder is saved (see "When a copy is finished"). A request round keeps the folder, and gives each file the round's ID in its name, such as `input-0f8a2c1e5b7d.json` |
 
 A clone first goes to a temporary folder of its own, `<clone>~cloning-<random>`, and only moves into
 place once git has finished, so a stop half way never leaves something that looks like a clone, and
@@ -1401,19 +1401,27 @@ These keep a copy (`CopyLook`). Anything Bifrost can't tell counts as one of the
 | A commit that GitHub lacks | `git rev-list` against every ref that Bifrost fetched |
 | A merge, a rebase or a bisect that isn't finished | A name in git's record of the copy that an idle one doesn't have |
 | A submodule that was checked out, has files in its folder, or is at another commit | The folder, git's record of the copy, and the index against the commit. `git status` shows none of these, and git would delete the files without a word. One that nobody checked out is an empty folder and doesn't count |
-| A file that goes through a git filter other than LFS | The attributes, as such a filter can hide a change |
+| A file that goes through a git filter | The attributes, as a filter can hide a change. LFS files count too where git-lfs is set up, as nobody has tried this with the real one yet |
 | A change you asked the session for that hasn't gone out, or a file it made for you | The input folder. Bifrost's own files in there go by name, and so does the `build` folder that Bifrost makes for a round's builds |
 | A copy that git can't read, or a `.git` in it that isn't Bifrost's | The commands above fail, or the `.git` file has another text |
+| A folder that can't be read, or that keeps changing while Bifrost reads it | The read itself says so. Only a folder that isn't there or that was read to its end counts as empty, here and at Remove all clones |
 
-LFS files need nothing special: git compares them by their content, whether the copy has the file or
-its pointer. The LFS objects of a commit are in the clone and not in the copy, so they stay with it,
-unless you run `git lfs prune` there yourself.
+Without git-lfs on your Mac, an LFS file in a copy is only its pointer, a small text that git
+compares like any other, so such a repository needs nothing special.
 
 A commit that you amended or reset away doesn't need the copy. It gets a ref in the clone, as far as
 the reflog of the copy still knows it, and Settings lists it with its ID when the copy itself has
-gone. So that git doesn't forget one after a month, each of Bifrost's clones has `gc.reflogExpire`
-and `gc.reflogExpireUnreachable` set to `never`. Those settings are only ever written in Bifrost's
-own clones.
+gone. So that git doesn't forget one after a month, each of Bifrost's clones has `gc.reflogExpire`,
+`gc.reflogExpireUnreachable` and `gc.worktreePruneExpire` set to `never`. Those settings are only
+ever written in Bifrost's own clones.
+
+Work is safe before that too, while rounds use the copy. When a round has to take the copy off a
+commit that only this Mac has, that commit gets a ref and a row in Settings first, and the Event log
+names it. If that can't be done, the copy stays at the commit. A held change has a ref already, and
+the commit of an own request that didn't go through stays in the reflog of the copy, with its files
+as changes. A reset that can't clear everything, for example because an ignored file is locked,
+doesn't count as one: the copy is saved and the round gets a new one. A repository that you made in
+the copy yourself is never written over.
 
 `SavedCopies` runs the steps, one copy at a time, and `CopyFiles` moves the folders:
 
@@ -1431,8 +1439,8 @@ For a copy with nothing in it there's a second look, as a file can turn up at an
 
 1. When a program stands in the copy, or has a file or a folder in it open, Bifrost waits, and looks
    again after a later poll. Settings shows the copy until then.
-2. Make its files read-only, and check for open files once more. An edit that starts after this
-   fails in the program that makes it.
+2. Make its files read-only, with the empty folder of a submodule, and check for open files once
+   more. An edit that starts after this fails in the program that makes it.
 3. Look again. With anything in it by now, the files get their mode back and the copy is saved.
 4. Let `git worktree remove` delete it. git refuses when there's a new file, and then it's saved
    too.
@@ -1441,12 +1449,12 @@ A stop at any point loses nothing. The next start of Reviews reads the notes and
 finished, a copy that never left its place just loses its note, and a delete that git had begun
 first gets back what git had deleted, from the copy's own index, and then its second look again. So
 a file that somebody saved in between is found. A note that can't be read keeps its folder, and
-Settings lists it by its ID.
+Settings lists it by its ID. An item with nothing in it at all, not even a note, goes.
 
-Two things can still slip through. A program can make a new file in the moment between the second
-look and git's own check, or one that git ignores or that's in the folder of a submodule until git
-has deleted the copy, when it opened the folder after the check for open files. And that check can't
-see a file that's only mapped into memory, or a program of another user. A git stash isn't part of a
+Two things can still slip through. A program can make a new file that git ignores in the moment
+between the second look and git's delete, or any new file once git has made its own check, when it
+opened the folder after the check for open files. And that check can't see a file that's only mapped
+into memory, or a program of another user. A git stash isn't part of a
 copy. It stays in the clone, and keeps the clone at Remove all clones.
 
 ## PR sessions
@@ -1595,8 +1603,9 @@ A round goes like this:
    fetches its head and its base branch into the clone. A PR that has closed fails the round, and
    so does one whose head moved between the read and the fetch. A pending review of yours on GitHub
    doesn't matter here, as the round never touches it.
-3. **The input folder.** The previous session of the PR is deleted first, so it can never write
-   into the new round's folders. Then the worktree goes to the head, and the input folder gets
+3. **The input folder.** The previous session of the PR stops first, and Bifrost waits for proof of
+   that, so it can never write into the new round's folders. Then the worktree goes to the head, the
+   old session is deleted, and the input folder gets
    `input.json`, `full.diff` (from the merge base to the head), `since.diff` for a re-review,
    `mode.md` (a copy of the review skill's Bifrost mode) and `humanise-rules.md`. `input.json`
    carries a fresh token for the round, which the result file has to give back, so a result
@@ -2776,7 +2785,7 @@ asks whether one of the jobs the round took still fails (`CIRule.need`):
 | One of those jobs still fails, whatever the others do | It goes, or waits, by the rule above |
 | The head passed, even with the old failure still listed, or the PR has a newer commit | Nothing is pushed. The fix is kept as a held change that's out of date from the start, with one line in the Event log and no notification |
 | CI is running again, only another job fails, a job of the same name failed again in a new attempt, there are no checks, or Bifrost can't read them or gets no answer | It waits as a held change you can still apply, and its card says which of these it was |
-| The PR isn't open or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log |
+| The PR isn't open or isn't yours any more, or "Fix failing CI automatically" went off | The fix is dropped, with one line in the Event log. Its commit isn't on GitHub, so Settings lists it under Saved copies, with a second line |
 
 A kept fix counts as one of the chain's two, the same as a pushed one. When only the push finds the
 newer commit on the branch, the fix is kept in the same way. CI can still pass in the moment between

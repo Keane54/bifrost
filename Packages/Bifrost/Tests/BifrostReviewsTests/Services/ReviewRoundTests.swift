@@ -598,13 +598,15 @@ extension ReviewRoundTests.Results {
     }
 
     // The round uses the result that ended the turn. A session that writes another text into
-    // result.json after the end (here at the first read of GitHub) changes nothing.
+    // result.json after the end (here while git gives the diff for the lines) changes nothing.
     @Test func aResultWrittenAfterTheTurnEndChangesNothing() async throws {
-        let f = try await RoundFixture()
+        let runner = StepRunner()
+        let f = try await RoundFixture(runner: runner)
         let round = try await f.review()
         await f.sessionWorks()
         let (file, late) = (f.input + "/result.json", Recorder<Bool>())
-        f.github.onRead = { _ in
+        runner.onCommand { arguments, ended in
+            guard arguments.contains("diff"), !ended else { return }
             late.record((try? Data("{ not json".utf8).write(to: URL(filePath: file))) != nil)
         }
         try await f.endTurn(result: f.result())

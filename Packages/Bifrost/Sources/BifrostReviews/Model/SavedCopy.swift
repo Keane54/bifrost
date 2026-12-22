@@ -26,7 +26,8 @@ package struct CopyReason: Codable, Sendable, Equatable {
         // A submodule that was checked out here, has files in its folder or is at another commit.
         // git status shows none of that, and git's own delete doesn't mind either.
         case submodule
-        // A filter that can hide a change from git status. LFS isn't one: it goes by the content.
+        // A filter that can hide a change from git status. LFS counts as one where git-lfs is set
+        // up.
         case filter
         case unreadable
     }
@@ -157,7 +158,7 @@ package enum CopyTexts {
         case .hidden: return "files that git was told not to check (\(names(reason)))"
         case .unfinished: return "a merge, rebase or other git step that isn't finished"
         case .submodule: return "a submodule that was checked out or changed"
-        case .filter: return "files with a git filter, which can hide changes"
+        case .filter: return "files with a git filter (such as LFS), which can hide changes"
         case .unreadable: return "something that Bifrost couldn't check"
         }
     }
@@ -171,6 +172,13 @@ package enum CopyTexts {
         "Reviews: Bifrost saved its old copy of \(pr.text). It has "
             + "\(why(reasons, hasFolder: hasFolder)). You'll find it in Settings > Reviews, under "
             + "Saved copies."
+    }
+
+    // A round needed the copy at another commit.
+    static func leftBehind(_ pr: PRKey, _ commit: CommitID) -> String {
+        "Reviews: Bifrost moved its copy of \(pr.text) to another commit. The one it was at "
+            + "(\(commit.hex.prefix(8))) isn't on GitHub, so Bifrost kept it. You'll find it in "
+            + "Settings > Reviews, under Saved copies."
     }
 
     static let locked = "it's locked with git worktree lock"

@@ -2511,7 +2511,7 @@ extension RequestRoundTests.Drops {
         // The list of claude has the turn, and the registry has not polled it yet.
         f.deps.lists.active = [f.entry(.busy)]
         #expect(!f.rounds.sessions.requestInUse(f.pr))
-        runner.gate.open()
+        runner.gate.openAll()
         await waitUntil { f.rounds.drops[f.pr] == nil }
         #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
         #expect(f.store.state.prs[f.pr]?.requestSession != nil)
@@ -2962,9 +2962,8 @@ extension RequestRoundTests.Gone {
         #expect(await f.heldRefs().isEmpty)
         #expect(
             f.events.values == [
-                Self.droppedLine(f.pr),
                 "Reviews: GitHub's search hasn't listed \(f.pr.text) for 30 days, so Bifrost "
-                    + "deleted 1 proposal.",
+                    + "deleted 1 proposal."
             ])
         await f.end()
     }
@@ -4571,6 +4570,7 @@ extension RequestRoundTests.Looks {
         let f = try await RequestFixture()
         let round = try await f.poll()
         await f.sessionWorks()
+        f.deps.stopEmptiesTheList()
         try f.write("mine.txt", "mine\n")
         goes(f, "MERGED")
         await leaveOut(f)

@@ -347,7 +347,7 @@ final class ReviewRound {
             since = text
         }
         let folder = try await git { () async throws(RepoError) in
-            try await repos.inputFolder(pr)
+            try await repos.roundFolder(pr)
         }
         let input = ReviewInput(
             context: context, round: token, viewer: viewer, baseSHA: fetched.base,

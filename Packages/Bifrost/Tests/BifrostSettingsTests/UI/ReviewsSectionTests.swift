@@ -238,9 +238,9 @@ struct ReviewsSectionTests {
                 return deleted.values.count == 1 ? "The disk is busy." : nil
             }))
         let section = ReviewsSection(model: p.model)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
         let copy = SavedCopy(
-            id: "7-x", pr: try #require(PRKey(text: "owner-a/repo-a#7")),
-            reasons: [], folder: URL(filePath: "/saved/7-x/repo-a-7"))
+            id: "7-x", pr: pr, reasons: [], folder: URL(filePath: "/saved/7-x/repo-a-7"))
         let asked = Asked()
         p.model.links.confirm = { asked.texts.append($0); return asked.answer }
         #expect(await section.deleteCopy(copy) == false)

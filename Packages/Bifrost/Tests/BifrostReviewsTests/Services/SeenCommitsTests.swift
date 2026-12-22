@@ -139,7 +139,7 @@ struct SeenCommitsTests {
         seen.tidy { $0 == other }
         await seen.idle()
         #expect(await r.refs() == [r.line(old, number: 70)])
-        try await r.f.store.removeAllClones()
+        #expect(try await r.f.store.removeAllClones().isEmpty)
         #expect(!r.f.exists(r.f.clone(r.name)))
         // With no clones there's nothing to keep or to tidy.
         seen.sent(new, r.pr)

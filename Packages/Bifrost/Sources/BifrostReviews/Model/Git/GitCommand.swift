@@ -57,6 +57,15 @@ package struct SeenRef: Sendable, Equatable {
     }
 }
 
+// What git forgets after a while, by the name of its setting.
+package enum GitExpiry: String, CaseIterable, Sendable {
+    // Every commit that a HEAD of the clone was at, and the ones that nothing names any more.
+    case reflog = "gc.reflogExpire"
+    case unreachable = "gc.reflogExpireUnreachable"
+    // The record of a worktree whose folder has gone, with the commits that only it knows.
+    case worktrees = "gc.worktreePruneExpire"
+}
+
 // The target of a push: one commit to one branch of origin.
 package struct GitPush: Sendable, Equatable {
     package let commit: CommitID
@@ -160,14 +169,13 @@ package enum GitCommand: Sendable, Equatable {
     case published(after: CommitID, number: Int)
     // The files of the worktree that git ignores, a folder with only such files as one entry.
     case ignored
-    // Keep every commit that a HEAD of the clone was at for good. Without it, git forgets one that
-    // nothing names any more after 30 or 90 days.
-    case keepReflogs(unreachable: Bool)
+    // Keep for good what git forgets by itself after 30 or 90 days, or three months.
+    case neverExpire(GitExpiry)
     // Each file of the index with its mark, mode, object and stage. A mark that isn't "H" is a file
     // whose edits git status doesn't show, or a conflict.
     case marks
-    // The tracked files that go through a filter other than LFS.
-    case filtered
+    // The tracked files that go through a filter, with or without the ones of LFS.
+    case filtered(lfs: Bool)
     // Write the files of the index that the worktree lacks. One that's there stays as it is, and
     // git then ends with an error.
     case refill
@@ -177,8 +185,10 @@ package enum GitCommand: Sendable, Equatable {
     // Keep a commit that a finished copy of a PR was at, and drop that ref.
     case save(id: String, CommitID)
     case unsave(id: String, CommitID)
-    // The object of each saved ref of a copy, one on each line.
-    case savedCommits(id: String)
+    // Each saved ref of the clone, "<id>/<commit>", one on each line.
+    case savedRefs
+    // The refs of Bifrost's own that are at a commit, one on each line.
+    case ownRefs(CommitID)
     // Remember a commit where Bifrost put the worktree of PR <number>.
     case place(number: Int, CommitID)
     // Point a held ref at its commit. --no-deref writes the ref itself, never a ref that a
@@ -302,19 +312,22 @@ package enum GitCommand: Sendable, Equatable {
                 "ls-files", "--others", "--ignored", "--exclude-standard", "--directory",
                 "--no-empty-directory", "-z",
             ]
-        case .keepReflogs(let unreachable):
-            ["config", unreachable ? "gc.reflogExpireUnreachable" : "gc.reflogExpire", "never"]
+        case .neverExpire(let expiry): ["config", expiry.rawValue, "never"]
         case .marks: ["ls-files", "-v", "--stage", "-z"]
         // Everything but the files with no filter attribute, and the ones of LFS.
-        case .filtered:
-            ["ls-files", "-z", "--", ":(exclude,attr:!filter)", ":(exclude,attr:filter=lfs)"]
+        case .filtered(let lfs):
+            ["ls-files", "-z", "--", ":(exclude,attr:!filter)"]
+                + (lfs ? [] : [":(exclude,attr:filter=lfs)"])
         case .refill: ["checkout-index", "--all", "--index", "--quiet"]
         case .worktreeRemove(let folder): ["worktree", "remove", "--", folder.plainPath]
         case .save(let id, let commit):
-            ["update-ref", "--no-deref", Self.savedRefs(id) + commit.hex, commit.hex]
+            ["update-ref", "--no-deref", Self.savedRef(id, commit), commit.hex]
         case .unsave(let id, let commit):
-            ["update-ref", "--no-deref", "-d", Self.savedRefs(id) + commit.hex, commit.hex]
-        case .savedCommits(let id): ["for-each-ref", "--format=%(objectname)", Self.savedRefs(id)]
+            ["update-ref", "--no-deref", "-d", Self.savedRef(id, commit), commit.hex]
+        case .savedRefs:
+            ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/bifrost/saved/"]
+        case .ownRefs(let commit):
+            ["for-each-ref", "--format=%(refname)", "--points-at=" + commit.hex, "refs/bifrost/"]
         case .place(let number, let commit):
             [
                 "update-ref", "--no-deref", "refs/bifrost/placed/\(number)/\(commit.hex)",
@@ -337,7 +350,9 @@ package enum GitCommand: Sendable, Equatable {
         "--glob=refs/bifrost/remote/*",
     ]
 
-    private static func savedRefs(_ id: String) -> String { "refs/bifrost/saved/\(id)/" }
+    private static func savedRef(_ id: String, _ commit: CommitID) -> String {
+        "refs/bifrost/saved/\(id)/\(commit.hex)"
+    }
 
     // True for the commands that read or change the files of a work tree. They run only in a
     // worktree (GitPlace.worktree).

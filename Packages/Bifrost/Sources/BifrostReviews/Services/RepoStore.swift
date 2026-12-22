@@ -25,10 +25,11 @@
 //   so git gives the admin folder of the new one the name that GitPlace.adminFolder pins.
 // - The file work runs on the blocking executor, because a slow disk can hold it.
 // - The one session of a PR keeps its working folders from round to round
-//   (docs/behaviour/reviews.md, "PR sessions"): roundFolder keeps the input folder and removes
-//   each item in it, and placeWorktree keeps the worktree and moves it to the new head. A kept
-//   worktree must be clean at the head after its reset, else placeWorktree makes it again and
-//   logs it. inputFolder and prepareWorktree make the folders again at each round.
+//   (docs/behaviour/reviews.md, "PR sessions"): placeWorktree keeps the worktree and moves it to
+//   the new head. A kept worktree must be clean at the head after its reset, else placeWorktree
+//   makes it again and logs it.
+// - Nothing that a round clears away is lost: roundFolder saves a file that isn't Bifrost's, and a
+//   reset first gives a ref to a commit that only this Mac has.
 // - The safety net of the worktree (docs/behaviour/reviews.md, "Your own requests"): at the end
 //   of the turn of a round, markLeftovers keeps each change of the worktree with the stamp of its
 //   file, and a reset keeps what stays after it. unknownChanges gives each change that is not in
@@ -128,7 +129,7 @@ package final class RepoStore {
     private let cloneAddress: @Sendable (RepoName) -> URL
     private let timeline: Timeline
     private let log: any ReviewsLog
-    private let folders: RepoFolders
+    let folders: RepoFolders
     // The one worker of the clones and the removals.
     private let work = SerialWork()
     // The callers that wait for the clone of each repository that runs now or waits for its
@@ -150,28 +151,32 @@ package final class RepoStore {
     private var known: [PRKey: [String: PathStamp]] = [:]
     // The finished copies.
     package let saved: SavedCopies
-    // The clones that keep each commit a HEAD was at (GitCommand.keepReflogs). An earlier Bifrost
-    // made clones without it, so each clone gets it once in each run.
-    private var keepsReflogs: Set<RepoName> = []
+    // The clones in which git forgets nothing by itself (GitExpiry). An earlier Bifrost made clones
+    // without those settings, so each clone gets them once in each run.
+    private var keepsForGood: Set<RepoName> = []
 
     private static let logger = Logger(bifrost: "reviews")
 
     // cloneAddress gives the source of a clone: in the app, https://github.com/<owner>/<repo>.git.
     // A test gives a local bare repository. clock runs the wait after a failed clone.
-    // diskChanged runs after each change of a copy's folders, so a test can stop there.
+    // diskChanged runs after each change of a copy's folders, so a test can stop there. list reads
+    // a folder, so a test can make a read fail.
     package init(
         layout: ReviewsLayout, git: RepoGit, cloneAddress: @escaping @Sendable (RepoName) -> URL,
         clock: any Clock<Duration>, log: any ReviewsLog,
-        diskChanged: @escaping @Sendable () -> Void = {}
+        diskChanged: @escaping @Sendable () -> Void = {},
+        list: FolderRead? = nil
     ) {
         self.layout = layout
         self.git = git
         self.cloneAddress = cloneAddress
         timeline = Timeline(clock)
         self.log = log
-        folders = RepoFolders(
+        var folders = RepoFolders(
             root: layout.reposRoot.plainPath, saved: layout.savedRoot.plainPath,
             changed: diskChanged)
+        if let list { folders.list = list }
+        self.folders = folders
         saved = SavedCopies(layout: layout, git: git, folders: folders)
     }
 
@@ -222,7 +227,7 @@ package final class RepoStore {
             return result
         }
         record(repo, result)
-        if case .success = result { await keepReflogs(repo) }
+        if case .success = result { await keepForGood(repo) }
         for waiter in cloneWaiters.removeValue(forKey: repo) ?? [] {
             waiter.resume(returning: result)
         }
@@ -240,18 +245,18 @@ package final class RepoStore {
         return await saved.clearCopies(of: repo, busy: [])
     }
 
-    // Without the setting git forgets an amended commit after a month, so a round goes on when it
-    // can't be saved.
-    private func keepReflogs(_ repo: RepoName) async {
-        guard !keepsReflogs.contains(repo) else { return }
-        for unreachable in [false, true] {
-            let result = await git.run(.keepReflogs(unreachable: unreachable), in: .clone(repo))
+    // Without these settings git forgets an amended commit after a month, and the commits of a copy
+    // that you deleted yourself after three. A round goes on when they can't be saved.
+    private func keepForGood(_ repo: RepoName) async {
+        guard !keepsForGood.contains(repo) else { return }
+        for expiry in GitExpiry.allCases {
+            let result = await git.run(.neverExpire(expiry), in: .clone(repo))
             guard result.succeeded else {
                 Self.logger.error("\(Self.reason(result), privacy: .private)")
                 return
             }
         }
-        keepsReflogs.insert(repo)
+        keepsForGood.insert(repo)
     }
 
     // Stop each clone that runs or waits, and the delete of a finished copy. The call ends when
@@ -276,16 +281,23 @@ package final class RepoStore {
         let (folders, saved) = (folders, saved)
         heads = [:]
         failures = [:]
-        keepsReflogs = []
+        keepsForGood = []
         let removal = await work.run { () -> Result<[RepoName], FileError> in
-            var kept: [RepoName] = []
-            for repo in await BlockingExecutor.run({ folders.clones() })
-            where await !saved.clearClone(repo, busy: busy) {
-                kept.append(repo)
+            let clones = await BlockingExecutor.run { () -> Result<[RepoName], FileError> in
+                Result { () throws(FileError) in try folders.clones() }
             }
-            let keeping = Set(kept.map(\.key))
+            guard case .success(let all) = clones else { return clones }
+            var (kept, cleared): ([RepoName], Set<String>) = ([], [])
+            for repo in all {
+                if await saved.clearClone(repo, busy: busy) {
+                    cleared.insert(repo.key)
+                } else {
+                    kept.append(repo)
+                }
+            }
+            let gone = cleared
             let removed = await BlockingExecutor.run { () -> Result<Void, FileError> in
-                Result { () throws(FileError) in try folders.removeAll(keeping: keeping) }
+                Result { () throws(FileError) in try folders.removeClones(gone) }
             }
             return removed.map { kept }
         }
@@ -374,27 +386,20 @@ package final class RepoStore {
         return parsed.succeeded && CommitID(parsed.stdout.trimmed()) == head
     }
 
-    // The input folder of the PR, new and empty, with mode 0700.
-    package func inputFolder(_ pr: PRKey) async throws(RepoError) -> URL {
+    // The round folder of the PR: its input folder for a new round, empty and with mode 0700. The
+    // files of an earlier round go by name, with its build folder (ReviewsLayout.buildFolder),
+    // which Bifrost 2.1 wants to keep. Anything else in there can be a file that somebody asked the
+    // session for, so the folder then goes to the saved copies and a new one takes its place.
+    package func roundFolder(_ pr: PRKey) async throws(RepoError) -> URL {
+        if case .stays(let why) = await saved.setInputAside(pr) {
+            throw .git(Self.prepareFailed + "the files of the last round are still there, \(why).")
+        }
         let folder = layout.inputFolder(pr.repo, number: pr.number)
         let (path, folders) = (folder.plainPath, folders)
         try await files { () throws(FileError) in
-            try folders.remove(path)
             try folders.makeFolder(path)
             try folders.setPrivate(path)
         }
-        return folder
-    }
-
-    // The round folder of the PR: its input folder, with mode 0700. The folder itself stays, and
-    // each item in it goes, so no file of an earlier round stays. A link in it goes, not the item
-    // that it names. A missing folder, or another item at its place, becomes a new folder. The
-    // build folder of the last round goes too (ReviewsLayout.buildFolder). Bifrost 2.1 wants to
-    // keep it.
-    package func roundFolder(_ pr: PRKey) async throws(RepoError) -> URL {
-        let folder = layout.inputFolder(pr.repo, number: pr.number)
-        let (path, folders) = (folder.plainPath, folders)
-        try await files { () throws(FileError) in try folders.emptyFolder(path) }
         return folder
     }
 
@@ -432,11 +437,21 @@ package final class RepoStore {
         let entries: [Substring] = status.stdout.split(separator: "\0").filter { $0.count > 3 }
         let removed = head == nil ? entries.filter { $0.hasPrefix("??") } : entries
         let changes = status.succeeded ? removed.count : 0
+        // git doesn't look into a .git folder, so it may be a repository of somebody's own, and a
+        // commit that only this copy has needs its ref first. Without both, nothing changes.
+        let hasOwnGit = await BlockingExecutor.run { folders.isFolder(worktree + "/.git") }
+        if hasOwnGit { return (0, false) }
+        if let head, await !saved.keepHead(pr, movingTo: head) { return (0, false) }
         var didReset = false
         if let head { didReset = await git.run(.resetHard(head), in: .worktree(pr)).succeeded }
         // The clean runs only after a reset that worked, or when no head gives a reset. After a
-        // failed reset (a lock file), the files of the person stay as they are.
-        if head == nil || didReset { _ = await git.run(.clean, in: .worktree(pr)) }
+        // failed reset (a lock file), the files of the person stay as they are. A file that the
+        // clean couldn't delete, such as a locked one, is still there for the next round to read,
+        // so that's no reset either.
+        if head == nil || didReset {
+            let cleaned = await git.run(.clean, in: .worktree(pr)).succeeded
+            didReset = didReset && cleaned
+        }
         let admin = GitPlace.adminFolder(pr, layout)
         _ = try? await files { () throws(FileError) in
             try folders.writeGitFile(worktree: worktree, admin: admin)
@@ -695,7 +710,9 @@ package final class RepoStore {
 
     // A commit of an own request that did not reach GitHub: HEAD and the index of the worktree go
     // back to the head, and the files stay, so the change of the user is in the worktree as
-    // changes again. A worktree at the head stays as it is.
+    // changes again. A worktree at the head stays as it is. The commit gets no ref here, as an own
+    // request tries again and makes a new one each time: the reflog of the copy keeps it, and it
+    // gets its ref when the copy goes (CopyLook).
     // The result is false when git could not move it.
     @discardableResult
     package func uncommit(_ pr: PRKey, to head: CommitID) async -> Bool {
@@ -963,6 +980,9 @@ package final class RepoStore {
 
 // MARK: - The file calls
 
+// The names in a folder. nil when it changed during the read, and an error when it can't be read.
+package typealias FolderRead = @Sendable (String) throws(FileError) -> [String]?
+
 // The file calls of the repo store on the folders below the repos folder. Each call runs on the
 // thread of the caller, so the store runs them on the blocking executor.
 struct RepoFolders: Sendable {
@@ -972,6 +992,8 @@ struct RepoFolders: Sendable {
     // Runs after each change of the disk. A test copies the disk there, to see what a stop at that
     // moment leaves.
     var changed: @Sendable () -> Void = {}
+    // One read of a folder (read). A test makes it fail.
+    var list: FolderRead = RepoFolders.read
 
     static let notOwned = FileError.other(
         "That folder isn't in Bifrost's reviews folder, so Bifrost left it alone.")
@@ -989,7 +1011,7 @@ struct RepoFolders: Sendable {
     // True when the system says that nothing is at the path. A path it can't look at isn't absent.
     static func isAbsent(_ path: String) -> Bool {
         var info = stat()
-        return lstat(path, &info) != 0 && errno == ENOENT
+        return lstat(path, &info) != 0 && [ENOENT, ENOTDIR].contains(errno)
     }
 
     // True when a link is at the path.
@@ -998,11 +1020,9 @@ struct RepoFolders: Sendable {
         return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
     }
 
-    // True when an item is at the path. A link counts as an item, also when its target is gone.
-    func exists(_ path: String) -> Bool {
-        var info = stat()
-        return lstat(path, &info) == 0
-    }
+    // True when an item is at the path, or may be. A link counts as an item, also when its target
+    // is gone.
+    func exists(_ path: String) -> Bool { !Self.isAbsent(path) }
 
     // True when the path is below one of the two folders, before and after each link above its last
     // part resolves.
@@ -1020,8 +1040,7 @@ struct RepoFolders: Sendable {
     // missing item is no failure.
     func remove(_ path: String) throws(FileError) {
         guard isOwned(path) else { throw Self.notOwned }
-        var info = stat()
-        guard lstat(path, &info) == 0 else { return }
+        guard exists(path) else { return }
         do {
             try FileManager.default.removeItem(atPath: path)
         } catch {
@@ -1059,26 +1078,6 @@ struct RepoFolders: Sendable {
             throw FileError(error, call: .createFolder, path: path)
         }
         changed()
-    }
-
-    // Keep the folder and remove each item in it, then give it mode 0700. A link in it goes, not
-    // the item that it names. When the item at the path is not a folder (a link or a file), it
-    // goes, and a new folder takes its place. A missing folder is made.
-    func emptyFolder(_ path: String) throws(FileError) {
-        if !isFolder(path) {
-            try remove(path)
-            try makeFolder(path)
-        }
-        let names: [String]
-        do {
-            names = try FileManager.default.contentsOfDirectory(atPath: path)
-        } catch {
-            throw FileError(error, call: .read, path: path)
-        }
-        // Each removal checks again that its path is below the repos folder, after each link
-        // above it resolves.
-        for name in names { try remove(path + "/" + name) }
-        try setPrivate(path)
     }
 
     // Give the folder mode 0700.
@@ -1143,33 +1142,35 @@ struct RepoFolders: Sendable {
 
     // The repositories with a folder in the repos folder, whether or not git is in it. A link isn't
     // one of Bifrost's clones.
-    func clones() -> [RepoName] {
+    func clones() throws(FileError) -> [RepoName] {
         guard isFolder(root) else { return [] }
-        return names(in: root).filter { isFolder(root + "/" + $0) }.flatMap { owner in
-            names(in: root + "/" + owner).compactMap { name in
-                isFolder(root + "/" + owner + "/" + name)
-                    ? RepoName(owner: owner, name: name) : nil
+        var found: [RepoName] = []
+        for owner in try names(in: root) where isFolder(root + "/" + owner) {
+            for name in try names(in: root + "/" + owner)
+            where isFolder(root + "/" + owner + "/" + name) {
+                if let repo = RepoName(owner: owner, name: name) { found.append(repo) }
             }
         }
+        return found
     }
 
-    // Remove each clone but these (RepoName.key), and what a clone or a removal that stopped left.
-    // A link goes, never what it names. Anything else in the repos folder isn't Bifrost's, so it
-    // stays. A repos folder that is missing or is a link gives nothing to remove.
-    func removeAll(keeping kept: Set<String>) throws(FileError) {
+    // Remove these clones (RepoName.key), and what a clone or a removal that stopped left. A link
+    // goes, never what it names. Anything else in the repos folder stays, so a clone that nobody
+    // looked at does too. A repos folder that is missing or is a link gives nothing to remove.
+    func removeClones(_ cleared: Set<String>) throws(FileError) {
         guard isFolder(root) else { return }
-        for owner in names(in: root) {
+        for owner in try names(in: root) {
             let folder = root + "/" + owner
             if isLeftover(folder) {
                 try remove(folder)
                 continue
             }
             guard isFolder(folder) else { continue }
-            for name in names(in: folder) where !kept.contains(owner + "/" + name) {
+            for name in try names(in: folder) {
                 let clone = folder + "/" + name
                 if isLeftover(clone) {
                     try remove(clone)
-                } else if isFolder(clone), RepoName(owner: owner, name: name) != nil {
+                } else if cleared.contains(owner + "/" + name) {
                     try remove(clone + Self.deleting)
                     try rename(clone, to: clone + Self.deleting)
                     try remove(clone + Self.deleting)

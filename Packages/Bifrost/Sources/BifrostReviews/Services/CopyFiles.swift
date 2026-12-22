@@ -69,12 +69,12 @@ struct CopyFiles: Sendable {
         return note
     }
 
-    // The items, oldest first. A name with a dot first is the Finder's.
-    func ids() -> [String] {
-        folders.names(in: root).filter { !$0.hasPrefix(".") && folders.isFolder(item($0)) }
+    // The items. A name with a dot first is the Finder's.
+    func ids() throws(FileError) -> [String] {
+        try folders.names(in: root).filter { !$0.hasPrefix(".") && folders.isFolder(item($0)) }
     }
 
-    func notes() -> [CopyNote] { ids().compactMap(read) }
+    func notes() throws(FileError) -> [CopyNote] { try ids().compactMap(read) }
 
     // MARK: - What's in a place
 
@@ -98,10 +98,12 @@ struct CopyFiles: Sendable {
         return folders.exists(lock) && folders.text(lock)?.trimmed() != "initializing"
     }
 
-    // The items in the input folder of the PR that aren't Bifrost's or a round's own.
-    func ownInput(_ pr: PRKey) -> [String] {
+    // The items in the input folder of the PR that aren't Bifrost's or a round's own. nil when
+    // Bifrost can't tell, which counts as something of yours: a folder it can't read, or a link or
+    // a file in its place.
+    func ownInput(_ pr: PRKey) -> [String]? {
         let place = placeInput(pr)
-        return folders.names(in: place).filter { !isBifrosts($0, in: place) }
+        return try? folders.names(in: place).filter { !isBifrosts($0, in: place) }
     }
 
     // A round's files by name, and the build folder that Bifrost gave its Swift builds. A link with
@@ -147,7 +149,10 @@ struct CopyFiles: Sendable {
             try folders.rename(place, to: input(note.id), exclusive: true)
             return
         }
-        for name in folders.names(in: place) where isBifrosts(name, in: place) {
+        // It's Bifrost's own folder, so Bifrost may open it up again. When it still can't be read,
+        // it stays whole.
+        chmod(place, 0o700)
+        for name in (try? folders.names(in: place)) ?? [] where isBifrosts(name, in: place) {
             try folders.remove(place + "/" + name)
         }
         // rmdir refuses a folder with anything in it, and that one is worth keeping.
@@ -171,8 +176,26 @@ struct CopyFiles: Sendable {
         [copy(note), input(note.id)].first(where: folders.exists)
     }
 
+    // Nothing but the note is in the item. Only a folder that could be read is empty.
     func isEmpty(_ id: String) -> Bool {
-        folders.names(in: item(id)).allSatisfy { $0 == "saved.json" || $0 == ".DS_Store" }
+        guard let names = try? folders.names(in: item(id)) else { return false }
+        return names.allSatisfy { $0 == "saved.json" || Self.isLeftover($0) }
+    }
+
+    // Not even a note is in the item: Bifrost stopped, or the disk was full, right after it made
+    // the folder, and nothing had moved yet.
+    func isUnused(_ id: String) -> Bool {
+        guard let names = try? folders.names(in: item(id)) else { return false }
+        return names.allSatisfy(Self.isLeftover)
+    }
+
+    // The Finder's file, and half a note.
+    private static func isLeftover(_ name: String) -> Bool {
+        name == ".DS_Store" || name.hasPrefix("saved.json.") && name.hasSuffix(".tmp")
+    }
+
+    func removeUnused() throws(FileError) {
+        for id in try ids() where isUnused(id) { try folders.remove(item(id)) }
     }
 
     // MARK: - Before the delete
@@ -180,7 +203,8 @@ struct CopyFiles: Sendable {
     // Take away or give back the owner's right to write each file of the copy. A program that opens
     // a file by its number while git deletes the folder can't change it then, so its edit fails
     // where somebody sees it. A file with another name elsewhere on the disk stays as it is: its
-    // text outlives the copy, and the mode belongs to both names.
+    // text outlives the copy, and the mode belongs to both names. An empty folder gets the same, as
+    // git deletes what lands in the one of a submodule without a word.
     func setWritable(_ writable: Bool, _ note: CopyNote) throws(FileError) {
         let folder = copy(note)
         guard folders.isOwned(folder) else { throw RepoFolders.notOwned }
@@ -197,8 +221,23 @@ struct CopyFiles: Sendable {
         for case let file as URL in walk {
             let path = file.path(percentEncoded: false)
             var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1
-            else { continue }
+            guard lstat(path, &info) == 0 else {
+                if errno != ENOENT {
+                    unread = .system(.read, path: path, code: errno)
+                }
+                continue
+            }
+            switch info.st_mode & S_IFMT {
+            case S_IFREG where info.st_nlink == 1: break
+            case S_IFDIR:
+                do throws(FileError) {
+                    guard try folders.names(in: path).isEmpty else { continue }
+                } catch {
+                    unread = error
+                    continue
+                }
+            default: continue
+            }
             let mode = writable ? info.st_mode | S_IWUSR : info.st_mode & ~S_IWUSR
             guard mode != info.st_mode else { continue }
             guard fchmodat(AT_FDCWD, path, mode & 0o7777, AT_SYMLINK_NOFOLLOW) == 0
@@ -212,9 +251,48 @@ struct CopyFiles: Sendable {
 }
 
 extension RepoFolders {
-    // The names in the folder, sorted. A missing folder has none.
-    func names(in path: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted()
+    // The names in the folder, sorted. A missing folder has none, and that's the only thing that
+    // looks like an empty one. A folder that can't be read, isn't one (a link too), or keeps
+    // changing throws, as something may be deleted because there's nothing in it.
+    func names(in path: String) throws(FileError) -> [String] {
+        for _ in 0..<3 {
+            if let names = try list(path) { return names.sorted() }
+        }
+        throw .other("The folder at \(path) keeps changing, so Bifrost can't tell what's in it.")
+    }
+
+    // One read of the folder: every name in it, or nil when it changed in the meantime.
+    static func read(_ path: String) throws(FileError) -> [String]? {
+        func fail(_ code: Int32 = errno) -> FileError { .system(.read, path: path, code: code) }
+        let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            let error = fail()
+            if isAbsent(path) { return [] }
+            throw error
+        }
+        guard let folder = fdopendir(descriptor) else {
+            let error = fail()
+            close(descriptor)
+            throw error
+        }
+        defer { closedir(folder) }
+        var (before, after) = (stat(), stat())
+        guard fstat(descriptor, &before) == 0 else { throw fail() }
+        var names: [String] = []
+        while true {
+            // readdir gives nil at the end and for an error, and only errno tells them apart.
+            errno = 0
+            guard let entry = readdir(folder) else { break }
+            let name = withUnsafeBytes(of: &entry.pointee.d_name) {
+                String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        guard errno == 0, fstat(descriptor, &after) == 0 else { throw fail() }
+        let same =
+            before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec
+            && before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
+        return same ? names : nil
     }
 
     // The text of a small regular file, or nil.

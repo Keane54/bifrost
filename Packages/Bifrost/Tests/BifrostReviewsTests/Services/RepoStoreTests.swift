@@ -32,10 +32,11 @@ struct RepoFixture {
 
     // runner: the runner of git, for a test that counts the runs. holding: git holds each clone
     // until the SIGKILL of a stop (HoldingGit), with a runner on a manual clock. diskChanged runs
-    // after each change of a copy's folders.
+    // after each change of a copy's folders, and list reads a folder.
     init(
         runner: any CommandRunner = ProcessRunner(), holding: Bool = false,
-        diskChanged: @escaping @Sendable () -> Void = {}
+        diskChanged: @escaping @Sendable () -> Void = {},
+        list: FolderRead? = nil
     ) throws {
         folder = try TemporaryFolder()
         self.holding = holding ? try HoldingGit(in: folder) : nil
@@ -56,7 +57,7 @@ struct RepoFixture {
         address = { URL(filePath: "\(sources)/\($0.key).git", directoryHint: .isDirectory) }
         store = RepoStore(
             layout: layout, git: git, cloneAddress: address, clock: clock, log: log,
-            diskChanged: diskChanged)
+            diskChanged: diskChanged, list: list)
         store.saved.eventLine = { [events] in events.record($0) }
     }
 
@@ -532,11 +533,11 @@ extension RepoStoreTests.Folders {
         try await f.store.ensureClone(name)
         let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
         let worktree = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
-        let input = try await f.store.inputFolder(pr).path(percentEncoded: false)
+        let input = try await f.store.roundFolder(pr).path(percentEncoded: false)
         #expect(input.hasSuffix("/repos/owner-a/repo-a/.bifrost-io/7/"))
         #expect(f.mode(input) == 0o700)
         try "{}".write(toFile: input + "result.json", atomically: false, encoding: .utf8)
-        #expect(try await f.store.inputFolder(pr).path(percentEncoded: false) == input)
+        #expect(try await f.store.roundFolder(pr).path(percentEncoded: false) == input)
         #expect(try FileManager.default.contentsOfDirectory(atPath: input).isEmpty)
         try "{}".write(toFile: input + "input.json", atomically: false, encoding: .utf8)
         // The fetch of a PR leaves this ref, and a copy counts as clean only with it.
@@ -552,10 +553,10 @@ extension RepoStoreTests.Folders {
         #expect(await f.store.saved.list().isEmpty)
     }
 
-    // The round folder of a PR is made with mode 0700 and stays from round to round: each call
-    // keeps the folder itself and removes each item in it, also a hidden file and a folder. So
-    // the result of the last round is gone at the start of the next round.
-    @Test func theRoundFolderStaysAndLosesTheFilesOfTheLastRound() async throws {
+    // The round folder of a PR has mode 0700 and is empty at the start of each round. Bifrost's own
+    // files go, with the build folder, and anything else in there is saved, as it can be a file
+    // that you asked the session for.
+    @Test func theRoundFolderLosesTheFilesOfTheLastRoundAndSavesYours() async throws {
         let f = try RepoFixture()
         defer { f.folder.remove() }
         let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
@@ -566,22 +567,30 @@ extension RepoStoreTests.Folders {
         #expect(try FileManager.default.contentsOfDirectory(atPath: path).isEmpty)
         let last = RoundFiles(folder: folder, token: "0f8a2c1e-5b7d-4c3a-9e21-6d4b8f0a1c2e")
         try "{}".write(to: last.result, atomically: false, encoding: .utf8)
-        try "x".write(toFile: path + ".hidden", atomically: false, encoding: .utf8)
         try FileManager.default.createDirectory(
-            atPath: path + "logs", withIntermediateDirectories: true)
-        try "x".write(toFile: path + "logs/log.txt", atomically: false, encoding: .utf8)
+            atPath: path + "build/debug", withIntermediateDirectories: true)
+        try "x".write(toFile: path + "build/debug/a.o", atomically: false, encoding: .utf8)
         #expect(await f.store.readResult(at: last.result, limit: 10) == .data(Data("{}".utf8)))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
-        let inode = f.inode(path)
         #expect(try await f.store.roundFolder(pr) == folder)
-        #expect(f.inode(path) == inode)
+        #expect(await f.store.saved.list().isEmpty)
         #expect(f.mode(path) == 0o700)
         #expect(try FileManager.default.contentsOfDirectory(atPath: path).isEmpty)
         #expect(await f.store.readResult(at: last.result, limit: 10) == .missing)
+        try "{}".write(to: last.result, atomically: false, encoding: .utf8)
+        try "mine".write(toFile: path + "notes.md", atomically: false, encoding: .utf8)
+        #expect(try await f.store.roundFolder(pr) == folder)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: path).isEmpty)
+        #expect(f.mode(path) == 0o700)
+        let saved = await f.store.saved.list()
+        #expect(saved.map(\.reasons) == [[CopyReason(.input, ["notes.md"])]])
+        let kept = try #require(saved.first?.folder?.plainPath)
+        #expect(try String(contentsOfFile: kept + "/notes.md", encoding: .utf8) == "mine")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: kept) == ["notes.md"])
     }
 
-    // A link in the round folder goes, not the file or the folder that it names. A link at the
-    // place of the round folder goes too, and a new folder takes its place.
+    // A link in the round folder goes or is saved as a link, and so does one at the place of the
+    // round folder. What it names stays as it is, and a new folder takes the place.
     @Test func aLinkInTheRoundFolderGoesAsALink() async throws {
         let f = try RepoFixture()
         defer { f.folder.remove() }
@@ -598,6 +607,7 @@ extension RepoStoreTests.Folders {
         _ = try await f.store.roundFolder(pr)
         #expect(try FileManager.default.contentsOfDirectory(atPath: path).isEmpty)
         #expect(f.exists(outside + "/keep.txt"))
+        #expect(await f.store.saved.list().map(\.reasons) == [[CopyReason(.input, ["dir"])]])
         // A link at the place of the round folder.
         let plain = String(path.dropLast())
         try FileManager.default.removeItem(atPath: plain)
@@ -608,6 +618,7 @@ extension RepoStoreTests.Folders {
         #expect(try FileManager.default.contentsOfDirectory(atPath: plain).isEmpty)
         #expect(f.exists(outside + "/keep.txt"))
         #expect(f.mode(outside) == outsideMode)
+        #expect(await f.store.saved.list().count == 2)
     }
 }
 

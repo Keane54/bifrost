@@ -1752,8 +1752,8 @@ extension CIRoundTests.Writes {
         await f.end()
     }
 
-    // The PR closed and the fix never reached its branch: the fix is dropped, with one line in the
-    // Event log. A branch that's gone from GitHub by then ends it the same way.
+    // The PR closed and the fix never reached its branch: the fix is dropped, with a line in the
+    // Event log, and its commit is saved. A branch that's gone by then ends it the same way.
     @Test(arguments: [false, true])
     func aPostingFixOfAClosedPRIsDropped(_ branchGone: Bool) async throws {
         let f = try await CIFixture()
@@ -1767,7 +1767,10 @@ extension CIRoundTests.Writes {
         await f.restart()
         await ended(f.rounds.queue.task(of: f.pr))
         let why: CIDropped = branchGone ? .branchGone : .closed
-        #expect(f.events.values == [why.eventLine(for: f.pr)])
+        // The fix is off GitHub for good, so it's among the saved commits.
+        #expect(f.events.values.first == why.eventLine(for: f.pr) && f.events.values.count == 2)
+        let kept = await f.repos.store.saved.list()
+        #expect(kept.map { $0.reasons.map(\.kind) } == [[.earlierCommits]])
         #expect(f.held == nil && f.mark?.fixes == 1 && f.mark?.question == nil)
         #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
         #expect(await f.worktreeHead() == f.head)
@@ -2472,8 +2475,8 @@ extension CIRoundTests.Held {
         await f.end()
     }
 
-    // A PR that closed, or a setting you turned off, drops the fix as it always has, and now one
-    // line in the Event log says so.
+    // A PR that closed, or a setting you turned off, drops the fix as it always has, and a line
+    // in the Event log says so. Its commit is saved.
     @Test(arguments: [CIDropped.closed, .turnedOff])
     func aDroppedFixLeavesALine(_ why: CIDropped) async throws {
         let f = try await CIFixture()
@@ -2491,7 +2494,10 @@ extension CIRoundTests.Held {
         await ended(round)
         #expect(try await f.branch() == f.head)
         #expect(f.held == nil && f.mark?.fixes == 0 && f.mark?.question == nil)
-        #expect(f.events.values == [why.eventLine(for: f.pr)])
+        // The fix is off GitHub for good, so it's among the saved commits.
+        #expect(f.events.values.first == why.eventLine(for: f.pr) && f.events.values.count == 2)
+        let kept = await f.repos.store.saved.list()
+        #expect(kept.map { $0.reasons.map(\.kind) } == [[.earlierCommits]])
         #expect(f.store.state.prs[f.pr]?.round == nil && f.notices.values.isEmpty)
         await f.end()
     }
