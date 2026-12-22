@@ -23,13 +23,14 @@ enum SlackFixtures {
     // The exchange's answer: the user's tokens under authed_user, and a bot token at the top level
     // only when asked for.
     static func grant(
-        _ pair: Int = 0, scope: String = scopes, expiresIn: Int = 43_199, bot: String? = nil
+        _ pair: Int = 0, scope: String = scopes, expiresIn: Int = 43_199, bot: String? = nil,
+        team: String = teamID
     ) -> Data {
         let top = bot.map { #""access_token":"\#($0)","token_type":"bot","# } ?? ""
         return Data(
             """
             {"ok":true,"app_id":"A0EXAMPLE1","enterprise":null,"is_enterprise_install":false,\(top)
-            "team":{"id":"\(teamID)","name":"\(teamName)"},
+            "team":{"id":"\(team)","name":"\(teamName)"},
             "authed_user":{"id":"\(userID)","scope":"\(scope)","access_token":"\(access[pair])",
             "token_type":"user","refresh_token":"\(refresh[pair])","expires_in":\(expiresIn)}}
             """.utf8)

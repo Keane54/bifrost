@@ -28,7 +28,7 @@ struct RevocationTests {
         #"{"grants":{"allowed":["notify","read-usage"],"#
         + #""removed":["discuss","llm-jobs","slack-read","open-links"]},"settings":{"#
         + #""llm-jobs":{"dailyCap":50,"model":"opus"},"open-links":{"hosts":["example.com"]},"#
-        + #""slack-read":{"channels":["C0123ABCD"]}}}"#
+        + #""slack-read":{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}}}"#
 
     private func stamps(_ support: URL) -> [String] {
         let folder = GrantStamps(support: support).folder.path(percentEncoded: false)
@@ -487,7 +487,8 @@ struct RevocationTests {
         let folder = try TemporaryFolder()
         let (saves, log) = (FailingSaves(), Recorder<String>())
         let asking = #"{"grants":{"allowed":["notify","slack-read"],"removed":[]},"#
-            + #""channels":["C0123ABCD","C0456EFGH"]}"#
+            + #""settings":{"slack-read":{"workspaces":{"#
+            + #""T0EXAMPLE1":["C0123ABCD","C0456EFGH"]}}}}"#
         let ids = ["dropped", "forgotten", "unticked"]
         try StoreText.writeGrants(
             Dictionary(uniqueKeysWithValues: ids.map { ($0, asking) }), in: folder.url)

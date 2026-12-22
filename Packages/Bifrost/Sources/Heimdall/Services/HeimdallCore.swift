@@ -829,7 +829,7 @@ package final class HeimdallCore {
     // The link to a Slack message, while the module may open it: it holds slack-read, the user
     // chose the channel for it in the workspace that's connected, and that workspace's address,
     // which the link goes to, is Slack's.
-    private func slackLink(channel: String, ts: String, thread: String?, module: ModuleEntry)
+    func slackLink(channel: String, ts: String, thread: String?, module: ModuleEntry)
         -> URL?
     {
         guard record(module.id).grants.has(.slackRead, in: module.manifest),

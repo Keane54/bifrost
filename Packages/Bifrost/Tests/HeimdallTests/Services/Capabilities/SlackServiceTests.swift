@@ -6,11 +6,11 @@ import Testing
 
 @testable import Heimdall
 
-// Slack's own service over a connected account from a test folder and a reader on a fake Slack
-// that runs on the test's clock, with fake tokens, and its samples. The test gives the service
-// the channels each module chose, the modules that hold slack-read and every channel, and writes
-// down each update, loss and Permissive line it hands on. One test runs a whole core. Nothing
-// here reaches Slack or the keychain.
+// Slack's own service over a connected account from a test folder and a reader on a fake Slack that
+// runs on the test's clock, with fake tokens, and its samples. The test gives the service the
+// channels each module chose and the modules that hold slack-read, and writes down each update,
+// loss and Permissive line it hands on. One test runs a whole core. Nothing here reaches Slack or
+// the keychain.
 
 private let channel = SlackFixtures.channel
 private let other = SlackFixtures.otherChannel
@@ -69,7 +69,6 @@ private func connectedAccount(in folder: TemporaryFolder, clock: ManualClock) as
 private final class Given {
     var chosen: [String: [String]] = ["demo": [channel, other]]
     var holders = ["demo"]
-    var every = [channel, other]
     var pickers: [String] = []
     var events: [String] = []
 
@@ -104,14 +103,14 @@ private struct Rig {
         }
         service = SlackService(
             parts: SlackParts(account: account, reader: reader),
-            channels: { given.chosen[$0] ?? [] }, readers: { given.holders },
-            everyChannel: { given.every }, picking: { given.pickers },
+            channels: { given.chosen[$0] ?? [] },
+            access: { given.chosen[$1]?.contains($0) == true ? .inForce : .notChosen },
+            readers: { given.holders }, picking: { given.pickers },
             permissive: { part, module, target in
                 given.events.append("\(module): \(part.line(target))")
             })
-        service.onUpdate = { channels, connection in
-            given.events.append("update \(channels.joined(separator: ",")) \(connection)")
-        }
+        service.onUpdate = { given.events.append("update \($0.joined(separator: ","))") }
+        service.onConnection = { given.events.append("connection \($0 ?? "none")") }
         service.onLost = { permission, modules in
             given.events.append("lost \(permission.rawValue) \(modules.joined(separator: ","))")
         }
@@ -234,14 +233,14 @@ struct SlackServiceTests {
         await reader.stop()
     }
 
-    // The loss comes last, once the reader has forgotten everything and every channel has heard
-    // of the change of connection, and it names every module that holds slack-read. The next
-    // connect only tells the channels again.
+    // The loss comes last, once the reader has forgotten everything and the hub has heard which
+    // workspace went, and it names every module that holds slack-read. The next connect only gives
+    // the hub the workspace that came.
     @Test func theLossComesOnceTheReaderHasLetGo() async throws {
         let rig = try await Rig()
         rig.given.holders = ["alpha", "demo"]
         await rig.account.onDisconnect()
-        let update = "update \(channel),\(other) true"
+        let update = "connection \(SlackFixtures.teamID)"
         #expect(rig.given.events == ["forgetAll", update, "lost slack-read alpha,demo"])
         #expect(!rig.service.isConnected)
         rig.account.onConnect()
@@ -965,8 +964,8 @@ struct SlackServiceTests {
 
     // Slack not connected is slack-not-connected, and the reader isn't asked: in a build with no
     // Slack, once Slack has signed Bifrost out, and from the moment a Disconnect starts, while
-    // the account still says it's connected. A sign-out and a Disconnect each tell the hub every
-    // channel any module reads, and so does the next connect, after which reads work again.
+    // the account still says it's connected. A sign-out and a Disconnect each tell the hub which
+    // workspace went, and the next connect which one came, after which reads work again.
     @Test(.tags(.realProcess)) func aDisconnectedSlackRefusesWithItsCode() async throws {
         try TestSandbox.require()
         let rig = try CoreRig()
@@ -989,8 +988,8 @@ struct SlackServiceTests {
         let signedOut = try await SlackBed(rig, named: "signed-out", accountTokens: true)
         #expect(await signedOut.call("slack.history", history) == notConnected)
         #expect(await waitUntil { isSignedOut(signedOut.account) })
-        #expect(signedOut.updates.values == [[channel]])
-        #expect(signedOut.connections.values == [[channel]])
+        #expect(signedOut.updates.values.isEmpty)
+        #expect(signedOut.connections.values == [SlackFixtures.teamID])
         #expect(await signedOut.call("slack.user", user) == notConnected)
         #expect(signedOut.web.calls.isEmpty)
         await signedOut.stop()
@@ -1002,8 +1001,7 @@ struct SlackServiceTests {
         #expect(await bed.call("slack.history", history) == notConnected)
         #expect(bed.web.calls.isEmpty)
         bed.account.onConnect()
-        #expect(bed.updates.values == [[channel], [channel]])
-        #expect(bed.connections.values == [[channel], [channel]])
+        #expect(bed.connections.values == [SlackFixtures.teamID, SlackFixtures.teamID])
         #expect(stamps(await bed.call("slack.history", history)) == [SlackFixtures.ts(1)])
         await bed.stop()
     }

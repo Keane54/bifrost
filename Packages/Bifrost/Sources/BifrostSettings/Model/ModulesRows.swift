@@ -100,7 +100,7 @@ package enum ModulesRows {
     package static let noChannels = "No channels chosen yet."
     package static let chooseChannels = "Choose channels…"
     // The same line while the module has channels it can't read now: Slack isn't connected, or it's
-    // connected to a workspace the user hasn't chosen any in. Approved on 2026-12-22.
+    // connected to a workspace the user hasn't chosen any in.
     package static let channelsWaiting =
         "The channels you chose come back when you reconnect to their workspace."
     package static let channelsElsewhere =

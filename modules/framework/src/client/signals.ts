@@ -14,8 +14,8 @@ import type { Signals } from './generated/ui.ts'
 // the focus, and again when the window comes back to it. update comes as {slack: [ids]} with the
 // module's channels whose messages Bifrost has read again or whose pending read has ended, as
 // {slack: [ids], chosen: true} with the ones the user has just chosen or unticked, or all of them
-// when slack-read goes off or on, and as {slack: [ids], connection: true} with every one of them
-// when Slack connects or goes.
+// when slack-read goes off or on, and as {slack: [ids], connection: true} when Slack connects or
+// goes, with the ones in that workspace, which can be none.
 export type SignalName = keyof Signals
 /** Hears one of Bifrost's signals. The value is JSON as it came, so check it before you use it. */
 export type SignalListener = (value: Json) => void

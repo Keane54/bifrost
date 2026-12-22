@@ -367,7 +367,7 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   "settings": {
     "llm-jobs": {"dailyCap": 5, "model": null, "suggests": {"dailyCap": 20, "model": "opus"}},
     "open-links": {"hosts": ["example.com"]},
-    "slack-read": {"channels": ["C0123ABCD"]}
+    "slack-read": {"workspaces": {"T0123ABCD": ["C0123ABCD"]}}
   }
   ```
 
@@ -376,8 +376,15 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   `sonnet` or `haiku`, and `null` when you haven't picked, and `dailyCap` is `null` or 1 to 500. For
   `open-links`, `hosts` is `null` until you allow it, and then the hosts you allowed with it, up to
   10, or `[]` for one whose every link asks. A host only counts while the manifest still names it.
-  For `slack-read`, `channels` has the ids of the channels you chose, up to 20, and never a
-  channel's name. The other permissions are only on or off, so they have no entry.
+  For `slack-read`, `workspaces` has the channels you chose in each Slack workspace, up to 20, under
+  its team's id. They're all ids, never a name, and a workspace with none left has no entry. The
+  other permissions are only on or off, so they have no entry.
+- A channel's id only names one within its workspace, so only the list of the workspace Bifrost is
+  connected to counts, and the others wait for theirs (`HeimdallCore.channels(of:)`, which nothing
+  that reads, lists or links to a channel goes round). Unticking a channel in one workspace leaves
+  the same id alone in another. Bifrost Dev builds from before that kept `channels` with no
+  workspace. Nothing says whose those were, so they read as none, they're gone with the record's
+  next save, and you choose again with Choose channels….
 - A permission's settings go wherever the permission goes. They're kept while it's in `allowed` or
   `removed`, so a switch you turn off and on again finds them as they were, and they're dropped once
   it's in neither, as after an update that no longer asks for it. That holds for a permission only a
@@ -400,8 +407,9 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   `hosts` loose at the top of the record. They're read from there when the record has no `settings`,
   and the first change to the record writes only the new shape. A record that has both was last
   changed by one of those builds, which can't see `settings`, so each setting is the narrower of the
-  two: the channels and hosts in both, the lower cap, and the model from `settings`. Going back to
-  one of those builds and changing something there can therefore cost a module its channels, which
+  two: the hosts in both, the lower cap, and the model from `settings`. Loose `channels` have no
+  workspace, so they're none, and beside `settings` they take the ones there with them. Going back
+  to one of those builds and changing something there therefore costs a module its channels, which
   you'd pick again.
 - `dailyCapInAll` is the cap on every module's jobs together that you set in Settings > Modules, 1
   to 1,000, or `null` for the standard 200. `jobsInAll` is `null` until the first job starts, then
@@ -429,24 +437,24 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
 - Any other field of a record this version can't use takes the strict end and never the generous
   one, so it can't cost you what you'd turned off. A daily cap over the range reads as the top of
   it, and one under it or of the wrong type as the bottom, in `suggests` too. A `jobsToday` or
-  `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and
-  `channels` or `hosts` that can't be read are none. An entry in `settings` that isn't an object is
-  read as the strictest there is for its permission, no channels, no hosts or a cap of 1, and when
-  `settings` itself isn't one, so is every permission you've answered about. `null` isn't an object
-  either, so only a missing entry reads as nothing picked. Damage to the whole of `settings` takes
-  the entries of permissions this version doesn't know with it. Their grants stay, and the first
-  save here writes no entry for them, so a later Bifrost finds missing settings there rather than
-  bad ones. That's left as it is, as Bifrost never writes a file like that. The file keeps the
+  `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and `hosts`
+  or a workspace's channels that can't be read are none. An entry in `settings` that isn't an object
+  is read as the strictest there is for its permission, no channels, no hosts or a cap of 1, and
+  when `settings` itself isn't one, so is every permission you've answered about. `null` isn't an
+  object either, so only a missing entry reads as nothing picked. Damage to the whole of `settings`
+  takes the entries of permissions this version doesn't know with it. Their grants stay, and the
+  first save here writes no entry for them, so a later Bifrost finds missing settings there rather
+  than bad ones. That's left as it is, as Bifrost never writes a file like that. The file keeps the
   record as it was until something in it changes, so a later Bifrost with a wider range finds its
   own number again. Only the count is put right straight away: the open saves it as the cap reached
   that day, as with no job able to start nothing else might, and every launch would hold the
   module's jobs back again.
 - A permission id this version doesn't know gives the module nothing here and stays in its list,
-  after the known ones, so what you answered on a later Bifrost still stands once you're back on
-  it. An Allow keeps only the ones the manifest still asks for. An id in both lists counts as
-  removed. A model this version doesn't know reads as
-  not picked, or in `suggests` as the default model, so at worst the next Reload asks again. A
-  channel that isn't a `C` id, a host Heimdall wouldn't take from a manifest, a repeat and anything
+  after the known ones, so what you answered on a later Bifrost still stands once you're back on it.
+  An Allow keeps only the ones the manifest still asks for. An id in both lists counts as removed. A
+  model this version doesn't know reads as not picked, or in `suggests` as the default model, so at
+  worst the next Reload asks again. A workspace that isn't a team's id, a channel whose id Bifrost
+  wouldn't let a module read, a host Heimdall wouldn't take from a manifest, a repeat and anything
   past the caps are dropped, so a hand-edited file can't widen what a module reaches.
 - The count starts again from 0 on a new day, and the list of Discuss sessions keeps the newest
   1,000 ids, which is 500 starts, as each start records its short id and its row id. A file of
