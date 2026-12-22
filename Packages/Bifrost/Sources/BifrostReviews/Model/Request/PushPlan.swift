@@ -54,15 +54,6 @@ package enum PushRefusal: Error, Sendable, Equatable {
     // line of git or of GitHub.
     case unknown(String)
 
-    // The fix did not go, and the other writes of the round can go: the writes that name the fix
-    // drop, and the row asks for Try again.
-    package var keepsOtherWrites: Bool {
-        switch self {
-        case .rewritten, .conflict, .moved: true
-        default: false
-        }
-    }
-
     // The refusal for the reason of a server or of GitHub: workflowScope when the line names the
     // workflow scope (the words "workflow" and "scope", in any case), else refused.
     package static func server(_ line: String) -> PushRefusal {

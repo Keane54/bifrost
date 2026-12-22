@@ -287,6 +287,10 @@ struct MyPRRulesTests {
         #expect(
             try claude(state, pr)
                 == .proposals(proposals: 0, questions: 2, reason: "The push failed."))
+        state.prs[key]?.lastError = nil
+        #expect(
+            try claude(state, pr)
+                == .proposals(proposals: 0, questions: 2, reason: "Your change is still here."))
         state.queue = [QueueEntry(pr: key, kind: .request, at: R.at(-1))]
         #expect(try claude(state, pr) == .queued)
         state.prs[key]?.round = ActiveRound(

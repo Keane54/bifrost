@@ -376,7 +376,8 @@ enum MyPRRules {
         }
         if asks.proposals + asks.questions > 0 {
             return .proposals(
-                proposals: asks.proposals, questions: asks.questions, reason: prState.lastError)
+                proposals: asks.proposals, questions: asks.questions,
+                reason: prState.lastError ?? prState.waiting?.reason)
         }
         if let waiting = prState.waiting {
             switch waiting.kind {

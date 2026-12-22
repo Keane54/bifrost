@@ -1861,7 +1861,8 @@ is at the PR's head on GitHub, for example because you committed and pushed them
 6. **The held changes**, before anything resets the worktree. Each change of a proposal becomes a
    commit of only its paths on the round's head, checked the way a fix is but with the held rule
    (see "What a fix commit can hold"), and kept unpushed in the clone under its own ref
-   (`HeldChanges`). A change with a file that someone edited after the turn isn't all the
+   (`HeldChanges`). A fix that changes a workflow is held the same way, since it never goes without
+   your click. A change with a file that someone edited after the turn isn't all the
    session's, so Bifrost doesn't keep it, and neither does it keep any change when git can't say
    which files those are.
 7. **The outcome**, saved in one go (see below).
@@ -1952,19 +1953,21 @@ couldn't keep a held change, because a path broke the commit rules, a file had s
 or git failed, the items that need it are held instead, while the round's other work goes on. The
 row then says "Bifrost was unable to save a fix for one of the comments, so you'll need to handle
 that comment yourself or try again: <reason>", where the reason is the rule the path broke, or "The
-Event log has the details." after a git failure, and the Event log gets "Reviews: Bifrost made a fix
-on <pr> but was unable to save it: <reason>" with git's reason. A round that adds questions sends
-one notification, "Comments need you" with "2 comments on <pr> need you.", and its row says how many
-proposals and questions are pending, with the red box. The files of each change the round made for a
-proposal go back to the round's head right after Bifrost holds it, kept or not, since a kept one
-sits in a commit of its own by then. That happens even while you're using the session, so an own
-request can't push one without an Apply and a restart doesn't take them for your changes, but a file
-someone edited after the turn stays as it is, and so does every file when git couldn't list those
-edits or the copy isn't on the round's head. A file Bifrost couldn't put back gets the Event log
-line "Reviews: Bifrost couldn't undo a proposed fix in its clone of <pr>, so these files are still
-changed there: <files>." With nothing to commit, the rest of the worktree is reset straight away;
-otherwise the fix stays there for the commit, and the reset comes after it. While you're using the
-session at that moment (it's working or showing a box), the reset waits for the next round instead.
+Event log has the details." after a git failure, and the Event log gets "Reviews: Bifrost made a
+fix on <pr> but was unable to save it: <reason>" with git's reason. The files of that change are
+nowhere else, so they stay in Bifrost's copy like a change of yours: no reset takes them, the next
+round stops for them, and the row offers Discard these changes. A round that adds questions sends
+one notification once its writes are done, "Comments need you" with "2 comments on <pr> need you.",
+and its row says how many proposals and questions are pending, with the red box. The files of each
+held change go back to the round's head right after Bifrost holds it, since they sit in a commit of
+its own by then. That happens even while you're using the session, so an own request can't push one
+without an Apply and a restart doesn't take them for your changes, but a file someone edited after
+the turn stays as it is, and so does every file when git couldn't list those edits or the copy
+isn't on the round's head. A file Bifrost couldn't put back gets the Event log line "Reviews:
+Bifrost couldn't undo a proposed fix in its clone of <pr>, so these files are still changed there:
+<files>." With nothing to commit, the rest of the worktree is reset straight away; otherwise the
+fix stays there for the commit, and the reset comes after it. While you're using the session at
+that moment (it's working or showing a box), the reset waits for the next round instead.
 
 A failed round holds its items, spends its click, shows Error with the reason in its tip and Try
 again in the menu, and sends no notification.
@@ -2034,15 +2037,19 @@ go to GitHub twice. If that save fails, the write doesn't go.
 **The commit.** Bifrost commits only the files that the result lists, after the file rules above,
 as one commit on the head of the round with Claude's message and your own git identity, and never
 signs it. The message loses any AI credit Claude added first (see "AI credit"). A file that Claude
-changed but didn't list stays out of the commit and is cleaned away afterwards. A listed file that
-breaks a rule stops the round before anything reaches GitHub, and the row names the rule.
+changed but didn't list stays out of the commit and is cleaned away afterwards. When a listed file
+breaks a rule, or git can't make the commit, there's no commit at all and nothing says "Fixed by",
+but the other replies still go. The files stay in Bifrost's copy and count as a change of yours
+from then on, so no reset or later round takes them. The row shows Needs you with the reason, and
+you can ask the agent in its session to finish the fix, or choose Discard these changes. They
+aren't put on a card, because a held commit has the same rules and would be refused as well.
 
 Claude's session stays open after its turn, so something in it could still change the worktree
 between those checks and `git add`, for example by turning a listed file into a link. That's why
 Bifrost also checks the commit itself once git has made it: the commit may change only the listed
 paths, and each of them has to be a plain or an executable file, never a link or a submodule. A
-commit that fails this check is set aside, the worktree goes back to the head of the round, and
-nothing reaches GitHub. A commit that a resume finds again after a quit gets the same check.
+commit that fails this check goes back to changes, and the same happens as above. A commit that a
+resume finds again after a quit gets the same check.
 
 **The push.** Before any network call, Bifrost checks the target with local git alone: the branch
 isn't the base branch or the repository's default branch (in any case), `origin` has exactly one
@@ -2056,16 +2063,23 @@ fork never gets a push. Then Bifrost fetches the branch and acts on what it find
 | Already has the fix, from an earlier push that a quit cut off | Nothing |
 | Is still at the head of the round | Pushes the fix as a fast-forward |
 | Has new commits on top of the head, yours for example | Merges the fix and the branch with `merge-tree` and `commit-tree` (no worktree, no hooks, no signature) and pushes the merge, as long as the merge only changes files a fix commit may hold. `merge-tree` follows renames, so a fix to a file that someone moved under `.github/workflows` would land there; such a merge counts as a conflict. The merge of a conflict round gets nothing instead, and no merge of its own, because the new head is a new conflict to look at |
-| Has new commits that conflict with the fix, or that changed one of its files | Pushes nothing. The other replies still go, the fixed items wait in held, and the row asks you to choose Try again |
+| Has new commits that conflict with the fix, or that changed one of its files | Pushes nothing. The other replies still go, and the fix goes on a card |
 | No longer holds the head of the round, because you rewrote it | Pushes nothing, as for a conflict |
-| Is gone | Pushes nothing, and no reply says the item is fixed |
+| Is gone | Pushes nothing, as for a conflict |
 
 If GitHub refuses the push because the branch moved between the fetch and the push, Bifrost
 fetches again and tries once more; a second refusal counts as a branch that kept moving. After each
 push, another fetch shows whether it really landed, and a push that made the branch again (because
-GitHub deleted it in between) fails the round with no "Fixed by" reply. If GitHub turns the branch
+GitHub deleted it in between) sends no "Fixed by" reply by itself. If GitHub turns the branch
 down outright (`[remote rejected]`, which is what a protected branch or a server hook gives), every
-later try would get the same answer, so the round fails with GitHub's reason in the Event log.
+later try would get the same answer, and its reason goes to the Event log.
+
+**A fix that can't go** is finished work all the same, so in each of these cases it goes on the card
+of the comments it was for (`RoundWrites.holdFix`), as a held change on the head of the round. The
+card says why it's there and, when something has to change first, what (`ProposalTexts.notPushed`).
+The replies that have nothing to do with it still go, and once the reason has passed, one click on
+Apply sends the fix with no new session. Apply looks at the branch again, so a fix that no longer
+fits goes out of date and offers Redo it.
 
 **Signed commits.** With "Sign commits through GitHub" on when the round planned its writes, the fix
 goes to GitHub through `createCommitOnBranch`, and GitHub makes and signs the commit, so you don't
@@ -2075,7 +2089,7 @@ executable bit) and the files can add up to 4 MiB at most. Each file's bytes com
 git stores it, not from the worktree, so a `.gitattributes` rule for line ends, `ident` or an
 encoding, or a later change in the worktree, can't make the files differ from the commit. The write
 expects the head of the round, so GitHub refuses it if the branch moved, and Bifrost doesn't send it
-at all when its fetch already shows a moved branch; the fixed items then wait for Try again.
+at all when its fetch already shows a moved branch; the fix then goes on a card.
 Afterwards a fetch finds the commit that GitHub made, a child of the round's head with exactly the
 fix's files, however many commits came after it, and the "Fixed by" replies name that commit. If
 GitHub refuses the commit, its reason goes to the Event log with any token hidden, and the row shows
@@ -2110,9 +2124,10 @@ round that didn't go.
 
 | What happened | The outbox | What the row says |
 | --- | --- | --- |
-| A listed file breaks a rule, git couldn't commit, the push target is refused, GitHub turned the branch down (a protected branch, for example), a signed fix can't go (too large, a link, or GitHub refused it), the branch is gone, or the PR closed, isn't yours, comes from a fork or has more than Bifrost can read | Goes. Items whose writes all went are handled, and the rest wait in held | The reason, and Try again starts a new round |
+| The PR closed, isn't yours, comes from a fork or has more than Bifrost can read | Goes. Items whose writes all went are handled, and the rest wait in held | The reason, and Try again starts a new round |
 | GitHub refused a read or a write in a way that would come back on every try (anything but its rate limits, such as a comment "submitted too quickly") | Goes. Items whose writes all went are handled, and the rest wait in held | "GitHub stopped after 2 of 5 updates." with GitHub's reason, and "Bifrost dropped the rest, so choose Try again to start over." |
-| A conflict, a rewritten branch or a branch that kept moving | Goes after the other writes. The "Fixed by" writes drop, and their items wait in held | The reason, and Try again starts a new round on the new code |
+| A conflict, a rewritten branch, a branch that kept moving or is gone, a push target that's refused, a branch that GitHub turned down (a protected one, for example), or a signed fix that can't go (too large, a link, or GitHub refused it) | Goes after the other writes, and the fix goes on a card | The proposal, as for any other card. The round didn't fail |
+| A listed file breaks a rule, or git couldn't commit | Goes after the other writes. The "Fixed by" writes drop, and their items wait in held | "Needs you" with the reason and the files, which stay in the copy |
 | A listed file has an edit that no round made (see "Your edits never ride in a fix") | Goes after the other writes. The "Fixed by" writes drop, and their items wait in held | "Needs you", with the files, and Handle now starts a new round once you dealt with them |
 | A read or a write failed on the network, hit one of GitHub's rate limits or found gh logged out, a draft review of yours is in the way, git couldn't reach GitHub for the push, or Bifrost can't tell whether a write or the push landed | Stays, with the writes that are left | "GitHub stopped after 2 of 5 updates." with the reason, and Try again sends the rest before a new round |
 
@@ -2217,9 +2232,9 @@ goes out of date. A refusal for the workflow scope says so on the card (see "The
 and Apply stays on, so it goes once the login has the scope. Any other stop follows the "When the
 writes stop" table above, with two differences. First, an outbox that goes leaves its items with
 their proposals rather than in held, so their cards offer Apply again. The exception is an item
-whose reply went: its card goes too, so its reply is never posted twice. A card whose reply may have
-gone, because GitHub's answer never came, stays and remembers when that Apply started, so its next
-Apply looks on GitHub for the reply first and only posts it when it isn't there. A round that
+whose reply went: its card goes too, so its reply is never posted twice. A card whose reply may
+have gone, because GitHub's answer never came, stays and remembers when that Apply started, so its
+next Apply looks on GitHub for the reply first and only posts it when it isn't there. A round that
 replaces that card's proposal keeps the mark on the new one, and a mark the file can't read falls
 back to the card's own time. Second, an outbox that stays is marked as stopped, and the row keeps
 its reason in the tip of its proposals. It then goes on as it is, never planned again, at the next

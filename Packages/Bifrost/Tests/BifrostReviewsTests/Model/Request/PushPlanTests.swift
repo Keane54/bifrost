@@ -57,7 +57,6 @@ struct PushPlanTests {
         #expect(throws: PushRefusal.rewritten) { try need(false, false, false) }
         #expect(try need(false, true, true) == .fastForward)
         #expect(try need(false, true, false) == .merge)
-        #expect(PushRefusal.conflict.keepsOtherWrites && !PushRefusal.target.keepsOtherWrites)
     }
 
     // The answer of git push: a new branch shows a deleted branch, and only a refusal of a push
@@ -102,7 +101,6 @@ struct PushPlanTests {
         let other = "Updates a workflow file"
         #expect(PushRefusal.server(other) == .refused(other))
         #expect(PushRefusal.workflowScope(push).detail == push)
-        #expect(!PushRefusal.workflowScope(push).keepsOtherWrites)
         #expect(
             PushRefusal.workflowScope("x").message
                 == "GitHub refused Claude's fix because it changes a workflow file and your GitHub "

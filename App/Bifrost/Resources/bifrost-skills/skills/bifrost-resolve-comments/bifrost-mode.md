@@ -246,11 +246,10 @@ Step 5 of `SKILL.md` applies, with these changes:
 - Write no AI attribution in a commit message or in the message of a held change: no co-author
   trailer and no "Generated with" line, also when the rules of the repository ask for one.
   Bifrost handles that.
-- Bifrost commits nothing and posts nothing when a path of `commit` is a link, a submodule, a file
-  below `.github/workflows` or `.github/actions`, `.gitmodules` or a file over 1 MiB.
-- Bifrost cannot keep a held change with a path that breaks one of these rules, except the rule
-  for `.github/workflows` and `.github/actions`. It then holds that item back, and the rest of the
-  round goes on.
+- Bifrost makes no commit when a path of `commit` is a link, a submodule, `.gitmodules` or a file
+  over 1 MiB. No fix of the round then goes to GitHub, and the user must look at the files.
+- Bifrost cannot keep a held change with a path that breaks one of these rules. It then holds that
+  item back, and the rest of the round goes on.
 
 ## The checks
 

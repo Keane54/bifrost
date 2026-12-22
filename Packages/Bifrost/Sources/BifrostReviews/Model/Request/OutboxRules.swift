@@ -365,7 +365,7 @@ package enum OutboxRules {
         return ReplyText.comment(quote: quote, reply: ReplyText.breakMentions(sent))
     }
 
-    // The fix did not go (a conflict, a rewrite or a branch that kept moving): the commit, the
+    // The fix has no commit and stays in the copy (RoundWrites.leaveFix): the commit, the
     // push, each write that needs the fix and is not done, and the resolve of each dropped reply
     // drop. The other writes stay.
     package static func dropFix(_ outbox: inout Outbox) {

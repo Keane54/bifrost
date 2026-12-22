@@ -57,9 +57,10 @@ package enum RoundFailure: Error, Sendable, Equatable {
     // A step after the session failed (git or the files), or the round stopped in a step that
     // can follow writes. GitHub can hold a part of the writes.
     case endFailed
-    // Request rounds: a listed file of the fix breaks a rule of a fix commit. Nothing was posted.
+    // Own requests: a listed file breaks a rule of a fix commit. Nothing was posted. A round's own
+    // fix has fixNotCommitted.
     case commitRefused(CommitFileRefusal)
-    // Request rounds: git did not make the fix commit. Nothing was posted.
+    // Own requests, and a fix commit that git could not move back or keep. Nothing was posted.
     case commitFailed
     // Request rounds: the fix did not go to GitHub, or Bifrost can't tell.
     case pushFailed(PushRefusal)
@@ -100,13 +101,22 @@ package enum RoundFailure: Error, Sendable, Equatable {
     // the user typed in the turn, or an edit before the commit). Bifrost made no fix commit, so
     // no edit of the user goes into it. The other writes went. The row shows Needs you.
     case fixHadEdits
+    // Request rounds: Bifrost made no commit of the fix, for the rule that a file broke or for a
+    // failure of git (nil). Its files stay in the worktree, and the other writes went. The row
+    // shows Needs you.
+    case fixNotCommitted(CommitFileRefusal?)
     // Own requests: a listed file changed while Bifrost made the commit. The commit went back to
     // changes, and the next turn end sends it again.
     case ownFilesChanged
 
     // True when the row shows the failure as Needs you (PRState.waitsForYou), not as an error:
     // only the user can clear it.
-    package var waitsForYou: Bool { self == .changesNotOnGitHub || self == .fixHadEdits }
+    package var waitsForYou: Bool {
+        switch self {
+        case .changesNotOnGitHub, .fixHadEdits, .fixNotCommitted: true
+        default: false
+        }
+    }
 
     // The text of the failure for a round of the kind. The request rounds have their own texts
     // for the failures that both kinds share.
@@ -261,6 +271,10 @@ package enum RoundFailure: Error, Sendable, Equatable {
             "A file of Claude's fix changed in Bifrost's copy while the round ran, so Bifrost "
                 + "didn't commit the fix. Replies that need no fix went. Ask Claude in its "
                 + "session to commit or undo the changes, then choose Handle now."
+        case .fixNotCommitted(let refusal):
+            "Bifrost couldn't commit the agent's fix, but its files are still in Bifrost's copy. "
+                + "\(refusal?.message ?? ProposalTexts.eventLogDetails) Replies that need no fix "
+                + "went. Ask the agent in its session to finish it, or discard the changes."
         case .ownFilesChanged:
             "A file of your change changed while Bifrost made the commit, so Bifrost will send "
                 + "it again at the end of the next turn."

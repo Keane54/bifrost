@@ -51,9 +51,10 @@ struct FixCommitTests {
         #expect(indexes.count == 2)
     }
 
-    // A listed workflow file stops the commit before git add: no commit, and the round posts
-    // nothing. The outbox goes and its item waits in held.
-    @Test func aRefusedFileStopsTheCommitAndPostsNothing() async throws {
+    // A listed workflow file stops the commit before git add: no commit, no "Fixed by", and the
+    // file stays in the copy as a change that no reset takes. The outbox goes and its item waits in
+    // held.
+    @Test func aRefusedFileStopsTheCommitAndStaysInTheCopy() async throws {
         let repo = try await PushTestRepo.make()
         defer { repo.remove() }
         let path = ".github/workflows/ci.yml"
@@ -72,7 +73,7 @@ struct FixCommitTests {
                 [Posts.commit([path]), Posts.push(), try Posts.reply("PRRT_1", nil),
                     try Posts.resolve("PRRT_1"), Posts.rerequest()]))
         let outbox = try #require(f.state?.outbox)
-        await #expect(throws: RoundFailure.commitRefused(.workflow)) {
+        await #expect(throws: RoundFailure.fixNotCommitted(.workflow)) {
             try await f.writes.run(outbox, for: f.pr)
         }
         #expect(f.written.isEmpty)
@@ -80,12 +81,60 @@ struct FixCommitTests {
         let now = try await repo.output(["rev-parse", "HEAD"], in: repo.repo.worktree)
         #expect(now == repo.head.hex)
         #expect(repo.runner.pushes.isEmpty)
+        #expect(await f.repos.unknownChanges(f.pr) == [path])
+        #expect(await f.repos.resetIfKnown(f.pr, to: repo.head) == false)
+        #expect(FileManager.default.fileExists(atPath: repo.repo.worktree + "/" + path))
+        await f.end()
+    }
+
+    // git fails between the add and the commit (here its index is locked for that moment). The
+    // other reply still goes, and the fix stays in the copy with a clean index, so the next own
+    // request can't pick it up. The Event log has git's reason.
+    @Test func aFailedFixCommitKeepsTheFilesAndSendsTheOtherReply() async throws {
+        let lock = Mutex<String?>(nil)
+        let repo = try await PushTestRepo.make { args in
+            guard let path = lock.withLock({ $0 }) else { return }
+            if args.contains("commit"), args.contains("--no-gpg-sign") {
+                try? "".write(toFile: path, atomically: false, encoding: .utf8)
+            } else if args.contains("reset") {
+                try? FileManager.default.removeItem(atPath: path)
+            }
+        }
+        defer { repo.remove() }
+        lock.withLock { $0 = GitPlace.adminFolder(repo.pr, repo.repo.layout) + "/index.lock" }
+        try repo.repo.write("a.txt", "fixed\n", in: repo.repo.worktree)
+        let f = try await WritesFixture(repo: repo) {
+            WritesData.github(
+                head: $0, threads: [WritesData.thread("PRRT_1"), WritesData.thread("PRRT_2")])
+        }
+        let (fixed, other) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        await f.save(
+            f.outbox(
+                [
+                    Posts.commit(["a.txt"]), Posts.push(), try Posts.reply("PRRT_1", nil),
+                    try Posts.resolve("PRRT_1"), try Posts.reply("PRRT_2", "No change needed."),
+                    try Posts.resolve("PRRT_2"),
+                ], seen: [fixed: Rows.at(-120), other: Rows.at(-120)]))
+        await #expect(throws: RoundFailure.fixNotCommitted(nil)) {
+            try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
+        }
+        #expect(
+            f.written == [
+                .replyToThread(thread: other, body: "No change needed."), .resolveThread(other),
+            ])
+        #expect(f.state?.outbox == nil && f.state?.held == [fixed])
+        #expect(f.state?.handled[other] != nil && repo.runner.pushes.isEmpty)
+        #expect(f.lines.values.contains { $0.contains("the fix commit of") })
+        #expect(await f.repos.unknownChanges(f.pr) == ["a.txt"])
+        let staged = try await repo.output(
+            ["diff", "--cached", "--name-only"], in: repo.repo.worktree)
+        #expect(staged.isEmpty)
         await f.end()
     }
 
     // The session turns a listed file into a link after CommitFileCheck and before git add. git
     // records the link, so the check of the made commit refuses it: nothing is pushed or posted,
-    // the worktree goes back to the head, the outbox goes and its item waits in held.
+    // the commit goes back to changes, the outbox goes and its item waits in held.
     @Test func aFileThatBecomesALinkBeforeGitAddIsRefused() async throws {
         let worktree = Mutex<String?>(nil)
         let repo = try await PushTestRepo.make { args in
@@ -107,7 +156,7 @@ struct FixCommitTests {
             f.outbox(
                 [Posts.commit(["a.txt"]), Posts.push(), try Posts.reply("PRRT_1", nil),
                     try Posts.resolve("PRRT_1"), Posts.rerequest()]))
-        await #expect(throws: RoundFailure.commitRefused(.link)) {
+        await #expect(throws: RoundFailure.fixNotCommitted(.link)) {
             try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
         }
         #expect(f.written.isEmpty && repo.runner.pushes.isEmpty)
@@ -115,6 +164,7 @@ struct FixCommitTests {
         let now = try await repo.output(["rev-parse", "HEAD"], in: repo.repo.worktree)
         #expect(now == repo.head.hex)
         #expect(try await repo.branch() == repo.head)
+        #expect(await f.repos.unknownChanges(f.pr) == ["a.txt"])
         await f.end()
     }
 

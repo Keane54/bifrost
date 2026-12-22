@@ -207,13 +207,43 @@ package enum ProposalTexts {
     // MARK: - A fix that didn't go by itself
 
     // The lines of a round's fix that waits on a card: somebody pushed to one of its files, or
-    // finished its conversations, before it went.
+    // finished its conversations, before it went, or it changes a workflow.
     package static let pushedMeanwhile =
         "Someone pushed to this branch while the agent worked, so check this before it goes."
     package static let finishedMeanwhile =
         "This conversation was finished before the fix was pushed, so Bifrost kept the fix here."
     package static let uncheckedMeanwhile =
         "Bifrost couldn't check whether this conversation is still open, so the fix wasn't pushed."
+
+    package static let workflowFix =
+        "This changes a GitHub workflow or action, so it only goes when you apply it."
+
+    // The same for a fix whose push didn't go, with what to do first when something has to change.
+    package static func notPushed(_ why: PushRefusal) -> String {
+        switch why {
+        case .target, .fork: "Bifrost won't push to this branch, so the fix is waiting here."
+        case .rewritten:
+            "Someone rewrote this branch while the agent worked, so the fix wasn't pushed."
+        case .conflict: "Someone pushed to this branch, and the fix doesn't merge cleanly."
+        case .moved: "The branch kept changing while Bifrost pushed, so the fix is waiting here."
+        case .deleted(madeAgain: false):
+            "The branch isn't on GitHub any more, so the fix wasn't pushed."
+        case .deleted(madeAgain: true):
+            "The branch was deleted on GitHub while Bifrost pushed, so the push made it again. "
+                + "Delete it on GitHub if you don't need it."
+        case .tooLarge:
+            "This is over 4 MB, which is too large for a commit that GitHub signs. Turn off Sign "
+                + "commits through GitHub, then apply it."
+        case .fileMode:
+            "This changes a link or an executable file, which GitHub can't keep in a commit it "
+                + "signs. Turn off Sign commits through GitHub, then apply it."
+        case .refused:
+            "GitHub refused this fix, for example because the branch is protected. The Event log "
+                + "has its reason."
+        case .workflowScope: noWorkflowScope
+        case .git, .unknown: notOnBranch
+        }
+    }
 
     // The line of a change whose Apply a quit cut off in its push, once it isn't on the branch. It
     // comes before the session's line, so a long one never hides it.

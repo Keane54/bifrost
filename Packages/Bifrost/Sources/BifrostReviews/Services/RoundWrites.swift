@@ -23,12 +23,13 @@
 //   with a comment the user hasn't seen is resolved, whoever wrote it, and neither is one whose
 //   resolve may have gone before: somebody may have opened it again.
 // - A push for a conversation that was resolved, deleted or answered by the user meanwhile doesn't
-//   go. One that may have gone already is looked for on the branch first. The change is never
-//   thrown away: an Apply's goes back to its card, and a round's fix gets one (holdFix).
-// - A stop that would come again in each run drops the outbox, so it never blocks the PR: a
-//   refusal of GitHub (OutboxRules.lasts), a refused push target or a branch that the server
-//   refuses. A failure of the network or of the login of gh keeps the outbox for Try again. The
-//   user can drop a kept outbox (ReviewRounds.dropOutbox).
+//   go. One that may have gone already is looked for on the branch first. A push that GitHub
+//   refuses, or that can't merge, would stop the same way in each run. The change is never thrown
+//   away in either case: an Apply's goes back to its card, and a round's fix gets one (holdFix),
+//   while the replies that have nothing to do with it go.
+// - A write that GitHub refuses in each run (OutboxRules.lasts) drops the outbox, so it never
+//   blocks the PR. A failure of the network or of the login of gh keeps the outbox for Try again.
+//   The user can drop a kept outbox (ReviewRounds.dropOutbox).
 // - Each write goes to a thread or a comment of a fresh read of the PR. A merged or closed PR, a
 //   PR that is not the user's, a fork and a cut read stop the writes. A draft review of the user
 //   stops them too, because the replies would go into it. Before each later write, a read of
@@ -36,8 +37,10 @@
 // - A cancel (a quit) stops the writes at once and keeps the state, also in the fix commit and in
 //   the push: a resume goes on from the write that was sending.
 // - The writes wait postGap between two writes, for the limits of GitHub.
-// - The push of a fix that did not go (a conflict, a rewrite, a branch that kept moving) drops
-//   the writes that say "Fixed by", and the other writes go. Its items then wait in held.
+// - A fix that Bifrost can't commit, for a file that breaks a rule or a failure of git, stays in
+//   the worktree and counts as a change of a person from then on, so no reset takes it. The writes
+//   that say "Fixed by" drop, the other writes go, the items wait in held, and the row shows Needs
+//   you with the files (RoundFailure.fixNotCommitted).
 // - An item whose writes all went is handled. Each posted reply is kept with its ID and its text.
 //   Each reviewer whose latest review requests changes and whose threads are all resolved gets a
 //   new review request, one time for each head commit, never a bot.
@@ -164,13 +167,7 @@ package final class RoundWrites {
         let failure: RoundFailure?
         do throws(WriteStop) {
             try await sending.send()
-            if !sending.edited.isEmpty {
-                (end, failure) = (.drop, .fixHadEdits)
-            } else if let conflict = sending.conflict {
-                (end, failure) = (.drop, .pushFailed(conflict))
-            } else {
-                (end, failure) = (.done, nil)
-            }
+            (end, failure) = (sending.fixStayed == nil ? .done : .drop, sending.fixStayed)
         } catch {
             switch error {
             case .halted: throw .stopped
@@ -193,8 +190,8 @@ package final class RoundWrites {
         // The change of the user did not reach GitHub, and its outbox goes: it stays in the
         // worktree as changes.
         if outbox.own && end == .drop { await repos.uncommit(pr, to: outbox.headSHA) }
-        // A round whose fix commit is made but not pushed (a conflict, a refusal, a drop of the
-        // writes) leaves the fix as HEAD: the worktree goes back to the head of the round, so the
+        // A round whose fix commit is made but not pushed (its writes dropped before the push)
+        // leaves the fix as HEAD: the worktree goes back to the head of the round, so the
         // next own request commits on it. A pushed fix stays. A held commit was never in the
         // worktree, so an applying outbox leaves the worktree alone.
         let posts = sending.outbox.posts
@@ -238,7 +235,7 @@ package final class RoundWrites {
             await endRound(pr, nil, hold: [])
         } catch {
             if Task.isCancelled { return }
-            // The files of a fix that has an edit that no round made, for the row.
+            // The files of a fix that stayed in the copy, for the row.
             let files = error.waitsForYou ? (await repos.unknownChanges(pr) ?? []) : []
             await endRound(pr, error, hold: [], files: files)
         }
@@ -448,6 +445,14 @@ package final class RoundWrites {
             pr, to: head, repos: repos, inUse: inUse(pr), stoppedIt: false)
     }
 
+    // The files of a fix that Bifrost couldn't commit stay in the copy, and from here on they count
+    // as a person's, so no reset takes them. A commit that git made goes back to changes first. The
+    // result is false when git couldn't move it.
+    fileprivate func keepFiles(_ paths: [String], head: CommitID, _ pr: PRKey) async -> Bool {
+        repos.forget(pr, paths: paths)
+        return await repos.uncommit(pr, to: head, staged: true)
+    }
+
     // A round's made fix that doesn't go by itself any more: each item it was for gets the card
     // that a round's end gives such a fix (RequestOutcome.holdingFix), and its writes leave the
     // outbox. The fix gets its held ref and the worktree goes back to the head before the save, so
@@ -540,10 +545,9 @@ private final class OutboxSend {
     private(set) var outbox: Outbox
     // The reviewers that the run asked, with the head commit of each request.
     private(set) var asked: [String: CommitID] = [:]
-    // The push that did not go, so the writes of the fix dropped.
-    private(set) var conflict: PushRefusal?
-    // The listed paths with an edit that no round made, so the writes of the fix dropped.
-    private(set) var edited: [String] = []
+    // Why the fix of a round is still in the copy with no commit (fixHadEdits, fixNotCommitted),
+    // so the writes of the fix dropped.
+    private(set) var fixStayed: RoundFailure?
     // True when a commit with an edit of a person stays as HEAD: no reset may remove it.
     private(set) var resetBlocked = false
 
@@ -668,8 +672,9 @@ private final class OutboxSend {
         let open = outbox.posts.firstIndex { $0.id == OutboxRules.commitID && $0.state != .done }
         if let open, case .commit(let paths, let message, _) = outbox.posts[open].write {
             try await commit(open, paths: paths, message: message)
-            // A file of it has an edit of the user, so it stays in the copy and the row says so.
-            if !edited.isEmpty { return }
+            // It has an edit of the user, or a file Bifrost can't commit, so it stays in the copy
+            // and the row says so.
+            if fixStayed != nil { return }
         }
         outbox = try await parts.holdFix(
             outbox, for: items,
@@ -718,22 +723,24 @@ private final class OutboxSend {
             // A quit stopped git: the worktree keeps the fix, and the commit stays sending, so
             // the next run makes it or finds it.
             if Task.isCancelled { throw .halted }
-            // A commit with an edit that git could not move back stays as it is: a reset would
-            // remove the edit from the worktree.
-            if error == .uncommitFailed {
-                resetBlocked = true
-            } else {
-                await parts.resetWorktree(pr, to: outbox.headSHA, own: outbox.own)
-            }
+            var refusal: CommitFileRefusal?
             switch error {
             case .uncommitFailed:
+                // A commit with an edit that git could not move back stays as it is: a reset would
+                // remove the edit from the worktree.
+                resetBlocked = true
                 parts.event("Reviews: Bifrost couldn't move the fix commit of \(pr.text) back.")
                 throw .drop(.commitFailed)
-            case .refused(let refusal): throw .drop(.commitRefused(refusal))
+            case .refused(let found): refusal = found
             case .git(let line):
                 parts.event("Reviews: the fix commit of \(pr.text) failed. git said: \(line)")
-                throw .drop(.commitFailed)
             }
+            if outbox.own {
+                await parts.resetWorktree(pr, to: outbox.headSHA, own: true)
+                throw .drop(refusal.map(RoundFailure.commitRefused) ?? .commitFailed)
+            }
+            if await !parts.keepFiles(paths, head: outbox.headSHA, pr) { resetBlocked = true }
+            return try await leaveFix(.fixNotCommitted(refusal))
         }
         let fix: CommitID
         switch made {
@@ -749,13 +756,17 @@ private final class OutboxSend {
                 outbox.stamps = nil
                 throw .keep(.ownFilesChanged)
             }
-            // A round drops its fix: the writes that say "Fixed by" go, and the others go on.
-            OutboxRules.dropFix(&outbox)
-            edited = files
-            return try await parts.save(outbox, for: pr)
+            return try await leaveFix(.fixHadEdits)
         }
         outbox.posts[index].write = .commit(paths: paths, message: message, commit: fix)
         try await mark(index, .done)
+    }
+
+    // A round leaves its fix in the copy: the writes that say "Fixed by" go, and the others go on.
+    private func leaveFix(_ why: RoundFailure) async throws(WriteStop) {
+        OutboxRules.dropFix(&outbox)
+        fixStayed = why
+        try await parts.save(outbox, for: pr)
     }
 
     // looks: only look for the change on the branch, and stop when it isn't there.
@@ -769,9 +780,8 @@ private final class OutboxSend {
                 (fix, paths) = (commit, listed)
             }
         }
-        guard let fix, let target else {
-            throw .drop(.pushFailed(.target))
-        }
+        guard let fix else { throw .drop(.pushFailed(.target)) }
+        guard let target else { return try await refused(.target, looks: looks) }
         let sends = !looks && !(byItself && cutOff.contains(outbox.posts[index].id))
         try await beforeWrite(index)
         let result: PushResult
@@ -783,31 +793,32 @@ private final class OutboxSend {
             // A quit stopped git or gh: the push stays sending, and the next run checks the
             // branch first.
             if Task.isCancelled { throw .halted }
-            if looks, error.keepsOtherWrites || error == .unknown("") {
-                throw .drop(.pushFailed(error))
-            }
             if let detail = error.detail {
                 let who = signed ? "GitHub" : "git"
                 parts.event("Reviews: the push of \(pr.text) stopped. \(who) said: \(detail)")
             }
-            if error.keepsOtherWrites {
-                // Every reply of an applying outbox says the change went, so nothing else goes.
-                // Apply rebuilds the change on the new head and tries again.
-                if outbox.applying { throw .drop(.pushFailed(error)) }
-                OutboxRules.dropFix(&outbox)
-                conflict = error
-                return try await parts.save(outbox, for: pr)
-            }
             // A push that can still go stays sending: the next run checks the branch first. The
             // Apply of one that isn't on the branch ends instead, and its card waits for a click.
             switch error {
+            case .unknown("") where looks: throw .drop(.pushFailed(error))
             case .unknown where outbox.applying && !sends: throw .drop(.pushFailed(error))
             case .git, .unknown: throw .keep(.pushFailed(error))
-            default: throw .drop(.pushFailed(error))
+            default: return try await refused(error, looks: looks)
             }
         }
         outbox.posts[index].write = .push(commit: result.commit, signed: signed)
         try await mark(index, .done)
+    }
+
+    // The fix can't go, and trying it again by itself wouldn't help. A round's goes on a card with
+    // the reason, so one click sends it later, and the replies that have nothing to do with it go
+    // on. An Apply's is on its card already, and the change of an own request goes back to the
+    // copy.
+    private func refused(_ why: PushRefusal, looks: Bool) async throws(WriteStop) {
+        if looks || outbox.applying || outbox.own { throw .drop(.pushFailed(why)) }
+        outbox = try await parts.holdFix(
+            outbox, for: outbox.posts.filter(OutboxRules.needsPush).compactMap(\.item),
+            line: ProposalTexts.notPushed(why), full: try await whole(), pr)
     }
 
     private func reply(_ index: Int, item: NodeID) async throws(WriteStop) {

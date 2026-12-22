@@ -631,6 +631,18 @@ private final class RequestFixture {
         return try await branch()
     }
 
+    // GitHub refuses each push to the source until the result is removed, as for a protected
+    // branch.
+    func refusePushes() throws -> String {
+        let hook = repos.root + "/sources/" + pr.repo.key + ".git/hooks/pre-receive"
+        try FileManager.default.createDirectory(
+            atPath: (hook as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n".write(
+            toFile: hook, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
+        return hook
+    }
+
     // GitHub moves refs/pull/7/head with the branch feat, and the full read gives its head.
     func followBranch() async throws {
         try await repos.setup(
@@ -2174,6 +2186,8 @@ extension RequestRoundTests.OwnPushes {
             f.store.state.queue.isEmpty && rounds.queue.running.isEmpty
                 && rounds.ownRuns[pr] == nil
         }
+        await rounds.handle(pr, copilot: true)
+        await ended(try #require(rounds.queue.task(of: pr)))
         #expect(try await f.branch() == head && f.writes.isEmpty)
         var state = try #require(f.store.state.prs[pr])
         #expect(state.outbox?.posts.prefix(2).map(\.state) == [.done, .sending])
@@ -2201,8 +2215,6 @@ extension RequestRoundTests.OwnPushes {
     }
 
     // The same with an Apply that was cut off, and the round of an answer on another card: queued
-        await rounds.handle(pr, copilot: true)
-        await ended(try #require(rounds.queue.task(of: pr)))
     // before the quit, or asked for now while the Apply waits for a click. The card says that its
     // change isn't on the branch, the round goes on without it, and a click on the card pushes it.
     @Test(arguments: [false, true])
@@ -2253,33 +2265,6 @@ extension RequestRoundTests.OwnPushes {
         await f.end()
     }
 
-    // Try again on a kept own outbox sends it through the own request: a push that goes clears
-    // the reason and writes the line of the own request in the Event log; a conflict shows Needs
-    // you with the text of the own request, not an error of a round, and keeps the change.
-    @Test(arguments: [false, true])
-    func tryAgainSendsAKeptOwnOutboxAsAnOwnRequest(_ conflict: Bool) async throws {
-        let f = try await RequestFixture()
-        _ = try await f.firstRound()
-        let theirs = conflict ? try await f.otherPush(lineEleven: "line eleven, theirs") : nil
-        let mine = RequestFixture.lineEleven("line eleven, mine")
-        try mine.write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
-        let (pr, head) = (f.pr, f.head)
-        await f.store.update { state in
-            state.prs[pr]?.outbox = Outbox(
-                headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: [:],
-                posts: [
-                    OutboxPost(
-                        id: OutboxRules.commitID, state: .todo,
-                        write: .commit(paths: ["src/a.swift"], message: "fix: mine", commit: nil)),
-                    OutboxPost(
-                        id: OutboxRules.pushID, state: .todo,
-                        write: .push(commit: nil, signed: false)),
-                ],
-                own: true)
-            state.prs[pr]?.waiting = WaitsForYou(reason: "Bifrost couldn't push your change.")
-        }
-        #expect(Rows.mine(f.answer, f.store.state).first?.unsentUpdates == true)
-        await f.rounds.tryAgain(f.pr)
     // Handle now waits in the queue while an Apply stops in its push. That click came before the
     // push, so it doesn't send it again: the round puts the change back on its card and goes on.
     @Test func aClickBeforeAnApplyStoppedDoesntRepeatItsPush() async throws {
@@ -2316,6 +2301,33 @@ extension RequestRoundTests.OwnPushes {
         await f.end()
     }
 
+    // Try again on a kept own outbox sends it through the own request: a push that goes clears
+    // the reason and writes the line of the own request in the Event log; a conflict shows Needs
+    // you with the text of the own request, not an error of a round, and keeps the change.
+    @Test(arguments: [false, true])
+    func tryAgainSendsAKeptOwnOutboxAsAnOwnRequest(_ conflict: Bool) async throws {
+        let f = try await RequestFixture()
+        _ = try await f.firstRound()
+        let theirs = conflict ? try await f.otherPush(lineEleven: "line eleven, theirs") : nil
+        let mine = RequestFixture.lineEleven("line eleven, mine")
+        try mine.write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let (pr, head) = (f.pr, f.head)
+        await f.store.update { state in
+            state.prs[pr]?.outbox = Outbox(
+                headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: [:],
+                posts: [
+                    OutboxPost(
+                        id: OutboxRules.commitID, state: .todo,
+                        write: .commit(paths: ["src/a.swift"], message: "fix: mine", commit: nil)),
+                    OutboxPost(
+                        id: OutboxRules.pushID, state: .todo,
+                        write: .push(commit: nil, signed: false)),
+                ],
+                own: true)
+            state.prs[pr]?.waiting = WaitsForYou(reason: "Bifrost couldn't push your change.")
+        }
+        #expect(Rows.mine(f.answer, f.store.state).first?.unsentUpdates == true)
+        await f.rounds.tryAgain(f.pr)
         let queued = try #require(f.rounds.queue.task(of: f.pr))
         await ended(queued)
         let state = try #require(f.store.state.prs[f.pr])
@@ -3600,6 +3612,70 @@ extension RequestRoundTests.Edits {
         await f.end()
     }
 
+    // GitHub refuses the fix. The reply that has nothing to do with it still goes, and the fix
+    // waits on a card with the reason, in the one notification of the round. Once GitHub takes it,
+    // one click sends it, with no new session and no new turn.
+    @Test func aFixThatGitHubRefusesGoesLaterWithOneClick() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let hook = try f.refusePushes()
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"],
+                    ["id": "PRRT_2", "outcome": "no-fix", "reply": "It's needed."],
+                ], commit: Self.fixCommit, checks: "passed"))
+        await ended(round)
+        let (one, two) = (try f.node("PRRT_1"), try f.node("PRRT_2"))
+        #expect(try await f.branch() == f.head)
+        #expect(
+            f.writes == [.replyToThread(thread: two, body: "It's needed."), .resolveThread(two)])
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.outbox == nil && state.held.isEmpty && state.lastError == nil)
+        #expect(state.handled[two] != nil && state.waiting == nil)
+        #expect(state.questions[one]?.line == ProposalTexts.notPushed(.refused("")))
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
+        #expect(f.events.values.contains { $0.contains("protected branch") })
+        #expect(await f.worktreeHead() == f.head)
+        #expect(await f.repos.store.changedPaths(f.pr) == [])
+        let held = try #require(try f.held("PRRT_1"))
+
+        try FileManager.default.removeItem(atPath: hook)
+        #expect(
+            await f.rounds.applyProposals(f.pr, items: [one]) == [one: .done(pushed: held.commit)])
+        #expect(try await f.branch() == held.commit)
+        #expect(
+            f.writes.suffix(2) == [
+                .replyToThread(thread: one, body: "Fixed by \(held.commit.short)"),
+                .resolveThread(one),
+            ])
+        #expect(f.bgRuns.count == 1 && f.prompts.sends.isEmpty)
+        await f.end()
+    }
+
+    // The session lists a workflow in the round's own fix. Bifrost never pushes one by itself, so
+    // the fix waits on a card instead of failing the round.
+    @Test func aFixThatChangesAWorkflowWaitsOnACard() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write(RequestFixture.workflow, "permissions: read-all\n")
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]],
+                commit: ["message": "ci: read-only", "paths": [.string(RequestFixture.workflow)]],
+                checks: "none"))
+        await ended(round)
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(try f.held("PRRT_1")?.paths == [RequestFixture.workflow])
+        #expect(state.questions[try f.node("PRRT_1")]?.line == ProposalTexts.workflowFix)
+        #expect(state.lastError == nil && state.held.isEmpty)
+        await f.end()
+    }
+
     // The user had the last word before they chose Handle now, so the round's reply goes. Only a
     // reply they add while the round runs stops it, and then the conversation waits for them.
     @Test(arguments: [false, true])
@@ -3894,7 +3970,8 @@ extension RequestRoundTests.Proposals {
 
     // A held change Bifrost can't keep (here a file in a .claude folder) holds its item, and the
     // row says so with the rule the commit broke, not the fix commit's text, since other work
-    // went. The round's other items go: the fix and the other held change.
+    // went. The file is nowhere else, so it stays in the copy, also after the reset of the fix, and
+    // the row can discard it. The round's other items go: the fix and the other held change.
     @Test func aHeldChangeBifrostCantKeepHoldsItsItem() async throws {
         let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2", "PRRT_3"])
         let round = try await f.poll()
@@ -3920,6 +3997,9 @@ extension RequestRoundTests.Proposals {
             state.lastError
                 == ProposalTexts.heldNotKept("Bifrost won't commit a file in a .claude folder."))
         #expect(state.round == nil && state.handled[one] != nil)
+        #expect(state.waiting?.files == [".claude/settings.json"])
+        #expect(state.waitsForYou == state.lastError)
+        #expect(await f.repos.store.changedPaths(f.pr) == [".claude/settings.json"])
         let fix = try await f.branch()
         #expect(f.writes == Self.fixed(one, by: fix))
         let held = try #require(try f.held("PRRT_3"))

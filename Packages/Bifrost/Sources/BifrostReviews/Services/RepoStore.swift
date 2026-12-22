@@ -424,6 +424,13 @@ package final class RepoStore {
         known[pr] = record
     }
 
+    // The changes of the paths don't count as the round's any more, for a fix that Bifrost couldn't
+    // keep or commit: they stay in the copy, no reset takes them, and the row offers to discard
+    // them.
+    package func forget(_ pr: PRKey, paths: some Sequence<String>) {
+        for path in paths { known[pr]?[path] = nil }
+    }
+
     // The changes in the worktree of the PR that no round made, sorted: each changed path that
     // Bifrost does not know (markLeftovers, a reset), or whose file changed since then. None when
     // the worktree is not in its place. nil when git fails.
@@ -583,11 +590,12 @@ package final class RepoStore {
 
     // A commit of an own request that did not reach GitHub: HEAD and the index of the worktree go
     // back to the head, and the files stay, so the change of the user is in the worktree as
-    // changes again. A worktree at the head stays as it is.
+    // changes again. A worktree at the head stays as it is, unless git may have stopped between the
+    // add and the commit (staged), which leaves the files in the index.
     // The result is false when git could not move it.
     @discardableResult
-    package func uncommit(_ pr: PRKey, to head: CommitID) async -> Bool {
-        guard let now = await worktreeHead(pr), now != head else { return true }
+    package func uncommit(_ pr: PRKey, to head: CommitID, staged: Bool = false) async -> Bool {
+        guard let now = await worktreeHead(pr), staged || now != head else { return true }
         let result = await git.run(.resetIndex(head), in: .worktree(pr))
         guard result.succeeded else {
             Self.logger.error(

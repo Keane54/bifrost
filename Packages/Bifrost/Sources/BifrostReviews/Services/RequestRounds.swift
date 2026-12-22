@@ -743,7 +743,7 @@ extension ReviewRounds {
                 prState.keepWaiting(
                     WaitsForYou(
                         reason: failure.message(for: .request), files: files,
-                        kind: failure == .fixHadEdits ? .other : .unpushedRequest),
+                        kind: failure == .changesNotOnGitHub ? .unpushedRequest : .other),
                     adoptsKind: false)
                 prState.lastError = nil
             } else {

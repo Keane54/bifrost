@@ -241,10 +241,10 @@ extension PusherTests.Pushes {
 
 extension PusherTests.Refusals {
     // GitHub refuses the branch ([remote rejected], here a hook as for a protected branch). Each
-    // run would get the same refusal, so the outbox goes: nothing is posted, the item waits in
-    // held, and the Event log has the reason of the server.
+    // run would get the same refusal, so the outbox goes: nothing is posted, the fix waits on a
+    // card that says why, and the Event log has the reason of the server.
     @MainActor
-    @Test func aBranchThatTheServerRefusesDropsTheOutbox() async throws {
+    @Test func aFixThatTheServerRefusesGoesOnACard() async throws {
         let repo = try await PushTestRepo.make()
         defer { repo.remove() }
         let hook = repo.repo.source + "/.git/hooks/pre-receive"
@@ -261,11 +261,16 @@ extension PusherTests.Refusals {
                 [Posts.commit(["a.txt"]), Posts.push(), try Posts.reply("PRRT_1", nil),
                     try Posts.resolve("PRRT_1")], seen: [item: Rows.at(-120)]))
         let reason = "[remote rejected] (pre-receive hook declined) remote: protected branch"
-        await #expect(throws: RoundFailure.pushFailed(.refused(reason))) {
-            try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
-        }
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
         #expect(repo.runner.pushes.count == 1 && f.written.isEmpty)
-        #expect(f.state?.outbox == nil && f.state?.held == [item])
+        #expect(f.state?.outbox == nil && f.state?.held.isEmpty == true)
+        let question = try #require(f.state?.questions[item])
+        guard case .change(let held) = question.ask else {
+            Issue.record("The fix isn't held.")
+            return await f.end()
+        }
+        #expect(held.paths == ["a.txt"] && held.base == repo.head && !question.isQuiet)
+        #expect(question.line == ProposalTexts.notPushed(.refused(reason)))
         #expect(f.lines.values.contains { $0.hasSuffix("git said: \(reason)") })
         #expect(try await repo.branch() == repo.head)
         await f.end()
@@ -297,10 +302,10 @@ extension PusherTests.Refusals {
     }
 
     // Another person changed the fixed line: the push has a conflict. The other reply and its
-    // resolve still go, the "Fixed by" reply and its resolve drop, the outbox goes, the fixed item
-    // waits in held and the other item is handled.
+    // resolve still go, the "Fixed by" reply and its resolve don't, the outbox goes, the fix waits
+    // on a card and the other item is handled.
     @MainActor
-    @Test func aConflictPostsTheOtherRepliesAndHoldsTheFixedItem() async throws {
+    @Test func aConflictPostsTheOtherRepliesAndKeepsTheFixOnACard() async throws {
         let repo = try await PushTestRepo.make()
         defer { repo.remove() }
         try repo.repo.write("a.txt", "fixed\n", in: repo.repo.worktree)
@@ -317,9 +322,7 @@ extension PusherTests.Refusals {
                     try Posts.resolve("PRRT_1"), try Posts.reply("PRRT_2", "No change needed."),
                     try Posts.resolve("PRRT_2"), Posts.rerequest(),
                 ], seen: [fixed: Rows.at(-120), kept: Rows.at(-120)]))
-        await #expect(throws: RoundFailure.pushFailed(.conflict)) {
-            try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
-        }
+        try await f.writes.run(try #require(f.state?.outbox), for: f.pr)
         #expect(
             f.written == [
                 .replyToThread(thread: kept, body: "No change needed."), .resolveThread(kept),
@@ -327,7 +330,9 @@ extension PusherTests.Refusals {
         #expect(repo.runner.pushes.isEmpty)
         #expect(try await repo.branch() == other)
         let state = try #require(f.state)
-        #expect(state.outbox == nil && state.held == [fixed] && state.handled[kept] != nil)
+        #expect(state.outbox == nil && state.held.isEmpty && state.handled[kept] != nil)
+        #expect(state.questions[fixed]?.ask.isProposal == true)
+        #expect(state.questions[fixed]?.line == ProposalTexts.notPushed(.conflict))
         await f.end()
     }
 

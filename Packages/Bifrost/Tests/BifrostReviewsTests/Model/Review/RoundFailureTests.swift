@@ -107,6 +107,17 @@ struct RoundFailureTests {
         for refusal in [PushRefusal.target, .fork, .tooLarge, .fileMode, .refused(""), .git("")] {
             #expect(RoundFailure.pushFailed(refusal).message.lowercased().contains("nothing"))
         }
+        // A fix with no commit stays in the copy, and the row says why and what to do.
+        let stayed = RoundFailure.fixNotCommitted(.link)
+        #expect(stayed.waitsForYou && RoundFailure.fixNotCommitted(nil).waitsForYou)
+        #expect(
+            stayed.message(for: .request)
+                == "Bifrost couldn't commit the agent's fix, but its files are still in Bifrost's "
+                + "copy. Bifrost won't commit a link or anything that isn't a plain file. Replies "
+                + "that need no fix went. Ask the agent in its session to finish it, or discard "
+                + "the changes.")
+        #expect(
+            RoundFailure.fixNotCommitted(nil).message.contains(ProposalTexts.eventLogDetails))
         for refusal in [PushRefusal.conflict, .rewritten, .moved] {
             #expect(refusal.message.contains("posted the other replies"), "\(refusal)")
         }
