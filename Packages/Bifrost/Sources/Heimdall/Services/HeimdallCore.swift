@@ -1016,7 +1016,7 @@ private enum TakenText {
             "Bifrost couldn't save a permission that was taken away, so it may be on again after a "
                 + "restart. Bifrost is still trying."
         case (true, false):
-            "Bifrost couldn't save a change that lets this module do less. It still applies, and "
+            "Bifrost couldn't save a change to what this module may do. It still applies, and "
                 + "Bifrost is trying again."
         case (true, true):
             "Bifrost couldn't save a change that lets this module do less, so it may be undone "

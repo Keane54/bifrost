@@ -15,7 +15,8 @@ protocol PermissionSetting: Codable, Sendable, Equatable {
     init()
 
     // What it lets the module reach while the permission is on or off, which is how the store sees
-    // that a change leaves the module less than it had.
+    // that a change leaves the module less than it had. Every one of Keys has a say in it, or
+    // everyFieldOfASettingIsInItsReachOrSaysWhyNot says why it doesn't.
     func reach(on: Bool) -> SettingReach
 
     // What's left of it when no answer of the user's stands behind it. Only something that can make

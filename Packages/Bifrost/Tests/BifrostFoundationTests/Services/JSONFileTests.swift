@@ -235,7 +235,7 @@ struct JSONFileTests {
     // A volume that can't sync a folder at all has nothing better to give, so a save there works
     // as it did. Any other failure, a missing folder among them, is thrown.
     @Test(arguments: [
-        (EINVAL, nil), (ENOTSUP, nil), (EIO, .EIO), (ENOSPC, .ENOSPC),
+        (EINVAL, nil), (ENOTSUP, nil), (EOPNOTSUPP, nil), (EIO, .EIO), (ENOSPC, .ENOSPC),
     ] as [(Int32, POSIXErrorCode?)])
     func onlyAVolumeThatCantSyncAFolderIsLetOff(fails: Int32, throwing: POSIXErrorCode?) throws {
         let folder = try TemporaryFolder()

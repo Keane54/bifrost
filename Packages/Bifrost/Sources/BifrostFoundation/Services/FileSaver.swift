@@ -235,13 +235,14 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     }
 
     // Writes a value that failed again now rather than at its next retry, once the write that
-    // runs has ended, and gives whether the file holds the newest value. With nothing unsaved it
-    // writes nothing.
+    // runs has ended, and gives the generation the file holds, or nil when the last write failed.
+    // That isn't the newest one when a save came in the moment the write ended. With nothing
+    // unsaved it writes nothing.
     @discardableResult
-    package func retryNow() async -> Bool {
+    package func retryNow() async -> Int? {
         await task?.value
         if lastWriteFailed, let newest { await write(newest).value }
-        return !lastWriteFailed
+        return written.saved ? written.generation : nil
     }
 
     @discardableResult

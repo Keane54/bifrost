@@ -10,7 +10,8 @@ package struct WriteSteps: Sendable {
     package var rename: @Sendable (String, String) throws -> Void
     // The path of the temporary file for the path of the file.
     package var temporaryPath: @Sendable (String) -> String
-    // Syncs the folder at the path, so that a power cut can't undo a rename or a delete in it.
+    // Syncs the folder at the path, to ask the disk to keep a rename or a delete in it through a
+    // power cut.
     package var syncFolder: @Sendable (String) throws -> Void
 
     package init(
@@ -27,7 +28,7 @@ package struct WriteSteps: Sendable {
         self.syncFolder = syncFolder
     }
 
-    // These steps with the folder synced after the rename, for a file whose save has to survive a
+    // These steps with the folder synced after the rename, for a file whose save should survive a
     // power cut once it counts, as a rename on its own can still be undone by one. When the folder
     // can't be synced the write fails although the new file is already in place, so the store tries
     // again.
@@ -86,7 +87,9 @@ package struct WriteSteps: Sendable {
         defer { close(folder) }
         do {
             try fullSync(folder, control: control, flush: flush)
-        } catch let error as POSIXError where error.code == .EINVAL || error.code == .ENOTSUP {}
+        } catch let error as POSIXError
+            where [.EINVAL, .ENOTSUP, .EOPNOTSUPP].contains(error.code)
+        {}
     }
 }
 
@@ -109,10 +112,11 @@ package enum JSONFile {
     }
 
     // Write the data to a temporary name in the same folder, sync it, then rename it to the
-    // file. So a crash cannot leave a part of a file. The system sync flushes the write cache of
-    // the drive before the rename, so a power cut cannot leave an empty file. The file gets the
-    // mode 0600. If a step fails, the temporary file is removed, the old file stays, and the
-    // error of the step is thrown. The temporary file opens with O_EXCL, so a write never takes
+    // file. So a crash cannot leave a part of a file. The system sync asks the drive to flush its
+    // write cache before the rename, so that a power cut shouldn't leave an empty file. The file
+    // gets the mode 0600. If a step fails, the temporary file is removed, the old file stays, and
+    // the error of the step is thrown, apart from the sync of the folder in syncingFolder, which
+    // comes after the rename. The temporary file opens with O_EXCL, so a write never takes
     // a file that is already at the temporary path (S8).
     package static func write(_ data: Data, to url: URL, steps: WriteSteps = .system) throws {
         let path = url.path(percentEncoded: false)

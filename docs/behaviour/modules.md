@@ -948,10 +948,11 @@ Bifrost deletes the module's stamp before it saves anything you take away (`modu
 so a full disk that refuses the save doesn't bring the permission back. The row then says "Off.
 Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
 module's next start asks you for its other permissions again. If not even the stamp could be
-deleted, it says "Off for now, but Bifrost couldn't save it, so it may be on again after a restart.
-Bifrost is still trying." A Slack channel you untick, a daily cap you lower or a model you change
-says the same of the change, as `slack-read` or `llm-jobs` itself can still be on. The Event log
-says when it couldn't be saved, and again once it has been.
+deleted, or the disk couldn't be made to keep that it was, it says "Off for now, but Bifrost
+couldn't save it, so it may be on again after a restart. Bifrost is still trying." A Slack channel
+you untick, a daily cap you lower or a model you change says the same of the change, as `slack-read`
+or `llm-jobs` itself can still be on. The Event log says when it couldn't be saved, and again once
+it has been.
 
 ### What a module's start asks
 
@@ -1772,9 +1773,9 @@ These are known and left as they are for now.
   `heimdall.json`. If that file can't be read, Bifrost starts it afresh, and a module with
   `read-sessions` sees the sessions Discuss started before that again.
 - If the support folder refuses both a write and a delete until Bifrost quits, something you turned
-  off can be on again after a restart. The permission's row says so while it's the case, but Bifrost
-  can't do more from here. The same goes for a power cut in the few milliseconds before the disk has
-  the change. `docs/behaviour/stores.md` lists what's left under `module-grants`.
+  off can be on again after a restart. The permission's row says so while it's the case, and Bifrost
+  keeps trying until it quits. The same goes for a power cut in the few milliseconds before the disk
+  has the change. `docs/behaviour/stores.md` lists what's left under `module-grants`.
 - An install, an update or a Go back saves the module's record first and the permissions you
   allowed after it, and a quit waits for both, but a crash between the two leaves the new
   permissions unanswered, so the module's next start asks you for them. A permission the module has

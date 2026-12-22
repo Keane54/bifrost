@@ -16,20 +16,22 @@ its rules in `docs/behaviour/registry.md`.
 
 ## The safe write
 
-Every store writes its file the same way, so a crash or a power cut never leaves half a file
-behind.
+Every store writes its file the same way, so a crash doesn't leave half a file behind, and the file
+is synced before the rename so that a power cut shouldn't either.
 
 - A write goes to a temporary file in the same folder, named with a new UUID and ending in `.tmp`,
   and opened with `O_EXCL` so that it can never take over a file that's already there. The write
   syncs that file with `F_FULLFSYNC` (falling back to `F_BARRIERFSYNC`, then `fsync`) and then
   renames it over the real file, which gets the mode 0600. If any step fails, the temporary file
-  is removed and the old file stays as it was.
+  is removed and the old file stays as it was, apart from a failed sync of the folder (below), when
+  the new file is already in place.
 - That's enough for whole files, but not for the newest one, as until the disk gets round to keeping
   the rename a power cut can bring the old file back. `heimdall.json` is the one file where that
   matters enough to wait for, so its save also syncs the `Modules` folder after the rename
   (`WriteSteps.syncingFolder`) and only counts as saved once that's done. It adds about 2.5 ms to a
   save of about 4.5 ms, off the main actor. When the folder can't be synced the save counts as
-  failed and is tried again, apart from on a volume that has no way to sync a folder at all.
+  failed and is tried again. A volume that has no way to sync a folder at all, which says so with
+  `EINVAL`, `ENOTSUP` or `EOPNOTSUPP`, is let off, and there a power cut can still undo the rename.
 - The text uses two spaces of indent, sorted keys, `/` left unescaped and a final newline.
 - The UI state store and the window state store each have one save task (`SaveQueue`), which
   writes the newest state off the main actor, one write at a time. A state that's waiting while a
@@ -507,27 +509,42 @@ stamp is there (`GrantStamps`, `ModuleRecord.needsStamp`).
   answer about the module deletes it whatever the answer is, and it's made again once that answer's
   saved. When the file itself can't be read nothing is saved at all, so the module asks again at the
   next open rather than having what the file said back.
-- An Allow saves the record first and makes the stamp after, so a stamp never stands for something
-  the file doesn't say.
+- An Allow saves the record first and makes the stamp after, so in one running Bifrost a stamp is
+  only made for what's been saved. That goes for a change made as Bifrost quits too, which only gets
+  its stamp from its own save.
 - So a write that fails, a crash or a quit between the two leaves the module with nothing allowed
   after a restart, and the most it costs you is allowing the rest of it again.
 - While a change like that isn't saved, the permission's row in Settings > Modules says so, the
-  Event log has a line, and Health shows the failed save.
+  Event log has a line, and Health shows the failed save. When the old stamp can't be deleted, or
+  the disk can't be made to keep that it was, both say the change may be undone after a restart. If
+  the store never saw what was taken, because it couldn't read the file, the rows of every
+  permission you've answered about say it.
 - A power cut can undo whatever the disk hasn't been made to keep, so two things are synced. The
   `module-grants` folder is, as soon as a stamp's deleted, off the main actor and whether or not the
   save works, which takes about 3 ms. And the save doesn't count until the `Modules` folder is ("The
-  safe write", above), so the stamp is never back before the file it vouches for. Without the first,
-  a stamp that had just been deleted was still there on a copy of the disk made 15 seconds later,
-  when no save had gone through. Making a stamp isn't synced, as losing one only means you're asked
-  again.
+  safe write", above), so on a volume that can sync a folder, the disk is asked to keep the file
+  before the stamp is made. Without the first, a stamp that had just been deleted was still there on
+  a copy of the disk made 15 seconds later, when no save had gone through. Making a stamp isn't
+  synced, as losing one only means you're asked again.
+- A sync of a deleted stamp that fails is tried again with each retry of the save, and once more at
+  a quit, which waits for it. When `heimdall.json` couldn't be read there's no save to retry, so
+  only the quit does. A save that lands settles it, as the file is right by then.
+
+These aren't the same thing, and each leaves something else behind. When Bifrost itself crashes,
+whatever the file system already has is still there, so a deleted stamp stays deleted. When the file
+system refuses a write or a delete, Bifrost knows and can say so. When the power goes, only what the
+disk has been made to keep is sure to be there. And once a write is finished and synced, Bifrost
+takes the disk's word for it.
 
 What's left, and why:
 
 | What can happen | Which kind |
 | --- | --- |
-| The power goes within a few milliseconds of what you took away, before the first sync is done, and it's on again after the restart. | Nobody can avoid it. No change is on the disk the moment you make it. |
-| The support folder refuses the delete as well as the write until Bifrost quits, as when it's read-only or the disk is failing, so the old file and its stamp are both still there. The row says so from the moment it happens. | Nobody can avoid it. There's nowhere left to write the change down. |
-| A disk says it has kept something when it hasn't, or something other than Bifrost puts an older copy of the support folder back, such as a restored backup. | Nobody can avoid it from here. |
+| The power goes within a few milliseconds of what you took away, before the first sync is done, and it's on again after the restart. | Power loss. Until the sync has finished the change may not be on the disk. |
+| The power goes while neither the save nor the sync of the deleted stamp has worked, which the row says. After a quit like that nothing asks the disk again until the module's next change. | Power loss, on a disk that's already refusing. |
+| The support folder refuses the delete as well as the write until Bifrost quits, as when it's read-only or the disk is failing, so the old file and its stamp are both still there. The row says so from the moment it happens. | The file system refusing. Bifrost keeps trying and the row says so, but has nowhere else it writes this. |
+| A disk says it has kept something when it hasn't, or something other than Bifrost puts an older copy of the support folder back, such as a restored backup. | Bifrost can't detect it. It relies on what the disk reports. |
+| Two copies of the same app run on one support folder, as `open -n` starts them. Each saves the whole file from its own memory, so the second can bring back what you took away in the first. | Not dealt with yet. Quit the second copy. |
 | The power goes, or Bifrost crashes, after a save and before its stamp is made or kept, so the module asks again and you pick its channels again. | A choice. It's the safe way round, and syncing the stamp as well would only spare you the ask. |
 | A cap or a model you change while `llm-jobs` is off, on a disk that refuses it, is the old one after a restart. | A choice. Turning `llm-jobs` on shows the cap and the model it gives, and never gives more. |
 | The cap for all modules, on a disk that refuses it, is the old one after a restart. | A choice. It isn't what any one module may do, no stamp stands for it, and its row says it isn't saved. |
