@@ -163,13 +163,14 @@ permission whose chosen targets it has to be one of. `null` is never the same as
 out, so a `null` the call doesn't take is `bad-input`, on both sides.
 
 The router checks the one arg with a `target` against what the user chose, so the checker won't let
-a call forget it. Where the call's permission has a target with a `format`, an arg of that format
-has to say `"target": "<that permission>"`, and it can't be `optional`, as nothing would check a
-call that leaves it out. An arg that only holds the format somewhere inside, in a list, a
-`nullable`, a map's key or a type's field, can't have a target, so take the value as an arg of its
-own. A permission some call needs can't have a target without a `format` either. If an arg really
-is safe without the check, such as a second channel in one call whose service checks it itself, say
-so and say why:
+a call forget it. Where any permission of the spec has a target with a `format`, an arg of that
+format has to say `"target": "<that permission>"`, or the one its call needs when that targets the
+format too, and it can't be `optional`, as nothing would check a call that leaves it out. That goes
+for a call that needs no permission, or one with no target, as much as any other. An arg that only
+holds the format somewhere inside, in a list, a `nullable`, a map's key or a type's field, can't
+have a target, so take the value as an arg of its own. A permission some call needs can't have a
+target without a `format` either. If an arg really is safe without the check, such as a second
+channel in one call whose service checks it itself, say so and say why:
 
 ```json
 "place": { "format": "channel", "target": null,
@@ -178,10 +179,13 @@ so and say why:
 
 The reason can be a list of lines, like a `doc`. It goes into the lock under the call's policy and
 the run lists it under "Needs review", and changing its words later takes a revision and a review of
-its own. It's only for a new arg: one that already had a target keeps it (see "What earns a
-revision"). The checker goes by the format's name, so it can't tell when a call takes a channel as
-plain text, which is why an id a user chooses always gets a format, and `SlackService` checks the
-channel again whatever the router did.
+its own. The line names the permission it skips, and says so when the call doesn't need that
+permission either. It's only for an arg that never had a target: one that already had one keeps it
+(see "What earns a revision"). The checker goes by the format's name, and won't take a second format
+in the spec with the same pattern. It still can't tell when a call takes a channel as plain text, in
+a `json` value or in a format whose pattern is written another way, which is why an id a user
+chooses always gets the one format, and `SlackService` checks the channel again whatever the router
+did.
 
 A pattern is a run of ASCII characters and classes of ASCII ranges, each with an optional count,
 `{n}`, `{n,m}` or the name of a range limit, as in `"[a-z0-9._-]{storageKey}"`. Nothing else is
@@ -290,8 +294,8 @@ A change to a policy that was already there takes the next revision like any oth
 change what a user allowed or what a call does without changing what a module sends or reads, so
 both commands list it under "Needs review" for a person to look at: a permission's tier, a call's
 secret filter or fit, or a `reviewOnly` limit no arg, answer, type or bucket names, such as the
-default daily cap on jobs or when storage writes to disk. An arg that skips its permission's target
-is listed there with its reason, in a new call or a new capability too. A change of unit on a limit
+default daily cap on jobs or when storage writes to disk. An arg that skips a permission's target is
+listed there with its reason, in a new call or a new capability too. A change of unit on a limit
 an arg, answer or type names is listed there too: each form measures in its own way, whatever the
 unit says, so no module can tell, but the unit is what the docs say the limit counts. Such a limit
 can't change its kind on its own, as the checker holds each form to a value or a range limit, so it

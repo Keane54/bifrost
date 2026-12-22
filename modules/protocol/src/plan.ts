@@ -6,7 +6,7 @@
 // came with the new revision. A change that narrows what a module relies on is refused whatever
 // else it does, and then the plan's lock means nothing and nothing is written. A change to a
 // policy that was already there takes the next revision and is listed for a person to review, as is
-// an arg that skips the target of its call's permission.
+// an arg that skips a permission's target.
 
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import {
@@ -137,7 +137,7 @@ export function planLock(base: Lock, specs: Specs): Plan {
             ],
       review: [
         ...(old === undefined ? [] : policyChanges(old.surface, old.policy, now, nowPolicy)),
-        ...skippedTargets(old?.policy, now, nowPolicy),
+        ...skippedTargets(old?.policy, spec, nowPolicy, model),
       ],
     })
   }
