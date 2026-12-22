@@ -385,7 +385,7 @@ package final class ReviewRounds {
             let work =
                 mine
                 ? prState.hasCards || prState.requestSession != nil || prState.outbox != nil
-                    || prState.resolveNow
+                    || prState.resolveNow || prState.leftOutSince != nil
                 : prState.reviewSession != nil
             if work { keys.insert(pr) }
         }
@@ -499,35 +499,28 @@ package final class ReviewRounds {
     }
 
     // The PR of the user merged: its cards and held changes go, and so does its copy. A copy with
-    // a commit that GitHub lacks stays, and so does one that git can't read. Files that nobody
-    // committed go with the copy, and the Event log names them.
+    // work that's nowhere else stays until the work is gone: a change that no round made, a commit
+    // that GitHub lacks, or a copy that git can't read. The copy itself decides, as the files that
+    // the state still names (the row's, an own request's) can be gone from it by now.
     private func dropMerged(_ pr: PRKey) async {
         let proposals = proposalCount(pr)
         let (files, unread) = await changesOfNoRound(pr)
         let hasCopy = await repos.hasWorktree(pr)
         let ownCommit = hasCopy ? await hasOwnCommit(pr) : false
-        if unread || ownCommit {
+        let changed = hasCopy && !files.isEmpty ? await repos.changedPaths(pr) : []
+        if unread || ownCommit || changed.map({ !$0.isDisjoint(with: files) }) ?? true {
             if let kind = store.state.prs[pr]?.round?.kind, kind.isMine {
                 await closeRound(pr, kind)
             }
             await dropCards(pr)
             if proposals > 0 { eventLine(Self.goneLine(pr, .merged, proposals: proposals)) }
             noteLeftOut(pr)
-            noteKeptCopy(pr, .merged)
+            noteKeptCopy(pr, .merged, files: files)
             return
         }
         await dropRequest(pr)
-        if !files.isEmpty {
-            let names = files.prefix(3).joined(separator: ", ")
-            let more = files.count > 3 ? ", and more" : ""
-            eventLine(
-                "Reviews: Bifrost deleted its copy of \(pr.text) with \(files.count) "
-                    + "\(files.count == 1 ? "change" : "changes") that no round made and that "
-                    + "are not on GitHub: \(names)\(more).")
-        }
-        let copy = hasCopy && files.isEmpty
-        if copy || proposals > 0 {
-            eventLine(Self.goneLine(pr, .merged, copy: copy, proposals: proposals))
+        if hasCopy || proposals > 0 {
+            eventLine(Self.goneLine(pr, .merged, copy: hasCopy, proposals: proposals))
         }
     }
 
@@ -564,7 +557,7 @@ package final class ReviewRounds {
             await dropCopy(pr)
             if hasCopy { eventLine(Self.goneLine(pr, lifecycle, copy: true)) }
         } else {
-            noteKeptCopy(pr, lifecycle)
+            noteKeptCopy(pr, lifecycle, files: files)
         }
     }
 
@@ -584,14 +577,25 @@ package final class ReviewRounds {
         store.state.prs[pr]?.questions.values.count(where: \.ask.isProposal) ?? 0
     }
 
-    // One line of the Event log for each time that the PR goes away with changes in its copy.
-    private func noteKeptCopy(_ pr: PRKey, _ lifecycle: PRLifecycle?) {
+    // One line of the Event log for each time that the PR goes away with changes in its copy. The
+    // line of a PR that ended says where the copy is and names the files, as its row is gone.
+    private func noteKeptCopy(_ pr: PRKey, _ lifecycle: PRLifecycle?, files: [String]) {
         guard store.state.prs[pr]?.leftOutNoted != true else { return }
         store.change { state in state.prs[pr]?.leftOutNoted = true }
+        let went = Self.whereItWent(pr, lifecycle, after: WorkRule.leftOutLimit)
+        let folder = repos.layout.worktree(pr.repo, number: pr.number).plainPath as NSString
+        let place = lifecycle == .open ? "" : " in \(folder.abbreviatingWithTildeInPath)"
+        if lifecycle == .open || files.isEmpty {
+            eventLine(
+                "Reviews: \(went). Bifrost kept its copy\(place), because it has changes that "
+                    + "aren't on GitHub. Remove all clones deletes it.")
+            return
+        }
+        let count = files.count == 1 ? "1 change that isn't" : "\(files.count) changes that aren't"
+        let names = files.prefix(3).joined(separator: ", ")
         eventLine(
-            "Reviews: \(Self.whereItWent(pr, lifecycle, after: WorkRule.leftOutLimit)). Bifrost "
-                + "kept its copy, because it has changes that aren't on GitHub. Remove all clones "
-                + "deletes it.")
+            "Reviews: \(went). Bifrost kept its copy\(place), with \(count) on GitHub: \(names)"
+                + "\(files.count > 3 ? ", and more" : "").")
     }
 
     private static func goneLine(

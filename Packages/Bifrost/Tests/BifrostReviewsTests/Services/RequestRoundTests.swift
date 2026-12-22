@@ -2622,17 +2622,23 @@ extension RequestRoundTests.DropDetails {
         await f.end()
     }
 
-    // A dropped copy with a change that no round made leaves one line in the Event log.
-    @Test func aDroppedCopyWithUnknownChangesLogsThem() async throws {
+    // The copy of a merged PR with a change that no round made stays, as the change is nowhere
+    // else, and one line in the Event log says where it is.
+    @Test func aMergedCopyWithUnknownChangesStaysAndLogsThem() async throws {
         let f = try await fixtureWithSession(withChange: true)
         f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
-        f.rounds.afterPoll(Rows.answer(mine: []))
-        await waitUntil { f.rounds.drops[f.pr] == nil }
-        #expect(!FileManager.default.fileExists(atPath: f.worktree))
-        let line = "Reviews: Bifrost deleted its copy of \(f.pr.text) with 1 change that no "
-        #expect(f.events.values.count == 1)
-        #expect(f.events.values.first?.hasPrefix(line) == true)
-        #expect(f.events.values.first?.hasSuffix("are not on GitHub: mine.txt.") == true)
+        for _ in 0..<2 {
+            await leaveOut(f)
+            try await f.pass(WorkRule.readRetry)
+        }
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
+        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+        #expect(
+            f.events.values == [
+                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy in \(f.worktree), with 1 "
+                    + "change that isn't on GitHub: mine.txt."
+            ])
         await f.end()
     }
 
@@ -2848,9 +2854,37 @@ extension RequestRoundTests.Gone {
         #expect(
             f.events.values == [
                 "Reviews: \(f.pr.text) was merged, so Bifrost deleted 1 proposal.",
-                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy, because it has changes "
-                    + "that aren't on GitHub. Remove all clones deletes it.",
+                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy in \(f.worktree), because "
+                    + "it has changes that aren't on GitHub. Remove all clones deletes it.",
             ])
+        await f.end()
+    }
+
+    // The kept copy of a merged PR goes at the first look after its change is gone. Bifrost goes by
+    // the copy itself, so files that the row still names don't keep it, and it looks again even
+    // when nothing else of the PR is left.
+    @Test func aMergedCopyGoesOnceItIsClean() async throws {
+        let f = try await fixtureWithSession(withChange: true)
+        await f.store.update { state in
+            state.prs[f.pr]?.waiting = WaitsForYou(reason: "Kept.", files: ["mine.txt"])
+            state.prs[f.pr]?.requestSession = nil
+        }
+        goes(f, "MERGED")
+        await leaveOut(f)
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        try FileManager.default.removeItem(atPath: f.worktree + "/mine.txt")
+        try await f.pass(WorkRule.readRetry)
+        await leaveOut(f)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(f.store.state.prs[f.pr]?.waiting == nil)
+        #expect(f.events.values.count == 2)
+        #expect(
+            f.events.values.last
+                == "Reviews: \(f.pr.text) was merged, so Bifrost deleted its copy.")
+        let reads = stateReads(f)
+        try await f.pass(WorkRule.readRetry)
+        await leaveOut(f)
+        #expect(stateReads(f) == reads)
         await f.end()
     }
 
@@ -2890,8 +2924,8 @@ extension RequestRoundTests.Gone {
             await leaveOut(f)
         }
         let kept =
-            "Reviews: \(f.pr.text) has been closed for a day. Bifrost kept its copy, because it "
-            + "has changes that aren't on GitHub. Remove all clones deletes it."
+            "Reviews: \(f.pr.text) has been closed for a day. Bifrost kept its copy in "
+            + "\(f.worktree), with 1 change that isn't on GitHub: mine.txt."
         #expect(f.events.values == [kept])
         #expect(await f.heldRefs().count == 1)
         try await f.pass(.seconds(28 * 24 * 3600))
@@ -3012,7 +3046,8 @@ extension RequestRoundTests.Gone {
             await leaveOut(f)
             try await f.pass(.seconds(24 * 3600))
         }
-        #expect(f.rounds.queue.halt(of: f.pr) == nil)
+        // A stopped round would never take its result, so the test ends here if there is one.
+        try #require(f.rounds.queue.halt(of: f.pr) == nil)
         #expect(f.store.state.prs[f.pr]?.round?.phase == .running)
         try await f.endTurn(result: f.result([["id": "PRRT_1", "outcome": "no-action"]]))
         await ended(round)
