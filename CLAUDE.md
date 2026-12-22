@@ -82,8 +82,9 @@ Where to start on something new:
   `TokenMask.swift` and `scripts/check_forbidden.py`, and a new outside service in `PRIVACY.md`.
 - A block: `ui.json`, which both sides' rules and the component come from, then its view in
   `Heimdall/UI/Blocks` and its case in `BlockView.swift` there. A new kind of prop needs `PropType`,
-  `PropRule` and its check on both sides too, and the build names what's missing. No block can come
-  after a release yet, and `uiCanGrow` in `modules/protocol/src/ui.ts` says why.
+  `PropRule` and its check on both sides too, and the build names what's missing. A block, prop,
+  choice or icon can still come after a release, and "How `ui` grows" in
+  `modules/protocol/README.md` says what that takes.
 - A diagnostic: `src/build/compiler/index.ts` for the type check or `src/build/inputs.ts` for the
   bundle, then its words in `src/build/diagnostics.ts`, which every message and `inspect` read. Then
   run `node modules/framework/tools/tables.ts`, which writes its row in the build guide.
