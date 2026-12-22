@@ -672,9 +672,21 @@ private final class CIFixture {
         await ended(round)
     }
 
-    // The state of an Apply of the held fix that a quit cut off in its push. landed: the push
-    // reached GitHub first.
-    func keepApply(_ change: HeldChange, landed: Bool) async throws {
+    // What the card says of the fix of heldRound.
+    static let heldLine = "Pending review - changes src/app.ts and 1 more file"
+
+    // One poll, and the end of the Apply it lets go on.
+    func pollEnds() async {
+        rounds.afterPoll(poll)
+        _ = await rounds.applies[pr]?.value
+    }
+
+    // The state of an Apply of the held fix that a quit cut off, in its push or, with pushing
+    // false, before it. landed: the push reached GitHub first. stopped: its writes stopped with a
+    // reason instead.
+    func keepApply(
+        _ change: HeldChange, landed: Bool, pushing: Bool = true, stopped: Bool = false
+    ) async throws {
         if landed {
             try await repos.setup(
                 ["push", "-q", bare, "\(change.commit.hex):refs/heads/feat"],
@@ -688,8 +700,10 @@ private final class CIFixture {
                     id: "commit", state: .done,
                     write: .commit(
                         paths: change.paths, message: change.message, commit: change.commit)),
-                OutboxPost(id: "push", state: .sending, write: .push(commit: nil, signed: false)),
-            ], applying: true)
+                OutboxPost(
+                    id: "push", state: pushing ? .sending : .todo,
+                    write: .push(commit: nil, signed: false)),
+            ], applying: true, stopped: stopped)
         let pr = pr
         await store.update { $0.prs[pr]?.outbox = outbox }
     }
@@ -760,6 +774,13 @@ enum CIUnclearCase: CaseIterable {
             "Bifrost couldn't tell whether this is still needed"
         }
     }
+
+    // The same at an Apply, which only has the IDs of the failed jobs and not their names.
+    var whyAtApply: String {
+        self == .running ? why : "Bifrost couldn't tell whether this is still needed"
+    }
+
+    var applyText: String { whyAtApply + ". Apply again to push it anyway." }
 }
 
 // The tests run real git, a second or two of process starts each, so they sit in lanes: a
@@ -2129,8 +2150,10 @@ extension CIRoundTests.Held {
         #expect(f.held?.outOfDate == false)
         // The poll also looked for an own request file of the session: that check ends first.
         await waitUntil { f.rounds.ownRuns[f.pr] == nil }
-        // Apply.
+        // Apply. Its first click says that the failure isn't the one the fix was made for.
         f.givesFullRead(head: f.head)
+        let said = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(said == [CIHold.item: .failed(CIUnclearCase.anotherJob.applyText)])
         let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
         #expect(ends == [CIHold.item: .done(pushed: change.commit)])
         let pushed = try await f.branch()
@@ -2496,18 +2519,169 @@ extension CIRoundTests.Held {
         await f.end()
     }
 
-    // You read the patch and clicked, so only a pass or a moved head stops an Apply: CI that runs
-    // again, another failure or a read that says nothing lets it go.
+    // CI runs again, fails some other way or can't be read, and the card doesn't say so yet. The
+    // first click says it on the card and sends nothing, and the next one goes.
     @Test(arguments: [CIUnclearCase.running, .noChecks, .anotherJob, .timedOut])
-    func applyGoesWhenCICantSay(_ unclear: CIUnclearCase) async throws {
+    func anUnclearApplySaysSoBeforeItGoes(_ unclear: CIUnclearCase) async throws {
         let f = try await CIFixture()
         try await f.heldRound()
         let change = try #require(f.heldChange)
         f.github.answers[HeadQueries.name] = unclear.answer(head: f.head, base: f.base)
         f.givesFullRead(head: f.head)
-        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
-        #expect(ends == [CIHold.item: .done(pushed: change.commit)])
+        let first = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(first == [CIHold.item: .failed(unclear.applyText)])
+        #expect(try await f.branch() == f.head)
+        #expect(f.store.state.prs[f.pr]?.outbox == nil && f.held?.outOfDate == false)
+        #expect(f.held?.line == CIFixture.heldLine + ", and " + unclear.whyAtApply)
+        let second = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(second == [CIHold.item: .done(pushed: change.commit)])
         #expect(try await f.branch() == change.commit && f.held == nil)
+        await f.end()
+    }
+
+    // MARK: - An Apply that goes on by itself
+
+    // You clicked Apply, Bifrost quit before the push, and CI has moved on since. After the start
+    // the CI read says nothing clear while every other read works: the old click doesn't cover
+    // that, so nothing is pushed. The fix goes back to its card with the reason, or waits for the
+    // next poll when nothing could be read.
+    @Test(arguments: CIUnclearCase.allCases)
+    func aResumedApplyNeverGoesOnUnclearCI(_ unclear: CIUnclearCase) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try await f.keepApply(change, landed: false, pushing: false)
+        f.github.answers[HeadQueries.name] = unclear.answer(head: f.head, base: f.base)
+        f.givesFullRead(head: f.head)
+        await f.restart()
+        await f.pollEnds()
+        #expect(try await f.branch() == f.head)
+        #expect(f.heldChange == change && f.held?.outOfDate == false)
+        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        #expect(f.mark?.chain == [f.head] && f.mark?.fixes == 1)
+        if unclear == .timedOut {
+            #expect(f.store.state.prs[f.pr]?.outbox?.stopped == false)
+            #expect(f.held?.line == CIFixture.heldLine && f.events.values.isEmpty)
+        } else {
+            #expect(f.store.state.prs[f.pr]?.outbox == nil && f.events.values.count == 1)
+            #expect(f.held?.line == CIFixture.heldLine + ", and " + unclear.whyAtApply)
+        }
+        await f.end()
+    }
+
+    // The same failure still stands after the start, so the Apply goes on by itself. The read of
+    // the head that says so is the last one before the push, and nothing reads the PR again.
+    @Test func aResumedApplyGoesOnForTheSameFailure() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try await f.keepApply(change, landed: false, pushing: false)
+        f.givesFullRead(head: f.head)
+        await f.restart()
+        let before = f.github.calls.count
+        await f.pollEnds()
+        #expect(try await f.branch() == change.commit && f.held == nil)
+        #expect(f.mark?.chain == [f.head, change.commit] && f.mark?.fixes == 1)
+        let reads = f.github.calls.dropFirst(before)
+        #expect(reads.count { $0 == .read(HeadQueries.name) } == 1)
+        #expect(!reads.contains(.read(RequestQueries.contextName)))
+        await f.end()
+    }
+
+    // Nothing could be read at the start. The next poll looks again: a pass retires the fix, the
+    // same failure sends it, and one that had reached GitHub is recorded with no second push.
+    @Test(arguments: ["passed", "failing", "landed"])
+    func anUnreadableApplyIsLookedAtAgain(_ next: String) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try await f.keepApply(change, landed: next == "landed")
+        f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        f.givesFullRead(head: f.head)
+        await f.restart()
+        await f.pollEnds()
+        #expect(try await f.branch() == (next == "landed" ? change.commit : f.head))
+        #expect(f.store.state.prs[f.pr]?.outbox != nil && f.held?.outOfDate == false)
+        switch next {
+        case "passed": try f.passes()
+        case "failing": try f.github(head: f.head)
+        default:
+            f.github.answers[HeadQueries.name] = .success(
+                CIFixture.headRead(
+                    head: change.commit, base: f.base, jobs: [CIFixture.test], done: false))
+        }
+        await f.pollEnds()
+        #expect(f.store.state.prs[f.pr]?.outbox == nil && f.mark?.fixes == 1)
+        #expect(try await f.branch() == (next == "passed" ? f.head : change.commit))
+        #expect(f.held?.outOfDate == (next == "passed" ? true : nil))
+        #expect(
+            f.mark?.chain == (next == "passed" ? [f.head] : [f.head, change.commit]))
+        await f.end()
+    }
+
+    // An Apply that can't be checked doesn't hold up the PR for ever or log at each poll: after a
+    // few polls it goes back to its card, with one line. When its push had begun it may be on
+    // GitHub, so the card says that and it joins the chain.
+    @Test(arguments: [false, true])
+    func anApplyThatStaysUnreadableGoesBackToItsCard(_ pushing: Bool) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try await f.keepApply(change, landed: false, pushing: pushing)
+        f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        f.givesFullRead(head: f.head)
+        await f.restart()
+        for _ in 1..<5 { await f.pollEnds() }
+        #expect(f.store.state.prs[f.pr]?.outbox != nil && f.events.values.isEmpty)
+        for _ in 0..<2 { await f.pollEnds() }
+        #expect(try await f.branch() == f.head)
+        #expect(f.store.state.prs[f.pr]?.outbox == nil && f.events.values.count == 1)
+        let why = pushing ? "reached GitHub" : "is still needed"
+        #expect(
+            f.held?.line == CIFixture.heldLine + ", and Bifrost couldn't tell whether this " + why)
+        #expect(f.held?.outOfDate == false)
+        #expect(f.mark?.chain == (pushing ? [f.head, change.commit] : [f.head]))
+        await f.end()
+    }
+
+    // Try again is a click too: it says what CI does on the row first, and the next one goes.
+    @Test func tryAgainOnUnclearCISaysSoFirst() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try await f.keepApply(change, landed: false, stopped: true)
+        f.github.answers[HeadQueries.name] = CIUnclearCase.running.answer(
+            head: f.head, base: f.base)
+        f.givesFullRead(head: f.head)
+        await f.rounds.tryAgain(f.pr)
+        _ = await f.rounds.applies[f.pr]?.value
+        #expect(try await f.branch() == f.head)
+        #expect(f.store.state.prs[f.pr]?.lastError == CIUnclearCase.running.applyText)
+        #expect(f.held?.line == CIFixture.heldLine + ", and CI is running again")
+        await f.rounds.tryAgain(f.pr)
+        _ = await f.rounds.applies[f.pr]?.value
+        #expect(try await f.branch() == change.commit && f.held == nil)
+        #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        await f.end()
+    }
+
+    // A round for the PR's comments sends the writes of an earlier one first, but never a kept
+    // Apply of the CI fix: nobody clicked for that now, so the fix goes back to its card.
+    @Test func aRequestRoundNeverSendsAKeptCIFix() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        try await f.keepApply(change, landed: false, pushing: false, stopped: true)
+        f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        f.givesFullRead(head: f.head)
+        await f.rounds.handle(f.pr, copilot: false)
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(try await f.branch() == f.head)
+        #expect(f.store.state.prs[f.pr]?.outbox == nil && f.heldChange == change)
+        #expect(
+            f.held?.line
+                == CIFixture.heldLine + ", and Bifrost couldn't tell whether this is still needed")
         await f.end()
     }
 

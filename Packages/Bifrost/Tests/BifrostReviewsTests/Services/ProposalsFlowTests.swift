@@ -190,6 +190,37 @@ struct ProposalsFlowTests {
         await f.end()
     }
 
+    // The first Apply on unclear CI puts the reason in the card's line and sends nothing. The card
+    // says why nothing went, with the line as it is now, and keeps Apply.
+    @Test func anUnclearApplyKeepsItsReasonOnTheCard() async throws {
+        let f = try await ProposalsFixture()
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit",
+            paths: [".github/workflows/ci.yml"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        await f.store.update { [pr = f.pr] state in
+            state.prs[pr, default: PRState()].questions[CIHold.item] = CIHold.question(
+                held, why: .changesBehaviour, summary: "The test expects 20.", at: Rows.at(-5))
+        }
+        let id = CardID.item(CIHold.item)
+        let flow = f.flow()
+        f.patches[held.commit] = .text(ProposalsFixture.patch)
+        await flow.loadPatches()
+        f.ends = [CIHold.item: .failed("CI is running again. Apply again to push it anyway.")]
+        f.holdApply = true
+        let task = Task { await flow.apply(id) }
+        try #require(await f.gate.waitUntilHolding(1))
+        await f.store.update { [pr = f.pr] state in
+            state.prs[pr]?.questions[CIHold.item]?.line = "The line of now."
+        }
+        f.gate.open()
+        await task.value
+        let card = try #require(flow.card(id))
+        #expect(card.phase == .blocked("CI is running again. Apply again to push it anyway."))
+        #expect(card.actions.contains(.apply))
+        await f.end()
+    }
+
     // A held CI fix says what went without a thread, and Ask for changes leaves a reworking card
     // while the CI question it turned the fix into waits with its answer.
     @Test func aHeldCIFixSaysWhatWentAndKeepsAReworkingCard() async throws {

@@ -28,6 +28,11 @@ package enum CIHoldReason: Sendable, Equatable {
     // Bifrost quit during the push and couldn't look for the fix on the branch after the start, so
     // the fix may be there already.
     case maybePushed
+
+    // The reasons that say what GitHub does now, and not what's in the fix.
+    static let unclear: [CIHoldReason] = [
+        .ranAgain, .otherFailure, .running, .cantTell, .maybePushed,
+    ]
 }
 
 package enum CIFixRoute: Sendable, Equatable {

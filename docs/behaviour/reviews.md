@@ -2596,19 +2596,40 @@ notification, "CI fix pending review" with "A CI fix on <pr> is pending review."
 button says "Apply and push", under the buttons it says "Apply pushes this fix.", and once it's
 gone, "Pushed 4f2a91c.", since there's no thread to reply to or resolve. Apply works as it does for
 any held change, pushing exactly the patch the card shows, and it sends no review requests, so it's
-the same push the round would have made. The pushed commit joins the chain. Before it sends
-anything, Apply reads the head again. If it passed or the PR has a newer commit, nothing goes and
-the card goes out of date, unless the fix is on the branch already, which only needs recording. CI
-that's running, another failure or a read that says nothing doesn't stop your click. An Apply that a
-quit cut off makes the same check when it goes on. A held fix counts as one of the chain's two fixes
-from the moment it's held, and while it waits no CI round starts on its head. Once a poll shows the
-head has moved or passed, even with the old failure still listed, the card goes out of date with
-"The checks have changed since this fix was made, so it might be outdated.", unless an Apply has it
-at that moment. There's nothing left for a round to redo then, so the card only offers I'll handle
-it, and it stops holding up its head: a new failure there gets a round, and a fix that round holds
-takes the old card's place. Its line then ends "It replaces an earlier fix that wasn't used." The
-row stops counting the old card as pending and says "1 unused fix" instead, so a PR that passed can
-offer Merge.
+the same push the round would have made. The pushed commit joins the chain.
+
+Before it sends anything, Apply reads the head again. A click and an Apply that goes on by itself,
+after a quit or once Watch GitHub is back on, treat what they find differently, because your click
+may be hours old by then:
+
+| GitHub says | By itself | Your click |
+| --- | --- | --- |
+| One of the jobs the round took still fails | Goes on | Goes on |
+| The head passed, or the PR has a newer commit | The card goes out of date | The card goes out of date |
+| CI is running, fails some other way or has no checks | The fix goes back to its card, with the reason in its line and one line in the Event log | The first click says so and sends nothing, and the next one goes |
+| Nothing, because Bifrost can't read the PR, or can't read the branch | Waits and looks again at the next poll. After five polls the fix goes back to its card, so it never holds up the PR's other work | The same as above, but after a pass or a newer commit it fails with the reason |
+| The fix is on the branch already | Records it and sends nothing | Records it and sends nothing |
+
+The first click puts what CI does in the card's line, as in "Pending review - changes src/app.ts,
+and CI is running again", and under the buttons it says "CI is running again. Apply again to push it
+anyway." When the line says it already, one click is enough. Try again on the row works the same
+way, with that text as the row's reason. A request round that starts while such an Apply waits puts
+the fix back on its card rather than sending it. When the push had begun before the quit and nobody
+can look, the card says "Bifrost couldn't tell whether this reached GitHub" and the fix joins the
+chain, and Apply looks on the branch before it sends anything.
+
+The read that decides is the last one before the push, and the push goes by the state, author and
+branch in that same read. Saving the outbox and fetching the branch come after it, so CI can still
+pass in those few seconds.
+
+A held fix counts as one of the chain's two fixes from the moment it's held, and while it waits no
+CI round starts on its head. Once a poll shows the head has moved or passed, even with the old
+failure still listed, the card goes out of date with "The checks have changed since this fix was
+made, so it might be outdated.", unless an Apply has it at that moment. There's nothing left for a
+round to redo then, so the card only offers I'll handle it, and it stops holding up its head: a new
+failure there gets a round, and a fix that round holds takes the old card's place. Its line then
+ends "It replaces an earlier fix that wasn't used." The row stops counting the old card as pending
+and says "1 unused fix" instead, so a PR that passed can offer Merge.
 
 Ask for changes reads the head first in the same way, and after a pass or a newer commit it keeps
 the fix, out of date, and starts nothing. Otherwise it sends a current fix back the way an answer to

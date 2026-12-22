@@ -259,6 +259,48 @@ package enum ProposalTexts {
         "Pending review - " + ciWhy(why) + (ci.map { ", and " + ciWhy($0) } ?? "")
     }
 
+    // The line of a held fix with what CI does now at its end, in place of what it did before. The
+    // rest is cut first when it's too long, so the reason always shows.
+    package static func ciHeld(_ line: String?, now why: CIHoldReason) -> String {
+        let start = "Pending review - "
+        let replacing = replacingUnused(nil)
+        var line = line ?? ""
+        let replaces = line.hasSuffix(replacing)
+        if replaces {
+            line = String(line.dropLast(replacing.count))
+            if line.hasSuffix(". ") { line.removeLast(2) }
+        }
+        for old in CIHoldReason.unclear {
+            if line == start + ciWhy(old) { line = "" }
+            line = line.replacing(", and " + ciWhy(old), with: "")
+        }
+        let end =
+            (line.isEmpty ? start : ", and ") + ciWhy(why) + (replaces ? ". " + replacing : "")
+        return line.cut(utf16: Question.maxLine - end.utf16.count) + end
+    }
+
+    // True when the line says that already. An Apply only has the IDs of the failed jobs, so each
+    // way of not knowing counts for the others.
+    package static func ciSays(_ line: String?, _ why: CIHoldReason) -> Bool {
+        guard let line else { return false }
+        let same = why == .running ? [why] : CIHoldReason.unclear.filter { $0 != .running }
+        return same.contains { line.contains(ciWhy($0)) }
+    }
+
+    // Why the first Apply on CI that Bifrost can't go by sent nothing, on the card or the row. The
+    // next one goes.
+    package static func ciUnclear(_ why: CIHoldReason) -> String {
+        let text = ciWhy(why)
+        return text.prefix(1).uppercased() + text.dropFirst() + ". Apply again to push it anyway."
+    }
+
+    // The Event log line of an Apply that a quit or Watch GitHub off cut off and that didn't go on
+    // by itself.
+    package static func ciApplyHeld(_ pr: PRKey, _ why: CIHoldReason) -> String {
+        "Reviews: Bifrost didn't go on with the CI fix you applied on \(pr.text) because "
+            + "\(ciWhy(why)). The fix is pending your review."
+    }
+
     private static func ciWhy(_ why: CIHoldReason) -> String {
         switch why {
         case .notTestsOnly(let first, let others):

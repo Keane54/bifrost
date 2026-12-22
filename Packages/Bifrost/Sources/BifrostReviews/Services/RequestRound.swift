@@ -173,7 +173,20 @@ final class RequestRound {
             throw .failed(.prepareFailed)
         }
         try checkHalt()
-        if let outbox = store.state.prs[pr]?.outbox { try await sendEarlier(outbox) }
+        if let outbox = store.state.prs[pr]?.outbox {
+            if CIHold.isApply(outbox) {
+                // Nobody clicked for the CI fix now, so it goes back to its card.
+                await store.update { [pr] state in
+                    if var prState = state.prs[pr] {
+                        _ = CIHold.takeBack(&prState, why: nil)
+                        state.prs[pr] = prState
+                    }
+                }
+                hooks.changed()
+            } else {
+                try await sendEarlier(outbox)
+            }
+        }
         guard await parts.setup.trustsForStart(pr.repo) || hooks.takeTryOnce() else {
             throw .waitForTrust(refused: false)
         }

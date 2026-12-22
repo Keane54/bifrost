@@ -44,6 +44,34 @@ package enum CIHold {
             at: time, seenUntil: time)
     }
 
+    // True for the kept outbox of an Apply of the held fix.
+    package static func isApply(_ outbox: Outbox) -> Bool {
+        outbox.applying && outbox.seen[item] != nil
+    }
+
+    // A kept Apply of the held fix ends and the fix goes back to its card, with why it didn't go on
+    // in the line. why: what CI does now, for a fix that isn't on the branch. nil: Bifrost couldn't
+    // look, so once the push had begun the fix may be on GitHub, and it joins its chain. The result
+    // is the reason the card got, or nil with no such Apply.
+    package static func takeBack(_ prState: inout PRState, why: CIHoldReason?) -> CIHoldReason? {
+        guard let outbox = prState.outbox, isApply(outbox) else { return nil }
+        let began = outbox.posts.contains { post in
+            if case .push = post.write { post.state == .sending } else { false }
+        }
+        let reason = why ?? (began ? .maybePushed : .cantTell)
+        prState.outbox = nil
+        if outbox.stopped { prState.lastError = nil }
+        guard let held = waiting(in: prState) else { return reason }
+        prState.questions[item]?.line = ProposalTexts.ciHeld(held.question.line, now: reason)
+        if reason == .maybePushed, var ci = prState.ci, ci.chain.contains(held.change.base),
+            !ci.chain.contains(held.change.commit)
+        {
+            ci.chain.append(held.change.commit)
+            prState.ci = ci
+        }
+        return reason
+    }
+
     // True while the PR has a held fix that nobody needs any more: its head passed or moved. It
     // waits for nothing, so the row says it's there and doesn't count it.
     package static func hasUnused(in prState: PRState) -> Bool {

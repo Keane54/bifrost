@@ -106,6 +106,35 @@ struct CIHoldTests {
         #expect(CIHold.isStale(moved, held))
     }
 
+    // What CI does now goes at the end of the card's line, in place of what it did before, and the
+    // reason the fix was held for stays. A line that says it already is left alone, and it never
+    // runs past the limit.
+    @Test func theLineSaysWhatCIDoesNow() throws {
+        let line = ProposalTexts.ciHeld(.changesBehaviour)
+        let running = ProposalTexts.ciHeld(line, now: .running)
+        #expect(
+            running
+                == "Pending review - marked as a behaviour change, and CI is running again")
+        #expect(ProposalTexts.ciSays(running, .running) && !ProposalTexts.ciSays(line, .running))
+        #expect(!ProposalTexts.ciSays(running, .cantTell))
+        #expect(
+            ProposalTexts.ciHeld(running, now: .cantTell)
+                == ProposalTexts.ciHeld(.changesBehaviour, and: .cantTell))
+        #expect(
+            ProposalTexts.ciHeld(ProposalTexts.ciHeld(.running), now: .cantTell)
+                == ProposalTexts.ciHeld(.cantTell))
+        #expect(
+            ProposalTexts.ciHeld(ProposalTexts.replacingUnused(line), now: .running)
+                == ProposalTexts.replacingUnused(running))
+        #expect(ProposalTexts.ciHeld(nil, now: .running) == ProposalTexts.ciHeld(.running))
+        // An Apply can't name the jobs, so each way of not knowing counts for the others.
+        for why in [CIHoldReason.ranAgain, .otherFailure, .cantTell, .maybePushed] {
+            #expect(ProposalTexts.ciSays(ProposalTexts.ciHeld(why), .cantTell))
+        }
+        let long = ProposalTexts.ciHeld(String(repeating: "a", count: 400), now: .running)
+        #expect(long.utf16.count <= Question.maxLine && ProposalTexts.ciSays(long, .running))
+    }
+
     // Sent back, it becomes an answered CI question about its head, which only the session reads.
     @Test func sentBackItBecomesAnAnsweredCIQuestion() throws {
         let held = try change()

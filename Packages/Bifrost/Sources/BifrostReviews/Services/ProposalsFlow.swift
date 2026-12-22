@@ -471,8 +471,14 @@ package final class ProposalsFlow {
         case .outOfDate:
             return
         }
-        marks[card.id] = Mark(
-            phase: phase, card: settled(card, phase), question: question, ci: nil)
+        // The first Apply on unclear CI changes the card's line, and its reason stays with that.
+        var asked = question
+        if case .failed = end, let item = card.id.item,
+            let now = store.state.prs[pr]?.questions[item], now.ask == question.ask
+        {
+            asked = now
+        }
+        marks[card.id] = Mark(phase: phase, card: settled(card, phase), question: asked, ci: nil)
         switch phase {
         case .done, .gone: closeBox(card.id)
         default: break
