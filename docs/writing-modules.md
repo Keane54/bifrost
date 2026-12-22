@@ -140,6 +140,20 @@ becomes "My module", and you can pass either one:
 pnpm create @bifrost-modules/module notes --id my-notes --name "My notes"
 ```
 
+It starts from a panel with a count that's still there next time, which asks for no permissions and
+is about as small as a module gets. `--starter notes` starts from a bigger one instead, a note you
+can save with a Summarise button that asks a module job for a one-line summary:
+
+```sh
+pnpm create @bifrost-modules/module my-module --starter notes
+```
+
+Both are recipes, whole modules that come with the framework, tests and all. There's one that reads
+a Slack channel and one that watches your plan's usage too, so once you've run `pnpm install`,
+`pnpm exec bifrost-module inspect recipe` lists them all and
+`pnpm exec bifrost-module inspect recipe slack-reader src/module.tsx` prints a file of one to copy
+from.
+
 An id is 2 to 40 lower-case letters, digits and hyphens, starting with a letter, and a name is 1 to
 40 characters on one line. Neither can be Bifrost or Heimdall in any mix of capitals, as those names
 are Bifrost's own, and the name can't be one of the side bar's own buttons either, such as
@@ -168,7 +182,7 @@ stops without it.
 | File | What it is |
 | --- | --- |
 | `bifrost-module.json` | The manifest |
-| `src/module.tsx` | The code: one panel with a note you can save and a Summarise button that asks a module job for a one-line summary |
+| `src/module.tsx` | The code, one panel to start with |
 | `test/module.test.ts` | A test that runs the module the way Bifrost does |
 | `sample-data.json` | Answers to the module's calls, for Use sample data and for the test |
 | `package.json` | The scripts and the pinned versions |
@@ -207,10 +221,15 @@ The manifest holds this, spread over more lines:
   "name": "My module",
   "version": "0.1.0",
   "framework": 1,
-  "panels": [{ "id": "main", "title": "My module", "icon": "list" }],
-  "permissions": [{ "id": "llm-jobs", "reason": "Summarises your note when you press Summarise." }],
-  "suggests": { "model": "haiku", "dailyCap": 20 }
+  "panels": [{ "id": "main", "title": "My module", "icon": "puzzle" }]
 }
+```
+
+The notes starter's has these two as well, as it runs a module job:
+
+```json
+"permissions": [{ "id": "llm-jobs", "reason": "Summarises your note when you press Summarise." }],
+"suggests": { "model": "haiku", "dailyCap": 20 }
 ```
 
 - `id` is how Bifrost knows the module, so its storage and what the user allowed stay with it, and
@@ -632,7 +651,7 @@ Keep what your module works out itself there, along with links and ids. Don't ke
 something someone wrote elsewhere, such as a message or a comment (a close paraphrase counts as a
 copy), or anyone's name. Keep the link or the id instead and fetch the text when you show it, so an
 edit or a deletion shows up as it really is. What the user types into your own panel, like the
-scaffold's note, is theirs, so that's fine to keep.
+notes starter's note, is theirs, so that's fine to keep.
 
 ## Panels, usePanels and useFocus
 
@@ -747,7 +766,7 @@ model and a daily cap for each module in Settings > Modules, starting from what 
 
 A job runs on the user's own account and counts against their plan's usage, so by default it waits
 until they press Refresh in the panel's title bar, which reads "Refresh · 1 waiting" in the
-meantime. That's why the scaffold's Summarise waits: the module asks only for `llm-jobs`. A module
+meantime. That's why the notes starter's Summarise waits: it asks only for `llm-jobs`. A module
 that also asks for `llm-jobs-auto`, and gets it, runs its jobs as soon as they're asked for, but
 that's the user's choice, so a module should work well without it.
 
@@ -872,7 +891,7 @@ shows it in `run.refusals`.
 ## Sample data
 
 `sample-data.json` gives Bifrost answers to use instead of real ones while Use sample data is on,
-and the scaffold's test answers from it too:
+and a new module's test answers from it too. This is the kind of thing it holds:
 
 ```json
 {
@@ -978,8 +997,9 @@ finds the test files as Vitest does by default, such as `test/module.test.ts`, a
 the config the framework ships: each file in Node, with `test`, `expect` and `vi` imported from
 `vitest` rather than global, and stubbed env, stubbed globals and spies put back after every test.
 `bifrost-module test` doesn't read a `vitest.config.ts` of your own, so a setting there, such as
-`setupFiles`, does nothing. The scaffold's test shows the shape: it bundles the module, runs it,
-presses Save and Summarise, and checks what Bifrost would show at each step.
+`setupFiles`, does nothing. A new module's test shows the shape: it bundles the module, runs it,
+presses its buttons and checks what Bifrost would show at each step. This is from the notes
+starter's:
 
 ```ts
 const run = runModule(await bundle({ root }), {
@@ -1300,6 +1320,13 @@ once as they are and once with `exactOptionalPropertyTypes` on, as part of `pnpm
 formats all of it and keeps its imports sorted, except in the framework's two index files, whose
 exports set the order the SDK's modules load in, and `biome ci` checks both. The framework and the
 scaffold go to npm from Bifrost's Release workflow, as [`release.md`](release.md) explains.
+
+The recipes are in `modules/framework/recipes`, each a folder with a `README.md`, a manifest, sample
+data, `src` and `test`. Their README's front matter is what `inspect` lists and searches, so its
+`uses` has to name things `inspect` knows. `pnpm --dir modules build` copies minimal and notes into
+the scaffold's `template/starters`, so change them in `recipes` and build again. People and agents
+copy a recipe as it is, so packing builds each one and runs its tests first and stops if one fails
+or is skipped, and `node modules/scripts/recipes.ts <recipe>` does the same for one after a build.
 
 The calls themselves are described in `modules/protocol`, one JSON spec for each capability, and
 the files in the framework's `src/client/generated` and `src/testing/generated` are written from

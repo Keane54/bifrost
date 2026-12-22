@@ -38,7 +38,7 @@ test('theManifestsAndSampleDataTheGuideShowsPassTheBuildsChecks', () => {
     return 'reason' in each ? [[each]] : []
   })
   const samples = blocks.filter(each => each.version === 1)
-  assert.deepEqual([manifests.length, permissions.length, samples.length], [1, 2, 2])
+  assert.deepEqual([manifests.length, permissions.length, samples.length], [1, 3, 2])
   for (const manifest of manifests) checkManifest(manifest)
   for (const each of permissions) checkManifest({ ...base, permissions: each })
   for (const sample of samples) checkSampleData(sample)
