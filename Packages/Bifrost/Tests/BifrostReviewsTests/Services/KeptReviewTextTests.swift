@@ -247,6 +247,41 @@ struct KeptReviewTextTests {
         await next.end()
     }
 
+    // A Comment that did arrive isn't unsent text: once the check finds it, the next review starts
+    // with an empty summary, also after a restart. The text can still be read.
+    @Test(arguments: [false, true])
+    func aCommentThatArrivedNeverFillsAFormAgain(_ restarts: Bool) async throws {
+        var f = try await FlowFixture()
+        await f.setMark(f.findingsMark())
+        f.answerFresh(pending: .some(nil))
+        let flow = f.findingsFlow()
+        try flow.open(f.pr)
+        flow.summary = "Two points."
+        let comment = GitHubWrite.reviewCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, event: .comment,
+            body: flow.post.body, threads: flow.post.threads, click: UserClick())
+        f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
+        #expect(await refusal { () async throws(FindingsRefusal) in
+            try await flow.send(.comment, click: UserClick())
+        } == .unknown)
+        // Until then it may not have gone, so the text is still yours to send.
+        #expect(f.store.files[f.pr].typed?.summary == "Two points.")
+        if restarts { f = try await f.restart() }
+        f.github.answers[DraftQueries.ownReviewsName] = .success(
+            DraftAnswers.ownReviews([
+                DraftAnswers.Opinion(state: "COMMENTED", commit: f.head, at: Rows.now)
+            ]))
+        await f.pollAnswered()
+        f.writes.forget(f.pr)
+        await f.setMark(f.findingsMark(at: Rows.at(-1)))
+        let next = f.findingsFlow()
+        try next.open(f.pr)
+        #expect(next.summary.isEmpty && !next.summaryIsOlder)
+        #expect(f.store.files[f.pr].typed == nil)
+        #expect(f.store.files[f.pr].earlier == ["Two points."])
+        await f.end()
+    }
+
     // The record of a Comment is on disk before it goes, so a crash in the middle can't forget it.
     // When it can't be saved, nothing goes.
     @Test func aCommentGoesOnlyOnceItsRecordIsSaved() async throws {

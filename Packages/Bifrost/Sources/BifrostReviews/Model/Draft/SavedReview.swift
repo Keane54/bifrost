@@ -17,7 +17,7 @@ package struct SavedReview: Sendable, Equatable {
 
     // The text of the Review panel that you haven't sent, or nil.
     package var typed: TypedReview?
-    // Texts you typed on a draft that has gone since. They only show, until you delete them.
+    // Texts you typed on a review that has gone since. They only show, until you delete them.
     package var earlier: [String] = []
     // The review that may have reached GitHub, or that a check found there.
     package var submission: Submission?

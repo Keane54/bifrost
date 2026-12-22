@@ -242,9 +242,9 @@ package final class ReviewWrites {
 
     // A review of yours on that head from the time of the send on is the comment (or what GitHub
     // made of it): the row shows it with the usual You commented, and nothing goes again for that
-    // head. Its mark takes GitHub's time for it. A second good read without one, settleTime after
-    // the first, means it didn't go, so the wait ends. A failed read keeps the wait for the next
-    // poll.
+    // head. Its mark takes GitHub's time for it. What you typed was in it, so it's set aside to
+    // read and never fills another form. A second good read without one, settleTime after the
+    // first, means it didn't go, so the wait ends. A failed read keeps the wait for the next poll.
     private func checked(
         _ pr: PRKey, _ comment: Submission, sent: Date, _ reviews: [ViewerOpinion]?
     ) {
@@ -260,7 +260,10 @@ package final class ReviewWrites {
         }
         emptyReads[pr] = nil
         reviewedHeads[pr] = review
-        files.type(pr) { $0.submission?.operations[0].state = .confirmed }
+        files.type(pr) {
+            $0.submission?.operations[0].state = .confirmed
+            $0.setAside()
+        }
         let request = unsureRequests.removeValue(forKey: pr) ?? requested(pr)
         if let request { confirmedReview(request, review) }
         progressEnded()

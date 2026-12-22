@@ -707,7 +707,7 @@ struct EarlierText: View {
     let style: PanelStyle
 
     static let label = "Earlier text"
-    static let hint = "You typed this on a draft that has changed or gone. It isn't in this review."
+    static let hint = "You typed this on an earlier review. It isn't in this one."
     static let delete = "Delete earlier text"
 
     var body: some View {

@@ -745,13 +745,15 @@ them alone.
 | --- | --- |
 | `version`, `pr` | 1, and the PR as `Owner/Repo#12` |
 | `typed` | The text you haven't sent: the suggestion it was typed for, your summary, and your ticks (`ticked`) or the draft it was typed on (`draft`), with the text of each comment on GitHub (`was`) next to yours |
-| `earlier` | Texts you typed on a draft that has gone since, until you delete them |
+| `earlier` | Texts you typed on a review that has gone since, until you delete them |
 | `submission` | A Comment that may have reached GitHub, or that Bifrost found there: when you clicked, the account, the commit, and a list of `operations`, which holds one review for now, with its `state` |
 
 Your text is saved within a second of typing, and at once when Reviews closes or Bifrost quits. Each
 save is a whole new file that takes the old one's place, so a crash in the middle leaves the text
 from before. A save that fails is tried again by itself. Nothing in these files is ever sent by
-itself: it only fills the panel, and a click sends what the panel shows.
+itself: it only fills the panel, and a click sends what the panel shows. When Bifrost finds an
+unsure Comment on GitHub, your text was in it, so it moves to `earlier` and never fills another
+review.
 
 A file that Bifrost can't make sense of is never written over. It moves aside as
 `12.json.unreadable-` and a few letters, the Reviews log says so, and the panel does too: "Bifrost
