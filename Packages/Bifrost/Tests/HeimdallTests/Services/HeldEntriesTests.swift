@@ -131,7 +131,9 @@ struct HeldEntriesTests {
     }
 
     // Three launches of this build, each saving something of its own, leave a later Bifrost
-    // everything it had.
+    // everything it had. A record this build changes at each launch, as a job's start does, still
+    // has what only a later one knows at its top and inside its grants, where a permission could
+    // be narrowed.
     @Test func downSavesAndUpAgainRestoresEverything() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -141,7 +143,10 @@ struct HeldEntriesTests {
             ["version": 1, "modules": .array(entries)], as: StoreText.installed, in: support)
         try StoreText.write(
             ["version": 1, "modules": .array(dev)], as: StoreText.dev, in: support)
-        try StoreText.writeGrants(laterRecords, in: support)
+        let changing = #"{"grants":{"allowed":["llm-jobs","calendar-read"],"removed":["discuss"],"#
+            + #""limits":{"llm-jobs":["weekdays"]}},"shares":{"with":["maps"]}}"#
+        try StoreText.writeGrants(
+            laterRecords.merging(["changing": changing]) { $1 }, in: support)
         for launch in 1...3 {
             let store = await InstalledModuleStore.open(
                 folder: support, log: Recorder<StoreEvent>())
@@ -150,6 +155,12 @@ struct HeldEntriesTests {
             await ended(devStore.replace(devStore.modules + [devModule("more-\(launch)")]))
             let grants = await HeimdallStore.open(folder: support, log: Recorder<StoreEvent>())
             await ended(grants.addDiscussSession("session-\(launch)"))
+            await ended(grants.update("changing") { $0.jobsToday = launch })
+        }
+        let changed = try #require(try StoreText.record("changing", in: support)?.object)
+        #expect(changed["jobsToday"] == 3)
+        for key in ["grants", "shares"] {
+            #expect(try changed[key] == StoreText.json(changing).object?[key], "\(key)")
         }
         #expect(
             try Array(StoreText.entries(StoreText.installed, in: support).prefix(4)) == entries)

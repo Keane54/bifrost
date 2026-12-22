@@ -227,8 +227,9 @@ These rules hold for `dev-modules.json` and `installed.json` alike (`KeptEntries
 an older Bifrost for a while loses nothing of what a later one wrote.
 
 - An entry nothing has changed goes back exactly as it was read, down to the fields this Bifrost
-  doesn't know. One that has changed, as an update or a Reload changes it, is written fresh with its
-  own unknown fields still in it.
+  doesn't know. One that has changed, as an update or a Reload changes it, is written fresh with the
+  unknown fields at its top still in it, but not those further down, so that's where a later
+  Bifrost puts any new field.
 - An entry that doesn't decode, or that Bifrost couldn't have written, is held. It's never one of
   the modules, so nothing can start it, and every save writes it back as it was, in its place. The
   manifest is checked as the file has it, so a key this Bifrost doesn't know is always noticed.
@@ -343,9 +344,13 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   still names it.
 - Each record and each session id is read on its own, and the log names one that can't be used as
   `modules.<id>` or `discussSessions[<index>]`. A record nothing has changed goes back exactly as it
-  was read, and one that has changed keeps the fields this version doesn't know. Only `grants` that
-  can't be read makes a record unreadable. It then allows the module nothing and stays in the file
-  until the module gets a new one or is removed, while a record under an id Load wouldn't take goes.
+  was read, and one that has changed keeps the fields this version doesn't know at its top and
+  inside `grants`, where a later Bifrost could narrow a permission. Nowhere else below the top is
+  kept, so any other new field goes at the top of a record, or of an entry in `installed.json` or
+  `dev-modules.json`, and never inside `suggests`, `source`, `current` or `previous`. Only `grants`
+  that can't be read makes a record unreadable. It then allows the module nothing and stays in the
+  file until the module gets a new one or is removed, while a record under an id Load wouldn't take
+  goes.
 - Any other field of a record this version can't use takes the strict end and never the generous
   one, so it can't cost you what you'd turned off. A daily cap over the range reads as the top of
   it, and one under it or of the wrong type as the bottom, in `suggests` too. A `jobsToday` or
