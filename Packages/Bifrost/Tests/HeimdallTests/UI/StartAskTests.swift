@@ -327,6 +327,28 @@ struct StartAskTests {
         await quit(hub)
     }
 
+    // A record nothing vouches for has no saved answer until the user gives one, whatever they'd
+    // turned off in it, so the ask says so even once a save of something else has landed: the cap
+    // on every module's jobs, or the one on its own.
+    @Test(arguments: [false, true])
+    func aSaveOfSomethingElseIsNoAnswer(itsOwn: Bool) async throws {
+        let rig = try await rig(
+            [PermissionCase.entry("notify"), optionalUsage],
+            record: record([.notify], removed: [.readUsage]), stamped: false)
+        defer { rig.remove() }
+        let (hub, core) = try await launch(rig, panels: [])
+        if itsOwn {
+            core.setDailyCap(5, module: "demo")
+        } else {
+            core.setDailyCapInAll(100)
+        }
+        await core.waitForWrites()
+        hub.panelOpened(demoPanel)
+        #expect(await waitUntil { shown(core)?.approval.new == [.notify] })
+        #expect(shown(core)?.approval.kind == .askAgain)
+        await quit(hub)
+    }
+
     // While the start's question is up, the switch in Settings for the same permission asks
     // nothing more, as that question is the answer to it.
     @Test func aSwitchTurnedOnMeanwhileAsksNothingMore() async throws {

@@ -251,6 +251,9 @@ package final class HeimdallStore {
     // What the file still allows the modules whose record was withdrawn at the open, until an
     // answer about one or a write that lands. Their stamps may only have been unreadable then.
     private var withdrawn: [String: ModuleRecord.Reach] = [:]
+    // The modules withdrawn at the open whose grants the user hasn't answered since. A write that
+    // lands doesn't answer for them, so this outlives withdrawn.
+    private var unanswered: Set<String> = []
     // Hears of a module whose taken has changed, with what it was before.
     var takenChanged: (String, Taken?) -> Void = { _, _ in }
 
@@ -271,6 +274,7 @@ package final class HeimdallStore {
             withdrawn[id] = record.reach
             records[id]?.withdraw()
         }
+        unanswered = Set(withdrawn.keys)
         asRead = file.asRead
         unread = file.unread
         discussSessions = file.discussSessions
@@ -321,7 +325,7 @@ package final class HeimdallStore {
     // True when the user's answer about the module is on record, even one that turned everything
     // off, and it isn't one that was withdrawn as nothing vouched for it.
     func hasAnswer(_ id: String) -> Bool {
-        withdrawn[id] == nil && record(id).grants.holdsAnswer
+        !unanswered.contains(id) && record(id).grants.holdsAnswer
     }
 
     // Changes the module's record at once and saves it. The task ends after the write of the
@@ -334,7 +338,9 @@ package final class HeimdallStore {
         var record = record(id)
         let inFile = withdrawn.removeValue(forKey: id)
         let before = inFile ?? record.reach
+        let grants = record.grants
         change(&record)
+        if record.grants != grants { unanswered.remove(id) }
         records[id] = record
         unread[id] = nil
         told()
@@ -346,6 +352,7 @@ package final class HeimdallStore {
     package func forget(_ id: String) -> Task<Void, Never> {
         let before = withdrawn.removeValue(forKey: id) ?? record(id).reach
         records[id] = nil
+        unanswered.remove(id)
         asRead[id] = nil
         unread[id] = nil
         return save(id, before: before, after: ModuleRecord().reach, stampGoes: true)
