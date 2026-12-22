@@ -1686,6 +1686,51 @@ test('useSlackClearsItsPageOnAnAccessRefusal', async t => {
   }
 })
 
+// Bifrost connects to the workspace the module's channels are in, or to another, and either way
+// each hook asks once and shows what it's told: an update for a connection names only the channels
+// that workspace has, which can be none of the module's. The updates and answers after that bring
+// no more asks than they would have, so nothing goes round in a loop.
+for (const [what, named, code] of [
+  ['another workspace', [], 'channel-not-chosen'],
+  ['the same workspace', [channel, otherChannel], null],
+  ['a workspace with one of them', [otherChannel], null],
+] as [string, string[], string | null][]) {
+  test(`useSlackAsksOnceWhenBifrostConnectsTo ${what}`, async t => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { calls, state } = standOrRefuse(() => pageOf('First'))
+    const hooks = [mount(t, () => useSlack(channel)), mount(t, () => useSlack(otherChannel))]
+    const none = mount(t, () => useSlack(null))
+    const asked = async (count: number, when: string) => {
+      await drain()
+      const each = [channel, otherChannel].map(
+        id => calls.filter(([, args]) => (args as { channel: string }).channel === id).length,
+      )
+      assert.deepEqual([...each, calls.length], [count, count, count * 2], when)
+    }
+    await asked(1, 'the first asks')
+    state.code = 'slack-not-connected'
+    signal('update', { slack: [channel, otherChannel], connection: true })
+    await asked(2, 'the Disconnect')
+    for (const hook of hooks) {
+      assert.deepEqual([hook().page, hook().error?.code], [null, 'slack-not-connected'])
+    }
+
+    state.code = code
+    signal('update', { slack: named, connection: true })
+    await asked(3, 'the connect')
+    for (const hook of hooks) {
+      assert.deepEqual(
+        [textOf(hook().page), hook().error?.code],
+        [code === null ? 'First' : undefined, code ?? undefined],
+      )
+    }
+    vi.advanceTimersByTime(600_000)
+    signal('update', { slack: [] })
+    await asked(3, 'ten minutes later')
+    assert.deepEqual([none().page, none().error, none().loading], [null, null, false])
+  })
+}
+
 // too-fast and too-many-calls never reached Bifrost's reader, so they don't stop the asking
 // again while the page is pending, as Bifrost's update may still be lost. call-failed says the
 // read has ended, so it stops it, as does an access refusal.
@@ -1882,7 +1927,7 @@ describe('aLaterBifrostsSignalsDoNoHarm', () => {
     ["today's update", 'update', { slack: [channel] }, [1, 1, 1]],
     ["today's update for another channel", 'update', { slack: [otherChannel] }, [0, 1, 1]],
     ['a change of channels', 'update', { slack: [], chosen: true }, [0, 1, 1]],
-    ['a change of connection', 'update', { slack: [], connection: true }, [0, 1, 1]],
+    ['a change of connection', 'update', { slack: [], connection: true }, [1, 1, 1]],
     ['an update with a key more', 'update', { slack: [channel], users: [] }, [1, 1, 1]],
     ['an update with another chosen', 'update', { slack: [], chosen: 'later' }, [0, 0, 0]],
     ['an update about something else', 'update', { slack: [], github: ['a/b'] }, [0, 0, 0]],
@@ -2143,7 +2188,9 @@ test('aChangeOfChannelsWakesAStoppedHook', async t => {
     () => textOf(slack().page) === 'First' && list().channels.length === 1,
     'the reads after the channel is chosen again',
   )
-  assert.deepEqual(asked(), [4, 4, 2])
+  // The name that was known is asked for again too, as whoever it's of may be nobody the module can
+  // ask about now.
+  assert.deepEqual(asked(), [4, 4, 3])
   assert.deepEqual([slack().error, list().error], [null, null])
 })
 
@@ -2249,6 +2296,161 @@ test('atMostFourLookupsGoAtOnce', async t => {
   await waitFor(() => names[0]?.() === 'One', 'the first name')
   assert.ok(names.slice(1).every(name => name() === null))
 })
+
+// What changes what the module can read: Slack disconnecting, another workspace connecting, and the
+// user taking a channel away or turning slack-read off, which come as the same update.
+const accessChanges: [string, Json][] = [
+  ['a Disconnect', { slack: [channel], connection: true }],
+  ['another workspace', { slack: [], connection: true }],
+  ['an untick or slack-read off', { slack: [channel], chosen: true }],
+]
+for (const [index, [what, value]] of accessChanges.entries()) {
+  const user = (letter: string) => `U0ACC${letter}00${index}`
+
+  // A name that's known goes at once, for the component that looked it up and for one that found
+  // it there, and it's asked for again, once however many show it. A refusal leaves it empty, and
+  // the next workspace's name for the same id is the one that shows.
+  test(`useSlackUserForgetsItsNamesAfter ${what}`, async t => {
+    const calls = hold()
+    const id = user('A')
+    const first = mount(t, () => useSlackUser(id))
+    await waitFor(() => calls.length === 1, 'the lookup')
+    calls[0].answer({ id, name: 'user-a' })
+    await waitFor(() => first() === 'user-a', 'the name')
+    const second = mount(t, () => useSlackUser(id))
+    assert.equal(second(), 'user-a')
+
+    signal('update', value)
+    await waitFor(() => calls.length === 2, 'the lookup after the change')
+    await settle()
+    assert.deepEqual([first(), second(), calls.length], [null, null, 2])
+    calls[1].refuse(refusal('slack-not-connected', 'Not connected.'))
+    await settle()
+    assert.deepEqual([first(), second()], [null, null])
+    // One that comes later finds nothing kept either.
+    const third = mount(t, () => useSlackUser(id))
+    await waitFor(() => calls.length === 3, 'the lookup of a new component')
+    assert.equal(third(), null)
+    calls[2].answer(null)
+    await settle()
+
+    signal('update', { slack: [], connection: true })
+    await waitFor(() => calls.length === 4, 'the lookup in the next workspace')
+    calls[3].answer({ id, name: 'user-b' })
+    await waitFor(() => first() === 'user-b' && third() === 'user-b', 'its name there')
+  })
+
+  // A lookup from before the change that's answered after it fills nothing in, whether the new one
+  // is still out or has been answered, and its failure doesn't stop the asking either.
+  test(`anOldLookupFillsNothingInAfter ${what}`, async t => {
+    const calls = hold()
+    const [a, b, c] = [user('B'), user('C'), user('D')]
+    const names = [a, b, c].map(id => mount(t, () => useSlackUser(id)))
+    await waitFor(() => calls.length === 3, 'the lookups')
+    signal('update', value)
+    await waitFor(() => calls.length === 4, 'the first lookup after the change')
+    calls[0].answer({ id: a, name: 'old-a' })
+    await waitFor(() => calls.length === 5, 'the second')
+    calls[1].refuse(refusal('call-failed', 'Failed.'))
+    await waitFor(() => calls.length === 6, 'the third')
+    await settle()
+    assert.deepEqual(
+      names.map(name => name()),
+      [null, null, null],
+    )
+    calls[5].answer({ id: c, name: 'new-c' })
+    await waitFor(() => names[2]?.() === 'new-c', 'the new name')
+    calls[2].answer({ id: c, name: 'old-c' })
+    calls[3].answer(null)
+    calls[4].answer(null)
+    await settle()
+    assert.deepEqual(
+      names.map(name => name()),
+      [null, null, 'new-c'],
+    )
+    // b's old failure said nothing about now, so an update still has it asked for.
+    signal('update', { slack: [channel] })
+    await waitFor(() => calls.length === 8, 'the lookups on an update')
+    assert.deepEqual(
+      calls.slice(3).map(call => call.args.id),
+      [a, b, c, a, b],
+    )
+    for (const call of calls.slice(6)) call.answer(null)
+    await settle()
+  })
+
+  // Lookups still waiting their turn when it changes never go out, as the hooks have asked again
+  // since. The new ones keep to four at a time with the old ones that are still out.
+  test(`aQueuedLookupDoesntGoOutAfter ${what}`, async t => {
+    const calls = hold()
+    const ids = Array.from({ length: 6 }, (_, each) => `${user('E')}${each}`)
+    const names = ids.map(id => mount(t, () => useSlackUser(id)))
+    await waitFor(() => calls.length === 4, 'four lookups')
+    signal('update', value)
+    await settle()
+    assert.equal(calls.length, 4)
+    for (const call of calls.slice(0, 4)) call.answer({ id: call.args.id, name: 'old' })
+    await waitFor(() => calls.length === 8, 'four new lookups')
+    await settle()
+    assert.equal(calls.length, 8)
+    for (const call of calls.slice(4, 8)) call.answer({ id: call.args.id, name: 'new' })
+    await waitFor(() => calls.length === 10, 'the last two')
+    for (const call of calls.slice(8)) call.answer({ id: call.args.id, name: 'new' })
+    await waitFor(() => names.every(name => name() === 'new'), 'every name')
+    assert.deepEqual(
+      calls.slice(4).map(call => call.args.id),
+      ids,
+    )
+  })
+
+  // What a page and the list held goes at once, while the next ask is still out, and a refusal
+  // that never got to a read, or one Slack failed, doesn't bring it back. The first is asked again
+  // by itself, as nothing else would come to fill the panel in.
+  test(`thePageAndTheListGoAtOnceAfter ${what}`, async t => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const calls = hold()
+    const slack = mount(t, () => useSlack(channel))
+    const list = mount(t, () => useSlackChannels())
+    await drain()
+    const answer = (from: number, text: string) => {
+      for (const call of calls.slice(from)) {
+        call.answer(call.name === 'slack.history' ? pageOf(text) : [{ id: channel, name: text }])
+      }
+    }
+    const shown = () => [textOf(slack().page), list().channels[0]?.name]
+    const refuse = (from: number, code: string) => {
+      for (const call of calls.slice(from)) call.refuse(refusal(code, 'Refused.'))
+    }
+    answer(0, 'First')
+    await drain()
+    assert.deepEqual(shown(), ['First', 'First'])
+
+    signal('update', { ...(value as object), slack: [channel] })
+    await drain()
+    assert.equal(calls.length, 4)
+    assert.deepEqual(shown(), [undefined, undefined])
+    assert.deepEqual([slack().loading, list().loading], [true, true])
+    refuse(2, 'too-fast')
+    await drain()
+    assert.deepEqual(shown(), [undefined, undefined])
+    vi.advanceTimersByTime(10_000)
+    await drain()
+    assert.equal(calls.length, 6)
+    answer(4, 'Second')
+    await drain()
+    assert.deepEqual(shown(), ['Second', 'Second'])
+
+    signal('update', { ...(value as object), slack: [channel] })
+    await drain()
+    refuse(6, 'call-failed')
+    await drain()
+    assert.deepEqual(shown(), [undefined, undefined])
+    assert.deepEqual([slack().error?.code, list().error?.code], ['call-failed', 'call-failed'])
+    vi.advanceTimersByTime(600_000)
+    await drain()
+    assert.equal(calls.length, 8)
+  })
+}
 
 test('slackTextReadsSlacksMarkup', () => {
   const names = { U0123ABCD: 'user-a', C0123ABCD: 'team-chat' }
