@@ -111,7 +111,7 @@ package final class JobsService: JobsCalls {
 
     // Today as yyyy-MM-dd in the Mac's time zone, the day a job counts against, for its module
     // and for all modules.
-    static func today() -> String {
+    nonisolated static func today() -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let day = calendar.dateComponents([.year, .month, .day], from: Date())

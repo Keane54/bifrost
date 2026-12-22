@@ -343,9 +343,15 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   still names it.
 - Each record and each session id is read on its own, and the log names one that can't be used as
   `modules.<id>` or `discussSessions[<index>]`. A record nothing has changed goes back exactly as it
-  was read, and one that has changed keeps the fields this version doesn't know. A record that
-  doesn't decode allows the module nothing and stays in the file until the module gets a new one or
-  is removed, while a record under an id Load wouldn't take goes.
+  was read, and one that has changed keeps the fields this version doesn't know. Only `grants` that
+  can't be read makes a record unreadable. It then allows the module nothing and stays in the file
+  until the module gets a new one or is removed, while a record under an id Load wouldn't take goes.
+- Any other field of a record this version can't use takes the strict end and never the generous
+  one, so it can't cost you what you'd turned off. A daily cap over the range reads as the top of
+  it, and one under it or of the wrong type as the bottom, in `suggests` too. A `jobsToday` or
+  `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and
+  `channels` or `hosts` that can't be read are none. The file keeps the record as it was until
+  something in it changes, so a later Bifrost with a wider range finds its own number again.
 - A permission id this version doesn't know gives the module nothing here and stays in its list,
   after the known ones, so what you answered on a later Bifrost still stands once you're back on
   it. An Allow keeps only the ones the manifest still asks for. An id in both lists counts as
