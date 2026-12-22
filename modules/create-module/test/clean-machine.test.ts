@@ -349,7 +349,7 @@ test('theNotesStarterTestsAndBuildsOutsideTheRepo', { timeout: 120_000 }, async 
   await scaffoldFrom(packedPackages(), root, folder, env, ['--starter', 'notes'])
   await run('pnpm', ['install', '--offline'], folder, env)
   await run('pnpm', ['lint'], folder, env)
-  assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}1 passed \(1\)/)
+  assert.match(await run('pnpm', ['test'], folder, env), /Tests {2}2 passed \(2\)/)
   holdsNoTools(folder)
 })
 
