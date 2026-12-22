@@ -340,6 +340,30 @@ struct RevocationTests {
         #expect(store.taken.isEmpty)
     }
 
+    // An answer that takes nothing still says so when the old stamp won't go, about every
+    // permission it answered, as until the save works a restart brings back the answer before it.
+    @Test func anAnswerThatTakesNothingSaysItsStampIsStuck() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let allowing = #"{"grants":{"allowed":["notify"],"removed":["discuss"]}}"#
+        try StoreText.writeGrants(["demo": allowing], in: folder.url)
+        let stampFolder = GrantStamps(support: folder.url).folder
+        try setMode(0, stampFolder)
+        defer { try? setMode(openMode, stampFolder) }
+        let saves = FailingSaves()
+        let store = await HeimdallStore.open(
+            folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(),
+            steps: saves.steps)
+        try setMode(lockedMode, stampFolder)
+        await ended(store.update("demo") { $0.grants.allowed = [.notify] })
+        #expect(store.taken["demo"] == .init(state: .stuck, permissions: [.notify, .discuss]))
+        try setMode(openMode, stampFolder)
+        saves.letThrough()
+        await store.retryNow()
+        #expect(store.taken.isEmpty && stamps(folder.url) == ["demo"])
+        #expect(await reopened(folder.url).record("demo").grants.allowed == [.notify])
+    }
+
     @Test func otherModulesKeepTheirGrants() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -481,7 +505,7 @@ struct RevocationTests {
         #expect(await waitUntil { core.taken("demo") == nil })
         #expect(
             log.values == [
-                "demo: Bifrost couldn't save a change that lets this module do less. It still "
+                "demo: Bifrost couldn't save a change to what this module may do. It still "
                     + "applies, and Bifrost is trying again.",
                 "demo: The change that lets this module do less is saved now.",
             ])
