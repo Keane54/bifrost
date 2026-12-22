@@ -15,10 +15,8 @@ package enum CIAction: String, Sendable, CaseIterable {
     case retry
 }
 
-// The next step of the CI work on a head that the fresh read shows.
+// The next step of the CI work on a head whose failure a round can act on.
 package enum CIStep: Sendable, Equatable {
-    // The head has no failed Actions job.
-    case nothing
     // A round runs, and its result may give only these actions.
     case round(allowed: Set<CIAction>)
     // The chain has no fix and no re-run left: Bifrost asks its question with no session.
@@ -60,20 +58,22 @@ package enum CIRule {
 
     // True while a re-run of the failed jobs of the head waits for its result: Bifrost re-ran the
     // failed jobs of this head, and CI runs, or the poll still shows the same failed jobs as the
-    // failure that the round took. A new result of the jobs ends it.
+    // failure that the round took. A new result of the jobs ends it, and so does a pass, even while
+    // GitHub still lists the old failure.
     package static func isRetrying(_ pr: PullRequest, _ mark: CIMark?) -> Bool {
-        guard let mark, mark.retrying?.hex == pr.headSHA else { return false }
+        guard let mark, mark.retrying?.hex == pr.headSHA, pr.checks.verdict != .passed
+        else { return false }
         return pr.ci == .running || (!mark.handled.isEmpty && pr.checks.jobKey == mark.handled)
     }
 
     // The CI question that the row counts and the Proposals panel shows: a question with no answer
-    // on the head of the PR. allowed is false while the CI work is off or has no consent
-    // (ReviewsState.allowsCIFix), and then the question is hidden.
+    // on the head of the PR, until that head passes. allowed is false while the CI work is off or
+    // has no consent (ReviewsState.allowsCIFix), and then the question is hidden.
     package static func visibleQuestion(
         _ pr: PullRequest, _ mark: CIMark?, allowed: Bool
     ) -> CIQuestion? {
         guard allowed, let question = mark?.question, question.answer == nil,
-            question.head.hex == pr.headSHA
+            question.head.hex == pr.headSHA, pr.checks.verdict != .passed
         else { return nil }
         return question
     }
@@ -122,11 +122,9 @@ package enum CIRule {
         }
     }
 
-    // The step for the fresh read of the head and the mark of its chain (chainMark). A head with
-    // no failed Actions job needs nothing. With no allowed action, the round asks its question
-    // with no session.
-    package static func step(_ read: HeadRead, mark: CIMark, answered: Bool) -> CIStep {
-        guard !read.checks.failedJobs.isEmpty else { return .nothing }
+    // The step for the mark of the head's chain (chainMark). With no allowed action, the round
+    // asks its question with no session.
+    package static func step(_ mark: CIMark, answered: Bool) -> CIStep {
         let actions = allowed(mark, answered: answered)
         return actions.isEmpty ? .limits : .round(allowed: actions)
     }
@@ -136,8 +134,8 @@ package enum CIRule {
     //   (ReviewsState.allowsCIFix). The repository is not in the ignore list, and the PR does
     //   not come from a fork.
     // - GitHub does not say that the PR has conflicts: the conflict round goes first.
-    // - Each check of the head is done, the read has all of them, and an Actions job failed in a
-    //   way that a round can act on. The poll gives the full head commit.
+    // - The head failed (HeadChecks.verdict), and an Actions job on it failed in a way that a
+    //   round can act on. The poll gives the full head commit.
     // - The user does not fix the CI of this head (CIMark.userHandles).
     // - The failure is not the one that the last round took: the same head and the same failed
     //   job IDs never start a second round.
@@ -156,8 +154,9 @@ package enum CIRule {
         busy: Bool
     ) -> Bool {
         guard state.allowsCIFix(config.fixCI), !IgnoreRule.matches(config.ignore, pr.key.repo),
-            !pr.isCrossRepository, pr.mergeable != .conflicting, pr.checks.settled,
-            !pr.checks.failedJobs.isEmpty, let head = CommitID(pr.headSHA),
+            !pr.isCrossRepository, pr.mergeable != .conflicting,
+            case .failing(let failed) = pr.checks.verdict, !failed.isEmpty,
+            let head = CommitID(pr.headSHA),
             prState.round == nil, prState.outbox == nil, prState.waiting == nil,
             !state.queue.contains(where: { $0.pr == pr.key }), !busy
         else { return false }

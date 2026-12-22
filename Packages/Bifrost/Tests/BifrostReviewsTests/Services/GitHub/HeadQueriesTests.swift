@@ -79,7 +79,7 @@ struct HeadQueriesTests {
         #expect(fresh.headRef == "move-parser" && fresh.head.hex == head)
         #expect(fresh.baseRef == "release" && fresh.base?.hex == base)
         #expect(fresh.defaultBranch == "main" && fresh.mergeable == .conflicting)
-        #expect(fresh.checks.onHead && fresh.checks.settled)
+        #expect(fresh.checks.verdict == .failing(fresh.checks.failedJobs))
         #expect(fresh.checks.jobKey == [try #require(JobID(101))])
         #expect(fresh.checks.others.isEmpty && fresh.checks.checks.count == 2)
 
@@ -164,7 +164,8 @@ struct HeadQueriesTests {
         let fresh = try await HeadQueries.read(
             try #require(PRKey(text: "owner-a/repo-a#55")), client: client)
         #expect(fresh.head.hex == head)
-        #expect(fresh.checks.cut && !fresh.checks.settled && fresh.checks.failedJobs.isEmpty)
+        #expect(fresh.checks.cut && fresh.checks.verdict == .unread)
+        #expect(fresh.checks.failedJobs.isEmpty)
         // The head read sends its faults to the log of the client.
         #expect(client.loggedFaults == [.contextsNodes])
     }

@@ -26,10 +26,12 @@ private func job(_ outcome: CheckOutcome, id: Int = 11) throws -> HeadCheck {
 }
 
 // The PR at the head (a) with the checks.
-private func pull(_ checks: [HeadCheck], onHead: Bool = true) throws -> PullRequest {
+private func pull(_ rollup: Rollup, _ checks: [HeadCheck], onHead: Bool = true) throws
+    -> PullRequest
+{
     try R.pull(
         "owner-a/repo-a#1", mergeable: .mergeable,
-        checks: HeadChecks(checks: checks, cut: false, onHead: onHead))
+        checks: HeadChecks(rollup: rollup, checks: checks, onHead: onHead))
 }
 
 @Suite("the CI fix held for the user", .testTimeLimit)
@@ -83,18 +85,23 @@ struct CIHoldTests {
         #expect(CIHold.waiting(in: prState) == nil)
     }
 
-    // A poll sends it out of date once the head moves, or once every check of the head is done
-    // and none failed. Running checks, a failed job and checks of another commit keep it.
+    // A poll sends it out of date once the head moves or passes, even while GitHub still lists the
+    // old failure. Running checks, a failed one, no checks, a result Bifrost can't read and a pass
+    // of another commit all keep it, since none of them says the head passed.
     @Test func aPollSendsItOutOfDateWhenTheHeadMovesOrCIPasses() throws {
         let held = try change()
-        #expect(!CIHold.isStale(try pull([try job(.failed("FAILURE"))]), held))
-        #expect(!CIHold.isStale(try pull([try job(.running)]), held))
-        #expect(!CIHold.isStale(try pull([try job(.passed)], onHead: false), held))
+        let failed = try job(.failed("FAILURE"))
         let other = HeadCheck(name: "ci/legacy", outcome: .failed("ERROR"), source: .status)
-        #expect(!CIHold.isStale(try pull([try job(.passed), other]), held))
-        #expect(CIHold.isStale(try pull([try job(.passed), try job(.passed, id: 12)]), held))
-        #expect(CIHold.isStale(try pull([]), held))
-        var moved = try pull([try job(.failed("FAILURE"))])
+        for (rollup, checks) in [
+            (Rollup.failing, [failed]), (.running, [try job(.running)]),
+            (.failing, [try job(.passed), other]), (.absent, []), (.unread, [try job(.passed)]),
+        ] {
+            #expect(!CIHold.isStale(try pull(rollup, checks), held), "\(rollup)")
+        }
+        #expect(!CIHold.isStale(try pull(.passed, [try job(.passed)], onHead: false), held))
+        #expect(CIHold.isStale(try pull(.passed, [try job(.passed)]), held))
+        #expect(CIHold.isStale(try pull(.passed, [failed, try job(.passed, id: 12)]), held))
+        var moved = try pull(.failing, [failed])
         moved.headSHA = String(repeating: "e", count: 40)
         #expect(CIHold.isStale(moved, held))
     }

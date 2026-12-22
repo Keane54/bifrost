@@ -215,29 +215,35 @@ private final class CIFixture {
         Data("Run swift test --filter \(job.name)\nerror: line eleven is wrong\n".utf8)
     }
 
+    // The job as a check run of GitHub Actions: done with the conclusion, or in progress for nil.
+    static func node(_ job: CIJob, conclusion: String?) -> JSONValue {
+        [
+            "__typename": "CheckRun", "name": .string(job.name),
+            "status": conclusion == nil ? "IN_PROGRESS" : "COMPLETED",
+            "conclusion": conclusion.map(JSONValue.string) ?? .null, "databaseId": .int(job.id),
+            "detailsUrl": .string(
+                "https://github.com/Owner-A/Repo-A/actions/runs/\(job.run)/job/\(job.id)"),
+            "checkSuite": [
+                "app": ["slug": "github-actions"], "workflowRun": ["databaseId": .int(job.run)],
+            ],
+        ]
+    }
+
     // The fresh read of the head of PR 7 as GitHub gives it, with a check run of GitHub Actions
     // for each job: failed when the checks are done, else in progress. others: more check nodes.
+    // rollup: GitHub's combined result, by default the one those jobs give.
     static func headRead(
         head: CommitID, base: CommitID, jobs: [CIJob], state: String = "OPEN",
-        mergeable: String = "MERGEABLE", done: Bool = true, others: [JSONValue] = []
+        mergeable: String = "MERGEABLE", done: Bool = true, others: [JSONValue] = [],
+        rollup: String? = nil
     ) -> Data {
-        let nodes: [JSONValue] = jobs.map { job in
-            [
-                "__typename": "CheckRun", "name": .string(job.name),
-                "status": done ? "COMPLETED" : "IN_PROGRESS",
-                "conclusion": done ? "FAILURE" : .null, "databaseId": .int(job.id),
-                "detailsUrl": .string(
-                    "https://github.com/Owner-A/Repo-A/actions/runs/\(job.run)/job/\(job.id)"),
-                "checkSuite": [
-                    "app": ["slug": "github-actions"], "workflowRun": ["databaseId": .int(job.run)],
-                ],
-            ]
-        }
+        let nodes = jobs.map { node($0, conclusion: done ? "FAILURE" : nil) }
+        let rollup = rollup ?? (jobs.isEmpty ? "SUCCESS" : done ? "FAILURE" : "PENDING")
         let commit: JSONValue = [
             "commit": [
                 "oid": .string(head.hex),
                 "statusCheckRollup": [
-                    "state": "FAILURE",
+                    "state": .string(rollup),
                     "contexts": [
                         "pageInfo": ["hasNextPage": false], "nodes": .array(nodes + others),
                     ],
@@ -265,7 +271,9 @@ private final class CIFixture {
         var pull = try Rows.pull(
             "Owner-A/Repo-A#7", author: Rows.viewer, ci: jobs.isEmpty ? .passed : .failing,
             failedChecks: jobs.count, mergeable: .mergeable, base: base.hex,
-            checks: HeadChecks(checks: try jobs.map(check), onHead: true))
+            checks: HeadChecks(
+                rollup: jobs.isEmpty ? .passed : .failing, checks: try jobs.map(check),
+                onHead: true))
         pull.headSHA = head.hex
         pull.headRef = "feat"
         return Rows.answer(mine: [pull])
@@ -281,6 +289,24 @@ private final class CIFixture {
         for job in self.jobs where github.answers["job-log \(job.id)"] == nil {
             github.answers["job-log \(job.id)"] = .success(Self.log(job))
         }
+    }
+
+    // Somebody re-ran the failed job and its new attempt (201) passed on the same commit, while
+    // GitHub still lists the old failure: the fresh read, and the poll too when polled.
+    func passes(polled: Bool = false) throws {
+        let again = CIJob(id: 201, run: 9001, name: "test")
+        github.answers[HeadQueries.name] = .success(
+            Self.headRead(
+                head: head, base: base, jobs: jobs,
+                others: [Self.node(again, conclusion: "SUCCESS")], rollup: "SUCCESS"))
+        guard polled else { return }
+        poll.mine[0].checks.rollup = .passed
+        poll.mine[0].checks.checks.append(
+            HeadCheck(
+                name: again.name, outcome: .passed,
+                source: .actions(
+                    job: try #require(JobID(again.id)), run: try #require(RunID(again.run)))))
+        poll.mine[0].ci = .passed
     }
 
     // GitHub makes the signed commit on feat of the source, as createCommitOnBranch does: it
@@ -843,6 +869,69 @@ extension CIRoundTests.Rounds {
         await f.end()
     }
 
+    // The poll still shows the failure and the fresh read shows it passed on a re-run, with the old
+    // failure still listed: no session starts and nothing is saved.
+    @Test func aFreshReadThatPassedEndsTheRoundQuietly() async throws {
+        let f = try await CIFixture()
+        try f.passes()
+        f.rounds.afterPoll(f.poll)
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await waitUntil { f.rounds.queue.task(of: f.pr) == nil || !f.bgRuns.isEmpty }
+        #expect(f.bgRuns.isEmpty && f.mark == nil && f.store.state.queue.isEmpty)
+        #expect(f.notices.values.isEmpty)
+        if f.bgRuns.isEmpty { await ended(round) }
+        // Nor does a poll that shows the pass itself.
+        try f.passes(polled: true)
+        try await f.clock.sleep(for: WorkRule.readRetry + .seconds(1))
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        await f.end()
+    }
+
+    // The session asks for a re-run while somebody's re-run is already going: the failed job is
+    // still listed, and Bifrost sends nothing over it. Nor does it after a pass.
+    @Test(arguments: ["PENDING", "SUCCESS"])
+    func aRetryIsntSentOverARerun(_ rollup: String) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        let again = CIJob(id: 201, run: 9001, name: "test")
+        f.github.answers[HeadQueries.name] = .success(
+            CIFixture.headRead(
+                head: f.head, base: f.base, jobs: [CIFixture.test],
+                others: [CIFixture.node(again, conclusion: rollup == "PENDING" ? nil : rollup)],
+                rollup: rollup))
+        try await f.endTurn(result: f.result("retry"))
+        await ended(round)
+        #expect(f.reruns.isEmpty && f.mark?.retries == 0 && f.mark?.retrying == nil)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.mark?.question == nil)
+        await f.end()
+    }
+
+    // A passed poll of the head ends its question and Retrying CI, though GitHub still lists the
+    // old failure, and the row can offer Merge again. A later failure there isn't held up by them.
+    @Test func aPassEndsTheQuestionAndRetrying() async throws {
+        let f = try await CIFixture()
+        try await f.askedRound()
+        let (pr, head) = (f.pr, f.head)
+        await f.store.update { $0.prs[pr]?.ci?.retrying = head }
+        #expect(f.claude == .proposals(proposals: 0, questions: 1))
+        f.poll.mine[0].mergeStatus = .clean
+        f.poll.mine[0].mergeSettings = MergeSettings(allowed: [.squash], viewerDefault: .squash)
+        try f.passes(polled: true)
+        f.rounds.afterPoll(f.poll)
+        #expect(f.mark?.question == nil && f.mark?.retrying == nil)
+        #expect(f.rounds.ciQuestion(of: f.pr) == nil && f.rounds.queue.task(of: f.pr) == nil)
+        let offer = MergeOffer(head: f.head, base: "main", method: .squash, methods: [.squash])
+        #expect(f.claude == .readyToMerge(offer))
+        #expect(f.mark?.handledHead == f.head && f.mark?.chain == [f.head])
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) != nil)
+        await f.end()
+    }
+
     // MARK: - The questions
 
     // Claude asks the user: the question goes to the Proposals panel with the head and the names of
@@ -1063,6 +1152,7 @@ extension CIRoundTests.Writes {
     @Test func otherCIServicesAreStatusOnly() async throws {
         let f = try await CIFixture(jobs: [])
         f.poll.mine[0].checks = HeadChecks(
+            rollup: .failing,
             checks: [
                 HeadCheck(name: "ci/legacy", outcome: .failed("FAILURE"), source: .status),
                 HeadCheck(name: "deploy", outcome: .failed("FAILURE"), source: .app("other-app")),

@@ -881,7 +881,15 @@ private func job(_ id: Int, _ outcome: CheckOutcome) throws -> HeadCheck {
 
 // The PR of the tests with its CI state and the checks of its head.
 private func withChecks(_ ci: CIState, _ checks: [HeadCheck]) throws -> PullRequest {
-    try R.pull("owner-a/repo-a#1", ci: ci, checks: HeadChecks(checks: checks, onHead: true))
+    let rollup: Rollup =
+        switch ci {
+        case .passed: .passed
+        case .running: .running
+        case .failing: .failing
+        }
+    return try R.pull(
+        "owner-a/repo-a#1", ci: ci,
+        checks: HeadChecks(rollup: rollup, checks: checks, onHead: true))
 }
 
 // A stored ask on an item of the PR, with the user's answer once they've sent it back.

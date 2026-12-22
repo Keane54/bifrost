@@ -540,15 +540,13 @@ Each check carries its name, its outcome and where it comes from (`HeadChecks`).
 GitHub Actions (the app `github-actions`) also brings its job ID and the ID of its workflow run,
 which is what Bifrost needs to read the job's logs and re-run it. A check run of any other app, an
 Actions run that lacks either ID, and a commit status from another CI service only ever show their
-state. The checks of a head are settled once they belong to the head commit, the list isn't cut
-and nothing is still running. The failed jobs are the Actions jobs whose conclusion is a failure,
-a timeout or a startup failure, in job ID order, and their IDs together form the key of that
-failure. The failed checks that aren't Actions jobs are listed separately, as something only you
-can look at. An Actions job that was cancelled or needs an action is in neither list, and so is a
-finished check whose result Bifrost can't read. The CI state still counts both. The count of
-failed checks on the row counts a cancelled or action-required job, but a check with an unreadable
-result only through GitHub's combined result. Either way, "no failed jobs" never means the head
-passed.
+state. The failed jobs are the Actions jobs whose conclusion is a failure, a timeout or a startup
+failure, in job ID order, and their IDs together form the key of that failure. The failed checks
+that aren't Actions jobs are listed separately, as something only you can look at. An Actions job
+that was cancelled or needs an action is in neither list, and so is a finished check whose result
+Bifrost can't read. The CI state still counts both. The count of failed checks on the row counts a
+cancelled or action-required job, but a check with an unreadable result only through GitHub's
+combined result. Either way, "no failed jobs" never means the head passed.
 
 One answer says how the checks of a head are (`HeadChecks.verdict`), made from GitHub's combined
 result first and then the list, since GitHub can still list an old failure next to a pass:
@@ -575,7 +573,7 @@ The conflict and CI rounds act on the checks and the merge state, so Bifrost rea
 A check value it can't read never makes the checks look done: a check whose progress is unreadable
 counts as running, and a rollup, a list of checks, its nodes or its page info that Bifrost can't
 read, or a node that isn't a check run or a status, marks the list cut. Checks with no head commit,
-no commit ID or no head ID aren't the checks of the head, so they don't settle either. A missing or
+no commit ID or no head ID aren't the checks of the head, so they read as unread. A missing or
 unfamiliar merge state leaves the PR with no merge state at all, and the PR itself always stays.
 When GitHub leaves out one of these fields or sends it in another form, the log names that field
 the first time it happens in a run of the app, so a change on GitHub's side shows up in the log
@@ -1137,8 +1135,8 @@ goes back to amber. Retrying CI lasts while CI runs on the head, or while GitHub
 same failed jobs that the CI round took, and a new result ends it, whether the jobs pass or fail
 again. The question about failed CI shows on the row, and counts as a question, while "Fix failing
 CI automatically" is on and you've confirmed it in this app, the question is still unanswered, and
-it's about the PR's current head. Has conflicts and Retrying CI don't count as needing you, so
-those rows keep their place in their status group.
+it's about the PR's current head, which hasn't passed since. Has conflicts and Retrying CI don't
+count as needing you, so those rows keep their place in their status group.
 
 The notes are "Copilot: 3 more" for the threads of later Copilot reviews and "2 older comments" for
 the items that wait for Handle now. While "Handle comments on my PRs automatically" is off, or you
@@ -2429,17 +2427,18 @@ the conversation that led here.
 all of this holds (`CIRule.startsRound`):
 
 - "Fix failing CI automatically" is on and you confirmed it in this app.
-- The head is settled, which means every check on it is done and Bifrost read all of them, and at
-  least one GitHub Actions job failed in a way a round can act on. A failed status or check run of
-  another CI service is shown, but it never starts a round.
+- The head is failing (see "The GitHub data"), so every check on it is done and Bifrost read all of
+  them, and at least one GitHub Actions job failed in a way a round can act on. A head that passed
+  on a re-run starts nothing, even while GitHub still lists the old failure. A failed status or
+  check run of another CI service is shown, but it never starts a round.
 - GitHub doesn't say the PR conflicts, because the conflict round goes first.
 - Nothing else is going on with the PR: no round running or queued, no own request or drop, no
   unsent updates, nobody using its request session, and none of your own work waiting for you. A
   CI round moves the worktree, so it never starts over work of yours that isn't on GitHub.
 - The same head with the same failed jobs didn't start a round before, and you haven't said that
   you fix CI yourself on this head.
-- No question about failed CI waits for your answer on this head, and no fix that Bifrost held
-  for you waits on it, unless that fix has gone out of date.
+- No question about failed CI waits for your answer on this head (a pass takes the question away),
+  and no fix that Bifrost held for you waits on it, unless that fix has gone out of date.
 
 **The chain and its limits.** A chain is the commit you pushed plus each commit that Bifrost pushed
 on top of it, which are its CI fixes and its conflict merges. A chain gets two fixes and one re-run,
@@ -2459,7 +2458,7 @@ the chain still allows:
 | Result | What Bifrost does | The row |
 | --- | --- | --- |
 | Fix | Makes the fix commit with the same checks as a request round's (see "What a fix commit can hold"). A fix of tests alone is pushed with the push that never merges a moved branch, and the commit joins the chain. Any other fix waits for you (see below). | "Fixing CI" while it runs, then the next poll shows the new head, or "1 proposal pending" for a fix that waits |
-| Retry | Re-runs the failed jobs, once for each failed run, in one write each. After an unknown answer from GitHub, it never sends it again. | "Retrying CI" until the checks of the head change |
+| Retry | Re-runs the failed jobs, once for each failed run, in one write each. Bifrost reads the head again first, and sends nothing unless the same jobs still fail and nothing is running, so it never goes over somebody else's re-run. After an unknown answer from GitHub, it never sends it again. | "Retrying CI" until the checks of the head change |
 | Needs you | Records Claude's question for the Proposals panel. | "1 question pending" in amber, or the question joins the row's other pending ones |
 
 Both writes need the CI consent: a `CIConsent` that only a confirmed turn-on can make, checked
@@ -2572,14 +2571,14 @@ notification, "CI fix pending review" with "A CI fix on <pr> is pending review."
 button says "Apply and push", under the buttons it says "Apply pushes this fix.", and once it's
 gone, "Pushed 4f2a91c.", since there's no thread to reply to or resolve. Apply works as it does for
 any held change, pushing exactly the patch the card shows, and it sends no review requests, so it's
-the same push the round would have made. The pushed commit joins the chain. A held fix counts as
-one of the chain's two fixes from the moment it's held, and while it waits no CI round starts on its
-head. Once a poll shows the head has moved, or every check on it is done and none failed, the card
-goes out of date with "The checks have changed since this fix was made, so it might be outdated.",
-unless an Apply has it at that moment. There's nothing left for a round to redo then, so the card
-only offers I'll handle it, and it stops holding up its head: a new failure there gets a round, and
-a fix that round holds takes the old card's place. Until you click it, the row keeps counting the
-old card as a pending proposal, the same as the panel shows it.
+the same push the round would have made. The pushed commit joins the chain. A held fix counts as one
+of the chain's two fixes from the moment it's held, and while it waits no CI round starts on its
+head. Once a poll shows the head has moved or passed, even with the old failure still listed, the
+card goes out of date with "The checks have changed since this fix was made, so it might be
+outdated.", unless an Apply has it at that moment. There's nothing left for a round to redo then, so
+the card only offers I'll handle it, and it stops holding up its head: a new failure there gets a
+round, and a fix that round holds takes the old card's place. Until you click it, the row keeps
+counting the old card as a pending proposal, the same as the panel shows it.
 
 Ask for changes sends a current fix back the way an answer to the CI card does: the held fix and its
 ref go, it becomes a CI question about the head it was made for with your notes as the answer, and

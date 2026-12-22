@@ -136,11 +136,6 @@ package struct HeadChecks: Sendable, Equatable {
         }
     }
 
-    // True when each check of the head is done and the read has all of them.
-    package var settled: Bool {
-        onHead && !cut && !checks.contains { $0.outcome == .running }
-    }
-
     // The jobs of GitHub Actions that failed in a way that a CI round can act on, in the order of
     // their job IDs, each job one time.
     package var failedJobs: [HeadCheck] {

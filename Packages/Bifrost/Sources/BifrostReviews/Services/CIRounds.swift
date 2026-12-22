@@ -15,7 +15,8 @@
 //   answered question goes at the end of the round that used it.
 // - An answer of the user queues one round into the same session and clears the job key of its
 //   head, so a round that does not try the failure leaves the answer for the next poll; "I'll
-//   handle it" marks the head as the head of the user, so no CI round starts on it.
+//   handle it" marks the head as the head of the user, so no CI round starts on it. A poll that
+//   shows the head passed takes an unanswered question away.
 // - A fix that CIFixRule holds waits as a held change (CIHold). A poll sends it out of date once
 //   the head moves or its checks pass, and Ask for changes turns it into an answered CI question,
 //   as an answer to the CI card does.
@@ -51,11 +52,12 @@ extension ReviewRounds {
         for pr in added { queue.add(QueuedJob(pr: pr, kind: .ci, since: time)) }
     }
 
-    // A held CI fix goes out of date once a poll shows the head moved off it or every check of
-    // the head passed (CIHold.isStale), so its card only offers I'll handle it and it stops
-    // blocking a new round. One that an Apply covers, as it runs or in an applying outbox, stays,
-    // so that Apply can go on.
+    // A held CI fix goes out of date once a poll shows the head moved off it or passed
+    // (CIHold.isStale), so its card only offers I'll handle it and it stops blocking a new round.
+    // One that an Apply covers, as it runs or in an applying outbox, stays, so that Apply can go
+    // on. A pass ends the CI question and Retrying CI too.
     func markStaleCIFixes(_ poll: PollAnswer) {
+        endPassedCI(poll)
         let state = store.state
         let stale = poll.mine.filter { pr in
             guard let prState = state.prs[pr.key], let held = CIHold.waiting(in: prState),
@@ -70,6 +72,28 @@ extension ReviewRounds {
             for pr in stale {
                 state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
                 state.prs[pr]?.dropStaleScopeReason()
+            }
+        }
+        changed()
+    }
+
+    // A head that passed has nothing left to ask about and no re-run to wait for, so its unanswered
+    // question and its Retrying CI go, and a later failure there starts afresh. The chain and its
+    // counts stay. An answer you've given, and a CI round that runs, end by themselves.
+    private func endPassedCI(_ poll: PollAnswer) {
+        let state = store.state
+        let passed = poll.mine.filter { pr in
+            guard pr.checks.verdict == .passed, let prState = state.prs[pr.key],
+                prState.round?.kind != .ci, let ci = prState.ci
+            else { return false }
+            return ci.retrying?.hex == pr.headSHA
+                || (ci.question?.answer == nil && ci.question?.head.hex == pr.headSHA)
+        }.map(\.key)
+        guard !passed.isEmpty else { return }
+        store.change { state in
+            for pr in passed {
+                state.prs[pr]?.ci?.retrying = nil
+                if state.prs[pr]?.ci?.question?.answer == nil { state.prs[pr]?.ci?.question = nil }
             }
         }
         changed()

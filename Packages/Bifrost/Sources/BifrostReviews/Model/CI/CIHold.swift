@@ -37,10 +37,9 @@ package enum CIHold {
     }
 
     // True when a poll sends the held fix out of date: the PR's head has moved off the commit it
-    // was made for, or every check of the head is done and none failed.
+    // was made for, or that commit passed.
     package static func isStale(_ pr: PullRequest, _ change: HeldChange) -> Bool {
-        if pr.headSHA != change.base.hex { return true }
-        return pr.checks.settled && !pr.checks.checks.contains(where: \.isFailed)
+        pr.headSHA != change.base.hex || pr.checks.verdict == .passed
     }
 
     // The CI question that Ask for changes turns the held fix into, answered with the user's

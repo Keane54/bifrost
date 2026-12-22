@@ -202,19 +202,18 @@ final class CIRound {
         try checkHalt()
         let read = try await readHead()
         head = read.head
-        let failed = read.checks.failedJobs
-        if !failed.isEmpty { jobNames = failed.map(\.name) }
+        let listed = read.checks.failedJobs
+        if !listed.isEmpty { jobNames = listed.map(\.name) }
         guard read.state == .open, read.author.lowercased() == viewer.lowercased(), !read.isFork,
-            read.mergeable != .conflicting, read.checks.settled, !failed.isEmpty,
-            consent() != nil
+            read.mergeable != .conflicting, case .failing(let failed) = read.checks.verdict,
+            !failed.isEmpty, consent() != nil
         else { throw .quiet }
         let mark = CIRule.chainMark(store.state.prs[pr]?.ci, head: read.head)
         self.mark = mark
         key = read.checks.jobKey
         answered = Self.isAnswered(mark, head: read.head)
         let allowed: Set<CIAction>
-        switch CIRule.step(read, mark: mark, answered: answered) {
-        case .nothing: throw .quiet
+        switch CIRule.step(mark, answered: answered) {
         case .limits: return .limits
         case .round(let actions): allowed = actions
         }
@@ -508,13 +507,15 @@ final class CIRound {
     }
 
     // Step 8: a fresh read, the gate, one save of the re-run, then one re-run write for each
-    // workflow run of the failed jobs. The copy is at the head already. The gate is checked again
-    // just before each write, and a closed gate sends no more writes: with no write sent, the
-    // round ends with no text (unsentRetry), else as a re-run. The spent re-run stays spent.
+    // workflow run of the failed jobs. Nothing goes unless the head still fails with the same jobs
+    // and nothing's running, so a re-run never goes over somebody else's or after a pass. The copy
+    // is at the head already. The gate is checked again just before each write, and a closed gate
+    // sends no more writes: with no write sent, the round ends with no text (unsentRetry), else as
+    // a re-run. The spent re-run stays spent.
     private func retry(_ turn: Turn) async throws(Stop) -> Ended {
         let read = try await readHead()
-        guard read.state == .open, read.head == turn.head, read.checks.jobKey == key,
-            consent() != nil
+        guard read.state == .open, read.head == turn.head,
+            case .failing = read.checks.verdict, read.checks.jobKey == key, consent() != nil
         else { throw .quiet }
         let (pr, head) = (pr, turn.head)
         let saved = await store.update { state in

@@ -108,21 +108,6 @@ struct HeadChecksTests {
         #expect(HeadChecks(onHead: true).verdict == .unread)
     }
 
-    @Test func settledNeedsEveryCheckDoneAFullPageAndTheHead() throws {
-        let done = [
-            try job("build", 1, .passed), try job("test", 2, .failed("FAILURE")),
-            HeadCheck(name: "ci/legacy", outcome: .other, source: .status),
-        ]
-        #expect(HeadChecks(checks: done, cut: false, onHead: true).settled)
-        // No checks on the head is settled too.
-        #expect(HeadChecks(checks: [], cut: false, onHead: true).settled)
-
-        let running = done + [HeadCheck(name: "lint", outcome: .running, source: .app("app-a"))]
-        #expect(!HeadChecks(checks: running, cut: false, onHead: true).settled)
-        #expect(!HeadChecks(checks: done, cut: true, onHead: true).settled)
-        #expect(!HeadChecks(checks: done, cut: false, onHead: false).settled)
-    }
-
     @Test func theFailedJobsAreTheActionsFailuresInTheOrderOfTheirIDs() throws {
         let checks = HeadChecks(
             checks: [
