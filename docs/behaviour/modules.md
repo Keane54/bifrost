@@ -1198,12 +1198,13 @@ pick for the module. A job can't use tools, the web or any file, and nothing it 
 job runs in print mode with `--safe-mode`, no saved session, no slash commands, no tools, no MCP
 servers, no settings files, no CLAUDE.md, no git details, no hooks, memory or skill shell
 commands, every file read denied (`Read(//**)`), and a permission mode that turns down anything
-it would ask about (`JobArgs`). `@path` mentions in the text are switched off as well. The text
-goes in on stdin: "This is a Bifrost module job.", the prompt, the input in an `<input>` block
-when there is one, and for a JSON job "Answer with only one JSON value and no other text." The
-prompt and the input are cleaned and go through the secret filter first, as they leave the Mac, and
-the answer is filtered on the way back. A JSON job whose answer isn't one JSON value, with or
-without a fenced block around it, is `job-not-json`.
+it would ask about (`JobArgs`). `@path` mentions in the text are switched off as well, which needs
+Claude Code 2.1.299 or later, so a job checks the version first and doesn't start on an older one or
+on one it can't read. The text goes in on stdin: "This is a Bifrost module job.", the prompt, the
+input in an `<input>` block when there is one, and for a JSON job "Answer with only one JSON value
+and no other text." The prompt and the input are cleaned and go through the secret filter first, as
+they leave the Mac, and the answer is filtered on the way back. A JSON job whose answer isn't one
+JSON value, with or without a fenced block around it, is `job-not-json`.
 
 - **When it starts.** A job needs `llm-jobs`, room under the module's daily cap, counting its own
   waiting jobs as well as those that have started, and then room under the daily cap for all
@@ -1233,7 +1234,9 @@ without a fenced block around it, is `job-not-json`.
   and the CLI process goes with it, so none is left behind. A job that fails writes "A module job
   failed: \<detail\>." to the Event log, with the first line of what went wrong, masked and cut
   short, for example "the job stopped with code 1." or "the job's answer couldn't be read.". The
-  module only gets `job-failed`.
+  module only gets `job-failed`. A Claude Code that's too old for jobs gives a line of its own, for
+  example "Module jobs need Claude Code 2.1.299 or later, and this Mac has 2.1.298. Please update
+  Claude Code."
 - **Managed hooks.** An administrator's managed hooks and plugins still run for a job, as safe
   mode keeps them by design, and they can see its masked prompt. The CLI leads a process group of
   its own and Bifrost ends the whole group with the job, and once more after the CLI ends, so

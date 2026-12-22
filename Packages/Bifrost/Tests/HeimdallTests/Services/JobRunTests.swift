@@ -10,7 +10,8 @@ import Testing
 // One module job against a fake CLI in a TemporaryFolder, never the real one. The fake writes its
 // arguments and its environment (NUL apart), its stdin, its folder and a dump of every file in
 // that folder to out/, leaves a file of its own behind, writes its pid, then runs its tail, which
-// prints a result unless a test gives another. Each token is a fake made from a known start and
+// prints a result unless a test gives another. It answers --version first, with nothing written.
+// Each token is a fake made from a known start and
 // repeated letters.
 
 private let token = "ghp_" + String(repeating: "A", count: 36)
@@ -26,7 +27,10 @@ private struct FakeJobCLI {
 
     // leavesChild starts a sleep in the background before the tail, as a managed hook could
     // start a program of its own, and the sleep writes its pid to out/child.
-    init(tail: String = "printf '%s' '\(result)'", leavesChild: Bool = false) throws {
+    init(
+        tail: String = "printf '%s' '\(result)'", leavesChild: Bool = false,
+        version: String = "2.1.318 (Claude Code)"
+    ) throws {
         temp = try TemporaryFolder()
         for name in ["bin", "out", "home"] {
             try FileManager.default.createDirectory(
@@ -35,6 +39,7 @@ private struct FakeJobCLI {
         let child = leavesChild ? "/bin/sleep 60 & echo $! > '\(temp.appending("out/child"))'" : ""
         let script = """
             #!/bin/sh
+            [ "$1" = --version ] && echo '\(version)' && exit 0
             printf '%s\\0' "$@" > '\(out("args"))'
             /usr/bin/env -0 > '\(out("env"))'
             /bin/cat > '\(out("stdin"))'
@@ -105,22 +110,27 @@ private func isGone(_ pid: pid_t) -> Bool {
 // job's end didn't kill is still there when the wait ends.
 private let childGoes = Duration.seconds(30)
 
-// Records each command and answers with a result, without starting anything.
+// What the CLI prints for --version, which a job asks for before its run.
+private let versionAnswer = ExecResult(.exited(0), stdout: "2.1.318 (Claude Code)\n")
+
+// Records each job's command and answers with a result, without starting anything.
 private final class RecordingRunner: CommandRunner {
     let commands = Recorder<Command>()
 
     func run(_ command: Command) async -> ExecResult {
+        if command.arguments == ["--version"] { return versionAnswer }
         commands.record(command)
         return ExecResult(.exited(0), stdout: result)
     }
 }
 
-// Records each command and answers as the runner does for a CLI that didn't start in a process
-// group of its own.
+// Records each job's command and answers as the runner does for a CLI that didn't start in a
+// process group of its own.
 private final class GroupRefusingRunner: CommandRunner {
     let commands = Recorder<Command>()
 
     func run(_ command: Command) async -> ExecResult {
+        if command.arguments == ["--version"] { return versionAnswer }
         commands.record(command)
         return ExecResult(.notStarted, stderr: Command.groupRefusedText)
     }
@@ -157,6 +167,40 @@ struct JobRunTests {
         #expect(!dump.contains("stale from before"))
         #expect(fake.text("cwd")?.trimmed() == "\(fake.temp.realPath)/jobs/bifrost-test/\(module)")
         #expect(try fake.folderIsEmptyAndPrivate())
+    }
+
+    // An older CLI ignores the switch that turns file mentions off, so no job starts on one, nor
+    // on one whose version can't be read, and the Event log says why.
+    @Test func aCLIThatMightReadANamedFileRunsNoJob() async throws {
+        let request = JobRequest(prompt: "Sum up @/some/file.", input: "", json: false)
+        let cases = [
+            (
+                "2.1.298 (Claude Code)",
+                "Module jobs need Claude Code 2.1.299 or later, and this Mac has 2.1.298. Please "
+                    + "update Claude Code."
+            ),
+            (
+                "hello",
+                "Bifrost couldn't check the Claude Code version, and module jobs need 2.1.299 or "
+                    + "later."
+            ),
+        ]
+        for (version, line) in cases {
+            let fake = try FakeJobCLI(version: version)
+            defer { fake.temp.remove() }
+            let lines = Recorder<String>()
+            let answer = await fake.jobRun(log: { lines.record($0) }).run(
+                request, module: module, model: .standard, secrets: [])
+            #expect(answer == .failure(.jobFailed))
+            #expect(lines.values == [line])
+            #expect(fake.pid == nil && fake.text("stdin") == nil)
+            #expect(try fake.folderIsEmptyAndPrivate())
+        }
+        let first = try FakeJobCLI(version: "2.1.299 (Claude Code)")
+        defer { first.temp.remove() }
+        let answer = await first.jobRun().run(
+            request, module: module, model: .standard, secrets: [])
+        #expect(answer == .success(.object(["text": .string("hi")])))
     }
 
     // The timeout runs on a manual clock, so a slow start on a busy host can't eat the second.
