@@ -74,14 +74,22 @@ package struct SavedReview: Sendable, Equatable {
     }
 
     // A review is about to go. If there's still a record of the one before it, GitHub has that one,
-    // but not as it was sent or nobody could compare it. Its findings count as gone, and what you
-    // typed on it stays as earlier text.
+    // but not as it was sent or nobody could compare it.
     package mutating func send(_ next: Submission) {
-        if let review = submission?.review, let run = runs.first(where: { $0.id == review.run }) {
-            earlier += run.typedTexts
-            submitted()
-        }
+        submittedUnseen()
         submission = next
+    }
+
+    // GitHub has the review of the submission, but no read found it there as it was sent, so your
+    // words may be nowhere else. Its findings count as gone, and what you typed of it stays as
+    // earlier text. A text that didn't go is still in the run.
+    package mutating func submittedUnseen() {
+        let run = submission?.review?.run
+        func typed() -> [String] { runs.first { $0.id == run }?.typedTexts ?? [] }
+        let before = typed()
+        submitted()
+        let left = typed()
+        earlier += before.filter { !left.contains($0) }
     }
 
     // GitHub has the review of the submission as it was sent, so it's done. When its run may be one
