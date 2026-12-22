@@ -360,7 +360,8 @@ the screen.</p>
   hold, text caps and hidden characters, the cap of 5,000 nodes and a depth of 24. The root only takes
   <code>Panel</code> nodes, each drawing one of the manifest's panels once, and a batch that leaves a node made
   but never placed is refused. Each change logs its undo as it goes, so a refused batch rolls back to exactly
-  the tree before it, and a batch costs what its ops cost rather than the size of the tree.</p></div>
+  the tree before it, and a batch costs what its ops cost rather than the size of the tree. The framework cuts
+  long display text to its cap with "…" before it sends it, so a long message can't get a module paused.</p></div>
   <div class="card hit"><h3>Why a pause means a restart</h3><p>A refused batch leaves the module's own tree and
   the shadow tree out of step, so every later batch would be refused too. Instead Heimdall kills the host,
   leaves the last good tree on screen, dimmed and with its events off, and shows Resume, which starts a fresh
@@ -505,6 +506,10 @@ args.</p>
   never do. "Don't allow" at a Load means the module doesn't load, and at a Reload it keeps the old version. A
   module that asks for nothing doesn't need one at a Load, but an install and an update always ask, so you see
   what's coming before any of it runs.</p></div>
+  <div class="card win"><h3>Permissions a module can do without</h3><p>A permission marked
+  <code>optional</code> in the manifest gets a switch in the approval, so you can allow the module without it, and
+  a call that needs it is then refused with <code>not-allowed</code>. A Bifrost that doesn't know an optional permission runs the module
+  anyway, and asks you about it at a start once an update brings it.</p></div>
   <div class="card hit"><h3>Refusals are codes</h3><p>A refused call rejects with a stable code, such as
   <code>not-allowed</code>, <code>too-fast</code> or <code>storage-full</code>, and a message for whoever reads the
   console. The host's own refusals, such as <code>too-many-calls</code>, come before Heimdall hears of the call.
@@ -516,6 +521,11 @@ args.</p>
   parse and answer types to the caps, the refusal codes and the permissions, and the framework's calls, types and
   harness checks in TypeScript. Every example runs on both sides, so an author's tests answer a call as Bifrost
   does, and a lock refuses any spec change that would break a module that's already installed.</p></div>
+  <div class="card go"><h3>Revisions, and what a release promised</h3><p>The core and each capability have a
+  revision of their own, which the generator raises when a spec gains something and which never follows Bifrost's
+  version. What each release shipped is kept in <code>modules/protocol/released</code>, and a later spec is held to
+  all of it. The building blocks have a revision too, from their one spec, <code>ui.json</code>. A module says the
+  least it needs in <code>requires</code>, and a Bifrost without that says so rather than start it.</p></div>
   <div class="card win"><h3>A service for each</h3><p>Each capability's work sits in a
   <a class="g" href="#g-service">service</a> of its own, from <code>StorageService</code> to
   <code>SlackService</code>, while the core keeps the grants, the records and the desk. The router knows no call
@@ -532,7 +542,8 @@ args.</p>
 <code>__bifrostOnSignal</code>. The title bar's Refresh sends <code>{"name":"refresh","type":"signal","value":null}</code>,
 so a module reads its data again, and it also lets the module's waiting jobs start. <code>panels</code> carries the
 ids of the module's open panels, such as <code>["main","detail"]</code>, straight after the code line and whenever the
-set changes, counting minimised panels and back tabs, so a module can skip work nobody would see.
+set changes, counting minimised panels and back tabs, so a module can skip work nobody would see. The framework
+draws nothing until the first one, so a panel that isn't open never runs.
 <code>focus</code> carries the id of its panel that has the keyboard focus, such as <code>"main"</code>, when a frame
 or a tab of it comes to the front while the window is key. <code>update</code> names the Slack channels a module
 reads whose messages have changed, or whose pending read has ended, with <code>chosen</code> or
@@ -692,6 +703,9 @@ it leaves the new one, and the next start clears whatever was left over under <c
   <div class="card win"><h3>Going back</h3><p>The version before stays on disk, so the row offers Go back while
   it's older than the installed one. Bifrost checks its files against the record first, asks only for what you
   haven't allowed before, and swaps the two versions, so Update can go forward again.</p></div>
+  <div class="card hit"><h3>Going back to an older Bifrost</h3><p>A module that needs more than the older Bifrost
+  has says it's incompatible, and one saved in a form it can't read at all is kept as it was, with its files, its
+  storage and your answers. Neither runs, and both work again on the later Bifrost.</p></div>
 </div>
 
 <h2 id="developer">Developer mode and the author's tools</h2>
@@ -729,14 +743,20 @@ and can answer its calls from sample data, so an author never has to install the
   <a class="g" href="#g-compiler">ModuleCompiler</a>, which type checks the module against the revisions its
   manifest guarantees. A call from a later revision that the module makes without testing for it stops the
   build, and so does an API that JavaScriptCore on the oldest macOS Bifrost runs on hasn't got, so the author
-  hears about it rather than someone with an older Bifrost.</p></div>
+  hears about it rather than someone with an older Bifrost. Something that needs a permission the manifest doesn't
+  ask for gets a warning, which never stops the build or adds the permission.</p></div>
+  <div class="card go"><h3>Looking things up</h3><p><code>bifrost-module inspect</code> answers from the installed
+  framework, with no network and no copy of this repo: what a call, a hook or a block takes and which permission it
+  needs, the guides, the recipes, and with <code>inspect project</code> what the module itself declares and uses.
+  It's there for coding agents first, and its data is generated from the specs and the source as the framework's
+  built, so it can't describe another version.</p></div>
   <div class="card win"><h3>Fixing what it finds</h3><p><a class="g" href="#g-eir">Eir</a> works out the change
   that would put a finding right, such as raising the manifest's minimum of Slack, and shows it with what the
   check would say afterwards. It only writes when it's told to with <code>bifrost-module fix --apply</code>,
   and refuses if a file it rests on has changed since.</p></div>
   <div class="card win"><h3>The scaffold and a release</h3><p><code>pnpm create @bifrost-modules/module</code>
-  makes a working module with one panel, a storage call, a module job, sample data, a test and a release
-  workflow. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
+  makes a working module that asks for no permissions: one panel with a count it keeps, sample data, a test and
+  a release workflow. <code>--starter notes</code> gives one with a module job instead. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
   attaches the manifest and <code>module.js</code> to that tag's GitHub release, checking GitHub's checksums.
   Both packages go to npm at Bifrost's version with a release that's set to publish them, once the maintainer
   approves that.</p></div>
