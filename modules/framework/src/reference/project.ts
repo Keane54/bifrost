@@ -1,16 +1,17 @@
 // `bifrost-module inspect project`: what the module in this folder declares, which Bifrost it needs
-// and, with --check, what's wrong with it and what to do next. Every fact is somebody else's: the
-// minimums are the compiler's own (requirements.ts), the hints are Eir's, whether something stops a
-// build is severity.ts's to say and the words for it are the formatter's. All this adds is which
-// one to start with. Without a check it reads the manifest and nothing else, and it says so, so
-// nobody takes a clean manifest for a clean module. The check is the build's type check, without
-// the bundle, and it writes nothing.
+// and, with --check, what of the SDK it uses, what's wrong with it and what to do next. Every fact
+// is somebody else's: the minimums are the compiler's own (requirements.ts), and so is what the
+// module uses, the hints are Eir's, whether something stops a build is severity.ts's to say and the
+// words for it are the formatter's. All this adds is which one to start with. Without a check it
+// reads the manifest and nothing else, and it says so, so nobody takes a clean manifest for a clean
+// module. The check is the build's type check, without the bundle, and it writes nothing.
+import type { Uses } from '../build/compiler/index.ts'
 import type { Provenance } from '../build/compiler/requirements.ts'
 import { floorOf, provenanceOf, unmetIn } from '../build/compiler/requirements.ts'
 import { buildDefaults } from '../build/files.ts'
 import type { Manifest } from '../build/manifest.ts'
 import type { Report } from '../format.ts'
-import { firstToFix, formatText, stopping } from '../format.ts'
+import { firstToFix, firstWarning, formatText, stopping } from '../format.ts'
 import { raising, titleOf } from './cards.ts'
 import { moduleIn } from './context.ts'
 import type { Answer } from './inspect.ts'
@@ -22,8 +23,9 @@ import { ascii, listed, rows, wrap } from './layout.ts'
 // The answer, with what was found beside it, which the command puts in the JSON's diagnostics.
 export type ProjectAnswer = Answer & { readonly report: Report }
 
-// What a check of the module gives, with only what can show, as a build judges it.
-export type Checked = Provenance & Required<Report>
+// What a check of the module gives, with only what can show, as a build judges it, and what of the
+// SDK's the module uses, as far as the check could follow it.
+export type Checked = Provenance & Required<Report> & { readonly uses?: Uses | undefined }
 export type Check = (root: string) => Promise<Checked>
 
 // A hint of Eir's, as far as this reads one. Only the command reaches Eir, so it hands them over.
@@ -39,10 +41,12 @@ const command = 'bifrost-module'
 // The build's own check. It's loaded here, as it brings the compiler in with it.
 export const buildCheck: Check = async root => {
   const { freshCheck, inView } = await import('../build/check.ts')
-  const checked = await freshCheck({ root })
+  const checked = await freshCheck({ root }, { uses: true })
   const { diagnostics, refusals } = inView(root, checked)
   const { minimums, sources, permissions, redundant } = checked
-  return { minimums, sources, permissions, redundant, diagnostics, findings: refusals }
+  // A check that read something outside the module's view says that and nothing else.
+  const uses = refusals.length > 0 ? undefined : checked.uses
+  return { minimums, sources, permissions, redundant, diagnostics, findings: refusals, uses }
 }
 
 export async function project(
@@ -61,7 +65,7 @@ export async function project(
   }
   const { manifest } = module
   const found = check === undefined ? fromManifest(manifest, knowledge) : await check(root)
-  const { diagnostics, findings, ...facts } = found
+  const { diagnostics, findings, uses, ...facts } = found
   const report = { diagnostics, findings }
   const hints = hintsFor(facts, manifest)
   const next = nextFor(report, check !== undefined, knowledge)
@@ -78,11 +82,12 @@ export async function project(
     minimums: minimumsOf(facts),
     hints,
     codeChecked: check !== undefined,
+    ...(uses === undefined ? {} : { uses: { ...uses, note: `These are ${seen}.` } }),
     next: next.fields,
   }
   const text = [
     ascii(`${id} ${version}  ${name}`),
-    ascii(rows(declared(manifest, facts, hints, knowledge))),
+    ascii(rows([...declared(manifest, facts, hints, knowledge), ...used(uses)])),
     ...next.text.map(ascii),
   ].join('\n\n')
   const outcome = next.blocked ? 'blocked' : check === undefined ? 'manifest-read' : 'checked'
@@ -139,6 +144,15 @@ function declared(
   ]
 }
 
+const seen = 'the ones the check could see, so there may be more'
+
+function used(uses: Uses | undefined): Row[] {
+  if (uses === undefined) return []
+  const kinds = [uses.calls, uses.hooks, uses.blocks].filter(names => names.length > 0)
+  if (kinds.length === 0) return [['Uses', 'nothing of the SDK that the check could see']]
+  return [['Uses', [...kinds.map(names => listed(names)), `(${seen})`]]]
+}
+
 const warned = (warnings: number) =>
   warnings === 1 ? "there's 1 warning" : `there are ${warnings} warnings`
 
@@ -162,16 +176,26 @@ function nextFor(report: Required<Report>, checked: boolean, knowledge: Knowledg
       return { blocked: false, fields: { why: unread, commands: [toCheck] }, text: [manifestOnly] }
     }
     const build = `${command} build --json`
-    const also = warnings === 0 ? '' : ` But ${warned(warnings)}.`
+    const also = warnings === 0 ? '' : ` But ${warned(warnings)}`
     const clean = `Nothing in the manifest or the types stops the build.${also}`
     const rest = 'The build checks the bundle and the sample data too'
+    const shown = firstWarning(report)
+    const head = shown === undefined ? [] : [`${clean}${warnings > 1 ? '. The first is' : ''}:`]
+    const then = shown === undefined ? `${clean} ${rest}` : rest
     const unseen =
-      'Neither looks for a permission your code needs and the manifest leaves out, but ' +
-      `${command} inspect <name> says what a call, a hook or a block needs.`
+      "The check warns about a permission your code needs and doesn't ask for when it can " +
+      "follow the call, the hook or the block from the SDK to code that runs. It can't follow " +
+      'a call you hand to a function of your own, say, and ' +
+      `${command} inspect <name> always says what one needs.`
     return {
       blocked: false,
-      fields: { why: `${clean} ${rest}. ${unseen}`, commands: [build] },
-      text: [`${wrap(`${clean} ${rest}:`, '')}\n${build}`, wrap(unseen, '')],
+      fields: { why: `${clean}${also === '' ? '' : '.'} ${rest}. ${unseen}`, commands: [build] },
+      text: [
+        ...head,
+        ...(shown === undefined ? [] : [formatText(shown, { capabilities })]),
+        `${wrap(`${then}:`, '')}\n${build}`,
+        wrap(unseen, ''),
+      ],
     }
   }
   const { code, file, line, column } = first.record

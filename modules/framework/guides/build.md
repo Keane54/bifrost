@@ -22,8 +22,9 @@ pnpm exec bifrost-module inspect project --check
 ```
 
 It says what the module asks for and which Bifrost it needs, runs the build's type check without
-building anything, and shows the one thing to fix first. Without `--check` it only reads the
-manifest, so it can't tell you whether the code is right.
+building anything, and shows the one thing to fix first, with the calls, hooks and blocks it could
+see the module use. Without `--check` it only reads the manifest, so it can't tell you whether the
+code is right.
 
 ## The codes
 

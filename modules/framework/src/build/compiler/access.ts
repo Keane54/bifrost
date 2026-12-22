@@ -4,10 +4,19 @@
 // found there into BF-CAP-007 for each permission the manifest doesn't ask for.
 import { say } from '../diagnostics.ts'
 import type { Manifest } from '../manifest.ts'
+import { byCodePoint } from '../manifest.ts'
 import type { Use, Wanted } from './adapter.ts'
 import type { Catalogue, CatalogueOperation, SdkAccess } from './catalogue.ts'
 import { callPath, clientInterface } from './declarations.ts'
 import type { PermissionDiagnostic } from './index.ts'
+
+// What of the SDK's a module's code uses, as far as the walk could follow it, each once and in code
+// point order.
+export interface Uses {
+  readonly calls: readonly string[]
+  readonly hooks: readonly string[]
+  readonly blocks: readonly string[]
+}
 
 // One permission something in the code needs, and what needs it.
 interface Need {
@@ -55,13 +64,42 @@ export class Access {
     }
   }
 
+  // Everything there is to look for, for a check that's asked what the module uses. What the
+  // manifest doesn't ask for is all in here too, so the one walk answers both.
+  everything(): Wanted {
+    const { hookCalls, hooksGivenACall, blockAccess, blocks } = this.#access
+    return {
+      members: new Set(this.#byMember.keys()),
+      hooks: new Set([...Object.keys(hookCalls), ...hooksGivenACall]),
+      given: new Set(hooksGivenACall),
+      blocks: new Map(
+        blocks.map(name => {
+          const props = (blockAccess[name] ?? []).flatMap(({ prop }) => prop ?? [])
+          return [name, [undefined, ...props]] as const
+        }),
+      ),
+    }
+  }
+
+  usesOf(uses: readonly Use[]): Uses {
+    const calls = uses.flatMap(({ member }) => {
+      const operation = member === undefined ? undefined : this.#byMember.get(member)
+      return operation === undefined ? [] : [callPath(operation)]
+    })
+    return {
+      calls: each(calls),
+      hooks: each(uses.flatMap(({ hook }) => hook ?? [])),
+      blocks: each(uses.flatMap(({ block }) => block ?? [])),
+    }
+  }
+
   // The warnings for what the code uses, one at each place for each permission it needs there.
   warnings(uses: readonly Use[], manifest: Manifest, name: string): PermissionDiagnostic[] {
     const asked = asks(manifest)
     return uses.flatMap(use => {
       const needs = this.#needsOf(use).filter(({ permission }) => !asked.has(permission))
-      const each = new Map(needs.map(need => [need.permission, need]))
-      return [...each.values()].map(need => this.#warning(use, need, name))
+      const lacking = new Map(needs.map(need => [need.permission, need]))
+      return [...lacking.values()].map(need => this.#warning(use, need, name))
     })
   }
 
@@ -121,6 +159,8 @@ export class Access {
     return paths.flatMap(path => this.#byPath.get(path) ?? [])
   }
 }
+
+const each = (names: readonly string[]): string[] => [...new Set(names)].sort(byCodePoint)
 
 const asks = ({ permissions = [] }: Manifest): ReadonlySet<string> =>
   new Set(permissions.map(({ id }) => id))

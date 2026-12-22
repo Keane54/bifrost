@@ -17,6 +17,7 @@ import { hintsFor } from '../src/eir/hints.ts'
 import { shippedKnowledge } from '../src/reference/knowledge.ts'
 import type { Check } from '../src/reference/project.ts'
 import { project } from '../src/reference/project.ts'
+import { linkedModule } from './linked-module.ts'
 import { code, manifest, tempModule } from './temp-module.ts'
 
 const t = { onTestFinished }
@@ -214,10 +215,19 @@ describe('theCheckGivesOneThingToDoNext', () => {
     assert.deepEqual([outcome, code], ['checked', 0])
     assert.deepEqual(json.next.commands, ['bifrost-module build --json'])
     assert.match(text, /^Nothing in the manifest or the types stops the build\./m)
-    assert.match(text, /permission/)
-    const warned = await ask(module(), finds(warning))
-    assert.deepEqual([warned.outcome, warned.code], ['checked', 0])
-    assert.match(warned.text, /there's 1 warning/)
+    const unseen = text.replace(/\s+/g, ' ')
+    assert.match(unseen, /The check warns about a permission your code needs and doesn't ask for/)
+    assert.match(unseen, /It can't follow a call you hand to a function of your own/)
+    assert.doesNotMatch(unseen, /Neither/)
+  })
+
+  test('aWarningIsShownWithACleanCheck', async () => {
+    const one = await ask(module(), finds(warning))
+    assert.deepEqual([one.outcome, one.code], ['checked', 0])
+    assert.match(one.text, /there's 1 warning:\n\nsrc\/a\.d\.ts:1 - BF-CAP-005: Adds APIs\./)
+    assert.deepEqual(one.json.next.commands, ['bifrost-module build --json'])
+    const two = await ask(module(), finds(warning, warning))
+    assert.match(two.text, /there are 2 warnings\. The first is:\n\nsrc\/a\.d\.ts:1/)
   })
 })
 
@@ -236,6 +246,47 @@ describe('theCommandRunsTheRealCheck', () => {
     const document = JSON.parse(stdout)
     assert.deepEqual([document.outcome, document.diagnostics], ['checked', []])
     assert.equal(existsSync(join(root, 'dist')), false)
+  })
+
+  test('andSaysWhatTheCodeUsesAndAsksForNothingItself', () => {
+    const root = linkedModule(t, {
+      permissions: ['llm-jobs'],
+      files: {
+        'src/module.tsx': [
+          'import { bifrost, Card, Panels, render, Text, useSlack } from',
+          "  '@bifrost-modules/module-framework'",
+          'function Main() {',
+          "  const { page } = useSlack('C0123ABCD')",
+          '  return <Card><Text>{page?.messages.length ?? 0}</Text><Text>two</Text></Card>',
+          '}',
+          "void bifrost.storage.get('kept')",
+          'render(<Panels panels={{ main: () => <Main /> }} />)',
+          '',
+        ].join('\n'),
+      },
+    })
+    const document = JSON.parse(run(root, '--check', '--json').stdout)
+    assert.equal(document.outcome, 'checked')
+    assert.deepEqual(document.uses, {
+      calls: ['bifrost.storage.get'],
+      hooks: ['useSlack'],
+      blocks: ['Card', 'Text'],
+      note: 'These are the ones the check could see, so there may be more.',
+    })
+    assert.deepEqual(
+      document.diagnostics.map((each: { code: string }) => each.code),
+      ['BF-CAP-007'],
+    )
+    const { stdout, status } = run(root, '--check')
+    assert.equal(status, 0)
+    assert.match(stdout, /^Uses {9}bifrost\.storage\.get\n {13}useSlack\n {13}Card and Text$/m)
+    assert.match(stdout, /the ones the check could see, so there may be more/)
+    assert.match(
+      stdout,
+      /BF-CAP-007: This module uses Slack history but doesn't request slack-read/,
+    )
+    // Without a check nothing has read the code, so there's nothing to say about it.
+    assert.equal(JSON.parse(run(root, '--json').stdout).uses, undefined)
   })
 
   test('andAnErrorExits1WithEverythingInTheJSON', () => {

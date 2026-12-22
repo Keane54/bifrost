@@ -3,6 +3,7 @@
 // the module's minimums, and its catalogue is the one the protocol's generator makes, read through
 // the compiler's interface rather than copied, so a call, a permission, a baseline or a release
 // row the specs gain reaches the compiler with nothing to change by hand.
+import { blocks } from '../../blocks/schema.ts'
 import { blockAccess, hookCalls, hooksGivenACall } from '../../client/access.ts'
 import type { Catalogue as Generated } from '../../client/generated/catalogue.ts'
 import { catalogue as generated } from '../../client/generated/catalogue.ts'
@@ -68,4 +69,5 @@ export const frameworkAccess: SdkAccess = Object.freeze({
   hookCalls,
   hooksGivenACall,
   blockAccess,
+  blocks: Object.keys(blocks),
 })

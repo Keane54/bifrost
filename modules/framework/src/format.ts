@@ -198,11 +198,17 @@ export function firstToFix(
   const stops = ordered(report).filter(({ record }) => blocks(record, false))
   const first = stops.find(({ line }) => line === null) ?? stops[0]
   if (first === undefined) return undefined
-  const { source, record } = first
-  const alone =
-    'diagnostic' in source ? { diagnostics: [source.diagnostic] } : { findings: [source.finding] }
-  return { record, message: wordsOf(first, options).message, report: alone }
+  return { record: first.record, message: wordsOf(first, options).message, report: alone(first) }
 }
+
+// The first warning, as a report of its own.
+export function firstWarning(report: Report): Report | undefined {
+  const first = ordered(report).find(({ record }) => categoryOf(record) === 'warning')
+  return first === undefined ? undefined : alone(first)
+}
+
+const alone = ({ source }: Entry): Report =>
+  'diagnostic' in source ? { diagnostics: [source.diagnostic] } : { findings: [source.finding] }
 
 // A diagnostic or a finding, as the report said which it is, with its place and code.
 interface Entry {

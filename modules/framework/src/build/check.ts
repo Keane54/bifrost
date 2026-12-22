@@ -100,7 +100,7 @@ export interface Shown {
 export async function checkModule(
   module: ModuleInput,
   options: { readonly folder: string; readonly allowUnchecked: boolean },
-  diagnose: Diagnose = freshCheck,
+  diagnose: Diagnose = each => freshCheck(each),
 ): Promise<Checked> {
   return judge(inView(module.root, await diagnose(module)), options)
 }
@@ -178,11 +178,15 @@ function typescriptFolder(): string | null {
 }
 
 // A build's own check, with a compiler of its own that goes once it's done, and what the compiler
-// says of the module's minimums beside what it found, which inspect project shows.
-export async function freshCheck(module: ModuleInput): Promise<Diagnostics & CheckRun> {
+// says of the module's minimums beside what it found, which inspect project shows, along with what
+// the module uses when it asks for that.
+export async function freshCheck(
+  module: ModuleInput,
+  { uses = false }: { readonly uses?: boolean } = {},
+): Promise<Diagnostics & CheckRun> {
   const compiler = await openCompiler()
   try {
-    const checked = await compiler.check(module, { files: true })
+    const checked = await compiler.check(module, { files: true, uses })
     return { ...checked, files: filesRead(checked.files) }
   } finally {
     // A compiler that fails to close mustn't take the place of what the check found.

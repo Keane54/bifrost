@@ -55,6 +55,11 @@ Name the exact hosts your links go to. `*.example.org` covers every name under `
 
 ## When the answer's no
 
+If you use something and don't ask for what it needs, a build warns you with `BF-CAP-007`. It only
+does that when it can follow the call, the hook or the block from the SDK to code that runs, so no
+warning isn't a promise that nothing's missing. Looking one up, with `inspect useSlack`, say, always
+tells you what it needs.
+
 The user can turn any permission off later, and the module keeps running and gets `not-allowed` for
 those calls. So it should still make sense without each one. `runModule` takes `denied`, to try it.
 

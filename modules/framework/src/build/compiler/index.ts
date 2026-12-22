@@ -52,6 +52,7 @@ import type { Manifest } from '../manifest.ts'
 import { byCodePoint, parseManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
+import type { Uses } from './access.ts'
 import { Access } from './access.ts'
 import type {
   CompilerSession,
@@ -79,6 +80,7 @@ import { checkTypeScript } from './toolchain.ts'
 import type { Cause, Extra, Leak, OwnSettings } from './widening.ts'
 
 export { ManifestError } from '../manifest.ts'
+export type { Uses } from './access.ts'
 export type { Input } from './adapter.ts'
 export type {
   Catalogue,
@@ -124,6 +126,9 @@ export interface CheckOptions {
   // Whether to give the full path of every file the check read, and of every local import it
   // looked for and didn't find, for a caller that watches them.
   readonly files?: boolean
+  // Whether to say what of the SDK's the module uses. The check looks for what lacks a permission
+  // anyway, and this has it look for the rest on the way.
+  readonly uses?: boolean
 }
 
 // What a check read, so a caller can tell later whether anything has changed since without
@@ -338,6 +343,9 @@ export interface Diagnostics extends Provenance {
   // both, such as a JSON module the code imports that's also named in an extends, is in both.
   readonly sourceFiles?: readonly string[]
   readonly configFiles?: readonly string[]
+  // What of the SDK's the module's code uses, as far as the check could follow it, when it was
+  // asked for and the compiler was given the access to go by.
+  readonly uses?: Uses
 }
 
 export interface ModuleCompilerOptions {
@@ -423,17 +431,24 @@ export class ModuleCompiler {
     const { CompilerSession, typescript } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
+      let uses: Uses | undefined
       const checked = this.#analyse(CompilerSession, inputs, inputs.manifest, session => {
         session.baseline(this.#declarations(inputs.manifest).text)
-        return session.diagnostics(this.#access?.missingFrom(inputs.manifest))
+        if (options.uses !== true) {
+          return session.diagnostics(this.#access?.missingFrom(inputs.manifest))
+        }
+        const found = session.diagnostics(this.#access?.everything())
+        uses = this.#access?.usesOf(found.uses)
+        return found
       })
-      if (options.fingerprint !== true && options.files !== true) return checked
+      const used = uses === undefined ? {} : { uses }
+      if (options.fingerprint !== true && options.files !== true) return { ...checked, ...used }
       // The fingerprint first, as the tsconfigs it opens for their texts give the files' config
       // list too, so the two don't open them twice.
       const fingerprint =
         options.fingerprint === true ? { fingerprint: this.#fingerprint(inputs, typescript) } : {}
       const files = options.files === true ? this.#read(inputs) : {}
-      return { ...checked, ...files, ...fingerprint }
+      return { ...checked, ...used, ...files, ...fingerprint }
     })
   }
 

@@ -139,9 +139,9 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
 
 - `bifrost-module inspect project` says what this module declares, which Bifrost it needs and what
   set that, from the manifest alone. With `--check` it runs the build's type check as well, the only
-  time inspect loads TypeScript, and picks the one thing to fix first. It exits 1 when something
-  would stop a build. It writes nothing and leaves the bundle to `build`, whose `--json` has
-  everything.
+  time inspect loads TypeScript, picks the one thing to fix first and lists the calls, hooks and
+  blocks it could see the module use. It exits 1 when something would stop a build. It writes
+  nothing and leaves the bundle to `build`, whose `--json` has everything.
 
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
 diff. Each finding reads `<file>:<line>:<column> - <code>: <message>`, with what to do about it
