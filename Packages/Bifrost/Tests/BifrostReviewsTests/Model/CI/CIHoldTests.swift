@@ -150,6 +150,48 @@ struct CIHoldTests {
         #expect(asked.text.utf16.count <= Question.maxText)
     }
 
+    // Bifrost stopped after the push was saved as done and before the outbox closed. The fix is on
+    // GitHub, so taking the Apply back settles it: the card goes and the commit joins its chain.
+    @Test func anApplyWhosePushIsDoneIsSettled() throws {
+        let held = try change()
+        var prState = PRState()
+        prState.ci = CIMark(chain: [held.base], fixes: 1)
+        prState.questions[CIHold.item] = CIHold.question(
+            held, why: .changesBehaviour, summary: "The test expects 20.", at: R.at(-5))
+        prState.outbox = Outbox(
+            headSHA: held.base, mergeBase: held.base, startedAt: R.at(-2),
+            seen: [CIHold.item: R.at(-5)],
+            posts: [
+                OutboxPost(
+                    id: OutboxRules.commitID, state: .done,
+                    write: .commit(paths: held.paths, message: held.message, commit: held.commit)),
+                OutboxPost(
+                    id: OutboxRules.pushID, state: .done,
+                    write: .push(commit: held.commit, signed: false)),
+            ], applying: true)
+        for why in [nil, CIHoldReason.running] {
+            var taken = prState
+            #expect(CIHold.takeBack(&taken, why: why).isEmpty)
+            #expect(taken.outbox == nil && taken.questions.isEmpty)
+            #expect(taken.ci?.chain == [held.base, held.commit] && taken.ci?.fixes == 1)
+        }
+    }
+
+    // An Apply cut off in its push, whose fix isn't on the branch: the card says that and what CI
+    // does, one of each, however often it goes round.
+    @Test func aCardSaysWhatsKnownOfThePushAndOfCI() throws {
+        let off = "this isn't on the branch now, and Bifrost can't tell whether it was removed or "
+            + "never got there"
+        let line = ProposalTexts.ciHeld(ProposalTexts.ciHeld(.maybePushed), now: .running)
+        let looked = ProposalTexts.ciHeld(line, now: .notOnBranch)
+        #expect(looked == "Pending review - CI is running again, and " + off)
+        #expect(ProposalTexts.ciHeld(looked, now: .notOnBranch) == looked)
+        let other = ProposalTexts.ciHeld(ProposalTexts.ciHeld(.notOnBranch), now: .running)
+        #expect(other == "Pending review - " + off + ", and CI is running again")
+        #expect(other == ProposalTexts.ciHeld(.notOnBranch, and: .running))
+        #expect(!ProposalTexts.ciSays(ProposalTexts.ciHeld(.notOnBranch), .cantTell))
+    }
+
     // An Apply that sent the held fix takes its question away and adds the commit on the branch to
     // the chain it was made in. Once the chain has moved on, or for a comment's change, the chain
     // stays as it is.

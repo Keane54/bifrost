@@ -330,13 +330,14 @@ final class ProposalApply {
 
     // MARK: - A held CI fix
 
-    // What a fresh read of the head and, unless the same failure still stands, a look on the
-    // branch say about a held CI fix that isn't pushed yet or may be.
+    // What a fresh read of the head and a look on the branch say about a held CI fix that isn't
+    // pushed yet or may be. While the same failure still stands, the look is left out.
     private enum CIFixNow {
         // The same failure still stands.
         case needed(HeadRead)
-        // The fix is on the branch and only needs recording. Also for a PR the writes refuse, which
-        // then say why.
+        // The fix is on the branch, as this commit, and only needs recording.
+        case landed(HeadRead, CommitID)
+        // The writes refuse the PR, and say why.
         case goes(HeadRead)
         // The head passed or moved, and the fix isn't on the branch.
         case over
@@ -344,14 +345,15 @@ final class ProposalApply {
         case unclear(CIHoldReason, HeadRead)
         // The PR can't be read.
         case unread
-        // The same failure isn't there, and the branch can't be read. over: the head passed or
-        // moved.
+        // The branch can't be read, and the same failure isn't there or the fix may be on it. over:
+        // the head passed or moved.
         case unseen(PushRefusal, CIHoldReason, HeadRead, over: Bool)
     }
 
-    private func ciFixNow(_ commit: CommitID, base: CommitID, _ pr: PRKey) async throws(Stop)
-        -> CIFixNow
-    {
+    // looks: look on the branch whatever CI says, for a fix whose push had begun.
+    private func ciFixNow(
+        _ commit: CommitID, base: CommitID, _ pr: PRKey, looks: Bool = false
+    ) async throws(Stop) -> CIFixNow {
         let read: HeadRead
         do throws(GitHubError) {
             read = try await HeadQueries.read(pr, client: github)
@@ -363,20 +365,26 @@ final class ProposalApply {
         let mark = store.state.prs[pr]?.ci
         let failure = mark?.handledHead == base ? mark?.handled ?? [] : []
         let need = read.head == base ? CIRule.need(read.checks, for: failure) : .over
-        if need == .needed { return .needed(read) }
+        if need == .needed && !looks { return .needed(read) }
         let why = need == .unsettled ? CIHoldReason.running : .cantTell
         let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
         do throws(PushRefusal) {
             let remote = try await pusher.fetchBranch(target.branch, pr: pr)
-            if try await pusher.isAncestor(commit, of: remote, pr: pr) { return .goes(read) }
-            if try await Self.landed(commit, on: base, remote: remote, pusher, pr) {
-                return .goes(read)
+            if try await pusher.isAncestor(commit, of: remote, pr: pr) {
+                return .landed(read, commit)
+            }
+            if let made = try await Self.landed(commit, on: base, remote: remote, pusher, pr) {
+                return .landed(read, made)
             }
         } catch {
             if Task.isCancelled { throw .end(.notNow(.notReady)) }
             return .unseen(error, why, read, over: need == .over)
         }
-        return need == .over ? .over : .unclear(why, read)
+        switch need {
+        case .needed: return .needed(read)
+        case .over: return .over
+        case .otherFailure, .unsettled, .unknown: return .unclear(why, read)
+        }
     }
 
     // What a click on Apply or Try again does about what CI says now. The result is the read the
@@ -385,7 +393,7 @@ final class ProposalApply {
         async throws(Stop) -> HeadRead?
     {
         switch now {
-        case .needed(let read), .goes(let read): return read
+        case .needed(let read), .goes(let read), .landed(let read, _): return read
         case .over: throw .outOfDate
         case .unclear(let why, let read):
             try await sayFirst(why, commit, pr)
@@ -426,18 +434,24 @@ final class ProposalApply {
     // The check of a kept Apply before it goes on, which only a held CI fix needs. A fix nobody
     // needs loses its outbox, with the reason the row had for it, and its card goes out of date.
     // click: false for an Apply that goes on by itself. The click it came from can be hours old, so
-    // only the same failure lets it go. When GitHub says something else, the fix goes back to its
-    // card. When it can't be read, the outbox stays for the next poll, and after unreadTries polls
-    // the fix goes back too, so it never holds up the PR's other work.
+    // only the same failure lets it go, and only while its push hadn't begun: one that may have
+    // gone never goes a second time without a click. Otherwise the fix goes back to its card. When
+    // GitHub can't be read, the outbox stays for the next poll, and after unreadTries polls the
+    // fix goes back too, so it never holds up the PR's other work.
     private func checkKept(_ outbox: Outbox, _ pr: PRKey, click: Bool) async -> KeptCheck {
         guard CIHold.isApply(outbox), let commit = Self.heldCommit(outbox) else {
             return .goes(nil)
         }
-        let base = outbox.headSHA
+        if CIHold.isPushed(outbox) {
+            await takeBack(nil, looked: true, pr)
+            return .ends(.done(pushed: OutboxRules.pushedHead(outbox)))
+        }
+        let began = CIHold.pushBegan(outbox)
         do throws(Stop) {
-            let now = try await ciFixNow(commit, base: base, pr)
+            let now = try await ciFixNow(
+                commit, base: outbox.headSHA, pr, looks: began && !click)
             switch now {
-            case .goes, .over: break
+            case .landed, .goes, .over: break
             case .needed, .unclear, .unread, .unseen:
                 // Without its commit it can't go, now or at any later poll.
                 if await HeldChanges(git: repos.git).find(commit, pr: pr) == .gone {
@@ -450,14 +464,17 @@ final class ProposalApply {
                 return .goes(read)
             }
             switch now {
-            case .needed(let read), .goes(let read):
+            case .needed where began: await takeBack(nil, looked: true, pr)
+            case .needed(let read), .goes(let read), .landed(let read, _):
                 unread[pr] = nil
                 return .goes(read)
             case .over: throw .outOfDate
-            case .unclear(let why, _): await takeBack(why, pr)
+            case .unclear(let why, _): await takeBack(why, looked: true, pr)
             case .unread, .unseen:
                 unread[pr, default: 0] += 1
-                if unread[pr, default: 0] >= Self.unreadTries { await takeBack(nil, pr) }
+                if unread[pr, default: 0] >= Self.unreadTries {
+                    await takeBack(nil, looked: false, pr)
+                }
             }
             return .ends(.notNow(.notReady))
         } catch {
@@ -472,14 +489,45 @@ final class ProposalApply {
         }
     }
 
+    // The head of the PR moved, and the held CI fix may be under it, since nobody could say whether
+    // its push arrived. A fix that's on the branch is recorded and its card goes. One that isn't
+    // there goes out of date, and while GitHub can't be read the card stays for the next poll.
+    func look(_ pr: PRKey) async {
+        guard let held = CIHold.waiting(in: store.state.prs[pr]) else { return }
+        let commit = held.change.commit
+        let now: CIFixNow
+        do throws(Stop) {
+            now = try await ciFixNow(commit, base: held.change.base, pr, looks: true)
+        } catch {
+            return
+        }
+        switch now {
+        case .landed(_, let made):
+            await store.update { state in
+                guard var prState = state.prs[pr],
+                    CIHold.waiting(in: prState)?.change.commit == commit
+                else { return }
+                CIHold.land(made, in: &prState)
+                state.prs[pr] = prState
+            }
+            changed()
+        case .over: _ = await outOfDate(commit, pr)
+        case .unread, .unseen:
+            if await HeldChanges(git: repos.git).find(commit, pr: pr) == .gone {
+                _ = await lost(commit, pr)
+            }
+        case .needed, .goes, .unclear: break
+        }
+    }
+
     // The fix of a kept Apply goes back to its card (CIHold.takeBack), with one line in the Event
     // log, since nobody is looking at the card.
-    private func takeBack(_ why: CIHoldReason?, _ pr: PRKey) async {
+    private func takeBack(_ why: CIHoldReason?, looked: Bool, _ pr: PRKey) async {
         unread[pr] = nil
         var said: [CIHoldReason] = []
         await store.update { state in
             guard var prState = state.prs[pr] else { return }
-            said = CIHold.takeBack(&prState, why: why)
+            said = CIHold.takeBack(&prState, why: why, looked: looked)
             state.prs[pr] = prState
         }
         changed()
@@ -570,7 +618,7 @@ final class ProposalApply {
                 let isCI = held.owner == CIHold.item
                 if signed() || isCI,
                     try await Self.landed(
-                        held.commit, on: held.base, remote: remote, pusher, pr)
+                        held.commit, on: held.base, remote: remote, pusher, pr) != nil
                 {
                     return (held, true)
                 }
@@ -742,14 +790,14 @@ final class ProposalApply {
         return times
     }
 
-    // True when GitHub's signed commit of the held change is on the branch: a child of its base,
-    // among the newest commits, with its exact tree, as SignedPusher finds it. The push then finds
-    // it too and sends nothing, so the replies of an Apply that stopped after its push still go.
+    // GitHub's signed commit of the held change on the branch, or nil: a child of its base with its
+    // exact tree, as SignedPusher finds it. The push then finds it too and sends nothing, so the
+    // replies of an Apply that stopped after its push still go.
     private static func landed(
         _ commit: CommitID, on base: CommitID, remote: CommitID, _ pusher: Pusher, _ pr: PRKey
-    ) async throws(PushRefusal) -> Bool {
+    ) async throws(PushRefusal) -> CommitID? {
         let tree = try await pusher.object(commit, pr: pr).tree
-        return try await pusher.signedCommit(of: tree, on: base, remote: remote, pr: pr) != nil
+        return try await pusher.signedCommit(of: tree, on: base, remote: remote, pr: pr)
     }
 
     // The start of an earlier Apply whose answer to the item may be on GitHub, for each item that
@@ -840,6 +888,17 @@ extension ReviewRounds {
                 await proposals.resume(pr)
                 return [:]
             }
+        }
+    }
+
+    // After a poll whose head moved off a held CI fix that may be on GitHub: look for it on the
+    // branch (ProposalApply.look), as an Apply does, so nothing else of the PR runs meanwhile.
+    func lookForCIFix(_ pr: PRKey) {
+        guard mayApply(pr, items: []) else { return }
+        let proposals = proposals
+        startApply(pr, items: []) {
+            await proposals.look(pr)
+            return [:]
         }
     }
 

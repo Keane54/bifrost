@@ -55,21 +55,40 @@ extension ReviewRounds {
 
     // A held CI fix goes out of date once a poll shows the head moved off it or passed
     // (CIHold.isStale), so its card only offers I'll handle it and it stops blocking a new round.
-    // One that an Apply covers, as it runs or in an applying outbox, stays, so that Apply can go
-    // on. A pass ends the CI question and Retrying CI too.
+    // When the head it moved to is the fix itself, it got there after all, so it's recorded. One
+    // that may be on GitHub (its commit is in the chain) is looked for on the branch first
+    // (lookForCIFix). One that an Apply covers, as it runs or in an applying outbox, stays, so that
+    // Apply can go on. A pass ends the CI question and Retrying CI too.
     func markStaleCIFixes(_ poll: PollAnswer) {
         endPassedCI(poll)
         let state = store.state
-        let stale = poll.mine.filter { pr in
+        var (landed, moved, stale): ([PRKey: CommitID], [PRKey], [PRKey]) = ([:], [], [])
+        for pr in poll.mine {
             guard let prState = state.prs[pr.key], let held = CIHold.waiting(in: prState),
-                !held.question.outOfDate,
                 ProposalRules.takesAnswer(
                     CIHold.item, in: prState, applying: applyItems[pr.key] ?? [])
-            else { return false }
-            return CIHold.isStale(pr, held.change)
-        }.map(\.key)
-        guard !stale.isEmpty else { return }
+            else { continue }
+            let change = held.change
+            if pr.headSHA == change.commit.hex {
+                landed[pr.key] = change.commit
+            } else if held.question.outOfDate || !CIHold.isStale(pr, change) {
+                continue
+            } else if pr.headSHA != change.base.hex,
+                prState.ci?.chain.contains(change.commit) == true
+            {
+                moved.append(pr.key)
+            } else {
+                stale.append(pr.key)
+            }
+        }
+        for pr in moved { lookForCIFix(pr) }
+        guard !stale.isEmpty || !landed.isEmpty else { return }
         store.change { state in
+            for (pr, commit) in landed {
+                guard var prState = state.prs[pr] else { continue }
+                CIHold.land(commit, in: &prState)
+                state.prs[pr] = prState
+            }
             for pr in stale {
                 state.prs[pr]?.questions[CIHold.item]?.outOfDate = true
                 state.prs[pr]?.dropStaleScopeReason()
