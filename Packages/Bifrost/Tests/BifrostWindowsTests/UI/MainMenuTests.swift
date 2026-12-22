@@ -58,7 +58,9 @@ private func expectedSelector(_ action: MenuItemModel.Action) -> String {
     case .selectAll: "selectAll:"
     case .minimize: "performMiniaturize:"
     case .zoomWindow: "performZoom:"
-    case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel: "runMenuItem:"
+    case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel, .review,
+        .openReviewWindow:
+        "runMenuItem:"
     }
 }
 

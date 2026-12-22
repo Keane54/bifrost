@@ -101,4 +101,12 @@ struct WindowShowTests {
             #expect(WindowShow.appliesSavedMode(.borderless, show: show))
         }
     }
+
+    // With only the review window open, a click on the Dock icon still brings Bifrost itself.
+    @Test
+    func theDockShowsTheMainWindow() {
+        #expect(WindowShow.reopensMain(hasVisibleWindows: true, mainOpen: false))
+        #expect(WindowShow.reopensMain(hasVisibleWindows: false, mainOpen: true))
+        #expect(!WindowShow.reopensMain(hasVisibleWindows: true, mainOpen: true))
+    }
 }

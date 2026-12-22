@@ -343,6 +343,16 @@ public final class Shell {
     private var motion: BackgroundMotion?
     private var windowKey = false
     private var windowVisible = false
+    // The review window while it's open (ShellReviewWindow.swift). Closed, nothing of it is left.
+    var reviewWindow: ReviewWindow?
+    // True while it's the window in front.
+    public internal(set) var isReviewFront = false
+    // The review window came to the front, or left it, so the menu bar changes.
+    public var onReviewFront: @MainActor (_ isFront: Bool) -> Void = { _ in }
+    // The window that has the keys. A test sets it, as a test window never has them.
+    var keyWindow: @MainActor () -> NSWindow? = { NSApplication.shared.keyWindow }
+    // Test homes never let macOS remember a window for the real app.
+    let isTestHome: Bool
     #if DEBUG
     // The motion of the background during a run of the debug bench: true counts the window as
     // focused, as a headless window does. false keeps the background still. nil gives the normal
@@ -374,6 +384,7 @@ public final class Shell {
         self.uiStore = uiStore
         self.windowStore = windowStore
         headless = start.headless
+        isTestHome = start.testHome
         setupAtStart = SetupDialog.opensAtStart(
             testHome: start.testHome, environment: start.environment)
         let installedApps = InstalledAppList(home: services.home)
@@ -800,6 +811,8 @@ public final class Shell {
     // checks alike, so nothing a module does or a check finds after the waits start is left out
     // of the last saves.
     public func quit(_ done: @escaping @MainActor () -> Void) {
+        // Its last note of what you've seen has to be in the state before that closes.
+        reviewWindow?.window.close()
         stopModules()
         let bounds = window.isOpen ? window.normalBounds : nil
         let settings = services.settings
@@ -825,6 +838,7 @@ public final class Shell {
     // module process outlives Bifrost, and the update checks stop.
     public func detach() {
         windowOpen = false
+        reviewWindow?.window.close()
         chats.detachAll()
         services.dictation.stopAll()
         live.stop()
@@ -1137,6 +1151,22 @@ public final class Shell {
         }
     }
 
+    // MARK: - The review window
+
+    // Brings the review window up, and makes it first when it's closed.
+    public func openReviewWindow() {
+        let review = reviewWindow ?? makeReviewWindow(
+            links: Self.reviewPageLinks(
+                services, clipboard: clipboard,
+                openOnGitHub: { [weak self] pr in try await self?.reviews.links.openOnGitHub(pr) },
+                openSettings: { [weak self] in
+                    self?.show()
+                    self?.reviews.links.openSettings()
+                }),
+            clock: services.clock, show: WindowShow.show(testHome: isTestHome, headless: headless))
+        review.show()
+    }
+
     // MARK: - The alerts
 
     // A click on a notification shows the window: a minimised window comes back. A normal start
@@ -1197,11 +1227,11 @@ public final class Shell {
         WindowShow.seenFocused(windowKey, headless: headless)
     }
 
-    // The focus input of the alert rule: the window is open and has the focus. A closed window
-    // can keep its last key state, so it counts as not focused. A headless window counts as
-    // focused, so no alert notification shows.
+    // The focus input of the alert rule: the window is open and has the focus, or the review window
+    // has it. A closed window can keep its last key state, so it counts as not focused. A headless
+    // window counts as focused, so no alert notification shows.
     private var alertFocused: Bool {
-        WindowShow.seenFocused(windowOpen && windowKey, headless: headless)
+        WindowShow.seenFocused(windowOpen && windowKey || hasReviewFocus, headless: headless)
     }
 
     // MARK: - The settings
@@ -1430,6 +1460,7 @@ public final class Shell {
     // the hub keeps taking it as key.
     private func keyChanged(_ key: Bool) {
         windowKey = key
+        if key { reviewFront(false) }
         if !key { canvas.windowResignedKey() }
         // A warning of Live details can read again when the window gets the focus.
         if key { live.windowFocused() }

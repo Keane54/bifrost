@@ -131,13 +131,21 @@ View items that change how the window is shown.
   Zoom In, Zoom Out and Actual Size, and the Window menu has Close Panel, Minimize and Zoom.
 - Fullscreen is a toggle with its own key (Ctrl+Cmd+F by default), and macOS adds no full-screen
   item of its own. There's no Reload and no developer tools item.
-- The menu is rebuilt only after a key changes. The View items get their check mark from the
-  display mode each time the menu checks them.
+- The menu is rebuilt only after a key changes, and when the review window comes to the front or
+  leaves it. The View items get their check mark from the display mode each time the menu checks
+  them.
+- The items act on the window that's in front. In the review window
+  (`docs/behaviour/review-window.md`) Fullscreen and the Zoom items are that window's, Close Panel
+  is called Close Window, Actual Size has Cmd+0, Window and Borderless are greyed out, and there's
+  a Review menu. In a window such as About, only closing it is left.
+- A click on the Dock icon shows the main window whenever it's closed, even with the review window
+  still open. A notification that only shows while you're away from Bifrost counts either window as
+  Bifrost.
 - While the key recorder of Settings > Keys records, the menu keeps showing its keys, but the
   window gives every key to the recorder before the menu sees it. So Cmd+W, Ctrl+Cmd+F or Cmd+Q is
   recorded rather than run, and the menu needs no rebuild for the recording.
 - The Window menu has no item that closes the window: the Close Panel key (Cmd+W by default)
-  closes the active panel instead.
+  closes the active panel instead. Any other window it closes whole.
 - A Bifrost menu item that can't do anything is greyed out, and its key doesn't run it. That
   covers the display mode items and Fullscreen while the window is closed, Close Panel while no
   panel shows (no frame, or only minimised frames), the Zoom items until the settings have loaded,

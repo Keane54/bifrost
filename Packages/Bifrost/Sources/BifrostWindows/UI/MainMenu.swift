@@ -1,9 +1,9 @@
 // The NSMenu of the app from the menu model (MenuModel). The items of macOS (About,
 // Hide, Quit, the Edit items, Minimize and Zoom) have the standard actions with no target, so they
 // go to the first responder. The Bifrost items (Check for Updates, the modes, Fullscreen, the Zoom
-// steps and Close Panel) go to the target with their action in the item. The target validates
-// its items (NSMenuItemValidation) with validate(_:state:), so the View items show the mode and
-// an item that cannot act is grey.
+// steps, Close Panel and the Review menu) go to the target with their action in the item. The
+// target validates its items (NSMenuItemValidation) with validate(_:state:), so the View items show
+// the mode and an item that cannot act is grey.
 import AppKit
 import BifrostKeyboard
 
@@ -56,13 +56,14 @@ public enum MainMenu {
         (item.representedObject as? MenuAction)?.action
     }
 
-    // Gives an item of build its check mark for the display mode, and gives true when the item
-    // can act. AppKit asks the target to validate the items each time that the menu opens and
-    // before a key of the menu acts, so the menu does not build again for a new state. A key of
-    // an item that cannot act goes on to the window.
+    // Gives an item of build its check mark and its title for the window in front, and gives true
+    // when the item can act. AppKit asks the target to validate the items each time that the menu
+    // opens and before a key of the menu acts, so the menu does not build again for a new state. A
+    // key of an item that cannot act goes on to the window.
     public static func validate(_ item: NSMenuItem, state: MenuState) -> Bool {
         guard let action = action(of: item) else { return true }
-        item.state = action.isChecked(in: state.mode) ? .on : .off
+        item.state = action.isChecked(in: state) ? .on : .off
+        if let title = MenuItemModel.title(of: action, in: state) { item.title = title }
         return action.isEnabled(in: state)
     }
 
@@ -95,7 +96,9 @@ public enum MainMenu {
 
     private static func isBifrostAction(_ action: MenuItemModel.Action) -> Bool {
         switch action {
-        case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel: true
+        case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel, .review,
+            .openReviewWindow:
+            true
         default: false
         }
     }
@@ -116,7 +119,8 @@ public enum MainMenu {
         case .selectAll: #selector(NSText.selectAll(_:))
         case .minimize: #selector(NSWindow.performMiniaturize(_:))
         case .zoomWindow: #selector(NSWindow.performZoom(_:))
-        case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel:
+        case .checkForUpdates, .mode, .toggleFullScreen, .zoom, .closePanel, .review,
+            .openReviewWindow:
             #selector((any MainMenuTarget).runMenuItem(_:))
         }
     }

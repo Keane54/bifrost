@@ -232,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             keys: keys, updater: updater ?? .none,
             menu: { [weak self] in self?.runMenuAction($0) })
         self.shell = shell
+        shell.onReviewFront = { [weak self] _ in self?.installMenu() }
         // The result of each update cycle and the stop of the automatic checks go to the health
         // log through the shell.
         updates?.cycleResult = { [weak shell] in shell?.updateCycleEnded(ok: $0) }
@@ -268,9 +269,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
-        if !flag {
-            shell?.show()
-        }
+        let mainOpen = shell?.window.isOpen ?? false
+        if WindowShow.reopensMain(hasVisibleWindows: flag, mainOpen: mainOpen) { shell?.show() }
         return true
     }
 
@@ -342,10 +342,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Builds the menu from the keys of the settings, and makes it the main menu. Before the
     /// settings store opens, the menu has the default keys. The menu reads the store, so it never
     /// shows an older key map. The app builds it again only after a change of a menu key (the
-    /// menu effect). The View items get the mode in validateMenuItem(_:).
+    /// menu effect), and when the review window comes to the front or leaves it. The View items get
+    /// the mode in validateMenuItem(_:).
     private func installMenu() {
         let menuKeys = services?.settings.map { KeyMap(stored: $0.settings.keys) } ?? .defaults
-        let model = MenuModel.make(appName: appName, keys: menuKeys)
+        let model = MenuModel.make(
+            appName: appName, keys: menuKeys, review: shell?.isReviewFront ?? false,
+            opensReview: Self.isDebugBuild)
         MainMenu.install(MainMenu.build(model, target: self))
     }
 
@@ -355,8 +358,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         runMenuAction(action)
     }
 
-    /// Runs an action of the menu. The key commands call this function too.
+    /// Runs an action of the menu, in the window that's in front. The key commands call this
+    /// function too.
     func runMenuAction(_ action: MenuItemModel.Action) {
+        if shell?.runInFront(action) == true { return }
         let app = NSApplication.shared
         switch action {
         case .about: app.orderFrontStandardAboutPanel(nil)
@@ -374,6 +379,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case .closePanel: shell?.layout.apply(.closeActive)
         case .minimize: shell?.window.window.performMiniaturize(nil)
         case .zoomWindow: shell?.window.window.performZoom(nil)
+        case .openReviewWindow: shell?.openReviewWindow()
+        // Only the review window has these, and it wasn't in front.
+        case .review: break
         }
     }
 
@@ -402,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let state = MenuState(
             mode: shell?.window.modes.mode ?? .window, windowOpen: shell?.window.isOpen ?? false,
             layout: shell?.layout.layout, settingsOpen: services?.settings != nil,
-            canCheckForUpdates: updates?.canCheck ?? false)
+            canCheckForUpdates: updates?.canCheck ?? false, front: shell?.front ?? .main)
         return MainMenu.validate(menuItem, state: state)
     }
 

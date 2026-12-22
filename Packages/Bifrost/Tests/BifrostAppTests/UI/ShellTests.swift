@@ -2377,3 +2377,98 @@ private final class Picks {
         return folder
     }
 }
+
+// MARK: - The review window
+
+// Takes every key press it gets, so none of them beeps.
+private final class KeySink: NSView {
+    var typed: [String] = []
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) { typed.append(event.characters ?? "") }
+}
+
+// The window in front, and each time the menu bar would be built again.
+@MainActor
+private final class Front {
+    var window: NSWindow?
+    var changes: [Bool] = []
+}
+
+extension ShellTests {
+    // The review window is another window, so the key filter, the chats and the layout of the main
+    // one never hear a key of it.
+    @Test func noLetterOfTheReviewWindowReachesTheMainWindow() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            shell.openReviewWindow()
+            let review = try #require(shell.reviewWindow)
+            let (chat, rest) = (KeySink(), KeySink())
+            shell.window.window.contentView?.addSubview(chat)
+            review.window.contentView?.addSubview(rest)
+            #expect(shell.window.window.makeFirstResponder(chat))
+            #expect(review.window.makeFirstResponder(rest))
+            let layout = shell.layout.layout
+            let keys = "abcdefghijklmnopqrstuvwxyz1234567890[].".map(String.init)
+            for id in keys {
+                let event = try #require(
+                    USKeyboard.keyEvent(
+                        down: true, id: id, mods: [], isRepeat: false, window: review.window))
+                UITestApp.send(event, to: review.window)
+            }
+            #expect(chat.typed.isEmpty && shell.layout.layout == layout)
+            #expect(rest.typed.contains("z") && !rest.typed.contains("q"))
+        }
+    }
+
+    @Test func theMenuBarActsOnTheWindowInFront() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            let front = Front()
+            shell.keyWindow = { front.window }
+            shell.onReviewFront = { front.changes.append($0) }
+            #expect(shell.front == .main && !shell.runInFront(.closePanel))
+            shell.openReviewWindow()
+            let review = try #require(shell.reviewWindow)
+            #expect(!shell.hasReviewFocus)
+            front.window = review.window
+            review.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+            #expect(shell.hasReviewFocus && shell.isReviewFront)
+            // A mode is only the main window's.
+            let mode = shell.window.modes.mode
+            #expect(shell.runInFront(.mode(.borderless)) && shell.window.modes.mode == mode)
+            #expect(!shell.runInFront(.checkForUpdates))
+            let layout = shell.layout.layout
+            #expect(shell.runInFront(.closePanel))
+            #expect(shell.reviewWindow == nil && shell.layout.layout == layout)
+            #expect(front.changes == [true, false])
+        }
+    }
+
+    // About is no window of Bifrost's own, and Cmd+W still closes that one and no panel.
+    @Test func anotherWindowInFrontKeepsTheMainOneAsItIs() async throws {
+        try await withShell { scope in
+            let about = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            about.isReleasedWhenClosed = false
+            scope.shell.keyWindow = { about }
+            #expect(scope.shell.front == .other(closable: true))
+            let layout = scope.shell.layout.layout
+            #expect(scope.shell.runInFront(.closePanel))
+            #expect(scope.shell.layout.layout == layout)
+        }
+    }
+
+    @Test func theStopOfTheShellClosesTheReviewWindow() async throws {
+        try await withShell { scope in
+            scope.shell.openReviewWindow()
+            let first = scope.shell.reviewWindow
+            scope.shell.openReviewWindow()
+            #expect(first != nil && scope.shell.reviewWindow === first)
+            scope.shell.detach()
+            #expect(scope.shell.reviewWindow == nil)
+        }
+    }
+}

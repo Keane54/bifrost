@@ -248,6 +248,62 @@ struct MenuModelTests {
         #expect(disabled { $0.canCheckForUpdates = false } == [.checkForUpdates])
     }
 
+    // MARK: - The review window in front
+
+    private func ready(_ front: FrontWindow) -> MenuState {
+        MenuState(
+            mode: .borderless, windowOpen: true, panelShows: false, settingsOpen: true,
+            canCheckForUpdates: true, front: front)
+    }
+
+    // Its menu and Cmd+0 are only there while it's in front, as a chat has that key otherwise. No
+    // letter is in the menu bar, which would take it from a text box.
+    @Test func theReviewMenuComesWithItsWindow() {
+        #expect(!make().menus.contains { $0.title == "Review" })
+        let model = MenuModel.make(appName: "Bifrost", keys: .defaults, review: true)
+        #expect(model.menus.map(\.title) == ["Bifrost", "Edit", "View", "Review", "Window"])
+        let commands = items(model, "Review").compactMap { item -> ReviewCommand? in
+            if case .review(let command) = item.action { command } else { nil }
+        }
+        #expect(Set(commands) == Set(ReviewCommand.allCases))
+        #expect(items(model, "Review").allSatisfy { $0.key == nil })
+        #expect(item(model, "View", "Actual Size")?.key == cmd("0"))
+    }
+
+    @Test func onlyADebugBuildOpensTheReviewWindow() {
+        #expect(!allItems(make()).contains { $0.action == .openReviewWindow })
+        let model = MenuModel.make(appName: "Bifrost", keys: .defaults, opensReview: true)
+        #expect(items(model, "Window").first?.action == .openReviewWindow)
+    }
+
+    @Test func theItemsActOnTheReviewWindow() {
+        let state = ready(
+            .review(ReviewMenuState(on: [.files], off: [.codeOnly], isFullScreen: true)))
+        #expect(MenuItemModel.title(of: .closePanel, in: state) == "Close Window")
+        #expect(MenuItemModel.Action.closePanel.isEnabled(in: state))
+        #expect(!MenuItemModel.Action.mode(.borderless).isEnabled(in: state))
+        #expect(!MenuItemModel.Action.mode(.borderless).isChecked(in: state))
+        #expect(MenuItemModel.Action.toggleFullScreen.isChecked(in: state))
+        #expect(MenuItemModel.Action.review(.files).isChecked(in: state))
+        #expect(!MenuItemModel.Action.review(.codeOnly).isEnabled(in: state))
+        let main = ready(.main)
+        #expect(MenuItemModel.title(of: .closePanel, in: main) == "Close Panel")
+        #expect(!MenuItemModel.Action.review(.files).isEnabled(in: main))
+        #expect(MenuItemModel.Action.mode(.borderless).isChecked(in: main))
+    }
+
+    // Under a sheet only closing it is left.
+    @Test func aSheetLeavesOnlyClosing() {
+        let state = ready(.review(ReviewMenuState(hasSheet: true)))
+        #expect(MenuItemModel.Action.closePanel.isEnabled(in: state))
+        for action in [.review(.files), .toggleFullScreen, .zoom(.zoomIn)]
+            as [MenuItemModel.Action]
+        {
+            #expect(!action.isEnabled(in: state))
+        }
+        #expect(!MenuItemModel.Action.closePanel.isEnabled(in: ready(.other(closable: false))))
+    }
+
     // Close Panel closes the active panel of the top frame that is not minimised. With no frame,
     // or with only minimised frames, no panel shows.
     @Test func noPanelShowsWithNoFrameOrOnlyMinimisedFrames() throws {

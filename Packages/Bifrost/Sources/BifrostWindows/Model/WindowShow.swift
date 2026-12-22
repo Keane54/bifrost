@@ -31,6 +31,12 @@ public enum WindowShow {
         return headless ? .none : .inactive
     }
 
+    // True when a click on the Dock icon shows the main window. The review window can be there
+    // without it, so any window that shows isn't enough.
+    public static func reopensMain(hasVisibleWindows: Bool, mainOpen: Bool) -> Bool {
+        !hasVisibleWindows || !mainOpen
+    }
+
     // True when the app uses the accessory policy: no Dock icon and no menu bar, and macOS does
     // not make the app active at the start (hideFromDock).
     public static func accessory(testHome: Bool, headless: Bool) -> Bool {
