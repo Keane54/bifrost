@@ -79,21 +79,18 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
  *
  * It asks when the component appears, on Refresh, on `reload()` and, with `every`, that many
  * milliseconds after each answer while the component is on screen, 1,000 at the least. Nothing
- * tells a module when sessions, usage or service status change, so without `every` the panel shows
- * them as they were. A `pending` Slack thread is different: `onSignal('update', ...)` hears when
- * it's been read, so `reload()` then, as `inspect guide slack` shows.
+ * tells a module when sessions, usage or service status change, so they need an `every` to stay
+ * right. A `pending` Slack thread doesn't: `update` says it's been read (`inspect guide slack`).
  *
  * `value` is null until the first answer. `loading` is true for the first read, a Refresh and a
  * `reload()`, but not a poll, so a panel doesn't blink. A refusal goes in `error` until the next
- * answer and doesn't end the polling, though after `too-fast` or `too-many-calls` the next poll is
- * at least 10 seconds away. The last value stays, unless the module can't read it any more, as with
- * `not-allowed`.
+ * answer, and the polling goes on, at least 10 seconds later after `too-fast` or `too-many-calls`.
+ * The last value stays, unless the module can't read it any more, as with `not-allowed`.
  *
- * With nothing to ask yet, give it `null`, as in `useCall(channel && (() => ...), { deps: [channel]
- * })` with no `channel` picked: `value` and `error` are null, `loading` is false, and it asks once
- * there's a function. `undefined` is a call this Bifrost hasn't got, which gives
- * `not-available-yet`, so one that may not be there can go in as it is, or as
- * `list && (() => list(options))`. Anything else your function throws is `call-failed`.
+ * Give it `null` while there's nothing to ask, as `channel && (() => ...)` does with no `channel`.
+ * Then `value` and `error` are null, `loading` is false, and it asks once there's a function.
+ * `undefined` is a call this Bifrost hasn't got, which is `not-available-yet`, so one that may not
+ * be there goes in as `list && (() => list(options))`. Any other error is `call-failed`.
  */
 // Only the newest ask's answer counts, and the call and every come from the latest render.
 // '' and false are there with null for what a && gives before its function.
