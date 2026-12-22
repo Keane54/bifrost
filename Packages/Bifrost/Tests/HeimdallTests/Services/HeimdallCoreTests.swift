@@ -1084,9 +1084,11 @@ struct HeimdallCoreTests {
     }
 
     // Cancel keeps the channels the module had, and the module hears nothing.
+    // Slack is connected, as a module hears nothing about its channels without it.
     @Test func cancelKeepsTheOldChannels() async throws {
-        let rig = try CoreRig()
+        let rig = try CoreRig(slack: true)
         defer { rig.remove() }
+        await rig.account?.waitForOpen()
         let core = rig.core
         let demo = rig.module("demo", asks: [.slackRead])
         rig.list(demo)
