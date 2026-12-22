@@ -293,7 +293,7 @@ test('useStorageLoadsThenSets', async () => {
 test('useStorageKeepsTheStoredValueWhenASetBeatsTheLoad', async () => {
   const slow = 'Slow down'
   const calls = hold()
-  const counter = probe(() => useStorage<number>('count', 0))
+  const counter = probe(() => useStorage<number>('beaten', 0))
   await waitFor(() => calls.length === 1, 'the load')
 
   // A set made while the load waits shows at once, and the load's answer doesn't replace it.
@@ -324,7 +324,7 @@ test('useStorageKeepsTheStoredValueWhenASetBeatsTheLoad', async () => {
 test('useStorageGoesBackOnlyForTheNewestSet', async () => {
   const slow = () => refusal('too-fast', 'Slow down')
   const calls = hold()
-  const counter = probe(() => useStorage<number>('count', 0))
+  const counter = probe(() => useStorage<number>('newest', 0))
   await waitFor(() => calls.length === 1, 'the load')
   calls[0].answer(1)
   await waitFor(() => !counter()[2].loading, 'the load answer')
@@ -354,6 +354,217 @@ test('useStorageGoesBackOnlyForTheNewestSet', async () => {
   calls[5].refuse(slow())
   await waitFor(() => counter()[2].error !== null, 'the refusal')
   assert.equal(counter()[0], 5)
+})
+
+// Two components on one key read the same value, so what either saves shows in both. Until the load
+// lands each has its own initial, as it does for good when the key holds nothing.
+test('useStorageSharesOneValueForEachKey', async t => {
+  const calls = hold()
+  const first = mount(t, () => useStorage('shared', 'one'))
+  const second = mount(t, () => useStorage('shared', 'two'))
+  const other = mount(t, () => useStorage('unshared', 'three'))
+  const values = () => [first()[0], second()[0], other()[0]]
+  await waitFor(() => calls.length === 2, 'a load for each key')
+  assert.deepEqual(
+    calls.map(({ name, args }) => [name, args.key]),
+    [
+      ['storage.get', 'shared'],
+      ['storage.get', 'unshared'],
+    ],
+  )
+  assert.deepEqual(values(), ['one', 'two', 'three'])
+  calls[0].answer(null)
+  calls[1].answer(null)
+  await waitFor(() => !first()[2].loading && !second()[2].loading, 'the empty loads')
+  assert.deepEqual(values(), ['one', 'two', 'three'])
+
+  void first()[1]('saved')
+  await waitFor(() => second()[0] === 'saved', 'the save in the other component')
+  assert.deepEqual(values(), ['saved', 'saved', 'three'])
+  calls[2].answer(null)
+  await settle()
+
+  // A refusal goes back for both, and both can say so.
+  void second()[1]('refused')
+  await waitFor(() => first()[0] === 'refused', 'the save that will be refused')
+  calls[3].refuse(refusal('storage-full', 'Full.'))
+  await waitFor(() => first()[0] === 'saved', 'going back')
+  assert.deepEqual(values(), ['saved', 'saved', 'three'])
+  assert.deepEqual(
+    [first, second, other].map(each => each()[2].error?.code),
+    ['storage-full', 'storage-full', undefined],
+  )
+
+  // One that comes later has the value at once, with no load of its own.
+  const late = mount(t, () => useStorage('shared', 'four'))
+  await waitFor(() => late()[0] === 'saved', 'the late component')
+  assert.equal(late()[2].loading, false)
+  assert.equal(calls.length, 4)
+})
+
+// Whichever way the answers to two saves come back, what shows is the newest one Bifrost may still
+// take, and in the end the newest it took.
+test('useStorageSettlesSavesInOrder', async t => {
+  const refused = () => refusal('storage-full', 'Full.')
+  const calls = hold()
+  const first = mount(t, () => useStorage('order', 0))
+  const second = mount(t, () => useStorage('order', 0))
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer(1)
+  await waitFor(() => !first()[2].loading, 'the load answer')
+  const both = (value: number, what: string) =>
+    waitFor(() => first()[0] === value && second()[0] === value, what)
+
+  // The newer save is refused while the older one waits, so the older one shows, and stays.
+  void first()[1](2)
+  void second()[1](3)
+  await both(3, 'the newer save')
+  calls[2].refuse(refused())
+  await both(2, 'back to the older save')
+  calls[1].answer(null)
+  await settle()
+  assert.deepEqual([first()[0], second()[0]], [2, 2])
+
+  // The newer save is taken first, and the older one's late refusal changes nothing.
+  void second()[1](4)
+  void first()[1](5)
+  await both(5, 'the next two saves')
+  calls[4].answer(null)
+  await settle()
+  calls[3].refuse(refused())
+  await settle()
+  assert.deepEqual([first()[0], first()[2].error], [5, null])
+
+  // Both refused, the newer first, goes back to the last one taken.
+  void first()[1](6)
+  void second()[1](7)
+  await both(7, 'the last two saves')
+  calls[6].refuse(refused())
+  calls[5].refuse(refused())
+  await both(5, 'back to the last one taken')
+  assert.equal(second()[2].error?.code, 'storage-full')
+})
+
+// The value belongs to the key, so a component that changes key shows the new key's own at once,
+// and a save for the old one still lands there.
+test('useStorageFollowsItsKey', async t => {
+  const calls = hold()
+  const read = mount(t, () => {
+    const [key, setKey] = React.useState('day-1')
+    return { key, setKey, stored: useStorage(key, key) }
+  })
+  await waitFor(() => calls.length === 1, 'the first load')
+  const saveFirst = read().stored[1]
+  read().setKey('day-2')
+  await waitFor(() => calls.length === 2, 'the second load')
+  assert.equal(read().stored[0], 'day-2')
+  calls[0].answer('old')
+  await settle()
+  assert.deepEqual([read().stored[0], read().stored[2].loading], ['day-2', true])
+  void saveFirst('late')
+  await settle()
+  assert.deepEqual(calls[2].args, { key: 'day-1', value: 'late' })
+  assert.equal(read().stored[0], 'day-2')
+})
+
+// Once nothing shows a key its value goes, so the next component loads it afresh and hears about a
+// set the module made on its own. A save still on its way keeps it until Bifrost has answered.
+test('useStorageLoadsAgainOnceNothingHasShownIt', async () => {
+  const calls = hold()
+  const root = () => {
+    let latest = null as [string, (value: string) => Promise<void>, { loading: boolean }] | null
+    // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
+    function Note() {
+      latest = useStorage('gone', '')
+      return null
+    }
+    record()
+    const made = createRoot()
+    made.render(h(Note))
+    return {
+      unmount: () => made.render(null),
+      stored: () => {
+        assert.ok(latest)
+        return latest
+      },
+    }
+  }
+  const first = root()
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer('stored')
+  await waitFor(() => first.stored()[0] === 'stored', 'the stored value')
+  first.unmount()
+  await settle()
+
+  const second = root()
+  await waitFor(() => calls.length === 2, 'the next load')
+  assert.deepEqual([second.stored()[0], second.stored()[2].loading], ['', true])
+  calls[1].answer('changed')
+  await waitFor(() => second.stored()[0] === 'changed', 'what the module set itself')
+  void second.stored()[1]('leaving')
+  second.unmount()
+  await settle()
+  const third = root()
+  await waitFor(() => third.stored()[0] === 'leaving', 'the save still on its way')
+  assert.equal(calls.length, 3)
+  third.unmount()
+  await settle()
+  calls[2].answer(null)
+  await settle()
+
+  // A load that was refused is asked again by the next component to show the key.
+  const fourth = root()
+  await waitFor(() => calls.length === 4, 'the load after the save')
+  calls[3].refuse(refusal('too-fast', 'Slow down'))
+  await waitFor(() => !fourth.stored()[2].loading, 'the refused load')
+  const fifth = root()
+  await waitFor(() => calls.length === 5, 'the load again')
+  calls[4].answer('leaving')
+  await waitFor(() => fourth.stored()[0] === 'leaving', 'the value in both')
+  assert.deepEqual(fifth.stored()[2], { loading: false, error: null })
+  fourth.unmount()
+  fifth.unmount()
+})
+
+// A component that takes over from another in one render, as one with a new React key does, carries
+// on with the value rather than going back to its initial for a moment.
+test('useStorageCarriesOnThroughATakeover', async t => {
+  const calls = hold()
+  const seen: string[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
+  function Note() {
+    seen.push(useStorage('takeover', 'initial')[0])
+    return null
+  }
+  record()
+  const root = createRoot()
+  root.render(h(Note, { key: 'a' }))
+  t.onTestFinished(() => root.render(null))
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer('stored')
+  await waitFor(() => seen.includes('stored'), 'the stored value')
+  seen.length = 0
+  root.render(h(Note, { key: 'b' }))
+  await waitFor(() => seen.length > 0, 'the takeover')
+  await settle()
+  assert.deepEqual([...new Set(seen)], ['stored'])
+  assert.equal(calls.length, 1)
+})
+
+// An object written in the component is a new one each render, but the hook keeps handing back the
+// first until there's a stored one, so an effect that depends on the value doesn't run every time.
+test('useStorageKeepsTheSameInitialObject', async t => {
+  const calls = stand(() => null)
+  const read = mount(t, () => {
+    const [, draw] = React.useState(0)
+    return { draw, prefs: useStorage('prefs', { size: 1 })[0] }
+  })
+  await waitFor(() => calls.length === 1, 'the load')
+  await settle()
+  const before = read().prefs
+  read().draw(1)
+  await settle()
+  assert.equal(read().prefs, before)
 })
 
 // Each step waits for the component's own effects, which React runs in the order they're declared,

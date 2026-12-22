@@ -390,9 +390,11 @@ call itself can't. The functions they hand back never reject, so a button can ca
 and a refusal lands in `error`, a `BifrostCallError` with a `code` that stays the same, so you can
 branch on it.
 
-- `useStorage(key, initial)` gives `[value, set, { loading, error }]`. The value is `initial` until
-  the stored one loads, and `set` shows the new value at once and goes back to the stored one if
-  Bifrost refuses it.
+- `useStorage(key, initial)` gives `[value, set, { loading, error }]`. `set` shows the new value at
+  once and goes back to the stored one if Bifrost refuses it. Every component that uses a key shares
+  its value, so what one saves the others show. The value is `initial` while the stored one loads,
+  so check `loading` before you act on it, say to read the Slack channel the user picked last time:
+  `useSlack(loading ? null : picked)`.
 - `useModuleJob()` gives `{ run, result, loading, error }`. `run({ prompt, input, json })` starts a
   job, and `result` is `{ text }`, or `{ json }` for a job with `json: true`.
 - `useCall(call, { every })` reads something and gives `{ value, loading, error, reload }`, which is

@@ -11,10 +11,19 @@
 // an older page, offering that only when the answer is a call. The call withOptions hands back fits
 // wherever bifrost's own is asked for, so nothing else is needed. No hook's call has a later
 // option yet, and client.test.ts tries the pattern on the protocol fixture's next step.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { DiscussCard, JobAnswer, JobRequest, Json } from './calls.ts'
 import { BifrostCallError, bifrost } from './calls.ts'
 import { onSignal } from './signals.ts'
+import { saveStored, storedValue, watchStored } from './stored-values.ts'
 
 export interface CallState {
   readonly loading: boolean
@@ -178,19 +187,32 @@ type Widened<T> = T extends string
           ? { [K in keyof T]: Widened<T[K]> }
           : T
 
-// One stored value: initial until the stored one loads, or for good if the key holds nothing. set
-// shows the new value at once and goes back to the one Bifrost holds if the set is refused. A set
-// made while the value loads wins over the load, and only the newest set's refusal goes back.
-//
-// The value's type comes from initial, widened, so useStorage('note', '') saves any string. A type
-// named in the call is kept as it is, such as useStorage<'list' | 'grid'>('view', 'list'), which
-// the first signature takes: with no type named, T has nothing to infer from and stays never. In a
-// generic hook of your own, name the type, useStorage<T>(key, initial), as TypeScript can't match
-// a widened T to T itself, and name it for an empty array too, which otherwise gives never[].
+/**
+ * One stored value for each key, which every component that uses the key shares, so what one saves
+ * the others show.
+ *
+ * The value is `initial` while the stored one loads, not only when nothing's stored, so check
+ * `loading` before you act on it, say to read the channel the user picked last time. Each caller
+ * has its own `initial` until then. The set function shows the new value at once and never rejects:
+ * if Bifrost refuses it, `error` says why and everyone goes back to the value Bifrost has. A set
+ * made while the value loads wins over the load.
+ *
+ * The value's type comes from `initial`, widened, so `useStorage('note', '')` saves any string.
+ * Name the type to keep it narrower, `useStorage<'list' | 'grid'>('view', 'list')`, for an empty
+ * array, and in a generic hook of your own, `useStorage<T>(key, initial)`.
+ */
+// A named type takes the first signature: with none named, T has nothing to infer from and stays
+// never, which leaves the second. A generic hook has to name its own, as TypeScript can't match a
+// widened T to T itself, and an empty array gives never[] without one.
 export function useStorage<T extends Json = never>(
   key: string,
   initial: NoInfer<T>,
 ): [T, (value: T) => Promise<void>, CallState]
+/**
+ * One stored value for each key, shared by every component that uses it. It's `initial` while the
+ * stored one loads, so check `loading` before you act on it, and the set function never rejects,
+ * as a refusal goes in `error`. Its type is `initial`'s, widened, unless you name one.
+ */
 export function useStorage<T extends Json>(
   key: string,
   initial: T,
@@ -199,77 +221,14 @@ export function useStorage<T extends Json>(
   key: string,
   initial: T,
 ): [T, (value: T) => Promise<void>, CallState] {
-  const [state, setState] = useState<{ value: T } & CallState>({
-    value: initial,
-    loading: true,
-    error: null,
-  })
-  // Each load and set takes a number from latest. saved is what Bifrost holds as far as the hook
-  // knows, from the newest call that told it, which savedBy numbers, so a late answer to an older
-  // call never overwrites it. shownSet is the set whose value shows before Bifrost has taken it.
-  const latest = useRef(0)
-  const saved = useRef(initial)
-  const savedBy = useRef(0)
-  const shownSet = useRef<number | null>(null)
-
-  // Only a new key loads again, not a new initial, which an object literal would be every render.
-  // A set for the old key has a lower number than the new load, so its answer changes nothing.
-  // biome-ignore lint/correctness/useExhaustiveDependencies(initial): only a new key loads again
-  useEffect(() => {
-    const load = ++latest.current
-    let live = true
-    saved.current = initial
-    savedBy.current = load
-    shownSet.current = null
-    // The first load starts from the state useState already holds, so that render is skipped.
-    setState(now =>
-      now.loading && now.error === null && Object.is(now.value, initial)
-        ? now
-        : { value: initial, loading: true, error: null },
-    )
-    bifrost.storage.get(key).then(
-      found => {
-        if (!live) return
-        if (savedBy.current === load) saved.current = (found ?? initial) as T
-        // A set's value stays on screen while Bifrost hasn't answered it, and the stored one shows
-        // otherwise, including after a set that was refused before the load came back.
-        const show = shownSet.current === null
-        const stored = saved.current
-        setState(now => ({ ...now, value: show ? stored : now.value, loading: false }))
-      },
-      error => {
-        if (live) setState(now => ({ ...now, loading: false, error: refusalOf(error) }))
-      },
-    )
-    return () => {
-      live = false
-    }
-  }, [key])
-
-  const set = useCallback(
-    async (value: T) => {
-      const mine = ++latest.current
-      shownSet.current = mine
-      setState(now => ({ ...now, value, error: null }))
-      try {
-        await bifrost.storage.set(key, value)
-        if (savedBy.current < mine) {
-          saved.current = value
-          savedBy.current = mine
-        }
-        if (shownSet.current === mine) shownSet.current = null
-      } catch (error) {
-        if (latest.current !== mine) return
-        shownSet.current = null
-        const back = saved.current
-        setState(now => ({ ...now, value: back, error: refusalOf(error) }))
-      }
-    },
-    [key],
-  )
-
-  const { value, loading, error } = state
-  return [value, set, { loading, error }]
+  const subscribe = useCallback((changed: () => void) => watchStored(key, changed), [key])
+  const { value, loading, error } = useSyncExternalStore(subscribe, () => storedValue(key))
+  // The first initial for each key is kept, as an object literal is a new one every render, and an
+  // effect that depends on the value would run each time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new key takes another initial
+  const fallback = useMemo(() => initial, [key])
+  const set = useCallback((next: T) => saveStored(key, next), [key])
+  return [value === undefined ? fallback : (value as T), set, { loading, error }]
 }
 
 // A module job. run starts one, and loading holds until its answer or refusal. The last answer
