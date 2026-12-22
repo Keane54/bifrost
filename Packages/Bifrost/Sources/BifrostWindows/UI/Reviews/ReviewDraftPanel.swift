@@ -279,6 +279,27 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         files?.type(pr) { $0.deleteEarlier(besides: shown) }
     }
 
+    // What's in the draft of a PR that this panel shows no review of, as after a merge.
+    package var draftTexts: [String] {
+        guard let pr, !showsForm, let draft = files?[pr].draft, !draft.isSpent else { return [] }
+        return draft.texts
+    }
+
+    // False while a submission holds a part of the draft, as that may not have gone, and with
+    // nothing in it that this Bifrost can read.
+    package var canDeleteDraft: Bool {
+        guard let pr, let review = files?[pr] else { return false }
+        var rest = review.draft
+        rest.delete()
+        return review.submissionCount == nil && rest != review.draft
+    }
+
+    // Delete the draft.
+    package func deleteDraft() {
+        guard let pr, canDeleteDraft else { return }
+        files?.type(pr) { $0.draft.delete() }
+    }
+
     // What the panel says when it couldn't read the text it had saved for this PR, or nil.
     package var unreadableText: String? {
         guard let pr, let name = files?.unreadable(pr) else { return nil }
@@ -601,7 +622,9 @@ struct ReviewDraftPanel: View {
     private var placeholder: String? {
         guard panels.pr != nil else { return ReviewDraftPanels.nothingText }
         switch panels.form {
-        case .kept: return panels.earlier.isEmpty ? ReviewDraftPanels.nothingText : nil
+        case .kept:
+            return panels.earlier.isEmpty && panels.draftTexts.isEmpty
+                ? ReviewDraftPanels.nothingText : nil
         case .findings: return ReviewDraftPanels.notOpenedFindingsText
         case .draft:
             return panels.error == nil
@@ -683,7 +706,7 @@ struct ReviewDraftPanel: View {
 
 // Above both forms: the texts you typed on an earlier review of the PR, as text to copy with a
 // button that deletes them, and the line about a file of typed text that Bifrost couldn't read.
-// None of it goes into a review.
+// Without a form your draft is there too. None of it goes into a review.
 struct EarlierText: View {
     let panels: ReviewDraftPanels
     let style: PanelStyle
@@ -693,28 +716,50 @@ struct EarlierText: View {
     // With no review below it.
     static let hintAlone = "You typed this on an earlier review of this pull request."
     static let delete = "Delete earlier text"
+    static let draftLabel = "Unsent draft"
+    static let draftHint = "You wrote this for a review of this pull request and didn't send it."
+    static let deleteDraft = "Delete draft"
 
     var body: some View {
         if let text = panels.unreadableText {
             Text(text).foregroundStyle(style.dim).fixedSize(horizontal: false, vertical: true)
         }
+        if !panels.draftTexts.isEmpty {
+            texts(
+                panels.draftTexts, Self.draftLabel, Self.draftHint,
+                delete: panels.canDeleteDraft ? Self.deleteDraft : nil
+            ) { panels.deleteDraft() }
+        }
         if !panels.earlier.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
-                ReviewDraftPanel.label(Self.label, style)
-                Spacer(minLength: 0)
-                Button(Self.delete) { panels.deleteEarlier() }
+            texts(
+                panels.earlier, Self.label, panels.showsForm ? Self.hint : Self.hintAlone,
+                delete: Self.delete
+            ) { panels.deleteEarlier() }
+        }
+    }
+
+    @ViewBuilder
+    private func texts(
+        _ texts: [String], _ label: String, _ hint: String, delete: String?,
+        _ action: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
+            ReviewDraftPanel.label(label, style)
+            Spacer(minLength: 0)
+            if let delete {
+                Button(delete, action: action)
                     .buttonStyle(.plain)
                     .underline()
                     .foregroundStyle(style.dim)
                     .focusable(false)
             }
-            Text(panels.showsForm ? Self.hint : Self.hintAlone)
-                .font(style.font(11))
-                .foregroundStyle(style.dim)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(panels.earlier.enumerated()), id: \.offset) { _, text in
-                PlainBox(text: text, style: style)
-            }
+        }
+        Text(hint)
+            .font(style.font(11))
+            .foregroundStyle(style.dim)
+            .fixedSize(horizontal: false, vertical: true)
+        ForEach(Array(texts.enumerated()), id: \.offset) { _, text in
+            PlainBox(text: text, style: style)
         }
     }
 }

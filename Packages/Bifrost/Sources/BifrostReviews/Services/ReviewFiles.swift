@@ -5,10 +5,12 @@
 //   from the start. A file with nothing left in it goes then.
 // - What you type changes the value at once and its file within a second (type), so a fast typist
 //   doesn't make a write for each key. Closing the store writes what still waits. Something that
-//   has to be on disk before Bifrost goes on uses save, which says whether it is.
+//   has to be on disk before Bifrost goes on uses save, which says whether it is. A quit writes
+//   what still waits before anything else ends (writeNow).
 // - Each write is a whole new file that takes the old one's place, and the folder is synced after
 //   it, so a crash or a power cut leaves the old text or the new one. A write that failed runs
-//   again by itself (SaveQueue).
+//   again by itself (SaveQueue), once more as the store closes, and until one works the PR is in
+//   unsaved, so its window can say so. The text stays as it was typed meanwhile.
 // - A file that Bifrost can't make sense of moves aside under a new name, and the panel says so.
 //   One it can't move or read, and one of a later version, stays as it is: nothing is saved for
 //   that PR, and a review that needs a record first isn't sent.
@@ -46,6 +48,8 @@ package final class ReviewFiles {
 
     private var reviews: [PRKey: SavedReview]
     private var movedAside: [PRKey: String]
+    // The PRs whose last write failed, so what you've typed there would be gone after a restart.
+    package private(set) var unsaved: Set<PRKey> = []
     @ObservationIgnored private let shut: [PRKey: SavedReview.Shut]
     @ObservationIgnored private let allShut: Bool
     @ObservationIgnored private let layout: ReviewsLayout
@@ -137,18 +141,28 @@ package final class ReviewFiles {
         }
     }
 
-    // The wait of the typed text of the PR for its write, or nil. A test waits for it.
+    // The wait of the typed text of the PR for its write, and the write itself, or nil. A test
+    // waits for them.
     func typingTask(_ pr: PRKey) -> Task<Void, Never>? { timers[pr]?.task }
+    func writeTask(_ pr: PRKey) -> Task<Void, Never>? { queues[pr]?.task }
 
-    // Reviews closes: what still waits is written now. The task ends once every write has.
-    func close() -> Task<Void, Never> {
+    // Start the write of everything typed in the last second.
+    package func writeNow() {
         for (pr, timer) in timers where timer.isRunning {
             timer.stop()
             write(pr)
         }
+    }
+
+    // Reviews closes: what still waits is written now, and what failed before is tried once more.
+    // The task ends once every write has. The queues go with it, as a later try would write over
+    // the file after the store has given its lock back.
+    func close() -> Task<Void, Never> {
+        writeNow()
         closed = true
-        let saving = queues.values.compactMap(\.task)
-        return Task { for save in saving { await save.value } }
+        let saving = Array(queues.values)
+        queues = [:]
+        return Task { for queue in saving { await queue.retryNow() } }
     }
 
     // MARK: - The steps
@@ -174,7 +188,10 @@ package final class ReviewFiles {
     private func queue(_ pr: PRKey) -> SaveQueue<Stored>? {
         if let queue = queues[pr] { return queue }
         let saver = FileSaver.new(layout.reviewFile(pr), what: Self.what, steps: steps, log: log)
-        let queue = SaveQueue<Stored>(saver, retries: clock, ended: nil)
+        let queue = SaveQueue<Stored>(saver, retries: clock) { [weak self] _, saved in
+            guard let self, unsaved.contains(pr) == saved else { return }
+            if saved { unsaved.remove(pr) } else { unsaved.insert(pr) }
+        }
         queues[pr] = queue
         return queue
     }
