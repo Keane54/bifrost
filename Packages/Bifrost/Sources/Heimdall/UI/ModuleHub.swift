@@ -65,6 +65,9 @@ package final class ModuleHub {
     // The loaded modules the list shows: all of them while Developer mode is on and Bifrost has a
     // host, and none otherwise, though the store keeps them all.
     private var devModules: [ModuleEntry] = []
+    // The dev entries this build can't use, while the list shows, which only have a row with
+    // Remove.
+    package private(set) var heldDevModules: [HeldModule] = []
     private var problems: [String: LoadRefusal] = [:]
     private(set) var sessions: [String: ModuleSession] = [:]
     private var storeOpen = false
@@ -185,7 +188,8 @@ package final class ModuleHub {
         self.installed = installed
         installedOpen = installed == nil
         let folder = config.storeFolder
-        let opening = Task { await DevModuleStore.open(folder: folder) }
+        let inventory = config.inventory
+        let opening = Task { await DevModuleStore.open(folder: folder, inventory: inventory) }
         self.opening = opening
         core?.listed = { [weak self] in self?.entry($0) }
         core?.listedFolders = { [weak self] in self?.listedFolders() ?? [] }
@@ -526,14 +530,21 @@ package final class ModuleHub {
     // nothing closes here either. Either kind's problem goes with it, so the row of a module
     // installed again doesn't still say its files changed.
     package func remove(_ id: String) {
-        if let installed, installed.entry(id) != nil {
+        if let installed,
+            installed.entry(id) != nil || installed.held.contains(where: { $0.id == id })
+        {
             guard installed.remove(id) else { return }
             setProblem(id, nil)
             if let session = sessions[id] { closeAll(session) }
             return
         }
-        guard let store, store.modules.contains(where: { $0.manifest.id == id }) else { return }
-        save(store.modules.filter { $0.manifest.id != id }, in: store)
+        guard let store else { return }
+        if store.held.contains(where: { $0.id == id }) {
+            lastSave = store.removeHeld(id)
+        } else {
+            guard store.modules.contains(where: { $0.manifest.id == id }) else { return }
+            save(store.modules.filter { $0.manifest.id != id }, in: store)
+        }
         setProblem(id, nil)
         kept[id] = nil
         publications[id] = nil
@@ -860,6 +871,10 @@ package final class ModuleHub {
     package func notice(of id: String) -> ModuleNotice? {
         if entry(id) != nil { return sessions[id]?.notice }
         guard storeOpen, installedOpen, developerOn != nil else { return nil }
+        let held = (installed?.held ?? []) + heldDevModules
+        if case .incompatible(let incompatibility)? = held.first(where: { $0.id == id })?.why {
+            return .needsNewerBifrost(incompatibility)
+        }
         return .notLoaded
     }
 
@@ -982,7 +997,13 @@ package final class ModuleHub {
     // off, so an install can't take an id a dev module already has and lose it its grants and
     // storage.
     package func isSaved(_ id: String) -> Bool {
-        store?.modules.contains { $0.manifest.id == id } ?? false
+        store.map { isListed(id, in: $0) } ?? false
+    }
+
+    // True when dev-modules.json has an entry with the id, one this build can't use included, as
+    // Bifrost keeps that one's grants and storage too.
+    private func isListed(_ id: String, in store: DevModuleStore) -> Bool {
+        store.modules.contains { $0.manifest.id == id } || store.held.contains { $0.id == id }
     }
 
     // Where the module still sits in the list, as the same id from the same folder, or why a
@@ -1020,7 +1041,7 @@ package final class ModuleHub {
     // claims it: installed, or with an install, update or going back under way, even one whose
     // record is still saving and that the list doesn't show yet, or a Remove that hasn't finished.
     private func isTaken(_ id: String, in store: DevModuleStore) -> Bool {
-        store.modules.contains { $0.manifest.id == id } || installed?.claims(id) == true
+        isListed(id, in: store) || installed?.claims(id) == true
     }
 
     // The folders Discuss refuses besides module data, whatever Developer mode is: every saved
@@ -1032,7 +1053,8 @@ package final class ModuleHub {
                 guard case .folder(let path) = module.source else { return nil }
                 return path
             } ?? []
-        return (store?.modules.map(\.folder) ?? []) + sources
+        let held = (store?.held ?? []) + (installed?.held ?? [])
+        return (store?.modules.map(\.folder) ?? []) + sources + held.compactMap(\.folder)
     }
 
     // Forgets a module that's left the list. The forget starts now, so a Load straight after
@@ -1050,6 +1072,8 @@ package final class ModuleHub {
     private func refreshList() {
         let listed = isAvailable && developerOn == true ? store?.modules.map(\.entry) ?? [] : []
         if listed != devModules { devModules = listed }
+        let held = isAvailable && developerOn == true ? store?.held ?? [] : []
+        if held != heldDevModules { heldDevModules = held }
         updateWatch()
     }
 
@@ -1082,6 +1106,9 @@ package final class ModuleHub {
         guard self.store == nil else { return }
         self.store = store
         storeOpen = true
+        for case .incompatible(let incompatibility) in store.held.map(\.why) {
+            log(incompatibility.logLine)
+        }
         refreshList()
         for session in sessions.values.sorted(by: { $0.id < $1.id }) { startIfIdle(session) }
         Task { await checkFolders() }

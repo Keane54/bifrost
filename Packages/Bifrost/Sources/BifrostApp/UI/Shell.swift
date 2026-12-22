@@ -1307,7 +1307,7 @@ public final class Shell {
         return ModulesLinks(
             available: { modules.isAvailable }, hostProblem: { hostProblem },
             rows: {
-                modules.modules.filter(\.isDev).map { module in
+                let rows = modules.modules.filter(\.isDev).map { module in
                     let id = module.id
                     return DevModuleRow(
                         id: id, name: module.manifest.name,
@@ -1317,6 +1317,7 @@ public final class Shell {
                         permissions: Self.permissionRows(module, core: core),
                         jobs: Self.jobsRow(module, core: core), sampleData: module.sampleData)
                 }
+                return rows + modules.heldDevModules.map { Self.heldDevRow($0, home: home) }
             },
             load: { [weak self] in
                 let folder = await self?.pickModuleFolder(

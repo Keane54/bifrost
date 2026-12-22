@@ -1794,6 +1794,20 @@ struct ShellTests {
         }
     }
 
+    // An entry this build can't use gets a row that says so, under its id when it gives no name.
+    @Test func aHeldModuleGetsARowOfItsOwn() {
+        let held = HeldModule(
+            id: "notes", name: nil, version: nil, folder: "/Users/test/code/notes",
+            why: .unreadable)
+        let row = Shell.heldRow(held)
+        #expect(row.id == "notes" && row.name == "notes" && row.held)
+        #expect(row.version.isEmpty && row.source.isEmpty && row.tier.isEmpty)
+        #expect(row.problem == ModulesRows.held && row.permissions.isEmpty)
+        let dev = Shell.heldDevRow(held, home: "/Users/test")
+        #expect(dev.id == "notes" && dev.name == "notes" && dev.held)
+        #expect(dev.folder == "~/code/notes" && dev.problem == ModulesRows.held)
+    }
+
     // A build with no module host makes no installed modules, no code host and no watcher, so
     // there's nothing to check and no Modules folder, and the installed links do nothing.
     @Test func aBuildWithNoHostMakesNoInstallerAndNoCheck() async throws {

@@ -59,9 +59,12 @@ package struct InstalledModule: Codable, Sendable, Equatable {
     package var previous: InstalledVersion?
     package var tags: [String: String]
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case id, manifest, source, repoID, current, previous, tags
     }
+
+    // The fields of an entry of installed.json that this Bifrost knows.
+    static let fields = Set(CodingKeys.allCases.map(\.stringValue))
 
     package init(
         id: String, manifest: ModuleManifest, source: InstallSource, repoID: Int?,

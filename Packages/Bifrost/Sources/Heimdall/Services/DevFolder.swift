@@ -11,9 +11,12 @@ package struct DevModule: Codable, Sendable, Equatable {
     package var sampleData: Bool
     package var sampleSha256: String?
 
-    private enum CodingKeys: String, CodingKey {
+    private enum CodingKeys: String, CodingKey, CaseIterable {
         case manifest, folder, sha256, sampleData, sampleSha256
     }
+
+    // The fields of an entry of dev-modules.json that this Bifrost knows.
+    static let fields = Set(CodingKeys.allCases.map(\.stringValue))
 
     package init(
         manifest: ModuleManifest, folder: String, sha256: String, sampleData: Bool = false,

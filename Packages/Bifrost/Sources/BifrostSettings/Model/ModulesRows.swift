@@ -47,6 +47,12 @@ package enum ModulesRows {
         + "copy of both."
     package static let installPickerButton = "Install"
 
+    // Beside a permission the module says it works without.
+    package static let optional = "Optional"
+    // An entry a later Bifrost wrote that this one can't read, on a row that only has Remove.
+    package static let held =
+        "This version of Bifrost can't use this module. It's been kept as it was."
+
     // A dev module's switch for its sample data, and the hint under it.
     package static let sampleDataLabel = "Use sample data"
     package static let sampleDataHint =

@@ -54,11 +54,14 @@ package struct InstalledModuleRow: Equatable, Sendable {
     package var permissions: [ModulePermissionRow]
     // Its module jobs, or nil when it doesn't ask for any.
     package var jobs: ModuleJobsRow?
+    // True for an entry this version of Bifrost can't use, whose row only has Remove. It has no
+    // tier or source, and a version only when the entry gives one.
+    package var held: Bool
 
     package init(
         id: String, name: String, version: String, source: String, tier: String = "Standard",
         problem: String? = nil, update: UpdateRow? = nil, goBack: String? = nil,
-        permissions: [ModulePermissionRow] = [], jobs: ModuleJobsRow? = nil
+        permissions: [ModulePermissionRow] = [], jobs: ModuleJobsRow? = nil, held: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -70,6 +73,7 @@ package struct InstalledModuleRow: Equatable, Sendable {
         self.goBack = goBack
         self.permissions = permissions
         self.jobs = jobs
+        self.held = held
     }
 
     // A module that asks for nothing has nothing to open, so its row has no arrow.
@@ -297,7 +301,7 @@ private struct InstalledRowView: View {
             info: ModuleInfo(row: row, style: style), style: style,
             toggle: { section.toggle(id) }
         ) {
-            Button(ModulesRows.openButton) { section.open(id) }
+            if !row.held { Button(ModulesRows.openButton) { section.open(id) } }
             switch row.update {
             case .available(let version)?, .retry(let version, .none, _)?:
                 Button(ModulesRows.updateButton(version)) { Task { await section.update(id) } }

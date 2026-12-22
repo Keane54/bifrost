@@ -24,6 +24,9 @@ package enum InstalledChange: Sendable, Equatable {
 @Observable
 package final class InstalledModules {
     package private(set) var modules: [InstalledModule] = []
+    // The entries of installed.json this build can't use, which nothing runs. Each keeps its id,
+    // its folder, its data and what the user allowed until a Remove.
+    package private(set) var held: [HeldModule] = []
     // Where each module stands with its updates, by id, for its row in Settings.
     package private(set) var updates: [String: UpdateState] = [:]
 
@@ -108,7 +111,10 @@ package final class InstalledModules {
         self.limits = limits
         self.clock = clock
         self.log = log
-        let opening = Task { await InstalledModuleStore.open(folder: support, steps: steps) }
+        let inventory = installer.inventory
+        let opening = Task {
+            await InstalledModuleStore.open(folder: support, inventory: inventory, steps: steps)
+        }
         self.opening = opening
         Task { [weak self] in
             let store = await opening.value
@@ -132,14 +138,15 @@ package final class InstalledModules {
         modules.first { $0.id == id }?.entry(support: support)
     }
 
-    // True while the id is installed, or an install, update or going back of it is under way,
-    // even one whose record is still saving, which modules doesn't show yet, so a dev Load never
-    // takes the id. A Remove that hasn't finished forgetting the module claims it too, as its
+    // True while the id is installed or held, or an install, update or going back of it is under
+    // way, even one whose record is still saving, which modules doesn't show yet, so a dev Load
+    // never takes the id. A Remove that hasn't finished forgetting the module claims it too, as its
     // forget would take whatever a Load had been given, and a save that fails puts the module
     // back. It's false for everything until installed.json has opened, so wait for that first.
     package func claims(_ id: String) -> Bool {
         busy.contains(id) || saving.contains(id) || removals[id] != nil
             || store?.modules.contains { $0.id == id } == true
+            || store?.held.contains { $0.id == id } == true
     }
 
     // Reads the latest release of the repo the user typed and checks its files, ready for
@@ -250,9 +257,16 @@ package final class InstalledModules {
     // approval No, and its version folders go. A save that fails puts the module back, with
     // everything it had, as the file still names it. Only a module the file already names can
     // go, so an install that's still saving isn't one, and a Remove while the module's new
-    // record saves does nothing. True when the Remove went ahead.
+    // record saves does nothing. An entry this build can't use goes the same way, as nothing here
+    // reads its manifest. True when the Remove went ahead.
     @discardableResult
     package func remove(_ id: String) -> Bool {
+        if let store, !saving.contains(id), store.held.contains(where: { $0.id == id }) {
+            let written = tracked(store.removeHeld(id))
+            held = store.held
+            forget(id, after: written) { [self] in held = store.held }
+            return true
+        }
         guard let store, !saving.contains(id),
             let module = modules.first(where: { $0.id == id }),
             let index = store.modules.firstIndex(where: { $0.id == id })
@@ -261,6 +275,15 @@ package final class InstalledModules {
         modules = store.modules
         updates[id] = nil
         heldIncompatible[id] = nil
+        forget(id, after: written) { [self] in putBack(module, at: index, in: store) }
+        return true
+    }
+
+    // The rest of a Remove: once the file no longer names the module, what Heimdall keeps for it
+    // goes and then its version folders, and a save that failed calls undo instead.
+    private func forget(
+        _ id: String, after written: Task<Bool, Never>, undo: @escaping @MainActor () -> Void
+    ) {
         removals[id, default: 0] += 1
         let previous = removing[id]
         let work = Task {
@@ -270,7 +293,7 @@ package final class InstalledModules {
             }
             await previous?.value
             guard await written.value else {
-                putBack(module, at: index, in: store)
+                undo()
                 return
             }
             await core.forget(id)
@@ -282,7 +305,6 @@ package final class InstalledModules {
             await work.value
             if removing[id] == work { removing[id] = nil }
         }
-        return true
     }
 
     // Waits until every Remove has finished, every install, update or going back whose record
@@ -871,6 +893,7 @@ package final class InstalledModules {
         -> InstallRefusal?
     {
         let id = prepared.files.manifest.id
+        if store.held.contains(where: { $0.id == id }) { return .alreadyInstalled(id) }
         let installed =
             store.modules.first { $0.id == id }
             ?? store.modules.first { Self.sameRepo($0.source, prepared.source) }
@@ -900,7 +923,11 @@ package final class InstalledModules {
     private func save(_ list: [InstalledModule], in store: InstalledModuleStore)
         -> Task<Bool, Never>
     {
-        let saving = store.save(list)
+        tracked(store.save(list))
+    }
+
+    // The save, which waitForWrites waits for too.
+    private func tracked(_ saving: Task<Bool, Never>) -> Task<Bool, Never> {
         let previous = lastSave
         lastSave = Task {
             await previous?.value
@@ -956,6 +983,10 @@ package final class InstalledModules {
         guard self.store == nil else { return }
         self.store = store
         modules = store.modules
+        held = store.held
+        for case .incompatible(let incompatibility) in held.map(\.why) {
+            log(incompatibility.logLine)
+        }
     }
 
     private func openedStore() async -> InstalledModuleStore {

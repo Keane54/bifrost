@@ -76,4 +76,50 @@ struct ModuleHubLaterTests {
         #expect(found.permissions == [laterPermission])
         #expect(!rig.fake.started)
     }
+
+    // An entry this build can't use never runs, whichever list it's in: it isn't one of the hub's
+    // modules, its panel says why without a host being spawned, no Load can take its id, and a
+    // Remove takes a dev one off its list.
+    @Test func aHeldModuleNeverStarts() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid, installs: true)
+        defer { rig.remove() }
+        #expect(try await rig.install(prepared()) == nil)
+        let folder = try rig.moduleFolder("ideas", code: "draw()")
+        #expect(try await rig.loadAllowing(folder) == nil)
+        rig.hub.stopAll()
+        await rig.hub.waitForWrites()
+        let support = HubRig.support(of: rig.folder)
+        for name in [StoreText.installed, StoreText.dev] {
+            let entries = try StoreText.entries(name, in: support).map {
+                $0.setting(["manifest", "theme"], to: "dark")
+                    .setting(["manifest", "requires"], to: ["slack": 2])
+            }
+            try StoreText.write(["version": 1, "modules": .array(entries)], as: name, in: support)
+        }
+        let next = rig.anotherHub(installs: true)
+        defer { next.stopAll() }
+        await next.waitForOpen()
+        #expect(next.modules.isEmpty)
+        #expect(next.heldDevModules.map(\.id) == ["ideas"])
+        for (id, panel) in [("demo", demoPanel), ("ideas", mainPanel)] {
+            next.panelOpened(panel)
+            guard case .needsNewerBifrost? = next.notice(of: id) else {
+                Issue.record("\(id) doesn't say it's incompatible")
+                continue
+            }
+            #expect(next.sessions[id]?.run == nil && next.sessions[id]?.runtime == nil)
+            let line = "\(id == "demo" ? "demo 1.2.0" : "ideas 1.0.0") incompatible. "
+                + "Requires slack@2 (available: 1)."
+            #expect(rig.log.values.contains(line))
+        }
+        #expect(!rig.fake.started)
+        #expect(await next.load(folder: folder) == .duplicate("ideas"))
+        try rig.writeManifest(id: "demo", in: folder)
+        #expect(await next.load(folder: folder) == .duplicate("demo"))
+        next.remove("ideas")
+        #expect(next.heldDevModules.isEmpty)
+        await next.waitForWrites()
+        #expect(try StoreText.entries(StoreText.dev, in: support).isEmpty)
+        #expect(try StoreText.entries(StoreText.installed, in: support).count == 1)
+    }
 }

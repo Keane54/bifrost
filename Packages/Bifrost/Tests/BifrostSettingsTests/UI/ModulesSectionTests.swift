@@ -965,6 +965,63 @@ struct ModulesSectionTests {
         #expect(Set(fake.opened) == ["notes", "tasks"] && Set(fake.removed) == ["notes", "tasks"])
     }
 
+    // An entry this Bifrost can't use shows what it can be named by and why, in either list, with
+    // only Remove to press.
+    @Test func aHeldRowOnlyHasRemove() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.installed = [
+            InstalledModuleRow(
+                id: "notes", name: "Notes", version: "3.0.0", source: "", tier: "",
+                problem: ModulesRows.held, held: true),
+            InstalledModuleRow(
+                id: "maps", name: "maps", version: "", source: "", tier: "",
+                problem: ModulesRows.held, held: true),
+        ]
+        fake.rows = [
+            DevModuleRow(
+                id: "ideas", name: "Ideas", folder: "~/code/ideas", problem: ModulesRows.held,
+                tier: "", held: true)
+        ]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        try await p.store.edit { $0.developerMode = true }
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.count("Remove") == 3 }
+        #expect(shown.shows("Notes") && shown.shows("3.0.0") && shown.shows("~/code/ideas"))
+        #expect(shown.count(ModulesRows.held) == 3)
+        for text in ["Open", "Reload", "Standard", "Notes"] {
+            #expect(shown.button(text) == nil, "\(text)")
+        }
+        for button in shown.elements where button.role == .button && button.label == "Remove" {
+            #expect(button.press())
+        }
+        await shown.wait { fake.removed.count == 3 }
+        #expect(Set(fake.removed) == ["notes", "maps", "ideas"])
+    }
+
+    // A permission the module works without says so beside its name, and no other does.
+    @Test func anOptionalPermissionSaysSo() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var optional = notifyPermission
+        optional.optional = true
+        fake.installed = [
+            InstalledModuleRow(
+                id: "notes", name: "Notes", version: "1.2.0", source: "owner-a/notes-module",
+                permissions: [optional, sessionsPermission])
+        ]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.button("Notes") != nil }
+        #expect(shown.button("Notes")?.press() == true)
+        await shown.wait { shown.shows(sessionsPermission.title) }
+        #expect(shown.count("Optional") == 1)
+    }
+
     // A newer version on offer shows Update to… with its version, which runs the update. The
     // button is off while it runs, and Remove isn't. A row with nothing on offer has no Update.
     @Test func anAvailableUpdateShowsItsButton() async throws {

@@ -349,6 +349,15 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         reserved.contains(shown(text))
     }
 
+    // A name out of an entry Bifrost can't use, or nil when it isn't one a manifest could have, so
+    // a row never shows a name that hides characters or reads as one of Bifrost's own.
+    static func shownName(_ name: String) -> String? {
+        guard let name = try? label(.string(name), refusal: .badName), !isReserved(name),
+            builtInName(name) == nil
+        else { return nil }
+        return name
+    }
+
     // The side bar name (BuiltInNames.sideBar) the text reads as, matched as isReserved matches,
     // so "event LOG" is Event log. A text that goes on from a side bar name with a space and then
     // a dash reads as that button's dot tooltip, such as "Daily update - Not sent yet", so it
