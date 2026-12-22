@@ -53,12 +53,16 @@ package enum DraftAnswers {
     // The fresh read of the PR: open, by user-a, with CI passed on the head, no pending review and
     // no opinion. viewer is the account gh is signed in to. ci is GitHub's combined result, nil for
     // a commit with no checks. checks are the checks it lists, and checked is the commit they're
-    // of, the head unless a test says so.
+    // of, the head unless a test says so. suites are the check suites of the commit, a finished one
+    // of GitHub Actions unless a test says so, and required the checks the base branch asks for, by
+    // its branch protection and by its rulesets.
     package static func fresh(
         _ pr: PRKey, viewer: String = "viewer-a", id: String = "PR_node7", url: String? = nil,
         state: String = "OPEN", author: String = "user-a", head: CommitID,
         ci: String? = "SUCCESS", checks: [JSONValue] = [], checked: CommitID? = nil,
-        pending: Pending? = nil, opinions: [Opinion] = []
+        pending: Pending? = nil, opinions: [Opinion] = [],
+        suites: JSONValue = suites([suite("github-actions", "COMPLETED")]),
+        required: JSONValue = required()
     ) -> Data {
         let contexts: JSONValue = [
             "pageInfo": ["hasNextPage": false], "nodes": .array(checks),
@@ -93,10 +97,52 @@ package enum DraftAnswers {
                         "commits": ["nodes": [["commit": commit]]],
                         "pending": ["nodes": .array(pendings)],
                         "opinions": ["nodes": .array(opinionList)],
+                        "suites": [
+                            "nodes": [
+                                [
+                                    "commit": [
+                                        "oid": .string((checked ?? head).hex),
+                                        "checkSuites": suites,
+                                    ]
+                                ]
+                            ]
+                        ],
+                        "baseRef": required,
                     ]
                 ]
             ]
         ])
+    }
+
+    // A check suite of the app with the slug, or of an app GitHub doesn't name.
+    package static func suite(_ app: String?, _ status: String) -> JSONValue {
+        ["status": .string(status), "app": app.map { ["slug": .string($0)] } ?? .null]
+    }
+
+    // cut: GitHub has more suites than the read lists.
+    package static func suites(_ list: [JSONValue], cut: Bool = false) -> JSONValue {
+        ["pageInfo": ["hasNextPage": .bool(cut)], "nodes": .array(list)]
+    }
+
+    // The checks the base branch asks for: by its branch protection, and by a ruleset. A ruleset
+    // has other rules too, and those have nothing the read asks for.
+    package static func required(
+        protection: [String]? = nil, rulesets: [String] = [], cut: Bool = false
+    ) -> JSONValue {
+        let rules: [JSONValue] = [
+            ["parameters": .null], ["parameters": [:]],
+            [
+                "parameters": [
+                    "requiredStatusChecks": .array(rulesets.map { ["context": .string($0)] })
+                ]
+            ],
+        ]
+        return [
+            "refUpdateRule": protection.map {
+                ["requiredStatusCheckContexts": .array($0.map(JSONValue.string))]
+            } ?? .null,
+            "rules": ["pageInfo": ["hasNextPage": .bool(cut)], "nodes": .array(rules)],
+        ]
     }
 
     // The read of your own finished reviews on a PR: each with its state, commit and time.

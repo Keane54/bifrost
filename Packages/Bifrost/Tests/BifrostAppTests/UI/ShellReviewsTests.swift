@@ -1345,6 +1345,8 @@ struct ShellReviewsTests {
                     .comment, account: Poll.viewer, commit: head, at: h.wall.date)
             })
         h.github.answers[DraftQueries.ownReviewsName] = .failure(.timedOut)
+        var merged = Poll.reviewed(103)
+        merged["state"] = "MERGED"
         func poll(_ toReview: [Int], after days: Double, cut: Bool = false) async throws {
             h.wall.date += days * 86_400
             var answer = try Poll.answer(

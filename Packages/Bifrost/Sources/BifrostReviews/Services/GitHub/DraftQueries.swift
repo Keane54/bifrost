@@ -17,7 +17,8 @@ package enum DraftQueries {
     // for one that's still running in them.
     static let checksLimit = 100
 
-    // The account gh is signed in to, the PR, the checks of its head, the pending reviews (only the
+    // The account gh is signed in to, the PR, the checks of its head and what may still be to come
+    // there, the pending reviews (only the
     // viewer sees a pending review), and the newest opinions of the viewer.
     static let freshText = """
         query DraftContext($owner: String!, $repo: String!, $number: Int!, $login: String!) {
@@ -27,6 +28,7 @@ package enum DraftQueries {
               id url state
               author { login }
               \(PollQuery.checks(checksLimit))
+              \(PendingChecks.fields)
               pending: reviews(states: PENDING, first: 10) {
                 nodes { id body viewerDidAuthor commit { oid } }
               }

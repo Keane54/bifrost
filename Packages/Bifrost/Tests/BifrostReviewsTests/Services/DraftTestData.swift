@@ -283,3 +283,47 @@ enum CIAnswer: CaseIterable, CustomTestStringConvertible {
         }
     }
 }
+
+// A pass of the head with something still to come, or with an answer that can't tell.
+enum StillToCome: CaseIterable, CustomTestStringConvertible {
+    case queuedJob, waitingJob, protectedCheck, rulesetCheck
+    case unknownStatus, unknownApp, cutSuites, noSuites, cutRules, noBase
+
+    var testDescription: String { "\(self)" }
+
+    var refusal: ApproveRefusal {
+        switch self {
+        case .queuedJob, .waitingJob: .ciRunning
+        case .protectedCheck, .rulesetCheck: .checksMissing(["deploy"])
+        case .unknownStatus, .unknownApp, .cutSuites, .noSuites, .cutRules, .noBase: .checksUnread
+        }
+    }
+
+    @MainActor
+    func fresh(_ f: FlowFixture) -> Data {
+        func answer(
+            suites: JSONValue = DraftAnswers.suites([]),
+            required: JSONValue = DraftAnswers.required()
+        ) -> Data {
+            DraftAnswers.fresh(
+                f.pr, head: f.head, checks: [DraftAnswers.job("build", conclusion: "SUCCESS")],
+                suites: suites, required: required)
+        }
+        func suite(_ app: String?, _ status: String) -> Data {
+            answer(suites: DraftAnswers.suites([DraftAnswers.suite(app, status)]))
+        }
+        return switch self {
+        case .queuedJob: suite("github-actions", "QUEUED")
+        case .waitingJob: suite("github-actions", "WAITING")
+        case .protectedCheck:
+            answer(required: DraftAnswers.required(protection: ["build", "deploy"]))
+        case .rulesetCheck: answer(required: DraftAnswers.required(rulesets: ["deploy"]))
+        case .unknownStatus: suite("github-actions", "NEWWORD")
+        case .unknownApp: suite(nil, "QUEUED")
+        case .cutSuites: answer(suites: DraftAnswers.suites([], cut: true))
+        case .noSuites: answer(suites: .null)
+        case .cutRules: answer(required: DraftAnswers.required(cut: true))
+        case .noBase: answer(required: .null)
+        }
+    }
+}

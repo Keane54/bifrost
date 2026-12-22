@@ -23,6 +23,8 @@ package struct FreshPR: Sendable, Equatable {
     package var headSHA: CommitID
     // The checks of the newest commit. Only their verdict says whether CI passed.
     package var checks: HeadChecks
+    // What may still be to come on that commit after a pass.
+    package var toCome: PendingChecks
     // The pending review of the viewer, or nil.
     package var pending: PendingDraft?
     // The newest opinions of the viewer (approvals, change requests and dismissals).
@@ -31,7 +33,8 @@ package struct FreshPR: Sendable, Equatable {
     package init(
         account: String, id: NodeID, url: String, state: PRLifecycle = .open, author: String,
         headSHA: CommitID,
-        checks: HeadChecks = HeadChecks(), pending: PendingDraft? = nil,
+        checks: HeadChecks = HeadChecks(), toCome: PendingChecks = .unread,
+        pending: PendingDraft? = nil,
         opinions: [ViewerOpinion] = []
     ) {
         self.account = account
@@ -41,6 +44,7 @@ package struct FreshPR: Sendable, Equatable {
         self.author = author
         self.headSHA = headSHA
         self.checks = checks
+        self.toCome = toCome
         self.pending = pending
         self.opinions = opinions
     }
@@ -69,13 +73,14 @@ package struct FreshPR: Sendable, Equatable {
                     commit: item["commit"]?.object?["oid"]?.string.flatMap(CommitID.init))
             }.first
             let opinions = ViewerOpinion.list(node["opinions"].nodes)
+            let checks = wire.data.repository.pullRequest.headChecks(&faults)
             return .success(
                 FreshPR(
                     account: wire.data.viewer.login, id: id, url: node["url"]?.string ?? "",
                     state: state,
                     author: node["author"]?.object?["login"]?.string ?? "", headSHA: head,
-                    checks: wire.data.repository.pullRequest.headChecks(&faults), pending: pending,
-                    opinions: opinions))
+                    checks: checks, toCome: PendingChecks(node, head: head, checks: checks),
+                    pending: pending, opinions: opinions))
         }
     }
 
@@ -132,6 +137,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     case checksBehind
     // Bifrost can't read the result, or GitHub gave a word it doesn't know.
     case checksUnread
+    // CI passed so far, but nobody has reported these checks, and the base branch asks for them.
+    case checksMissing([String])
     // The user has a pending review of their own: an approval can't go next to it.
     case pendingReview
     // The guard refused the write: it didn't match Claude's review. Nothing was sent.
@@ -167,7 +174,8 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     // True when the next step is on GitHub, as for the checks: the error line then links to the PR.
     package var linksToGitHub: Bool {
         switch self {
-        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .shut: true
+        case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .checksMissing, .shut:
+            true
         default: false
         }
     }
@@ -198,6 +206,12 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         case .checksUnread:
             "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, "
                 + "or approve on GitHub."
+        case .checksMissing(let names):
+            names.count == 1
+                ? "CI has passed so far, but the required check \(names[0]) hasn't reported yet. "
+                    + "Approve when it has passed."
+                : "CI has passed so far, but \(names.count) required checks haven't reported yet. "
+                    + "Approve when they have passed."
         case .pendingReview:
             "You have a draft review on this pull request. Submit or delete it on GitHub first, "
                 + "then try again."
@@ -240,7 +254,7 @@ package enum ApproveGuard {
         // Approve never submits a draft: Claude's old Approve draft opens in the Review panel.
         if mark.reviewID != nil { return .notSuggested }
         if fresh.headSHA != mark.headSHA { return .headMoved }
-        if let refusal = refusal(fresh.checks) { return refusal }
+        if let refusal = checksRefusal(fresh) { return refusal }
         if ToReviewRules.approvedOnHead(fresh.opinions, head: fresh.headSHA.hex) {
             return .alreadyApproved
         }
@@ -249,11 +263,18 @@ package enum ApproveGuard {
     }
 
     // Why the checks don't let an approval go, or nil. Only an explicit pass of the head does (user
-    // decision, 2026-12-22): no checks, a result of another commit and one Bifrost can't read are
-    // never taken for one.
-    package static func refusal(_ checks: HeadChecks) -> ApproveRefusal? {
-        switch checks.verdict {
-        case .passed: nil
+    // decision, 2026-12-22), with nothing still to come: no checks, a result of another commit and
+    // one Bifrost can't read are never taken for one.
+    package static func checksRefusal(_ fresh: FreshPR) -> ApproveRefusal? {
+        let checks = fresh.checks
+        return switch checks.verdict {
+        case .passed:
+            switch fresh.toCome {
+            case .none: nil
+            case .running: .ciRunning
+            case .notReported(let names): .checksMissing(names)
+            case .unread: .checksUnread
+            }
         case .failing: .ciFailing
         case .running: .ciRunning
         case .noChecks: .noChecks
@@ -275,7 +296,7 @@ package enum ApproveGuard {
         click: UserClick
     ) -> GitHubWrite? {
         guard fresh.key == pr, isApprovable(mark), mark.reviewID == nil,
-            fresh.headSHA == mark.headSHA, fresh.checks.verdict == .passed
+            fresh.headSHA == mark.headSHA, checksRefusal(fresh) == nil
         else { return nil }
         guard let post = post.flatMap({ $0.isEmpty ? nil : $0 }) else {
             return .approveCommit(pr: fresh.id, commit: fresh.headSHA, click: click)

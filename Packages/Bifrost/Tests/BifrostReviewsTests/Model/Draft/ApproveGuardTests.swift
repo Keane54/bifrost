@@ -17,7 +17,7 @@ struct ApproveGuardTests {
         FreshPR(
             account: Rows.viewer, id: try ReviewData.node("PR_node7"), url: url, author: author,
             headSHA: try ReviewData.commit(), checks: HeadChecks(rollup: ci, onHead: true),
-            pending: pending, opinions: opinions)
+            toCome: .none, pending: pending, opinions: opinions)
     }
 
     private func mark(_ value: Recommendation, review: String? = nil, deleted: Bool = false)
@@ -133,6 +133,11 @@ struct ApproveGuardTests {
         var behind = try fresh()
         behind.checks.onHead = false
         #expect(ApproveGuard.write(behind, pr: pr, mark: try mark(.approve), click: click) == nil)
+        for toCome in [PendingChecks.running, .notReported(["deploy"]), .unread] {
+            var read = try fresh()
+            read.toCome = toCome
+            #expect(ApproveGuard.write(read, pr: pr, mark: try mark(.approve), click: click) == nil)
+        }
         // A deleted draft approves the head with no text.
         let deleted = try mark(.requestChanges, deleted: true)
         #expect(ApproveGuard.isApprovable(deleted))

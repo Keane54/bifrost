@@ -101,6 +101,49 @@ struct ApproveFlowTests {
         await f.end()
     }
 
+    // GitHub's pass only counts the checks that are there. A job that waits for another one shows
+    // as a suite of GitHub Actions that isn't done, and a required check that nobody has reported
+    // isn't in the list at all. Neither is a pass, and neither is an answer that can't tell.
+    @Test(arguments: StillToCome.allCases)
+    func aPassWithChecksStillToComeIsNotAPass(_ kind: StillToCome) async throws {
+        let f = try await FlowFixture()
+        f.github.answers[DraftQueries.freshName] = .success(kind.fresh(f))
+        let suggestion = f.findingsMark()
+        let panel = PanelApproval(
+            mark: suggestion, post: ReviewPost(body: "Looks good.", threads: []))
+        await f.setMark(suggestion)
+        for panel in [nil, panel] { #expect(await approve(f, panel: panel) == kind.refusal) }
+        #expect(f.written.isEmpty)
+        await f.end()
+    }
+
+    // Other apps open a suite on each commit and may never report on it, so theirs says nothing.
+    // A required check that has reported is in the list, by either name GitHub gives.
+    @Test func aSuiteOfAnotherAppNeverHoldsAnApprovalBack() async throws {
+        let f = try await FlowFixture()
+        await f.setMark(try f.mark(.approve, draft: false))
+        let status: JSONValue = [
+            "__typename": "StatusContext", "context": "ci/build", "state": "SUCCESS",
+            "targetUrl": .null,
+        ]
+        f.github.answers[DraftQueries.freshName] = .success(
+            DraftAnswers.fresh(
+                f.pr, head: f.head,
+                checks: [DraftAnswers.job("lint", conclusion: "SUCCESS"), status],
+                suites: DraftAnswers.suites([
+                    DraftAnswers.suite("other-app", "QUEUED"),
+                    DraftAnswers.suite("github-actions", "COMPLETED"),
+                    DraftAnswers.suite(nil, "COMPLETED"),
+                ]),
+                required: DraftAnswers.required(protection: ["ci/build"], rulesets: ["lint"])))
+        let write = GitHubWrite.approveCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
+        f.answerWrite(write, state: "APPROVED")
+        #expect(await approve(f) == nil)
+        #expect(f.written == [write])
+        await f.end()
+    }
+
     // Each reason is short and says what to do, and links to GitHub, where there's more to see.
     @Test func eachReasonOfTheChecksSaysWhy() {
         #expect(
@@ -114,8 +157,17 @@ struct ApproveFlowTests {
             ApproveRefusal.checksUnread.message
                 == "Bifrost can't read the CI result for this commit, so it can't approve it. Try "
                 + "again, or approve on GitHub.")
-        for ci in CIAnswer.allCases { #expect(ci.refusal.isAboutChecks) }
-        #expect(!ApproveRefusal.headMoved.isAboutChecks)
+        #expect(
+            ApproveRefusal.checksMissing(["deploy"]).message
+                == "CI has passed so far, but the required check deploy hasn't reported yet. "
+                + "Approve when it has passed.")
+        #expect(
+            ApproveRefusal.checksMissing(["deploy", "lint"]).message
+                == "CI has passed so far, but 2 required checks haven't reported yet. Approve "
+                + "when they have passed.")
+        #expect(ApproveRefusal.checksMissing(["deploy"]).linksToGitHub)
+        for ci in CIAnswer.allCases { #expect(ci.refusal.linksToGitHub) }
+        #expect(!ApproveRefusal.headMoved.linksToGitHub)
     }
 
     // With gh signed in to another account than the one of the last poll, the approval would go

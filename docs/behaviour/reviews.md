@@ -2832,7 +2832,18 @@ result Bifrost can't read, each with its own tip from the table below.
 An approval needs a fresh, explicit pass for the exact commit. The row goes by the last poll, which
 may be a few minutes old, so a click reads CI again together with the rest of the PR, and only
 GitHub's own word that the head commit passed counts. It counts as still running while any check in
-the list is, even when GitHub already gives a pass. No results, a result Bifrost can't read and a
+the list is, even when GitHub already gives a pass. The list has at most 100 checks, so with more of
+them only GitHub's word speaks for the rest.
+
+GitHub's pass only covers the checks that are there. A job that waits for another one isn't there
+until that one ends, and a required check nobody has reported isn't there at all. So the same read
+also asks whether GitHub Actions has finished its work on the commit, and which checks the base
+branch asks for, by its branch protection and its rulesets. While Actions is busy, CI is still
+running, and while a required check is missing, the reason names it. Another app can open a check
+suite on every commit and never use it, so an unfinished one of another app doesn't hold an approval
+back. If the answer doesn't say, Bifrost can't tell and doesn't approve.
+
+No results, a result Bifrost can't read and a
 result for an older commit are never taken for a pass, and Approve instead checks all of this before
 it deletes the draft and once more before it approves. That also means Bifrost can't approve a PR in
 a repository without CI for now, so it says so and links to the PR on GitHub, where you can. An
@@ -2893,6 +2904,7 @@ panel:
 | CI failing, or still running | "CI is failing on this pull request, so Bifrost didn't approve it." or "CI is still running. Approve when it has passed." |
 | The commit has no CI results | "This commit has no CI results, and Bifrost only approves when CI has passed. If the repository has no CI, approve on GitHub." |
 | GitHub's CI result is for another commit | "GitHub has no CI result for the latest commit yet. Approve when it has passed." |
+| A required check hasn't reported | "CI has passed so far, but the required check deploy hasn't reported yet. Approve when it has passed.", or "CI has passed so far, but 2 required checks haven't reported yet. Approve when they have passed." |
 | Bifrost can't read the CI result | "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, or approve on GitHub." |
 | You've already approved the head | "You already approved this commit on GitHub." |
 | You have a draft review of your own | "You have a draft review on this pull request. Submit or delete it on GitHub first, then try again." |
@@ -2915,13 +2927,13 @@ the same and asks for a poll instead. GitHub's own words for a refusal go to the
 token hidden.
 
 `ApproveFlow` runs the click, `ApproveGuard` holds the checks and the write, and
-`DraftQueries.fresh` is the read. `ReviewWrites` keeps the progress that the row shows
-(`ReviewWriteProgress`, drawn by `WriteProgressLabel`) and the approvals GitHub confirmed, and it
-does the same for a send of the Review panel. While an approval has a progress, the watcher keeps
-its row when a poll drops the PR (`ReviewRows.holding`), and `ReviewRowActions` keeps the width
-of the row's state text and buttons. `ToReviewRules.approveCheck` decides what Approve opens first,
-and `ReviewsPanelModel.approve` follows it. `ApproveFlowTests`, `ApproveGuardTests`,
-`ToReviewRulesTests`, `ReviewsPanelTests`,
+`DraftQueries.fresh` is the read, with `PendingChecks` for what's still to come. `ReviewWrites`
+keeps the progress that the row shows (`ReviewWriteProgress`, drawn by `WriteProgressLabel`) and the
+approvals GitHub confirmed, and it does the same for a send of the Review panel. While an approval
+has a progress, the watcher keeps its row when a poll drops the PR (`ReviewRows.holding`), and
+`ReviewRowActions` keeps the width of the row's state text and buttons. `ToReviewRules.approveCheck`
+decides what Approve opens first, and `ReviewsPanelModel.approve` follows it. `ApproveFlowTests`,
+`ApproveGuardTests`, `ToReviewRulesTests`, `ReviewsPanelTests`,
 `ReviewDraftPanelTests.theRowShowsTheProgressOfItsApproval` and
 `ReviewDraftPanelTests.theRowKeepsTheWidthOfItsActionsDuringAWrite` cover them.
 

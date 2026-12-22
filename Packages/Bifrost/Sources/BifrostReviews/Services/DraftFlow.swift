@@ -263,7 +263,7 @@ package final class DraftFlow {
             if ToReviewRules.approvedOnHead(fresh.opinions, head: fresh.headSHA.hex) {
                 throw .approveRefused(.alreadyApproved)
             }
-            if let refusal = ApproveGuard.refusal(fresh.checks) { throw .approveRefused(refusal) }
+            if let refusal = ApproveGuard.checksRefusal(fresh) { throw .approveRefused(refusal) }
         }
         try await write(.discard, pr: pr, mark: mark, fresh: fresh, draft: draft, click: click)
         self.opened = nil
