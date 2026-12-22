@@ -425,11 +425,20 @@ A few things the generator can't see are for whoever writes the spec:
 ### How `ui` grows
 
 Add it to `ui.json` and run the generator. Something new takes the next revision of `ui`, and the
-lock's history says when each thing came, so there's nothing else to write down. `ModuleCompiler`
+lock's history says when each thing came, so you never write a revision yourself. `ModuleCompiler`
 holds a module to the revision of `ui` its manifest guarantees, so one that draws something later
 without testing for it gets BF-CAP-001 with the revision that brought it, as a call does.
 `modules/test/later-blocks.test.ts` takes a made-up block all the way, from the spec to a module
 built with the packed SDK.
+
+What Bifrost draws for it is still yours to write, and the run ends with the files:
+
+- A block needs a view in `UI/Blocks` and its case in `BlockView`, which won't compile until it has
+  one. One that needs a permission goes in the framework's `client/access.ts` as well.
+- A prop, a choice or what a block can hold now needs that block's view to read it. Nothing on the
+  Swift side minds when it doesn't, so `modules/framework/test/drawn-props.test.ts` reads the views
+  for each name. It can't tell whether what they draw is any good, so look at it in Bifrost Dev.
+- An icon needs a drawing in `Icons.swift`.
 
 Nothing can be later until a release with the module host is out and has its row, as the baseline
 goes up with `ui` until then and the generator refuses one that hasn't. Every release with the host
@@ -481,7 +490,9 @@ left it, or the main you're merging in while a merge has stopped on a conflict, 
 checkout's own, which a change could rewrite to match itself. The checkout's lock is just another
 output then, which the plain run writes and `--check` checks, so a history edited by hand there only
 makes it stale. A lock reads only when its history gives every item its entry has a revision from 1
-to its entry's, and nothing else.
+to its entry's, and nothing else. The one gap it can't see is the revision at which a
+block that held nothing began to hold something, as the entry doesn't say it once held nothing, so
+there it's only the base that shows it.
 
 ### What a release promised
 

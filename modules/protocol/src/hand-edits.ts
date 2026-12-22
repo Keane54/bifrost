@@ -1,14 +1,16 @@
-// The files a new call or capability still needs changed by hand, which a run ends by naming. The
-// generator can't tell what's already been done, so it names them for as long as the change adds
-// the call. README.md's "What a new call costs" says what goes in each.
+// The files a new call or capability, or something new to draw with, still needs changed by hand,
+// which a run ends by naming. The generator can't tell what's already been done, so it names them
+// for as long as the change adds the call or the block. README.md's "What a new call costs" and
+// "How `ui` grows" say what goes in each.
 import type { Lock } from './lock.ts'
-import { hasService, pascal } from './model.ts'
+import { hasService, laterUI, pascal } from './model.ts'
 import type { EntryPlan } from './plan.ts'
 import type { Specs } from './spec.ts'
 
 const heimdall = 'Packages/Bifrost/Sources/Heimdall'
 const services = `${heimdall}/Services`
 const shell = 'Packages/Bifrost/Sources/BifrostApp/UI/ShellHeimdall.swift'
+const icons = 'Packages/Bifrost/Sources/BifrostLook/UI/Icons.swift'
 const framework = 'modules/framework'
 // The two files a command writes, each with the command.
 const guide =
@@ -18,9 +20,9 @@ const sameBundle =
   'Packages/Bifrost/Tests/HeimdallTests/Fixtures/SameBundle/built ' +
   `(node ${framework}/test/same-bundle.ts, last)`
 
-// A line for each file, after what it's for, or no lines when the plan adds no call and no
-// capability with a service. lock is the plan's, which has the revision that brought each call and
-// each permission.
+// A line for each file, after what it's for, or no lines when the plan adds no call, no capability
+// with a service and nothing to draw with. lock is the plan's, which has the revision that brought
+// each call and each permission.
 export function handEdits(specs: Specs, lock: Lock, entries: readonly EntryPlan[]): string[] {
   const lines: string[] = []
   for (const spec of specs.specs) {
@@ -74,5 +76,20 @@ export function handEdits(specs: Specs, lock: Lock, entries: readonly EntryPlan[
   if (lines.length > 0) {
     lines.push('"What a new call costs" in modules/protocol/README.md says what each one needs.')
   }
-  return lines
+  return [...lines, ...drawnEdits(lock, entries)]
+}
+
+// The same for each block, prop, choice and icon the change adds, which Bifrost has to draw.
+function drawnEdits(lock: Lock, entries: readonly EntryPlan[]): string[] {
+  const from = entries.find(({ name }) => name === 'ui')?.from
+  const added = from === undefined ? [] : [...laterUI(lock, from).keys()]
+  if (added.length === 0) return []
+  const isIcon = (path: string) => path.startsWith('icons.')
+  return [
+    `Still to change by hand for ${added.join(', ')}, where it isn't done yet:`,
+    ...(added.every(isIcon) ? [] : [`  ${heimdall}/UI/Blocks (what draws it)`]),
+    ...(added.some(isIcon) ? [`  ${icons}`] : []),
+    `  ${sameBundle}`,
+    '"How `ui` grows" in modules/protocol/README.md says what each one needs.',
+  ]
 }
