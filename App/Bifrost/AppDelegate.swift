@@ -192,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // run off the main actor (openUIStores). Then the modules' files are locked, which only
         // takes time when another copy of Bifrost has them, 4 s at most. Then the window shows.
         // Then the services start.
-        Task {
+        Task { [self] in
             await services.openUIStores()
             guard let uiStore = services.uiState, let windowStore = services.windowState else {
                 return
