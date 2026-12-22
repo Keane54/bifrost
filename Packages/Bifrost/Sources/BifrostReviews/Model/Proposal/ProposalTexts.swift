@@ -178,6 +178,15 @@ package enum ProposalTexts {
 
     private static let alreadyResolved = "The conversation was already resolved."
 
+    // MARK: - A fix that didn't go by itself
+
+    // The lines of a round's fix that waits on a card: somebody pushed to one of its files, or
+    // finished its conversations, while the agent worked.
+    package static let pushedMeanwhile =
+        "Someone pushed to this branch while the agent worked, so check this before it goes."
+    package static let finishedMeanwhile =
+        "This conversation was finished while the agent worked, so the fix wasn't pushed."
+
     // MARK: - A conversation finished on GitHub
 
     // The section of the quiet cards, and its buttons.

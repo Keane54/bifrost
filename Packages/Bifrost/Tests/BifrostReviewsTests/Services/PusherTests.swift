@@ -76,6 +76,23 @@ extension PusherTests.Pushes {
         #expect(f.runner.pushes.isEmpty)
     }
 
+    // The other person changed another part of the same file. git could merge that, but nobody has
+    // looked at the two together, so nothing goes.
+    @Test func aPushToTheSameFilePushesNothing() async throws {
+        func text(_ line: Int = 0, _ new: String = "") -> String {
+            (1...30).map { $0 == line ? "\(new)\n" : "line \($0)\n" }.joined()
+        }
+        let f = try await PushTestRepo.make(files: ["b.txt": text()])
+        defer { f.remove() }
+        let fix = try await f.fix(["b.txt": text(2, "fixed")])
+        let other = try await f.moveBranch("b.txt", text(25, "theirs"))
+        await #expect(throws: PushRefusal.conflict) {
+            _ = try await Pusher(git: f.git, address: f.address)
+                .push(fix, head: f.head, pr: f.pr, to: try f.target)
+        }
+        #expect(try await f.branch() == other && f.runner.pushes.isEmpty)
+    }
+
     // The user rewrote the branch, so the head of the round is not on it: nothing goes, so no
     // merge puts back what the user removed.
     @Test func aRewrittenBranchPushesNothing() async throws {

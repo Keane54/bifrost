@@ -1550,14 +1550,17 @@ Bifrost's last reply. Items from before the start of new work (`fixFrom`: the fi
 take-over of the Electron state, or the moment you confirmed "Handle comments on my PRs
 automatically") wait for Handle now. When a round fails it holds its items, and nothing starts on
 them again until you choose Try again or Handle now, or a trusted person adds a comment, so a
-failure can't burn through tokens round after round. That comment has to come after the start of
-new work too: a newer comment from before it, on an item that's held, handled or waiting for your
-answer, puts the item with the ones waiting for Handle now. That way an item the take-over held,
-or one the Electron app already handled, never starts a round on its own because of an old
-comment once you confirm the automatic rounds. A question or proposal you've answered is work
-straight away, whatever its age, since your answer is what the next round needs. A round takes at
-most 30 items, oldest first, and a PR from a fork never gets one, since Bifrost can only push to
-the repository of its clone.
+failure can't burn through tokens round after round. That comment has to come after the start of new
+work too: a newer comment from before it, on an item that's held, handled or waiting for your
+answer, puts the item with the ones waiting for Handle now. That way an item the take-over held, or
+one the Electron app already handled, never starts a round on its own because of an old comment once
+you confirm the automatic rounds. A thread where you've had the last word on GitHub waits for Handle
+now too, so no round answers it a second time; a reply that Bifrost posted doesn't count, nor one a
+reviewer has answered since. A question or proposal you've answered is work straight away, whatever
+its age, since your answer is what the next round needs. The exception is one whose conversation was
+resolved and then reopened, which waits for Handle now, since your answer was about something that
+was finished once. A round takes at most 30 items, oldest first, and a PR from a fork never gets
+one, since Bifrost can only push to the repository of its clone.
 
 ### When a round starts
 
@@ -1642,6 +1645,13 @@ A quiet question leaves the row's count, so it doesn't sort the row, colour it, 
 hide Merge, and it never notifies. The board isn't asked for a quiet ticket edit's texts. A reopened
 one counts again, with no notification either. Apply all leaves out anything with a mark, as you
 should look at that one by itself.
+
+A round's own fix gets the same look, on the fresh read after its turn. When every conversation it's
+for has been resolved or answered by you meanwhile, or somebody pushed a change to one of its files,
+Bifrost doesn't push it: it becomes a held change on a card, quiet when the conversation is
+resolved, and nothing is lost. A push to other files changes nothing, and the fix merges with it as
+below. The push checks the files once more, and a change that came in those last seconds counts as a
+conflict.
 
 ### A round step by step
 
@@ -1882,7 +1892,7 @@ fork never gets a push. Then Bifrost fetches the branch and acts on what it find
 | Already has the fix, from an earlier push that a quit cut off | Nothing |
 | Is still at the head of the round | Pushes the fix as a fast-forward |
 | Has new commits on top of the head, yours for example | Merges the fix and the branch with `merge-tree` and `commit-tree` (no worktree, no hooks, no signature) and pushes the merge, as long as the merge only changes files a fix commit may hold. `merge-tree` follows renames, so a fix to a file that someone moved under `.github/workflows` would land there; such a merge counts as a conflict. The merge of a conflict round gets nothing instead, and no merge of its own, because the new head is a new conflict to look at |
-| Has new commits that conflict with the fix | Pushes nothing. The other replies still go, the fixed items wait in held, and the row asks you to choose Try again |
+| Has new commits that conflict with the fix, or that changed one of its files | Pushes nothing. The other replies still go, the fixed items wait in held, and the row asks you to choose Try again |
 | No longer holds the head of the round, because you rewrote it | Pushes nothing, as for a conflict |
 | Is gone | Pushes nothing, and no reply says the item is fixed |
 

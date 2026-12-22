@@ -37,6 +37,7 @@ extension ReviewRounds {
         guard state.allowsAutoFix(config.autoFix) else { return }
         let fixFrom = state.fixFrom ?? state.turnedOnAt
         let baseline = Set(state.baseline)
+        let posted = Set(state.posted.map(\.id))
         let time = now()
         let keys = poll.mine.filter { pr in
             let prState = state.prs[pr.key] ?? PRState()
@@ -45,7 +46,8 @@ extension ReviewRounds {
                 && !state.queue.contains { $0.pr == pr.key && $0.kind.isMine }
                 && !waitsAfterReadFailure(pr.key, prState)
                 && WorkRule.startsRound(
-                    pr, prState, fixFrom: fixFrom, viewer: poll.viewer, baseline: baseline)
+                    pr, prState, fixFrom: fixFrom, viewer: poll.viewer, baseline: baseline,
+                    posted: posted)
         }.map(\.key)
         guard !keys.isEmpty else { return }
         var added: [PRKey] = []
@@ -320,7 +322,10 @@ extension ReviewRounds {
             for (id, answer) in answers {
                 guard let question = prState.questions[id] else { continue }
                 switch answer {
-                case .text: prState.questions[id]?.answer = texts[id]
+                case .text:
+                    prState.questions[id]?.answer = texts[id]
+                    // The user has seen what happened to the conversation, so this answer counts.
+                    prState.questions[id]?.thread = nil
                 case .handleMyself where id == CIHold.item:
                     // The user takes the failed CI of that head over, as I'll handle it on the CI
                     // card does, so no CI round starts on it. A fix that's out of date by now is
@@ -416,6 +421,7 @@ extension ReviewRounds {
             for id in items {
                 prState.questions[id]?.answer = answer
                 prState.questions[id]?.outOfDate = false
+                prState.questions[id]?.thread = nil
             }
             for id in left {
                 prState.keepSentFrom(id, now: time)

@@ -36,10 +36,11 @@ package struct OpenItems: Sendable, Equatable {
     // The items of the lists of a PR. baseline holds the items that were open at the first
     // turn-on, and since is the start of new work: an item from before it is older. The first
     // Copilot review is the one that the state saved, so a deleted first review never makes a
-    // later review the first.
+    // later review the first. posted holds the comments Bifrost posted, which never count as the
+    // user's own answer in a thread (ThreadNeed).
     package init(
         threads: [PRThread], reviews: [PRReview], comments: [PRComment], viewer: String,
-        state: PRState, baseline: Set<NodeID>, since: Date?
+        state: PRState, baseline: Set<NodeID>, since: Date?, posted: Set<NodeID> = []
     ) {
         let posting = Set(state.outbox?.posts.compactMap(\.item) ?? [])
         let held = Set(state.held)
@@ -61,14 +62,16 @@ package struct OpenItems: Sendable, Equatable {
         // 1. A write of the outbox names the item.
         // 2. An open question with no trusted comment after it waits for the answer.
         // 3. A held item is older. An answered question that is held waits too.
-        // 4. An answered question is work.
+        // 4. An answered question is work, but one whose conversation was resolved and reopened
+        //    since is older: the answer was about something that was finished once.
         // 5. An open question with a newer trusted comment is older.
         // 6. A handled item stays handled, until a trusted comment after the last reply. Then it
         //    is older.
         // 7. Each older item of rules 3, 5 and 6 is work after Handle now, or after a trusted
         //    comment from the start of new work on that is after its mark: the full read of the
-        //    failed round, the question or the last reply.
-        func known(_ id: NodeID, _ comments: [PRComment]) -> Place {
+        //    failed round, the question or the last reply. Without Handle now it stays older when
+        //    the user has answered that comment on GitHub.
+        func known(_ id: NodeID, _ comments: [PRComment], answered: Bool = false) -> Place {
             if posting.contains(id) { return .posting }
             let question = state.questions[id]
             if let question, question.answer == nil, !trustedAfter(comments, question.seenUntil) {
@@ -79,7 +82,9 @@ package struct OpenItems: Sendable, Equatable {
             if held.contains(id) {
                 mark = state.checkedAt
             } else if let question {
-                if question.answer != nil { return .work }
+                if question.answer != nil {
+                    return question.thread == .reopened && !state.handleOlder ? .older : .work
+                }
                 mark = question.seenUntil
             } else if let handled = state.handled[id] {
                 // A handled item of the first release has no reply time: it stays handled.
@@ -90,14 +95,16 @@ package struct OpenItems: Sendable, Equatable {
             } else {
                 return .new
             }
-            let reopened = mark.map { newWorkAfter(comments, $0) } ?? false
+            let reopened = !answered && (mark.map { newWorkAfter(comments, $0) } ?? false)
             return state.handleOlder || reopened ? .work : .older
         }
-        // The place of a new item: older when it was open at the first turn-on or is from before
-        // the start of new work, unless the user clicked Handle now.
-        func fresh(_ id: NodeID, _ time: Date?) -> Place {
+        // The place of a new item: older when it was open at the first turn-on, is from before the
+        // start of new work or has the user's own answer on GitHub, unless the user clicked Handle
+        // now.
+        func fresh(_ id: NodeID, _ time: Date?, answered: Bool = false) -> Place {
             let before = if let since, let time { time < since } else { false }
-            return !state.handleOlder && (baseline.contains(id) || before) ? .older : .work
+            let waits = answered || baseline.contains(id) || before
+            return !state.handleOlder && waits ? .older : .work
         }
 
         for thread in threads {
@@ -105,10 +112,11 @@ package struct OpenItems: Sendable, Equatable {
             let human = Self.isTrustedHuman(opener.author, viewer)
             guard human || Authors.isCopilot(opener.author) else { continue }
             let item = Item(id: thread.id, kind: .thread)
-            var place = known(item.id, thread.comments)
+            let answered = ThreadNeed.of(thread, viewer: viewer, posted: posted) == .answered
+            var place = known(item.id, thread.comments, answered: answered)
             if place == .new {
                 if human || (thread.reviewID != nil && thread.reviewID == firstCopilot) {
-                    place = fresh(item.id, opener.createdAt)
+                    place = fresh(item.id, opener.createdAt, answered: answered)
                 } else {
                     place = state.handleCopilot ? .work : .laterCopilot
                 }
@@ -172,6 +180,7 @@ enum MyPRRules {
     ) -> [ReviewRow] {
         let baseline = Set(state.baseline)
         let since = state.fixFrom ?? state.turnedOnAt
+        let posted = Set(state.posted.map(\.id))
         // With automatic rounds off, or with no consent yet, new work waits for Handle now too.
         let autoFix = state.allowsAutoFix(config.autoFix)
         // With the CI work off, or with no consent, the CI question is hidden.
@@ -181,7 +190,8 @@ enum MyPRRules {
             let prState = state.prs[pr.key] ?? PRState()
             let items = OpenItems(
                 threads: pr.threads, reviews: pr.reviews, comments: pr.comments,
-                viewer: answer.viewer, state: prState, baseline: baseline, since: since)
+                viewer: answer.viewer, state: prState, baseline: baseline, since: since,
+                posted: posted)
             let status = Self.status(pr, viewer: answer.viewer, items: items)
             let ciQuestion = CIRule.visibleQuestion(pr, prState.ci, allowed: showsCI)
             let asks = Self.openAsks(prState, ciQuestion: ciQuestion)

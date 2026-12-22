@@ -932,7 +932,7 @@ private final class OutboxSend {
         let items = OpenItems(
             threads: full.prThreads, reviews: full.reviews, comments: full.comments,
             viewer: viewer, state: state.prs[pr] ?? PRState(), baseline: Set(state.baseline),
-            since: state.fixFrom ?? state.turnedOnAt)
+            since: state.fixFrom ?? state.turnedOnAt, posted: Set(state.posted.map(\.id)))
         let ids =
             (items.work + items.older + items.questions + items.laterCopilot).map(\.id)
             + OutboxRules.openItems(outbox)

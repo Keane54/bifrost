@@ -44,9 +44,9 @@ private final class RequestFixture {
 
     let repos: RepoFixture
     let deps = FakeActionDeps()
-    let store: ReviewsStore
+    private(set) var store: ReviewsStore
     let github: FakeGitHub
-    let setup: RepoSetup
+    private(set) var setup: RepoSetup
     private(set) var rounds: ReviewRounds
     let skills: URL
     // The home of the user for the sandbox of the sessions.
@@ -203,6 +203,47 @@ private final class RequestFixture {
         let answer = answer
         rounds.answer = { answer }
         rounds.queue.wake()
+    }
+
+    // A quit and a new start of Bifrost that reads the state from its file again. No poll has come
+    // yet after it.
+    func restartFromFile() async throws {
+        rounds.stop()
+        await rounds.waitForEnd()
+        await ended(store.close())
+        store = try await ReviewsStore.open(layout: repos.layout, log: Recorder<StoreEvent>())
+        let notices = notices
+        setup = RepoSetup(
+            repos: repos.store, store: store, ptys: nil, home: home,
+            notify: { notices.record($0) }, now: { Rows.now })
+        rounds = Self.rounds(
+            store: store, deps: deps, github: github, repos: repos, setup: setup, skills: skills,
+            home: home, config: config, answer: answer, notices: notices,
+            polls: polls, events: events, prompts: prompts, clock: clock, wall: wall)
+        rounds.answer = { nil }
+        rounds.start()
+    }
+
+    // The watcher on the store and the GitHub of the test, joined to the rounds as the shell joins
+    // them. Its first poll has ended.
+    func watch() async -> ReviewsWatcher {
+        let watcher = ReviewsWatcher(
+            github: GitHubClient(access: github), store: .success(store),
+            notifier: FakeNotifier(), health: HealthReporter.make().0,
+            log: Recorder<ReviewsLogEvent>(), clock: ManualClock(), now: { Rows.now },
+            openPanel: {})
+        let rounds = rounds
+        rounds.answer = { [weak watcher] in watcher?.answer }
+        watcher.answered = { [weak rounds] in rounds?.afterPoll($0) }
+        watcher.apply(ReviewsConfig(watch: true))
+        while let task = watcher.pollTask { await ended(task) }
+        return watcher
+    }
+
+    // One more poll of the watcher, to its end.
+    func poll(_ watcher: ReviewsWatcher) async {
+        watcher.refresh()
+        while let task = watcher.pollTask { await ended(task) }
     }
 
     // Let the time pass: the wall time and the clock of the rounds move together.
@@ -2984,6 +3025,85 @@ extension RequestRoundTests.Edits {
         await ended(round)
         #expect(try await f.branch() == theirs.values.first)
         #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // Somebody resolved the conversation while the agent worked on it. The fix isn't pushed and no
+    // reply goes: it's kept on a quiet card, with no notification, no failure and a clean worktree.
+    @Test func aFixForAConversationResolvedMeanwhileIsKeptQuiet() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try "fixed\n".write(toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        let state = try #require(f.store.state.prs[f.pr])
+        let question = try #require(state.questions[try f.node("PRRT_1")])
+        guard case .change(let held) = question.ask else {
+            Issue.record("The fix isn't held.")
+            return await f.end()
+        }
+        #expect(held.paths == ["src/a.swift"] && question.text == "fix: use the new name")
+        #expect(question.isQuiet && question.line == ProposalTexts.finishedMeanwhile)
+        #expect(state.lastError == nil && state.held.isEmpty && state.outbox == nil)
+        #expect(f.notices.values.isEmpty)
+        #expect(await f.heldRefs().count == 1)
+        #expect(await f.repos.store.changedPaths(f.pr) == [])
+        await f.end()
+    }
+
+    // The user had the last word before they chose Handle now, so the round's reply goes. Only a
+    // reply they add while the round runs stops it, and then the conversation waits for them.
+    @Test(arguments: [false, true])
+    func handleNowRepliesWhereTheUserHadTheLastWord(answersMeanwhile: Bool) async throws {
+        let f = try await RequestFixture()
+        func mine(_ id: String, _ minutes: Double) -> WritesData.Comment {
+            WritesData.Comment(
+                id: id, login: WritesData.viewer, body: "Let me think.", at: Rows.at(minutes))
+        }
+        func show(_ replies: [WritesData.Comment]) {
+            f.github.answers[RequestQueries.threadsName] = .success(
+                WritesData.threads([WritesData.thread("PRRT_1", replies: replies)]))
+        }
+        show([mine("PRRC_M", -60)])
+        await f.rounds.handle(f.pr, copilot: false)
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.sessionWorks()
+        if answersMeanwhile { show([mine("PRRC_M", -60), mine("PRRC_N", 5)]) }
+        try await f.endTurn(
+            result: f.result([["id": "PRRT_1", "outcome": "no-fix", "reply": "It's needed."]]))
+        await ended(round)
+        #expect(f.writes.isEmpty == answersMeanwhile)
+        #expect(f.store.state.prs[f.pr]?.outbox == nil)
+        #expect(f.store.state.prs[f.pr]?.lastError == nil)
+        await f.end()
+    }
+
+    // Somebody pushed to a file of the fix while the agent worked: nobody knows that the fix still
+    // fits, so it waits on a card for the user instead of going by itself.
+    @Test func aFixToAFileSomebodyPushedToWaitsOnACard() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try RequestFixture.lineEleven("line eleven, mine").write(
+            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+        let theirs = try await f.otherPush(lineEleven: "line eleven, theirs")
+        try await f.followBranch()
+        try await f.endTurn(
+            result: f.result(
+                [["id": "PRRT_1", "outcome": "fixed"]], commit: Self.fixCommit, checks: "passed"))
+        await ended(round)
+        #expect(try await f.branch() == theirs && f.writes.isEmpty)
+        let state = try #require(f.store.state.prs[f.pr])
+        let question = try #require(state.questions[try f.node("PRRT_1")])
+        #expect(question.thread == nil && question.line == ProposalTexts.pushedMeanwhile)
+        #expect(state.lastError == nil && state.held.isEmpty)
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
         await f.end()
     }
 

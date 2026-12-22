@@ -633,6 +633,47 @@ struct ProposalApplyTests {
         await f.end()
     }
 
+    // A quit cut the Apply off right after its push, and somebody resolved the conversation before
+    // the next start. The push is recorded and not repeated, and no reply goes.
+    @Test func aCutOffApplyDoesNotReplyOnceTheConversationIsResolved() async throws {
+        let manual = ManualClock()
+        let f = try await ApplyFixture(clock: manual)
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let item = try ReviewData.node("PRRT_1")
+        let run = Task { await f.rounds.applyProposals(f.pr, items: [item]) }
+        await waitUntil { manual.sleeperCount == 1 }
+        f.rounds.stop()
+        _ = await ended(run)
+        await f.rounds.waitForEnd()
+        #expect(try await f.branch() == held.commit && f.written.isEmpty)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+        await f.restart()
+        f.rounds.afterPoll(f.answer)
+        _ = await ended(try #require(f.rounds.applies[f.pr]))
+        #expect(f.written.isEmpty && f.git.pushes.count == 1)
+        let state = try #require(f.state)
+        #expect(state.outbox == nil && state.questions.isEmpty && state.handled[item] != nil)
+        await f.end()
+    }
+
+    // The same with the push still to go: nothing goes, and the card is kept, quiet.
+    @Test func aCutOffApplyDoesNotPushOnceTheConversationIsResolved() async throws {
+        let f = try await ApplyFixture()
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.keep(held, for: "PRRT_1", stopped: false)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+        f.rounds.afterPoll(f.answer)
+        _ = await ended(try #require(f.rounds.applies[f.pr]))
+        #expect(f.written.isEmpty && f.git.pushes.isEmpty && f.state?.outbox == nil)
+        #expect(try f.question("PRRT_1")?.isQuiet == true)
+        #expect(try await f.refs().count == 1)
+        await f.end()
+    }
+
     // The user answered on GitHub after the round read the conversation. The first Apply says so
     // and sends nothing, and the next one is their choice, so it goes.
     @Test func anAnswerOfTheUsersOwnStopsTheFirstApplyOnly() async throws {
