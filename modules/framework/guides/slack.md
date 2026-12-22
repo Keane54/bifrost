@@ -21,14 +21,35 @@ workspace, and every Bifrost connected there shares that. So a page often comes 
 - **Don't poll.** Asking more than once a minute gets the same page back. Nothing watches Slack, so
   a new message shows when the user presses Refresh, when you call `reload()` or when another module
   reads the channel.
-- **Give a thread an `every`.** `useCall` doesn't hear when a pending thread has been read:
 
-  ```tsx
-  const { value } = useCall(() => bifrost.slack.thread(channel, ts), {
+## Showing a thread
+
+`bifrost.slack.thread` gives a message and its replies, oldest first. The message has to be one
+Bifrost has already read from the channel, with `replies` over 0, so take its `ts` from a page
+`useSlack` gave you. Any other is `bad-input`.
+
+A thread waits its turn as a channel does, but `useCall` doesn't fill in a pending one by itself.
+Bifrost sends `update` once the read has ended, whether it worked or not, so ask again then:
+
+```tsx
+function Thread({ channel, ts }: { channel: string; ts: string }) {
+  const { value: page, error, reload } = useCall(() => bifrost.slack.thread(channel, ts), {
     deps: [channel, ts],
-    every: 60_000,
   })
-  ```
+  useEffect(
+    () =>
+      onSignal('update', () => {
+        if (!page || page.pending) reload()
+      }),
+    [page, reload],
+  )
+  if (error) return <ErrorLine>Couldn't read this thread ({error.code}).</ErrorLine>
+  if (!page || page.pending) return <Loading label="Waiting for Slack" />
+  return page.messages.map(message => <Text key={message.ts}>{slackText(message.text)}</Text>)
+}
+```
+
+It needs no `every`, which would only ask Bifrost for the page it already has.
 
 ## What to say when it can't read
 

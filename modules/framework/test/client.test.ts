@@ -14,7 +14,7 @@ import type { ClientLimits } from '../src/client/generated/baseline.ts'
 import { baseline, baselineLimits, limitCapabilities } from '../src/client/generated/baseline.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import { orAbsent } from '../src/client/hooks.ts'
-import type { SlackPage } from '../src/client/index.ts'
+import type { Json, SlackPage } from '../src/client/index.ts'
 import {
   BifrostCallError,
   bifrost,
@@ -959,6 +959,62 @@ test('limitsSaysHowMuchOneSetTakes', async () => {
   await run.settle()
   assert.deepEqual(run.logs, ['true true', 'saved', 'call-too-large'])
   assert.equal(limits.callArgsBytes, hostLimits.callArgsBytes)
+})
+
+// The guide's thread, word for word, against what Bifrost does: a thread waits its turn, an update
+// says its read has ended, and nothing's asked again once it's there.
+test('theGuidesThreadFillsInOnItsUpdate', async () => {
+  const path = join(import.meta.dirname, '..', 'guides', 'slack.md')
+  const sample = /```tsx\n(function Thread\b[\s\S]*?)\n```/.exec(readFileSync(path, 'utf8'))?.[1]
+  assert.ok(sample)
+  assert.doesNotMatch(sample, /every/)
+  const code = await bundle(`
+    import { useEffect } from 'react'
+    import {
+      bifrost, ErrorLine, Loading, onSignal, Panels, render, slackText, Text, useCall,
+    } from '../src/index.ts'
+    ${sample}
+    const thread = { channel: 'C0123ABCD', ts: '1765101600.000100' }
+    render(<Panels panels={{ main: () => <Thread {...thread} /> }} />)
+  `)
+  let pending = true
+  let failing = false
+  const start = async () => {
+    const run = runModule(code, {
+      manifest: {
+        panels: [{ id: 'main' }],
+        permissions: [{ id: 'slack-read', reason: 'Reads it.' }],
+      },
+      answer: () => {
+        if (failing) throw refusal('call-failed', 'Slack said no')
+        return pageOf(pending ? 'Before' : 'The reply', pending) as unknown as Json
+      },
+    })
+    await run.settle()
+    run.find('Loading', 'Waiting for Slack')
+    await run.advance(600_000)
+    assert.equal(run.calls.length, 1)
+    return run
+  }
+  const updated = async (run: Awaited<ReturnType<typeof start>>) => {
+    run.signal('update', { slack: ['C0123ABCD'] })
+    await run.settle()
+  }
+  const run = await start()
+  await updated(run)
+  run.find('Loading')
+  pending = false
+  await updated(run)
+  run.find('Text', 'The reply')
+  await updated(run)
+  assert.equal(run.calls.length, 3)
+
+  // A read that failed ends in an update as well, and the next ask says why.
+  pending = true
+  const failed = await start()
+  failing = true
+  await updated(failed)
+  failed.find('ErrorLine', "Couldn't read this thread (call-failed).")
 })
 
 // The guide's own sample, word for word, as the last one kept showing a refusal that had passed.
