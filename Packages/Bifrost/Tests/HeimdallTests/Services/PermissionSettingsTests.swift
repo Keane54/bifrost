@@ -379,9 +379,25 @@ struct PermissionSettingsTests {
             ]
         case .slackRead:
             [
-                "channels": [
-                    (#"{"channels":["C0123ABCD","C0456EFGH"]}"#, #"{"channels":["C0123ABCD"]}"#)
-                ]
+                // An untick, a whole workspace gone, and the same id moved to another workspace or
+                // taken from one of two that have it.
+                "workspaces": [
+                    (
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD","C0456EFGH"]}}"#,
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}"#
+                    ),
+                    (#"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}"#, #"{"workspaces":{}}"#),
+                    (
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}"#,
+                        #"{"workspaces":{"T0EXAMPLE2":["C0123ABCD"]}}"#
+                    ),
+                    (
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"],"T0EXAMPLE2":["C0123ABCD"]}}"#,
+                        #"{"workspaces":{"T0EXAMPLE2":["C0123ABCD"]}}"#
+                    ),
+                ],
+                // What Bifrost Dev wrote before workspaces, which gives a module nothing.
+                "channels": [],
             ]
         case .openLinks:
             [
