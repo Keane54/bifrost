@@ -10,8 +10,10 @@ import { join } from 'node:path'
 
 import { describe, onTestFinished, test } from 'vitest'
 
+import { blocks } from '../src/blocks/schema.ts'
 import { behindEngineFlags, floorLimited, withheldByHost } from '../src/build/module-runtime.ts'
-import { limits } from '../src/client/index.ts'
+import { catalogue } from '../src/client/generated/catalogue.ts'
+import * as client from '../src/client/index.ts'
 import { parse } from '../src/commands.ts'
 import type { Entry } from '../src/reference/format.ts'
 import { answer } from '../src/reference/inspect.ts'
@@ -22,6 +24,9 @@ import { manifest } from './temp-module.ts'
 
 const recipes = join(import.meta.dirname, 'fixtures', 'recipes')
 const knowledge = shippedKnowledge({ recipes })
+const { limits } = client
+// The hooks the SDK hands an author, so a new one is counted without being added here.
+const hooks = Object.keys(client).filter(name => /^use[A-Z]/.test(name))
 
 // A folder with the manifest given in it, as JSON or as it's written, or with none.
 function folder(contents?: Record<string, unknown> | string): string {
@@ -575,10 +580,10 @@ describe('findAndList', () => {
   test('listTakesAKind', () => {
     const all = ask('list')
     assert.equal(all.outcome, 'listed')
-    assert.equal(all.json.kinds.hook, 11)
+    assert.equal(all.json.kinds.hook, hooks.length)
     for (const kind of ['hook', 'hooks']) {
       const { json } = ask(`list ${kind}`)
-      assert.equal(json.entries.length, 11)
+      assert.equal(json.entries.length, hooks.length)
       assert.equal(json.entries[0].id, 'useCall')
     }
     assert.deepEqual([ask('list zebra').outcome, ask('list zebra').code], ['no-match', 1])
@@ -589,7 +594,9 @@ describe('findAndList', () => {
     assert.deepEqual([outcome, code], ['listed', 0])
     assert.deepEqual([json.coverage.partial, json.coverage.missing], [false, []])
     assert.match(text, /^Bifrost module SDK \S+/)
-    assert.match(text, /12 calls {2}11 hooks {2}19 blocks/)
+    const calls = Object.keys(catalogue.calls).length
+    const drawn = Object.keys(blocks).length
+    assert.ok(text.includes(`${calls} calls  ${hooks.length} hooks  ${drawn} blocks`), text)
     assert.match(text, /inspect find <words>/)
     assert.match(text, /inspect guide +how to go about something/)
   })

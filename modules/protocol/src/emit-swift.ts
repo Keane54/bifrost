@@ -17,6 +17,7 @@ import {
   models,
   oneOfName,
   openEnumMost,
+  pascal,
   permissionCase,
   permissionList,
   refusalCase,
@@ -1730,6 +1731,24 @@ export function swiftExamples(specs: Specs): string {
   const all = given.map(spec => camel(spec.capability))
   const joined = all.length === 0 ? '[]' : all.join(' + ')
   lines.push(...fit(`static let all: [CapabilityExample] = ${joined}`, '    ', 'swift'))
+  const called = specs.specs.filter(spec => Object.keys(spec.calls).length > 0)
+  lines.push(
+    '',
+    ...comment(
+      [
+        "The names the router's own calls have, by capability, so a test of every call takes in " +
+          'a new one.',
+      ],
+      '    ',
+    ),
+    `    static let calls: [String: [String]] = [${called.length === 0 ? ':]' : ''}`,
+    ...called.map(
+      spec =>
+        `        ${swiftString(spec.capability)}: ` +
+        `${pascal(spec.capability)}Call.Name.allCases.map(\\.rawValue),`,
+    ),
+    ...(called.length === 0 ? [] : ['    ]']),
+  )
   for (const spec of given) {
     lines.push('', `    private static let ${camel(spec.capability)}: [CapabilityExample] = [`)
     for (const example of spec.examples) {

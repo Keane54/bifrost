@@ -11,18 +11,6 @@ import Testing
 // to what Bifrost answers. capability-examples.test.ts replays the same examples through the
 // framework's harness.
 
-// Every call of every spec core.json lists, by its capability, as the generated code names them.
-// A spec that's listed but missing here fails the coverage check, as its examples name a
-// capability this doesn't have.
-private let specCalls: [String: [String]] = [
-    "storage": StorageCall.Name.allCases.map(\.rawValue),
-    "notify": NotifyCall.Name.allCases.map(\.rawValue),
-    "bifrost-data": BifrostDataCall.Name.allCases.map(\.rawValue),
-    "jobs": JobsCall.Name.allCases.map(\.rawValue),
-    "discuss": DiscussCall.Name.allCases.map(\.rawValue),
-    "slack": SlackCall.Name.allCases.map(\.rawValue),
-]
-
 @MainActor
 @Suite("Capability examples")
 struct CapabilityExamplesTests {
@@ -46,8 +34,8 @@ struct CapabilityExamplesTests {
     // its spec, so it counts for no call.
     @Test func everyCallHasAnAnswerAndARefusal() {
         let examples = CapabilityExamples.all
-        #expect(Set(examples.map(\.capability)) == Set(specCalls.keys))
-        for (capability, calls) in specCalls {
+        #expect(Set(examples.map(\.capability)) == Set(CapabilityExamples.calls.keys))
+        for (capability, calls) in CapabilityExamples.calls {
             #expect(!calls.isEmpty, "\(capability)")
             for call in calls {
                 let own = examples.filter {

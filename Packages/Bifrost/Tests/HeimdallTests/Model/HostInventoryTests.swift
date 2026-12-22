@@ -251,16 +251,9 @@ struct HostInventoryTests {
     // Every call this build lists is one Heimdall's router knows, needing the permission the lock
     // gives it, and every name the router's generated calls have is listed under its capability,
     // so a module is never told of a call that would come back unknown-call, or left without one
-    // that works. A capability with calls that this table leaves out fails too.
+    // that works.
     @Test func everyCallIsOneTheRouterKnows() throws {
-        let known: [String: [String]] = [
-            "storage": StorageCall.Name.allCases.map(\.rawValue),
-            "notify": NotifyCall.Name.allCases.map(\.rawValue),
-            "bifrost-data": BifrostDataCall.Name.allCases.map(\.rawValue),
-            "jobs": JobsCall.Name.allCases.map(\.rawValue),
-            "discuss": DiscussCall.Name.allCases.map(\.rawValue),
-            "slack": SlackCall.Name.allCases.map(\.rawValue),
-        ]
+        let known = CapabilityExamples.calls
         let current = HostInventory.current.capabilities
         let called = current.filter { !$0.value.calls.isEmpty }
         #expect(Set(called.keys) == Set(known.keys))

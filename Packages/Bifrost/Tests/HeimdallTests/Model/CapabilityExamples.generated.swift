@@ -27,6 +27,17 @@ struct CapabilityExample: Sendable {
 enum CapabilityExamples {
     static let all: [CapabilityExample] = storage + notify + bifrostData + jobs + discuss + slack
 
+    // The names the router's own calls have, by capability, so a test of every call takes in a new
+    // one.
+    static let calls: [String: [String]] = [
+        "storage": StorageCall.Name.allCases.map(\.rawValue),
+        "notify": NotifyCall.Name.allCases.map(\.rawValue),
+        "bifrost-data": BifrostDataCall.Name.allCases.map(\.rawValue),
+        "jobs": JobsCall.Name.allCases.map(\.rawValue),
+        "discuss": DiscussCall.Name.allCases.map(\.rawValue),
+        "slack": SlackCall.Name.allCases.map(\.rawValue),
+    ]
+
     private static let storage: [CapabilityExample] = [
         CapabilityExample(
             capability: "storage", name: nil, call: "storage.get",

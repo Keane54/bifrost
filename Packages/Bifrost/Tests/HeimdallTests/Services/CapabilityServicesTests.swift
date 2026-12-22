@@ -30,7 +30,9 @@ struct CapabilityServicesTests {
         #expect(services.slack is SlackSamples)
         #expect(services.links is LinksSamples)
         let fields = Mirror(reflecting: services).children.map { "\(type(of: $0.value))" }
-        #expect(fields.count == 7)
+        // Every capability has a service but ui, which is the blocks a module draws with.
+        let named = Set(HostInventory.current.capabilities.keys).subtracting(["ui"])
+        #expect(fields.count == named.count && services.all.count == named.count)
         #expect(fields.allSatisfy { $0.hasSuffix("Samples") }, "\(fields)")
         let manifest = ModuleManifest(
             id: "demo", name: "Demo", framework: 1,

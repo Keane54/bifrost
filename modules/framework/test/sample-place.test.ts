@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { describe, onTestFinished, test } from 'vitest'
 
 import { checkSampleData, SampleDataError } from '../src/build/sample-data.ts'
-import { sampleShapes } from '../src/testing/generated/index.ts'
+import { sampleCallKeys, sampleShapes } from '../src/testing/generated/index.ts'
 import { tempModule } from './temp-module.ts'
 
 function refusal(value: unknown): SampleDataError {
@@ -134,9 +134,10 @@ describe('thePlaceAndWhatGoesThere', () => {
       says({ version: 1, Calls: {} }),
       'Expected only the keys version, storage and calls at the top level.',
     )
-    assert.match(
-      says(calls('slack.chanels', [])) ?? '',
-      /^Expected only the keys sessions\.list, .* and slack\.user at calls\.$/,
+    const last = sampleCallKeys.at(-1)
+    assert.equal(
+      says(calls('slack.chanels', [])),
+      `Expected only the keys ${sampleCallKeys.slice(0, -1).join(', ')} and ${last} at calls.`,
     )
   })
 
