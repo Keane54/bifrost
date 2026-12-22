@@ -40,9 +40,9 @@ const suite: readonly (readonly [string, readonly string[]])[] = [
   ['refresh', ['useRefresh']],
   ['thread replies', ['bifrost.slack.thread']],
   ['error message', ['ErrorLine']],
-  ['older bifrost optional call', ['bifrost.host.revision']],
+  ['older bifrost optional call', ['BF-CAP-001']],
   ['http request', ['runtime.fetch', 'boundary.network']],
-  ['testing', ['testing.runModule']],
+  ['testing', ['guide.testing']],
   ['persist a preference', store],
   ['show a list of running sessions', ['bifrost.sessions']],
   ['get replies to a message', ['bifrost.slack.thread']],
@@ -71,6 +71,10 @@ test('theKnownQuestionsAreAnsweredInTheFirstFive', () => {
   console.log(`inspect find: ${suite.length - misses.length} of 36 shown, ${first} of them first`)
   assert.equal(suite.length, 36)
   assert.ok(misses.length <= 2, misses.join('\n'))
+  // These two are asked all the time, so they aren't among the ones that can miss.
+  for (const query of ['error message', 'selected channel was removed']) {
+    assert.ok(!misses.some(miss => miss.startsWith(query)), misses.join('\n'))
+  }
   assert.ok(!misses.some(miss => miss.startsWith(guard)), misses.join('\n'))
 })
 
@@ -155,7 +159,12 @@ test('everyAnswerSaysWhyItMatched', () => {
 // that shares the words.
 test('theFirstLineIsSomethingToUse', () => {
   const usable = ['hook', 'call', 'block', 'function', 'boundary', 'recipe', 'type']
-  const failures = ['slack disconnected', 'permission denied', 'permission revoked']
+  const failures = [
+    'slack disconnected',
+    'permission denied',
+    'permission revoked',
+    'selected channel was removed',
+  ]
   for (const [query] of suite) {
     const [first] = shown(query)
     const kinds = failures.includes(query) ? ['refusal'] : usable

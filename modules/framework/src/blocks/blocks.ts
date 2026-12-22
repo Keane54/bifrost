@@ -158,7 +158,7 @@ export const Loading = block<LoadingProps>('Loading')
 export const EmptyState = block<EmptyStateProps>('EmptyState')
 
 /**
- * Shows what went wrong, in the error colour: `<ErrorLine>Couldn't read the sessions.</ErrorLine>`.
+ * Shows an error message in the error colour: `<ErrorLine>Couldn't read the sessions.</ErrorLine>`.
  * Write it for the user, from the error's `code`. It has no close button, so stop drawing it when
  * it's over.
  */

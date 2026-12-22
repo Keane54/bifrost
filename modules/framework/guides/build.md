@@ -20,7 +20,7 @@ A `TS` code is TypeScript's own, and any other that doesn't start with BF- comes
 <!-- codes -->
 | Code | What it's about |
 | --- | --- |
-| BF-CAP-001 | A call that not every Bifrost the module runs on has, made without testing for it. |
+| BF-CAP-001 | An optional call, one an older Bifrost may not have, made without testing for it. |
 | BF-CAP-002 | Something in the manifest's requires that this version of the framework can't meet. |
 | BF-CAP-003 | A setting the capability checks can't do without, turned off in the tsconfig. |
 | BF-CAP-004 | A file the type check couldn't look at, so nothing in it has been checked. It builds with `--allow-unchecked`. |

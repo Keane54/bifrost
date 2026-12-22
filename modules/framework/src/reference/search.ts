@@ -43,7 +43,7 @@ const synonyms: readonly (readonly [string, string])[] = [
   ['job', 'ai llm summarise summarize prompt generate model classify translate'],
   ['notify', 'notification alert push toast banner'],
   ['channel', 'picker'],
-  ['chosen', 'choose pick picker select untick'],
+  ['chosen', 'choose pick picker select untick remove'],
   ['select', 'dropdown picker choose menu'],
   ['segmented', 'tab toggle switch'],
   ['field', 'input textbox form type'],
@@ -122,6 +122,8 @@ const worth: Readonly<Record<string, number>> = {
   type: 0.7,
   guide: 0.7,
   refusal: 0.6,
+  diagnostic: 0.6,
+  command: 0.6,
   signal: 0.6,
   class: 0.6,
   value: 0.6,
@@ -171,7 +173,11 @@ function indexed(id: string, entry: Entry, knowledge: Knowledge): Indexed {
       words(`${id.replace(/^(?:bifrost|type|limit|runtime|boundary)\./, '')} ${others}`),
     ),
     given: new Set(words(given)),
-    headings: [title, ...(Array.isArray(sections) ? sections : [])]
+    // A code has no title but the line that says what it's about.
+    headings: [
+      title ?? (entry.kind === 'diagnostic' ? summary : null),
+      ...(Array.isArray(sections) ? sections : []),
+    ]
       .filter(each => typeof each === 'string')
       .map(each => new Set(words(each))),
     body: new Set(words(said.filter(each => typeof each === 'string').join(' ')).slice(0, longest)),
