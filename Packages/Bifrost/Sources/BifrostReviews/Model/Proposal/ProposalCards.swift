@@ -182,6 +182,12 @@ package struct ProposalCard: Identifiable, Equatable {
     // checks rather than a comment.
     package var isCI: Bool { id == .ci || id == .item(CIHold.item) }
 
+    // True for a held CI fix that nobody needs any more, which waits for nothing.
+    package var isUnusedFix: Bool {
+        guard id == .item(CIHold.item), case .outOfDate = phase else { return false }
+        return true
+    }
+
     // The title of the closed fold of the reviewer's comment.
     package var commentFold: String? {
         guard quote != nil, let author else { return nil }
@@ -341,12 +347,12 @@ package enum ProposalCards {
     }
 
     // The intro counts the cards that still need the user the way Apply all counts them: the
-    // comment cards and a held CI fix, but not the CI card, a card whose Apply went or one whose
-    // proposal has gone. With both kinds it names each, and with no comment card it's nil, so a
-    // panel with only CI cards keeps the CI intro.
+    // comment cards and a held CI fix, but not the CI card, an unused CI fix, a card whose Apply
+    // went or one whose proposal has gone. With both kinds it names each, and with no comment card
+    // it's nil, so a panel with only CI cards keeps the CI intro.
     package static func intro(_ cards: [ProposalCard]) -> String? {
         let open = cards.filter { card in
-            if card.id == .ci || card.phase == .gone { return false }
+            if card.id == .ci || card.phase == .gone || card.isUnusedFix { return false }
             if case .done = card.phase { return false }
             return true
         }

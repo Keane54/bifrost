@@ -433,6 +433,7 @@ struct ProposalCardsTests {
             ProposalTexts.showFile, ProposalTexts.showFullLine, ProposalTexts.afterCIFix,
             ProposalTexts.applyAndPush, ProposalTexts.intro(comments: 2, ciFixes: 2),
             ProposalTexts.ciOutOfDate, ProposalTexts.pushedFix(try ReviewData.commit()),
+            ProposalTexts.unusedFixIntro, ProposalTexts.replacingUnused(nil),
         ]
         let reasons: [CIHoldReason] = [
             .notTestsOnly(first: "src/a.ts", others: 0), .notTestsOnly(first: "a", others: 1),
@@ -520,6 +521,21 @@ extension ProposalCardsTests {
         #expect(late.actions == [.redo, .handleMyself])
         late.takesAnswer = false
         #expect(late.actions.isEmpty)
+    }
+
+    // An unused CI fix needs nothing from the user, so the intro leaves it out beside a comment.
+    @Test func theIntroLeavesAnUnusedFixOut() throws {
+        func card(_ id: NodeID, _ question: Question) -> ProposalCard {
+            ProposalCards.card(id, question, board: Self.board, lacksWorkflowScope: false)
+        }
+        let comment = card(
+            try ReviewData.node("PRRT_1"), Self.question(.reply("No."), minutes: 60))
+        let held = CIHold.unused(try Self.held(), summary: "The test expects 20.", at: Date())
+        let unused = card(CIHold.item, held)
+        #expect(unused.isUnusedFix && !comment.isUnusedFix)
+        #expect(
+            ProposalCards.intro([unused, comment])
+                == "1 comment needs you, and there's a proposal for it.")
     }
 
     // A card whose thread the last poll shows resolved isn't work for any round, so it takes

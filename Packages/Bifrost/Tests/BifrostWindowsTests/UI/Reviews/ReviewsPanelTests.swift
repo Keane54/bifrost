@@ -895,6 +895,28 @@ struct ReviewsPanelTests {
         #expect(ReviewsMenu.buttons(asks).isEmpty)
     }
 
+    // An unused CI fix needs nothing from the user, so the row keeps its Merge button, but a click
+    // on the row and Review in its menu still open the panel to read the fix.
+    @Test func anUnusedFixCanStillBeRead() throws {
+        let p = Parts()
+        let pr = try key("owner-a/repo-c#5")
+        let offer = MergeOffer(
+            head: try #require(CommitID(String(repeating: "a", count: 40))), base: "main",
+            method: .squash, methods: [.squash])
+        var row = try mine(pr.text, .readyToMerge(offer))
+        #expect(!ReviewsMenu.mineItems(row, hasSession: false).contains(.answerClaude))
+        row.unusedFixes = 1
+        #expect(ReviewsMenu.mineItems(row, hasSession: false).contains(.answerClaude))
+        #expect(!ReviewsMenu.buttons(row).contains(.answerClaude))
+        p.feed.snapshot.mine = [row]
+        let opened = Recorder<PRKey>()
+        p.panels.links.openProposals = { opened.record($0) }
+        let model = try p.model()
+        model.click(pr, command: false)
+        model.choose(.answerClaude, for: pr)
+        #expect(opened.values == [pr, pr])
+    }
+
     // A row where proposals or questions wait has one Review button, which opens their panel as a
     // click on the row does. The menu item says Review too, but keeps its "answer-claude" ID so
     // nothing saved under it changes. Review on a To review row is a different action that starts

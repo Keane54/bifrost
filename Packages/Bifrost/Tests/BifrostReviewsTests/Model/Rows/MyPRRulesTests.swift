@@ -580,6 +580,32 @@ struct MyPRRulesTests {
         #expect(counts.proposals == 1 && counts.questions == 1)
     }
 
+    // A held CI fix that nobody needs any more isn't work for the user: the row doesn't count it,
+    // offers Merge again and says "1 unused fix" quietly, and the panel still opens to read it. A
+    // current one counts as a proposal, with no note. A comment's out-of-date proposal counts.
+    @Test func anUnusedFixIsAQuietNote() throws {
+        let change = HeldChange(
+            owner: CIHold.item, commit: try R.commit("f"), base: try R.commit("a"),
+            message: "fix: use the new limit", paths: ["src/limit.ts"],
+            stat: DiffStat(files: 1, added: 1, removed: 1))
+        var state = R.turnedOn()
+        state.prs[try key(), default: PRState()].questions[CIHold.item] = CIHold.unused(
+            change, summary: "The test expects 20.", at: R.at(-5))
+        let shown = try row(ready(), state)
+        guard case .readyToMerge? = shown.mineState?.claude else {
+            Issue.record("The row doesn't offer Merge.")
+            return
+        }
+        #expect(shown.notes == ["1 unused fix"] && shown.questions == 0)
+        #expect(shown.unusedFixes == 1 && shown.opensProposals)
+        state.prs[try key()]?.questions[CIHold.item]?.outOfDate = false
+        let current = try row(ready(), state)
+        #expect(current.mineState?.claude == .proposals(proposals: 1, questions: 0))
+        #expect(current.notes.isEmpty && current.unusedFixes == 0 && current.opensProposals)
+        state.prs[try key()]?.questions = [:]
+        #expect(try !row(ready(), state).opensProposals)
+    }
+
     // Only an unanswered ask counts: every proposal kind as a proposal, also when it's gone out
     // of date and waits for Redo it, and a plain question as a question. Once the user sends one
     // back, with notes, a pick or an answer, it waits on the round and drops off the row.

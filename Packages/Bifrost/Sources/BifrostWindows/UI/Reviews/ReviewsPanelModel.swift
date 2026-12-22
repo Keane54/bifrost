@@ -607,15 +607,16 @@ package final class ReviewsPanelModel {
     // MARK: - The actions
 
     // A click on the row of the PR. Cmd+click opens the PR on GitHub. A plain click on a My PRs
-    // row with proposals or questions opens the Proposals panel. Else a plain click opens the chat
-    // of the PR session while the session works or needs the user, else it does nothing.
+    // row with proposals, questions or an unused CI fix opens the Proposals panel. Else a plain
+    // click opens the chat of the PR session while the session works or needs the user, else it
+    // does nothing.
     package func click(_ pr: PRKey, command: Bool) {
         guard let row = row(pr) else { return }
         if command {
             openOnGitHub(pr)
             return
         }
-        if row.tab == .mine && row.questions > 0 {
+        if row.tab == .mine && row.opensProposals {
             links.openProposals(pr)
             return
         }

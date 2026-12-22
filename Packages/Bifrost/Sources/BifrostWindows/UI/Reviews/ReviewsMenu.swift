@@ -137,7 +137,7 @@ package enum ReviewsMenu {
         var items: [ReviewsMenuItem] = [.openOnGitHub]
         guard case .mine(_, let claude) = row.state, claude != .fork else { return items }
         if hasSession { items.append(.openSession) }
-        if row.questions > 0 { items.append(.answerClaude) }
+        if row.opensProposals { items.append(.answerClaude) }
         let handles: Bool
         switch claude {
         case .waiting, .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI,

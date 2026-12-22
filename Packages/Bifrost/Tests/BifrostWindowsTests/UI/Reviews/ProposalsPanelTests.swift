@@ -254,6 +254,22 @@ struct ProposalsPanelTests {
         await f.end()
     }
 
+    // With only an unused CI fix left, the panel says there's nothing to do rather than asking.
+    @Test func anUnusedFixAsksForNothing() async throws {
+        let f = try await ProposalsPanelFixture()
+        await f.open()
+        f.ci = nil
+        let held = HeldChange(
+            owner: CIHold.item, commit: f.commit, base: f.commit, message: "fix: the limit",
+            paths: ["src/limit.ts"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        let question = CIHold.unused(held, summary: "The test expects 20.", at: f.at)
+        await f.store.update { $0.prs[f.pr]?.questions = [CIHold.item: question] }
+        #expect(f.proposals.cards.map(\.actions) == [[.handleMyself]])
+        #expect(
+            f.proposals.intro == "This CI fix wasn't used, so there's nothing you need to do.")
+        await f.end()
+    }
+
     // Apply on a held CI fix says it pushes, since there's no thread to resolve, while a comment's
     // card keeps "Apply and resolve".
     @Test func applyOnAHeldCIFixSaysItPushes() async throws {

@@ -108,14 +108,14 @@ package final class ProposalsPanels: PanelBodiesPart {
     package var cards: [ProposalCard] { flow?.cards ?? [] }
 
     // The intro: how many comments need the user, or the CI question's own intro when only its
-    // card or a held CI fix waits. nil when every card is done.
+    // card or a held CI fix waits, or that there's nothing to do for an unused one. nil when every
+    // card is done.
     package var intro: String? {
         let cards = cards
         if let intro = ProposalCards.intro(cards) { return intro }
-        guard let ci = cards.first(where: \.isCI), !ci.phase.isSettled else {
-            return nil
-        }
-        return Self.ciIntroText
+        let open = cards.filter { $0.isCI && !$0.phase.isSettled }
+        guard !open.isEmpty else { return nil }
+        return open.allSatisfy(\.isUnusedFix) ? ProposalTexts.unusedFixIntro : Self.ciIntroText
     }
 
     package var showsApplyAll: Bool { flow?.showsApplyAll ?? false }

@@ -188,6 +188,7 @@ enum MyPRRules {
             let claude = Self.claude(
                 pr, prState, queue: state.queue, clones: clones, asks: asks)
             let later = items.laterCopilot.count
+            let unused = CIHold.hasUnused(in: prState) ? 1 : 0
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
             let row = ReviewRow(
                 id: pr.key, state: .mine(status, claude), repo: pr.key.repo.name, title: pr.title,
@@ -197,9 +198,10 @@ enum MyPRRules {
                 notes: [
                     later == 0 ? nil : RowText.laterCopilot(later),
                     waiting == 0 ? nil : RowText.older(waiting),
+                    unused == 0 ? nil : RowText.unusedFixes(unused),
                 ].compactMap { $0 },
                 status: RowText.claude(claude), waiting: waiting, laterCopilot: later,
-                questions: asks.proposals + asks.questions,
+                questions: asks.proposals + asks.questions, unusedFixes: unused,
                 unsentUpdates: Self.hasUnsentUpdates(prState),
                 unsavedFiles: prState.waiting?.fileCount ?? 0,
                 resolvable: Self.isResolvable(pr, prState, queue: state.queue))

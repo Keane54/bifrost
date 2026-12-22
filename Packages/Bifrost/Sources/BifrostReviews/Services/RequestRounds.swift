@@ -322,12 +322,13 @@ extension ReviewRounds {
                 case .text: prState.questions[id]?.answer = texts[id]
                 case .handleMyself where id == CIHold.item:
                     // The user takes the failed CI of that head over, as I'll handle it on the CI
-                    // card does, so no CI round starts on it. It's no comment, so nothing is
-                    // handled.
+                    // card does, so no CI round starts on it. A fix that's out of date by now is
+                    // only cleared, since its failure is over and a new one there still needs a
+                    // round. It's no comment, so nothing is handled.
                     prState.questions[id] = nil
                     if case .change(let held) = question.ask {
                         dropped.insert(held.commit)
-                        if prState.ci?.chain.contains(held.base) == true {
+                        if !question.outOfDate, prState.ci?.chain.contains(held.base) == true {
                             prState.ci?.userHandles = held.base
                         }
                     }

@@ -44,6 +44,12 @@ package enum CIHold {
             at: time, seenUntil: time)
     }
 
+    // True while the PR has a held fix that nobody needs any more: its head passed or moved. It
+    // waits for nothing, so the row says it's there and doesn't count it.
+    package static func hasUnused(in prState: PRState) -> Bool {
+        waiting(in: prState)?.question.outOfDate == true
+    }
+
     // True while a held fix that's still current waits on this head: no CI round starts on it
     // until the user applies it, sends it back or takes it over. One that's gone out of date
     // blocks nothing, so a new failure gets a round, and a fix that round holds takes its place.

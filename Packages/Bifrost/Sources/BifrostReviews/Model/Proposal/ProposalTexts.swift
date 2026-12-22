@@ -31,6 +31,10 @@ package enum ProposalTexts {
         return "\(commentCount) and \(fixCount) need you."
     }
 
+    // The intro of a panel with only a CI fix that nobody needs any more.
+    package static let unusedFixIntro =
+        "This CI fix wasn't used, so there's nothing you need to do."
+
     package static func applyAll(_ count: Int) -> String { "Apply all \(count)" }
 
     // MARK: - Tags
@@ -274,6 +278,12 @@ package enum ProposalTexts {
         case .cantTell: return "Bifrost couldn't tell whether this is still needed"
         case .maybePushed: return "Bifrost couldn't tell whether this reached GitHub"
         }
+    }
+
+    // What the line of a CI fix says when it took the place of one that nobody needed, as a PR
+    // holds one CI fix at most.
+    package static func replacingUnused(_ line: String?) -> String {
+        (line.map { $0 + ". " } ?? "") + "It replaces an earlier fix that wasn't used."
     }
 
     // What Apply does on a held CI fix, which has no thread to reply to or resolve.

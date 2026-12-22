@@ -2229,8 +2229,9 @@ extension CIRoundTests.Held {
         #expect(!(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test.")))
         #expect(!(await f.rounds.rework(f.pr, item: CIHold.item, notes: nil)))
         #expect(f.held?.outOfDate == true && f.mark?.question == nil)
-        // The row still counts the card the panel shows.
-        #expect(f.claude == .proposals(proposals: 1, questions: 0))
+        // The row doesn't count it any more, and says it's there.
+        #expect(f.claude == .waiting)
+        #expect(Rows.mine(f.poll, f.store.state, f.config).first?.notes == ["1 unused fix"])
         await waitUntil { f.rounds.ownRuns[f.pr] == nil }
         try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
         let round = try f.pollNow()
@@ -2241,6 +2242,10 @@ extension CIRoundTests.Held {
         await ended(round)
         let change = try #require(f.heldChange)
         #expect(change.commit != old.commit && f.held?.outOfDate == false)
+        #expect(
+            f.held?.line
+                == "Pending review - changes src/app.ts and 1 more file. It replaces an earlier "
+                + "fix that wasn't used.")
         #expect(f.mark?.fixes == 2 && f.mark?.chain == [f.head])
         #expect(!(await HeldChanges(git: f.repos.store.git).exists(old, pr: f.pr)))
         #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
@@ -2588,6 +2593,28 @@ extension CIRoundTests.Held {
         #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
         #expect(f.mark?.question == nil && f.store.state.queue.isEmpty)
         #expect(f.rounds.queue.task(of: f.pr) == nil)
+        await f.end()
+    }
+
+    // I'll handle it on a fix that isn't needed any more only clears it: a new failure on the same
+    // head still gets a round. What counts is the fix as it is at the click, so it's the same when
+    // the poll that sent it out of date came after the card was drawn.
+    @Test func clearingAnUnusedFixKeepsTheRoundsOnThatHead() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        let drawn = ProposalCards.card(
+            CIHold.item, try #require(f.held), board: .none, lacksWorkflowScope: false)
+        #expect(drawn.phase == .ready && drawn.actions.contains(.handleMyself))
+        try f.passes(polled: true)
+        f.rounds.afterPoll(f.poll)
+        #expect(await f.rounds.answerQuestions(f.pr, [CIHold.item: .handleMyself]))
+        #expect(f.held == nil && f.mark?.userHandles == nil)
+        #expect(!(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr)))
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) != nil)
         await f.end()
     }
 

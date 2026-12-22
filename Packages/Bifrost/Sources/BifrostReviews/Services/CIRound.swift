@@ -815,7 +815,7 @@ final class CIRound {
             }
         }
         let pr = pr
-        let (question, end): (Question, Ended) =
+        var (question, end): (Question, Ended) =
             switch kept {
             case .waiting(let why, let ci):
                 (
@@ -838,6 +838,8 @@ final class CIRound {
             else { return }
             if let old = CIHold.waiting(in: prState)?.change.commit, old != held.commit {
                 replaced = old
+                question.line = ProposalTexts.replacingUnused(question.line)
+                    .cut(utf16: Question.maxLine)
             }
             if !fix.counted { ci.fixes += 1 }
             if ci.question?.answer != nil { ci.question = nil }

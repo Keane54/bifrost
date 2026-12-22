@@ -1119,15 +1119,15 @@ and every other PR is Waiting. A round in the queue shows
 Cloning while the clone of its repository runs, and Trust needed while that clone waits for your
 trust (see "Clones and trust").
 
-The pending texts count what you haven't answered yet. A held change, a held CI fix, a ticket
-edit, a held reply and a set of choices each count as a proposal (`Ask.isProposal`, counted by
+The pending texts count what you haven't answered yet. A held change, a held CI fix, a ticket edit,
+a held reply and a set of choices each count as a proposal (`Ask.isProposal`, counted by
 `ProposalRules.openCounts`), and anything else is a question, including an off-limits comment and
 the question about failed CI while the row shows it. A proposal that's gone out of date still
-counts, since it waits for Redo it (or I'll handle it, for a held CI fix), but one you've already
-sent back, with notes, a pick or an answer, drops off the row while its round works on it. The text
-only names the kinds that are there, and the Review button opens the panel of that PR's proposals
-and questions, just as a click on the row does. That's a different action from Review on a To
-review row, which starts a review round.
+counts, since it waits for Redo it, but a held CI fix that's out of date doesn't, as nothing waits
+on it (see the notes below), and one you've already sent back, with notes, a pick or an answer,
+drops off the row while its round works on it. The text only names the kinds that are there, and the
+Review button opens the panel of that PR's proposals and questions, just as a click on the row does.
+That's a different action from Review on a To review row, which starts a review round.
 
 Has conflicts turns red, with the failure as its tip, only when Bifrost's attempt on this exact
 head and base commit failed. As soon as either branch moves there's a new pair to try, so the row
@@ -1138,10 +1138,12 @@ CI automatically" is on and you've confirmed it in this app, the question is sti
 it's about the PR's current head, which hasn't passed since. Has conflicts and Retrying CI don't
 count as needing you, so those rows keep their place in their status group.
 
-The notes are "Copilot: 3 more" for the threads of later Copilot reviews and "2 older comments" for
-the items that wait for Handle now. While "Handle comments on my PRs automatically" is off, or you
-haven't yet turned it on and confirmed it in this app, the new work waits too, so it counts as
-older.
+The notes are "Copilot: 3 more" for the threads of later Copilot reviews, "2 older comments" for the
+items that wait for Handle now, and "1 unused fix" for a CI fix that Bifrost kept and nobody needs
+any more. An unused fix doesn't hold back the Merge button or make the row need you, and a click on
+the row, or Review in its menu, still opens the panel to read it. While "Handle comments on my PRs
+automatically" is off, or you haven't yet turned it on and confirmed it in this app, the new work
+waits too, so it counts as older.
 
 A row that needs you, because proposals or questions are pending or your own change is waiting,
 comes first and keeps the red box, even though the pending text itself is amber. The others follow
@@ -2604,8 +2606,9 @@ head has moved or passed, even with the old failure still listed, the card goes 
 "The checks have changed since this fix was made, so it might be outdated.", unless an Apply has it
 at that moment. There's nothing left for a round to redo then, so the card only offers I'll handle
 it, and it stops holding up its head: a new failure there gets a round, and a fix that round holds
-takes the old card's place. Until you click it, the row keeps counting the old card as a pending
-proposal, the same as the panel shows it.
+takes the old card's place. Its line then ends "It replaces an earlier fix that wasn't used." The
+row stops counting the old card as pending and says "1 unused fix" instead, so a PR that passed can
+offer Merge.
 
 Ask for changes reads the head first in the same way, and after a pass or a newer commit it keeps
 the fix, out of date, and starts nothing. Otherwise it sends a current fix back the way an answer to
@@ -2615,9 +2618,10 @@ The round makes the fix again, and the rule checks the new one like any other. T
 reworking for as long as that answer waits. If the head moves before the round takes it, the answer
 belongs to the old head and the round only looks at the new one. It doesn't go while the PR has a
 question about failed CI on another head, answered or not, so that one's never lost. I'll handle it
-drops the fix and, while its head is still in the chain, stops the CI rounds on that head, as it
-does on the CI card. A held fix keeps the PR's request session from the idle stop until you've dealt
-with it, just like a comment's held change (see "PR sessions").
+drops the fix. On an unused one that's all it does, and on a current one whose head is still in the
+chain, it also stops the CI rounds on that head, as it does on the CI card. A held fix keeps the
+PR's request session from the idle stop until you've dealt with it, just like a comment's held
+change (see "PR sessions").
 
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
@@ -3148,13 +3152,14 @@ you." when a choice or a question is among them, with "1 comment needs you, and 
 for it." and "1 comment needs you." for one. A held CI fix counts as one more, the way Apply all
 counts it, and with both kinds the intro names each, as in "1 comment and 1 CI fix need you.", "2
 comments and 1 CI fix need you." or "1 comment and 2 CI fixes need you.". The CI card, a card whose
-Apply went and one whose proposal has gone don't count. When only the question about failed CI or a
-held CI fix is left, the panel keeps the CI intro, "The failed checks on this PR require your input
-before Bifrost can continue.", and with nothing left it says "Nothing to review right now." Apply
-all, as "Apply all 3", sits at the right of the intro once it covers two cards (see "Applying a
-proposal" for what it does). It counts the cards it would apply, so a held change whose oldest card
-is busy with another click stays out of the count, as it stays out of the Apply. The reason of the
-last failed round shows under the intro.
+Apply went, an unused CI fix and one whose proposal has gone don't count. When only the question
+about failed CI or a held CI fix is left, the panel keeps the CI intro, "The failed checks on this
+PR require your input before Bifrost can continue.", with only an unused CI fix it says "This CI fix
+wasn't used, so there's nothing you need to do.", and with nothing left it says "Nothing to review
+right now." Apply all, as "Apply all 3", sits at the right of the intro once it covers two cards
+(see "Applying a proposal" for what it does). It counts the cards it would apply, so a held change
+whose oldest card is busy with another click stays out of the count, as it stays out of the Apply.
+The reason of the last failed round shows under the intro.
 
 The CI card comes first, then one card for each comment, oldest first. Each card starts with its
 tag ("Workflow change" in amber, "Code change" in green, "Ticket" in the accent colour, "Your call"
