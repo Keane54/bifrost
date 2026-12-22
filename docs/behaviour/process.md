@@ -173,7 +173,9 @@ and which environment to run it in.
   and never runs a real login shell.
 - Without claude, the app reads no session list and logs `Bifrost cannot find claude, so it does
   not read the session list.` Each Overview then shows `Bifrost can't find Claude Code. Install
-  it, then open Bifrost again.` in its error line.
+  it, then open Bifrost again.` in its error line. Try again in Settings > Live details, in Skills
+  or in the Setup dialog runs the same lookup, login shell included, and the start goes on if it
+  finds claude ([shell.md](shell.md)).
 
 ## Running claude
 

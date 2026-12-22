@@ -539,12 +539,68 @@ struct SetupDialogTests {
             #expect(model.control(row) == .retry)
             #expect(model.notes(row).first == "claude was not found.")
         }
-        await model.press(.retry, .live)
-        #expect(model.control(.live) == .retry)
         #expect(!model.isOff(.usage))
         model.done()
         await model.saving?.value
         #expect(s.settings.store.settings.setupDone)
+    }
+
+    // Try again looks for claude: the control turns while it looks, and with none both rows say
+    // that Bifrost looked. Once claude is there, either row finds it for both, and Install works
+    // with no restart.
+    @Test(arguments: [SetupRow.live, .skills])
+    func tryAgainFindsAClaudeInstalledMeanwhile(row: SetupRow) async throws {
+        let s = try await SetupParts()
+        defer { s.finish() }
+        let gate = TestGate()
+        let claude = FoundClaude()
+        s.live.model.attach(nil) {
+            await gate.pass()
+            return claude.sources
+        }
+        let model = try await s.shown()
+        for found in [false, true] {
+            if found { claude.sources = s.live.sources }
+            let press = Task { await model.press(.retry, row) }
+            #expect(await gate.waitUntilHolding())
+            #expect(model.control(row) == .progress)
+            #expect(model.isOff(.live) && model.isOff(.skills) && !model.isOff(.usage))
+            gate.open()
+            await press.value
+            for each in [SetupRow.live, .skills] {
+                #expect(model.control(each) == (found ? .install : .retry))
+                #expect(!model.isOff(each))
+                if found {
+                    #expect(model.notes(each) == [])
+                } else {
+                    #expect(
+                        model.notes(each).first
+                            == "Bifrost looked again, but claude still wasn't found.")
+                }
+            }
+        }
+        #expect(s.live.versionChecks == 1)
+        await model.press(.install, .live)
+        #expect(model.control(.live) == .toggle(on: true))
+    }
+
+    // Done and a quit during the search: the late answer changes nothing.
+    @Test func aStopDuringTheSearchChangesNothing() async throws {
+        let s = try await SetupParts()
+        defer { s.finish() }
+        let gate = TestGate()
+        s.live.model.attach(nil) { [live = s.live] in
+            await gate.pass()
+            return live.sources
+        }
+        let model = try await s.shown()
+        let press = Task { await model.press(.retry, .live) }
+        #expect(await gate.waitUntilHolding())
+        s.live.model.stop()
+        gate.open()
+        await press.value
+        #expect(s.live.model.status?.error == "claude was not found.")
+        #expect(s.live.versionChecks == 0)
     }
 
     // The box fits the smallest window with everything closed, at the height that the dialog
@@ -668,6 +724,12 @@ private final class SetupParts {
     enum SetupPartsError: Error {
         case noDialog
     }
+}
+
+// The claude that a search finds, or nil while there's none.
+@MainActor
+private final class FoundClaude {
+    var sources: LiveModel.Sources?
 }
 
 // Why account usage gets no updates, as the shell's link tells.

@@ -243,9 +243,9 @@ shows its name as you'd type it, such as `/bifrost-review`, then its group label
 normal text colour or "Called by name" in the dim one, and its description underneath.
 
 With no claude there's no skills control, so the section says `claude was not found.` with Try
-again, but it still lists the skills of the app's bundled folder under that line. If that folder
-can't be read, its reason follows: `claude was not found. Bifrost couldn't read its skills.
-<reason>`.
+again, which looks for claude again ([live.md](live.md), "Settings > Live details"), but it still
+lists the skills of the app's bundled folder under that line. If that folder can't be read, its
+reason follows: `claude was not found. Bifrost couldn't read its skills. <reason>`.
 
 The section reads its status once each time you open Settings, in the same way as Live details,
 and the search finds it by its title, the word "plugin", the state line, the button labels and the

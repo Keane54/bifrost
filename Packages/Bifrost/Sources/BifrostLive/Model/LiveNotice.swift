@@ -54,6 +54,10 @@ package enum LiveNotice: Sendable, Equatable {
 
 // The texts of Live details. The Setup dialog and the Live details section share them.
 package enum LiveTexts {
+    // In place of "claude was not found." when Try again looked for claude and didn't find it, so
+    // the press shows.
+    package static let claudeStillNotFound =
+        "Bifrost looked again, but claude still wasn't found."
     // The note after a good Install or Turn on of Live details or of the skills.
     package static let reloadNote =
         "Sessions that run now get the change after /reload-plugins or a restart."
