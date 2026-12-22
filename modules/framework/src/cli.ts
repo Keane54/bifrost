@@ -333,7 +333,8 @@ function failureOf(error: unknown) {
 
 // What a failed command says and exits with. A refusal prints its text, and for a build the type
 // check stopped or a bundle the build refused, what it found. In JSON the same go on stdout, a
-// refusal as a finding, or the findings of a refused bundle each as one.
+// refusal as a finding, or the findings of a refused bundle each as one. dev's goes on one line, as
+// everything it says in JSON does.
 async function failed(error: unknown, command: Command): Promise<number> {
   const failure = failureOf(error)
   const code = failure.refused ? exitCodes.refused : exitCodes.internal
@@ -341,7 +342,12 @@ async function failed(error: unknown, command: Command): Promise<number> {
     const { format, capabilities } = await formatter()
     const allowUnchecked = 'allowUnchecked' in command && command.allowUnchecked
     const options = { capabilities, allowUnchecked }
-    console.log(format.formatJSON(failure.json, { outcome: failure.outcome }, options))
+    const fields = { outcome: failure.outcome }
+    if (command.name === 'dev') {
+      console.log(JSON.stringify(format.machineReport(failure.json, fields, options)))
+    } else {
+      console.log(format.formatJSON(failure.json, fields, options))
+    }
     return code
   }
   // A refused bundle with no heading has its findings to show and nothing of its own to say.
@@ -400,7 +406,10 @@ if (help !== undefined) {
   if (args.includes('--json')) {
     try {
       const { format } = await formatter()
-      console.log(format.formatJSON({ findings: [{ message: usage }] }, { outcome: 'usage' }))
+      const report = { findings: [{ message: usage }] }
+      const fields = { outcome: 'usage' }
+      const line = args[0] === 'dev' ? format.machineReport(report, fields) : null
+      console.log(line === null ? format.formatJSON(report, fields) : JSON.stringify(line))
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error))
     }

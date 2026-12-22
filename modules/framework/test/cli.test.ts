@@ -745,6 +745,14 @@ test('twoSignalsWhileDevIsBusyEndItAtOnce', async () => {
   assert.ok(ended.signal === 'SIGINT' || ended.signal === 'SIGTERM', String(ended.signal))
 })
 
+// Whoever reads dev's output reads a line at a time, whatever it's told.
+test('devInJsonSaysAUsageOnOneLine', () => {
+  const done = command(tempModule(t), 'dev', '--json', 'now')
+  assert.equal(done.status, 2)
+  assert.equal(lines(done.stdout).length, 1, done.stdout)
+  assert.equal(JSON.parse(done.stdout).outcome, 'usage')
+})
+
 test.each([
   { wrong: 'an unknown flag', args: ['dev', '--verbose'] },
   { wrong: 'something after it', args: ['dev', 'now'] },
