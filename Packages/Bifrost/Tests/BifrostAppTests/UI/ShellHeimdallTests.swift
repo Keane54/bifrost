@@ -400,8 +400,10 @@ struct ShellHeimdallTests {
 
     // When nothing can be saved for as long as Bifrost runs, as heimdall.json can't be read, the
     // row says the change ends there. It says so of a permission that's off and of a lower cap on
-    // one that's on.
-    @Test func whenSavingIsOffTheRowSaysHowLongTheChangeHolds() async throws {
+    // one that's on. With an old stamp that won't go either, every answer may be undone after a
+    // restart, and the row says that without saying Bifrost is still trying.
+    @Test(arguments: [true, false])
+    func whenSavingIsOffTheRowSaysHowLongTheChangeHolds(stampGoes: Bool) async throws {
         let folder = try TemporaryFolder()
         let support = folder.url.appending(path: "support", directoryHint: .isDirectory)
         let modules = support.appending(path: "Modules", directoryHint: .isDirectory)
@@ -410,6 +412,15 @@ struct ShellHeimdallTests {
         try Data("{}".utf8).write(to: file)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0], ofItemAtPath: file.path(percentEncoded: false))
+        let stamps = support.appending(path: "module-grants", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: stamps, withIntermediateDirectories: true)
+        try Data().write(to: stamps.appending(path: "demo"))
+        let mode = { (bits: Int) in
+            try FileManager.default.setAttributes(
+                [.posixPermissions: bits], ofItemAtPath: stamps.path(percentEncoded: false))
+        }
+        if !stampGoes { try mode(0o500) }
+        defer { try? mode(0o700) }
         let core = HeimdallCore(
             supportFolder: support,
             jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
@@ -431,15 +442,18 @@ struct ShellHeimdallTests {
         await core.waitForOpen()
         core.allow(module)
         let warnings = { Shell.permissionRows(module, core: core).map(\.warning) }
-        #expect(warnings() == [nil, nil])
+        let on = "Bifrost couldn't save this change, so it may be undone after a restart."
+        #expect(warnings() == (stampGoes ? [nil, nil] : [on, on]))
 
         core.setPermission(.notify, on: false, module: "demo")
         let text =
-            "Bifrost can't save this change. It applies until Bifrost quits, and then the module "
-            + "asks again."
-        #expect(await waitUntil { warnings() == [text, nil] })
+            stampGoes
+            ? "Bifrost can't save this change. It applies until Bifrost quits, and then the module "
+                + "asks again."
+            : "Off for now, but Bifrost couldn't save it, so it may be on again after a restart."
+        #expect(await waitUntil { warnings() == [text, stampGoes ? nil : on] })
         core.setDailyCap(1, module: "demo")
-        #expect(await waitUntil { warnings() == [text, text] })
+        #expect(await waitUntil { warnings() == [text, stampGoes ? text : on] })
         #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true])
     }
 

@@ -524,6 +524,9 @@ package final class HeimdallCore {
         return store?.capInAllUnsaved ?? false
     }
 
+    // False when heimdall.json couldn't be read, as then nothing's saved and nothing tried again.
+    package var canSave: Bool { store?.canSave ?? true }
+
     // The cap on every module's jobs together. One Settings wouldn't take is ignored, and nil is
     // the standard. Lowering it ends no job that's running, but a waiting one ends at its turn.
     package func setDailyCapInAll(_ cap: Int?) {
@@ -930,6 +933,9 @@ package final class HeimdallCore {
             saidUnsaved.insert(id)
             let text = TakenText.unsaved(on: on, afterRestart: now?.state == .stuck)
             log("\(id): \(text)")
+        case .stuckUntilQuit:
+            saidUnsaved.insert(id)
+            log("\(id): \(TakenText.unsaved(on: on, afterRestart: true, trying: false))")
         case .untilQuit:
             saidUnsaved.insert(id)
             log("\(id): \(TakenText.untilQuit)")
@@ -1001,20 +1007,22 @@ package final class HeimdallCore {
 // The Event log's lines about something taken from a module: a permission, or, while the
 // permission itself is still on, a channel, part of its daily cap or the model it had.
 private enum TakenText {
-    static func unsaved(on: Bool, afterRestart: Bool) -> String {
-        switch (on, afterRestart) {
+    // trying is false when there's no save to try again, which only the restart lines know of.
+    static func unsaved(on: Bool, afterRestart: Bool, trying: Bool = true) -> String {
+        let still = trying ? " Bifrost is still trying." : ""
+        return switch (on, afterRestart) {
         case (false, false):
             "Bifrost couldn't save a permission that was taken away. It stays off, and Bifrost "
                 + "is trying again."
         case (false, true):
             "Bifrost couldn't save a permission that was taken away, so it may be on again after a "
-                + "restart. Bifrost is still trying."
+                + "restart.\(still)"
         case (true, false):
             "Bifrost couldn't save a change to what this module may do. It still applies, and "
                 + "Bifrost is trying again."
         case (true, true):
             "Bifrost couldn't save a change to what this module may do, so it may be undone after "
-                + "a restart. Bifrost is still trying."
+                + "a restart.\(still)"
         }
     }
 

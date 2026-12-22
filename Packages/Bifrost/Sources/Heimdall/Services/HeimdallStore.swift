@@ -235,12 +235,15 @@ package final class HeimdallStore {
             // The write failed, but the stamp has gone, so it's off when Bifrost next starts, and
             // after a power cut once the delete is synced.
             case unsaved
-            // The same, but with nothing to try again, as the file couldn't be read or its folder
-            // made private. So it holds until Bifrost quits, and then the module asks again.
+            // The same, but with nothing to try again, as the file couldn't be read. So it holds
+            // until Bifrost quits, and then the module asks again.
             case untilQuit
             // The stamp couldn't be deleted either, or the disk couldn't be made to keep that, so
             // what the file still allows may be on again after a restart.
             case stuck
+            // The same with no save to try again, as the file couldn't be read, so the delete only
+            // gets another try with the module's next change or at the quit.
+            case stuckUntilQuit
         }
 
         package var state: State
@@ -372,6 +375,9 @@ package final class HeimdallStore {
     func knows(_ id: String) -> Bool {
         records[id] != nil || unread[id] != nil
     }
+
+    // False when nothing can be saved for as long as Bifrost runs, so there's no retry either.
+    var canSave: Bool { queue != nil }
 
     // True when the user's answer about the module is on record, even one that turned everything
     // off, and it isn't one that was withdrawn as nothing vouched for it.
@@ -553,8 +559,8 @@ package final class HeimdallStore {
     }
 
     private func failedState(_ id: String) -> Taken.State {
-        if mayComeBack(id) { return .stuck }
-        return queue == nil ? .untilQuit : .unsaved
+        if mayComeBack(id) { return canSave ? .stuck : .stuckUntilQuit }
+        return canSave ? .unsaved : .untilQuit
     }
 
     // Every permission the user has answered about, which is what an old stamp that won't go is
@@ -568,7 +574,7 @@ package final class HeimdallStore {
     private func sayUnsaved() {
         for (id, taken) in taken { setTaken(id, state: failedState(id), taken.permissions) }
         for id in stuck.union(unsynced.keys) where taken[id] == nil && mayComeBack(id) {
-            setTaken(id, state: .stuck, answered(id))
+            setTaken(id, state: failedState(id), answered(id))
         }
     }
 

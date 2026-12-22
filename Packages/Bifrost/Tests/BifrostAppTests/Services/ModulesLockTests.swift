@@ -13,7 +13,21 @@ import Testing
 @MainActor
 @Suite("the modules' lock", .serialized, .testTimeLimit, .tags(.realProcess))
 struct ModulesLockTests {
-    // While the lock is held a start tries again every 100 ms, and gives up after 4 s.
+    // A start's take, with how it ends as a value, so a test can see it end early.
+    private func take(_ folder: TemporaryFolder, _ clock: ManualClock)
+        -> Task<Result<FileLock, FileLock.Failure>, Never>
+    {
+        Task {
+            do throws(FileLock.Failure) {
+                return .success(try await ModulesLock.take(in: folder.url, clock: clock))
+            } catch {
+                return .failure(error)
+            }
+        }
+    }
+
+    // While the lock is held a start tries again every 100 ms, and gives up after 4 s. The clock
+    // only moves while the take sleeps, and a take that got the lock anyway ends the wait at once.
     @Test func aHeldLockIsTriedForFourSeconds() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -21,12 +35,13 @@ struct ModulesLockTests {
         #expect(
             FileManager.default.fileExists(atPath: folder.appending("Modules/.lock")))
         let clock = ManualClock()
-        let taking = Task { try await ModulesLock.take(in: folder.url, clock: clock) }
-        for _ in 0..<40 {
-            await clock.waitForSleepers(1)
-            clock.advance(by: .milliseconds(100))
+        let taking = take(folder, clock)
+        let end = TaskEnd(taking)
+        await waitUntil {
+            if clock.sleeperCount > 0 { clock.advance(by: .milliseconds(100)) }
+            return end.ended
         }
-        await #expect(throws: FileLock.Failure.held) { try await taking.value }
+        await #expect(throws: FileLock.Failure.held) { try await taking.value.get() }
         #expect(clock.now.offset == .seconds(4))
         held.release()
     }
@@ -37,11 +52,13 @@ struct ModulesLockTests {
         defer { folder.remove() }
         let held = try await ModulesLock.take(in: folder.url)
         let clock = ManualClock()
-        let taking = Task { try await ModulesLock.take(in: folder.url, clock: clock) }
-        await clock.waitForSleepers(1)
+        let taking = take(folder, clock)
+        let end = TaskEnd(taking)
+        await waitUntil { clock.sleeperCount > 0 || end.ended }
+        #expect(!end.ended)
         held.release()
         clock.advance(by: .milliseconds(100))
-        let lock = try await taking.value
+        let lock = try await taking.value.get()
         #expect(throws: FileLock.Failure.held) {
             try FileLock.take(ModulesLock.file(in: folder.url))
         }

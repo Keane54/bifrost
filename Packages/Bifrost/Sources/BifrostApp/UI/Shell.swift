@@ -286,7 +286,8 @@ public final class Shell {
     let slackAccount: SlackAccount?
     private let moduleHostProblem: HostProblem?
     // Held from before the shell opens the modules' files, and never let go by the app, whose shell
-    // lives until the process ends, so it outlives the last save of a quit.
+    // lives until the process ends, so it outlives the last save of a quit. Nothing reads it, but
+    // the lock goes with the last reference to it, so this has to stay.
     private let modulesLock: FileLock?
     // The body of the Settings panel. It gets its model when the settings store opens.
     let settingsPanels = SettingsPanels()
@@ -529,7 +530,8 @@ public final class Shell {
         self.installed = installed
         let modules = ModuleHub(
             config: ModuleHubConfig(
-                hostPath: start.moduleHost, storeFolder: services.supportFolder,
+                hostPath: start.moduleHost, hostProblem: start.moduleHostProblem?.text,
+                storeFolder: services.supportFolder,
                 health: { [health = services.health] in health.record($0) },
                 storeLog: storeLog),
             developerMode: { [weak services] in
@@ -1368,6 +1370,7 @@ public final class Shell {
             setDailyCapInAll: { core?.setDailyCapInAll($0) },
             jobsInAll: { core?.jobsInAll() ?? (used: 0, cap: CallLimits.standard.dailyCapInAll) },
             capInAllUnsaved: { core?.capInAllUnsaved() ?? false },
+            canSave: { core?.canSave ?? true },
             installed: { Self.installedRows(installed, hub: modules, home: home) },
             installFromFolder: { [weak self] in
                 guard let installed else { return .cancelled }

@@ -378,6 +378,7 @@ extension Shell {
         case .unsaved: ModulesRows.unsaved(on: on, afterRestart: false)
         case .untilQuit: ModulesRows.unsavedUntilQuit
         case .stuck: ModulesRows.unsaved(on: on, afterRestart: true)
+        case .stuckUntilQuit: ModulesRows.unsaved(on: on, afterRestart: true, trying: false)
         }
     }
 

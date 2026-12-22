@@ -1472,9 +1472,9 @@ home, not a test home.
 - [ ] With Bifrost Dev running, start a second copy of the same app (`open -n` on it). Its window
   should take about 4 s to show. Its Daily update panel and Settings > Daily update should both say
   "Daily update is running in another copy of Bifrost.", it should send no reminder, and Settings >
-  Modules should say "Modules are running in another copy of Bifrost. Quit that one, then open this
-  one again to use them here." Quit the second copy as soon as you've checked, because both copies
-  share the settings and the layout.
+  Modules should say "Modules were running in another copy of Bifrost when this one opened. Quit
+  that one if it's still open, then open this one again to use them here." Quit the second copy as
+  soon as you've checked, because both copies share the settings and the layout.
   ([daily-update DU2](ports/daily-update/DELIBERATE-DIFFERENCES.md))
 
 ## Performance

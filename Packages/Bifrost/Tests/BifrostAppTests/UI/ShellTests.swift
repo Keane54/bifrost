@@ -1893,8 +1893,11 @@ struct ShellTests {
             #expect(links.hostProblem() == ModulesRows.otherCopyHint)
             #expect(
                 ModulesRows.otherCopyHint
-                    == "Modules are running in another copy of Bifrost. Quit that one, then open "
-                    + "this one again to use them here.")
+                    == "Modules were running in another copy of Bifrost when this one opened. Quit "
+                    + "that one if it's still open, then open this one again to use them here.")
+            // A panel from a saved layout gives the same reason rather than asking for a module
+            // that's installed to be added again.
+            #expect(shell.modules.notice(of: "ideas")?.text == ModulesRows.otherCopyHint)
             await shell.modules.waitForOpen()
             await shell.modules.waitForWrites()
             #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0)
@@ -1914,6 +1917,17 @@ struct ShellTests {
             #expect(chmod(folder, 0) == 0)
             _ = await HeimdallStore.open(folder: support)
             #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        }
+    }
+
+    // The shell keeps the lock it was started with. Nothing reads it there, and without it the app
+    // would let go as soon as the start was over.
+    @Test func theShellKeepsTheLock() async throws {
+        try await withShell(
+            moduleHost: Self.noHost, starting: { await $0.holdingModules(for: $1) }
+        ) { scope in
+            let file = ModulesLock.file(in: scope.services.supportFolder)
+            #expect(throws: FileLock.Failure.held) { try FileLock.take(file) }
         }
     }
 

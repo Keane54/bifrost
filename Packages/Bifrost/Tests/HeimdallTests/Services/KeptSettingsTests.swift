@@ -363,7 +363,9 @@ struct KeptSettingsTests {
 
     // The same with a stamp that can't be deleted either. This launch can't tell what the file has,
     // so it knows of nothing that was taken, but the old answer would be back after a restart, and
-    // the row and the Event log say so from the answer on. The quit tries the delete once more.
+    // the row and the Event log say so from the answer on. There's no save to try again, so neither
+    // says that Bifrost is still trying, nor does the core of the cap for all modules. The quit
+    // tries the delete once more.
     @Test func anAnswerWhoseOldStampWontGoSaysSo() async throws {
         let launches = try Launches(asks: [PermissionCase.entry("slack-read")])
         defer { launches.remove() }
@@ -387,12 +389,15 @@ struct KeptSettingsTests {
         let second = await launches.launch()
         second.allow(launches.demo)
         second.setChannels(generalOnly, module: "demo")
-        #expect(second.taken("demo") == .init(state: .stuck, permissions: [.slackRead]))
+        #expect(second.taken("demo") == .init(state: .stuckUntilQuit, permissions: [.slackRead]))
         #expect(
             launches.log.values.filter { $0.contains("couldn't save") } == [
                 "demo: Bifrost couldn't save a change to what this module may do, so it may be "
-                    + "undone after a restart. Bifrost is still trying."
+                    + "undone after a restart."
             ])
+        second.setDailyCapInAll(3)
+        #expect(second.capInAllUnsaved() && !second.canSave)
+        #expect(first.canSave)
         try setMode(0o700, stamps)
         await launches.quit(second)
         #expect(second.taken("demo")?.state == .untilQuit)
@@ -599,7 +604,9 @@ struct KeptSettingsTests {
         disk.gate.open()
         try #require(
             await waitUntil {
-                store.taken["demo"] == .init(state: .stuck, permissions: [.slackRead])
+                store.taken["demo"]
+                    == .init(
+                        state: readable ? .stuck : .stuckUntilQuit, permissions: [.slackRead])
             })
         disk.failSyncs(false)
         let quit = Task { await store.retryNow() }

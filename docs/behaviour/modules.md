@@ -61,8 +61,8 @@ A module only runs in a build that has a module host, and every start checks tha
   never talks to GitHub or Slack for a module.
 - Only one copy of Bifrost at a time runs modules on a support folder, so two can't undo each
   other's permissions. A second copy, or one that can't take the lock on `Modules/.lock`, is like a
-  build with no host until it's opened again, and Settings > Modules says why (`Modules/.lock` in
-  `docs/behaviour/stores.md`).
+  build with no host until it's opened again, and Settings > Modules and any module's panel in the
+  layout say why (`Modules/.lock` in `docs/behaviour/stores.md`).
 - An installed module runs whenever there's a host, with Developer mode on or off (user decision,
   2026-12-07).
 - A module loaded from a folder, a dev module, also needs Developer mode, which is a check box in
@@ -820,6 +820,7 @@ there.
 | This module couldn't start. | The folder couldn't be read, the host didn't start or gave no hello in time, its hello was wrong, its JavaScript engine didn't start, or the code was too big to send | Reload |
 | Bifrost couldn't start this module safely, so it didn't run it. | The host's sandbox didn't turn on, or its self-test found a way out | Reload |
 | This module isn't installed or loaded. Add it again from Settings > Modules. | A panel restored from a saved layout whose module is on neither list, or a dev module's panel with Developer mode off | None |
+| The reason in Settings > Modules, such as "Modules were running in another copy of Bifrost when this one opened. Quit that one if it's still open, then open this one again to use them here." | A panel in a saved layout, in a copy of Bifrost that runs no modules ("Where a module can run", above) | None |
 | Bifrost couldn't find this module's folder. | A start or a Reload found a dev module's folder gone | Reload |
 
 A pause always means a fresh host, because a module whose batch was refused no longer agrees with
@@ -956,8 +957,9 @@ couldn't save it, so it may be on again after a restart. Bifrost is still trying
 you untick, a daily cap you lower or a model you change says the same of the change, as `slack-read`
 or `llm-jobs` itself can still be on. The Event log says when it couldn't be saved, and again once
 it has been. When nothing can be saved for as long as Bifrost runs, as it couldn't read
-`heimdall.json` or make its folder private, the row says "Bifrost can't save this change. It applies
-until Bifrost quits, and then the module asks again." and the Event log says the same.
+`heimdall.json`, the row says "Bifrost can't save this change. It applies until Bifrost quits, and
+then the module asks again." and the Event log says the same. If the stamp couldn't be deleted then
+either, both leave out that Bifrost is still trying.
 
 ### What a module's start asks
 
