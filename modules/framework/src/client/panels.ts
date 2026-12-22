@@ -34,7 +34,8 @@ export function usePanels(): readonly string[] | null {
  */
 // The listener from the latest render is the one that runs. Bifrost's first focus comes after the
 // panels list, which is after render returns, and React has run the first render's effects by
-// then, so every component in that render already hears it.
+// then, so every component in that render already hears it. So does one in a panel, as the host
+// lets React draw the list's panels before it reads the line the focus comes on.
 export function useFocus(listener: (panel: string) => void): void {
   const current = useRef(listener)
   useLayoutEffect(() => {
@@ -52,8 +53,8 @@ export function useFocus(listener: (panel: string) => void): void {
 /**
  * Draws the module's panels, each entry named by its id in bifrost-module.json: `render(<Panels
  * panels={{ main: () => <Notes /> }} />)`. An entry is only drawn while that panel is open, and
- * it's a component of its own, so it can use hooks. Until Bifrost's first list it draws them all,
- * so a Bifrost that never sends one still shows every panel.
+ * it's a component of its own, so it can use hooks. Bifrost says which are open straight after the
+ * code runs, and nothing's drawn before that.
  *
  * The module itself only runs while one of its panels is open, minimised ones and back tabs
  * included. When the last one closes Bifrost ends the module without telling it, timers and
@@ -61,16 +62,16 @@ export function useFocus(listener: (panel: string) => void): void {
  * work in the background, and anything to keep goes in storage as it changes.
  */
 // Only the record's own keys count, so an open id with no entry draws nothing, even one such as
-// "constructor" that every object inherits.
+// "constructor" that every object inherits. Drawing them all until the first list would run a
+// closed panel's effects, and send the calls in them, before Bifrost has said it's closed.
 export function Panels({
   panels,
 }: {
   panels: Readonly<Record<string, () => ReactNode>>
 }): ReactNode {
   const open = usePanels()
-  const shown = open === null ? null : new Set(open)
   return Object.keys(panels)
-    .filter(id => shown === null || shown.has(id))
+    .filter(id => open?.includes(id))
     .map(id => h(Panel, { key: id, id }, h(PanelBody, { draw: panels[id] })))
 }
 

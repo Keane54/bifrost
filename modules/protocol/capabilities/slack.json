@@ -64,8 +64,8 @@
     "slack.thread": {
       "client": "thread(channel, ts)", "answer": "SlackPage", "fit": "thread",
       "args": { "channel": { "format": "channel", "target": "slack-read" }, "ts": "ts" },
-      "doc": ["A thread by its parent's ts: the parent, then its replies oldest first. A parent",
-              "Bifrost hasn't seen in the channel's history is bad-input."],
+      "doc": ["A thread, the parent then its replies oldest first, by the ts of a parent Bifrost",
+              "has already read from the channel and that has replies. Any other is bad-input."],
       "table": { "answer": "`{messages, fetchedAt, pending}`, the parent then its replies" },
       "sample": { "shape": { "map": { "key": "channel/ts", "value": { "list": "SlackMessage" } } },
                   "custom": true }
@@ -82,17 +82,20 @@
     "demo": {
       "slack.channels": [{ "id": "C0123ABCD", "name": "team-chat" }],
       "slack.history": { "C0123ABCD": [{ "ts": "1765101600.000100", "user": "U0123ABCD",
-        "text": "Hello", "threadTs": null, "replies": 0, "edited": false }] },
-      "slack.thread": { "C0123ABCD/1765101600.000100": [{ "ts": "1765101600.000100",
-        "user": "U0123ABCD", "text": "Hello", "threadTs": null, "replies": 0, "edited": false }] },
+        "text": "Hello", "threadTs": "1765101600.000100", "replies": 1, "edited": false }] },
+      "slack.thread": { "C0123ABCD/1765101600.000100": [
+        { "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello",
+          "threadTs": "1765101600.000100", "replies": 1, "edited": false },
+        { "ts": "1765101660.000200", "user": "U0123ABCD", "text": "Hello again",
+          "threadTs": "1765101600.000100", "replies": 0, "edited": false }] },
       "slack.user": { "U0123ABCD": "user-a" }
     }
   },
   "examples": [
     { "call": "slack.history", "args": { "channel": "C0123ABCD", "limit": 1 }, "sample": "demo",
       "answer": { "fetchedAt": null, "pending": false, "messages": [{
-        "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello", "threadTs": null,
-        "replies": 0, "edited": false }] } },
+        "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello",
+        "threadTs": "1765101600.000100", "replies": 1, "edited": false }] } },
     { "call": "slack.history", "args": { "channel": "C0123ABCD", "limit": null },
       "refused": "bad-input" },
     { "call": "slack.history", "args": { "channel": "C0999ZZZZ" }, "sample": "demo",
@@ -102,9 +105,11 @@
     { "call": "slack.channels", "args": {}, "sample": "demo",
       "answer": [{ "id": "C0123ABCD", "name": "team-chat" }] },
     { "call": "slack.thread", "args": { "channel": "C0123ABCD", "ts": "1765101600.000100" },
-      "sample": "demo", "answer": { "fetchedAt": null, "pending": false, "messages": [{
-        "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello", "threadTs": null,
-        "replies": 0, "edited": false }] } },
+      "sample": "demo", "answer": { "fetchedAt": null, "pending": false, "messages": [
+        { "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello",
+          "threadTs": "1765101600.000100", "replies": 1, "edited": false },
+        { "ts": "1765101660.000200", "user": "U0123ABCD", "text": "Hello again",
+          "threadTs": "1765101600.000100", "replies": 0, "edited": false }] } },
     { "call": "slack.thread", "args": { "channel": "C0123ABCD", "ts": "1765101600" },
       "refused": "bad-input" },
     { "call": "slack.user", "args": { "id": "U0123ABCD" }, "sample": "demo",

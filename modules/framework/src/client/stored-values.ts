@@ -1,9 +1,12 @@
 // What useStorage shows, one value for each key, which every component that uses the key reads and
 // saves through, so they never disagree. A key's value is loaded when the first component shows it
 // and let go once the last has gone, so the next one loads it afresh, which also picks up a set the
-// module made with bifrost.storage itself in between.
+// module made with bifrost.storage itself in between. A load Bifrost turned away is asked for
+// again, as until one is answered nobody knows what a save would replace.
 import type { BifrostCallError, Json } from './calls.ts'
 import { bifrost } from './calls.ts'
+import { retryWait, wasUnasked } from './refusals.ts'
+import { onSignal } from './signals.ts'
 
 export interface StoredValue {
   // undefined when there's nothing stored, or nothing yet, where each caller has its own initial.
@@ -16,8 +19,10 @@ const nothingYet: StoredValue = { value: undefined, loading: true, error: null }
 
 class StoredKey {
   now: StoredValue = nothingYet
-  // Whether a load has been asked for and not refused.
+  // Whether the value is known or a load is on its way.
   private loaded = false
+  // Stops a refused load being asked for again, which Refresh does, and after some refusals time.
+  stop = () => {}
   // Each load and save takes the next number. taken is what Bifrost holds as far as we know, from
   // the newest call that said so, which takenBy numbers, so a late answer to an older one never
   // replaces it.
@@ -48,7 +53,8 @@ class StoredKey {
     }
   }
 
-  private load() {
+  private readonly load = () => {
+    this.stop()
     this.loaded = true
     const mine = ++this.latest
     if (!this.now.loading) this.show({ loading: true, error: null })
@@ -58,8 +64,18 @@ class StoredKey {
         this.show({ loading: false })
       },
       error => {
+        // A save Bifrost has taken since says what's stored.
+        if (mine < this.takenBy) return
         this.loaded = false
-        this.show({ loading: false, error: error as BifrostCallError })
+        // The next component to show the key loads it.
+        if (!this.listeners.size) return
+        const off = onSignal('refresh', this.load)
+        const timer = wasUnasked(error) ? setTimeout(this.load, retryWait) : undefined
+        this.stop = () => {
+          off()
+          clearTimeout(timer)
+        }
+        if (timer === undefined) this.show({ loading: false, error })
       },
     )
   }
@@ -74,7 +90,9 @@ class StoredKey {
       await bifrost.storage.set(this.key, value)
       this.saving.delete(mine)
       this.take(mine, value)
-      this.show({})
+      this.stop()
+      this.loaded = true
+      this.show({ loading: false })
     } catch (error) {
       this.saving.delete(mine)
       this.show(mine === this.latest ? { error: error as BifrostCallError } : {})
@@ -114,7 +132,9 @@ function keyOf(key: string): StoredKey {
 
 // Lets a key go once nothing shows it and no save is on its way.
 function forget(key: string, held: StoredKey) {
-  if (held.idle && keys.get(key) === held) keys.delete(key)
+  if (!held.idle) return
+  held.stop()
+  if (keys.get(key) === held) keys.delete(key)
 }
 
 export const storedValue = (key: string): StoredValue => keys.get(key)?.now ?? nothingYet

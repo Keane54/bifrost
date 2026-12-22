@@ -68,14 +68,19 @@ test('replayDeletesRemovedNodes', () => {
   assert.throws(() => replay([...batches, [['append', 0, 2]]]), /node 2 wasn't created/)
 })
 
-// The module listens for panels as soon as its code runs, and draws every panel until the first
-// list comes, so the first batch has both. Then the list comes, in the manifest's order whatever
-// order the test gives, and only the open panel stays.
+// The list comes straight after the code, in the manifest's order whatever order the test gives, so
+// the first batch has the open panel and nothing else, and the closed one never runs. That's what
+// the real host does too.
 test('runModuleSendsPanelsAfterTheCode', async () => {
   const code = await bundle(`
+    import { useEffect } from 'react'
     import { onSignal, Panels, render, Text } from '../src/index.ts'
     onSignal('panels', panels => console.log('panels', JSON.stringify(panels)))
-    const entries = { main: () => <Text>Main</Text>, detail: () => <Text>Detail</Text> }
+    const Main = () => {
+      useEffect(() => console.log('main ran'), [])
+      return <Text>Main</Text>
+    }
+    const entries = { main: () => <Main />, detail: () => <Text>Detail</Text> }
     render(<Panels panels={entries} />)
   `)
 
@@ -83,7 +88,7 @@ test('runModuleSendsPanelsAfterTheCode', async () => {
   await one.settle()
   const created = (batch: Op[] = []) =>
     batch.flatMap(op => (op[0] === 'create' && op[2] === 'Panel' ? [op[3].id] : []))
-  assert.deepEqual(created(one.batches[0]), ['main', 'detail'])
+  assert.deepEqual([one.batches.length, created(one.batches[0])], [1, ['detail']])
   assert.deepEqual(one.logs, ['panels ["detail"]'])
   assert.deepEqual(panelIds(one), ['detail'])
   assert.deepEqual(one.find('Panel').children, [
@@ -93,12 +98,12 @@ test('runModuleSendsPanelsAfterTheCode', async () => {
 
   const both = runModule(code, { manifest, openPanels: ['detail', 'main'] })
   await both.settle()
-  assert.deepEqual(both.logs, ['panels ["main","detail"]'])
+  assert.deepEqual(both.logs, ['panels ["main","detail"]', 'main ran'])
   assert.deepEqual(panelIds(both), ['main', 'detail'])
 
   const all = runModule(code, { manifest })
   await all.settle()
-  assert.deepEqual(all.logs, ['panels ["main","detail"]'])
+  assert.deepEqual(all.logs, ['panels ["main","detail"]', 'main ran'])
   assert.throws(() => runModule(code, { manifest, openPanels: ['extra'] }), /extra/)
 })
 

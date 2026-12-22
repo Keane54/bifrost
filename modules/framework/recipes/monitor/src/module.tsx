@@ -67,7 +67,7 @@ function UsageMonitor() {
           onChange={setLevel}
         />
       </Row>
-      {saved.error && <ErrorLine>Couldn't save that level.</ErrorLine>}
+      {saved.error && <ErrorLine>Couldn't load or save that level.</ErrorLine>}
       {usage.fiveHour && <Meter name="5-hour usage" {...usage.fiveHour} level={Number(level)} />}
       {usage.sevenDay && <Meter name="7-day usage" {...usage.sevenDay} level={Number(level)} />}
       <Text tone="dim">

@@ -87,6 +87,28 @@ test('useCallTakesACallWhetherOrNotItMayBeAbsent', () => {
   useCall(bifrost.sessions, { every: '1m' })
 })
 
+// undefined is a call this Bifrost hasn't got, and null is nothing to ask yet, which a && gives
+// with whatever's missing in front, so an empty string and false stand for it too.
+test('useCallTakesNothingToAskYet', () => {
+  type Page = Awaited<ReturnType<typeof bifrost.slack.thread>>
+  const channel = 'C0123ABCD' as string | null
+  const ready = true as boolean
+  expectTypeOf(useCall<Page>(null).value).toEqualTypeOf<Page | null>()
+  expectTypeOf(useCall<Page>(undefined).value).toEqualTypeOf<Page | null>()
+  expectTypeOf(
+    useCall(channel && (() => bifrost.slack.thread(channel, '1')), { deps: [channel] }).value,
+  ).toEqualTypeOf<Page | null>()
+  expectTypeOf(useCall(ready && bifrost.sessions).value).toEqualTypeOf<Session[] | null>()
+  const list = notes.list
+  expectTypeOf(
+    useCall(channel && list && (() => list({ limit: 5 })), { deps: [channel] }).value,
+  ).toEqualTypeOf<Note[] | null>()
+  // @ts-expect-error It asks through a function, so it can't be handed what to ask with.
+  useCall('C0123ABCD')
+  // @ts-expect-error A promise is a call that's been made already.
+  useCall(bifrost.sessions())
+})
+
 test('onlyTheCallThatCamePastTheBaselineIsOptional', () => {
   // The fixture's catalogue has notes.write and notes.tidy at notes 1 and notes.list at notes 2,
   // against a baseline with notes at 1.

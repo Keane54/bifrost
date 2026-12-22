@@ -138,10 +138,13 @@ export async function call<T>(
     return (await host.__bifrostCall(name, args(given))) as T
   } catch (error) {
     const code = (error as { code?: unknown } | null | undefined)?.code
-    const message = error instanceof Error ? error.message : String(error)
-    throw new BifrostCallError(typeof code === 'string' ? code : 'call-failed', message)
+    throw new BifrostCallError(typeof code === 'string' ? code : 'call-failed', messageOf(error))
   }
 }
+
+// What went wrong, in words, whatever was thrown.
+export const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
 
 // The member key of a generated factory's calls, made into the one bifrost hands out by wrap when
 // it's given, and spread onto bifrost only when the factory has it. So a member bifrost puts

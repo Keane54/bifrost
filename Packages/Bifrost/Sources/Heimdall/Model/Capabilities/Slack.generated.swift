@@ -10,8 +10,8 @@ package enum SlackCall: Sendable, Equatable {
     case channels
     // The channel's newest messages, newest first, up to limit of them.
     case history(channel: String, limit: Int)
-    // A thread by its parent's ts: the parent, then its replies oldest first. A parent Bifrost
-    // hasn't seen in the channel's history is bad-input.
+    // A thread, the parent then its replies oldest first, by the ts of a parent Bifrost has already
+    // read from the channel and that has replies. Any other is bad-input.
     case thread(channel: String, ts: String)
     // The name of someone who wrote or was mentioned in a chosen channel, or null.
     case user(id: String)

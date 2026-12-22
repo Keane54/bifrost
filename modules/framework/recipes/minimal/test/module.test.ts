@@ -45,6 +45,28 @@ test("says when it can't save the count", async () => {
   await run.settle()
   run.press(run.find('Button', 'Add one'))
   await run.settle()
-  run.find('ErrorLine', "Couldn't save the count.")
+  run.find('ErrorLine', "Couldn't load or save the count.")
   run.find('Text', 'Count: 2')
+})
+
+test("never counts on from 0 when there's a count it hasn't loaded", async () => {
+  const answer = sampleAnswers({ ...sample, storage: { count: 50 } })
+  let busy = true
+  const run = runModule(code, {
+    manifest,
+    answer: (name, args, context) => {
+      if (busy) throw { code: 'too-fast', message: refusalTexts['too-fast'] }
+      return answer(name, args, context)
+    },
+  })
+  await run.settle()
+  run.find('Loading')
+  expect(() => run.find('Button')).toThrow()
+
+  // The hook asks again by itself after 10 seconds.
+  busy = false
+  await run.advance(10_000)
+  run.press(run.find('Button', 'Add one'))
+  await run.settle()
+  run.find('Text', 'Count: 51')
 })

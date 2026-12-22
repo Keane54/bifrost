@@ -32,10 +32,12 @@ import type { BlockRule, BlockType } from '../src/blocks/schema.ts'
 import { blocks } from '../src/blocks/schema.ts'
 import type { BlockAccess } from '../src/client/access.ts'
 import { blockAccess, hookCalls, hooksGivenACall } from '../src/client/access.ts'
+import { limits as callLimits } from '../src/client/calls.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import { limits } from '../src/client/generated/index.ts'
 import type { Entry, Facts, Reference } from '../src/reference/format.ts'
 import { referenceVersion } from '../src/reference/format.ts'
+import { hostLimits } from '../src/testing/host.ts'
 
 // What every kind of export has.
 type Exported = Pick<Facts, 'summary' | 'detail' | 'sources'> & { readonly from: string }
@@ -45,6 +47,23 @@ export interface Source {
   readonly revision: string | null
   // Whether the checkout had changes of its own then.
   readonly dirty: boolean | null
+}
+
+// What the module host's own refusals mean, by code. Bifrost's come with a message in the specs,
+// but the host words its own for a log, with nothing about what to do.
+const hostRefusals: Readonly<Record<string, string>> = {
+  'too-many-calls':
+    `The module already has ${hostLimits.callsInFlight} calls waiting, which is the most Bifrost ` +
+    'takes at once, so wait for some to come back and then ask again.',
+  'call-too-large':
+    "The call's args come to more than `limits.callArgsBytes`, or its answer is too long to send " +
+    'to the module, so send or ask for less.',
+  'bad-call':
+    "The call's args aren't an object of plain JSON or are nested too deep, so send something " +
+    'flatter, with nothing in it that JSON has no form for.',
+  'bad-answer':
+    "Bifrost had an answer that it couldn't put into JSON, which is a fault of Bifrost's rather " +
+    'than of the module, so show it as a read that failed.',
 }
 
 // What it doesn't cover yet, which is nothing since the guides came in.
@@ -272,8 +291,8 @@ function addSpecs(book: Book, protocol: Protocol): void {
     book.add(`permission.${name}`, { ...entry, sources: spec(rest.capability) }, [name])
   }
   for (const [code, { message, ...rest }] of Object.entries(protocol.refusals)) {
-    // The host's own codes have no text in the specs, only that it's the host that gives them.
-    const summary = message?.join(' ') ?? "The module host's own refusal, before Bifrost sees it."
+    const summary = message?.join(' ') ?? hostRefusals[code]
+    if (summary === undefined) throw new Error(`Nothing says what the host's ${code} means.`)
     const own = rest.from !== 'core' && rest.from !== 'host'
     const from = own ? spec(rest.from) : ['modules/protocol/core.json']
     const { from: givenBy, ...others } = rest
@@ -287,6 +306,19 @@ function addSpecs(book: Book, protocol: Protocol): void {
     const entry = { kind: 'limit', ...said, ...rest, sources: spec(rest.capability) }
     book.add(`limit.${name}`, entry, [name, `limits.${name}`])
   }
+  // The one limit that's the module host's rather than a capability's, so no spec has it.
+  const { callArgsBytes } = callLimits
+  const room = `${callArgsBytes / 1024} KiB`
+  book.add(
+    'limit.callArgsBytes',
+    {
+      kind: 'limit',
+      summary: `${room}, the most one call's args take as JSON, in UTF-8 bytes.`,
+      value: callArgsBytes,
+      sources: ['modules/framework/src/client/calls.ts'],
+    },
+    ['callArgsBytes', 'limits.callArgsBytes'],
+  )
   for (const [name, { doc, ...rest }] of Object.entries(protocol.types)) {
     const entry = { kind: 'type', ...told(doc), ...rest, sources: spec(rest.capability) }
     book.add(`type.${name}`, entry, [name])

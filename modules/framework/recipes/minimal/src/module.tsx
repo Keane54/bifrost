@@ -17,7 +17,7 @@ function Counter() {
     <Stack align="leading">
       <Text>{`Count: ${count}`}</Text>
       <Button onPress={() => setCount(count + 1)}>Add one</Button>
-      {error && <ErrorLine>Couldn't save the count.</ErrorLine>}
+      {error && <ErrorLine>Couldn't load or save the count.</ErrorLine>}
     </Stack>
   )
 }

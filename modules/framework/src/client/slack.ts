@@ -15,7 +15,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BifrostCallError, Json, SlackChannel, SlackPage } from './calls.ts'
 import { bifrost } from './calls.ts'
 import type { CallState } from './hooks.ts'
-import { losesAccess, orAbsent, retryWait, wasUnasked } from './hooks.ts'
+import { orAbsent } from './hooks.ts'
+import { losesAccess, retryWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
 
 // How many times useSlack asks again for a pending page, and useSlackChannels after a refusal that
@@ -68,8 +69,8 @@ type PageState = { channel: string | null; page: SlackPage | null } & CallState
  * A pending page fills in by itself once Bifrost has read it. After that nothing watches Slack, so
  * a new message only shows once something asks again: the user's Refresh, your `reload()` or
  * another module's read. Asking more than once a minute gets the same page back. For a thread, use
- * `useCall` with `bifrost.slack.thread` and an `every`, as `useCall` doesn't hear when a pending
- * one has been read.
+ * `useCall` with `bifrost.slack.thread`, and `reload()` on `update` while it's pending, as
+ * `inspect guide slack` shows.
  *
  * `slack-not-connected` means the user has to connect Slack in Settings > Modules, and
  * `channel-not-chosen` that they haven't ticked this channel. Those two and `not-allowed` clear

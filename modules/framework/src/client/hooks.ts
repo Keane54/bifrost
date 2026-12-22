@@ -21,7 +21,8 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { DiscussCard, JobAnswer, JobRequest, Json } from './calls.ts'
-import { BifrostCallError, bifrost } from './calls.ts'
+import { BifrostCallError, bifrost, messageOf } from './calls.ts'
+import { losesAccess, retryWait, wasUnasked } from './refusals.ts'
 import { onSignal } from './signals.ts'
 import { saveStored, storedValue, watchStored } from './stored-values.ts'
 
@@ -33,8 +34,10 @@ export interface CallState {
   readonly error: BifrostCallError | null
 }
 
-// Every call rejects with a BifrostCallError, whatever went wrong.
-const refusalOf = (error: unknown) => error as BifrostCallError
+// Every call rejects with a BifrostCallError, whatever went wrong. The function an author hands
+// useCall can throw anything, and a slip in it is a read that failed like any other.
+const refusalOf = (error: unknown) =>
+  error instanceof BifrostCallError ? error : new BifrostCallError('call-failed', messageOf(error))
 
 // Bifrost's own text for not-available-yet, which core.json gives.
 const notAvailableText = "This call isn't available in this version of Bifrost."
@@ -50,25 +53,6 @@ export function orAbsent<A extends unknown[], R>(
 ): (...args: A) => Promise<R> {
   return made ?? (() => Promise.reject(new BifrostCallError('not-available-yet', notAvailableText)))
 }
-
-// The refusals that mean the module can't read something any more: its permission taken away, the
-// module turned off, the channel unticked or Slack disconnected. These clear what a hook holds. Any
-// other, such as too-fast or a read that failed, passes, so the last value stays.
-const accessRefusals: readonly string[] = [
-  'not-allowed',
-  'module-off',
-  'channel-not-chosen',
-  'slack-not-connected',
-]
-export const losesAccess = (error: BifrostCallError) => accessRefusals.includes(error.code)
-
-// The refusals of an ask that never got as far as a read, as the host or the call cap turned it
-// down, so asking again in a while may well work.
-const unaskedRefusals: readonly string[] = ['too-fast', 'too-many-calls']
-export const wasUnasked = (error: BifrostCallError) => unaskedRefusals.includes(error.code)
-
-// How long a hook leaves it before it asks again after one of those, as neither says how long.
-export const retryWait = 10_000
 
 // The shortest wait between useCall's polls, and the longest a timer takes, as a longer one would
 // go off at once.
@@ -95,30 +79,33 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
  *
  * It asks when the component appears, on Refresh, on `reload()` and, with `every`, that many
  * milliseconds after each answer while the component is on screen, 1,000 at the least. Nothing
- * tells a module when sessions, usage or service status change, or when a `pending` Slack thread
- * has been read, so without `every` the panel shows them as they were.
+ * tells a module when sessions, usage or service status change, so they need an `every` to stay
+ * right. A `pending` Slack thread doesn't: `update` says it's been read (`inspect guide slack`).
  *
  * `value` is null until the first answer. `loading` is true for the first read, a Refresh and a
  * `reload()`, but not a poll, so a panel doesn't blink. A refusal goes in `error` until the next
- * answer and doesn't end the polling, though after `too-fast` or `too-many-calls` the next poll is
- * at least 10 seconds away. The last value stays, unless the module can't read it any more, as with
- * `not-allowed`.
+ * answer, and the polling goes on, at least 10 seconds later after `too-fast` or `too-many-calls`.
+ * The last value stays, unless the module can't read it any more, as with `not-allowed`.
  *
- * A call that may not be on this Bifrost can go in as it is, or as `list && (() => list(options))`,
- * and gives `not-available-yet` when it's not.
+ * Give it `null` while there's nothing to ask, as `channel && (() => ...)` does with no `channel`.
+ * Then `value` and `error` are null, `loading` is false, and it asks once there's a function.
+ * `undefined` is a call this Bifrost hasn't got, which is `not-available-yet`, so one that may not
+ * be there goes in as `list && (() => list(options))`. Any other error is `call-failed`.
  */
 // Only the newest ask's answer counts, and the call and every come from the latest render.
+// '' and false are there with null for what a && gives before its function.
 export function useCall<T>(
-  call: (() => Promise<T>) | undefined,
+  call: (() => Promise<T>) | null | '' | false | undefined,
   options: { every?: number; deps?: readonly unknown[] } = {},
 ): CallState & { value: T | null; reload(): void } {
   const { every, deps = [] } = options
-  // Stands for what's being asked, a new object whenever one of the deps changes. What's held says
-  // which it's for, so nothing from an earlier question is ever drawn, even before the new one has
-  // been asked.
+  const nothing = !call && call !== undefined
+  // Stands for what's being asked, a new object whenever one of the deps changes, or there's
+  // something to ask after nothing. What's held says which it's for, so nothing from an earlier
+  // question is ever drawn, even before the new one has been asked.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caller gives the deps
-  const question = useMemo(() => ({}), deps)
-  const unanswered = { question, value: null, loading: true, error: null }
+  const question = useMemo(() => ({}), [...deps, nothing])
+  const unanswered = { question, value: null, loading: !nothing, error: null }
   const [state, setState] = useState<{ question: object; value: T | null } & CallState>(unanswered)
   const current = useRef({ call, every })
   useLayoutEffect(() => {
@@ -128,6 +115,7 @@ export function useCall<T>(
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new question starts again
   useEffect(() => {
+    if (nothing) return
     let latest = 0
     let asking = false
     let last: BifrostCallError | null = null
@@ -149,7 +137,8 @@ export function useCall<T>(
       clearTimeout(timer)
       asking = true
       const mine = ++latest
-      orAbsent(current.current.call)().then(
+      const made = async () => orAbsent(current.current.call || undefined)()
+      made().then(
         value =>
           settled(mine, null, () => setState({ question, value, loading: false, error: null })),
         refused => {
@@ -213,12 +202,12 @@ type Widened<T> = T extends string
  * uses a key shares its value. Needs no permission.
  *
  * The value is `initial` while the stored one loads, not only when nothing's stored, so check
- * `loading` before you act on it, say to read the channel the user picked last time. Refresh
- * doesn't load it again.
+ * `loading` before you act on it or let anything save. **A save before the first read has come back
+ * replaces what's stored.** A read that's `too-fast` or `too-many-calls` goes again after 10
+ * seconds, still `loading`. Any other refusal goes in `error`, and Refresh reads again.
  *
  * The set function shows the new value at once and never rejects: if Bifrost refuses it, `error`
- * says why and everyone goes back to the value Bifrost has. A set made while the value loads wins
- * over the load, and saving `null` removes the key.
+ * says why and everyone goes back to the value Bifrost has. Saving `null` removes the key.
  *
  * One value stops at about 32 KiB as JSON (`limits.callArgsBytes`), and a longer one is
  * `call-too-large`, so give a list that grows a key for each day or item. The module can store 1
@@ -238,8 +227,9 @@ export function useStorage<T extends Json = never>(
 ): [T, (value: T) => Promise<void>, CallState]
 /**
  * @remarks Saves something and has it back next time. The value is `initial` while the stored one
- * loads, so check `loading` before you act on it. The set function never rejects, as a refusal goes
- * in `error`. The type is `initial`'s, widened, unless you name one.
+ * loads, so check `loading` before you act on it or let anything save, as a save before then
+ * replaces what's stored. The set function never rejects, as a refusal goes in `error`. The type is
+ * `initial`'s, widened, unless you name one.
  */
 // It's a tag as TypeScript runs the docs of every overload together, and an editor shows this one
 // for a call that names no type.

@@ -52,7 +52,7 @@ function SlackReader() {
           onChange={setPicked}
         />
       </Toolbar>
-      {saved.error && <ErrorLine>Couldn't remember which channel you picked.</ErrorLine>}
+      {saved.error && <ErrorLine>Couldn't load or save which channel you picked.</ErrorLine>}
       <Messages channel={channel.id} />
     </Stack>
   )

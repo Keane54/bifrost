@@ -11,14 +11,25 @@ there to a release, and `bifrost-module inspect guide` lists them.
 ## What a module looks like
 
 ```tsx
-import { Button, Card, Panels, Text, render, useStorage } from '@bifrost-modules/module-framework'
+import {
+  Button,
+  Card,
+  ErrorLine,
+  Loading,
+  Panels,
+  Text,
+  render,
+  useStorage,
+} from '@bifrost-modules/module-framework'
 
 function Counter() {
-  const [count, setCount] = useStorage('count', 0)
+  const [count, setCount, { loading, error }] = useStorage('count', 0)
+  if (loading) return <Loading />
   return (
     <Card title="Counter">
       <Text>Presses: {count}</Text>
       <Button onPress={() => setCount(count + 1)}>Press</Button>
+      {error && <ErrorLine>Couldn't load or save the count.</ErrorLine>}
     </Card>
   )
 }
@@ -26,10 +37,13 @@ function Counter() {
 render(<Panels panels={{ main: () => <Counter /> }} />)
 ```
 
+The count is 0 until the saved one has loaded, so the button waits for it, or a press would save 1
+over whatever was there.
+
 `main` is a panel named in the module's `bifrost-module.json`, and `Panels` only draws a panel while
-it's open. The module itself only runs while one of its panels is open, so it can't do anything in
-the background. Every block's props are typed from Heimdall's own rules, so your editor shows what
-each block takes. The module's `tsconfig.json` extends the framework's
+it's open, so a closed one never runs. The module itself only runs while one of its panels is open,
+so it can't do anything in the background. Every block's props are typed from Heimdall's own rules,
+so your editor shows what each block takes. The module's `tsconfig.json` extends the framework's
 `@bifrost-modules/module-framework/tsconfig.module.json`, as the scaffold's does, which has the
 built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or Node, so `fetch`,
 `document` or `Math.sumPrecise` is a type error, since a module can't count on any of them. Keep

@@ -65,8 +65,8 @@ export function slackCalls(
     history: (channel: string, options?: { readonly limit?: number }): Promise<SlackPage> =>
       call('slack.history', { channel, limit: options?.limit }),
     /**
-     * A thread by its parent's ts: the parent, then its replies oldest first. A parent Bifrost
-     * hasn't seen in the channel's history is bad-input.
+     * A thread, the parent then its replies oldest first, by the ts of a parent Bifrost has already
+     * read from the channel and that has replies. Any other is bad-input.
      */
     thread: (channel: string, ts: string): Promise<SlackPage> =>
       call('slack.thread', { channel, ts }),

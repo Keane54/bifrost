@@ -66,7 +66,8 @@ Expected a Slack channel ID at calls["slack.channels"][0].id.
 ```
 
 `inspect` shows the shape and an example on each call's card, as `Sample`. A thread goes under
-`slack.thread`, by its channel and `ts` with a `/` between. The channels listed
+`slack.thread`, by its channel and `ts` with a `/` between, the message first and then its replies,
+and that message is in the channel's history too with its `replies` counted. The channels listed
 count as the ones the user chose. Everything but `version` can be left out, and a call with no
 answer gets `no-sample-data`. The build names any key that's missing or that Bifrost doesn't know.
 Make the data up, with no real names or messages, as it ships with the module's source.
@@ -122,6 +123,8 @@ Bifrost your framework knows, so a field an older one leaves out only shows up m
   a real one waits for Refresh.
 - **A field's length.** `edit` sends all of the text, where Bifrost stops the user at `maxLength`.
 - **Slack being slow.** A page is never pending unless your answer says so.
+- **A thread Bifrost would refuse.** The sample answers for any `ts` it has, where Bifrost only
+  takes a message it's already read from the channel, with replies.
 - **JavaScriptCore.** Tests run in Node, so something can pass here and fail on the user's Mac.
   `pnpm typecheck` keeps out what it hasn't got.
 - **Another time zone.** Set `TZ` for that, as in `TZ=Asia/Tokyo pnpm test`.
