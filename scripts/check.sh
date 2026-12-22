@@ -294,22 +294,26 @@ resolve_package() {
     swift package resolve --package-path Packages/Bifrost --scratch-path .build/pkg
 }
 
-# Runs the tests of all modules of the package in the test sandbox, in two groups that share one
+# Runs the tests of all modules of the package in the test sandbox, in three groups that share one
 # build. The first group opens no window: Foundation, Layout, Sessions, Live, Settings and
-# Dictation. The second is the rest, most of which open windows. Some tests of the first group run
-# timers on the real clock (the tag timing), and the window tests load the main actor, so the two
-# groups do not run at the same time. Warnings are errors. The tests open no window in front and
-# never activate the test process.
+# Dictation. The second is HeimdallTests, and the third is the rest, most of which open windows.
+# Some tests of the first group run timers on the real clock (the tag timing), and the others load
+# the main actor, so no two groups run at the same time. Every test of a group starts at once and
+# its time limit runs while it waits for the main actor, so in one group with the window tests
+# Heimdall's tests spent most of theirs in that queue. Warnings are errors. The tests open no window
+# in front and never activate the test process.
 #
 # With --keep-going every group runs, as one test that fails in the first says nothing about the
 # others, and the step still fails at the end. The build comes first by itself, so when it fails no
 # group runs against an older one.
 no_window_tests='^Bifrost(Foundation|Layout|Sessions|Live|Settings|Dictation)Tests\.'
+heimdall_tests='^HeimdallTests\.'
 package_tests() {
     failed_groups=""
     package_swift build --build-tests || return 1
     test_group no-window --filter "$no_window_tests" &&
-        test_group rest --skip "$no_window_tests"
+        test_group heimdall --filter "$heimdall_tests" &&
+        test_group rest --skip "$no_window_tests" --skip "$heimdall_tests"
     if [ -n "$failed_groups" ]; then
         echo "failed test groups:$failed_groups"
         return 1
