@@ -29,7 +29,12 @@ import { fileURLToPath } from 'node:url'
 
 import type { Finding } from '../format.ts'
 import { cantShowTypeErrors, typeCheckFailed, typeDiagnosticsHidden } from '../format.ts'
-import type { ModuleCompiler, ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
+import type {
+  Diagnostics,
+  ModuleCompiler,
+  ModuleDiagnostic,
+  ModuleInput,
+} from './compiler/index.ts'
 import { inputCodes, typeView } from './inputs.ts'
 import { blocks } from './severity.ts'
 
@@ -169,13 +174,13 @@ function typescriptFolder(): string | null {
   }
 }
 
-// A build's own check, with a compiler of its own that goes once it's done.
-async function freshCheck(module: ModuleInput): Promise<CheckRun> {
+// A build's own check, with a compiler of its own that goes once it's done, and what the compiler
+// says of the module's minimums beside what it found, which inspect project shows.
+export async function freshCheck(module: ModuleInput): Promise<Diagnostics & CheckRun> {
   const compiler = await openCompiler()
   try {
     const checked = await compiler.check(module, { files: true })
-    const { diagnostics, files, sourceFiles, configFiles } = checked
-    return { diagnostics, files: filesRead(files), sourceFiles, configFiles }
+    return { ...checked, files: filesRead(checked.files) }
   } finally {
     // A compiler that fails to close mustn't take the place of what the check found.
     try {

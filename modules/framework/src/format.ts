@@ -173,6 +173,37 @@ export function machineReport(
   return { schemaVersion: 1, ...added, diagnostics }
 }
 
+// How many of a report stop a build and how many are warnings.
+export function stopping(report: Report): { readonly problems: number; readonly warnings: number } {
+  const records = ordered(report).map(({ record }) => record)
+  return {
+    problems: records.filter(each => blocks(each, false)).length,
+    warnings: records.filter(each => categoryOf(each) === 'warning').length,
+  }
+}
+
+// The one to fix first of what stops a build, as a report of its own, with its message. One about
+// the whole module or a whole file, such as a setting, goes before one at a line, as it can be why
+// the others are there.
+export function firstToFix(
+  report: Report,
+  options: FormatOptions = {},
+):
+  | {
+      readonly record: ModuleDiagnostic | Finding
+      readonly message: string
+      readonly report: Report
+    }
+  | undefined {
+  const stops = ordered(report).filter(({ record }) => blocks(record, false))
+  const first = stops.find(({ line }) => line === null) ?? stops[0]
+  if (first === undefined) return undefined
+  const { source, record } = first
+  const alone =
+    'diagnostic' in source ? { diagnostics: [source.diagnostic] } : { findings: [source.finding] }
+  return { record, message: wordsOf(first, options).message, report: alone }
+}
+
 // A diagnostic or a finding, as the report said which it is, with its place and code.
 interface Entry {
   readonly source: { readonly diagnostic: ModuleDiagnostic } | { readonly finding: Finding }

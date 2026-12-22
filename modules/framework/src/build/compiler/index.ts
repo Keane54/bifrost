@@ -65,15 +65,14 @@ import type { Catalogue, SdkBinding } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { callPath, clientDeclarations } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
-import type { Minimum, MinimumSource } from './requirements.ts'
+import type { Minimum, MinimumSource, Provenance } from './requirements.ts'
 import {
   floorOf,
   ModuleCompilerError,
-  permissionsOf,
   proposedManifest,
-  redundantOf,
+  provenanceOf,
   revisionsOf,
-  unmeetable,
+  unmetIn,
 } from './requirements.ts'
 import { checkTypeScript } from './toolchain.ts'
 import type { Cause, Extra, Leak, OwnSettings } from './widening.ts'
@@ -89,7 +88,7 @@ export type {
   SdkBinding,
 } from './catalogue.ts'
 export type { JsonMemberLayout, JsonObjectLayout, JsonRange, JsonValueLayout } from './json.ts'
-export type { MinimumSource } from './requirements.ts'
+export type { MinimumSource, Provenance } from './requirements.ts'
 export { ModuleCompilerError, proposedManifest } from './requirements.ts'
 export { catalogueFrom, frameworkCatalogue, frameworkSdk } from './sdk.ts'
 export { requiredTypeScript } from './toolchain.ts'
@@ -295,16 +294,7 @@ export type ModuleDiagnostic =
   | UnavailableDiagnostic
   | TypeScriptDiagnostic
 
-export interface Diagnostics {
-  // The revision of each capability the check counted on, and where each one came from.
-  readonly minimums: Readonly<Record<string, number>>
-  readonly sources: Readonly<Record<string, MinimumSource>>
-  // For each minimum a permission the module needs set, the permission, left out when none did.
-  readonly permissions?: Readonly<Record<string, string>>
-  // The manifest's requires entries that set no minimum, as the baseline or a permission already
-  // guarantees as much, by name in code point order, left out when there are none. A fix can drop
-  // one without changing anything a host does.
-  readonly redundant?: readonly string[]
+export interface Diagnostics extends Provenance {
   readonly diagnostics: readonly ModuleDiagnostic[]
   // What the check read, when it was asked for.
   readonly fingerprint?: Fingerprint
@@ -589,25 +579,9 @@ export class ModuleCompiler {
     overlay?: Overlay,
   ): Diagnostics {
     const floor = floorOf(manifest, this.#catalogue)
-    const minimums = revisionsOf(floor)
-    const sources = sourcesOf(floor)
-    const permissions = permissionsOf(floor)
-    const redundant = redundantOf(manifest.requires ?? {}, floor)
-    const provenance = {
-      ...(Object.keys(permissions).length === 0 ? {} : { permissions }),
-      ...(redundant.length === 0 ? {} : { redundant }),
-    }
+    const provenance = provenanceOf(manifest, floor)
     const declarations = this.#declarations(manifest)
-    const unmet = unmeetable(manifest.requires ?? {}, this.#catalogue).map(
-      (each): RequirementDiagnostic => ({
-        code: 'BF-CAP-002',
-        category: 'error',
-        file: inputs.name,
-        line: null,
-        column: null,
-        ...each,
-      }),
-    )
+    const unmet = unmetIn(manifest, this.#catalogue, inputs.name)
     const kept = this.#session
     const sameFiles = JSON.stringify(this.#files) === JSON.stringify(inputs.files)
     const reuse =
@@ -649,7 +623,7 @@ export class ModuleCompiler {
       }),
     ]
     if (session.nullChecks) {
-      return { minimums, sources, ...provenance, diagnostics: [...unmet, ...diagnostics] }
+      return { ...provenance, diagnostics: [...unmet, ...diagnostics] }
     }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',
@@ -658,7 +632,7 @@ export class ModuleCompiler {
       column: null,
       setting: 'strictNullChecks',
     }
-    return { minimums, sources, ...provenance, diagnostics: [...unmet, setting, ...diagnostics] }
+    return { ...provenance, diagnostics: [...unmet, setting, ...diagnostics] }
   }
 
   #declarations(manifest: Manifest): ClientDeclarations {
@@ -798,10 +772,6 @@ function fingerprintOf(read: readonly Input[], typescript: string): Fingerprint 
   )
   const lines = inputs.map(({ name, sha256: hash }) => `${name}\0${hash}\n`)
   return { digest: sha256(['module inputs 1\n', ...lines].join('')), inputs, typescript }
-}
-
-function sourcesOf(floor: Readonly<Record<string, Minimum>>): Record<string, MinimumSource> {
-  return Object.fromEntries(Object.entries(floor).map(([name, { source }]) => [name, source]))
 }
 
 // What a cause is called in a diagnostic: the package's name, the module's own file from its

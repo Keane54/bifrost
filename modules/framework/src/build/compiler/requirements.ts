@@ -6,6 +6,7 @@ import { say } from '../diagnostics.ts'
 import type { Manifest, Requires } from '../manifest.ts'
 import { byCodePoint, checkManifest } from '../manifest.ts'
 import type { Catalogue } from './catalogue.ts'
+import type { RequirementDiagnostic } from './index.ts'
 
 // Inputs the compiler can't check a module with, with the reason in plain words. toolchain marks
 // one that's about the tools rather than the module, such as TypeScript missing, which a command
@@ -97,6 +98,33 @@ export function redundantOf(
     .sort(byCodePoint)
 }
 
+// What a manifest guarantees and why, which every check gives beside what it found.
+export interface Provenance {
+  // The revision of each capability the check counted on, and where each one came from.
+  readonly minimums: Readonly<Record<string, number>>
+  readonly sources: Readonly<Record<string, MinimumSource>>
+  // For each minimum a permission the module needs set, the permission, left out when none did.
+  readonly permissions?: Readonly<Record<string, string>>
+  // The manifest's requires entries that set no minimum, as the baseline or a permission already
+  // guarantees as much, by name in code point order, left out when there are none. A fix can drop
+  // one without changing anything a host does.
+  readonly redundant?: readonly string[]
+}
+
+export function provenanceOf(
+  { requires = {} }: FloorManifest,
+  floor: Readonly<Record<string, Minimum>>,
+): Provenance {
+  const permissions = permissionsOf(floor)
+  const redundant = redundantOf(requires, floor)
+  return {
+    minimums: revisionsOf(floor),
+    sources: Object.fromEntries(Object.entries(floor).map(([name, { source }]) => [name, source])),
+    ...(Object.keys(permissions).length === 0 ? {} : { permissions }),
+    ...(redundant.length === 0 ? {} : { redundant }),
+  }
+}
+
 // Each capability's minimum revision on its own, as the declarations take it.
 export function revisionsOf(floor: Readonly<Record<string, Minimum>>): Record<string, number> {
   return Object.fromEntries(Object.entries(floor).map(([name, { revision }]) => [name, revision]))
@@ -136,6 +164,22 @@ export function unmeetable(requires: Readonly<Requires>, catalogue: Catalogue): 
     const message = say('BF-CAP-002', 'tooNew', { capability: name, requested, supported })
     return [{ capability: name, requested, supported, message }]
   })
+}
+
+// Each of those as the diagnostic it is, about the manifest by the name given.
+export function unmetIn(
+  { requires = {} }: Pick<Manifest, 'requires'>,
+  catalogue: Catalogue,
+  file: string,
+): RequirementDiagnostic[] {
+  return unmeetable(requires, catalogue).map(each => ({
+    code: 'BF-CAP-002',
+    category: 'error',
+    file,
+    line: null,
+    column: null,
+    ...each,
+  }))
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

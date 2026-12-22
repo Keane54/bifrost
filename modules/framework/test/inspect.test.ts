@@ -34,7 +34,7 @@ function folder(contents?: Record<string, unknown> | string): string {
 
 function ask(args: string, root = folder(), from: Knowledge = knowledge) {
   const command = parse(['inspect', ...args.split(' ').filter(Boolean)])
-  assert.ok(command?.name === 'inspect', args)
+  assert.ok(command?.name === 'inspect' && command.asked.form !== 'project', args)
   const given = answer(command.asked, from, root)
   // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever the document holds
   const json = JSON.parse(JSON.stringify(given.fields)) as any
@@ -504,7 +504,7 @@ describe('aPropOnItsOwn', () => {
 test('anEmptyNameIsTheOverview', () => {
   for (const args of [[''], ['  ']]) {
     const command = parse(['inspect', ...args])
-    assert.ok(command?.name === 'inspect')
+    assert.ok(command?.name === 'inspect' && command.asked.form !== 'project')
     assert.equal(answer(command.asked, knowledge, folder()).outcome, 'listed')
   }
 })

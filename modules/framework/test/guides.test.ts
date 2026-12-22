@@ -25,7 +25,7 @@ const knowledge = shippedKnowledge()
 
 function ask(...args: string[]) {
   const command = parse(['inspect', ...args])
-  assert.ok(command?.name === 'inspect', args.join(' '))
+  assert.ok(command?.name === 'inspect' && command.asked.form !== 'project', args.join(' '))
   return answer(command.asked, knowledge, tmpdir())
 }
 
