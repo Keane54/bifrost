@@ -163,9 +163,9 @@ function argModel(spec: Spec, name: string, arg: Arg): ArgModel {
   return model
 }
 
-// The shape of the host inventory, which HostInventory.schema in Swift holds too. It only moves
-// on for a change an older SDK would misread, as an SDK takes a schema it doesn't know for no
-// inventory at all.
+// The shape of the host inventory, which HostInventory.schema in Swift holds too. Never raise it,
+// add keys to the inventory instead: an SDK takes a schema it doesn't know for no inventory at all,
+// so every module built with today's would drop to the framework baseline for good.
 export const inventorySchema = 1
 
 export interface InventoryModel {

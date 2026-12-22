@@ -385,7 +385,8 @@ branch on it.
 
 - `useStorage(key, initial)` gives `[value, set, { loading, error }]`. The value is `initial` until
   the stored one loads, and `set` shows the new value at once and goes back to the stored one if
-  Bifrost refuses it.
+  Bifrost refuses it. Save as things change rather than after a pause, as a module isn't told that
+  its panel is closing and anything it was still waiting to save is lost.
 - `useModuleJob()` gives `{ run, result, loading, error }`. `run({ prompt, input, json })` starts a
   job, and `result` is `{ text }`, or `{ json }` for a job with `json: true`.
 - `useRefresh(listener)` runs the listener each time the user presses Refresh in the panel's title
@@ -973,8 +974,10 @@ only that file, `-t Summarise` to run only the tests whose names match, or `--wa
 again whenever you save, apart from the options that would swap the framework's config or the
 module's folder for another, such as `--config` or `--root`.
 
-A run plays the Bifrost your framework version came with, by the host inventory it hands your
-module. To try an older one, pass `inventory`, and `inventoryAt` from the testing package makes it
+A run plays the Bifrost your framework version came with, the newest your module can know, by the
+host inventory it hands your module. Everything is there on that one, so a field an older Bifrost
+leaves out only shows up missing in a test that uses `inventoryAt`. To try an older one, pass
+`inventory`, and `inventoryAt` from the testing package makes it
 from each capability's revision. A capability you don't name isn't there, and neither is its
 permission, so name every one your module can't do without:
 

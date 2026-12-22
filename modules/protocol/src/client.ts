@@ -48,7 +48,8 @@ const readsAsBefore = (was: Look, is: Look): boolean =>
   was.options.every(arg => is.options.includes(arg))
 
 // Each call a release has shipped that an author has to write another way now, for a person to
-// review, as their code stops compiling or, with two args of one type swapped, means something else.
+// review, as their code stops compiling or, with two args of one type swapped, means something
+// else.
 export const clientChanges = (
   old: OldClient,
   now: Spec,

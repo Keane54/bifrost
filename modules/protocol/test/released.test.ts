@@ -163,7 +163,8 @@ describe('aReleasedCallThatLooksDifferentNeedsReview', () => {
         s.calls['slack.thread'].client = 'thread(channel, { ts })'
       },
       [
-        'slack.thread was bifrost.slack.thread(channel, ts), now bifrost.slack.thread(channel, { ts })',
+        'slack.thread was bifrost.slack.thread(channel, ts), now ' +
+          'bifrost.slack.thread(channel, { ts })',
       ],
     ],
     [
