@@ -39,6 +39,18 @@ private final class ReadHook: Sendable {
     }
 }
 
+extension OpenFiles {
+    // The sandbox of the tests refuses the folders of the real Claude Code and the real Bifrost, so
+    // macOS doesn't say where a program is that works in there. None of them is a test's own, so
+    // here, and only here, such a program is somewhere else.
+    static let inTests = OpenFiles(
+        folder: { elsewhere(readFolder($0)) }, file: { elsewhere(readFile($0, $1)) })
+
+    private static func elsewhere(_ answer: Answer) -> Answer {
+        if case .failed(EPERM) = answer { .path("") } else { answer }
+    }
+}
+
 // A copy of PR 7 at its head.
 @MainActor private struct Copy {
     let f: RepoFixture
@@ -116,6 +128,7 @@ private final class ReadHook: Sendable {
         let store = RepoStore(
             layout: f.layout, git: f.git, cloneAddress: f.address, clock: ManualClock(),
             log: Recorder<ReviewsLogEvent>())
+        store.saved.openFiles = .inTests
         store.saved.carryOn()
         await store.saved.idle()
         return store
@@ -490,6 +503,44 @@ extension SavedCopiesTests.Clearing {
         c.saved.lookAgain()
         await c.saved.idle()
         #expect(await c.isGone())
+    }
+
+    // macOS doesn't say where a program stands, or what one of its files is: nobody knows whether
+    // that's the copy, so it holds the delete until somebody can tell. Only a program that ended
+    // and a file that was closed are out of the way.
+    @Test(arguments: [EPERM, EIO, ENOENT, ESRCH, EBADF], [true, false])
+    func aProgramThatCannotBeReadHoldsTheDelete(_ code: Int32, _ isFolder: Bool) async throws {
+        let c = try await Copy()
+        defer { c.f.folder.remove() }
+        let program = Process()
+        program.executableURL = URL(filePath: "/bin/cat")
+        program.currentDirectoryURL = URL(filePath: "/")
+        let input = Pipe()
+        program.standardInput = input
+        program.standardOutput = FileHandle.nullDevice
+        try program.run()
+        defer { program.terminate() }
+        let pid = program.processIdentifier
+        c.saved.openFiles = OpenFiles(
+            folder: { $0 == pid && isFolder ? .failed(code) : .path("/") },
+            file: { id, _ in id == pid && !isFolder ? .failed(code) : .path("/") })
+        let isOut = code == ESRCH || code == EBADF && !isFolder
+        #expect(await c.finish().map(\.isWaiting) == (isOut ? [] : [true]))
+        #expect(!OpenFiles.isSystemService(pid))
+        c.saved.openFiles = .inTests
+        c.saved.lookAgain()
+        await c.saved.idle()
+        #expect(await c.isGone())
+    }
+
+    // Only the services of macOS may have a file open that nobody can see.
+    @Test func onlyMacOSItselfMayHideAFile() {
+        var pids = [pid_t](repeating: 0, count: 8192)
+        let count = pids.withUnsafeMutableBytes {
+            proc_listallpids($0.baseAddress, Int32($0.count))
+        }
+        #expect(pids.prefix(Int(count)).contains(where: OpenFiles.isSystemService))
+        #expect(!OpenFiles.isSystemService(getpid()) && !OpenFiles.isSystemService(-1))
     }
 
     // A background program with every file closed uses nothing, so the copy goes.

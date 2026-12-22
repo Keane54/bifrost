@@ -39,6 +39,8 @@ package final class SavedCopies {
     private var stopped = false
     // The git that deletes a copy now.
     private var removing: Task<ExecResult, Never>?
+    // Whether a program has a copy open.
+    var openFiles = OpenFiles()
     // A line for the Event log. The default does nothing.
     package var eventLine: @MainActor (String) -> Void = { _ in }
 
@@ -294,8 +296,8 @@ package final class SavedCopies {
     private enum Cleared { case done, later }
 
     private func clear(_ note: CopyNote) async -> Cleared {
-        let (files, item) = (files, files.item(note.id))
-        if await BlockingExecutor.run({ OpenFiles.any(in: item) }) {
+        let (files, item, openFiles) = (files, files.item(note.id), openFiles)
+        if await BlockingExecutor.run({ openFiles.any(in: item) }) {
             // A stop can have left its files read-only.
             await attempt { () throws(FileError) in try files.setWritable(true, note) }
             return .later
@@ -305,7 +307,7 @@ package final class SavedCopies {
             return await keepWhole(note, [CopyReason(.unreadable)])
         }
         // Again, because a program that opens a file from here on can't change it any more.
-        if await BlockingExecutor.run({ OpenFiles.any(in: item) }) {
+        if await BlockingExecutor.run({ openFiles.any(in: item) }) {
             await attempt { () throws(FileError) in try files.setWritable(true, note) }
             return .later
         }

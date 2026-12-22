@@ -4,13 +4,25 @@
 // mapped into memory.
 import BifrostFoundation
 import Darwin
+import Foundation
 
-enum OpenFiles {
-    static func any(in folder: String) -> Bool {
+struct OpenFiles: Sendable {
+    enum Answer: Sendable {
+        case path(String)
+        // macOS gives no path, with its error number.
+        case failed(Int32)
+    }
+
+    // Where a program stands, and the path of one of its open files. The sandbox of the tests hides
+    // some folders of this Mac from them, so the tests put their own reads here.
+    var folder: @Sendable (pid_t) -> Answer = OpenFiles.readFolder
+    var file: @Sendable (pid_t, Int32) -> Answer = OpenFiles.readFile
+
+    func any(in folder: String) -> Bool {
         // With no real path there's nothing to compare with, so it counts as open.
         guard let folder = RealPath.of(folder) else { return true }
         func isInside(_ path: String) -> Bool { path == folder || path.hasPrefix(folder + "/") }
-        guard let pids = processes() else { return true }
+        guard let pids = Self.processes() else { return true }
         return pids.contains { uses($0, isInside) }
     }
 
@@ -23,30 +35,45 @@ enum OpenFiles {
         return count > 0 ? Array(pids.prefix(Int(count))) : nil
     }
 
-    // A program that can't be read counts as one that uses the folder, unless it has just ended or
-    // is another user's.
-    private static func uses(_ pid: pid_t, _ isInside: (String) -> Bool) -> Bool {
+    // Anything about a program of this user that can't be read counts as one that uses the folder,
+    // unless the program has just ended (ESRCH) or closed the file (EBADF).
+    private func uses(_ pid: pid_t, _ isInside: (String) -> Bool) -> Bool {
         var who = proc_bsdshortinfo()
         let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &who, size) == size else {
             return errno != ESRCH
         }
         guard who.pbsi_uid == getuid() else { return false }
-        var folder = proc_vnodepathinfo()
-        let length = Int32(MemoryLayout<proc_vnodepathinfo>.size)
-        if proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &folder, length) == length {
-            if isInside(text(&folder.pvi_cdir.vip_path)) { return true }
-        } else if errno != EPERM {
-            return errno != ESRCH
+        switch folder(pid) {
+        case .path(let path): if isInside(path) { return true }
+        case .failed(let code): return code != ESRCH
         }
-        // EPERM: it stands in a folder that Bifrost itself may not read, so not in the copy. The
-        // sandbox of the tests does that to a program in ~/.claude.
-        guard let paths = openPaths(pid) else { return errno != ESRCH }
-        return paths.contains(where: isInside)
+        guard let files = Self.openFiles(pid) else { return errno != ESRCH }
+        return files.contains { number in
+            switch file(pid, number) {
+            case .path(let path): isInside(path)
+            case .failed(ESRCH), .failed(EBADF): false
+            case .failed(EPERM): !Self.isSystemService(pid)
+            case .failed: true
+            }
+        }
     }
 
-    // The files and folders that the program has open. nil when macOS doesn't list them.
-    private static func openPaths(_ pid: pid_t) -> [String]? {
+    // A few services of macOS always have files open that it shows nobody, such as the ones for
+    // Screen Time and for the places you've been. Holding on to those would keep every copy for
+    // good. Only the services count, by where macOS keeps them, and nobody can put a program there.
+    // Terminal, TextEdit and the other apps of macOS are somewhere else.
+    static func isSystemService(_ pid: pid_t) -> Bool {
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &path, UInt32(path.count))
+        guard length > 0 else { return false }
+        let program = String(decoding: path.prefix(Int(length)), as: UTF8.self)
+        return program.hasPrefix("/System/Library/") || program.hasPrefix("/usr/libexec/")
+    }
+
+    // The numbers of the files and folders that the program has open. nil when macOS doesn't list
+    // them.
+    private static func openFiles(_ pid: pid_t) -> [Int32]? {
         let stride = MemoryLayout<proc_fdinfo>.stride
         let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard needed > 0 else { return nil }
@@ -59,16 +86,26 @@ enum OpenFiles {
         // Nothing and no error: every file is closed, as in some background programs, or in one
         // that's just ending.
         guard filled > 0 || errno == 0 else { return nil }
-        return files.prefix(Int(filled) / stride).compactMap { file in
-            guard file.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) else { return nil }
-            var info = vnode_fdinfowithpath()
-            let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
-            // macOS keeps the paths of a few private places to itself, and closed ones fail too.
-            // Neither is a file of the copy.
-            guard proc_pidfdinfo(pid, file.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size
-            else { return nil }
-            return text(&info.pvip.vip_path)
+        return files.prefix(Int(filled) / stride)
+            .filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) }.map(\.proc_fd)
+    }
+
+    static func readFolder(_ pid: pid_t) -> Answer {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else {
+            return .failed(errno)
         }
+        return .path(text(&info.pvi_cdir.vip_path))
+    }
+
+    static func readFile(_ pid: pid_t, _ number: Int32) -> Answer {
+        var info = vnode_fdinfowithpath()
+        let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+        guard proc_pidfdinfo(pid, number, PROC_PIDFDVNODEPATHINFO, &info, size) == size else {
+            return .failed(errno)
+        }
+        return .path(text(&info.pvip.vip_path))
     }
 
     // A path that macOS gives as a fixed row of bytes with a zero at its end.

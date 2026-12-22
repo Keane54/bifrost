@@ -1438,7 +1438,10 @@ the copy yourself is never written over.
 For a copy with nothing in it there's a second look, as a file can turn up at any moment:
 
 1. When a program stands in the copy, or has a file or a folder in it open, Bifrost waits, and looks
-   again after a later poll. Settings shows the copy until then.
+   again after a later poll. Settings shows the copy until then. A program of yours that macOS won't
+   describe counts as one of those (`OpenFiles`). Only the services of macOS itself, in
+   `/System/Library` and `/usr/libexec`, may have files open that nobody can see, as some of them
+   always do.
 2. Make its files read-only, with the empty folder of a submodule, and check for open files once
    more. An edit that starts after this fails in the program that makes it.
 3. Look again. With anything in it by now, the files get their mode back and the copy is saved.

@@ -552,9 +552,11 @@ private final class RequestFixture {
 
     // The writes of a new start of Bifrost: a new RepoStore has no record of the worktree.
     func restartedRepoStore() -> RepoStore {
-        RepoStore(
+        let store = RepoStore(
             layout: repos.layout, git: repos.git, cloneAddress: repos.address,
             clock: ManualClock(), log: Recorder<ReviewsLogEvent>())
+        store.saved.openFiles = .inTests
+        return store
     }
 
     func restartedWrites() -> RoundWrites {

@@ -58,6 +58,7 @@ struct RepoFixture {
         store = RepoStore(
             layout: layout, git: git, cloneAddress: address, clock: clock, log: log,
             diskChanged: diskChanged, list: list)
+        store.saved.openFiles = .inTests
         store.saved.eventLine = { [events] in events.record($0) }
     }
 
