@@ -254,7 +254,8 @@ package final class HeimdallStore {
     // A count for all modules the file held but couldn't be read reads as the cap reached today,
     // past any cap Settings takes, rather than as no jobs, so a bad file holds every module's jobs
     // back until tomorrow rather than starting the count again.
-    // A record with no stamp to vouch for it keeps everything but what it allowed.
+    // A record that allows something with no stamp to vouch for it is withdrawn, so the module asks
+    // again.
     private init(
         _ file: HeimdallFile, saver: FileSaver?, stamps: GrantStamps, clock: any Clock<Duration>,
         log: any StoreLog
@@ -263,7 +264,9 @@ package final class HeimdallStore {
         self.log = log
         records = file.records.reduce(into: [:]) { records, entry in
             var record = entry.value
-            if !file.stamped.contains(entry.key) { record.grants.withdraw() }
+            if !file.stamped.contains(entry.key), record.grants.allowsAnything {
+                record.withdraw()
+            }
             records[entry.key] = record
         }
         asRead = file.asRead

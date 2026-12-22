@@ -1,5 +1,6 @@
 import BifrostFoundation
 import BifrostModuleHostCore
+import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -24,7 +25,7 @@ private func setMode(_ mode: Int, _ folder: URL) throws {
 struct RevocationTests {
     private static let allowing =
         #"{"grants":{"allowed":["notify","read-usage"],"removed":["discuss"]},"#
-        + #""channels":["C0123ABCD"],"hosts":["example.com"]}"#
+        + #""channels":["C0123ABCD"],"hosts":["example.com"],"dailyCap":50,"model":"opus"}"#
 
     private func stamps(_ support: URL) -> [String] {
         let folder = GrantStamps(support: support).folder.path(percentEncoded: false)
@@ -37,8 +38,9 @@ struct RevocationTests {
 
     // MARK: The stamp
 
-    // A record with no stamp keeps what the user turned off and chose, but allows nothing, and
-    // only a plain file under the module's own id is a stamp.
+    // A record with no stamp keeps what the user turned off, but allows nothing and has none of
+    // the channels chosen before, as the ask doesn't show those. Its hosts stay, as the ask lists
+    // the ones an Allow gives. Only a plain file under the module's own id is a stamp.
     @Test func aRecordWithNoStampAllowsNothing() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -59,13 +61,29 @@ struct RevocationTests {
             let record = store.record(id)
             #expect(record.grants.allowed.isEmpty, "\(id)")
             #expect(record.grants.removed == [.discuss], "\(id)")
-            #expect(record.channels == ["C0123ABCD"] && record.hosts == ["example.com"], "\(id)")
+            #expect(record.channels.isEmpty && record.hosts == ["example.com"], "\(id)")
+            #expect(record.dailyCap == 50 && record.model == .opus, "\(id)")
         }
         // The next save writes down that it allows nothing, so a stamp made later can't bring
         // the old answer back.
         await ended(store.addDiscussSession("session"))
         try GrantStamps(support: support).make("bare")
         #expect(await reopened(support).record("bare").grants.allowed.isEmpty)
+    }
+
+    // A module whose permissions are all off has no stamp and needs none, so it keeps the channels
+    // the user chose for when slack-read goes back on.
+    @Test func aRecordThatAllowsNothingKeepsItsChoices() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        try StoreText.writeGrants(["demo": Self.allowing], in: folder.url)
+        let store = await reopened(folder.url)
+        await ended(store.update("demo") { $0.grants.set(.notify, on: false) })
+        await ended(store.update("demo") { $0.grants.set(.readUsage, on: false) })
+        #expect(stamps(folder.url).isEmpty)
+        let record = await reopened(folder.url).record("demo")
+        #expect(record == store.record("demo") && record.channels == ["C0123ABCD"])
+        #expect(record.dailyCap == 50 && record.model == .opus)
     }
 
     // An Allow is on disk before its stamp is, so a stamp never vouches for a file that hasn't

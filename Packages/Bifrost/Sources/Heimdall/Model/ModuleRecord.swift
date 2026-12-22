@@ -101,6 +101,24 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
             hosts: Set(hosts ?? []))
     }
 
+    // Takes back what was allowed when nothing vouches for the record, so the module asks again.
+    // The Allow that follows can only give what its ask shows, so the channels go too, as the ask
+    // doesn't list them and the picker comes up when there are none. The hosts and the suggestion
+    // can stay, as the ask shows the manifest's and the Allow puts those in their place, and so
+    // can the picks for its jobs, which allowJobs sees to.
+    mutating func withdraw() {
+        grants.withdraw()
+        channels = []
+    }
+
+    // What an Allow that gives llm-jobs afresh leaves of the picks made in Settings, as it only
+    // gives the terms it showed: a cap above theirs goes, one at or below it stays, and so does
+    // the model only when it's theirs.
+    mutating func allowJobs(on terms: JobTerms) {
+        if let dailyCap, dailyCap > terms.cap { self.dailyCap = nil }
+        if model != terms.model { model = nil }
+    }
+
     // The channels the user chose, as Heimdall keeps them: channel ids only, so never a direct or
     // a group message, each once, and the first 20 in the order given.
     package static func chosen(_ ids: [String]) -> [String] {

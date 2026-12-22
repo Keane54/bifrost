@@ -370,10 +370,16 @@ you'd just turned off. Deleting a file usually still works on a full disk, so ea
 anything allowed has a stamp, an empty file at `module-grants/<id>` in the support folder, and a
 record only counts for what it allows while its stamp is there (`GrantStamps`).
 
-- When the store opens, a record with no stamp keeps what you turned off, the channels and the
-  hosts, but allows nothing until you allow it again, which the module's next start asks you ("What
-  a module's start asks" in `docs/behaviour/modules.md`). Only a plain file counts as a stamp, and
-  stamps that can't be read count as none.
+- When the store opens, a record that allows something with no stamp keeps what you turned off, but
+  allows nothing until you allow it again, which the module's next start asks you ("What a module's
+  start asks" in `docs/behaviour/modules.md`). That Allow never gives anything the ask didn't show,
+  so the Slack channels go as well and you pick them again, as the ones on file may include one you
+  unticked. The Allow also drops a daily cap you'd picked that's higher than the one the ask shows,
+  and a model that isn't the one it shows, but a lower cap stays. The hosts stay until then, as the
+  ask lists the ones you'd be allowing and the Allow puts those in their place. Only a plain file
+  counts as a stamp, and stamps that can't be read count as none.
+- A module with everything turned off has no stamp and doesn't need one, so it keeps its channels
+  and picks for when you turn something back on.
 - Taking anything away deletes the stamp first and saves the record after, in that order. That
   covers a permission's switch, a Slack channel you untick, a host, a Remove and a permission an
   update or a Reload no longer asks for, as `HeimdallStore` works out for itself that the module

@@ -392,7 +392,9 @@ package final class HeimdallCore {
     // permission off, when the module asked them nothing about it and the switch's own approval
     // takes the manifest's once they turn it back on. A manifest that no longer asks for
     // open-links leaves no hosts, and one that no longer asks for slack-read leaves no channels,
-    // so a later version that asks again starts from nothing, as its grant does.
+    // so a later version that asks again starts from nothing, as its grant does. One that gives
+    // llm-jobs to a module that didn't have it gives the terms it showed, so a higher cap or
+    // another model picked before goes.
     //
     // An Allow that gives slack-read to a module that didn't have it, with no channels chosen,
     // puts the channel picker on the desk after the approval. It's only for that move, as every
@@ -415,6 +417,10 @@ package final class HeimdallCore {
             update(id, told: told) { record in
                 record.grants.allow(manifest, choice: choice)
                 if !record.grants.removed.contains(.jobs) { record.suggests = manifest.suggests }
+                if record.grants.allowed.contains(.jobs), !had.contains(.jobs) {
+                    record.allowJobs(
+                        on: JobTerms(manifest.suggests, standardCap: self.limits.dailyCap))
+                }
                 if !record.grants.removed.contains(.openLinks) {
                     record.hosts = manifest.linkHosts
                 }
