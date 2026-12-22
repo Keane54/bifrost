@@ -63,7 +63,11 @@ struct ClaudeVersionTests {
     ])
     func aFailedRunOrOddTextGivesNoVersion(_ run: ExecResult) async {
         let (result, _) = await check(run)
-        #expect(result == ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.290"))
+        // Only a claude that didn't start counts as missing.
+        #expect(
+            result
+                == ClaudeVersionCheck(
+                    version: nil, ok: false, minimum: "2.1.290", missing: run.end == .notStarted))
     }
 
     // A job gives its own folder, as a version manager can pick a claude by the folder.

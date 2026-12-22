@@ -124,10 +124,18 @@ struct SessionCommandArgsTests {
         for (path, rule) in [
             ("/h/José 2/.b_c-d/n.md", "Read(//h/José 2/.b_c-d/n.md)"),
             ("/h/a*b/[12]/n.md", #"Read(//h/a\*b/\[12\]/n.md)"#),
+            // An accent written apart from its letter.
+            ("/h/Jose\u{301}/n.md", "Read(//h/Jose\u{301}/n.md)"),
+            // The Malayalam dot reph joins with the character after it, which still gets its
+            // backslash.
+            ("/h/\u{D4E}*/n.md", "Read(//h/\u{D4E}\\*/n.md)"),
+            ("/h/\u{D4E}[a]/n.md", "Read(//h/\u{D4E}\\[a\\]/n.md)"),
         ] {
             #expect(SessionCommandArgs.readRule(path) == rule)
         }
-        for character in ["?", "\\", "(", ")", "{", ",", "!", "\n"] {
+        for character in [
+            "?", "\\", "(", ")", "{", ",", "!", "\n", "\u{D4E}?", "\u{D4E})", "*\u{301}",
+        ] {
             let path = "/h/a\(character)b/n.md"
             #expect(SessionCommandArgs.readRule(path) == nil, "\(path)")
             let spec = try NewSessionSpec.check(

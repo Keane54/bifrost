@@ -22,7 +22,9 @@ private func status(
 
 private let good = ClaudeVersionCheck(version: "2.1.300", ok: true, minimum: "2.1.299")
 private let tooOld = ClaudeVersionCheck(version: "2.1.200", ok: false, minimum: "2.1.299")
-private let missing = ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.299")
+private let missing = ClaudeVersionCheck(
+    version: nil, ok: false, minimum: "2.1.299", missing: true)
+private let notRead = ClaudeVersionCheck(version: nil, ok: false, minimum: "2.1.299")
 
 private let oldStep =
     "Remove Bifrost's old hooks and statusLine wrapper from ~/.claude/settings.json. Your other "
@@ -126,7 +128,7 @@ struct LiveNoticeTests {
         #expect(LiveRules.steps(clean) == [copyStep, pluginStep])
     }
 
-    @Test func theVersionNoticeGivesTheTwoWarnings() {
+    @Test func theVersionNoticeGivesTheThreeWarnings() {
         #expect(ClaudeVersionCheck.appMinimum == "2.1.299")
         // Settings says it before a job that needs its version doesn't start.
         #expect(ClaudeVersionCheck.appMinimum >= ClaudeVersionCheck.mentionsMinimum)
@@ -138,6 +140,10 @@ struct LiveNoticeTests {
             LiveRules.versionNotice(missing)
                 == "Bifrost can't find Claude Code. Check that the claude command works in a "
                 + "terminal.")
+        // It's there, so the notice doesn't say that Bifrost can't find it.
+        #expect(
+            LiveRules.versionNotice(notRead)
+                == "Bifrost couldn't read the version of Claude Code.")
         #expect(LiveRules.versionNotice(good) == nil)
         // The version is not read yet.
         #expect(LiveRules.versionNotice(nil) == nil)
@@ -159,8 +165,9 @@ struct LiveNoticeTests {
         #expect(LiveRules.claudeVersionLine(nil, failed: false) == "Checking Claude Code...")
         // A failed check does not say "Checking" for ever: the notice gives the reason.
         #expect(LiveRules.claudeVersionLine(nil, failed: true) == nil)
-        // With no version, the version notice says that Bifrost can't find Claude Code.
+        // With no version, the version notice says why.
         #expect(LiveRules.claudeVersionLine(missing, failed: false) == nil)
+        #expect(LiveRules.claudeVersionLine(notRead, failed: false) == nil)
     }
 
     @Test func theLiveVersionNoteShowsForAClaudeCodeThatIsTooOld() {
@@ -168,7 +175,7 @@ struct LiveNoticeTests {
         let old = status(claudeVersion: "2.1.285", versionOk: false)
         #expect(LiveRules.liveVersionNote(old) == LiveTexts.liveVersionNote)
         #expect(LiveRules.liveVersionNote(status(claudeVersion: "2.1.290")) == nil)
-        // With no version, the version notice already says that Bifrost can't find Claude Code.
+        // With no version, the version notice already says why.
         #expect(LiveRules.liveVersionNote(status(claudeVersion: nil, versionOk: false)) == nil)
         #expect(LiveRules.liveVersionNote(nil) == nil)
     }
@@ -188,6 +195,7 @@ struct LiveNoticeTests {
         #expect(warns(status(plugin: .notInstalled, oldInstall: true), good))
         #expect(warns(nil, tooOld))
         #expect(warns(nil, missing))
+        #expect(warns(nil, notRead))
         // A version that is too old for Live details warns only while the plugin is installed:
         // with no plugin, Live details off is the choice of the user.
         #expect(warns(status(plugin: .enabled, claudeVersion: "2.1.285", versionOk: false), good))

@@ -1124,10 +1124,9 @@ tests can't: how the tabs look, and what real GitHub does.
   use the test home ... Use an absolute folder that isn't /, your home folder, a parent of it, or
   a data folder of Claude Code or Bifrost.", and `~/.claude` should gain no new folder.
   ([process P10](ports/process/DELIBERATE-DIFFERENCES.md))
-- [ ] Use a test home whose `claude --version` fails
-  (for example a fake claude that exits 1). Settings > Live details should show "Bifrost can't
-  find Claude Code. Check that the claude command works in a terminal." under the state, and the
-  gear should show its dot. ([live U2](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Use a test home whose `claude --version` fails (for example a fake claude that exits 1).
+  Settings > Live details should show "Bifrost couldn't read the version of Claude Code." under the
+  state, and the gear should show its dot. ([live U2](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Use a test home where `<test home>/.bifrost`
   can't be written, and press Install in Settings > Skills. The error line should show the native
   text of the failed copy, such as `Cannot create the folder <path>: Permission denied.`, with a

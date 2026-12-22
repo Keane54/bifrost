@@ -39,18 +39,30 @@ package enum SessionCommandArgs {
     // has a character that could make the rule mean something else, and Claude then asks the user.
     // A rule is a pattern, in which "*" and "[ ]" would match the file of a folder beside it, so
     // they get a backslash. A letter, a digit, "/", ".", "_", "-" and a space stand for themselves.
-    // Nobody has tried any other character, so it gives no rule.
+    // Nobody has tried any other character, so it gives no rule. It goes by code points, because a
+    // few letters join with the character after them, and a "*" would hide in that pair. A
+    // combining mark only counts on a letter or a digit, for an accent that's written apart.
     static func readRule(_ path: String) -> String? {
-        var pattern = ""
-        for character in path {
-            switch character {
-            case "*", "[", "]": pattern += "\\\(character)"
-            case "/", ".", "_", "-", " ": pattern.append(character)
-            case _ where character.isLetter || character.isWholeNumber: pattern.append(character)
-            default: return nil
+        var pattern = String.UnicodeScalarView()
+        var takesMark = false
+        for scalar in path.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter,
+                .otherLetter, .decimalNumber:
+                takesMark = true
+            case .nonspacingMark, .spacingMark:
+                guard takesMark else { return nil }
+            default:
+                takesMark = false
+                switch scalar {
+                case "*", "[", "]": pattern.append("\\")
+                case "/", ".", "_", "-", " ": break
+                default: return nil
+                }
             }
+            pattern.append(scalar)
         }
-        return "Read(/\(pattern))"
+        return "Read(/\(String(pattern)))"
     }
 
     // The arguments of "claude --bg" for the New session values. The flags come first and the

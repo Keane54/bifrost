@@ -267,7 +267,9 @@ the version that Settings warns about.
   a zero at the start of a part changes nothing. The minimums are typed values in the code, so
   there's no minimum that the check can't read.
 - A run that doesn't end with code 0, or output with no version number, gives no version, and no
-  version is never OK. A part too large for a 64-bit whole number gives no version either.
+  version is never OK. A part too large for a 64-bit whole number gives no version either. The
+  check also says whether claude was there at all (`missing`), so the texts don't call a claude
+  that runs "not found".
 
 ## The plugin commands
 
@@ -437,7 +439,7 @@ Sessions that run already pick up a change after `/reload-plugins` or a restart
 | When | The message |
 | --- | --- |
 | No claude | `claude was not found.` |
-| Claude Code is too old | `Live details needs Claude Code 2.1.290 or later. This Mac has <version>.`, or `... claude was not found.` with no version |
+| Claude Code is too old | `Live details needs Claude Code 2.1.290 or later. This Mac has <version>.`, or `... Bifrost couldn't read the version of Claude Code.` with no version, or `... claude was not found.` when it didn't start |
 | Turn on with no plugin | `Live details is not installed.` |
 | Another program's marketplace | `A marketplace with the name bifrost-local already exists at <path or source>. Bifrost did not change it.` |
 | Settings that can't be read, before any change | `Bifrost can't read ~/.claude/settings.json, so it didn't change anything. <reason>` |
@@ -496,14 +498,14 @@ again. The buttons are greyed out while an action or a read of the section runs.
   failed, and then shows its text in an error line with a close button. The error, and the list of
   Install steps, go away when you close them or when the section goes away.
 
-Two more notes can show under the buttons: "Bifrost found its old hooks in
-~/.claude/settings.json. Install or Turn on removes them first and saves a backup." while the
-old hook install is there, and "Live details needs Claude Code 2.1.290 or later." when the
-installed Claude Code is too old for Live details. Below the top part, the section shows
-"Claude Code <version>" (or "Checking Claude Code..." until the check ends) and the general
-version notice when there is one: "Claude Code <version> is older than 2.1.299, which Bifrost
-needs. Please update Claude Code.", or "Bifrost can't find Claude Code. Check that the claude
-command works in a terminal." when the check found no version.
+Two more notes can show under the buttons: "Bifrost found its old hooks in ~/.claude/settings.json.
+Install or Turn on removes them first and saves a backup." while the old hook install is there, and
+"Live details needs Claude Code 2.1.290 or later." when the installed Claude Code is too old for
+Live details. Below the top part, the section shows "Claude Code <version>" (or "Checking Claude
+Code..." until the check ends) and the general version notice when there is one: "Claude Code
+<version> is older than 2.1.299, which Bifrost needs. Please update Claude Code.", "Bifrost couldn't
+read the version of Claude Code." when claude ran and gave no version, or "Bifrost can't find Claude
+Code. Check that the claude command works in a terminal." when there's none.
 
 The section reads its status, with the buttons greyed out, once each time you open Settings: the
 first time it shows, whether through its tab or as a search result. A search that keeps showing it

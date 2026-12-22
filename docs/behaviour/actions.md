@@ -849,17 +849,17 @@ starts:
    token from the mask.
 6. It saves the note to a new file in `~/.bifrost/handovers` before it starts anything, so a start
    that fails still leaves the note on disk, and the error says where.
-7. It starts the new session with the New session command, in the old session's folder and with
-   no worktree. The session gets the next free name, the model and the permission mode of the
-   reply, and a first prompt that names the note file and asks Claude to read it. The note itself
-   stays out of the prompt, because it can quote somebody else, and Claude Code opens any file
-   that a prompt names with an `@` without asking. In a file that Claude reads, those words are
-   only text. The handovers folder is outside the session's folder, so the session starts with a
-   rule that lets it read that one file (`--allowedTools "Read(//<path of the note>)"`), and it
-   has nothing to ask first. The path is a pattern in that rule, so `*`, `[` and `]` in it get a
-   backslash, and a path with anything else than letters, digits, spaces, `/`, `.`, `_` and `-` gets
-   no rule at all, so Claude asks before it reads the note. Bifrost never removes a
-   note, so it's still there if the session gets to it late.
+7. It starts the new session with the New session command, in the old session's folder and with no
+   worktree. The session gets the next free name, the model and the permission mode of the reply,
+   and a first prompt that names the note file and asks Claude to read it. The note itself stays out
+   of the prompt, because it can quote somebody else, and Claude Code opens any file that a prompt
+   names with an `@` without asking. In a file that Claude reads, those words are only text. The
+   handovers folder is outside the session's folder, so the session starts with a rule that lets it
+   read that one file (`--allowedTools "Read(//<path of the note>)"`), and it has nothing to ask
+   first. The path is a pattern in that rule, so `*`, `[` and `]` in it get a backslash, and a path
+   with anything else than letters (with their accents), digits, spaces, `/`, `.`, `_` and `-` gets
+   no rule at all, so Claude asks before it reads the note. Bifrost never removes a note, so it's
+   still there if the session gets to it late.
 8. The new session takes the old one's priority and its place and colour in the watchlist, and
    the old one keeps neither.
 

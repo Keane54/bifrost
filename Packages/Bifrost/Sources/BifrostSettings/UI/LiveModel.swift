@@ -178,7 +178,7 @@ package final class LiveModel {
             skillsStatus = SkillsStatus(
                 plugin: .unknown, folderCurrent: false, skills: [], error: missing)
             version = ClaudeVersionCheck(
-                version: nil, ok: false, minimum: ClaudeVersionCheck.appMinimum)
+                version: nil, ok: false, minimum: ClaudeVersionCheck.appMinimum, missing: true)
             if let skillsFolder {
                 firstReads = Task { await self.readBundledSkills(skillsFolder, missing) }
             }

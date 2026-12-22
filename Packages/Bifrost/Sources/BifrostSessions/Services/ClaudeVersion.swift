@@ -18,11 +18,17 @@ package struct ClaudeVersionCheck: Sendable, Equatable {
     // True when the version is the minimum or a later version.
     package var ok: Bool
     package var minimum: ClaudeCodeVersion
+    // True when there's no claude to ask. With no version and this false, claude is there but its
+    // version couldn't be read.
+    package var missing: Bool
 
-    package init(version: ClaudeCodeVersion?, ok: Bool, minimum: ClaudeCodeVersion) {
+    package init(
+        version: ClaudeCodeVersion?, ok: Bool, minimum: ClaudeCodeVersion, missing: Bool = false
+    ) {
         self.version = version
         self.ok = ok
         self.minimum = minimum
+        self.missing = missing
     }
 }
 
@@ -40,6 +46,7 @@ package enum ClaudeVersion {
         let result = await claude.run(["--version"], directory: directory, timeout: timeout)
         let version = result.succeeded ? ClaudeCodeVersion(printedIn: result.stdout) : nil
         return ClaudeVersionCheck(
-            version: version, ok: version.map { $0 >= minimum } ?? false, minimum: minimum)
+            version: version, ok: version.map { $0 >= minimum } ?? false, minimum: minimum,
+            missing: result.end == .notStarted)
     }
 }
