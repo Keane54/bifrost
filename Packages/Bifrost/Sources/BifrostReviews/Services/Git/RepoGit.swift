@@ -27,6 +27,8 @@ package struct RepoGit: Sendable {
         "-c", "core.askPass=", "-c", "protocol.ssh.allow=never", "-c", "protocol.allow=never",
         "-c", "protocol.https.allow=always",
     ]
+    // A review waits for the ref of its commit, so that gets only a short time.
+    package static let seenTimeout = Duration.seconds(10)
     package static let timeout = Duration.seconds(120), cloneTimeout = Duration.seconds(900)
     // The time from the SIGTERM of a stop to the SIGKILL of a git that still runs. It is shorter
     // than the wait of the quit (QuitWait.limit, 2 s), so a quit ends each git of Reviews.
@@ -147,6 +149,7 @@ package struct RepoGit: Sendable {
         let limit: Duration
         switch command {
         case .clone, .worktreeAdd: limit = Self.cloneTimeout
+        case .keepSeen, .dropSeen, .seenRefs: limit = Self.seenTimeout
         default: limit = Self.timeout
         }
         let keepsBytes = if case .blob = command { true } else { false }

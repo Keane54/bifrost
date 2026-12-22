@@ -92,6 +92,7 @@ package final class ApproveFlow {
         _ pr: PRKey, viewer: String, mark: RecommendationMark, panel: PanelApproval?,
         target: String?, click: UserClick
     ) async throws(ApproveRefusal) -> SubmittedReview {
+        await writes.keepCommit(mark, pr)
         let fresh: FreshPR
         do throws(GitHubError) {
             fresh = try await DraftQueries.fresh(pr, viewer: viewer, approval: true, on: github)

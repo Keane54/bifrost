@@ -101,21 +101,24 @@ package final class ReviewWrites {
     @ObservationIgnored private let ownReviews:
         @MainActor (PRKey, String) async -> [OwnReview]?
     @ObservationIgnored private let now: () -> Date
+    // The refs of the commits of your reviews, or nil without clones.
+    @ObservationIgnored package let seen: SeenCommits?
 
     // files keeps the record of each review. The clock runs the time of hold. progressEnded builds
     // the rows again, with no poll. ownReviews reads the reviews of a login on a PR, and gives nil
-    // when the read fails; with the default every read fails, so an unsettled review stays so. now
-    // gives the wall time.
+    // when the read fails; with the default every read fails, so an unsettled review stays so. seen
+    // keeps the commit of each review that goes. now gives the wall time.
     package init(
         files: ReviewFiles, clock: any Clock<Duration>,
         progressEnded: @escaping @MainActor () -> Void = {},
         ownReviews: @escaping @MainActor (PRKey, String) async -> [OwnReview]? = { _, _ in nil },
-        now: @escaping () -> Date = Date.init
+        seen: SeenCommits? = nil, now: @escaping () -> Date = Date.init
     ) {
         self.files = files
         self.clock = clock
         self.progressEnded = progressEnded
         self.ownReviews = ownReviews
+        self.seen = seen
         self.now = now
     }
 
@@ -181,6 +184,16 @@ package final class ReviewWrites {
             submission.commit.hex == head
         else { return nil }
         return submission
+    }
+
+    // A review of the mark is about to be checked and sent: keep its commit in the clone, before
+    // the read of the PR, so the write still comes right after that read. It goes on either way. A
+    // result from before the runs gets its run now, as the ref goes when what's saved of the PR
+    // goes.
+    package func keepCommit(_ mark: RecommendationMark, _ pr: PRKey) async {
+        guard let seen else { return }
+        if files[pr].run(of: mark) == nil { files.type(pr) { $0.add(ReviewRun(mark)) } }
+        await seen.keep(mark.headSHA, pr)
     }
 
     // The review is about to go to GitHub as the account of the fresh read, on the commit. False
@@ -271,6 +284,7 @@ package final class ReviewWrites {
         }
         emptyReads[pr] = nil
         files.type(pr) { $0.submitted() }
+        seen?.sent(submission.commit, pr)
         let review = new[found]
         let request = unsureRequests.removeValue(forKey: pr) ?? requested(pr)
         if let verdict = review.verdict {
@@ -375,6 +389,7 @@ package final class ReviewWrites {
     private func confirmed(_ pr: PRKey, _ verdict: ReviewVerdict, _ review: SubmittedReview) {
         let confirmed = ConfirmedReview(verdict, head: review.head, at: review.at)
         reviewedHeads[pr] = confirmed
+        if let commit = CommitID(review.head) { seen?.sent(commit, pr) }
         let timer = TimerSlot(clock: clock)
         writes[pr] = .confirmed(verdict, timer)
         timer.start(after: Self.hold) { [weak self] in self?.endProgress(pr) }

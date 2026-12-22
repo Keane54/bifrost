@@ -44,6 +44,7 @@ final class FlowFixture {
     let client: GitHubClient
     let approver: ApproveFlow
     let writes: ReviewWrites
+    let seen: SeenCommits?
     let clock = ManualClock()
     // The clock that a typed text waits on for its save.
     let typingClock = ManualClock()
@@ -55,8 +56,12 @@ final class FlowFixture {
     let pr: PRKey
     let head: CommitID
 
-    // mark: the mark of the PR in the state. earlier: the folder of a Bifrost that ran before.
-    init(mark: RecommendationMark? = nil, earlier: TemporaryFolder? = nil) async throws {
+    // mark: the mark of the PR in the state. earlier: the folder of a Bifrost that ran before. git:
+    // the runner of the git that keeps the commits of your reviews, or nil for no clones.
+    init(
+        mark: RecommendationMark? = nil, earlier: TemporaryFolder? = nil,
+        git: (any CommandRunner)? = nil
+    ) async throws {
         folder = try earlier ?? TemporaryFolder()
         layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
@@ -67,12 +72,17 @@ final class FlowFixture {
         head = try ReviewData.commit()
         let (polls, progressEnds, lines) = (polls, progressEnds, lines)
         let (client, wall) = (client, wall)
+        let folders = layout
+        let seen = git.map {
+            SeenCommits(git: RepoGit(path: "git", environment: [:], layout: folders, runner: $0))
+        }
+        self.seen = seen
         let writes = ReviewWrites(
             files: store.files, clock: clock,
             progressEnded: { progressEnds.record(true) },
             ownReviews: { pr, login in
                 try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
-            }, now: { wall.now })
+            }, seen: seen, now: { wall.now })
         self.writes = writes
         approver = ApproveFlow(
             store: store, github: client, writes: writes, viewer: { Self.viewer },

@@ -113,8 +113,10 @@ package final class ReviewFiles {
     // A good poll came, and isGone says for a PR whether it has closed or left every list, or nil
     // when the poll can't tell. What's saved of a PR that has been gone for goneTime goes, unless
     // it holds a text you haven't sent or a review that may be on its way. Its file goes at the
-    // next start.
-    package func tidy(now: Date, isGone: (PRKey) -> Bool?) {
+    // next start. The result is the PRs whose saved review went.
+    @discardableResult
+    package func tidy(now: Date, isGone: (PRKey) -> Bool?) -> [PRKey] {
+        var went: [PRKey] = []
         for pr in prs where !self[pr].isEmpty {
             guard let gone = isGone(pr) else { continue }
             guard gone else {
@@ -127,8 +129,10 @@ package final class ReviewFiles {
             }
             if self[pr].isSpent, now.timeIntervalSince(since) >= Self.goneTime {
                 type(pr) { $0 = SavedReview() }
+                went.append(pr)
             }
         }
+        return went
     }
 
     // The wait of the typed text of the PR for its write, or nil. A test waits for it.

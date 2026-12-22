@@ -179,10 +179,10 @@ the PR's row keeps the same text as its tip once the panel's closed.
 `RepoGit` runs only the cases of `GitCommand`: clone, fetch, adding and pruning worktrees, reset and
 clean, status, add (for a fix commit or a held one) and commit, a merge through `merge-tree` (which
 can also list just the names of the conflicted files) and `commit-tree`, `write-tree` for the merge
-of a conflict round, `update-ref` and `for-each-ref` for the held refs, a handful of reads
-(`rev-parse`, `cat-file`, `config --get-all`, `remote get-url`, `ls-files --stage`, `ls-tree`,
-`check-attr`, `hash-object`, `diff` of two commits or of some paths of them,
-`merge-base --is-ancestor`, `rev-list`) and the push.
+of a conflict round, `update-ref` and `for-each-ref` for the held refs and the refs of the commits
+you reviewed, a handful of reads (`rev-parse`, `cat-file`, `config --get-all`, `remote get-url`,
+`ls-files --stage`, `ls-tree`, `check-attr`, `hash-object`, `diff` of two commits or of some paths
+of them, `merge-base --is-ancestor`, `rev-list`) and the push.
 
 A held commit is a change that a request session keeps back for you, and it waits unpushed in the
 PR's clone under `refs/bifrost/held/<number>/<commit>` until you apply it. Bifrost keeps that ref
@@ -191,6 +191,17 @@ with `update-ref --no-deref <ref> <commit>` and drops it with `update-ref --no-d
 its commit. `for-each-ref --format=%(objectname) %(refname) refs/bifrost/held/<number>/` lists the
 held refs of one PR. None of these reaches GitHub, and a ref name is built only from the PR number
 and a commit ID, so it can't read as an option.
+
+The commit of a review you send gets a ref the same way, `refs/bifrost/seen/<number>/<commit>`. A
+fetch writes over Bifrost's one ref for a PR, so after a force-push nothing else would name the old
+head, and a comparison with your last review needs it. The merge bases of that moment are ancestors
+of the commit, so they stay with it, also when the target was rewritten. Bifrost makes the ref
+before it reads the PR for the send, for an approval from the row too, and gives git 10 seconds for
+it. If it can't be made, for example on a full disk, the review goes all the same. Git either writes
+the whole ref or none. If the clone no longer has the commit, git asks GitHub for it by its ID, and
+makes no ref when that fails. When GitHub has a newer review of yours, the older refs of that PR go,
+and the last one goes with what's saved of the PR (see "What's saved of your review"). Remove all
+clones takes them all. Nothing reads these refs yet.
 
 Each command also runs at a place, a `GitPlace`, and the place pins the repository that git uses.
 Bifrost works out every path from the Reviews folders and never reads it from a `.git` file,

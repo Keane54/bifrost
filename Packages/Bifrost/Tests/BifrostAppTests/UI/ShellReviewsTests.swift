@@ -1404,6 +1404,46 @@ struct ShellReviewsTests {
         await h.end()
     }
 
+    // The commit you reviewed stays in the clone for as long as what's saved of the PR, and goes
+    // with it.
+    @Test(.tags(.realProcess)) func theReviewedCommitGoesWithWhatIsSaved() async throws {
+        let h = try await Harness(sessions: true)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#102"))
+        let clone = h.layout.clone(pr.repo).path(percentEncoded: false)
+        try FileManager.default.createDirectory(atPath: clone, withIntermediateDirectories: true)
+        func git(_ args: String...) async -> String {
+            let command = Command(
+                testGit,
+                ["-C", clone, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+                    + args,
+                environment: [
+                    "PATH": "/usr/bin:/bin", "HOME": h.folder.path, "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": "/dev/null",
+                ], timeout: .seconds(30))
+            return await ProcessRunner().run(command).stdout.trimmed()
+        }
+        _ = await git("init", "-q")
+        let tree = await git("write-tree")
+        let head = try #require(CommitID(await git("commit-tree", tree, "-m", "one")))
+        let ref = SeenRef(number: pr.number, commit: head).name
+        _ = await git("update-ref", ref, head.hex)
+        try await h.watch()
+        let files = try #require(h.parts.store).files
+        let mark = RecommendationMark(
+            value: .approve, why: "", headSHA: head, reviewID: nil, at: h.wall.date)
+        #expect(await files.save(pr) { $0.keep(ReviewRun(mark)) })
+        for days in [0.0, 29, 1] {
+            #expect(await git("rev-parse", "--verify", "-q", ref) == head.hex)
+            h.wall.date += days * 86_400
+            h.parts.run(.refresh)
+            await h.settle()
+        }
+        #expect(files[pr].isEmpty)
+        await h.parts.writes?.seen?.idle()
+        #expect(await git("for-each-ref", "refs/bifrost/seen/").isEmpty)
+        await h.end()
+    }
+
     // The check usually finds an unsure Comment after the poll that dropped its request. The
     // comment still makes its Reviewed mark, from the To review PR of the answer before and at
     // GitHub's time for it, so the PR is in Reviewed though GitHub's search doesn't list the

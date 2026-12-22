@@ -579,12 +579,13 @@ package final class ReviewsParts {
             readConsents(store)
             let setup = makeSetup(store, watcher: watcher)
             let client = client
+            let seen = repos.map { SeenCommits(git: $0.git) }
             let writes = ReviewWrites(
                 files: store.files, clock: clock,
                 progressEnded: { [weak watcher] in watcher?.refreshTimes() },
                 ownReviews: { pr, login in
                     try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
-                }, now: now)
+                }, seen: seen, now: now)
             let approver = ApproveFlow(
                 store: store, github: client, writes: writes,
                 viewer: { [weak watcher] in watcher?.answer?.viewer },
@@ -618,7 +619,7 @@ package final class ReviewsParts {
             watcher.answered = { [weak writes, files = store.files, now] answer in
                 answered(answer)
                 writes?.checkReviews()
-                files.tidy(now: now(), isGone: answer.isGone)
+                for pr in files.tidy(now: now(), isGone: answer.isGone) { seen?.gone(pr) }
             }
             settleConsents(store)
         case .failure(let failure):

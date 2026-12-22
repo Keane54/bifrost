@@ -28,6 +28,23 @@ package struct HeldRef: Sendable, Equatable {
     package static func prefix(_ number: Int) -> String { "refs/bifrost/held/\(number)/" }
 }
 
+// The local ref of a commit that you reviewed on PR <number>: refs/bifrost/seen/<number>/<commit>.
+// It keeps the commit, and with it every merge base of then, when the PR or its target is
+// rewritten. The name has the same rules as HeldRef.
+package struct SeenRef: Sendable, Equatable {
+    package let number: Int
+    package let commit: CommitID
+
+    package init(number: Int, commit: CommitID) {
+        self.number = number
+        self.commit = commit
+    }
+
+    package var name: String { Self.prefix(number) + commit.hex }
+
+    package static func prefix(_ number: Int) -> String { "refs/bifrost/seen/\(number)/" }
+}
+
 // The target of a push: one commit to one branch of origin.
 package struct GitPush: Sendable, Equatable {
     package let commit: CommitID
@@ -132,6 +149,10 @@ package enum GitCommand: Sendable, Equatable {
     case deleteRef(HeldRef)
     // The object and the name of each held ref of PR <number>, one ref on each line.
     case heldRefs(number: Int)
+    // The same three for the commits you reviewed.
+    case keepSeen(SeenRef)
+    case dropSeen(SeenRef)
+    case seenRefs(number: Int)
 
     // The argv after the config items of RepoGit.
     package var arguments: [String] {
@@ -233,6 +254,10 @@ package enum GitCommand: Sendable, Equatable {
         case .deleteRef(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]
         case .heldRefs(let number):
             ["for-each-ref", "--format=%(objectname) %(refname)", HeldRef.prefix(number)]
+        case .keepSeen(let ref): ["update-ref", "--no-deref", ref.name, ref.commit.hex]
+        case .dropSeen(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]
+        case .seenRefs(let number):
+            ["for-each-ref", "--format=%(objectname) %(refname)", SeenRef.prefix(number)]
         }
     }
 
