@@ -19,6 +19,7 @@ import {
   ModuleCompiler,
 } from '../src/build/compiler/index.ts'
 import type { LaterUI } from '../src/build/compiler/later.ts'
+import { plan } from '../src/eir/index.ts'
 import { formatText } from '../src/format.ts'
 import { laterModule } from './later-options.ts'
 import { expected, fixture, historyWorkspace } from './later-uses.ts'
@@ -151,6 +152,23 @@ export declare const DrawsRibbon: () => ReactNode
       expect(new Set(asked).size).toBe(asked.length)
     }
   })
+})
+
+// It starts with the same check, so it has to get past an error that's on the word return.
+test('fixRaisesTheMinimumForWhatAFunctionReturns', async () => {
+  const root = module({
+    'src/module.tsx': `import type { BadgeProps } from '@bifrost-modules/module-framework'
+export function toneOf(won: boolean): BadgeProps['tone'] {
+  if (won) return 'festive'
+  return 'neutral'
+}
+`,
+  })
+  const remedy = { remedy: 'raise-minimum', capability: 'ui', revision: 3 } as const
+  const planned = await plan({ root }, remedy, { catalogue, sdk: frameworkSdk })
+  assert.equal(planned.outcome, 'planned', JSON.stringify(planned))
+  const changed = planned.outcome === 'planned' ? planned.changes.map(({ file }) => file) : []
+  expect(changed).toEqual(['src/requires.d.ts', 'bifrost-module.json'])
 })
 
 describe('checks', () => {

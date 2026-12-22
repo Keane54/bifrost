@@ -15,13 +15,14 @@ import {
   ifSupported,
   Loading,
   Ribbon,
+  SourceLink,
   Stack,
   Text,
   Toolbar,
 } from '@bifrost-modules/module-framework'
 import { DrawsRibbon, Box as TakesCardProps } from 'draws-later'
 import type { ComponentProps, ComponentType, ReactNode } from 'react'
-import { createElement, memo, useMemo } from 'react'
+import { cloneElement, createElement, memo, useMemo } from 'react'
 
 interface Item {
   readonly id: string
@@ -92,6 +93,32 @@ const Fallback = Ribbon ?? Text
 export const fallback = <Fallback />
 export const guardedButWrong = Ribbon ? <Ribbon width="3" /> : null // always: TS2322
 
+// Safe and still refused, as TypeScript doesn't follow the guard. A call is no different.
+const has = Ribbon !== undefined
+export const guardedByAConstant = has ? <Ribbon /> : null // until 2: Ribbon
+export const guardedByACall = Boolean(Ribbon) ? <Ribbon /> : null // until 2: Ribbon
+
+// Nothing later in either, and still refused: two blocks that each have something later don't go in
+// one place any more, and a block's props by typeof have the later ones in them where CardProps
+// hasn't.
+export const eitherBlock = createElement(flag ? Card : Toolbar) // until 2: something
+export let changes = Card
+changes = Toolbar // until 2: something
+const OwnMotto = ({ motto, ...rest }: ComponentProps<typeof Card> & { motto: string }) => (
+  <Stack>
+    <Card {...rest} />
+    <Text>{motto}</Text>
+  </Stack>
+)
+export const ownMotto = <OwnMotto motto="x" /> // until 2: Card.motto
+const OwnToo = ({ motto, ...rest }: CardProps & { motto: string }) => (
+  <Stack>
+    <Card {...rest} />
+    <Text>{motto}</Text>
+  </Stack>
+)
+export const ownMottoOnCardProps = <OwnToo motto="x" />
+
 // A prop.
 // next until 2: Card.motto and until 2: Card.onFold
 export const two = <Card motto="x" onFold={() => {}} />
@@ -115,6 +142,19 @@ const typed: CardProps = { motto: 'x' } // until 2: Card.motto
 export const spreadTyped = <Card {...typed} />
 const returned = (): CardProps => ({ title: 'a', motto: 'x' }) // until 2: Card.motto
 export const spreadReturned = <Card {...returned()} />
+
+// What comes with the block's own props is never what's wrong with a spread of them.
+// next until 2: Card.motto
+export const SpreadOfMore = (given: CardProps & { motto: string }) => <Card {...given} />
+const joined = Object.assign({} as CardProps, { motto: 'x' })
+export const spreadJoined = <Card {...joined} /> // until 2: Card.motto
+interface Row extends CardProps {
+  readonly tone: BadgeProps['tone']
+  readonly icon: IconName
+  readonly aside: string
+}
+// next until 2: SourceLink.aside
+export const spreadOfARow = ({ title, ...row }: Row) => <SourceLink label="x" href="x" {...row} />
 
 const Wrapper = (given: CardProps) => <Card {...given} />
 export const onAWrapper = <Wrapper motto="x" /> // until 2: Card.motto
@@ -166,6 +206,8 @@ const tones: Record<string, BadgeProps['tone']> = {
   off: 'neutral',
 }
 export const fromATable = <Badge tone={tones.on}>x</Badge>
+// next until 3: Badge.tone.festive
+export const OneTone = (given: BadgeProps & { tone: 'festive' }) => <Badge {...given} />
 const looks = { tone: 'festive' as const }
 export const spreadTone = <Badge {...looks}>x</Badge> // until 3: Badge.tone.festive
 export const anyString = <Badge tone={items[0]?.id ?? ''}>x</Badge> // always: TS2322
@@ -173,6 +215,30 @@ export const anyString = <Badge tone={items[0]?.id ?? ''}>x</Badge> // always: T
 const kite: IconName = 'kite' // until 3: icons.kite
 export const typedIcon = <EmptyState title="x" icon={kite} />
 export const eitherIcon = <Button icon={flag ? 'kite' : 'check'} label="x" /> // until 3: icons.kite
+
+// TypeScript puts these on the word return or satisfies, and on no node of its own.
+export function toneFor(state: string): BadgeProps['tone'] {
+  if (state === 'won') return 'festive' // until 3: Badge.tone.festive
+  return 'neutral'
+}
+export async function tonePromised(): Promise<BadgeProps['tone']> {
+  return 'festive' // until 3: something
+}
+export function iconFor(): IconName {
+  return 'kite' // until 3: icons.kite
+}
+export function blockFor(): ComponentType {
+  return Ribbon // until 2: Ribbon
+}
+export function propsFor(): CardProps {
+  return props.title === 'a' ? { motto: 'x' } : {} // until 2: Card.motto
+}
+export const satisfied = 'festive' satisfies BadgeProps['tone'] // until 3: Badge.tone.festive
+export const satisfiedBlock = Ribbon satisfies ComponentType // until 2: Ribbon
+export const satisfiedProps = { icon: 'kite' } satisfies { icon: IconName } // until 3: icons.kite
+export function* yielded(): Generator<IconName> {
+  yield 'kite' // until 3: icons.kite
+}
 
 export const childrenAsAProp = <Loading children="x" /> // until 3: Loading.children
 
@@ -200,6 +266,13 @@ export const spreadWidened = <Card {...widened} />
 const list: CardProps[] = items.map(({ id, motto }) => ({ title: id, motto })) // missed: a callback
 export const spreadList = list.map(each => <Card key={each.title} {...each} />)
 export const byName = createElement('Ribbon' as string) // missed: a name in a string
+export const castWord = <Badge tone={'festive' as BadgeProps['tone']}>x</Badge> // missed: the cast
+export const castIcon = <Button icon={'kite' as IconName} label="x" /> // missed: the cast
+export const childAsAnArgument = createElement(Loading, null, 'x') // missed: React doesn't type it
+export const childByCloning = cloneElement(<Loading />, undefined, 'x') // missed: nor here
+export const cloned = cloneElement(<Card />, { motto: 'x' }) // missed: an element's props are any
+// next missed: the answer is an object, so TypeScript asks nothing of what's beside it
+export const askedOrElse = <Card {...(ifSupported(Card, { motto: 'x' }) ?? { motto: 'x' })} />
 export const inADependency = <DrawsRibbon /> // missed: a dependency's built code
 
 // An ordinary mistake is TypeScript's to say, in its own words.

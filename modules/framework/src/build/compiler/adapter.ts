@@ -1605,7 +1605,8 @@ export class CompilerSession {
           nodeOf: ({ file, pos, end }) => {
             const source = file === undefined ? undefined : revised.getSourceFile(file)
             if (source === undefined || pos === undefined || end === undefined) return undefined
-            return spanned(source, pos, end)
+            const node = spanned(source, pos, end)
+            return node === undefined || isOwnChild(node) ? node : node.parent
           },
         }),
       ),
@@ -2588,6 +2589,18 @@ function spanned(file: SourceFile, start: number, end: number): Node | undefined
     if (node.end === end && node.getStart(file) === start) return node
   }
   return undefined
+}
+
+// Whether a node is one of the tree's own. Some errors are on a word of the syntax, such as return
+// or satisfies, which isn't in the tree: getTokenAtPosition makes a token of it here, and asking the
+// compiler about one of those throws.
+function isOwnChild(node: Node): boolean {
+  let own = false
+  node.parent?.forEachChild(each => {
+    own ||= each === node
+    return undefined
+  })
+  return own
 }
 
 // A diagnostic's file and the stretch of it the diagnostic covers.

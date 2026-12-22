@@ -23,6 +23,7 @@ import {
   isParenthesizedExpression,
   isPropertyAssignment,
   isReturnStatement,
+  isSatisfiesExpression,
   isShorthandPropertyAssignment,
   isVariableDeclaration,
 } from 'typescript/ast'
@@ -234,7 +235,10 @@ class LaterNames {
   at(node: Node): Named {
     const { parent } = node
     const tag = isJsxOpeningElement(parent) || isJsxSelfClosingElement(parent) ? parent : undefined
-    const blocks = this.#blocksAt(node)
+    // What a return gives back, or what's held to a type by satisfies, is what's inside.
+    const inside = isReturnStatement(node) || isSatisfiesExpression(node) ? node.expression : node
+    const value = inside ?? node
+    const blocks = this.#blocksAt(value)
     if (blocks.length > 0) {
       return { found: blocks, around: tag ?? (isCallExpression(parent) ? parent : node) }
     }
@@ -253,26 +257,28 @@ class LaterNames {
       const element = attributes.parent
       const drawn = isJsxOpeningElement(element) || isJsxSelfClosingElement(element)
       const on = drawn ? this.#blockOf(element.tagName) : undefined
-      const value = this.#checker.getTypeAtLocation(node)
-      return { found: this.#given(taker, node.getText(), value, on), around: parent }
+      const type = this.#checker.getTypeAtLocation(node)
+      return { found: this.#given(taker, node.getText(), type, on), around: parent }
+    }
+    const type = this.#checker.getTypeAtLocation(value)
+    if (isSatisfiesExpression(node)) {
+      const found = this.#compared(this.#checker.getTypeAtLocation(node.type), type)
+      if (found.length > 0) return { found, around: node }
     }
     if (isPropertyAssignment(parent) || isShorthandPropertyAssignment(parent)) {
       const taker = this.#checker.getContextualType(parent.parent as never)
-      const value = this.#checker.getTypeAtLocation(node)
-      const given = this.#given(taker, node.getText(), value)
+      const given = this.#given(taker, node.getText(), type)
       if (given.length > 0 || !isPropertyAssignment(parent)) return { found: given, around: parent }
       // A table's keys are its own, so what takes the value is all there is to go by.
       const own = this.#checker.getContextualType(parent.initializer as never)
-      return { found: this.#compared(own, value), around: parent }
+      return { found: this.#compared(own, type), around: parent }
     }
     if (isVariableDeclaration(parent) && parent.initializer !== undefined) {
-      const taker = this.#checker.getTypeAtLocation(node)
-      const value = this.#checker.getTypeAtLocation(parent.initializer)
-      return { found: this.#compared(taker, value), around: parent }
+      const initial = this.#checker.getTypeAtLocation(parent.initializer)
+      return { found: this.#compared(type, initial), around: parent }
     }
-    const value = isReturnStatement(node) && node.expression !== undefined ? node.expression : node
     const taker = this.#checker.getContextualType(value as never)
-    return { found: this.#compared(taker, this.#checker.getTypeAtLocation(value)), around: node }
+    return { found: this.#compared(taker, type), around: node }
   }
 
   // The later blocks an expression can be. A union of two blocks can keep only the wider one, so
@@ -329,19 +335,21 @@ class LaterNames {
   }
 
   // What's later in a value for a type: one of the type's choices or icons, or for an object, what
-  // each of its properties gives.
+  // each of its properties gives. A property that only the SDK declares is what a block takes
+  // already, as in a spread of CardProps & { motto: string }. The latest types have everything that
+  // came since in there, but at the module's own revision it isn't there to be wrong.
   #compared(taker: Type | undefined, value: Type, on?: string): LaterUse[] {
     if (taker === undefined) return []
     const words = this.#words(taker, value)
     if (words.length > 0) return words
+    const parts = value.isUnionType() ? value.getTypes() : [value]
+    const properties = parts
+      .filter(part => part.isObjectType() || part.isIntersectionType())
+      .flatMap(part => this.#checker.getPropertiesOfType(part))
+      .filter(({ declarations: by }) => by.length === 0 || !by.every(this.#sdk.holds))
     return once(
-      partsOf(value).flatMap(part =>
-        part.isObjectType()
-          ? part.getProperties().flatMap(property => {
-              const type = this.#checker.getTypeOfSymbol(property)
-              return this.#given(taker, property.name, type, on)
-            })
-          : [],
+      properties.flatMap(property =>
+        this.#given(taker, property.name, this.#checker.getTypeOfSymbol(property), on),
       ),
     )
   }
@@ -361,8 +369,11 @@ class LaterNames {
   // The later choices and icons among a value's words. The same word can be a choice of two props,
   // or a choice and an icon, so one only counts when the type that takes it is the one the word
   // came to, and when two still fit it's left for the halving. path is the prop it's given to, if
-  // that's a block's own.
+  // that's a block's own. A value of the very type that takes it, such as an IconName, has every
+  // later word at the latest and none at the module's own revision, so it isn't what's wrong.
   #words(taker: Type, value: Type, path?: string): LaterUse[] {
+    const wanted = this.#checker.getNonNullableType(taker)
+    if (wanted !== undefined && this.#checker.isTypeAssignableTo(wanted, value)) return []
     return once(
       partsOf(value).flatMap(part => {
         if (!part.isStringLiteralType()) return []
