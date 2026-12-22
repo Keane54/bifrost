@@ -25,7 +25,7 @@ function jsonBlocks(text: string): Record<string, unknown>[] {
 }
 
 test('theManifestsAndSampleDataTheGuidesShowPassTheBuildsChecks', () => {
-  const steps = 'releasing.md'
+  const steps = 'upgrading.md'
   const blocks = readdirSync(guides).flatMap(name => (name === steps ? [] : jsonBlocks(read(name))))
   const minimal = join(import.meta.dirname, '../framework/recipes/minimal/bifrost-module.json')
   const starter = JSON.parse(readFileSync(minimal, 'utf8'))
@@ -57,10 +57,7 @@ test('theStepsFrom170EndWhereANewModuleStarts', async t => {
   const made = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
   const release = readFileSync(join(folder, '.github', 'workflows', 'release.yml'), 'utf8')
 
-  const guide = read('releasing.md')
-  const start = guide.indexOf('\n## Moving a module on from 1.7.0\n')
-  assert.ok(start >= 0, 'the guide has no steps from 1.7.0')
-  const steps = guide.slice(start, guide.indexOf('\nTwo things in your own code', start))
+  const steps = read('upgrading.md')
   const [changes, settings] = jsonBlocks(steps)
   const { [FRAMEWORK]: _, ...dependencies } = made.dependencies
   const { '@biomejs/biome': biome, ...devDependencies } = made.devDependencies
