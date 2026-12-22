@@ -156,6 +156,32 @@ export declare const DrawsRibbon: () => ReactNode
   })
 })
 
+// Below the revision that brought a prop, its type is one that refuses everything and says so,
+// which is no help with a value that would be wrong on any Bifrost.
+test('aMistakeOnSomethingLaterIsToldAsTheLatestTypesTellIt', async () => {
+  const source = `${imports.replace('Ribbon', 'Loading')}export const a = <Card motto={3} />
+export const b = <Loading><Card title="x" /></Loading>
+export const c = <Card motto={3} title={4} />
+export const d = <Card title={5} motto="x" />
+export const e = <Card {...{ motto: 3 }} />
+`
+  const found = await check(module({ 'src/module.tsx': source }))
+  const number = "TS2322 Type 'number' is not assignable to type 'string'."
+  expect(
+    found.map(each => `${each.line} ${'message' in each ? `${each.code} ${each.message}` : ''}`),
+  ).toEqual([
+    `2 ${number}`,
+    "3 TS2322 Type 'Element' is not assignable to type 'TextChildren'.",
+    `4 ${number}`,
+    `4 ${number}`,
+    `5 ${number}`,
+    '5 ',
+    "6 TS2322 Type '{ motto: number; }' is not assignable to type 'CardProps'.\n" +
+      "  Types of property 'motto' are incompatible.\n" +
+      "    Type 'number' is not assignable to type 'string'.",
+  ])
+})
+
 // It starts with the same check, so it has to get past an error that's on the word return.
 test('fixRaisesTheMinimumForWhatAFunctionReturns', async () => {
   const root = module({

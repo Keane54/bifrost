@@ -102,7 +102,7 @@ import {
 
 import type { SdkBinding } from './catalogue.ts'
 import type { JsonMemberLayout, JsonObjectLayout, JsonRange, JsonValueLayout } from './json.ts'
-import type { LaterUI, LaterUse, SdkTypes } from './later.ts'
+import type { CodeError, LaterUI, LaterUse, SdkTypes } from './later.ts'
 import { errorKey, laterBlocks, laterUses } from './later.ts'
 import { ModuleCompilerError } from './requirements.ts'
 import type { Cause, Extra, Globals, Leak, OwnSettings, Reference } from './widening.ts'
@@ -1570,7 +1570,9 @@ export class CompilerSession {
 
   // The diagnostics and what a directive hides, with each error in the module's own code that a
   // later ui mends as a use of what that brought (later.ts), and the others as TypeScript gave
-  // them. A directive can hide a use from the first check, and an unused // @ts-expect-error is an
+  // them. One that's about the type a later prop has until then is in TypeScript's words at the
+  // latest ui, as the value is wrong whichever Bifrost it is and asking first wouldn't help. A
+  // directive can hide a use from the first check, and an unused // @ts-expect-error is an
   // error only while it's there, so for a module with one it's the errors without them that count.
   #sorted(
     snapshot: Snapshot,
@@ -1592,27 +1594,36 @@ export class CompilerSession {
         member === undefined &&
         isModuleCode(loaded.files.root, file),
     )
+    const latest = Math.max(...later.items.values())
+    let worded: readonly (CodeError & { readonly message: string })[] = []
     const uses = laterUses(own, every, later, types, (revision, read) =>
-      this.#redone(snapshot, program, later.at(revision), directed, revised =>
-        read({
+      this.#redone(snapshot, program, later.at(revision), directed, revised => {
+        const errors = everyError(revised).map(each => {
+          const { fileName: file, pos, end, code } = each
+          return { file, pos, end, code, message: flattenDiagnosticMessage(each, '\n') }
+        })
+        if (revision === latest) worded = errors
+        return read({
           program: revised,
-          errors: everyError(revised).map(({ fileName: file, pos, end, code }) => ({
-            file,
-            pos,
-            end,
-            code,
-          })),
+          errors,
           nodeOf: ({ file, pos, end }) => {
             const source = file === undefined ? undefined : revised.getSourceFile(file)
             if (source === undefined || pos === undefined || end === undefined) return undefined
             const node = spanned(source, pos, end)
             return node === undefined || isOwnChild(node) ? node : node.parent
           },
-        }),
-      ),
+        })
+      }),
     )
     const drawn = (each: FoundDiagnostic): FoundDiagnostic[] | undefined =>
       uses.get(errorKey(each))?.map(use => ({ ...each, later: use }))
+    const atLatest = (each: FoundDiagnostic): FoundDiagnostic => {
+      if (!untilThen.test(each.message)) return each
+      const { file, pos, end } = each
+      const there = worded.filter(its => its.file === file && its.pos === pos && its.end === end)
+      const { code, message } = there.find(its => its.code === each.code) ?? there[0] ?? each
+      return { ...each, code, message }
+    }
     const shown = new Set(found.map(errorKey))
     const under = (plain ?? []).flatMap(each => {
       if (shown.has(errorKey(each))) return []
@@ -2707,6 +2718,9 @@ const everyError = (program: Program): Diagnostic[] => [
   ...program.getGlobalDiagnostics(),
   ...program.getSemanticDiagnostics(),
 ]
+
+// What TypeScript calls the type a later prop has until its revision (blocks/later.ts).
+const untilThen = /\b(?:NeedsBlocks|NotYet)</
 
 // The SDK calls a directive hides, and the uses of an API the runtime lacks, which fail on macOS
 // 26.0 whatever the directive says: what only the check without the directives finds. Nothing else
