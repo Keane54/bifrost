@@ -39,6 +39,131 @@ export function orAbsent<A extends unknown[], R>(
   return made ?? (() => Promise.reject(new BifrostCallError('not-available-yet', notAvailableText)))
 }
 
+// The refusals that mean the module can't read something any more: its permission taken away, the
+// module turned off, the channel unticked or Slack disconnected. These clear what a hook holds. Any
+// other, such as too-fast or a read that failed, passes, so the last value stays.
+const accessRefusals: readonly string[] = [
+  'not-allowed',
+  'module-off',
+  'channel-not-chosen',
+  'slack-not-connected',
+]
+export const losesAccess = (error: BifrostCallError) => accessRefusals.includes(error.code)
+
+// The refusals of an ask that never got as far as a read, as the host or the call cap turned it
+// down, so asking again in a while may well work.
+const unaskedRefusals: readonly string[] = ['too-fast', 'too-many-calls']
+export const wasUnasked = (error: BifrostCallError) => unaskedRefusals.includes(error.code)
+
+// How long a hook leaves it before it asks again after one of those, as neither says how long.
+export const retryWait = 10_000
+
+// The shortest wait between useCall's polls, and the longest a timer takes, as a longer one would
+// go off at once.
+const shortestWait = 1_000
+const longestWait = 2 ** 31 - 1
+
+// How long useCall waits after an answer before it asks again, or null when it doesn't. Asking
+// for a call this Bifrost hasn't got would never change anything.
+function pollWait(every: number | undefined, error: BifrostCallError | null): number | null {
+  if (every === undefined || !(every > 0) || error?.code === 'not-available-yet') return null
+  const least = error !== null && wasUnasked(error) ? retryWait : shortestWait
+  return Math.min(Math.max(every, least), longestWait)
+}
+
+/**
+ * Reads something from Bifrost and keeps it for the panel to show: `useCall(bifrost.sessions)`, or
+ * `useCall(() => bifrost.slack.thread(channel, ts))` for a call with args. It asks when the
+ * component appears, when the user presses Refresh and when `reload` is called, and with `every` it
+ * also asks again that many milliseconds after each answer, for as long as the component is on
+ * screen. The shortest wait is 1,000.
+ *
+ * `value` is null until the first answer. `loading` is true during the first read, a Refresh and a
+ * `reload`, but not a poll, so a panel doesn't blink. A refusal goes in `error`, which the next
+ * answer clears, and doesn't end the polling, though after `too-fast` or `too-many-calls` the next
+ * poll is at least 10 seconds away. The last value stays through a refusal, unless it says the
+ * module can't read it any more, such as `not-allowed`.
+ *
+ * A function that reads something else on a later render doesn't ask again by itself, so give the
+ * component a `key` that changes with what it reads. A call that may not be on this Bifrost can go
+ * in as it is, or as `list && (() => list(options))`, and gives `not-available-yet` when it's not.
+ */
+// Only the newest ask's answer counts, and the call and every come from the latest render.
+export function useCall<T>(
+  call: (() => Promise<T>) | undefined,
+  options: { every?: number } = {},
+): CallState & { value: T | null; reload(): void } {
+  const { every } = options
+  const [state, setState] = useState<{ value: T | null } & CallState>({
+    value: null,
+    loading: true,
+    error: null,
+  })
+  const current = useRef({ call, every })
+  useLayoutEffect(() => {
+    current.current = { call, every }
+  })
+  const asker = useRef<{ load(): void; wait(): void } | null>(null)
+
+  useEffect(() => {
+    let latest = 0
+    let asking = false
+    let last: BifrostCallError | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // Starts the wait for the next poll afresh, or leaves it to the answer that's on its way.
+    const wait = () => {
+      clearTimeout(timer)
+      const time = asking ? null : pollWait(current.current.every, last)
+      if (time !== null) timer = setTimeout(ask, time)
+    }
+    const settled = (mine: number, error: BifrostCallError | null, change: () => void) => {
+      if (mine !== latest) return
+      asking = false
+      last = error
+      change()
+      wait()
+    }
+    const ask = () => {
+      clearTimeout(timer)
+      asking = true
+      const mine = ++latest
+      orAbsent(current.current.call)().then(
+        value => settled(mine, null, () => setState({ value, loading: false, error: null })),
+        refused => {
+          const error = refusalOf(refused)
+          settled(mine, error, () =>
+            setState(now => ({
+              value: losesAccess(error) ? null : now.value,
+              loading: false,
+              error,
+            })),
+          )
+        },
+      )
+    }
+    const load = () => {
+      setState(now => (now.loading ? now : { ...now, loading: true }))
+      ask()
+    }
+    asker.current = { load, wait }
+    load()
+    const offRefresh = onSignal('refresh', load)
+    return () => {
+      // An answer still on its way is no longer the newest ask's, so it changes nothing.
+      latest += 1
+      clearTimeout(timer)
+      offRefresh()
+      asker.current = null
+    }
+  }, [])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies(every): a new every starts a new wait
+  useEffect(() => asker.current?.wait(), [every])
+
+  const reload = useCallback(() => asker.current?.load(), [])
+  return { ...state, reload }
+}
+
 // The type a stored value gets from its default, with each literal widened, so '' gives string, 0
 // gives number and an object keeps its shape with string, number and boolean fields.
 type Widened<T> = T extends string

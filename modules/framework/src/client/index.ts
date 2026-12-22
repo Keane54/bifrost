@@ -25,7 +25,7 @@ export type {
   UsageSource,
   UsageWindow,
 } from './calls.ts'
-export { useDiscuss, useModuleJob, useNotify, useRefresh, useStorage } from './hooks.ts'
+export { useCall, useDiscuss, useModuleJob, useNotify, useRefresh, useStorage } from './hooks.ts'
 export type { CallState } from './hooks.ts'
 export { slackText, useSlack, useSlackChannels, useSlackUser } from './slack.ts'
 export { useFocus, usePanels } from './panels.ts'

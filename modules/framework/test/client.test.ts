@@ -20,6 +20,7 @@ import {
   bifrost,
   onSignal,
   slackText,
+  useCall,
   useModuleJob,
   useRefresh,
   useSlack,
@@ -494,6 +495,255 @@ function mount<T>(t: TestContext, hook: () => T): () => T {
     return latest.value
   }
 }
+
+// The three reads of Bifrost's data go straight in. A refusal shows in error with the last value
+// still there, and the next answer clears it, whether Refresh or reload asked for it.
+test('useCallShowsAnAnswerAndClearsAPassedRefusal', async t => {
+  const { calls, state } = standOrRefuse(() => [{ name: `Session ${calls.length}` }])
+  state.code = 'too-fast'
+  const read = mount(t, () => useCall(bifrost.sessions))
+  assert.deepEqual([read().value, read().loading, read().error], [null, true, null])
+  await waitFor(() => read().error?.code === 'too-fast', 'the first refusal')
+  assert.deepEqual([read().value, read().loading], [null, false])
+
+  state.code = null
+  signal('refresh', null)
+  await waitFor(() => read().value !== null, 'the answer to Refresh')
+  assert.deepEqual(
+    [read().value?.[0]?.name, read().loading, read().error],
+    ['Session 2', false, null],
+  )
+  for (const code of passing) {
+    state.code = code
+    const before = read().value
+    read().reload()
+    await waitFor(() => read().error?.code === code, code)
+    assert.equal(read().value, before, code)
+  }
+  state.code = null
+  read().reload()
+  await waitFor(() => read().error === null, 'the answer to reload')
+  assert.equal(read().value?.[0]?.name, `Session ${calls.length}`)
+  assert.ok(calls.every(([name]) => name === 'sessions.list'))
+
+  // A module that can't read it any more doesn't go on showing it.
+  for (const code of access) {
+    state.code = null
+    read().reload()
+    await waitFor(() => read().error === null && read().value !== null, `before ${code}`)
+    state.code = code
+    read().reload()
+    await waitFor(() => read().error?.code === code, code)
+    assert.equal(read().value, null, code)
+  }
+})
+
+// The guide's own sample, word for word, as the last one kept showing a refusal that had passed.
+test('theGuidesSampleRecoversFromARefusal', async () => {
+  const path = join(import.meta.dirname, '..', '..', '..', 'docs', 'writing-modules.md')
+  const sample = /```tsx\n([^`]*\bfunction SessionCount\b[\s\S]*?)\n```/.exec(
+    readFileSync(path, 'utf8'),
+  )?.[1]
+  assert.ok(sample)
+  const code = await bundle(`
+    ${sample.replace('@bifrost-modules/module-framework', '../src/index.ts')}
+    import { Panels, render } from '../src/index.ts'
+    render(<Panels panels={{ main: () => <SessionCount /> }} />)
+  `)
+  let refusing = true
+  const run = runModule(code, {
+    manifest: {
+      panels: [{ id: 'main' }],
+      permissions: [{ id: 'read-sessions', reason: 'Counts your sessions.' }],
+    },
+    answer: () => {
+      if (refusing) throw refusal('too-fast', 'Slow down')
+      return []
+    },
+  })
+  const shown = () => run.find('Text').children.join('')
+  assert.equal(shown(), 'Loading…')
+  await run.settle()
+  assert.equal(shown(), "Couldn't read the sessions (too-fast).")
+  refusing = false
+  run.signal('refresh', null)
+  await run.settle()
+  assert.equal(shown(), '0 sessions')
+})
+
+// Only the newest ask's answer counts, whichever way the older ones come back.
+test('useCallDropsALateAnswer', async t => {
+  const calls = hold()
+  const read = mount(t, () => useCall(bifrost.usage))
+  await waitFor(() => calls.length === 1, 'the first ask')
+  read().reload()
+  read().reload()
+  await waitFor(() => calls.length === 3, 'two more')
+  calls[2].answer('newest')
+  await waitFor(() => !read().loading, 'the newest answer')
+  calls[0].answer('oldest')
+  calls[1].refuse(refusal('call-failed', 'Refused.'))
+  await settle()
+  assert.deepEqual([read().value, read().loading, read().error], ['newest', false, null])
+
+  // The last value stays while it reads again, and loading says it is.
+  read().reload()
+  await waitFor(() => read().loading, 'loading again')
+  assert.equal(read().value, 'newest')
+  calls[3].answer('later')
+  await waitFor(() => !read().loading, 'the later answer')
+  assert.equal(read().value, 'later')
+})
+
+// The wait counts from the answer, so a slow one never has another ask behind it, and a refusal of
+// any kind doesn't end it. A poll says nothing in loading, or a panel would blink each time.
+test('useCallAsksAgainEveryWhile', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const renders: boolean[] = []
+  const read = mount(t, () => {
+    const found = useCall(bifrost.serviceStatus, { every: 30_000 })
+    renders.push(found.loading)
+    return found
+  })
+  const asked = async (count: number, what: string) => {
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  await asked(1, 'the first ask')
+  vi.advanceTimersByTime(90_000)
+  await asked(1, 'while the first is waiting')
+  calls[0].answer([])
+  await asked(1, 'at the first answer')
+  renders.length = 0
+  for (const [index, code] of [...passing, ...access, null].entries()) {
+    // too-fast and too-many-calls are a wait of their own, which the 30 seconds already covers.
+    vi.advanceTimersByTime(29_999)
+    await asked(index + 1, `just before poll ${index + 1}`)
+    vi.advanceTimersByTime(1)
+    await asked(index + 2, `poll ${index + 1}`)
+    if (code === null) calls[index + 1].answer([])
+    else calls[index + 1].refuse(refusal(code, 'Refused.'))
+    await drain()
+    assert.equal(read().error?.code ?? null, code)
+  }
+  assert.ok(renders.length > 0 && !renders.includes(true), 'a poll never shows as loading')
+
+  // Refresh asks at once and the wait starts again from its answer.
+  const before = calls.length
+  vi.advanceTimersByTime(20_000)
+  signal('refresh', null)
+  await asked(before + 1, 'the Refresh')
+  vi.advanceTimersByTime(20_000)
+  calls[before].answer([])
+  await asked(before + 1, 'the old wait, which has gone')
+  vi.advanceTimersByTime(30_000)
+  await asked(before + 2, 'the wait after the Refresh')
+})
+
+// Bifrost says too-fast without saying for how long, so a quick poll backs off to the 10 seconds
+// the Slack hooks wait. A read that doesn't poll isn't asked again on its own.
+test('useCallWaitsLongerAfterTooFast', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { calls, state } = standOrRefuse(() => [])
+  const counted = async (wait: number, count: number, what: string) => {
+    vi.advanceTimersByTime(wait)
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  const shown = mount(t, () => {
+    const [every, setEvery] = React.useState<number | undefined>(2_000)
+    return { ...useCall(bifrost.sessions, every === undefined ? {} : { every }), setEvery }
+  })
+  await counted(0, 1, 'the first ask')
+  for (const code of ['too-fast', 'too-many-calls']) {
+    const before = calls.length
+    state.code = code
+    await counted(2_000, before + 1, `the poll ${code} answers`)
+    state.code = null
+    await counted(9_999, before + 1, `just before the wait after ${code} ends`)
+    await counted(1, before + 2, `the wait after ${code}`)
+  }
+
+  // A new every counts from now without asking at once, a second is the shortest there is, and
+  // nothing, or something that isn't a wait, stops the polling.
+  let count = calls.length
+  shown().setEvery(5_000)
+  await counted(0, count, 'at the change')
+  await counted(4_999, count, 'just before the new wait ends')
+  await counted(1, ++count, 'the new wait')
+  shown().setEvery(1)
+  await counted(0, count, 'at the change to 1')
+  await counted(999, count, 'just before the shortest wait ends')
+  await counted(1, ++count, 'the shortest wait')
+  for (const none of [undefined, 0, -1, Number.NaN]) {
+    shown().setEvery(none)
+    await counted(0, count, `at the change to ${none}`)
+    await counted(600_000, count, `with every ${none}`)
+  }
+  shown().setEvery(Number.POSITIVE_INFINITY)
+  await counted(0, count, 'at the change to Infinity')
+  await counted(600_000, count, 'with every Infinity')
+})
+
+// Nothing goes on once the component has gone: no poll, no Refresh, and nothing from a reload a
+// button still holds.
+test('useCallStopsWithItsComponent', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = stand(() => [])
+  let reload = () => {}
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
+  function Read() {
+    reload = useCall(bifrost.sessions, { every: 5_000 }).reload
+    return null
+  }
+  record()
+  const root = createRoot()
+  root.render(h(Read))
+  await drain()
+  vi.advanceTimersByTime(5_000)
+  await drain()
+  assert.equal(calls.length, 2)
+  root.render(null)
+  await drain()
+  vi.advanceTimersByTime(60_000)
+  signal('refresh', null)
+  reload()
+  await drain()
+  assert.equal(calls.length, 2)
+})
+
+// A function written in the component is a new one each render, which doesn't ask again on its own,
+// and the newest one is what the next ask makes. A call this Bifrost hasn't got is never made, and
+// polling for it would change nothing.
+test('useCallTakesAFunctionOrAnAbsentCall', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = stand(() => pageOf('First'))
+  const read = mount(t, () => {
+    const [ts, setTs] = React.useState('1')
+    return { ...useCall(() => bifrost.slack.thread(channel, ts)), setTs }
+  })
+  await drain()
+  assert.equal(textOf(read().value), 'First')
+  read().setTs('2')
+  await drain()
+  assert.equal(calls.length, 1)
+  read().reload()
+  await drain()
+  assert.deepEqual(
+    calls.map(([, args]) => args.ts),
+    ['1', '2'],
+  )
+
+  const none = stand(() => [])
+  const { list } = fixtureClient(environment(withoutList())).notes
+  const absent = mount(t, () => useCall(list, { every: 1_000 }))
+  await drain()
+  assert.deepEqual([absent().loading, absent().error?.code], [false, 'not-available-yet'])
+  vi.advanceTimersByTime(60_000)
+  await drain()
+  assert.deepEqual(none, [])
+})
 
 const channel = 'C0123ABCD'
 const otherChannel = 'C0456EFGH'

@@ -15,38 +15,22 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BifrostCallError, Json, SlackChannel, SlackPage } from './calls.ts'
 import { bifrost } from './calls.ts'
 import type { CallState } from './hooks.ts'
-import { orAbsent } from './hooks.ts'
+import { losesAccess, orAbsent, retryWait, wasUnasked } from './hooks.ts'
 import { onSignal } from './signals.ts'
 
-// How long useSlack waits before it asks again for a pending page, and useSlackChannels after a
-// refusal that never reached the reader, and how many times they do before they leave the rest to
-// Bifrost's update or the user's Refresh.
-const retryWait = 10_000
+// How many times useSlack asks again for a pending page, and useSlackChannels after a refusal that
+// never reached the reader, with retryWait before each, before they leave the rest to Bifrost's
+// update or the user's Refresh.
 const retries = 6
 
 // Every call rejects with a BifrostCallError, whatever went wrong.
 const refusalOf = (error: unknown) => error as BifrostCallError
 
-// The refusals that mean the module can't read the channel any more: slack-read taken away, the
-// module turned off, the channel unticked or Slack disconnected. These clear what the hooks hold.
-// Any other, such as too-fast or a read Slack failed, passes, so the last page stays.
-const accessRefusals: readonly string[] = [
-  'not-allowed',
-  'module-off',
-  'channel-not-chosen',
-  'slack-not-connected',
-]
-const losesAccess = (error: BifrostCallError) => accessRefusals.includes(error.code)
-
-// The refusals of an ask that never reached Bifrost's reader, as the host or the call cap turned
-// it down, so whatever was waiting for Slack still is and asking again goes on.
-const unaskedRefusals: readonly string[] = ['too-fast', 'too-many-calls']
-
 // A refusal that ends the read until the user asks again: call-failed when Slack failed it, or
 // one asking again wouldn't change. Bifrost has already said the read ended, so a hook stops
-// asking by itself and an update doesn't start it again, while Refresh still does.
-const endsTheRead = (error: BifrostCallError) =>
-  !losesAccess(error) && !unaskedRefusals.includes(error.code)
+// asking by itself and an update doesn't start it again, while Refresh still does. An ask the host
+// or the call cap turned down isn't one, as whatever was waiting for Slack still is.
+const endsTheRead = (error: BifrostCallError) => !losesAccess(error) && !wasUnasked(error)
 
 const idle = { page: null, loading: false, error: null }
 
@@ -220,7 +204,7 @@ export function useSlackChannels(): CallState & { channels: readonly SlackChanne
             loading: false,
             error: refused,
           }))
-          if (unaskedRefusals.includes(refused.code) && left > 0) {
+          if (wasUnasked(refused) && left > 0) {
             left -= 1
             timer = setTimeout(() => load(true), retryWait)
           }

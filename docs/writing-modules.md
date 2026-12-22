@@ -395,6 +395,8 @@ branch on it.
   Bifrost refuses it.
 - `useModuleJob()` gives `{ run, result, loading, error }`. `run({ prompt, input, json })` starts a
   job, and `result` is `{ text }`, or `{ json }` for a job with `json: true`.
+- `useCall(call, { every })` reads something and gives `{ value, loading, error, reload }`, which is
+  how to show the session list, usage and service status (see below).
 - `useRefresh(listener)` runs the listener each time the user presses Refresh in the panel's title
   bar.
 - `useDiscuss()` gives `{ request, error }`, where `request(title, cards)` asks Bifrost to show a
@@ -405,26 +407,31 @@ branch on it.
 - `useSlack(channel, { limit })`, `useSlackChannels()` and `useSlackUser(id)` read Slack, and
   `slackText(text, names)` turns Slack's markup into plain text (see "Reading Slack").
 
-The session list, usage and service status have no hook, so call them from an effect and again
-from `useRefresh`, which is what Refresh is for:
+Nothing tells a module when the session list, usage or service status changes, so `useCall` reads
+them when the component appears, when the user presses Refresh, and again while it's on screen if
+you give it `every`, in milliseconds:
 
 ```tsx
-import { bifrost, Text, useRefresh } from '@bifrost-modules/module-framework'
-import type { BifrostCallError, Session } from '@bifrost-modules/module-framework'
-import { useEffect, useState } from 'react'
+import { bifrost, Text, useCall } from '@bifrost-modules/module-framework'
 
 function SessionCount() {
-  const [sessions, setSessions] = useState<Session[] | null>(null)
-  const [error, setError] = useState<BifrostCallError | null>(null)
-  const load = () => {
-    bifrost.sessions().then(setSessions, setError)
-  }
-  useEffect(load, [])
-  useRefresh(load)
+  const { value, error } = useCall(bifrost.sessions, { every: 60_000 })
+  if (value !== null) return <Text>{`${value.length} sessions`}</Text>
   if (error !== null) return <Text tone="dim">Couldn't read the sessions ({error.code}).</Text>
-  return <Text>{sessions === null ? 'Loading…' : `${sessions.length} sessions`}</Text>
+  return <Text>Loading…</Text>
 }
 ```
+
+The wait counts from each answer, and is a second at the least. A refusal doesn't end the polling:
+it shows in `error` until the next answer, with the last `value` still there unless the module isn't
+allowed to read it any more. After `too-fast` or `too-many-calls` the next poll is at least 10
+seconds away. `loading` is true for the first read, a Refresh and a `reload()`, but not for a poll,
+so a panel doesn't blink. `useCall` stops with its component, so nothing's read once the panel has
+closed.
+
+A call with args goes in a function, `useCall(() => bifrost.slack.thread(channel, ts))`. A new
+function on the next render doesn't read again by itself, so when what it reads changes, give the
+component a `key` that changes with it, such as `<Thread key={ts} ts={ts} />`.
 
 `bifrost` holds every call, `limits` the caps on what each one sends and on what a panel draws, and
 `onSignal(name, listener)` Bifrost's raw signals, for when a hook doesn't fit. `limits` holds the
@@ -443,6 +450,9 @@ be, so test for it and fall back:
 const search = bifrost.slack.search
 const found = search ? await search(query) : searchLoadedMessages(query)
 ```
+
+In a component that's `useCall(search && (() => search(query)))`, whose `error` is
+`not-available-yet` on a Bifrost without the call.
 
 Keep that shape, with the call in a constant and the constant checked, as it's the one the type
 check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it
