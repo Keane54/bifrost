@@ -83,6 +83,8 @@ package enum CardPhase: Sendable, Equatable {
 // A button of a card that does something now.
 package enum CardAction: Sendable, Equatable {
     case apply, askForChanges, redo, pick, somethingElse, send, handleMyself
+    // Only on a quiet card: use the proposal although its conversation is resolved, or drop it.
+    case bringBack, clear
 }
 
 // What the cards need of the ticket board: its name, or nil with none, why it can't read a ticket
@@ -120,7 +122,7 @@ package struct ProposalCard: Identifiable, Equatable {
     package var line: String?
     // Whether the change was tested, and why Apply all leaves the card out, each when there's
     // something to say.
-    package var notes: [String] = []
+    package var checkNotes: [String] = []
     // What Apply or a pick does. A question card has none.
     package var after: String?
     // What the card applies or answers. nil for the CI card.
@@ -135,13 +137,21 @@ package struct ProposalCard: Identifiable, Equatable {
     // because an Apply or the running round holds it. Only Apply stays, since that's how a kept
     // Apply of the card goes on. The flow sets it.
     package var takesAnswer = true
+    // False while something that runs holds a quiet card (ProposalRules.canClear). The flow sets
+    // it.
+    package var canClear = true
     // True while a click of the panel on the card is on its way, so it takes no other click. The
     // flow sets it.
     package var busy = false
-    // True when the last poll shows the card's thread resolved. No round takes it, so nothing the
-    // card could send back would ever be answered: it only keeps Apply, where that's on, and I'll
-    // handle it. The flow sets it.
+    // True when the card's thread is resolved. No round takes it, so nothing the card could send
+    // back would ever be answered: it only keeps Apply, where that's on, and I'll handle it. The
+    // flow sets it.
     package var resolved = false
+    // True while the question is quiet (Question.isQuiet): it waits for nobody, so the card only
+    // offers Bring back, for a proposal that Apply can still take, and Clear.
+    package var isQuiet = false
+    // What happened to the conversation on GitHub since the round, or nil.
+    package var note: String?
     // When the comment's question was asked, which orders the cards. nil for the CI card.
     package var at: Date?
 
@@ -149,6 +159,9 @@ package struct ProposalCard: Identifiable, Equatable {
     package var actions: [CardAction] {
         if busy { return [] }
         let all: [CardAction]
+        if isQuiet && !phase.isSettled {
+            return (canBringBack && takesAnswer ? [.bringBack] : []) + (canClear ? [.clear] : [])
+        }
         switch phase {
         case .applying, .done, .reworking, .working, .gone, .lost: return []
         // A held CI fix goes out of date when its head moves or its checks pass, which leaves a
@@ -166,6 +179,13 @@ package struct ProposalCard: Identifiable, Equatable {
         }
         let open = resolved ? all.filter { $0 == .apply || $0 == .handleMyself } : all
         return takesAnswer ? open : open.filter { $0 == .apply }
+    }
+
+    // Without Apply a brought back card would have nothing to do, since no round takes it.
+    private var canBringBack: Bool {
+        guard canApply else { return false }
+        if case .outOfDate = phase { return false }
+        return true
     }
 
     // The placeholder of the card's text box.
@@ -231,10 +251,12 @@ package enum ProposalCards {
             quote: author == nil ? nil : question.body, summary: question.text, line: nil,
             after: nil, ask: question.ask, phase: .ready, canApply: false,
             canAskForChanges: false, at: question.at)
-        card.notes = [
+        card.checkNotes = [
             question.checks.map(ProposalTexts.tested),
             question.mayHold.map { ProposalTexts.leftOut($0, line: question.line) },
         ].compactMap { $0 }
+        card.isQuiet = question.isQuiet
+        card.note = note(question)
         switch question.ask {
         case .question(let reason):
             // Why it needs you goes under the summary. The session's line never shows here: an
@@ -277,7 +299,27 @@ package enum ProposalCards {
             card.line = question.line
             card.after = ProposalTexts.afterChoice
         }
+        // The user sent it back, so what it held isn't theirs to send any more.
+        if question.answer != nil { card.canApply = false }
         return card
+    }
+
+    // What a quiet, reopened or brought back question says about its conversation. A quiet one the
+    // user had answered keeps their words in view, but not the fixed line of Redo it.
+    private static func note(_ question: Question) -> String? {
+        switch question.thread {
+        case nil: nil
+        case .reopened?: ProposalTexts.reopened
+        case .broughtBack?: ProposalTexts.broughtBack
+        case .resolved?:
+            if let answer = question.answer {
+                answer == ProposalRules.redoAnswer ? nil : ProposalTexts.askedBefore(answer)
+            } else if case .ticket = question.ask {
+                ProposalTexts.ticketNotEdited
+            } else {
+                nil
+            }
+        }
     }
 
     // A ticket edit goes from here only while the board can edit its field, its read didn't fail
@@ -364,16 +406,18 @@ package enum ProposalCards {
     // The footer line shows only when every card is a proposal: a question card or the CI card
     // means an answer that can start a round that pushes.
     package static func footerShows(_ cards: [ProposalCard]) -> Bool {
-        cards.allSatisfy { $0.ask?.isProposal == true }
+        cards.allSatisfy { $0.isQuiet || $0.ask?.isProposal == true }
     }
 
     // The intro counts the cards that still need the user the way Apply all counts them: the
-    // comment cards and a held CI fix, but not the CI card, an unused CI fix, a card whose Apply
-    // went or one whose proposal has gone. With both kinds it names each, and with no comment card
-    // it's nil, so a panel with only CI cards keeps the CI intro.
+    // comment cards and a held CI fix, but not the CI card, an unused CI fix, a quiet card, one
+    // whose Apply went or one whose proposal has gone. With both kinds it names each, and with no
+    // comment card it's nil, so a panel with only CI cards keeps the CI intro.
     package static func intro(_ cards: [ProposalCard]) -> String? {
         let open = cards.filter { card in
-            if card.id == .ci || card.phase == .gone || card.phase == .lost || card.isUnusedFix {
+            if card.id == .ci || card.phase == .gone || card.phase == .lost || card.isUnusedFix
+                || card.isQuiet
+            {
                 return false
             }
             if case .done = card.phase { return false }

@@ -28,12 +28,18 @@ package enum LimitID: String, Sendable, CaseIterable {
 package struct NotifiedPeriods: Sendable, Equatable {
     package var fiveHour: Int?
     package var sevenDay: Int?
+    // The end of the quiet time of the extra usage notification (ExtraUsageRules), or nil.
+    package var extraUsageQuietUntil: Int?
     // The top-level fields of the file that this app does not know. A save writes them again.
     package var unknown: UnknownFields
 
-    package init(fiveHour: Int? = nil, sevenDay: Int? = nil, unknown: UnknownFields = .init()) {
+    package init(
+        fiveHour: Int? = nil, sevenDay: Int? = nil, extraUsageQuietUntil: Int? = nil,
+        unknown: UnknownFields = .init()
+    ) {
         self.fiveHour = fiveHour
         self.sevenDay = sevenDay
+        self.extraUsageQuietUntil = extraUsageQuietUntil
         self.unknown = unknown
     }
 
@@ -54,17 +60,19 @@ package struct NotifiedPeriods: Sendable, Equatable {
     }
 }
 
-// The file form. No period gives null. The unknown fields come after the two keys. The read of
-// the file is UsageAlertRules.parse, because the check of a kept value needs the time of now.
+// The file form. No period gives null, and no quiet time leaves its key out. The unknown fields
+// come after the known keys. The read of the file is UsageAlertRules.parse, because the check of a
+// kept value needs the time of now.
 extension NotifiedPeriods: Encodable {
-    private enum Key: String, CodingKey {
-        case fiveHour, sevenDay
+    enum Key: String, CodingKey, CaseIterable {
+        case fiveHour, sevenDay, extraUsageQuietUntil
     }
 
     package func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
         try container.encode(fiveHour, forKey: .fiveHour)
         try container.encode(sevenDay, forKey: .sevenDay)
+        try container.encodeIfPresent(extraUsageQuietUntil, forKey: .extraUsageQuietUntil)
         try unknown.encode(to: encoder)
     }
 }
@@ -168,15 +176,17 @@ package enum UsageAlertRules {
     // unknown fields.
     package static func parse(_ value: JSONValue?, now: Int) -> NotifiedPeriods {
         guard let object = value?.object else { return NotifiedPeriods() }
-        func kept(_ limit: LimitID) -> Int? {
-            guard let time = object[limit.rawValue]?.wholeNumber,
+        func kept(_ key: NotifiedPeriods.Key) -> Int? {
+            guard let time = object[key.rawValue]?.wholeNumber,
                 .milliseconds(time) - .milliseconds(now) <= maxKeptAhead
             else { return nil }
             return time
         }
         return NotifiedPeriods(
             fiveHour: kept(.fiveHour), sevenDay: kept(.sevenDay),
-            unknown: UnknownFields(object, known: Set(LimitID.allCases.map(\.rawValue))))
+            extraUsageQuietUntil: kept(.extraUsageQuietUntil),
+            unknown: UnknownFields(
+                object, known: Set(NotifiedPeriods.Key.allCases.map(\.rawValue))))
     }
 }
 

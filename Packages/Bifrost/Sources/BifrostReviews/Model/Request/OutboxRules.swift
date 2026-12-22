@@ -125,6 +125,114 @@ package enum OutboxRules {
         ]
     }
 
+    // Why the writes for the items must not go, by a fresh read (MayGo): GitHub doesn't say how one
+    // of their conversations is, every one of them is resolved or gone, or one that isn't has a new
+    // comment. nil: they may. One the user brought back counts as open (ThreadMark), also a change
+    // whose comment is gone, but not a reply, which has nowhere to go. A comment outside a
+    // conversation only has an edit that can be new.
+    package static func refusal(
+        _ items: some Collection<NodeID>, full: FullPR, questions: [NodeID: Question],
+        seen: [NodeID: Date], known: [NodeID: Date], viewer: String
+    ) -> RoundFailure? {
+        var isNeeded = items.isEmpty
+        var isGone = true
+        var new: RoundFailure?
+        for item in items {
+            let isBroughtBack = questions[item]?.thread == .broughtBack
+            guard let thread = full.prThreads.first(where: { $0.id == item }) else {
+                let request = full.request(of: item)?.comment
+                if request != nil || item == CIHold.item {
+                    isNeeded = true
+                } else if isBroughtBack, case .change? = questions[item]?.ask {
+                    isNeeded = true
+                }
+                if let request, request.editedAt != nil,
+                    MayGo.isNew(request, seen: seen[item], known: known)
+                {
+                    new = new
+                        ?? newComment(request, seen: seen[item], known: known, viewer: viewer)
+                }
+                continue
+            }
+            isGone = false
+            switch MayGo.of(
+                thread, seen: seen[item], known: known, isBroughtBack: isBroughtBack)
+            {
+            case .notKnown, .newComment(nil): return .notChecked
+            case .resolved: break
+            case .newComment(let comment?):
+                new = new ?? newComment(comment, seen: seen[item], known: known, viewer: viewer)
+                isNeeded = true
+            case .yes: isNeeded = true
+            }
+        }
+        if let new { return new }
+        return isNeeded ? nil : isGone ? .commentGone : .alreadyResolved
+    }
+
+    // The stop that shows a new comment. One that was there before, by when it was made or because
+    // the user was shown it, can only be new by an edit.
+    package static func newComment(
+        _ comment: PRComment, seen: Date?, known: [NodeID: Date], viewer: String
+    ) -> RoundFailure {
+        .newComment(
+            comment, isYours: comment.author.login.lowercased() == viewer.lowercased(),
+            isEdit: known[comment.id] != nil || comment.createdAt <= seen ?? .distantPast)
+    }
+
+    // Whether nobody waits for a round's fix any more, by a fresh read: every item it's for is
+    // resolved or deleted, or the user had the last word there since the round read it. Such a fix
+    // goes on a card and never by itself. nil: GitHub doesn't say for one of them.
+    package static func isOver(
+        _ items: [NodeID], full: FullPR, viewer: String, posted: Set<NodeID>, seen: [NodeID: Date]
+    ) -> Bool? {
+        var isOver = !items.isEmpty
+        for item in items {
+            guard let thread = full.prThreads.first(where: { $0.id == item }) else {
+                if full.request(of: item) != nil {
+                    isOver = false
+                } else if full.truncated {
+                    return nil
+                }
+                continue
+            }
+            switch ThreadNeed.of(thread, viewer: viewer, posted: posted, since: seen[item]) {
+            case .unknown: return nil
+            case .open where thread.commentsCut: return nil
+            case .open: isOver = false
+            case .resolved, .answered: break
+            }
+        }
+        return isOver
+    }
+
+    // The items of an applying outbox that ended whose conversations stay open after their reply,
+    // since somebody had written there (RoundWrites).
+    package static func leftOpen(_ outbox: Outbox) -> Set<NodeID> {
+        let replied = Set(answers(outbox).filter { $0.value == .done }.keys)
+        return Set(
+            outbox.posts.compactMap { post in
+                guard post.state == .dropped, case .resolve(let item) = post.write else {
+                    return nil
+                }
+                return item
+            }
+        ).intersection(replied)
+    }
+
+    // The items of an applying outbox that ended which got no reply: their conversations were
+    // resolved by then (RoundWrites), so the reply is done and has no comment, or the comment was
+    // deleted, so there never was a reply.
+    package static func unanswered(_ outbox: Outbox) -> Set<NodeID> {
+        let replied = outbox.posts.compactMap { post -> NodeID? in
+            switch post.write {
+            case .reply(let item, _, _, _?), .comment(let item, _, _, _, _?): item
+            default: nil
+            }
+        }
+        return Set(outbox.seen.keys).subtracting(replied).subtracting([CIHold.item])
+    }
+
     // The items of an applying outbox whose proposal went: its reply or PR comment is done, or,
     // for an item the fresh read didn't have, the push is done or there's no push. Applying one
     // of these again would post a second time, or push a change that's on the branch already.
@@ -293,16 +401,6 @@ package enum OutboxRules {
         return comments.first {
             $0.author.login.lowercased() == viewer.lowercased() && $0.createdAt >= from
                 && ReplyText.isSame($0.body, as: body)
-        }
-    }
-
-    // True when a trusted person (not the viewer, not a bot) wrote in the thread after the round
-    // read it. The thread then stays open, and the next round handles the new comment. With no
-    // read time, each trusted comment is newer.
-    package static func answeredAfter(_ thread: PRThread, seen: Date?, viewer: String) -> Bool {
-        thread.comments.contains {
-            !$0.author.isBot && Authors.isTrusted($0.author, viewer: viewer)
-                && $0.createdAt > (seen ?? .distantPast)
         }
     }
 

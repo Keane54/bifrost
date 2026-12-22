@@ -182,6 +182,24 @@ package struct RequestOutcome: Sendable, Equatable {
         return outcome
     }
 
+    // The outcome with the round's fix held for the user instead of pushed: the first item it fixes
+    // holds it, and the others share it. The first line of its message says what it is, since a fix
+    // has no summary of its own, and line says why it waits.
+    package func holdingFix(_ line: String) -> RequestOutcome {
+        guard let commit, let owner = fixedByRound.first else { return self }
+        var outcome = self
+        outcome.commit = nil
+        let subject = commit.message.split(separator: "\n").first.map(String.init) ?? ""
+        outcome.items = items.map { item in
+            guard case .fixed(nil) = item.outcome else { return item }
+            let kind: ProposalKind = item.id == owner ? .change(commit) : .sameChange(as: owner)
+            return ItemResult(
+                id: item.id,
+                outcome: .proposal(ProposalPlan(summary: subject, line: line, kind: kind)))
+        }
+        return outcome
+    }
+
     // The changes Bifrost holds for the round's proposals, in item order. A sameAs has none of
     // its own, since the change it names covers it.
     package var heldPlans: [HeldPlan] {

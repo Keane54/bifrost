@@ -349,7 +349,7 @@ struct ProposalCardsTests {
         #expect(card.after == "Apply pushes this fix.")
         #expect(card.actions == [.apply, .askForChanges, .handleMyself])
         #expect(card.fold == ProposalTexts.changeFold && card.phase == .ready)
-        #expect(card.notes.isEmpty)
+        #expect(card.checkNotes.isEmpty)
         #expect(
             ProposalCards.showing(card, patch: .missing, shows: true).phase
                 == .outOfDate(ProposalTexts.ciOutOfDate))
@@ -386,7 +386,7 @@ struct ProposalCardsTests {
             #expect(read == question)
             return ProposalCards.card(
                 CIHold.item, read, board: Self.board, lacksWorkflowScope: false
-            ).notes
+            ).checkNotes
         }
         let texts: [(ChecksProof, String)] = [
             (.passed(["npm test"]), "Tested - npm test passed."),

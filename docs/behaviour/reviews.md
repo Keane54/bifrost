@@ -660,14 +660,17 @@ An open question also says what kind of ask it is, in its `ask` field. Most need
 proposals you can apply, and each kind keeps what Apply needs. A held change keeps its commit, the
 base it sits on, its message, paths and diffstat, and the item whose result made it, since one held
 change can cover two items that need the same file; the commit itself waits in the PR's clone under
-`refs/bifrost/held/<number>/<commit>` (see "Running git"). A ticket edit keeps the ticket's key,
-the field, a short description of the edit and the reply to post once it's done, and later the
-field's whole text now and after the edit, or `prepareFailed` when Bifrost couldn't work that out
-with the board. A held reply keeps its text, and choices keep two to four labels with exactly one
-suggested. For a proposal, the question's text is its summary and `proposal` is the one line that
-says what's ready and why, while `outOfDate` is only there once the PR has moved on and the
-proposal no longer applies as it is. A CI fix that Bifrost held for you is one of these questions
-too, a held change under the fixed item `bifrost-ci-fix` rather than a GitHub ID (see "CI").
+`refs/bifrost/held/<number>/<commit>` (see "Running git"). A ticket edit keeps the ticket's key, the
+field, a short description of the edit and the reply to post once it's done, and later the field's
+whole text now and after the edit, or `prepareFailed` when Bifrost couldn't work that out with the
+board. A held reply keeps its text, and choices keep two to four labels with exactly one suggested.
+For a proposal, the question's text is its summary and `proposal` is the one line that says what's
+ready and why, while `outOfDate` is only there once the PR has moved on and the proposal no longer
+applies as it is. `thread` is only there once something has happened to the question's conversation
+on GitHub (see "Finished on GitHub"): `resolved`, `reopened`, or `broughtBack` when you want to use
+the proposal anyway. An older Bifrost drops the field and shows the question as pending, as it
+always did. A CI fix that Bifrost held for you is one of these questions too, a held change under
+the fixed item `bifrost-ci-fix` rather than a GitHub ID (see "CI").
 
 A plain question has a reason instead: `off-limits` for a comment that asked the session to break
 its rules, and `unrelated-ticket` for a ticket edit whose key isn't one of the PR's. A question
@@ -1215,7 +1218,8 @@ a held reply and a set of choices each count as a proposal (`Ask.isProposal`, co
 the question about failed CI while the row shows it. A proposal that's gone out of date still
 counts, since it waits for Redo it, but a held CI fix that's out of date doesn't, as nothing waits
 on it (see the notes below), and one you've already sent back, with notes, a pick or an answer,
-drops off the row while its round works on it. The text only names the kinds that are there, and the
+drops off the row while its round works on it. So does a quiet one, whose conversation was resolved
+on GitHub (see "Finished on GitHub"). The text only names the kinds that are there, and the
 Review button opens the panel of that PR's proposals and questions, just as a click on the row does.
 That's a different action from Review on a To review row, which starts a review round.
 
@@ -1229,9 +1233,10 @@ it's about the PR's current head, which hasn't passed since. Has conflicts and R
 count as needing you, so those rows keep their place in their status group.
 
 The notes are "Copilot: 3 more" for the threads of later Copilot reviews, "2 older comments" for the
-items that wait for Handle now, and "1 unused fix" for a CI fix that Bifrost kept and nobody needs
-any more. An unused fix doesn't hold back the Merge button or make the row need you, and a click on
-the row, or Review in its menu, still opens the panel to read it. While "Handle comments on my PRs
+items that wait for Handle now, "1 unused fix" for a CI fix that Bifrost kept and nobody needs any
+more, and "2 unused proposals" for the quiet ones, with the tip "Their conversations were resolved
+on GitHub." Neither kind holds back the Merge button or makes the row need you, and a click on the
+row, or Review in its menu, still opens the panel to read them. While "Handle comments on my PRs
 automatically" is off, or you haven't yet turned it on and confirmed it in this app, the new work
 waits too, so it counts as older.
 
@@ -1626,14 +1631,17 @@ Bifrost's last reply. Items from before the start of new work (`fixFrom`: the fi
 take-over of the Electron state, or the moment you confirmed "Handle comments on my PRs
 automatically") wait for Handle now. When a round fails it holds its items, and nothing starts on
 them again until you choose Try again or Handle now, or a trusted person adds a comment, so a
-failure can't burn through tokens round after round. That comment has to come after the start of
-new work too: a newer comment from before it, on an item that's held, handled or waiting for your
-answer, puts the item with the ones waiting for Handle now. That way an item the take-over held,
-or one the Electron app already handled, never starts a round on its own because of an old
-comment once you confirm the automatic rounds. A question or proposal you've answered is work
-straight away, whatever its age, since your answer is what the next round needs. A round takes at
-most 30 items, oldest first, and a PR from a fork never gets one, since Bifrost can only push to
-the repository of its clone.
+failure can't burn through tokens round after round. That comment has to come after the start of new
+work too: a newer comment from before it, on an item that's held, handled or waiting for your
+answer, puts the item with the ones waiting for Handle now. That way an item the take-over held, or
+one the Electron app already handled, never starts a round on its own because of an old comment once
+you confirm the automatic rounds. A thread where you've had the last word on GitHub waits for Handle
+now too, so no round answers it a second time; a reply that Bifrost posted doesn't count, nor one a
+reviewer has answered since. A question or proposal you've answered is work straight away, whatever
+its age, since your answer is what the next round needs. The exception is one whose conversation was
+resolved and then reopened, which waits for Handle now, since your answer was about something that
+was finished once. A round takes at most 30 items, oldest first, and a PR from a fork never gets
+one, since Bifrost can only push to the repository of its clone.
 
 ### When a round starts
 
@@ -1689,6 +1697,110 @@ would simply queue it again. Instead, while that error shows on the row, the pol
 alone for 15 minutes (`WorkRule.readRetry`) before they queue it again. A read that keeps failing
 then costs one read every 15 minutes, a short GitHub outage still ends in a good round, and Try
 again or Handle now never waits.
+
+### Finished on GitHub
+
+Somebody else can finish a conversation while Bifrost still has a question or a proposal about it:
+you on GitHub, a reviewer, or another session. GitHub knows whether a conversation is resolved, so
+Bifrost only goes by that. An answer that says it's resolved proves it, and one that says it isn't
+proves it's open, even when the rest of the list is cut. Anything else is "can't tell" and changes
+nothing: a poll that failed, a conversation the answer doesn't list or doesn't say it for, a new
+commit, a rewritten branch or a reply. The body of a review and a PR comment can't be resolved on
+GitHub, so what Bifrost has about those stays until you deal with it.
+
+Each good poll passes what GitHub says on to the PR's questions (`PRState.hear`), which keep one
+small mark:
+
+| The mark | What it means | What ends it |
+| --- | --- | --- |
+| None | GitHub hasn't said anything new since the round asked | |
+| `resolved` | The conversation is finished, so the question is quiet: it's kept whole, and nothing waits for it | GitHub says it's open |
+| `reopened` | It was finished and is open again, so the question counts again, but it may not fit any more | GitHub says it's resolved |
+| `broughtBack` | It's finished, and you want to use the proposal anyway | GitHub says it's open |
+
+The mark is saved because the poll only lists the newest 20 conversations and a start has no answer
+yet, so without it a quiet proposal would come back as pending. Your own reply is no mark:
+`ThreadNeed` reads that from the conversation itself whenever it matters.
+
+The poll only lists the newest 20 conversations of a PR. When that list is cut and leaves out one
+that a question or a failed round still waits on, Bifrost asks GitHub for just those by their IDs,
+in one small read after the poll (`ThreadQueries`). It asks for nothing else and only while
+something waits, the poll itself stays the same size, and a read that fails changes nothing. A PR
+comment or a review has no conversation, so Bifrost doesn't ask about those. What a failed round
+held doesn't say which it is, so an ID that GitHub gives no conversation for is asked about once and
+then left alone until the next start.
+
+A quiet question leaves the row's count, so it doesn't sort the row, colour it, light the dot or
+hide Merge, and it never notifies. The board isn't asked for a quiet ticket edit's texts. A reopened
+one counts again, with no notification either. Apply all leaves out anything with a mark, as you
+should look at that one by itself.
+
+A round's own fix gets the same look, on the fresh read after its turn. When every conversation it's
+for has been resolved, deleted or answered by you meanwhile, or somebody pushed a change to one of
+its files, Bifrost doesn't push it: it becomes a held change on a card, quiet when the conversation
+is resolved or deleted, and nothing is lost. Bring back on one whose comment is gone pushes the
+change with nothing to reply to. A push to other files changes nothing, and the fix merges with it
+as below. The push checks the files once more, and a change that came in those last seconds counts
+as a conflict. When GitHub doesn't say how one of its conversations is, the fix waits on a card as
+well.
+
+**Right before a write.** An Apply and a round's writes both begin with a whole read of the PR, and
+before each later reply and resolve one small read asks for the state of the PR, whether this
+conversation is resolved and the IDs of its newest two comments. One small function decides whether
+the write may still go (`MayGo`), the same for both. There's no other polling for this, and nothing
+about it is saved, since a restart begins with a whole read.
+
+| What GitHub says | What happens |
+| --- | --- |
+| It's open and nothing's new | The write goes |
+| It's resolved | No reply goes in, as above |
+| It doesn't say: the read failed, or lacks a conversation, a comment or whether it's resolved | Nothing goes. "Bifrost couldn't check whether this conversation is still open, so this is on hold. Refresh, then try again." An Apply with nothing on GitHub yet leaves its card as it was, with everything you typed. One whose change or reply is there already keeps what's left for your next click, and so does a round for Try again |
+| Somebody wrote there, or changed their comment, since the card was written or since the round read it | An Apply with nothing on GitHub yet shows who and the start of what it says now, or that you've replied yourself, and your next click goes and resolves it. A reply that says what's there already ("Fixed by", or a ticket edit) goes. A round's reply in the agent's own words doesn't, since the agent hadn't read that comment, and the conversation waits as an older comment. Bifrost doesn't resolve a conversation under a comment you haven't been shown either |
+| You answered it yourself, for example "leave it", before a round's push | The fix goes on a card instead, also when the round goes on after a restart. A reviewer's new comment doesn't stop the push |
+| It's open, and Bifrost may have resolved it before a quit or a lost answer | It stays open, since somebody may have opened it again |
+
+A list that's missing from a whole read, or has an entry or its page info missing, isn't a short
+list. Bifrost treats that read as failed, or a conversation would look deleted and a reply would
+never go.
+
+Two IDs are enough for the check before a resolve: the last one has to be Bifrost's own reply, and
+the one before it has to be a comment it has read. The last alone would miss a question that came
+just before the reply. Everybody's comment counts, a stranger's, a bot's and your own from GitHub
+too, but not Bifrost's own replies. An edit keeps the comment's ID, so only the whole read can tell,
+by the time of the last edit, and one in the seconds after that is missed. A round also doesn't
+check for an edit before it answers a PR comment. What an Apply has shown you is only remembered
+until Bifrost quits, so it may show it once more after that. A comment that lands between the small
+read and GitHub's own write can still be missed. Only saving the state and starting `gh` sit between
+the two, and GitHub has no resolve that checks first.
+
+A poll that doesn't say whether a conversation is resolved starts no round on it, and it still
+counts as open on the row.
+
+**A push that was cut off** may have reached GitHub, so Bifrost looks for it on the branch first. If
+it's there, that's recorded and the rest goes on. If it isn't, only a click of yours since the start
+sends it again: Apply on its card, Try again, Handle now or Handle Copilot comments. A round that
+starts for any other reason, one that waited in the queue at the quit, or your answer on another
+card, sends the PR's earlier writes first and leaves such a push alone. An Apply's change goes back
+to its card, which says that it isn't on the branch, and the round goes on without it. A round's or
+your own request's waits for Try again. After a poll, an Apply that was cut off goes on before any
+round of the PR starts.
+
+When its conversations have all been resolved or deleted since, a click doesn't send it either, and
+neither does Try again on a round's fix once you've answered them all yourself. An Apply's card goes
+quiet with its change, and a round's fix goes on a card like any other fix nobody waits for, so
+nothing is thrown away (`RoundWrites.holdFix`). If the round hadn't committed the fix yet, Bifrost
+does that first, and the round's other writes still go.
+
+Clear is final. A quiet card can still have an Apply that stopped or was cut off, and Clear drops
+that with the card, so neither Try again nor a start sends it. Another card that shared the change
+keeps its proposal, and only a new click there sends it. While an Apply or a round of the PR runs,
+such a card has no Clear.
+
+The reason of a failed round goes with its cause too. Once a poll says that every conversation the
+round held is resolved, and no write or question waits, the row stops saying Error and offers Merge
+again. A held item that the poll doesn't list keeps the reason, and so does a PR comment, which
+can't be resolved. "Unpushed changes" goes at the first poll after the copy has no changes left and
+is at the PR's head on GitHub, for example because you committed and pushed them in a terminal.
 
 ### A round step by step
 
@@ -1900,9 +2012,10 @@ of the turn (`RoundRecord`), and it only says "Tested" when that record leaves n
 
 The session's own word only makes the answer weaker. When it says that a check couldn't run, that's
 "Not fully tested", unless the record shows one that ran and failed. The line is on the card of
-each held change, for comments and for CI. A fix that goes without a card gets the row's amber note
-instead when no check ran on it, or when one failed and the session didn't say so. It gets no note
-when Bifrost couldn't confirm, and none of this holds back a fix.
+each held change, for comments and for CI, and also on the quiet card of a fix that nobody waits
+for any more. A fix that goes without a card gets the row's amber note instead when no check ran on
+it, or when one failed and the session didn't say so. It gets no note when Bifrost couldn't
+confirm, and none of this holds back a fix.
 
 The card names the command, cut short, so you can see what it was worth: a formatter counts as a
 check too, and "npm test in packages/a" ran in that folder. A command that may hold a token or
@@ -2122,7 +2235,7 @@ fork never gets a push. Then Bifrost fetches the branch and acts on what it find
 | Already has the fix, from an earlier push that a quit cut off | Nothing |
 | Is still at the head of the round | Pushes the fix as a fast-forward |
 | Has new commits on top of the head, yours for example | Merges the fix and the branch with `merge-tree` and `commit-tree` (no worktree, no hooks, no signature) and pushes the merge, as long as the merge only changes files a fix commit may hold. `merge-tree` follows renames, so a fix to a file that someone moved under `.github/workflows` would land there; such a merge counts as a conflict. The merge of a conflict round gets nothing instead, and no merge of its own, because the new head is a new conflict to look at |
-| Has new commits that conflict with the fix | Pushes nothing. The other replies still go, the fixed items wait in held, and the row asks you to choose Try again |
+| Has new commits that conflict with the fix, or that changed one of its files | Pushes nothing. The other replies still go, the fixed items wait in held, and the row asks you to choose Try again |
 | No longer holds the head of the round, because you rewrote it | Pushes nothing, as for a conflict |
 | Is gone | Pushes nothing, and no reply says the item is fixed |
 
@@ -2155,8 +2268,8 @@ a fixed text.
   the request, 300 characters at most, before the reply.
 - Every quote and reply gets a zero-width space after each @ that could start a mention, so
   nobody gets a fresh notification. An email address and an @ inside a link are left alone.
-- A thread stays open when a trusted person wrote in it after the round read it, so the next round
-  can handle the new comment.
+- A thread stays open when anybody wrote in it after the round read it (see "Finished on GitHub").
+  When that's a trusted person, the next round handles the new comment.
 - Each write goes to a thread or comment of a fresh read of the PR, with a one-second gap between
   two writes for GitHub's rate limits.
 - A merged or closed PR, a PR that isn't yours, a fork, a read that GitHub cut short, or a draft
@@ -2194,18 +2307,22 @@ in held, and the reason on the row clears.
 
 **After a quit.** A round that was posting when Bifrost quit sends the rest of its writes at the
 next start, and so does Try again after writes that stopped. A quit in the middle of the fix commit
-or the push leaves both as they were, so the next start makes the commit or checks the branch and
-carries on. While Try again sends the rest of an earlier round's writes, Stop session, a PR that
-closes and Remove all clones don't cut them off: as with a posting round, the writes finish first,
-and then the round stops before Claude starts. After a Stop session the row says just that: the
-earlier updates went, and Claude didn't start. Writes that are done are skipped. A write that was
-sending is checked first: a reply or PR comment counts as sent when GitHub has one of yours with
+or the push leaves both as they were, so the next start makes the commit or checks the branch. A fix
+that's on the branch only needs its replies, so the rest goes. When it isn't there, the push never
+arrived or somebody took the fix off again, and Bifrost can't tell which, so it sends nothing by
+itself: the row says "Bifrost can't tell if Claude's fix reached GitHub. Check the pull request on
+GitHub, then choose Try again.", and Try again pushes it. A change you asked for in the PR's session
+waits the same way. While Try again sends the rest of an earlier round's writes, Stop session, a PR
+that closes and Remove all clones don't cut them off: as with a posting round, the writes finish
+first, and then the round stops before Claude starts. After a Stop session the row says just that:
+the earlier updates went, and Claude didn't start. Writes that are done are skipped. A write that
+was sending is checked first: a reply or PR comment counts as sent when GitHub has one of yours with
 the same text, made no earlier than five minutes before the outbox started (GitHub's clock and your
-Mac's can differ), the commit of an earlier run is found in the worktree, the push checks the
-branch first, a resolved thread isn't resolved again, and a reviewer whom GitHub lists as requested
-isn't asked again. An outbox that the Electron app left is never sent at all: the
-take-over holds its items (see "The take-over"). Remove all clones drops an outbox whose commit or
-push hadn't gone yet, because that commit lived in a clone that's gone, and its items wait in held.
+Mac's can differ), the commit of an earlier run is found in the worktree, the push checks the branch
+first, a resolved thread isn't resolved again, and a reviewer whom GitHub lists as requested isn't
+asked again. An outbox that the Electron app left is never sent at all: the take-over holds its
+items (see "The take-over"). Remove all clones drops an outbox whose commit or push hadn't gone yet,
+because that commit lived in a clone that's gone, and its items wait in held.
 
 **Applying a proposal.** Apply on a card sends exactly what the card showed, through these same
 writes, in an outbox of its own that's marked `applying`. The click is your consent, so it needs
@@ -2231,6 +2348,23 @@ so Apply all writes one line for the PR rather than one for each card:
 An Apply that Watch GitHub off or a quit cuts off gets no line, since the stop is the reason and its
 kept outbox goes on after the next start (see below). `ApplyEnd.notNow` carries the reason
 (`NotNowReason`), and `ReviewRounds.applyRefusal` finds it before an Apply starts.
+
+Somebody may have finished the conversation since the last poll, so Apply goes by its own fresh read
+of the PR before any git, board edit or write (`ProposalApply.checkNeeded`):
+
+| What GitHub says now | What Apply does |
+| --- | --- |
+| Every conversation it's for is resolved, and you didn't bring it back | Sends nothing, and the card goes quiet with "This conversation is already resolved, so nothing was sent." |
+| Every comment it's for is gone | Sends nothing and says "This comment isn't on GitHub any more, so nothing was sent." |
+| You've replied there since the round read it | The first click sends nothing and says "You've replied here since this was written. Check it's still needed.", unless the card said so already. The next one goes |
+| Somebody else has commented there since | The first click sends nothing and shows who and the start of what they said. The next one goes |
+| Only some of a shared change's conversations are resolved or gone | Pushes the change and answers the open ones. The others get no reply, and their cards say "Pushed 4f2a91c. The conversation was already resolved or deleted, so there's no reply." |
+| It doesn't say how one of the conversations is | Sends nothing and keeps the card as it was, until you refresh and try again |
+
+`RoundWrites` looks once more right before each reply and each resolve, in the same small read that
+checks the PR is still open. A reply that may already have gone is still looked for first, so it's
+found and recorded even in a resolved conversation. The reply of a round follows the same rule: none
+goes into a conversation that's resolved, or that you've answered since the round read it.
 
 For a held change, Bifrost first checks that the held commit is still in the clone, then reads the
 PR (open, and not a fork) and fetches its branch:
@@ -2272,7 +2406,11 @@ Apply of any of its cards (which can also rebuild the change once if the branch 
 once the row offers it again with no proposals left, or in a round you start, and it looks on GitHub
 first as above. Whichever click sends it clears the mark first. An Apply that a quit or Watch GitHub
 off cut off isn't marked, so it goes on by itself after the next poll, but a branch that moved by
-then sends its card out of date, since only a click rebuilds a change. When the outbox goes, the
+then sends its card out of date, since only a click rebuilds a change. An Apply that was cut off
+during its push and whose change isn't on the branch doesn't go on either, for the same reason as a
+round's fix (see "After a quit"). Its card comes back with "This isn't on the branch now, and
+Bifrost can't tell whether it was removed or never got there.", the Event log gets a line, and Apply
+sends it. When the outbox goes, the
 questions of the proposals that went leave the state, and so do the held refs nothing needs any
 more.
 
@@ -3579,14 +3717,14 @@ you." when a choice or a question is among them, with "1 comment needs you, and 
 for it." and "1 comment needs you." for one. A held CI fix counts as one more, the way Apply all
 counts it, and with both kinds the intro names each, as in "1 comment and 1 CI fix need you.", "2
 comments and 1 CI fix need you." or "1 comment and 2 CI fixes need you.". The CI card, a card whose
-Apply went, an unused CI fix and one whose proposal has gone don't count. When only the question
-about failed CI or a held CI fix is left, the panel keeps the CI intro, "The failed checks on this
-PR require your input before Bifrost can continue.", with only an unused CI fix it says "This CI fix
-wasn't used, so there's nothing you need to do.", and with nothing left it says "Nothing to review
-right now." Apply all, as "Apply all 3", sits at the right of the intro once it covers two cards
-(see "Applying a proposal" for what it does). It counts the cards it would apply, so a held change
-whose oldest card is busy with another click stays out of the count, as it stays out of the Apply.
-The reason of the last failed round shows under the intro.
+Apply went, an unused CI fix, a quiet card and one whose proposal has gone don't count. When only
+the question about failed CI or a held CI fix is left, the panel keeps the CI intro, "The failed
+checks on this PR require your input before Bifrost can continue.", with only an unused CI fix it
+says "This CI fix wasn't used, so there's nothing you need to do.", and with nothing left it says
+"Nothing to review right now." Apply all, as "Apply all 3", sits at the right of the intro once it
+covers two cards (see "Applying a proposal" for what it does). It counts the cards it would apply,
+so a held change whose oldest card is busy with another click stays out of the count, as it stays
+out of the Apply. The reason of the last failed round shows under the intro.
 
 The CI card comes first, then one card for each comment, oldest first. Each card starts with its
 tag ("Workflow change" in amber, "Code change" in green, "Ticket" in the accent colour, "Your call"
@@ -3613,6 +3751,21 @@ the words it takes out struck through in red, and "The reply" holds the reply th
 ticket edit has both. A field of more than 2,000 words a side shows its new text plain. The
 reviewer's comment sits in a fold named after its author, such as "Copilot's comment", which starts
 closed. A click on a fold's title opens or closes it, and the panel keeps that while it's open.
+
+**Resolved on GitHub.** The quiet proposals and questions (see "Finished on GitHub") sit under the
+other cards in a section of their own, "Resolved on GitHub (2)", which starts closed unless nothing
+else is left. Its cards show everything they did before, with their folds closed, but only offer
+Bring back and Clear. Bring back, which only a proposal that Apply can still take has, makes it
+count again, and its own Apply then sends it although the conversation is resolved. Clear is what
+I'll handle it does. A ticket edit says "This ticket edit hasn't been made.", and one you'd already
+answered says "You asked for a change before this was resolved." with your words. A card that goes
+quiet while the panel is open stays where it is with any text you typed, and moves to the section
+the next time you open the panel, so nothing jumps.
+
+A card says when its conversation changed on GitHub: "This conversation is resolved. Apply still
+sends this." once you brought it back, "This conversation was resolved, then reopened. Check this
+still fits." after a reopen, and "You've replied here since this was written. Check it's still
+needed." when yours is the last word there. None of those three is part of Apply all.
 
 A held change, a ticket edit and a held reply each offer Apply and resolve (Apply and push on a held
 CI fix, which has no thread), Ask for changes and I'll handle it, with a line under them that says

@@ -86,3 +86,13 @@ package struct OutgoingCheck: Sendable {
         return false
     }
 }
+
+extension OutgoingCheck {
+    // What the check finds in the message of a held change or in the lines it adds.
+    func hit(_ change: HeldChange, of pr: PRKey, in repos: RepoStore) async -> Hit? {
+        if let hit = hit(change.message) { return hit }
+        let patch = try? await repos.diff(
+            pr.repo, from: change.base, to: change.commit, paths: change.paths)
+        return hit(read: patch)
+    }
+}

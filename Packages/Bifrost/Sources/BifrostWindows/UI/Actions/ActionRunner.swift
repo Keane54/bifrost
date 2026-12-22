@@ -13,6 +13,8 @@
 //   Delete runs, its notice stays and a new notice waits (DeleteNotices). While a session command
 //   checks the active list before it decides (SessionActions.isCheckingSessions), the notice line
 //   says so, over any other notice.
+// - A send that failed is kept for its session, apart from the error of the actions, so a second
+//   failure never takes the place of the first. error has them all, each with its session's name.
 // - Hand over runs the hand-over of the shell (HandOver) while the session counts as running.
 //   After a good hand-over, the chat of the old session shows the new session, the new row is
 //   selected, and the old session parks after a check of its real state (HandOver.checkPark).
@@ -58,6 +60,8 @@ package final class ActionRunner {
     package static let checkingSessionsNotice = "Checking sessions..."
     // The notice when a dialog cannot open, because another dialog is open.
     package static let busyNotice = "Another dialog is open. Finish that one first."
+    // The end of the Delete text of a session with an unsent message.
+    package static let unsentGoes = "\n\nThe message you haven't sent to it goes too."
     // The notice while a hand-over waits for its note. The wait can take some minutes.
     package static let handOverNotice = "Writing the hand-over note..."
     // The start of the error when the old session does not park after a good hand-over.
@@ -74,6 +78,8 @@ package final class ActionRunner {
     @ObservationIgnored private let chats: ChatTerminals?
     @ObservationIgnored package let dialogs: DialogHost
     @ObservationIgnored private let uiState: UIStateStore
+    // The drafts of the send boxes and the prompt of New session.
+    @ObservationIgnored package let unsent: UnsentTextStore
     @ObservationIgnored private let settings: () -> Settings
     @ObservationIgnored private let installedApps: () -> [InstalledApp]
     // nil: Hand over does nothing.
@@ -83,6 +89,8 @@ package final class ActionRunner {
     private let noticeLine: TimedLine
     @ObservationIgnored private var notices = DeleteNotices(deletingText: deletingNotice)
     @ObservationIgnored private var errorCount = 0
+    // The last failed send of each session, oldest first, with the name the session had then.
+    private var sendFailures: [(sessionId: String, name: String, message: String)] = []
     // The sessions with a call of this runner that did not end.
     private var running: Set<String> = []
     // The New session starts that run after the close of their dialog, in their order.
@@ -113,14 +121,15 @@ package final class ActionRunner {
     // settings gives the settings of now, and installedApps the installed apps of Open project
     // (ProjectApps.projectApps). The runner reads them at each run on the main actor, so the app
     // gives a list that it found off the main actor, not a new search of the files. The lines
-    // use the clock. handOver is the hand-over that the Hand over action runs.
+    // use the clock. handOver is the hand-over that the Hand over action runs. With no unsent, the
+    // unsent text is kept in memory only.
     package init(
         actions: SessionActions, input: SessionInput, registry: RegistryService,
         apps: AppActions, terminals: TerminalLauncher, layout: WindowLayoutModel,
         selection: SelectionModel, chats: ChatTerminals?, dialogs: DialogHost,
         uiState: UIStateStore, settings: @escaping () -> Settings,
         installedApps: @escaping () -> [InstalledApp], clock: any Clock<Duration>,
-        handOver: HandOver? = nil
+        handOver: HandOver? = nil, unsent: UnsentTextStore? = nil
     ) {
         self.actions = actions
         self.input = input
@@ -135,6 +144,7 @@ package final class ActionRunner {
         self.settings = settings
         self.installedApps = installedApps
         self.handOver = handOver
+        self.unsent = unsent ?? UnsentTextStore()
         errorLine = TimedLine(time: Self.messageTime, clock: clock)
         noticeLine = TimedLine(time: Self.messageTime, clock: clock)
         if let chats {
@@ -146,12 +156,42 @@ package final class ActionRunner {
                 }
             }
         }
+        if let problem = self.unsent.problem { showError(problem) }
     }
 
     // MARK: - The lines
 
-    // The text of the last failed action, or nil. It stays until closeError or the next error.
-    package var error: String? { errorLine.text }
+    // The text of the last failed action, why the unsent text can't be saved, and each send that
+    // failed, one per line, or nil. The action's stays until closeError or the next error, the
+    // save's until closeError or a save that works, and a send's until closeError, the next send
+    // of its session or a change of its draft.
+    package var error: String? { error(leavingOut: nil) }
+
+    // The same without the failed send of one session, for a view that already shows that one.
+    package func error(leavingOut sessionId: String?) -> String? {
+        var lines = [errorLine.text, unsent.saveProblem].compactMap(\.self)
+        for failure in sendFailures where failure.sessionId != sessionId {
+            let name = row(failure.sessionId)?.name ?? failure.name
+            lines.append("Message to \(withoutHiddenCharacters(name)): \(failure.message)")
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    // Why the last send of the session failed, or nil.
+    package func sendFailure(_ sessionId: String) -> String? {
+        sendFailures.first { $0.sessionId == sessionId }?.message
+    }
+
+    package func sendFailed(_ sessionId: String, _ refusal: ActionRefusal) {
+        clearSendFailure(sessionId)
+        let name = row(sessionId)?.name ?? sessionId
+        sendFailures.append((sessionId, name, refusal.message))
+    }
+
+    package func clearSendFailure(_ sessionId: String) {
+        guard sendFailure(sessionId) != nil else { return }
+        sendFailures.removeAll { $0.sessionId == sessionId }
+    }
 
     // The notice of an action, or nil.
     package var notice: String? {
@@ -165,6 +205,8 @@ package final class ActionRunner {
 
     package func closeError() {
         errorLine.clear()
+        unsent.hideSaveProblem()
+        sendFailures = []
     }
 
     // A dialog could not open, because another dialog is open.
@@ -239,7 +281,7 @@ package final class ActionRunner {
                 do throws(ActionRefusal) {
                     try await self?.send(sessionId, text)
                 } catch {
-                    self?.fail(error)
+                    self?.sendFailed(sessionId, error)
                 }
             }
         case .rename:
@@ -309,10 +351,13 @@ package final class ActionRunner {
     }
 
     // Link the Overviews to the runner: a double-click on a row runs Open, a right-click shows
-    // the row menu on the Bifrost menu, and the starts of New session show as Starting rows.
+    // the row menu on the Bifrost menu, the starts of New session show as Starting rows, and a
+    // failure that the Selected Item panel can't show goes to their error line.
     package func attach(_ overviews: OverviewModel, menu: BifrostMenu) {
         overviews.open = { [weak self] in self?.run(.open, $0) }
         overviews.starting = { [weak self] in self?.starting ?? [] }
+        overviews.actionError = { [weak self] in self?.error }
+        overviews.closeActionError = { [weak self] in self?.closeError() }
         overviews.showRowMenu = { [weak self, weak menu] row, point, view in
             guard let self, let menu else { return }
             RowMenu.show(row, at: point, in: view, runner: self, menu: menu)
@@ -399,8 +444,11 @@ package final class ActionRunner {
                 case .accepted:
                     self?.starting.append(
                         StartingSession(id: number, name: spec.name, cwd: spec.cwd))
+                    self?.unsent.startAccepted(spec.prompt)
                     acceptance.end(.success(()))
                 case .launched(let shortId):
+                    // The session has the prompt now, so it never starts a second time.
+                    self?.unsent.startEnded(worked: true)
                     self?.launched(number, shortId)
                 }
             }
@@ -409,6 +457,8 @@ package final class ActionRunner {
             if acceptance.isWaiting {
                 acceptance.end(.failure(error))
             } else {
+                // After the launch there's no prompt left to bring back.
+                unsent.startEnded(worked: false)
                 showError(Self.startFailedText(name: spec.name, error))
             }
             return
@@ -538,7 +588,8 @@ package final class ActionRunner {
                 seen = result.flatMap(SeenCounts.init)
             }
             let now = self.row(sessionId) ?? row
-            guard let text = Confirm.text(.delete(check), now) else { return .cancelled }
+            guard var text = Confirm.text(.delete(check), now) else { return .cancelled }
+            if !unsent.message(sessionId).isEmpty { text.body += Self.unsentGoes }
             let openFolder: (() -> Void)? =
                 text.openFolder == nil ? nil : { [weak self] in self?.openWorktree(sessionId) }
             guard await dialogs.confirm(text, openFolder: openFolder, onBusy: { dialogBusy() })
@@ -682,8 +733,11 @@ package final class ActionRunner {
         return layout.layout.frame(of: .chat(session)) != nil
     }
 
-    // Close the chat of a session that went, and clear its selection.
+    // Close the chat of a session that a Delete removed, and clear its selection, its failed send
+    // and its unsent message.
     private func closeChat(_ sessionId: String) {
+        unsent.removeMessage(sessionId)
+        clearSendFailure(sessionId)
         if let session = SessionID(sessionId) { layout.apply(.close(.chat(session))) }
         if selection.selectedId == sessionId { selection.selectedId = nil }
     }

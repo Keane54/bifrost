@@ -75,13 +75,14 @@ package enum GitHubRead: Sendable, Equatable {
 
 // The value of a variable of a read.
 package enum GraphQLValue: Sendable, Equatable {
-    case string(String), int(Int), bool(Bool), null
+    case string(String), int(Int), bool(Bool), strings([String]), null
 
     var json: JSONValue {
         switch self {
         case .string(let text): .string(text)
         case .int(let number): .int(number)
         case .bool(let flag): .bool(flag)
+        case .strings(let list): .array(list.map(JSONValue.string))
         case .null: .null
         }
     }

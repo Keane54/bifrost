@@ -410,6 +410,13 @@ package enum RowText {
         note.tip.map { RowLabel(text: ChecksTexts.label, tone: .amber, tip: $0) }
     }
 
+    // The proposals and questions whose conversations were resolved on GitHub.
+    package static func unusedProposals(_ count: Int) -> String {
+        "\(Self.count(count, "unused proposal", "unused proposals"))"
+    }
+
+    package static let unusedProposalsTip = "Their conversations were resolved on GitHub."
+
     // "1 comment", "2 comments".
     private static func count(_ count: Int, _ one: String, _ many: String) -> String {
         "\(count) \(count == 1 ? one : many)"

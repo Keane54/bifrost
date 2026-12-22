@@ -42,6 +42,25 @@ package enum ProposalRules {
         return true
     }
 
+    // True when Clear can take the item's quiet card away now. A kept Apply doesn't stop it, since
+    // Clear drops that too, but one that runs does, and so does a round while one is kept: the
+    // round sends it first.
+    package static func canClear(
+        _ item: NodeID, in prState: PRState, applying: Set<NodeID>
+    ) -> Bool {
+        var rest = prState
+        if isKept(item, in: prState) {
+            if prState.round != nil { return false }
+            rest.outbox = nil
+        }
+        return takesAnswer(item, in: rest, applying: applying)
+    }
+
+    // True when an Apply that stopped or was cut off still holds the item.
+    package static func isKept(_ item: NodeID, in prState: PRState) -> Bool {
+        prState.outbox?.applying == true && prState.outbox?.seen[item] != nil
+    }
+
     // The ask the round stores for a proposal. A change takes the held change the round made for
     // it, or for the item its sameAs names. A ticket edit only stays one when its key is one of
     // the PR's own (TicketKeys), and otherwise, or when the PR names no key at all, it's a plain
@@ -72,14 +91,18 @@ package enum ProposalRules {
     // for each commit since one Apply covers every item that shares it and never one the user sent
     // back (sentBack), a held reply, and a ticket edit whose texts Bifrost has and whose field the
     // board can edit now. Choices and plain questions wait for the user, and so does a proposal
-    // that may hold something private (Question.mayHold), which needs its own Apply.
+    // that may hold something private (Question.mayHold), which needs its own Apply. The same goes
+    // for anything whose conversation was resolved since, also once it's open again or brought back
+    // (Question.thread), since the user has to look at that one by itself.
     package static func applicable(_ prState: PRState, canEdit: (TicketField) -> Bool)
         -> [NodeID]
     {
         var commits: Set<CommitID> = []
-        return open(prState).compactMap { id, question -> NodeID? in
-            guard question.mayHold == nil else { return nil }
-            return switch question.ask {
+        let ready = open(prState).filter {
+            $0.question.thread == nil && $0.question.mayHold == nil
+        }
+        return ready.compactMap { id, question -> NodeID? in
+            switch question.ask {
             case .change(let change):
                 !sentBack(change.commit, in: prState) && commits.insert(change.commit).inserted
                     ? id : nil
@@ -90,16 +113,22 @@ package enum ProposalRules {
         }
     }
 
-    // How many unanswered proposals and plain questions the PR has, for its row. Ask.isProposal
-    // decides which is which, and an out-of-date proposal still counts since it waits for Redo
-    // it. A held CI fix that's out of date waits for nothing, so it doesn't (CIHold.hasUnused). The
-    // CI question isn't stored here, so MyPRRules adds it to the questions.
-    package static func openCounts(_ prState: PRState) -> (proposals: Int, questions: Int) {
+    // How many unanswered proposals and plain questions the PR has, for its row, and how many quiet
+    // ones (Question.isQuiet) are kept beside them, answered or not. Ask.isProposal decides which
+    // is which, and an out-of-date proposal still counts since it waits for Redo it. A held CI fix
+    // that's out of date waits for nothing, so it doesn't (CIHold.hasUnused). The CI question isn't
+    // stored here, so MyPRRules adds it to the questions.
+    package static func openCounts(_ prState: PRState)
+        -> (proposals: Int, questions: Int, quiet: Int)
+    {
         let open = prState.questions.filter { id, question in
-            question.answer == nil && !(id == CIHold.item && question.outOfDate)
+            question.answer == nil && !question.isQuiet
+                && !(id == CIHold.item && question.outOfDate)
         }.values
         let proposals = open.count(where: \.ask.isProposal)
-        return (proposals, open.count - proposals)
+        return (
+            proposals, open.count - proposals, prState.questions.values.count(where: \.isQuiet)
+        )
     }
 
     // The item and every other card that holds the same held change, unanswered, out of date ones
@@ -132,6 +161,26 @@ package enum ProposalRules {
         open(prState).compactMap { id, question -> NodeID? in
             if case .change(let change) = question.ask, change.commit == commit { id } else { nil }
         }
+    }
+
+    // The items whose conversations the threads show answered by the user since the round read them
+    // (ThreadNeed). A reply that an earlier Apply may have posted (Question.sentFrom) looks like
+    // the user's, so that item is never one of them.
+    package static func answered(
+        _ threads: [PRThread], _ questions: [NodeID: Question], viewer: String?,
+        posted: [PostedComment]
+    ) -> Set<NodeID> {
+        guard let viewer else { return [] }
+        let ours = Set(posted.map(\.id))
+        return Set(
+            threads.compactMap { thread in
+                guard let question = questions[thread.id], question.sentFrom == nil,
+                    ThreadNeed.of(
+                        thread, viewer: viewer, posted: ours, since: question.seenUntil)
+                        == .answered
+                else { return nil }
+                return thread.id
+            })
     }
 
     // The unanswered questions that aren't out of date, in card order.

@@ -680,6 +680,7 @@ package final class ReviewsParts {
             },
             patch: { await held.patch($0, pr: pr) },
             resolved: { [weak rounds] in rounds?.resolvedThreads(pr) ?? [] },
+            answered: { [weak rounds] in rounds?.answeredThreads(pr) ?? [] },
             eventLine: eventLine)
         return ProposalsFlow(pr: pr, store: open.store, links: links)
     }

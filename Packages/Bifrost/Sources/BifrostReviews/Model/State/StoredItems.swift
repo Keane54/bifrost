@@ -40,6 +40,19 @@ package struct Handled: Sendable, Equatable, StoredValue {
     }
 }
 
+// What happened on GitHub to the conversation of a question after the round asked it. GitHub
+// decides, but its answer has to last over a restart and an answer that doesn't list the
+// conversation, and what the user chose about it isn't on GitHub at all.
+package enum ThreadMark: String, Sendable, Equatable {
+    // GitHub said it's resolved, so the question is quiet: it's kept, and nothing waits for it.
+    case resolved
+    // GitHub said it's open again after that, so the question counts again, but what it says may
+    // not fit any more.
+    case reopened
+    // It's resolved, and the user brought the question back to use it anyway.
+    case broughtBack
+}
+
 // What a round needs from the user about one item: a plain question, or a proposal to apply
 // (StoredProposals). The key of the item in the map is its item ID.
 package struct Question: Sendable, Equatable, StoredValue {
@@ -89,11 +102,29 @@ package struct Question: Sendable, Equatable, StoredValue {
     package var mayHold: OutgoingCheck.Hit?
     // Whether the change was tested in its round. File: checks, only for a change.
     package var checks: ChecksProof?
+    // What happened to the conversation on GitHub since, or nil while it's as it was. File:
+    // thread, only when there's one.
+    package var thread: ThreadMark?
+
+    // True when the conversation is finished on GitHub and the user hasn't brought it back.
+    package var isQuiet: Bool { thread == .resolved }
+
+    // Take what GitHub says about the conversation. nil, when it doesn't say, changes nothing.
+    package mutating func hear(resolved: Bool?) {
+        switch (resolved, thread) {
+        case (nil, _), (true?, .broughtBack?): break
+        case (true?, _): thread = .resolved
+        case (false?, .resolved?): thread = .reopened
+        case (false?, .broughtBack?): thread = nil
+        case (false?, _): break
+        }
+    }
 
     package init(
         text: String, ask: Ask = .question(.asked), line: String? = nil, place: String,
         author: String? = nil, body: String? = nil, url: URL? = nil, kind: Kind? = nil, at: Date,
-        answer: String? = nil, seenUntil: Date, outOfDate: Bool = false, sentFrom: Date? = nil
+        answer: String? = nil, seenUntil: Date, outOfDate: Bool = false, sentFrom: Date? = nil,
+        thread: ThreadMark? = nil
     ) {
         self.text = text
         self.ask = ask
@@ -108,6 +139,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         self.seenUntil = seenUntil
         self.outOfDate = outOfDate
         self.sentFrom = sentFrom
+        self.thread = thread
     }
 
     // A text over its limit, an answer or a proposal line of the wrong form, or a damaged ask
@@ -148,6 +180,7 @@ package struct Question: Sendable, Equatable, StoredValue {
             mayHold = mark.string.flatMap(OutgoingCheck.Hit.init(rawValue:)) ?? .unread
         }
         checks = object.read("checks", &dropped, ChecksProof.init(stored:dropped:))
+        thread = object.read("thread", &dropped) { $0.string.flatMap(ThreadMark.init(rawValue:)) }
     }
 
     package var stored: JSONValue {
@@ -158,6 +191,7 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let line { fields["proposal"] = .string(line) }
         if outOfDate { fields["outOfDate"] = true }
         if let sentFrom { fields["sentFrom"] = .time(sentFrom) }
+        if let thread { fields["thread"] = .string(thread.rawValue) }
         if let author { fields["author"] = .string(author) }
         if let body { fields["body"] = .string(body) }
         if let url { fields["url"] = .string(url.absoluteString) }
@@ -357,12 +391,16 @@ package struct Outbox: Sendable, Equatable, StoredValue {
     // (RoundWrites.run), so a quit from then on, like a quit before any stop, leaves the writes
     // for the next poll. File: stopped, only while it's true.
     package var stopped: Bool
+    // Whether the round's fix was tested, for its card if the fix never goes. File: checks, missing
+    // = nil.
+    package var checks: ChecksProof?
 
     package init(
         headSHA: CommitID, mergeBase: CommitID, startedAt: Date, seen: [NodeID: Date],
         posts: [OutboxPost], own: Bool = false, stamps: [String: PathStamp]? = nil,
-        applying: Bool = false, stopped: Bool = false
+        applying: Bool = false, stopped: Bool = false, checks: ChecksProof? = nil
     ) {
+        self.checks = checks
         self.stamps = stamps
         self.headSHA = headSHA
         self.mergeBase = mergeBase
@@ -374,7 +412,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.stopped = stopped
     }
 
-    package init?(stored value: JSONValue, dropped _: inout DroppedFields) {
+    package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let fields = value.object, let headSHA = fields["headSha"]?.commitID,
             let mergeBase = fields["mergeBase"]?.commitID,
             let startedAt = fields["startedAt"]?.time,
@@ -407,6 +445,9 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.init(
             headSHA: headSHA, mergeBase: mergeBase, startedAt: startedAt, seen: seen, posts: posts,
             own: own, stamps: stamps, applying: applying, stopped: stopped)
+        if let stored = fields["checks"] {
+            checks = ChecksProof(stored: stored, dropped: &dropped) ?? .unclear
+        }
     }
 
     package var stored: JSONValue {
@@ -418,6 +459,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         if own { fields["own"] = true }
         if applying { fields["applying"] = true }
         if stopped { fields["stopped"] = true }
+        if let checks { fields["checks"] = checks.stored }
         if let stamps { fields["stamps"] = .object(stamps.mapValues(\.stored)) }
         return .object(fields)
     }

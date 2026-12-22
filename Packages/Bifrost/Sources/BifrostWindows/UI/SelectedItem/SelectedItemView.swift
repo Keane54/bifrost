@@ -1,9 +1,9 @@
 // The SwiftUI part of the Selected Item panel (docs/behaviour/actions.md, "The Selected Item
 // panel"): the data and the buttons of the selected session. From the top:
 // 1. the name line: the row icon at 22, the name (its tooltip is aliasTip), the state label in
-//    its tone, the priority in its colour (a row with no priority shows nothing), and the status
-//    icon only when a text exists. The icon has the error, the notice and the line of the send
-//    box in its tooltip. A click on the error icon closes the errors;
+//    its tone, the priority in its colour (a row with no priority shows nothing), and an info icon
+//    when there's a notice or a line of the send box, which its tooltip has. An error shows in
+//    words under the name line instead, with those texts after it and a close button;
 // 2. a button for each action of ActionModel.selectedItemActions(chatOpen:), then the watch
 //    button: Add to watchlist (its colour menu) or Remove from watchlist;
 // 3. the Project, Branch, Model (with its context bar) and Cost rows, with "-" for no value. The
@@ -32,15 +32,11 @@ package struct PriorityMark: Equatable {
     package var colour: TokenColour
 }
 
-// The status icon of the name line: its look, and the tooltip with all texts.
+// The error under the name line, or the notice and the line of the send box in the tooltip of the
+// info icon.
 package struct StatusMark: Equatable {
     package var kind: StatusTexts.Kind
     package var text: String
-
-    package var icon: IconName { kind == .error ? .circleAlert : .info }
-    package var colour: TokenColour {
-        kind == .error ? ThemeTokens.textStrong : ThemeTokens.textDim
-    }
 }
 
 // One row of the facts: the label, the value ("-" for no value) and the tooltip of the value.
@@ -163,8 +159,10 @@ package final class SelectedItemModel {
 
     private func details(_ row: SessionRow) -> SelectedItemDetails {
         let line = sendBox.line(row.sessionId)
+        // The box's own line already says why this session's send failed.
+        let shown = line?.failed == true ? row.sessionId : nil
         let texts = StatusTexts.of(
-            error: runner.error, notice: runner.notice, sendLine: line?.text,
+            error: runner.error(leavingOut: shown), notice: runner.notice, sendLine: line?.text,
             sendFailed: line?.failed ?? false)
         return .of(
             row, runner.context(row.sessionId), status: texts,
@@ -203,10 +201,9 @@ package final class SelectedItemModel {
         return RowMenu.Menu(rows: rows, choices: menu.choices)
     }
 
-    // A click on the error icon closes the error of the actions and the failed send.
+    // The close button of the error line closes the error of the actions and each failed send.
     package func closeErrors() {
         runner.closeError()
-        sendBox.clearFailure()
     }
 }
 
@@ -236,8 +233,9 @@ package struct SelectedItemView: View {
         }
     }
 
+    // The content with no scroll view, which a test measures.
     @ViewBuilder
-    private func content(_ style: PanelStyle) -> some View {
+    func content(_ style: PanelStyle) -> some View {
         Group {
             switch model.content {
             case .none(let notice, let error):
@@ -260,7 +258,10 @@ private struct DetailsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: style.points(8)) {
-            NameLine(details: details, style: style) { model.closeErrors() }
+            NameLine(details: details, style: style)
+            if let status = details.status, status.kind == .error {
+                ErrorLineView(text: status.text, metrics: style.metrics) { model.closeErrors() }
+            }
             HStack(spacing: style.points(4)) {
                 ForEach(details.buttons) { item in
                     ActionButton(item: item, style: style) { item, anchor in
@@ -296,7 +297,6 @@ private struct SendBoxSlot: NSViewRepresentable {
 private struct NameLine: View {
     let details: SelectedItemDetails
     let style: PanelStyle
-    let closeErrors: () -> Void
 
     var body: some View {
         HStack(spacing: style.points(8)) {
@@ -317,8 +317,8 @@ private struct NameLine: View {
                     .fixedSize()
                     .background(TipAnchor(text: "Priority", side: .top))
             }
-            if let status = details.status {
-                StatusButton(status: status, style: style, closeErrors: closeErrors)
+            if let status = details.status, status.kind != .error {
+                StatusIcon(status: status, style: style)
             }
             Spacer(minLength: 0)
         }
@@ -335,32 +335,22 @@ private struct NameLine: View {
     }
 }
 
-// The status icon: 16 units with an icon of 14. A click on the error icon closes the errors.
-private struct StatusButton: View {
+// The info icon of a notice or a line of the send box: 14 units in a square of 16, with the text
+// as its tooltip.
+private struct StatusIcon: View {
     let status: StatusMark
     let style: PanelStyle
-    let closeErrors: () -> Void
 
     var body: some View {
-        Button {
-            if status.kind == .error { closeErrors() }
-        } label: {
-            Image(nsImage: Icons.image(status.icon))
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: style.points(14), height: style.points(14))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .buttonStyle(
-            IconButtonStyle(
-                style: style, colour: status.colour.color, hoverColour: status.colour.color,
-                hoverFill: ThemeTokens.hover.color, fills: true))
-        .frame(width: style.points(16), height: style.points(16))
-        .focusable(false)
-        .focusEffectDisabled()
-        .background(TipAnchor(text: status.text, side: .top))
-        .accessibilityLabel(status.text)
+        Image(nsImage: Icons.image(.info))
+            .renderingMode(.template)
+            .resizable()
+            .frame(width: style.points(14), height: style.points(14))
+            .foregroundStyle(style.dim)
+            .frame(width: style.points(16), height: style.points(16))
+            .background(TipAnchor(text: status.text, side: .top))
+            .accessibilityElement()
+            .accessibilityLabel(status.text)
     }
 }
 

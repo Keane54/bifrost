@@ -207,7 +207,7 @@ package final class AccountPoller {
         let result: PollResult
         switch outcome {
         case .values(let usage):
-            value = usage
+            value = ExtraUsageRules.next(usage, after: value)
             problem = nil
             result = .ok
         case .problem(let event):
@@ -216,9 +216,19 @@ package final class AccountPoller {
             if event.clearsValues { value = nil }
             problem = event.problem
             result = event.result
+            dropOldRise()
         }
         lastResult = result
         health.record(.poll(.accountUsage, result))
+    }
+
+    // A poll with no new values keeps the old ones, but their rise goes once it isn't recent, so
+    // the sign on the Usage HUD's button needs no timer of its own. When the polling stops, the
+    // rise goes at once, as no later poll would take it away.
+    private func dropOldRise() {
+        guard let rise = value?.rise else { return }
+        let now = self.now().millisecondsSince1970
+        if problem == .notAllowed || !ExtraUsageRules.isRecent(rise, now: now) { value?.rise = nil }
     }
 
     // Start the timer of the next poll: after 5 minutes, or at the end of the wait after a 429

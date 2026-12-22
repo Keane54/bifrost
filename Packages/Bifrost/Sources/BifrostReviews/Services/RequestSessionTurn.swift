@@ -76,13 +76,7 @@ struct RequestSessionTurn {
     let userHome: URL
     let model: ModelChoice
 
-    // The check on what the round is about to send, with the variables that its commands didn't
-    // get and the home by each of its paths.
-    func outgoing() -> OutgoingCheck {
-        let home = userHome.plainPath
-        return OutgoingCheck(
-            environment: sessions.environment, homes: [home, RealPath.of(home) ?? home])
-    }
+    func outgoing() -> OutgoingCheck { sessions.outgoing(home: userHome) }
 
     // MARK: - Before the turn
 

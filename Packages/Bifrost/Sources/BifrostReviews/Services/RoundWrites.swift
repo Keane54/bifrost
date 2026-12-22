@@ -10,7 +10,21 @@
 //   resolve skips a resolved thread, and a review request skips a reviewer that GitHub lists as
 //   requested.
 // - A write that GitHub may have made (GitHubError.writeMayHaveHappened) is never sent again by
-//   itself: the writes stop, the outbox stays, and only Try again goes on with it.
+//   itself: the writes stop, the outbox stays, and only Try again goes on with it. A push that a
+//   quit cut off is the same when it isn't on the branch: it never got there, or somebody took it
+//   off again, and nothing tells those apart. So a run with no click behind it (byItself) sends
+//   nothing then. A round and an own request wait for Try again, and an Apply goes back to its
+//   card (ProposalApply).
+// - A write into a conversation asks whether it may still go (MayGo), by the full read and by the
+//   small read right before the write. When GitHub doesn't say, the write waits
+//   (RoundFailure.notChecked). A reply that only says what's on GitHub already, a pushed fix or a
+//   ticket edit, still goes under a new comment. Any other doesn't: an Apply goes back to its card
+//   and shows the comment, and a round's item waits for a round that has read it. No conversation
+//   with a comment the user hasn't seen is resolved, whoever wrote it, and neither is one whose
+//   resolve may have gone before: somebody may have opened it again.
+// - A push for a conversation that was resolved, deleted or answered by the user meanwhile doesn't
+//   go. One that may have gone already is looked for on the branch first. The change is never
+//   thrown away: an Apply's goes back to its card, and a round's fix gets one (holdFix).
 // - A stop that would come again in each run drops the outbox, so it never blocks the PR: a
 //   refusal of GitHub (OutboxRules.lasts), a refused push target or a branch that the server
 //   refuses. A failure of the network or of the login of gh keeps the outbox for Try again. The
@@ -88,13 +102,17 @@ package final class RoundWrites {
     // The co-author of a commit now, from "Add an AI co-author line to commits"
     // (commitMessage).
     private let coAuthor: () -> CoAuthor?
+    // The look for something private in a fix that goes on a card (holdFix).
+    private let outgoing: () -> OutgoingCheck
 
     package init(
         store: ReviewsStore, github: GitHubClient, repos: RepoStore, clock: any Clock<Duration>,
         now: @escaping () -> Date, viewer: @escaping () -> String?,
         eventLine: @escaping (String) -> Void, inUse: @escaping (PRKey) -> Bool = { _ in false },
-        coAuthor: @escaping () -> CoAuthor? = { nil }
+        coAuthor: @escaping () -> CoAuthor? = { nil },
+        outgoing: @escaping () -> OutgoingCheck = { OutgoingCheck(environment: [:], homes: []) }
     ) {
+        self.outgoing = outgoing
         self.store = store
         self.github = github
         self.repos = repos
@@ -122,11 +140,14 @@ package final class RoundWrites {
     // result is the outbox as the writes left it, so a round can read the pushed head from it.
     // head: a read of the head the caller made just now, for an outbox with only a commit and a
     // push. It takes the place of the read of the whole PR, so nothing is read between what the
-    // caller decided on it and the push.
+    // caller decided on it and the push. byItself: no click started this run, so a push that a
+    // quit cut off isn't sent again. shown: the comments the user saw before they clicked, with
+    // when each one last changed, which aren't new to them.
     @discardableResult
-    package func run(_ outbox: Outbox, for pr: PRKey, head: HeadRead? = nil)
-        async throws(RoundFailure) -> Outbox
-    {
+    package func run(
+        _ outbox: Outbox, for pr: PRKey, head: HeadRead? = nil, byItself: Bool = false,
+        shown: [NodeID: Date] = [:]
+    ) async throws(RoundFailure) -> Outbox {
         guard let viewer = viewer() else { throw .readFailed(.notLoggedIn) }
         var outbox = outbox
         if outbox.applying && outbox.stopped {
@@ -141,7 +162,8 @@ package final class RoundWrites {
             guard saved, store.state.prs[pr]?.outbox == outbox else { throw .notSaved }
         }
         let sending = OutboxSend(
-            pr: pr, outbox: outbox, viewer: viewer, parts: self, head: head)
+            pr: pr, outbox: outbox, viewer: viewer, parts: self, head: head, byItself: byItself,
+            shown: shown)
         let end: OutboxEnd
         let failure: RoundFailure?
         do throws(WriteStop) {
@@ -161,6 +183,10 @@ package final class RoundWrites {
             }
         }
         await finish(pr, sending.outbox, end, asked: sending.asked)
+        // An Apply only stops like this when no click sends it again.
+        if outbox.applying && end == .drop, case .pushFailed(.unknown)? = failure {
+            await sayNotOnBranch(outbox, pr)
+        }
         // The proposals that went left the questions, so their held refs can go too. An Apply
         // runs this only while no round of the PR runs, and a round only in its own job, so it
         // never overlaps a round's snapshot of held changes.
@@ -212,7 +238,7 @@ package final class RoundWrites {
             return
         }
         do throws(RoundFailure) {
-            try await run(outbox, for: pr)
+            try await run(outbox, for: pr, byItself: true)
             await endRound(pr, nil, hold: [])
         } catch {
             if Task.isCancelled { return }
@@ -263,6 +289,20 @@ package final class RoundWrites {
             state.posted = Array(
                 (state.posted + posted.filter { !known.contains($0.id) })
                     .suffix(ReviewsState.maxPosted))
+        }
+    }
+
+    // The change of an Apply that a quit cut off isn't on the branch, and the Apply is gone: its
+    // cards say why they wait for a click.
+    private func sayNotOnBranch(_ outbox: Outbox, _ pr: PRKey) async {
+        await store.update { state in
+            for (id, question) in state.prs[pr]?.questions ?? [:] {
+                if case .change(let change) = question.ask, outbox.seen[id] != nil,
+                    change.commit == OutboxRules.fixCommit(outbox)
+                {
+                    state.prs[pr]?.questions[id]?.line = ProposalTexts.notOnBranch(question.line)
+                }
+            }
         }
     }
 
@@ -317,8 +357,15 @@ package final class RoundWrites {
         try await HeadQueries.read(pr, client: github)
     }
 
-    fileprivate func lifecycle(_ pr: PRKey) async throws(GitHubError) -> PRLifecycle {
-        try await RequestQueries.state(pr, client: github)
+    fileprivate func state(_ pr: PRKey, thread: NodeID?) async throws(GitHubError)
+        -> (pr: PRLifecycle, thread: MayGo.Newest)
+    {
+        try await RequestQueries.state(pr, thread: thread, client: github)
+    }
+
+    // The questions of the PR take what a read of this run says about their conversations.
+    fileprivate func hear(_ threads: [PRThread], of pr: PRKey) async {
+        await store.update { $0.prs[pr]?.hear(threads) }
     }
 
     fileprivate func write(_ write: GitHubWrite) async throws(GitHubError) -> Data {
@@ -405,21 +452,76 @@ package final class RoundWrites {
             pr, to: head, repos: repos, inUse: inUse(pr), stoppedIt: false)
     }
 
+    // A round's made fix that doesn't go by itself any more: each item it was for gets the card
+    // that a round's end gives such a fix (RequestOutcome.holdingFix), and its writes leave the
+    // outbox. The fix gets its held ref and the worktree goes back to the head before the save, so
+    // a quit in between finds the fix in the outbox and does the same again. The result is the
+    // outbox with the rest of its writes.
+    fileprivate func holdFix(
+        _ outbox: Outbox, for items: [NodeID], line: String, full: FullPR, _ pr: PRKey
+    ) async throws(WriteStop) -> Outbox {
+        guard let owner = items.first,
+            let made = outbox.posts.first(where: { $0.id == OutboxRules.commitID }),
+            case .commit(let paths, let message, let fix?) = made.write
+        else { throw .keep(.commitFailed) }
+        let held: HeldChange
+        do throws(HeldFailure) {
+            held = try await HeldChanges(git: repos.git).hold(
+                fix, HeldPlan(owner: owner, message: message, paths: paths),
+                head: outbox.headSHA, pr: pr)
+        } catch {
+            if Task.isCancelled { throw .halted }
+            switch error {
+            case .refused(let refusal): throw .drop(.commitRefused(refusal))
+            case .git(let reason):
+                event(ProposalTexts.heldNotKeptEvent(pr, reason))
+                throw .keep(.commitFailed)
+            }
+        }
+        await resetWorktree(pr, to: outbox.headSHA, own: false)
+        let hit = await outgoing().hit(held, of: pr, in: repos)
+        var rest = outbox
+        rest.posts.removeAll { post in
+            switch post.write {
+            case .commit, .push: true
+            default: post.item.map(items.contains) ?? false
+            }
+        }
+        let time = now()
+        let subject = message.split(separator: "\n").first.map(String.init) ?? ""
+        let saved = await store.update { [rest] state in
+            guard var prState = state.prs[pr], prState.outbox != nil else { return }
+            for item in items {
+                prState.questions[item] = RequestRound.question(
+                    subject, ask: .change(held), line: line, item: item, full: full, at: time,
+                    seenUntil: outbox.seen[item] ?? time)
+                prState.questions[item]?.mayHold = hit
+                prState.questions[item]?.checks = outbox.checks ?? .unclear
+            }
+            prState.hear(full.prThreads)
+            prState.held.removeAll { items.contains($0) }
+            prState.outbox = rest
+            state.prs[pr] = prState
+        }
+        guard saved, store.state.prs[pr]?.outbox == rest else { throw .keep(.endFailed) }
+        return rest
+    }
+
     // The push of the fix: a commit that GitHub signs (SignedPusher), or a git push (Pusher).
     // onMove: what the git push does on a branch with new commits. A signed push always stops
     // there, because GitHub refuses a branch that moved.
     func push(
         _ fix: CommitID, head: CommitID, paths: [String], signed: Bool, pr: PRKey,
-        target: PushTarget, onMove: BranchMoved = .merge
+        target: PushTarget, onMove: BranchMoved = .merge, sends: Bool = true
     ) async throws(PushRefusal) -> PushResult {
         let address = repos.address(of: pr.repo)
         if signed {
             return try await SignedPusher(
                 git: repos.git, address: address, github: github, coAuthor: coAuthor()
-            ).push(fix, head: head, paths: paths, pr: pr, to: target)
+            ).push(fix, head: head, paths: paths, pr: pr, to: target, sends: sends)
         }
         return try await Pusher(git: repos.git, address: address)
-            .push(fix, head: head, pr: pr, to: target, onMove: onMove)
+            .push(fix, head: head, pr: pr, to: target, onMove: onMove, sends: sends)
     }
 
     // A line for the Event log, with each secret hidden.
@@ -458,13 +560,24 @@ private final class OutboxSend {
     private let head: HeadRead?
     // The writes that were sending at the start: a quit or an unknown answer cut them off.
     private let cutOff: Set<String>
+    // True when no click started the run (RoundWrites.run).
+    private let byItself: Bool
+    // The comments the user saw before their click (RoundWrites.run).
+    private let shown: [NodeID: Date]
+    // The newest full read of the PR in this run.
+    private var full: FullPR?
     // True after the first write of this run, for the wait between two writes.
     private var wrote = false
     // True from a fresh read of the PR to the next write: that write needs no other check of the
     // state of the PR.
     private var readFresh = false
 
-    init(pr: PRKey, outbox: Outbox, viewer: String, parts: RoundWrites, head: HeadRead?) {
+    init(
+        pr: PRKey, outbox: Outbox, viewer: String, parts: RoundWrites, head: HeadRead?,
+        byItself: Bool, shown: [NodeID: Date]
+    ) {
+        self.byItself = byItself
+        self.shown = shown
         self.head = head
         self.pr = pr
         self.outbox = outbox
@@ -478,7 +591,6 @@ private final class OutboxSend {
         // An own outbox has only a commit and a push, which need the state, the author, the fork
         // flag and the push target of the PR. The small read of the head gives them, so no thread
         // page is read. A write of another kind reads the whole PR, as before.
-        var full: FullPR?
         let target: PushTarget?
         if let head {
             target = try check(head)
@@ -486,8 +598,12 @@ private final class OutboxSend {
             target = try await freshHead()
         } else {
             let read = try await freshRead()
-            full = read
             target = PushTarget(read)
+            if outbox.applying {
+                try await checkApply(read, target)
+            } else {
+                try await checkFix(read, target)
+            }
         }
         while let index = OutboxRules.next(outbox) {
             if Task.isCancelled { throw .halted }
@@ -498,23 +614,99 @@ private final class OutboxSend {
             case .push(_, let signed):
                 try await push(index, signed: signed, target: target)
             case .reply(let item, _, _, _):
-                try await reply(index, item: item, full: try await whole(&full))
+                try await reply(index, item: item)
             case .resolve(let item):
-                try await resolve(index, item: item, full: try await whole(&full))
+                try await resolve(index, item: item)
             case .comment(let item, _, _, _, _):
-                try await comment(index, item: item, full: try await whole(&full))
+                try await comment(index, item: item)
             case .rerequest:
-                try await rerequest(index, full: try await whole(&full))
+                try await rerequest(index)
             }
         }
     }
 
-    // The whole read of the PR of this run: the one that the run made, or else a fresh one.
-    private func whole(_ read: inout FullPR?) async throws(WriteStop) -> FullPR {
-        if let read { return read }
-        let full = try await freshRead()
-        read = full
-        return full
+    // The push that hasn't gone yet, or that may have.
+    private var openPush: (index: Int, signed: Bool, began: Bool)? {
+        for (index, post) in outbox.posts.enumerated() {
+            if case .push(_, let signed) = post.write, post.state == .todo || post.state == .sending
+            {
+                return (index, signed, post.state == .sending)
+            }
+        }
+        return nil
+    }
+
+    // Whether an Apply may still go, by the fresh read, before anything is pushed
+    // (OutboxRules.refusal). One that may not goes back to its card. A push that may have gone is
+    // looked for first, since nothing else stops it once it's there and each reply then checks its
+    // own conversation. A ticket edit is on its board before its outbox is made, so it always goes
+    // on, and so does an Apply whose push is done.
+    private func checkApply(_ full: FullPR, _ target: PushTarget?) async throws(WriteStop) {
+        let items = outbox.seen.keys
+        if items.contains(where: isTicket) || OutboxRules.pushDone(outbox) { return }
+        let refusal = OutboxRules.refusal(
+            items, full: full, questions: parts.storeState.prs[pr]?.questions ?? [:],
+            seen: outbox.seen, known: known, viewer: viewer)
+        guard let refusal else { return }
+        if let push = openPush {
+            if push.began {
+                if refusal == .notChecked { throw .keep(refusal) }
+                if try await isOnBranch(push.index, signed: push.signed, target) { return }
+            }
+        } else if !outbox.posts.allSatisfy({ $0.state == .todo }) {
+            // Once a reply may be there, it's looked for before its conversation is checked.
+            return
+        }
+        try await stopApply(refusal, full)
+    }
+
+    // The same for a round's fix (OutboxRules.isOver). One that nobody waits for goes on a card,
+    // once it's made and unless it's on the branch already. When GitHub doesn't say, everything
+    // waits for Try again.
+    private func checkFix(_ full: FullPR, _ target: PushTarget?) async throws(WriteStop) {
+        guard let push = openPush else { return }
+        let items = outbox.posts.filter(OutboxRules.needsPush).compactMap(\.item)
+        let isOver = OutboxRules.isOver(
+            items, full: full, viewer: viewer,
+            posted: Set(parts.storeState.posted.map(\.id)), seen: outbox.seen)
+        guard let isOver else { throw .keep(.notChecked) }
+        guard isOver else { return }
+        if push.began, try await isOnBranch(push.index, signed: push.signed, target) { return }
+        let open = outbox.posts.firstIndex { $0.id == OutboxRules.commitID && $0.state != .done }
+        if let open, case .commit(let paths, let message, _) = outbox.posts[open].write {
+            try await commit(open, paths: paths, message: message)
+            // A file of it has an edit of the user, so it stays in the copy and the row says so.
+            if !edited.isEmpty { return }
+        }
+        outbox = try await parts.holdFix(
+            outbox, for: items,
+            line: push.began ? ProposalTexts.notOnBranch : ProposalTexts.finishedMeanwhile,
+            full: full, pr)
+    }
+
+    // Look for the change of a push that may have gone, and send nothing.
+    private func isOnBranch(_ index: Int, signed: Bool, _ target: PushTarget?)
+        async throws(WriteStop) -> Bool
+    {
+        do throws(WriteStop) {
+            try await push(index, signed: signed, target: target, looks: true)
+            return true
+        } catch {
+            guard case .drop(.pushFailed) = error else { throw error }
+            return false
+        }
+    }
+
+    private func stopApply(_ reason: RoundFailure, _ full: FullPR) async throws(WriteStop) {
+        guard outbox.applying else { return }
+        await parts.hear(full.prThreads, of: pr)
+        throw .drop(reason)
+    }
+
+    // The newest full read of this run, or else a fresh one.
+    private func whole() async throws(WriteStop) -> FullPR {
+        if let full { return full }
+        return try await freshRead()
     }
 
     // MARK: - The writes
@@ -573,7 +765,10 @@ private final class OutboxSend {
         try await mark(index, .done)
     }
 
-    private func push(_ index: Int, signed: Bool, target: PushTarget?) async throws(WriteStop) {
+    // looks: only look for the change on the branch, and stop when it isn't there.
+    private func push(
+        _ index: Int, signed: Bool, target: PushTarget?, looks: Bool = false
+    ) async throws(WriteStop) {
         var fix: CommitID?
         var paths: [String] = []
         for post in outbox.posts {
@@ -584,16 +779,20 @@ private final class OutboxSend {
         guard let fix, let target else {
             throw .drop(.pushFailed(.target))
         }
+        let sends = !looks && !(byItself && cutOff.contains(outbox.posts[index].id))
         try await beforeWrite(index)
         let result: PushResult
         do throws(PushRefusal) {
             result = try await parts.push(
                 fix, head: outbox.headSHA, paths: paths, signed: signed, pr: pr, target: target,
-                onMove: outbox.applying ? .stop : .merge)
+                onMove: outbox.applying ? .stop : .merge, sends: sends)
         } catch {
             // A quit stopped git or gh: the push stays sending, and the next run checks the
             // branch first.
             if Task.isCancelled { throw .halted }
+            if looks, error.keepsOtherWrites || error == .unknown("") {
+                throw .drop(.pushFailed(error))
+            }
             if let detail = error.detail {
                 let who = signed ? "GitHub" : "git"
                 parts.event("Reviews: the push of \(pr.text) stopped. \(who) said: \(detail)")
@@ -606,8 +805,10 @@ private final class OutboxSend {
                 conflict = error
                 return try await parts.save(outbox, for: pr)
             }
-            // A push that can still go stays sending: the next run checks the branch first.
+            // A push that can still go stays sending: the next run checks the branch first. The
+            // Apply of one that isn't on the branch ends instead, and its card waits for a click.
             switch error {
+            case .unknown where outbox.applying && !sends: throw .drop(.pushFailed(error))
             case .git, .unknown: throw .keep(.pushFailed(error))
             default: throw .drop(.pushFailed(error))
             }
@@ -616,19 +817,40 @@ private final class OutboxSend {
         try await mark(index, .done)
     }
 
-    private func reply(_ index: Int, item: NodeID, full: FullPR) async throws(WriteStop) {
+    private func reply(_ index: Int, item: NodeID) async throws(WriteStop) {
         // The thread is gone, so there is nothing to reply to.
-        guard let thread = full.threads.first(where: { $0.thread.id == item })?.thread else {
+        guard let thread = try await whole().prThreads.first(where: { $0.id == item }) else {
             return try await mark(index, .done)
         }
         if let found = sent(index, in: thread.comments) {
             setComment(index, found.id)
             return try await mark(index, .done)
         }
+        // The user has answered it, so a round leaves the thread as it is. An Apply shows them
+        // their answer first, as any other new comment.
+        if !outbox.applying, need(of: item, thread) == .answered {
+            return try await mark(index, .dropped)
+        }
         guard let body = OutboxRules.body(of: outbox.posts[index], in: outbox) else {
             return try await mark(index, .dropped)
         }
-        try await beforeWrite(index)
+        let isTold = saysWhatIsThere(index, item)
+        switch try await beforeWrite(index, in: thread, despiteNew: isTold) {
+        case .resolved: return try await leaveOut(index, thread)
+        case .newComment(nil):
+            // Only the small read has it, so one more full read says who wrote what.
+            _ = try await freshRead()
+            return try await reply(index, item: item)
+        case .newComment(let new?) where !isTold:
+            if outbox.applying {
+                throw .drop(
+                    OutboxRules.newComment(
+                        new, seen: outbox.seen[item], known: known, viewer: viewer))
+            }
+            // The agent hadn't read it, so the item waits for a round that has.
+            return try await mark(index, .dropped)
+        case .newComment, .notKnown, .yes: break
+        }
         let node = try await send(.replyToThread(thread: item, body: body), index)
         // The reply went into a draft review of the user. It stays sending, so the next run looks
         // for it on GitHub after the user sends or deletes the draft.
@@ -640,27 +862,34 @@ private final class OutboxSend {
         try await mark(index, .done)
     }
 
-    private func resolve(_ index: Int, item: NodeID, full: FullPR) async throws(WriteStop) {
-        guard let thread = full.threads.first(where: { $0.thread.id == item })?.thread,
-            !thread.isResolved
+    private func resolve(_ index: Int, item: NodeID) async throws(WriteStop) {
+        guard let thread = try await whole().prThreads.first(where: { $0.id == item }),
+            thread.resolved != true
         else { return try await mark(index, .done) }
         // A resolve goes only after the reply of its item.
-        let reply = outbox.posts.first {
-            if case .reply(item, _, _, _) = $0.write { true } else { false }
+        var reply: NodeID?
+        for post in outbox.posts where post.state == .done {
+            if case .reply(item, _, _, let made) = post.write { reply = made }
         }
-        guard reply?.state == .done else { return try await mark(index, .dropped) }
-        // A trusted person wrote in the thread after the round read it: the thread stays open,
-        // and the next round handles the new comment.
-        if OutboxRules.answeredAfter(thread, seen: outbox.seen[item], viewer: viewer) {
+        guard let reply else { return try await mark(index, .dropped) }
+        // This resolve may have gone before, and then somebody opened the conversation again. So
+        // it stays open, and the user decides.
+        if cutOff.contains(outbox.posts[index].id), thread.resolved == false {
             return try await mark(index, .dropped)
         }
-        try await beforeWrite(index)
+        switch try await beforeWrite(index, in: thread, after: reply) {
+        case .resolved: return try await mark(index, .done)
+        // Somebody wrote there too, so it stays open for that.
+        case .newComment: return try await mark(index, .dropped)
+        case .notKnown, .yes: break
+        }
         let node = try await send(.resolveThread(item), index)
         guard node["isResolved"] == .bool(true) else { throw .keep(stopped(.badAnswer)) }
         try await mark(index, .done)
     }
 
-    private func comment(_ index: Int, item: NodeID, full: FullPR) async throws(WriteStop) {
+    private func comment(_ index: Int, item: NodeID) async throws(WriteStop) {
+        let full = try await whole()
         guard full.request(of: item) != nil else { return try await mark(index, .done) }
         if let found = sent(index, in: full.comments) {
             setComment(index, found.id)
@@ -681,7 +910,8 @@ private final class OutboxSend {
 
     // Ask each reviewer of OutboxRules.reviewersToAsk for a new review, on a second fresh read
     // that shows the resolves of this run.
-    private func rerequest(_ index: Int, full first: FullPR) async throws(WriteStop) {
+    private func rerequest(_ index: Int) async throws(WriteStop) {
+        let first = try await whole()
         let full = try await freshRead()
         // A cut read can hide an open thread or a decision, so Bifrost asks nobody.
         if full.truncated { return try await mark(index, .dropped) }
@@ -708,6 +938,67 @@ private final class OutboxSend {
     }
 
     // MARK: - The steps
+
+    // What the thread needs now, from when the round read it.
+    private func need(of item: NodeID, _ thread: PRThread) -> ThreadNeed {
+        ThreadNeed.of(
+            thread, viewer: viewer, posted: Set(parts.storeState.posted.map(\.id)),
+            since: outbox.seen[item])
+    }
+
+    // The comments that aren't new to the user: Bifrost's own replies, and what they were shown.
+    private var known: [NodeID: Date] {
+        let ours = outbox.posts.compactMap { post -> NodeID? in
+            if case .reply(_, _, _, let id) = post.write { id } else { nil }
+        }
+        var known = shown
+        for id in ours + parts.storeState.posted.map(\.id) { known[id] = .distantFuture }
+        return known
+    }
+
+    // The stop when GitHub doesn't say how the conversation is: an Apply that has nothing on GitHub
+    // yet goes back to its card, and any other outbox stays for Try again.
+    private func notChecked(_ index: Int, _ item: NodeID) -> WriteStop {
+        let isOut = outbox.posts.contains { post in
+            if case .commit = post.write { false } else { post.state == .done }
+        }
+        return outbox.applying && !isOut && !saysWhatIsThere(index, item)
+            ? .drop(.notChecked) : .keep(.notChecked)
+    }
+
+    // True when the reply says what GitHub or the board has already: the pushed fix, an earlier
+    // commit of the PR or the ticket edit.
+    private func saysWhatIsThere(_ index: Int, _ item: NodeID) -> Bool {
+        if case .reply(_, nil, _, _) = outbox.posts[index].write { return true }
+        return outbox.applying && isTicket(item)
+    }
+
+    private func isBroughtBack(_ item: NodeID) -> Bool {
+        parts.storeState.prs[pr]?.questions[item]?.thread == .broughtBack
+    }
+
+    private func isTicket(_ item: NodeID) -> Bool {
+        guard case .ticket? = parts.storeState.prs[pr]?.questions[item]?.ask else { return false }
+        return true
+    }
+
+    // No reply goes into a resolved thread. When what the reply would have said is there already,
+    // the pushed fix or the ticket edit, nothing is left to do for the item. Otherwise the item
+    // isn't answered: a round holds it, and an Apply ends and its card goes quiet.
+    private func leaveOut(_ index: Int, _ read: PRThread) async throws(WriteStop) {
+        if saysWhatIsThere(index, read.id) {
+            if let resolve = outbox.posts.firstIndex(where: { $0.write == .resolve(item: read.id) })
+            {
+                outbox.posts[resolve].state = .done
+            }
+            return try await mark(index, .done)
+        }
+        try await mark(index, .dropped)
+        var thread = read
+        thread.resolved = true
+        await parts.hear([thread], of: pr)
+        if outbox.applying { throw .drop(.alreadyResolved) }
+    }
 
     // The comment of the viewer on GitHub that holds the write at the index, when a quit or an
     // unknown answer cut it off: its text now or, from an earlier version, before the AI credit
@@ -767,32 +1058,62 @@ private final class OutboxSend {
         // A cut read can hide a sent reply or show a thread as gone.
         guard !full.truncated else { throw .drop(.tooManyComments) }
         guard !full.viewerPending else { throw .keep(.ownPending) }
+        self.full = full
         return full
     }
 
     // Wait between two writes, check that the PR is still open (a fresh read just checked it),
-    // then save the write as sending. GitHub can have the write from this point.
-    private func beforeWrite(_ index: Int) async throws(WriteStop) {
+    // then save the write as sending. GitHub can have the write from this point. thread: the
+    // conversation the write goes into, by the full read, which the same small read asks about.
+    // after: Bifrost's reply there, for a resolve. The result is whether the write may go, and
+    // nothing is saved when it may not. What the full read says already needs no wait and no
+    // other read. despiteNew: it goes although somebody wrote there, once the full read says who.
+    @discardableResult
+    private func beforeWrite(
+        _ index: Int, in thread: PRThread? = nil, after reply: NodeID? = nil,
+        despiteNew: Bool = false
+    ) async throws(WriteStop) -> MayGo {
+        func stop(_ now: MayGo.Newest?) throws(WriteStop) -> MayGo? {
+            guard let thread else { return nil }
+            let answer = MayGo.of(
+                thread, now: now, seen: outbox.seen[thread.id], known: known, reply: reply,
+                isBroughtBack: parts.storeState.prs[pr]?.questions[thread.id]?.thread
+                    == .broughtBack)
+            switch answer {
+            case .notKnown: throw notChecked(index, thread.id)
+            case .resolved, .newComment(nil): return answer
+            case .newComment: return despiteNew ? nil : answer
+            case .yes: return nil
+            }
+        }
+        if let answer = try stop(nil) { return answer }
         if wrote { try await parts.pause() }
         if Task.isCancelled { throw .halted }
-        if !readFresh { try await checkOpen() }
+        // The pause makes a full read too old for a conversation.
+        if !readFresh || (thread != nil && wrote) {
+            let now = try await checkOpen(thread?.id)
+            if let answer = try stop(now) { return answer }
+        }
         readFresh = false
         wrote = true
         try await mark(index, .sending)
+        return .yes
     }
 
-    // A merged or closed PR stops the writes, and its outbox goes.
-    private func checkOpen() async throws(WriteStop) {
-        let state: PRLifecycle
+    // A merged or closed PR stops the writes, and its outbox goes. The result is the conversation
+    // as it is now (RequestQueries.state).
+    private func checkOpen(_ thread: NodeID?) async throws(WriteStop) -> MayGo.Newest {
+        let state: (pr: PRLifecycle, thread: MayGo.Newest)
         do throws(GitHubError) {
-            state = try await parts.lifecycle(pr)
+            state = try await parts.state(pr, thread: thread)
         } catch {
             if Task.isCancelled { throw .halted }
             parts.event("Reviews: Bifrost couldn't read \(pr.text). \(error.message)")
             throw stop(error)
         }
         if Task.isCancelled { throw .halted }
-        guard state == .open else { throw .drop(.prClosed) }
+        guard state.pr == .open else { throw .drop(.prClosed) }
+        return state.thread
     }
 
     // Send one GitHub write, and give the object of its answer. A refusal (the write did not
@@ -855,7 +1176,7 @@ private final class OutboxSend {
         let items = OpenItems(
             threads: full.prThreads, reviews: full.reviews, comments: full.comments,
             viewer: viewer, state: state.prs[pr] ?? PRState(), baseline: Set(state.baseline),
-            since: state.fixFrom ?? state.turnedOnAt)
+            since: state.fixFrom ?? state.turnedOnAt, posted: Set(state.posted.map(\.id)))
         let ids =
             (items.work + items.older + items.questions + items.laterCopilot).map(\.id)
             + OutboxRules.openItems(outbox)

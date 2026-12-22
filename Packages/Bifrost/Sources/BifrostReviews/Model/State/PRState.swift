@@ -471,6 +471,25 @@ package struct PRState: Sendable, Equatable, StoredValue {
         return .object(fields)
     }
 
+    // Take what a good read says about the conversations of the questions (Question.hear). One
+    // that the read doesn't list keeps its mark. A question about the body of a review or a PR
+    // comment has no conversation, so it never gets one.
+    package mutating func hear(_ threads: [PRThread]) {
+        for thread in threads { questions[thread.id]?.hear(resolved: thread.resolved) }
+        dropStaleScopeReason()
+    }
+
+    // The items that wait on what GitHub says about their conversations: the questions that aren't
+    // resolved as far as Bifrost knows, and what a failed round held while its reason shows.
+    // Nothing waits for a quiet question or one the user brought back, and a comment outside a
+    // conversation is never resolved.
+    package var unresolvedItems: Set<NodeID> {
+        let open = questions.filter {
+            $0.value.kind != .comment && ($0.value.thread == nil || $0.value.thread == .reopened)
+        }.keys
+        return Set(open).union(lastError == nil ? [] : held).subtracting([CIHold.item])
+    }
+
     // A round spends the rework click (reworkOnly) only when it took every item the user has
     // answered. A rework the user asked for while another round ran or posted keeps the click, so
     // its own round still takes only the answered items after a restart.
@@ -531,11 +550,11 @@ package struct PRState: Sendable, Equatable, StoredValue {
 
     // The workflow-scope reason of a refused Apply only means something while a pending card
     // holds a workflow change that Apply could still push, so it goes once none does: after I'll
-    // handle it, or once the card has gone out of date.
+    // handle it, or once the card has gone out of date or quiet.
     package mutating func dropStaleScopeReason() {
         guard lastError == ProposalTexts.noWorkflowScope else { return }
         let pending = questions.values.contains { question in
-            guard question.answer == nil, !question.outOfDate,
+            guard question.answer == nil, !question.outOfDate, !question.isQuiet,
                 case .change(let held) = question.ask
             else { return false }
             return held.touchesWorkflow
