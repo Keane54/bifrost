@@ -26,34 +26,9 @@ package struct DiskState: Sendable {
         }
     }
 
-    // The size of all files below the clones folder: the space on the disk, as du gives it. The
-    // walk does not follow a link. nil when the folder is not there. A walk of many files takes
-    // time, so it runs on the blocking executor.
+    // The size of all files below the clones folder (FolderSize). nil when it is not there.
     @concurrent package func clonesSize() async -> UInt64? {
         guard let clones else { return nil }
-        return await BlockingExecutor.run { Self.size(of: clones) }
-    }
-
-    private static func size(of folder: URL) -> UInt64? {
-        var isFolder: ObjCBool = false
-        guard
-            FileManager.default.fileExists(
-                atPath: folder.path(percentEncoded: false), isDirectory: &isFolder),
-            isFolder.boolValue
-        else { return nil }
-        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
-        guard
-            let walk = FileManager.default.enumerator(
-                at: folder, includingPropertiesForKeys: Array(keys), options: [],
-                errorHandler: { _, _ in true })
-        else { return nil }
-        var total: UInt64 = 0
-        for case let file as URL in walk {
-            guard let values = try? file.resourceValues(forKeys: keys),
-                values.isRegularFile == true, let size = values.totalFileAllocatedSize
-            else { continue }
-            total += UInt64(max(size, 0))
-        }
-        return total
+        return await BlockingExecutor.run { FolderSize.of(clones) }
     }
 }
