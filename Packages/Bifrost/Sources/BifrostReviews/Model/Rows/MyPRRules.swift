@@ -186,7 +186,8 @@ enum MyPRRules {
             let ciQuestion = CIRule.visibleQuestion(pr, prState.ci, allowed: showsCI)
             let asks = Self.openAsks(prState, ciQuestion: ciQuestion)
             let claude = Self.claude(
-                pr, prState, queue: state.queue, clones: clones, asks: asks)
+                pr, prState, queue: state.queue, clones: clones,
+                asks: (asks.proposals, asks.questions))
             let later = items.laterCopilot.count
             let unused = CIHold.hasUnused(in: prState) ? 1 : 0
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
@@ -199,9 +200,11 @@ enum MyPRRules {
                     later == 0 ? nil : RowText.laterCopilot(later),
                     waiting == 0 ? nil : RowText.older(waiting),
                     unused == 0 ? nil : RowText.unusedFixes(unused),
+                    asks.quiet == 0 ? nil : RowText.unusedProposals(asks.quiet),
                 ].compactMap { $0 },
                 status: RowText.claude(claude), waiting: waiting, laterCopilot: later,
                 questions: asks.proposals + asks.questions, unusedFixes: unused,
+                unusedProposals: asks.quiet,
                 unsentUpdates: Self.hasUnsentUpdates(prState),
                 unsavedFiles: prState.waiting?.fileCount ?? 0,
                 resolvable: Self.isResolvable(pr, prState, queue: state.queue))
@@ -219,12 +222,13 @@ enum MyPRRules {
     }
 
     // The proposals and questions that wait for the user: the unanswered ones on comments
-    // (ProposalRules.openCounts), with the CI question the row shows counted as one more question.
+    // (ProposalRules.openCounts), with the CI question the row shows counted as one more question,
+    // and the quiet ones beside them.
     private static func openAsks(_ prState: PRState, ciQuestion: CIQuestion?)
-        -> (proposals: Int, questions: Int)
+        -> (proposals: Int, questions: Int, quiet: Int)
     {
         let open = ProposalRules.openCounts(prState)
-        return (open.proposals, open.questions + (ciQuestion == nil ? 0 : 1))
+        return (open.proposals, open.questions + (ciQuestion == nil ? 0 : 1), open.quiet)
     }
 
     // True when Resolve now can start a conflict round: GitHub says that the PR has conflicts,

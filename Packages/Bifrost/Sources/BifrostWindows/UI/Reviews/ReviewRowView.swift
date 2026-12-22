@@ -170,7 +170,7 @@ struct ReviewRowView: View {
                 Text(reviewerNames).lineLimit(1).truncationMode(.tail)
             }
             ForEach(row.notes, id: \.self) { note in
-                Text(note).lineLimit(1).fixedSize()
+                Text(note).lineLimit(1).fixedSize().tip(row.tip(ofNote: note))
             }
             Spacer(minLength: 0)
             HStack(spacing: style.points(6)) {

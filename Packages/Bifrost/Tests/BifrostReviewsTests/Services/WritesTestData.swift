@@ -106,9 +106,14 @@ enum WritesData {
         page("comments", comments.map(\.json))
     }
 
-    // The answer of the read of the state of the PR before a write.
-    static func lifecycle(_ state: String = "OPEN") -> Data {
-        ReviewData.json(["data": ["repository": ["pullRequest": ["state": .string(state)]]]])
+    // The answer of the read of the state of the PR before a write, and of the conversation the
+    // write goes into when resolved is given.
+    static func lifecycle(_ state: String = "OPEN", resolved: Bool? = nil) -> Data {
+        var data: [String: JSONValue] = [
+            "repository": ["pullRequest": ["state": .string(state)]]
+        ]
+        if let resolved { data["node"] = ["isResolved": .bool(resolved)] }
+        return ReviewData.json(["data": .object(data)])
     }
 
     private static func page(_ list: String, _ nodes: [JSONValue]) -> Data {

@@ -71,12 +71,15 @@ package enum ProposalRules {
     // unanswered proposal that isn't out of date and is ready as it is. That's a held change, once
     // for each commit since one Apply covers every item that shares it and never one the user sent
     // back (sentBack), a held reply, and a ticket edit whose texts Bifrost has and whose field the
-    // board can edit now. Choices and plain questions wait for the user.
+    // board can edit now. Choices and plain questions wait for the user, and so does anything whose
+    // conversation was resolved since, also once it's open again or brought back (Question.thread),
+    // since the user has to look at that one by itself.
     package static func applicable(_ prState: PRState, canEdit: (TicketField) -> Bool)
         -> [NodeID]
     {
         var commits: Set<CommitID> = []
-        return open(prState).compactMap { id, question -> NodeID? in
+        return open(prState).filter { $0.question.thread == nil }.compactMap {
+            id, question -> NodeID? in
             switch question.ask {
             case .change(let change):
                 !sentBack(change.commit, in: prState) && commits.insert(change.commit).inserted
@@ -88,16 +91,22 @@ package enum ProposalRules {
         }
     }
 
-    // How many unanswered proposals and plain questions the PR has, for its row. Ask.isProposal
-    // decides which is which, and an out-of-date proposal still counts since it waits for Redo
-    // it. A held CI fix that's out of date waits for nothing, so it doesn't (CIHold.hasUnused). The
-    // CI question isn't stored here, so MyPRRules adds it to the questions.
-    package static func openCounts(_ prState: PRState) -> (proposals: Int, questions: Int) {
+    // How many unanswered proposals and plain questions the PR has, for its row, and how many quiet
+    // ones (Question.isQuiet) are kept beside them, answered or not. Ask.isProposal decides which
+    // is which, and an out-of-date proposal still counts since it waits for Redo it. A held CI fix
+    // that's out of date waits for nothing, so it doesn't (CIHold.hasUnused). The CI question isn't
+    // stored here, so MyPRRules adds it to the questions.
+    package static func openCounts(_ prState: PRState)
+        -> (proposals: Int, questions: Int, quiet: Int)
+    {
         let open = prState.questions.filter { id, question in
-            question.answer == nil && !(id == CIHold.item && question.outOfDate)
+            question.answer == nil && !question.isQuiet
+                && !(id == CIHold.item && question.outOfDate)
         }.values
         let proposals = open.count(where: \.ask.isProposal)
-        return (proposals, open.count - proposals)
+        return (
+            proposals, open.count - proposals, prState.questions.values.count(where: \.isQuiet)
+        )
     }
 
     // The item and every other card that holds the same held change, unanswered, out of date ones
@@ -130,6 +139,26 @@ package enum ProposalRules {
         open(prState).compactMap { id, question -> NodeID? in
             if case .change(let change) = question.ask, change.commit == commit { id } else { nil }
         }
+    }
+
+    // The items whose conversations the threads show answered by the user since the round read them
+    // (ThreadNeed). A reply that an earlier Apply may have posted (Question.sentFrom) looks like
+    // the user's, so that item is never one of them.
+    package static func answered(
+        _ threads: [PRThread], _ questions: [NodeID: Question], viewer: String?,
+        posted: [PostedComment]
+    ) -> Set<NodeID> {
+        guard let viewer else { return [] }
+        let ours = Set(posted.map(\.id))
+        return Set(
+            threads.compactMap { thread in
+                guard let question = questions[thread.id], question.sentFrom == nil,
+                    ThreadNeed.of(
+                        thread, viewer: viewer, posted: ours, since: question.seenUntil)
+                        == .answered
+                else { return nil }
+                return thread.id
+            })
     }
 
     // The unanswered questions that aren't out of date, in card order.

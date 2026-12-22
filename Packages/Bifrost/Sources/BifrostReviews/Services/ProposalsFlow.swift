@@ -47,9 +47,12 @@ package struct ProposalsLinks {
     package var board: @MainActor () -> BoardFacts
     // HeldChanges.patch in the PR's clone.
     package var patch: @MainActor (HeldChange) async -> PatchRead
-    // ReviewRounds.resolvedThreads: the threads the last poll shows resolved, whose cards only keep
+    // ReviewRounds.resolvedThreads: the threads that are resolved on GitHub, whose cards only keep
     // Apply and I'll handle it. None by default.
     package var resolved: @MainActor () -> Set<NodeID>
+    // ReviewRounds.answeredThreads: the threads the user has answered on GitHub since their round.
+    // None by default.
+    package var answered: @MainActor () -> Set<NodeID>
     // A line for the Event log, for an Apply on a card whose proposal has gone. The rounds log
     // the Applies they refuse themselves. Nothing by default.
     package var eventLine: @MainActor (String) -> Void
@@ -66,6 +69,7 @@ package struct ProposalsLinks {
         board: @escaping @MainActor () -> BoardFacts,
         patch: @escaping @MainActor (HeldChange) async -> PatchRead,
         resolved: @escaping @MainActor () -> Set<NodeID> = { [] },
+        answered: @escaping @MainActor () -> Set<NodeID> = { [] },
         eventLine: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.apply = apply
@@ -79,6 +83,7 @@ package struct ProposalsLinks {
         self.board = board
         self.patch = patch
         self.resolved = resolved
+        self.answered = answered
         self.eventLine = eventLine
     }
 }
@@ -123,8 +128,8 @@ package final class ProposalsFlow {
 
     // MARK: - The cards
 
-    // The CI card first, then the comment cards, oldest first: each unanswered question of the
-    // store, a card waiting on its round, and a card whose Apply went. Reviews that's off has
+    // The CI card first, then the comment cards, oldest first: each unanswered or quiet question of
+    // the store, a card waiting on its round, and a card whose Apply went. Reviews that's off has
     // none.
     package var cards: [ProposalCard] {
         guard store.isOpen else { return [] }
@@ -142,11 +147,11 @@ package final class ProposalsFlow {
         let board = links.board()
         let lacksScope = links.lacksWorkflowScope()
         let applying = applyingItems.union(links.applying())
-        let resolved = links.resolved()
+        let (resolved, answered) = (links.resolved(), links.answered())
         var items: [(at: Date, id: String, card: ProposalCard)] = []
         for (id, question) in prState.questions {
             let mark = marks[.item(id)]
-            if question.answer == nil {
+            if question.answer == nil || question.isQuiet {
                 var card = ProposalCards.card(
                     id, question, board: board, lacksWorkflowScope: lacksScope)
                 if case .change(let held) = question.ask {
@@ -165,6 +170,8 @@ package final class ProposalsFlow {
                 card.busy = busy.contains(.item(id))
                 card.takesAnswer = ProposalRules.takesAnswer(id, in: prState, applying: applying)
                 card.resolved = resolved.contains(id)
+                if card.note == nil, answered.contains(id) { card.note = ProposalTexts.youReplied }
+                if card.note == card.phase.text { card.note = nil }
                 items.append((question.at, id.text, card))
             } else if let mark, mark.phase == .reworking || mark.phase == .working {
                 items.append((question.at, id.text, mark.card))
@@ -197,12 +204,13 @@ package final class ProposalsFlow {
     }
 
     // The items Apply all applies, in card order: what's ready as it is (ProposalRules.applicable)
-    // and whose card has Apply on now, so a busy card stays out.
+    // and whose card has Apply on now, so a busy card stays out, and so does one the user has
+    // answered on GitHub.
     package var applyAllItems: [NodeID] {
         let ready = Set(cards.filter { $0.actions.contains(.apply) }.compactMap(\.id.item))
         guard !ready.isEmpty, let prState = store.state.prs[pr] else { return [] }
         return ProposalRules.applicable(prState, canEdit: links.board().canEdit)
-            .filter(ready.contains)
+            .filter(ready.subtracting(links.answered()).contains)
     }
 
     // The cards Apply all covers, which "Apply all <n>" counts: each card of applyAllItems, and
@@ -366,9 +374,11 @@ package final class ProposalsFlow {
     }
 
     // I'll handle it: the item is the user's now, or the failed CI on this head is, and the card
-    // goes.
+    // goes. Clear on a quiet card does the same.
     package func handleMyself(_ id: CardID) async {
-        guard !busy.contains(id), card(id)?.actions.contains(.handleMyself) == true else { return }
+        guard !busy.contains(id), let actions = card(id)?.actions,
+            actions.contains(.handleMyself) || actions.contains(.clear)
+        else { return }
         busy.insert(id)
         defer { busy.remove(id) }
         let handled: Bool
@@ -380,6 +390,17 @@ package final class ProposalsFlow {
         guard handled else { return }
         asking.remove(id)
         typed[id] = nil
+        marks[id] = nil
+    }
+
+    // Bring back on a quiet card: the proposal counts again although its conversation is resolved,
+    // and only its own Apply sends it.
+    package func bringBack(_ id: CardID) async {
+        guard let item = id.item, card(id)?.actions.contains(.bringBack) == true else { return }
+        await store.update { [pr] state in
+            guard state.prs[pr]?.questions[item]?.isQuiet == true else { return }
+            state.prs[pr]?.questions[item]?.thread = .broughtBack
+        }
         marks[id] = nil
     }
 
@@ -470,14 +491,22 @@ package final class ProposalsFlow {
     private func settle(_ card: ProposalCard, _ question: Question, _ end: ApplyEnd) {
         let phase: CardPhase
         switch end {
-        case .done(let pushed):
+        case .done(let pushed, let unanswered):
+            let isUnanswered = card.id.item.map(unanswered.contains) ?? false
             switch question.ask {
             case .change(let held):
                 let commit = pushed ?? held.commit
                 phase = .done(
                     card.id == .item(CIHold.item)
-                        ? ProposalTexts.pushedFix(commit) : ProposalTexts.pushed(commit))
-            case .ticket(let edit): phase = .done(ProposalTexts.updated(edit.key))
+                        ? ProposalTexts.pushedFix(commit)
+                        : isUnanswered
+                            ? ProposalTexts.pushedUnanswered(commit)
+                            : ProposalTexts.pushed(commit))
+            case .ticket(let edit):
+                phase = .done(
+                    isUnanswered
+                        ? ProposalTexts.updatedUnanswered(edit.key)
+                        : ProposalTexts.updated(edit.key))
             case .reply, .question, .choices: phase = .done(ProposalTexts.replied)
             }
         case .noWorkflowScope:

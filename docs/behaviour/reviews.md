@@ -1128,7 +1128,8 @@ a held reply and a set of choices each count as a proposal (`Ask.isProposal`, co
 the question about failed CI while the row shows it. A proposal that's gone out of date still
 counts, since it waits for Redo it, but a held CI fix that's out of date doesn't, as nothing waits
 on it (see the notes below), and one you've already sent back, with notes, a pick or an answer,
-drops off the row while its round works on it. The text only names the kinds that are there, and the
+drops off the row while its round works on it. So does a quiet one, whose conversation was resolved
+on GitHub (see "Finished on GitHub"). The text only names the kinds that are there, and the
 Review button opens the panel of that PR's proposals and questions, just as a click on the row does.
 That's a different action from Review on a To review row, which starts a review round.
 
@@ -1142,9 +1143,10 @@ it's about the PR's current head, which hasn't passed since. Has conflicts and R
 count as needing you, so those rows keep their place in their status group.
 
 The notes are "Copilot: 3 more" for the threads of later Copilot reviews, "2 older comments" for the
-items that wait for Handle now, and "1 unused fix" for a CI fix that Bifrost kept and nobody needs
-any more. An unused fix doesn't hold back the Merge button or make the row need you, and a click on
-the row, or Review in its menu, still opens the panel to read it. While "Handle comments on my PRs
+items that wait for Handle now, "1 unused fix" for a CI fix that Bifrost kept and nobody needs any
+more, and "2 unused proposals" for the quiet ones, with the tip "Their conversations were resolved
+on GitHub." Neither kind holds back the Merge button or makes the row need you, and a click on the
+row, or Review in its menu, still opens the panel to read them. While "Handle comments on my PRs
 automatically" is off, or you haven't yet turned it on and confirmed it in this app, the new work
 waits too, so it counts as older.
 
@@ -1636,6 +1638,11 @@ The mark is saved because the poll only lists the newest 20 conversations and a 
 yet, so without it a quiet proposal would come back as pending. Your own reply is no mark:
 `ThreadNeed` reads that from the conversation itself whenever it matters.
 
+A quiet question leaves the row's count, so it doesn't sort the row, colour it, light the dot or
+hide Merge, and it never notifies. The board isn't asked for a quiet ticket edit's texts. A reopened
+one counts again, with no notification either. Apply all leaves out anything with a mark, as you
+should look at that one by itself.
+
 ### A round step by step
 
 1. **The clone and the trust**, exactly as for a review round.
@@ -1984,6 +1991,22 @@ so Apply all writes one line for the PR rather than one for each card:
 An Apply that Watch GitHub off or a quit cuts off gets no line, since the stop is the reason and its
 kept outbox goes on after the next start (see below). `ApplyEnd.notNow` carries the reason
 (`NotNowReason`), and `ReviewRounds.applyRefusal` finds it before an Apply starts.
+
+Somebody may have finished the conversation since the last poll, so Apply goes by its own fresh read
+of the PR before any git, board edit or write (`ProposalApply.checkNeeded`):
+
+| What GitHub says now | What Apply does |
+| --- | --- |
+| Every conversation it's for is resolved, and you didn't bring it back | Sends nothing, and the card goes quiet with "This conversation is already resolved, so nothing was sent." |
+| Every comment it's for is gone | Sends nothing and says "This comment isn't on GitHub any more, so nothing was sent." |
+| You've replied there since the round read it | The first click sends nothing and says "You've replied here since this was written. Check it's still needed.", unless the card said so already. The next one goes |
+| Only some of a shared change's conversations are resolved | Pushes the change and answers the open ones. The others get no reply, and their cards say "Pushed 4f2a91c. The conversation was already resolved." |
+| Anything else, such as an answer that doesn't say | Goes on, since you clicked |
+
+`RoundWrites` looks once more right before each reply and each resolve, in the same small read that
+checks the PR is still open. A reply that may already have gone is still looked for first, so it's
+found and recorded even in a resolved conversation. The reply of a round follows the same rule: none
+goes into a conversation that's resolved, or that you've answered since the round read it.
 
 For a held change, Bifrost first checks that the held commit is still in the clone, then reads the
 PR (open, and not a fork) and fetches its branch:
@@ -3221,14 +3244,14 @@ you." when a choice or a question is among them, with "1 comment needs you, and 
 for it." and "1 comment needs you." for one. A held CI fix counts as one more, the way Apply all
 counts it, and with both kinds the intro names each, as in "1 comment and 1 CI fix need you.", "2
 comments and 1 CI fix need you." or "1 comment and 2 CI fixes need you.". The CI card, a card whose
-Apply went, an unused CI fix and one whose proposal has gone don't count. When only the question
-about failed CI or a held CI fix is left, the panel keeps the CI intro, "The failed checks on this
-PR require your input before Bifrost can continue.", with only an unused CI fix it says "This CI fix
-wasn't used, so there's nothing you need to do.", and with nothing left it says "Nothing to review
-right now." Apply all, as "Apply all 3", sits at the right of the intro once it covers two cards
-(see "Applying a proposal" for what it does). It counts the cards it would apply, so a held change
-whose oldest card is busy with another click stays out of the count, as it stays out of the Apply.
-The reason of the last failed round shows under the intro.
+Apply went, an unused CI fix, a quiet card and one whose proposal has gone don't count. When only
+the question about failed CI or a held CI fix is left, the panel keeps the CI intro, "The failed
+checks on this PR require your input before Bifrost can continue.", with only an unused CI fix it
+says "This CI fix wasn't used, so there's nothing you need to do.", and with nothing left it says
+"Nothing to review right now." Apply all, as "Apply all 3", sits at the right of the intro once it
+covers two cards (see "Applying a proposal" for what it does). It counts the cards it would apply,
+so a held change whose oldest card is busy with another click stays out of the count, as it stays
+out of the Apply. The reason of the last failed round shows under the intro.
 
 The CI card comes first, then one card for each comment, oldest first. Each card starts with its
 tag ("Workflow change" in amber, "Code change" in green, "Ticket" in the accent colour, "Your call"
@@ -3255,6 +3278,21 @@ the words it takes out struck through in red, and "The reply" holds the reply th
 ticket edit has both. A field of more than 2,000 words a side shows its new text plain. The
 reviewer's comment sits in a fold named after its author, such as "Copilot's comment", which starts
 closed. A click on a fold's title opens or closes it, and the panel keeps that while it's open.
+
+**Resolved on GitHub.** The quiet proposals and questions (see "Finished on GitHub") sit under the
+other cards in a section of their own, "Resolved on GitHub (2)", which starts closed unless nothing
+else is left. Its cards show everything they did before, with their folds closed, but only offer
+Bring back and Clear. Bring back, which only a proposal that Apply can still take has, makes it
+count again, and its own Apply then sends it although the conversation is resolved. Clear is what
+I'll handle it does. A ticket edit says "This ticket edit hasn't been made.", and one you'd already
+answered says "You asked for a change before this was resolved." with your words. A card that goes
+quiet while the panel is open stays where it is with any text you typed, and moves to the section
+the next time you open the panel, so nothing jumps.
+
+A card says when its conversation changed on GitHub: "This conversation is resolved. Apply still
+sends this." once you brought it back, "This conversation was resolved, then reopened. Check this
+still fits." after a reopen, and "You've replied here since this was written. Check it's still
+needed." when yours is the last word there. None of those three is part of Apply all.
 
 A held change, a ticket edit and a held reply each offer Apply and resolve (Apply and push on a held
 CI fix, which has no thread), Ask for changes and I'll handle it, with a line under them that says

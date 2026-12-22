@@ -21,6 +21,10 @@
 //   leaves the card as it was, so the next Apply asks the board again, and that's safe even when
 //   the job wrote before it failed: a field that holds the new text already counts as written,
 //   with no second write (TicketJobArgs.alreadyWritten).
+// - Before any git, board or write, the fresh read has to say that one of the conversations still
+//   needs it. When GitHub says they're resolved or gone, nothing goes and the card goes quiet, and
+//   RoundWrites looks again before each reply. When the user has replied there since the round, the
+//   first Apply only says so (checkNeeded).
 // - The writes go through an applying outbox (Outbox.applying) and RoundWrites, so the rules for
 //   half-done writes hold: a write that may have gone is never sent twice, and a kept outbox goes
 //   on as it is, never planned again. One that stopped with a reason waits for the next Apply of
@@ -36,7 +40,8 @@ import Foundation
 // How the Apply of one item ended, for its card.
 package enum ApplyEnd: Sendable, Equatable {
     // The writes went. pushed: the commit the "Fixed by" reply names, or nil with no push.
-    case done(pushed: CommitID?)
+    // unanswered: the items that got no reply, since their conversations were resolved by then.
+    case done(pushed: CommitID?, unanswered: Set<NodeID> = [])
     // The PR moved under the change, or its held commit is gone, so it needs redoing.
     case outOfDate
     // The commit of a held CI fix is gone from the clone, so its card went and a poll can start a
@@ -99,6 +104,8 @@ final class ProposalApply {
     // The setting "Sign commits through GitHub" now. The outbox keeps it.
     private let signed: () -> Bool
     private let lacksWorkflowScope: () -> Bool
+    // The items that the last poll shows answered by the user, whose cards say so already.
+    private let answered: (PRKey) -> Set<NodeID>
     // Read the gh login's scopes again, for a workflow change while they lack the workflow scope.
     private let readScopes: () async -> Void
     // A line for the user in the Event log.
@@ -109,13 +116,17 @@ final class ProposalApply {
     // of them it waits for.
     private var unread: [PRKey: Int] = [:]
     private static let unreadTries = 5
+    // The items whose card said that the user has replied there since the round, so the next Apply
+    // goes. A restart says it once more, which costs a click and never a write.
+    private var told: Set<NodeID> = []
 
     init(
         store: ReviewsStore, github: GitHubClient, repos: RepoStore, writes: RoundWrites,
         board: @escaping () -> (any TicketBoard)?, viewer: @escaping () -> String?,
         now: @escaping () -> Date, signed: @escaping () -> Bool,
         lacksWorkflowScope: @escaping () -> Bool, readScopes: @escaping () async -> Void,
-        eventLine: @escaping (String) -> Void, changed: @escaping () -> Void
+        answered: @escaping (PRKey) -> Set<NodeID>, eventLine: @escaping (String) -> Void,
+        changed: @escaping () -> Void
     ) {
         self.store = store
         self.github = github
@@ -127,6 +138,7 @@ final class ProposalApply {
         self.signed = signed
         self.lacksWorkflowScope = lacksWorkflowScope
         self.readScopes = readScopes
+        self.answered = answered
         self.eventLine = eventLine
         self.changed = changed
     }
@@ -221,6 +233,8 @@ final class ProposalApply {
             case .unread: throw .end(.failed(ProposalTexts.couldntReadChange))
             }
             let full = try await read(pr)
+            try await checkNeeded(
+                ProposalRules.sharing(held.commit, in: store.state.prs[pr] ?? PRState()), full, pr)
             let placed = try await place(held, full: full, pr: pr)
             change = placed.change
             if held.owner == CIHold.item {
@@ -254,6 +268,7 @@ final class ProposalApply {
         let outbox: Outbox
         do throws(Stop) {
             let full = try await read(pr)
+            try await checkNeeded([item], full, pr)
             let prState = store.state.prs[pr] ?? PRState()
             guard let question = prState.questions[item], question.answer == nil,
                 !question.outOfDate, question.ask == .reply(text)
@@ -290,6 +305,7 @@ final class ProposalApply {
         do throws(Stop) {
             full = try await read(pr)
             try check(full)
+            try await checkNeeded([item], full, pr)
         } catch {
             if Task.isCancelled { return .notNow(.notReady) }
             if case .end(let end) = error { return end }
@@ -508,6 +524,32 @@ final class ProposalApply {
         return full
     }
 
+    // Whether the items still need the Apply, by the fresh read. With each conversation resolved or
+    // gone, nothing goes and their cards say why, and the resolved ones go quiet. A cut read can
+    // miss a comment, so it never says one is gone; RoundWrites refuses it before any write. When
+    // the user has replied since the round read the conversation, the card says so first and the
+    // next click goes. A reply an earlier Apply may have posted isn't the user's
+    // (Question.sentFrom).
+    private func checkNeeded(_ items: [NodeID], _ full: FullPR, _ pr: PRKey) async throws(Stop) {
+        await store.update { $0.prs[pr]?.hear(full.prThreads) }
+        let questions = store.state.prs[pr]?.questions ?? [:]
+        if !full.truncated,
+            let reason = OutboxRules.finished(items, full: full, questions: questions)
+        {
+            changed()
+            throw .end(.failed(reason.message(for: .request)))
+        }
+        let said = Set(items).intersection(
+            ProposalRules.answered(
+                full.prThreads, questions, viewer: viewer(), posted: store.state.posted))
+        let new = said.subtracting(answered(pr)).subtracting(told)
+        guard new.isEmpty else {
+            told.formUnion(new)
+            throw .end(.failed(ProposalTexts.youReplied))
+        }
+        told.subtract(said)
+    }
+
     // The checks RoundWrites makes on its fresh read before the writes, for a ticket edit, whose
     // board write comes before them: the user's PR, a read that isn't cut short, so a reply that
     // went can't hide, and no draft review of the user, which the reply would go into.
@@ -645,7 +687,9 @@ final class ProposalApply {
             await store.update { $0.prs[pr]?.lastError = nil }
         }
         changed()
-        return .ended(.done(pushed: OutboxRules.fixCommit(final)))
+        return .ended(
+            .done(
+                pushed: OutboxRules.fixCommit(final), unanswered: OutboxRules.unanswered(final)))
     }
 
     // A workflow change that the gh login can't push: the card says so while the panel is open,

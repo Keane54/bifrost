@@ -166,6 +166,39 @@ package enum ProposalTexts {
 
     package static let replied = "Replied and resolved the thread."
 
+    // An Apply whose conversation was resolved on GitHub once its change or ticket edit was there,
+    // so it needed no reply.
+    package static func pushedUnanswered(_ commit: CommitID) -> String {
+        "Pushed \(commit.short). " + alreadyResolved
+    }
+
+    package static func updatedUnanswered(_ key: String) -> String {
+        "Updated \(key). " + alreadyResolved
+    }
+
+    private static let alreadyResolved = "The conversation was already resolved."
+
+    // MARK: - A conversation finished on GitHub
+
+    // The section of the quiet cards, and its buttons.
+    package static func resolvedSection(_ count: Int) -> String { "Resolved on GitHub (\(count))" }
+    package static let bringBack = "Bring back"
+    package static let clear = "Clear"
+
+    package static func askedBefore(_ answer: String) -> String {
+        "You asked for a change before this was resolved. You said: \(answer)"
+    }
+
+    package static let ticketNotEdited = "This ticket edit hasn't been made."
+    package static let broughtBack = "This conversation is resolved. Apply still sends this."
+    package static let reopened =
+        "This conversation was resolved, then reopened. Check this still fits."
+
+    // The card of a conversation the user has answered on GitHub since the round, and the first
+    // Apply on it, which sends nothing. The next one goes.
+    package static let youReplied =
+        "You've replied here since this was written. Check it's still needed."
+
     // MARK: - Why a card can't apply
 
     package static let outOfDate =

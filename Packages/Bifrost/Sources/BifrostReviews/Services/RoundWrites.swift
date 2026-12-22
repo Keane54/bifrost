@@ -317,8 +317,15 @@ package final class RoundWrites {
         try await HeadQueries.read(pr, client: github)
     }
 
-    fileprivate func lifecycle(_ pr: PRKey) async throws(GitHubError) -> PRLifecycle {
-        try await RequestQueries.state(pr, client: github)
+    fileprivate func state(_ pr: PRKey, thread: NodeID?) async throws(GitHubError)
+        -> (pr: PRLifecycle, resolved: Bool?)
+    {
+        try await RequestQueries.state(pr, thread: thread, client: github)
+    }
+
+    // The questions of the PR take what a read of this run says about their conversations.
+    fileprivate func hear(_ threads: [PRThread], of pr: PRKey) async {
+        await store.update { $0.prs[pr]?.hear(threads) }
     }
 
     fileprivate func write(_ write: GitHubWrite) async throws(GitHubError) -> Data {
@@ -488,6 +495,7 @@ private final class OutboxSend {
             let read = try await freshRead()
             full = read
             target = PushTarget(read)
+            try await checkNeeded(read)
         }
         while let index = OutboxRules.next(outbox) {
             if Task.isCancelled { throw .halted }
@@ -507,6 +515,23 @@ private final class OutboxSend {
                 try await rerequest(index, full: try await whole(&full))
             }
         }
+    }
+
+    // An Apply that hasn't sent anything ends here when nothing it was for is left on GitHub
+    // (OutboxRules.finished). Once something of it may be there, it goes on, so that's looked for
+    // and recorded, and each reply checks its own conversation. A ticket edit is on its board
+    // before its outbox is made, so it always goes on.
+    private func checkNeeded(_ full: FullPR) async throws(WriteStop) {
+        let began = outbox.posts.contains { post in
+            if case .commit = post.write { false } else { post.state != .todo }
+        }
+        guard outbox.applying, !began, !outbox.seen.keys.contains(where: isTicket),
+            let reason = OutboxRules.finished(
+                outbox.seen.keys, full: full,
+                questions: parts.storeState.prs[pr]?.questions ?? [:])
+        else { return }
+        await parts.hear(full.prThreads, of: pr)
+        throw .drop(reason)
     }
 
     // The whole read of the PR of this run: the one that the run made, or else a fresh one.
@@ -625,10 +650,21 @@ private final class OutboxSend {
             setComment(index, found.id)
             return try await mark(index, .done)
         }
+        switch need(of: item, thread) {
+        case .resolved: return try await leaveOut(index, thread)
+        // The user has answered it, so the thread stays as they left it. An Apply is a click that
+        // saw that (ProposalApply), so it goes.
+        case .answered where !outbox.applying: return try await mark(index, .dropped)
+        case .answered, .open, .unknown: break
+        }
         guard let body = OutboxRules.body(of: outbox.posts[index], in: outbox) else {
             return try await mark(index, .dropped)
         }
-        try await beforeWrite(index)
+        guard try await beforeWrite(index, in: item) else {
+            var resolved = thread
+            resolved.resolved = true
+            return try await leaveOut(index, resolved)
+        }
         let node = try await send(.replyToThread(thread: item, body: body), index)
         // The reply went into a draft review of the user. It stays sending, so the next run looks
         // for it on GitHub after the user sends or deletes the draft.
@@ -654,7 +690,8 @@ private final class OutboxSend {
         if OutboxRules.answeredAfter(thread, seen: outbox.seen[item], viewer: viewer) {
             return try await mark(index, .dropped)
         }
-        try await beforeWrite(index)
+        // Somebody resolved it since the read, so there's nothing left to do.
+        guard try await beforeWrite(index, in: item) else { return try await mark(index, .done) }
         let node = try await send(.resolveThread(item), index)
         guard node["isResolved"] == .bool(true) else { throw .keep(stopped(.badAnswer)) }
         try await mark(index, .done)
@@ -708,6 +745,36 @@ private final class OutboxSend {
     }
 
     // MARK: - The steps
+
+    // What the thread needs now, from when the round read it. One the user brought back to use
+    // although it's resolved counts as open.
+    private func need(of item: NodeID, _ thread: PRThread) -> ThreadNeed {
+        let need = ThreadNeed.of(
+            thread, viewer: viewer, posted: Set(parts.storeState.posted.map(\.id)),
+            since: outbox.seen[item])
+        return need == .resolved && isBroughtBack(item) ? .open : need
+    }
+
+    private func isBroughtBack(_ item: NodeID) -> Bool {
+        parts.storeState.prs[pr]?.questions[item]?.thread == .broughtBack
+    }
+
+    private func isTicket(_ item: NodeID) -> Bool {
+        guard case .ticket? = parts.storeState.prs[pr]?.questions[item]?.ask else { return false }
+        return true
+    }
+
+    // No reply goes into a resolved thread. When what the reply would have said is there already,
+    // the pushed fix or the ticket edit, nothing is left to do for the item. Otherwise the item
+    // isn't answered: a round holds it, and an Apply ends and its card goes quiet.
+    private func leaveOut(_ index: Int, _ thread: PRThread) async throws(WriteStop) {
+        let isThere =
+            OutboxRules.needsPush(outbox.posts[index]) || (outbox.applying && isTicket(thread.id))
+        if isThere { return try await mark(index, .done) }
+        try await mark(index, .dropped)
+        await parts.hear([thread], of: pr)
+        if outbox.applying { throw .drop(.alreadyResolved) }
+    }
 
     // The comment of the viewer on GitHub that holds the write at the index, when a quit or an
     // unknown answer cut it off: its text now or, from an earlier version, before the AI credit
@@ -771,28 +838,38 @@ private final class OutboxSend {
     }
 
     // Wait between two writes, check that the PR is still open (a fresh read just checked it),
-    // then save the write as sending. GitHub can have the write from this point.
-    private func beforeWrite(_ index: Int) async throws(WriteStop) {
+    // then save the write as sending. GitHub can have the write from this point. thread: the
+    // conversation the write goes into, which the same read asks about. The result is false, with
+    // nothing saved, when it's resolved by now and the user didn't bring it back.
+    @discardableResult
+    private func beforeWrite(_ index: Int, in thread: NodeID? = nil) async throws(WriteStop)
+        -> Bool
+    {
         if wrote { try await parts.pause() }
         if Task.isCancelled { throw .halted }
-        if !readFresh { try await checkOpen() }
+        if !readFresh, try await checkOpen(thread) == true, thread.map(isBroughtBack) == false {
+            return false
+        }
         readFresh = false
         wrote = true
         try await mark(index, .sending)
+        return true
     }
 
-    // A merged or closed PR stops the writes, and its outbox goes.
-    private func checkOpen() async throws(WriteStop) {
-        let state: PRLifecycle
+    // A merged or closed PR stops the writes, and its outbox goes. The result is whether the
+    // conversation is resolved, nil when GitHub doesn't say.
+    private func checkOpen(_ thread: NodeID?) async throws(WriteStop) -> Bool? {
+        let state: (pr: PRLifecycle, resolved: Bool?)
         do throws(GitHubError) {
-            state = try await parts.lifecycle(pr)
+            state = try await parts.state(pr, thread: thread)
         } catch {
             if Task.isCancelled { throw .halted }
             parts.event("Reviews: Bifrost couldn't read \(pr.text). \(error.message)")
             throw stop(error)
         }
         if Task.isCancelled { throw .halted }
-        guard state == .open else { throw .drop(.prClosed) }
+        guard state.pr == .open else { throw .drop(.prClosed) }
+        return state.resolved
     }
 
     // Send one GitHub write, and give the object of its answer. A refusal (the write did not

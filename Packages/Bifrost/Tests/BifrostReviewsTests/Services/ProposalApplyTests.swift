@@ -556,6 +556,115 @@ struct ProposalApplyTests {
         await f.end()
     }
 
+    // Another session resolved the conversation after the last poll. Nothing is pushed or sent for
+    // a change, a reply or a ticket edit, the board isn't asked, and the card is kept, quiet.
+    @Test func aConversationResolvedSinceThePollGetsNothing() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2", "PRRT_3"])
+        let board = f.board()
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads(
+                ["PRRT_1", "PRRT_2", "PRRT_3"].map { WritesData.thread($0, resolved: true) }))
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        try await f.ask("PRRT_2", .reply("It stays."))
+        try await f.ask("PRRT_3", .ticket(ApplyFixture.ticket))
+        for id in ["PRRT_1", "PRRT_2", "PRRT_3"] {
+            let end = try await f.apply([id])[try ReviewData.node(id)]
+            #expect(end == .failed("This conversation is already resolved, so nothing was sent."))
+            #expect(try f.question(id)?.thread == .resolved)
+        }
+        #expect(f.written.isEmpty && f.git.pushes.isEmpty && board.calls.isEmpty)
+        #expect(try await f.branch() == f.repo.head)
+        #expect(f.state?.outbox == nil && f.state?.handled.isEmpty == true)
+        await f.end()
+    }
+
+    // The comment was deleted on GitHub, so there's nothing to answer and nothing goes.
+    @Test func aCommentThatIsGoneGetsNothing() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_9"])
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let end = try await f.apply(["PRRT_1"])[try ReviewData.node("PRRT_1")]
+        #expect(end == .failed("This comment isn't on GitHub any more, so nothing was sent."))
+        #expect(f.written.isEmpty && f.git.pushes.isEmpty)
+        #expect(try f.question("PRRT_1")?.thread == nil && f.question("PRRT_1") != nil)
+        await f.end()
+    }
+
+    // One of the two conversations of a shared change is resolved: the change goes, only the open
+    // one gets its reply, and both proposals are done.
+    @Test func aSharedChangeAnswersOnlyTheOpenConversation() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([
+                WritesData.thread("PRRT_1", resolved: true), WritesData.thread("PRRT_2"),
+            ]))
+        f.github.answers["resolveReviewThread"] = .success(WritesData.resolved("PRRT_2"))
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held), minutes: -30)
+        try await f.ask("PRRT_2", .change(held), minutes: -20)
+        let (one, two) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let end = ApplyEnd.done(pushed: held.commit, unanswered: [one])
+        #expect(try await f.apply(["PRRT_2"]) == [one: end, two: end])
+        #expect(
+            f.written == [
+                .replyToThread(thread: two, body: "Fixed by \(held.commit.short)"),
+                .resolveThread(two),
+            ])
+        #expect(try await f.branch() == held.commit)
+        let state = try #require(f.state)
+        #expect(state.questions.isEmpty && state.handled[one] != nil && state.handled[two] != nil)
+        await f.end()
+    }
+
+    // Somebody resolves the conversation while the push runs: the change is there, and no reply
+    // goes into a finished conversation.
+    @Test func aConversationResolvedDuringThePushGetsNoReply() async throws {
+        let f = try await ApplyFixture()
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(resolved: true))
+        let held = try await f.held("PRRT_1", ["b.txt": ApplyFixture.lineFive])
+        try await f.ask("PRRT_1", .change(held))
+        let item = try ReviewData.node("PRRT_1")
+        #expect(
+            try await f.apply(["PRRT_1"])
+                == [item: .done(pushed: held.commit, unanswered: [item])])
+        #expect(f.written.isEmpty && f.state?.questions.isEmpty == true)
+        #expect(try await f.branch() == held.commit)
+        await f.end()
+    }
+
+    // The user answered on GitHub after the round read the conversation. The first Apply says so
+    // and sends nothing, and the next one is their choice, so it goes.
+    @Test func anAnswerOfTheUsersOwnStopsTheFirstApplyOnly() async throws {
+        let f = try await ApplyFixture()
+        let mine = WritesData.Comment(
+            id: "PRRC_M", login: WritesData.viewer, body: "Leave it.", at: Rows.at(-60))
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", replies: [mine])]))
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let item = try ReviewData.node("PRRT_1")
+        #expect(try await f.apply(["PRRT_1"]) == [item: .failed(ProposalTexts.youReplied)])
+        #expect(f.written.isEmpty && f.state?.outbox == nil)
+        #expect(try f.question("PRRT_1")?.thread == nil)
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(f.written.count == 2)
+        await f.end()
+    }
+
+    // A proposal the user brought back goes although its conversation is resolved. It's only
+    // resolved on GitHub already, so that isn't sent again.
+    @Test func aProposalBroughtBackIsSentIntoAResolvedConversation() async throws {
+        let f = try await ApplyFixture()
+        f.github.answers[RequestQueries.threadsName] = .success(
+            WritesData.threads([WritesData.thread("PRRT_1", resolved: true)]))
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        await f.store.update { $0.prs[pr]?.questions[item]?.thread = .broughtBack }
+        #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: nil)])
+        #expect(f.written == [.replyToThread(thread: item, body: "It stays.")])
+        await f.end()
+    }
+
     // GitHub may have made the reply: the outbox stays with the reply sending and the reason on
     // the row, and the next poll doesn't send it by itself. The next Apply finds the reply on
     // GitHub, posts nothing again, and resolves.

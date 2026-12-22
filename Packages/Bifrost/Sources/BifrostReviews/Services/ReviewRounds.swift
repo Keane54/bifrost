@@ -85,6 +85,7 @@ package final class ReviewRounds {
         now: now, signed: { [weak self] in self?.config.signedCommits ?? false },
         lacksWorkflowScope: { [weak self] in self?.lacksWorkflowScope() ?? false },
         readScopes: { [weak self] in await self?.readScopes() },
+        answered: { [weak self] in self?.answeredThreads($0) ?? [] },
         eventLine: { [weak self] in self?.eventLine($0) },
         changed: { [weak self] in self?.changed() })
     // The queue runs the round of each job (run).

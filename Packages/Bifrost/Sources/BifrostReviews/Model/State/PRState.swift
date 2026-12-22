@@ -411,6 +411,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // comment has no conversation, so it never gets one.
     package mutating func hear(_ threads: [PRThread]) {
         for thread in threads { questions[thread.id]?.hear(resolved: thread.resolved) }
+        dropStaleScopeReason()
     }
 
     // A round spends the rework click (reworkOnly) only when it took every item the user has
@@ -433,11 +434,11 @@ package struct PRState: Sendable, Equatable, StoredValue {
 
     // The workflow-scope reason of a refused Apply only means something while a pending card
     // holds a workflow change that Apply could still push, so it goes once none does: after I'll
-    // handle it, or once the card has gone out of date.
+    // handle it, or once the card has gone out of date or quiet.
     package mutating func dropStaleScopeReason() {
         guard lastError == ProposalTexts.noWorkflowScope else { return }
         let pending = questions.values.contains { question in
-            guard question.answer == nil, !question.outOfDate,
+            guard question.answer == nil, !question.outOfDate, !question.isQuiet,
                 case .change(let held) = question.ask
             else { return false }
             return held.touchesWorkflow

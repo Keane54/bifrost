@@ -118,26 +118,44 @@ package enum RequestQueries {
         }
         """
 
-    private static func stateQuery(_ pr: PRKey) -> GitHubQuery {
-        GitHubQuery(
-            name: stateName, text: stateText,
-            variables: [
-                "owner": .string(pr.repo.owner), "repo": .string(pr.repo.name),
-                "number": .int(pr.number),
-            ])
+    // The same, with whether the conversation is resolved, before a write that goes into it.
+    static let stateInThreadText = """
+        query RequestState($owner: String!, $repo: String!, $number: Int!, $thread: ID!) {
+          repository(owner: $owner, name: $repo) {
+            pullRequest(number: $number) {
+              state
+            }
+          }
+          node(id: $thread) { ... on PullRequestReviewThread { isResolved } }
+        }
+        """
+
+    private static func stateQuery(_ pr: PRKey, thread: NodeID? = nil) -> GitHubQuery {
+        var variables: [String: GraphQLValue] = [
+            "owner": .string(pr.repo.owner), "repo": .string(pr.repo.name),
+            "number": .int(pr.number),
+        ]
+        variables["thread"] = thread.map { .string($0.text) }
+        return GitHubQuery(
+            name: stateName, text: thread == nil ? stateText : stateInThreadText,
+            variables: variables)
     }
 
-    // The state of the PR on GitHub: open, closed or merged. An answer with no known state is a
-    // bad answer.
-    package static func state(_ pr: PRKey, client: GitHubClient) async throws(GitHubError)
-        -> PRLifecycle
+    // The state of the PR on GitHub: open, closed or merged, and whether the conversation is
+    // resolved, nil when GitHub doesn't say. An answer with no known state is a bad answer.
+    package static func state(_ pr: PRKey, thread: NodeID? = nil, client: GitHubClient)
+        async throws(GitHubError) -> (pr: PRLifecycle, resolved: Bool?)
     {
-        let data = try await client.read(stateQuery(pr))
-        let answer = try? JSONDecoder().decode(JSONValue.self, from: data)
-        let pull = answer?.object?["data"]?.object?["repository"]?.object?["pullRequest"]
+        let read = try await client.read(stateQuery(pr, thread: thread))
+        let answer = try? JSONDecoder().decode(JSONValue.self, from: read)
+        let data = answer?.object?["data"]?.object
+        let pull = data?["repository"]?.object?["pullRequest"]
         guard let text = pull?.object?["state"]?.string, let state = PRLifecycle(rawValue: text)
         else { throw .badAnswer }
-        return state
+        guard case .bool(let resolved)? = data?["node"]?.object?["isResolved"] else {
+            return (state, nil)
+        }
+        return (state, resolved)
     }
 
     // The same read for a PR that the search of the poll does not list (ReviewRounds.dropIfClosed).

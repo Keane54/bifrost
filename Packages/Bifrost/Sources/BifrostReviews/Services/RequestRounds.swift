@@ -275,7 +275,7 @@ extension ReviewRounds {
     // the user's own option for choices, or I'll handle it. Each answer names an open question,
     // a text has from 1 to Question.maxAnswer characters after the trim, and a text only goes
     // to a card that takes an answer now (ProposalRules.takesAnswer), so a round or an Apply
-    // never loses it, and never to one whose thread the last poll shows resolved, which no round
+    // never loses it, and never to one whose thread is resolved (resolvedThreads), which no round
     // would take; else nothing changes and the result is false. An item that the user
     // handles is handled with the time of the question as its reply time, its sentFrom mark
     // waits for its next question (PRState.keptSentFrom), and the held ref of its change goes
@@ -290,9 +290,10 @@ extension ReviewRounds {
         var texts: [NodeID: String] = [:]
         let resolved = resolvedThreads(pr)
         for (id, answer) in answers {
-            guard let question = prState.questions[id], question.answer == nil else {
-                return false
-            }
+            // Clear also takes a quiet question that the user had answered.
+            guard let question = prState.questions[id],
+                question.answer == nil || (question.isQuiet && answer == .handleMyself)
+            else { return false }
             if case .text(let raw) = answer {
                 // A held CI fix only goes back through Ask for changes or Redo it (reworkCI).
                 guard id != CIHold.item else { return false }
@@ -445,11 +446,26 @@ extension ReviewRounds {
         ProposalRules.takesAnswer(item, in: prState, applying: applyItems[pr] ?? [])
     }
 
-    // The threads of the PR that the last poll shows resolved. A thread the poll doesn't list
-    // counts as open. The panel reads it too, so a card on one offers no Ask for changes.
+    // The threads of the PR that are resolved on GitHub: the ones the last poll shows, and the ones
+    // a question remembers, since the poll only lists the newest (Question.thread). The panel reads
+    // it too, so a card on one offers no Ask for changes.
     package func resolvedThreads(_ pr: PRKey) -> Set<NodeID> {
         let polled = answer()?.mine.first { $0.key == pr }
-        return Set(polled?.threads.filter(\.isResolved).map(\.id) ?? [])
+        let marked = (store.state.prs[pr]?.questions ?? [:]).filter {
+            $0.value.thread == .resolved || $0.value.thread == .broughtBack
+        }
+        return Set(polled?.threads.filter(\.isResolved).map(\.id) ?? []).union(marked.keys)
+    }
+
+    // The items of the PR whose conversations the last poll shows the user has answered since their
+    // round (ProposalRules.answered). Their cards say so and stay out of Apply all.
+    package func answeredThreads(_ pr: PRKey) -> Set<NodeID> {
+        guard let answer = answer(), let polled = answer.mine.first(where: { $0.key == pr }) else {
+            return []
+        }
+        return ProposalRules.answered(
+            polled.threads, store.state.prs[pr]?.questions ?? [:], viewer: answer.viewer,
+            posted: store.state.posted)
     }
 
     // Queue one request round of a PR of the user of the last poll that has no round and no
@@ -642,15 +658,15 @@ extension ReviewRounds {
     }
 
     // The ticket proposals of the PR whose texts Bifrost still needs, oldest first: no texts yet,
-    // no failed read, and a field the board can edit now. A field that can't be edited is left
-    // alone, so its card points at Settings, and a later read takes it once it's set up.
+    // no failed read, not quiet, and a field the board can edit now. A field that can't be edited
+    // is left alone, so its card points at Settings, and a later read takes it once it's set up.
     static func ticketsToPrepare(_ prState: PRState?, board: any TicketBoard)
         -> [(id: NodeID, edit: TicketEdit)]
     {
         var waiting: [(id: NodeID, edit: TicketEdit, at: Date)] = []
         for (id, question) in prState?.questions ?? [:] {
             guard case .ticket(let edit) = question.ask, edit.texts == nil, !edit.prepareFailed,
-                board.canEdit(edit.field)
+                !question.isQuiet, board.canEdit(edit.field)
             else { continue }
             waiting.append((id, edit, question.at))
         }

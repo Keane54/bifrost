@@ -89,6 +89,10 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case ownPending
     // Request rounds: a reply went into a draft review of the user.
     case replyPending
+    // Apply: every conversation it was for is resolved on GitHub, or every comment is gone from
+    // there, so nothing was sent.
+    case alreadyResolved
+    case commentGone
     // Rounds on a PR of the user: the session of the PR was not ready for PRSessions.busyWait.
     // It worked, it showed a box that a person can answer, or a list still showed it as active.
     // The round did not start, and Bifrost did not stop the session.
@@ -260,6 +264,10 @@ package enum RoundFailure: Error, Sendable, Equatable {
         case .replyPending:
             "A reply went into your draft review on GitHub. Submit or delete the draft, then "
                 + "choose Try again."
+        case .alreadyResolved:
+            "This conversation is already resolved, so nothing was sent."
+        case .commentGone:
+            "This comment isn't on GitHub any more, so nothing was sent."
         case .sessionBusy:
             "Claude's session for this pull request was busy, so Bifrost didn't start the round. "
                 + "Choose Try again when it's finished."

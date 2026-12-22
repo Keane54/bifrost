@@ -125,6 +125,42 @@ package enum OutboxRules {
         ]
     }
 
+    // Why an Apply of the items has nothing left to do on GitHub: the fresh read says that each of
+    // their conversations is resolved, or that each comment is gone. nil while one of them still
+    // needs it, and for one the user brought back (ThreadMark). A read that doesn't say whether a
+    // conversation is resolved isn't a reason to stop, since the user clicked. full must not be
+    // cut.
+    package static func finished(
+        _ items: some Collection<NodeID>, full: FullPR, questions: [NodeID: Question]
+    ) -> RoundFailure? {
+        var isGone = true
+        for item in items {
+            if item == CIHold.item { return nil }
+            if let thread = full.threads.first(where: { $0.thread.id == item })?.thread {
+                guard thread.resolved == true, questions[item]?.thread != .broughtBack else {
+                    return nil
+                }
+                isGone = false
+            } else if full.request(of: item) != nil {
+                return nil
+            }
+        }
+        if items.isEmpty { return nil }
+        return isGone ? .commentGone : .alreadyResolved
+    }
+
+    // The items whose reply was left out of an applying outbox that ended, since their
+    // conversations were resolved by then (RoundWrites): the reply is done and has no comment.
+    package static func unanswered(_ outbox: Outbox) -> Set<NodeID> {
+        Set(
+            outbox.posts.compactMap { post in
+                guard post.state == .done, case .reply(let item, _, _, nil) = post.write else {
+                    return nil
+                }
+                return item
+            })
+    }
+
     // The items of an applying outbox whose proposal went: its reply or PR comment is done, or,
     // for an item the fresh read didn't have, the push is done or there's no push. Applying one
     // of these again would post a second time, or push a change that's on the branch already.

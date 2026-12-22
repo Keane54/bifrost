@@ -44,6 +44,7 @@ private final class ProposalsFixture {
     var ci: OpenCIQuestion?
     var running: Set<NodeID> = []
     var resolved: Set<NodeID> = []
+    var answered: Set<NodeID> = []
     var lacksScope = false
     var board = BoardFacts(name: "Board-A") { _ in true }
     // The patch the clone gives for each held commit, and the commits it was asked for.
@@ -146,7 +147,8 @@ private final class ProposalsFixture {
                 patchReads.append(held.commit)
                 return patches[held.commit] ?? .missing
             },
-            resolved: { [self] in resolved }, eventLine: { [self] in lines.append($0) })
+            resolved: { [self] in resolved }, answered: { [self] in answered },
+            eventLine: { [self] in lines.append($0) })
         return ProposalsFlow(pr: pr, store: store, links: links)
     }
 
@@ -987,6 +989,70 @@ extension ProposalsFlowTests {
         #expect(flow.card(id)?.actions == [.apply, .handleMyself])
         flow.askForChanges(id)
         #expect(flow.asking.isEmpty)
+        await f.end()
+    }
+
+    // A quiet card keeps its body, waits for nothing and offers Bring back and Clear. Brought back,
+    // it has its own Apply again but stays out of Apply all, and Clear is I'll handle it.
+    @Test func aQuietCardComesBackOrGoes() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.reply("No."), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("Yes."), minutes: 50)),
+            ("PRRT_3", Sample.question(.reply("Maybe."), minutes: 40)),
+        ])
+        let pr = f.pr
+        let one = try ReviewData.node("PRRT_1")
+        await f.store.update { $0.prs[pr]?.questions[one]?.thread = .resolved }
+        let flow = f.flow()
+        #expect(flow.cards.count == 3 && flow.card(.item(one))?.actions == [.bringBack, .clear])
+        #expect(
+            ProposalCards.intro(flow.cards)
+                == ProposalTexts.intro(comments: 2, allProposals: true))
+        #expect(flow.applyAllCount == 2)
+        await flow.bringBack(.item(one))
+        #expect(try f.question("PRRT_1")?.thread == .broughtBack)
+        f.resolved = [one]
+        #expect(flow.card(.item(one))?.actions == [.apply, .handleMyself])
+        #expect(flow.card(.item(one))?.note == ProposalTexts.broughtBack)
+        #expect(!flow.applyAllItems.contains(one))
+        await f.store.update { $0.prs[pr]?.questions[one]?.thread = .resolved }
+        await flow.handleMyself(.item(one))
+        #expect(f.answers == [[one: .handleMyself]])
+        await f.end()
+    }
+
+    // A question the user had answered shows again once its conversation is resolved, with their
+    // words and only Clear, since no round will take the answer.
+    @Test func anAnsweredQuestionThatWentQuietKeepsItsWords() async throws {
+        let f = try await ProposalsFixture()
+        var question = Sample.question(.reply("No."), minutes: 60)
+        question.answer = "Make it shorter."
+        try await f.ask([("PRRT_1", question)])
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        let flow = f.flow()
+        #expect(flow.cards.isEmpty)
+        await f.store.update { $0.prs[pr]?.questions[item]?.thread = .resolved }
+        let card = try #require(flow.card(.item(item)))
+        #expect(card.note == ProposalTexts.askedBefore("Make it shorter."))
+        #expect(card.actions == [.clear])
+        await f.end()
+    }
+
+    // The user's own reply on GitHub shows on the card and leaves it out of Apply all.
+    @Test func aCardYouAnsweredOnGitHubSaysSo() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.reply("No."), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("Yes."), minutes: 50)),
+        ])
+        let one = try ReviewData.node("PRRT_1")
+        let flow = f.flow()
+        #expect(flow.showsApplyAll)
+        f.answered = [one]
+        #expect(flow.card(.item(one))?.note == ProposalTexts.youReplied)
+        #expect(flow.card(.item(one))?.actions.contains(.apply) == true)
+        #expect(!flow.showsApplyAll && !flow.applyAllItems.contains(one))
         await f.end()
     }
 
