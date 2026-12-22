@@ -10,6 +10,7 @@
     "includes": [
       "**/*.ts",
       "**/*.tsx",
+      "!framework/src/blocks/generated",
       "!framework/src/client/generated",
       "!framework/src/testing/generated",
       "!framework/test/fixtures/generated",

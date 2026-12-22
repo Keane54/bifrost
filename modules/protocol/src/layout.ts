@@ -30,16 +30,33 @@ export const comment = (lines: readonly string[], indent: string): string[] =>
 
 // The doc lines as a TypeScript doc comment at indent, on one line when they fit. Only this kind
 // reaches a package's .d.ts, and so an editor's hover and the SDK's reference. The checker keeps
-// anything that would end the comment, or read as one of its tags, out of a spec's docs.
+// anything that would end the comment, or read as one of its tags, out of a spec's docs. An empty
+// line starts a new paragraph.
 export function docComment(lines: readonly string[], indent: string): string[] {
-  const [first, ...more] = reflow(lines, lineMost - indent.length - 7)
+  const [first, ...more] = paragraphs(lines).flatMap(each =>
+    reflow(each, lineMost - indent.length - 7),
+  )
   if (first === undefined) return []
   if (more.length === 0) return [`${indent}/** ${first} */`]
+  const wrapped = paragraphs(lines).flatMap((each, place) => [
+    ...(place === 0 ? [] : ['']),
+    ...reflow(each, lineMost - indent.length - 3),
+  ])
   return [
     `${indent}/**`,
-    ...reflow(lines, lineMost - indent.length - 3).map(line => `${indent} * ${line}`),
+    ...wrapped.map(line => (line === '' ? `${indent} *` : `${indent} * ${line}`)),
     `${indent} */`,
   ]
+}
+
+// The lines between each empty one, with none for a run of empty ones.
+function paragraphs(lines: readonly string[]): string[][] {
+  const found: string[][] = [[]]
+  for (const line of lines) {
+    if (line.trim() === '') found.push([])
+    else found.at(-1)?.push(line)
+  }
+  return found.filter(each => each.length > 0)
 }
 
 // The name with "A" or "An" in front, as a comment that starts with a type's name reads it. A name

@@ -573,6 +573,85 @@ test('anEndCanBeAnotherSpecsLimit', () => {
   assert.deepEqual(width?.form, { int: [1, 12], end: 'reach' })
 })
 
+describe('whatTheFrameworkGetsForABlock', () => {
+  const specs = specsWith(spec => {
+    const { Badge, Field, Source } = spec.blocks
+    Badge.doc = ['Another label.', '', 'On one line.']
+    Badge.props.onPress = { handler: 'value', doc: ['Gets the value.'] }
+    Field.props.title.cut = true
+    Source.props.href = { link: true, doc: ['A page.'] }
+    spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
+  })
+  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] })
+  const file = (name: string) => made.get(`modules/framework/src/blocks/generated/${name}.ts`) ?? ''
+  const holds = (name: string, ...lines: string[]) => {
+    const text = file(name)
+    assert.ok(text.includes(lines.join('\n')), text)
+  }
+
+  test('aComponentWithItsDocAndProps', () =>
+    holds(
+      'blocks',
+      '/** The props of a `Badge`. */',
+      'export interface BadgeProps {',
+      "  tone?: 'neutral' | 'accent' | 'danger'",
+      '  icon?: IconName',
+      '  /** Gets the value. */',
+      '  onPress?: (value: string) => void',
+      '  children?: TextChildren',
+      '}',
+      '',
+      '/**',
+      ' * Another label.',
+      ' *',
+      ' * On one line.',
+      ' */',
+      "export const Badge = block<BadgeProps>('Badge')",
+    ))
+
+  test('exactlyOneOfTwoProps', () =>
+    holds(
+      'blocks',
+      '/** The props of a `Source`, with either `href` or `slack` and never both. */',
+      'export type SourceProps = {',
+      '  children?: ReactNode',
+      '} & (',
+      '  | {',
+      '      /** A page. */',
+      '      href: string',
+      '      slack?: never',
+      '    }',
+      '  | {',
+      '      slack: SlackRef',
+      '      href?: never',
+      '    }',
+      ')',
+    ))
+
+  test('aBlockThatTakesAndHoldsNothing', () =>
+    holds(
+      'blocks',
+      '/** A `Rule` has no props. */',
+      'export type RuleProps = Record<never, never>',
+    ))
+
+  test('itsRules', () => {
+    holds(
+      'rules',
+      "const line1ToTitleTextCut = { kind: 'line', min: 1, limit: 'titleText', cut: true } as const",
+    )
+    holds(
+      'rules',
+      '  Source: {',
+      '    props: { href: link, slack: slackRef },',
+      '    required: [],',
+      "    exactlyOne: ['href', 'slack'],",
+      "    children: 'blocks',",
+      '  },',
+    )
+  })
+})
+
 // The client has a type of what each signal hands a module, with its doc, and rewording one is no
 // change to the wire.
 test('eachSignalIsTypedWithItsDoc', () => {
@@ -671,9 +750,11 @@ describe('onlyTodaysFormOfTheLockReads', () => {
 test('aSpecWithNoServiceHasOnlyWhatTheClientAndTheTestsRead', () => {
   const specs = specsWith()
   const made = outputs(specs, locked, { baselines: {}, releases: [] })
-  const named = [...made.keys()].filter(path => /\/ui\.ts$|\/UI\.|\/Ui\./.test(path))
+  const named = [...made.keys()].filter(path => /\/ui\.ts$|\/UI\.|\/Ui\.|\/blocks\//.test(path))
   assert.deepEqual(named.sort(), [
     'Packages/Bifrost/Tests/HeimdallTests/Model/UI.generated.swift',
+    'modules/framework/src/blocks/generated/blocks.ts',
+    'modules/framework/src/blocks/generated/rules.ts',
     'modules/framework/src/client/generated/ui.ts',
   ])
   const shared =

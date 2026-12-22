@@ -5,6 +5,7 @@
 // docs are the one file the generator only writes part of, so only their tables are held to ASCII,
 // and a table row can be as long as it needs, as Markdown can't wrap one.
 import { tsBaseline } from './emit-baseline.ts'
+import { tsBlockRules, tsBlocks } from './emit-blocks.ts'
 import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
 import { protocolReferenceText } from './emit-reference.ts'
@@ -45,6 +46,7 @@ export const generatedFolders: readonly GeneratedFolder[] = [
     folder: 'modules/framework/src/reference/generated',
     isGenerated: name => name.endsWith('.json'),
   },
+  { folder: 'modules/framework/src/blocks/generated', isGenerated: name => name.endsWith('.ts') },
 ]
 
 export class OutputError extends Error {}
@@ -66,7 +68,9 @@ export function outputs(
 ): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
-  const [model, tests, client, testing, reference] = generatedFolders.map(each => each.folder)
+  const [model, tests, client, testing, reference, blocks] = generatedFolders.map(
+    each => each.folder,
+  )
   for (const capability of models(specs)) {
     const name = capability.spec.capability
     const fields = laterFields(capability, lock)
@@ -86,6 +90,8 @@ export function outputs(
     }
     if (Object.keys(capability.spec.blocks).length > 0) {
       files.set(`${tests}/UI.generated.swift`, swiftUI(capability.spec))
+      files.set(`${blocks}/rules.ts`, tsBlockRules(capability.spec))
+      files.set(`${blocks}/blocks.ts`, tsBlocks(capability.spec))
     }
     const above = aboveBaseline(capability, lock, baseline)
     const later = laterArgs(capability, lock, baseline)

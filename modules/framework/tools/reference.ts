@@ -474,6 +474,8 @@ class Declarations {
     this.#book.add(name, {
       kind: 'block',
       ...base,
+      // Its rules and its words are the spec's.
+      sources: [`${specs}/ui.json`],
       props: Object.fromEntries(props),
       ...(rule.exactlyOne === undefined ? {} : { exactlyOne: rule.exactlyOne }),
       children: rule.children,

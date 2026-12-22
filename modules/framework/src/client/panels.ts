@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react'
 import React, { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
-import { Panel } from '../blocks/blocks.ts'
+import { Panel } from '../blocks/generated/blocks.ts'
 import { lastPanels, onSignal } from './signals.ts'
 
 const h = React.createElement

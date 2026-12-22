@@ -9,7 +9,7 @@ import { test } from 'vitest'
 import { loadSpecs } from '../../protocol/src/check.ts'
 import type { PropForm } from '../../protocol/src/spec.ts'
 
-import * as components from '../src/blocks/blocks.ts'
+import * as components from '../src/blocks/generated/blocks.ts'
 import type { BlockRule, BlockType } from '../src/blocks/schema.ts'
 import { blocks, icons, moduleLimits } from '../src/blocks/schema.ts'
 import { limits } from '../src/client/generated/index.ts'

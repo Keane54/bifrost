@@ -5,8 +5,8 @@
 // biome-ignore-all assist/source/organizeImports: the SDK's modules load in this order
 import './globals.ts'
 
-export * from './blocks/blocks.ts'
-export type * from './blocks/types.ts'
+export * from './blocks/generated/blocks.ts'
+export type { Option, TextChild } from './blocks/component.ts'
 export type { BlockType, IconName } from './blocks/schema.ts'
 export { render } from './renderer/renderer.ts'
 export { Panels } from './client/panels.ts'

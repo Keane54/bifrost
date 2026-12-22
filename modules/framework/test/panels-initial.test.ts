@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import { test } from 'vitest'
 
-import { Text } from '../src/blocks/blocks.ts'
+import { Text } from '../src/blocks/generated/blocks.ts'
 import { usePanels } from '../src/client/index.ts'
 import { Panels } from '../src/client/panels.ts'
 import { createRoot } from '../src/renderer/renderer.ts'

@@ -9,7 +9,7 @@ import React from 'react'
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
 
-import { Text } from '../src/blocks/blocks.ts'
+import { Text } from '../src/blocks/generated/blocks.ts'
 import { onSignal, useFocus, usePanels } from '../src/client/index.ts'
 import { Panels } from '../src/client/panels.ts'
 import type { Op } from '../src/renderer/renderer.ts'
