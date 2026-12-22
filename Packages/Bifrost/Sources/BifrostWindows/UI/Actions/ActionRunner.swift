@@ -60,6 +60,8 @@ package final class ActionRunner {
     package static let checkingSessionsNotice = "Checking sessions..."
     // The notice when a dialog cannot open, because another dialog is open.
     package static let busyNotice = "Another dialog is open. Finish that one first."
+    // The end of the Delete text of a session with an unsent message.
+    package static let unsentGoes = "\n\nThe message you haven't sent to it goes too."
     // The notice while a hand-over waits for its note. The wait can take some minutes.
     package static let handOverNotice = "Writing the hand-over note..."
     // The start of the error when the old session does not park after a good hand-over.
@@ -76,6 +78,8 @@ package final class ActionRunner {
     @ObservationIgnored private let chats: ChatTerminals?
     @ObservationIgnored package let dialogs: DialogHost
     @ObservationIgnored private let uiState: UIStateStore
+    // The drafts of the send boxes and the prompt of New session.
+    @ObservationIgnored package let unsent: UnsentTextStore
     @ObservationIgnored private let settings: () -> Settings
     @ObservationIgnored private let installedApps: () -> [InstalledApp]
     // nil: Hand over does nothing.
@@ -117,14 +121,15 @@ package final class ActionRunner {
     // settings gives the settings of now, and installedApps the installed apps of Open project
     // (ProjectApps.projectApps). The runner reads them at each run on the main actor, so the app
     // gives a list that it found off the main actor, not a new search of the files. The lines
-    // use the clock. handOver is the hand-over that the Hand over action runs.
+    // use the clock. handOver is the hand-over that the Hand over action runs. With no unsent, the
+    // unsent text is kept in memory only.
     package init(
         actions: SessionActions, input: SessionInput, registry: RegistryService,
         apps: AppActions, terminals: TerminalLauncher, layout: WindowLayoutModel,
         selection: SelectionModel, chats: ChatTerminals?, dialogs: DialogHost,
         uiState: UIStateStore, settings: @escaping () -> Settings,
         installedApps: @escaping () -> [InstalledApp], clock: any Clock<Duration>,
-        handOver: HandOver? = nil
+        handOver: HandOver? = nil, unsent: UnsentTextStore? = nil
     ) {
         self.actions = actions
         self.input = input
@@ -139,6 +144,7 @@ package final class ActionRunner {
         self.settings = settings
         self.installedApps = installedApps
         self.handOver = handOver
+        self.unsent = unsent ?? UnsentTextStore()
         errorLine = TimedLine(time: Self.messageTime, clock: clock)
         noticeLine = TimedLine(time: Self.messageTime, clock: clock)
         if let chats {
@@ -150,6 +156,7 @@ package final class ActionRunner {
                 }
             }
         }
+        if let problem = self.unsent.problem { showError(problem) }
     }
 
     // MARK: - The lines
@@ -435,6 +442,7 @@ package final class ActionRunner {
                 case .accepted:
                     self?.starting.append(
                         StartingSession(id: number, name: spec.name, cwd: spec.cwd))
+                    self?.unsent.startAccepted(spec.prompt)
                     acceptance.end(.success(()))
                 case .launched(let shortId):
                     self?.launched(number, shortId)
@@ -445,11 +453,13 @@ package final class ActionRunner {
             if acceptance.isWaiting {
                 acceptance.end(.failure(error))
             } else {
+                unsent.startEnded(worked: false)
                 showError(Self.startFailedText(name: spec.name, error))
             }
             return
         }
         starting.removeAll { $0.id == number }
+        unsent.startEnded(worked: true)
         sessionStarted(spec, sessionId: sessionId)
     }
 
@@ -574,7 +584,8 @@ package final class ActionRunner {
                 seen = result.flatMap(SeenCounts.init)
             }
             let now = self.row(sessionId) ?? row
-            guard let text = Confirm.text(.delete(check), now) else { return .cancelled }
+            guard var text = Confirm.text(.delete(check), now) else { return .cancelled }
+            if !unsent.message(sessionId).isEmpty { text.body += Self.unsentGoes }
             let openFolder: (() -> Void)? =
                 text.openFolder == nil ? nil : { [weak self] in self?.openWorktree(sessionId) }
             guard await dialogs.confirm(text, openFolder: openFolder, onBusy: { dialogBusy() })
@@ -718,8 +729,10 @@ package final class ActionRunner {
         return layout.layout.frame(of: .chat(session)) != nil
     }
 
-    // Close the chat of a session that went, and clear its selection and its failed send.
+    // Close the chat of a session that a Delete removed, and clear its selection, its failed send
+    // and its unsent message.
     private func closeChat(_ sessionId: String) {
+        unsent.removeMessage(sessionId)
         clearSendFailure(sessionId)
         if let session = SessionID(sessionId) { layout.apply(.close(.chat(session))) }
         if selection.selectedId == sessionId { selection.selectedId = nil }

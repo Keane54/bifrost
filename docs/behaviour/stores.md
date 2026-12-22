@@ -8,12 +8,13 @@ purpose are listed in `docs/ports/stores/DELIBERATE-DIFFERENCES.md`.
 
 The shared file code is in `BifrostFoundation/Services` (`JSONFile`, `FileSaver` and `StoreLog`),
 and each store lives with its module: `SettingsStore` and `Settings` in `BifrostSettings`,
-`UIStateStore` and `UIState` in `BifrostLayout`, `WindowStateStore` and `WindowState` in
-`BifrostWindows`, and `DevModuleStore`, `InstalledModuleStore`, `HeimdallStore`, `ModuleStorage` and
-Slack's `SlackConnectionFile` in `Heimdall`. Slack's tokens are the one thing kept outside the
-support folder, in a keychain item (`SystemKeychain`). The registry's own file, `registry.json`, has
-its rules in `docs/behaviour/registry.md`. `setup-panel-seen` isn't a store: it's an empty file that
-only says the Setup panel has shown (`docs/behaviour/live.md`, "When it opens").
+`UIStateStore` and `UIState` in `BifrostLayout`, `WindowStateStore`, `WindowState` and
+`UnsentTextStore` in `BifrostWindows`, and `DevModuleStore`, `InstalledModuleStore`,
+`HeimdallStore`, `ModuleStorage` and Slack's `SlackConnectionFile` in `Heimdall`. Slack's tokens are
+the one thing kept outside the support folder, in a keychain item (`SystemKeychain`). The registry's
+own file, `registry.json`, has its rules in `docs/behaviour/registry.md`. `setup-panel-seen` isn't a
+store: it's an empty file that only says the Setup panel has shown (`docs/behaviour/live.md`, "When
+it opens").
 
 ## The safe write
 
@@ -34,12 +35,12 @@ is synced before the rename so that a power cut shouldn't either.
   failed and is tried again. A volume that has no way to sync a folder at all, which says so with
   `EINVAL`, `ENOTSUP` or `EOPNOTSUPP`, is let off, and there a power cut can still undo the rename.
 - The text uses two spaces of indent, sorted keys, `/` left unescaped and a final newline.
-- The UI state store and the window state store each have one save task (`SaveQueue`), which
-  writes the newest state off the main actor, one write at a time. A state that's waiting while a
-  write runs gives its place to any newer state, so the file always ends up with the newest one.
-  A store can ask its save task to try a failed write again on its own, after 5 seconds, then 30,
-  then every minute until it saves or a newer state takes its place, and only the first failure in
-  a row is logged. `heimdall.json` is the only one that does.
+- The stores of the UI state, the window state and the unsent text each have one save task
+  (`SaveQueue`), which writes the newest state off the main actor, one write at a time. A state
+  that's waiting while a write runs gives its place to any newer state, so the file always ends up
+  with the newest one. A store can ask its save task to try a failed write again on its own, after 5
+  seconds, then 30, then every minute until it saves or a newer state takes its place, and only the
+  first failure in a row is logged. `heimdall.json` and `unsent-text.json` do.
 - Opening a store decodes the file once, and a save encodes the value once.
 - The stores log to the macOS unified log under the category `stores`: a read error, a kept copy,
   a failed copy, a refused value, a failed write of the UI or window state, and the settings keys
@@ -209,6 +210,26 @@ normal window, which means the window when it isn't full screen or borderless.
 - The file's origin is the top-left corner of the primary screen, with y going down, as in the
   Electron app. The shell converts the AppKit frames to and from this form, and it waits 500 ms
   after the last move or resize before it saves.
+
+## unsent-text.json
+
+This file keeps what you've typed and not sent yet, so a quit or a crash doesn't lose it: the draft
+of each session's send box, and the first prompt of New session. It's private text, so like every
+store's file it's in the support folder with the mode 0600.
+
+- A change is saved within 500 ms, and typing on doesn't put that off. A message that was sent, or
+  whose session you deleted, goes from the file at once. Closing the window and quitting save
+  whatever's left, and a save that fails is tried again on its own.
+- `messages` has the drafts by session ID, `newSession` has the prompt of the dialog, and `starting`
+  has the prompt of a start that hasn't worked yet ("New session" in [actions](actions.md)).
+- Deleting a session in Bifrost takes its draft, and the Delete dialog says so. A session that goes
+  from the list any other way, for example because it was removed in a terminal, keeps its draft
+  here with no time limit. Nobody asked for that text to go and it takes up next to nothing, so it's
+  there if the session comes back, and in the file if it doesn't.
+- A file that doesn't parse, or that has something other than text where a text should be, is copied
+  to `unsent-text.json.unreadable` as the app starts, and Bifrost uses the texts it could read. A
+  file that can't be read at all is left alone, and nothing is saved over it. Either way the error
+  line says so, with where the file is.
 
 ## Modules/.lock
 

@@ -121,11 +121,11 @@ View items that change how the window is shown.
 - The window shows the moving background behind the side bar (on the left edge) and the canvas.
   The window tells the services whether it's visible, meaning not closed, minimised, hidden or
   fully covered, so that a hidden window polls less often.
-- Closing the window detaches each chat and saves the layout. Quitting waits at most 2 s for the
-  last writes, the notified periods of the usage notification, the last save of the Reviews store
-  and the lists of modules included, so a write that never finishes can't hold up the quit. The
-  update checks of the installed modules stop first, and the last step kills every module host, so
-  no module process outlives Bifrost.
+- Closing the window detaches each chat and saves the layout and any unsent text. Quitting waits at
+  most 2 s for the last writes, the notified periods of the usage notification, the last save of the
+  Reviews store and the lists of modules included, so a write that never finishes can't hold up the
+  quit. The update checks of the installed modules stop first, and the last step kills every module
+  host, so no module process outlives Bifrost.
 - The app menu has About, Check for Updates…, Hide, Hide Others, Show All and Quit, and the Edit
   menu has the standard text items. The View menu has Window, Borderless and Fullscreen, then
   Zoom In, Zoom Out and Actual Size, and the Window menu has Close Panel, Minimize and Zoom.

@@ -465,6 +465,40 @@ struct ActionRunnerTests {
         #expect(h.row(s1) != nil)
     }
 
+    // A Delete says that the unsent message goes, and takes it only once the session is gone. A
+    // session that goes from the list some other way keeps its message.
+    @Test func aDeleteTakesTheUnsentMessage() async throws {
+        let h = try await ActionsHarness(
+            active: [Entry.running(s2), Entry.running(s3)], all: [Entry.stopped(s1)])
+        for id in [s1, s2, s3] { h.unsent.setMessage(id, "for \(id)") }
+        h.runner.run(.delete, s1)
+        let asked = try await h.confirmation()
+        #expect(asked.text.body.hasSuffix(ActionRunner.unsentGoes))
+        asked.cancel()
+        await h.settle()
+        #expect(h.unsent.message(s1) == "for \(s1)")
+        h.runner.run(.delete, s1)
+        try await h.confirmation().pressConfirm()
+        await h.settle()
+        #expect(h.row(s1) == nil)
+        #expect(h.unsent.message(s1) == "")
+        await h.deps.show([Entry.running(s2)]) { rows in !rows.contains { $0.sessionId == s3 } }
+        #expect(h.unsent.message(s2) == "for \(s2)")
+        #expect(h.unsent.message(s3) == "for \(s3)")
+    }
+
+    // Unsent text that couldn't be read says so in the error line.
+    @Test func unsentTextThatCouldntBeReadShowsInTheErrorLine() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "unsent-text.json")
+        try Data("{ no".utf8).write(to: file)
+        let h = try await ActionsHarness(unsentFile: file)
+        let problem = try #require(h.unsent.problem)
+        #expect(h.runner.error == problem)
+        await h.unsent.saveNow()
+    }
+
     // The confirmed Delete passes the counts and the HEAD commit that the dialog showed. When
     // the HEAD moves after the dialog, claude rm keeps the worktree and nothing is discarded.
     @Test func aConfirmedDeletePassesTheHeadOfTheDialog() async throws {

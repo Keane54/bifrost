@@ -223,6 +223,56 @@ struct NewSessionDialogTests {
         #expect(h.runner.starting.isEmpty)
     }
 
+    // A click beside the dialog, and Esc, keep the prompt for the next dialog, also after a
+    // restart. Cancel drops it.
+    @Test func aClickBesideTheDialogKeepsThePrompt() async throws {
+        let h = try await ActionsHarness()
+        h.runner.runGlobal(.newSession)
+        try h.newSessionDialog().apply(.prompt("a long prompt"))
+        h.dialogs.backdropClick()
+        #expect(!h.dialogs.isOpen)
+        h.runner.runGlobal(.newSession)
+        #expect(try h.newSessionDialog().form.prompt == "a long prompt")
+        h.dialogs.escape()
+        #expect(!h.dialogs.isOpen)
+        await h.unsent.saveNow()
+        let file = h.folder.url.appending(path: "unsent-text.json")
+        let second = try await ActionsHarness(unsentFile: file)
+        second.runner.runGlobal(.newSession)
+        let again = try second.newSessionDialog()
+        #expect(again.form.prompt == "a long prompt")
+        again.cancel()
+        second.runner.runGlobal(.newSession)
+        #expect(try second.newSessionDialog().form.prompt == "")
+        await second.unsent.saveNow()
+    }
+
+    // The prompt of a start that fails after its dialog closed is in the next dialog, and the
+    // prompt of one that works isn't.
+    @Test func thePromptOfAFailedStartComesBack() async throws {
+        let h = try await ActionsHarness()
+        h.calls.answerClaude { _ in ExecResult(.exited(1), stderr: "boom") }
+        h.runner.runGlobal(.newSession)
+        let model = try h.newSessionDialog()
+        model.apply(.cwd("/p"))
+        model.apply(.prompt("a long prompt"))
+        await model.submit()
+        await h.settle()
+        #expect(h.runner.error != nil)
+        h.runner.runGlobal(.newSession)
+        let again = try h.newSessionDialog()
+        #expect(again.form.prompt == "a long prompt")
+        again.apply(.cwd("/p"))
+        h.calls.answerClaude { _ in startedOutput }
+        h.deps.lists.active = [Entry.running(newId, pid: 5151)]
+        await again.submit()
+        await h.settle()
+        #expect(h.selection.selectedId == newId)
+        h.runner.runGlobal(.newSession)
+        #expect(try h.newSessionDialog().form.prompt == "")
+        #expect(h.unsent.promptToShow() == "")
+    }
+
     // A failed check of the start keeps the dialog open with the reason, and the fields are on
     // again. No Starting row shows.
     @Test func aFailedStartShowsItsReason() async throws {

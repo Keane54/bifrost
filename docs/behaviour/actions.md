@@ -343,8 +343,9 @@ high, an AppKit text view (`SendBoxView.swift`) whose placeholder is the label o
 and its drafts, sends and line live in `SendBoxModel.swift`.
 
 - Each session has its own draft, which stays when you select another session and when the panel
-  closes. A send that works clears the draft. A send that fails keeps it, and the failure becomes
-  the send box's line until you change that draft or send again.
+  closes. The drafts are kept on disk, so they're there after a restart
+  ("unsent-text.json" in [stores](stores.md)). A send that works clears the draft. A send that fails
+  keeps it, and the failure becomes the send box's line until you change that draft or send again.
 - Enter sends the draft, and so do Option+Enter and Ctrl+Enter. Cmd+Enter would send too, but
   with the default keys it's Open, and the window's keys take it before the box sees it.
   Shift+Enter adds a line, and Enter during an input method composition (when you type Japanese,
@@ -393,8 +394,9 @@ the strong text colour.
   presses the one with the focus. No button is the default one, so Return never confirms a
   Delete or any other question.
 - Esc cancels a dialog. Clicking the dimmed canvas closes Rename and New session, but does nothing
-  for a confirmation. While a save runs, Rename stays open, and New session stays open while it
-  makes its last checks before a start.
+  for a confirmation. New session keeps its first prompt after either, and only Cancel drops it.
+  While a save runs, Rename stays open, and New session stays open while it makes its last checks
+  before a start.
 - The Setup dialog ignores both Esc and a click on the dimmed canvas: only its own Done closes it.
 
 ## Confirmations
@@ -419,6 +421,9 @@ text read backwards.
 | Unmerged commits or changed files | `This session has <work> on <branch>.`, or `in its worktree.` without a branch, then the changed-files sentence when there are changed files, then `Are you sure you want to delete this?` | Yes, with Open worktree |
 | The check failed | `Bifrost could not check this session for unmerged work. Are you sure you want to delete this?` | Yes, with Open worktree when the session has a worktree |
 | Another session uses the folder | `Another session still uses this folder, so Bifrost keeps it. Delete <name>? It goes from the list now, and Bifrost removes it from Claude Code when you delete the last session in this folder.` | No, and no check runs |
+
+A session with an unsent message in its send box adds "The message you haven't sent to it goes
+too." to any of these, as the Delete takes the message with it.
 
 The work reads like "2 commits that are not merged and 3 changed files", in the singular for one,
 and a count of zero leaves its part out. Changed files add "Claude Code keeps a worktree with
@@ -522,6 +527,11 @@ suggestion fail the name check. A path with no last part, or one made only of hi
 gives `session-a1b2`. Choosing another folder suggests a new name, unless you've typed in the name
 field, in which case your name stays. It also turns the worktree option off, because the new
 folder has to be checked first.
+
+The first prompt is kept as you type it, so a click beside the dialog or Esc doesn't lose it, and
+neither does a restart: the next New session has it again. Cancel drops it. Once a start has begun
+the prompt leaves the dialog but stays on disk until the start works, so if it fails, or you quit
+first, the next New session has it back, above anything you've typed since.
 
 The dialog shows the folder field with a Recent menu of the folders it offers (your recent folders,
 then the project folder of each session) and Choose..., which opens the macOS folder panel at the

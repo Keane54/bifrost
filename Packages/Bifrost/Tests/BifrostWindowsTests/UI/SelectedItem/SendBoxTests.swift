@@ -138,6 +138,29 @@ struct SendBoxTests {
         await waitUntil { p.field.isEditable && p.field.string == "" }
     }
 
+    // The drafts of two sessions are there after a restart, and a send takes only its own.
+    @Test func theDraftsAreThereAfterARestart() async throws {
+        let p = try await BoxParts()
+        defer { p.close() }
+        p.model.setDraft(s1, "hello")
+        p.model.setDraft(s2, "later")
+        await p.h.unsent.saveNow()
+        let file = p.h.folder.url.appending(path: "unsent-text.json")
+        let active = [Entry.running(s1), Entry.running(s2)]
+        let second = try await ActionsHarness(active: active, unsentFile: file)
+        let box = SendBoxModel(runner: second.runner)
+        #expect(box.draft(s1) == "hello")
+        #expect(box.draft(s2) == "later")
+        try await second.quietChat(s1, shortId: short1)
+        box.startSubmit(s1)
+        await second.drive(try #require(box.lastSubmit))
+        #expect(second.typed.contains("hello"))
+        await second.unsent.saveNow()
+        let third = try await ActionsHarness(active: active, unsentFile: file)
+        #expect(third.unsent.message(s1) == "")
+        #expect(third.unsent.message(s2) == "later")
+    }
+
     // Enter sends the draft, Shift+Enter adds a line, and Enter during a composition does not
     // send.
     @Test func enterSendsAndShiftEnterAddsALine() async throws {

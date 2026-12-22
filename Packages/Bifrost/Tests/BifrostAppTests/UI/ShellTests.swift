@@ -137,6 +137,7 @@ private final class ShellScope {
         if !saved { Issue.record("A save of the registry store did not end.") }
         await uiStore.saveNow()
         await windowStore.update()
+        await services.unsentText?.saveNow()
         fake.remove()
     }
 
@@ -1106,6 +1107,20 @@ struct ShellTests {
             #expect(layout.folder.path.hasPrefix(scope.fake.home.path))
             let again = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
             await again.close().value
+        }
+    }
+
+    // The quit waits for the save of the unsent text, which the runner of the shell keeps in the
+    // file of the plan.
+    @Test func theQuitSavesTheUnsentText() async throws {
+        try await withShell { scope in
+            await scope.services.start()
+            #expect(await waitUntil { scope.shell.runner != nil })
+            let runner = try #require(scope.shell.runner)
+            runner.unsent.setMessage("a", "not sent yet")
+            await withCheckedContinuation { done in scope.shell.quit { done.resume() } }
+            let saved = try String(contentsOf: scope.plan.unsentTextFile, encoding: .utf8)
+            #expect(saved.contains("not sent yet"))
         }
     }
 

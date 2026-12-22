@@ -4,6 +4,7 @@
 // while another session is selected. A send goes through the action runner, so the session input
 // types it, a /rename clears the local name and a slash command goes into the history.
 //
+// - The runner's store of unsent text has the drafts, so they're there after a restart.
 // - The draft of each session stays when the selection changes. A good send clears the draft of
 //   its session. A failed send keeps it, and its text shows as the failure of that session until
 //   the next change of that draft or the next send.
@@ -21,7 +22,6 @@ package final class SendBoxModel {
     package static let slashHint = "This runs as a slash command."
 
     @ObservationIgnored package let runner: ActionRunner
-    private var drafts: [String: String] = [:]
     private var sending: Set<String> = []
     #if DEBUG
     // The task of the last submit of the box. A test waits for it.
@@ -34,12 +34,12 @@ package final class SendBoxModel {
 
     // The draft of the session: an empty text when it has none.
     package func draft(_ sessionId: String) -> String {
-        drafts[sessionId] ?? ""
+        runner.unsent.message(sessionId)
     }
 
     // A change of the text in the box. It clears a failed send of the session.
     package func setDraft(_ sessionId: String, _ text: String) {
-        store(sessionId, text)
+        runner.unsent.setMessage(sessionId, text)
         runner.clearSendFailure(sessionId)
     }
 
@@ -87,7 +87,7 @@ package final class SendBoxModel {
         defer { sending.remove(sessionId) }
         do throws(ActionRefusal) {
             try await runner.send(sessionId, text)
-            store(sessionId, "")
+            runner.unsent.removeMessage(sessionId)
         } catch {
             runner.sendFailed(sessionId, error)
         }
@@ -112,11 +112,7 @@ package final class SendBoxModel {
     // focus and no text. Run slash command puts "/" in an empty draft.
     package func prepareFocus(for sessionId: String, slash: Bool) -> Bool {
         guard state(sessionId).enabled else { return false }
-        if slash && draft(sessionId).isEmpty { store(sessionId, "/") }
+        if slash && draft(sessionId).isEmpty { runner.unsent.setMessage(sessionId, "/") }
         return true
-    }
-
-    private func store(_ sessionId: String, _ text: String) {
-        drafts[sessionId] = text.isEmpty ? nil : text
     }
 }

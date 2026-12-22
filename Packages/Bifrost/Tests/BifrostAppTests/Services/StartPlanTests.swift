@@ -287,6 +287,7 @@ struct StartPlanTests {
             let plan = plan(try development(), testHome: true, folders: folders)
             #expect(plan.uiStateFile.path == "\(support)/ui-state.json")
             #expect(plan.windowStateFile.path == "\(support)/window-state.json")
+            #expect(plan.unsentTextFile.path == "\(support)/unsent-text.json")
         }
     }
 
