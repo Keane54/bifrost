@@ -1,6 +1,6 @@
-// What the lock keeps of ui.json: the blocks a module draws with, the icons they can name and the
-// signals it hears. They change under the same rules as a call. A tree a module drew before has to
-// pass still, so a prop can only take more than it did, and a signal can only hand it more.
+// What the lock keeps of ui.json's blocks and the icons they can name, and of the signals any
+// spec has. They change under the same rules as a call. A tree a module drew before has to pass
+// still, so a prop can only take more than it did, and a signal can only hand a module more.
 import type { Json, PropForm, SignalForm, Spec } from './spec.ts'
 
 type Obj = { [key: string]: Json }
@@ -314,6 +314,8 @@ export function uiNarrowing(old: UISurface, now: UISurface, most: Sides): string
       else if (keyKind(form) !== keyKind(after[key])) lines.push(`${what} has another type now`)
       else if (isOptionalKey(after[key]) && !isOptionalKey(form)) {
         lines.push(`${what} can be left out now, where it was always there`)
+      } else if (isOptionalKey(form) && !isOptionalKey(after[key])) {
+        lines.push(`${what} is always there now, where an older Bifrost leaves it out`)
       }
     }
   }
@@ -334,4 +336,21 @@ export function uiChanges(old: UISurface, now: UISurface, most: Sides): string[]
       return [`${name}'s prop ${prop} takes more than it did`]
     }),
   )
+}
+
+// Each key a signal that was already there has now and hadn't. Every module that listens for the
+// signal hears it, one built before the key too, so a person looks at whether it's still about the
+// same thing.
+export function newSignalKeys(old: UISurface, now: UISurface): string[] {
+  return Object.entries(old.signals ?? {}).flatMap(([name, was]) => {
+    const before = keysOf(was)
+    if (before === undefined) return []
+    return Object.keys(keysOf(now.signals?.[name] ?? null) ?? {})
+      .filter(key => !Object.hasOwn(before, key))
+      .map(
+        key =>
+          `the signal ${name}'s key ${key} is new, and every module that listens for ${name} ` +
+          'hears it, so it has to be about the same thing',
+      )
+  })
 }

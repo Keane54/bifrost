@@ -98,7 +98,7 @@ interface Protocol {
   readonly refusals: Record<string, { from: string; message?: readonly string[] }>
   readonly limits: Record<string, Documented & { capability: string; says: string }>
   readonly types: Record<string, Documented & { capability: string }>
-  readonly signals: Record<string, Documented>
+  readonly signals: Record<string, Documented & { capability: string }>
 }
 
 // The package's entry points, by the prefix their exports' ids have. An export of the SDK itself
@@ -325,9 +325,8 @@ function addSpecs(book: Book, protocol: Protocol): void {
     book.add(`type.${name}`, entry, [name])
   }
   for (const [name, { doc, ...rest }] of Object.entries(protocol.signals)) {
-    book.add(`signal.${name}`, { kind: 'signal', ...told(doc), ...rest, sources: spec('ui') }, [
-      name,
-    ])
+    const entry = { kind: 'signal', ...told(doc), ...rest, sources: spec(rest.capability) }
+    book.add(`signal.${name}`, entry, [name])
   }
 }
 

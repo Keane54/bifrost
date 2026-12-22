@@ -3,10 +3,10 @@
 // bifrost.slack.history, with its wire name, its capability, the revision that brought it, each of
 // its args with the revision that brought that, and the permission it needs, then each
 // capability's title, revision and permissions with the revision that brought each, so one with no
-// calls, such as links, still lists what it lets a module ask for, and each limit a client can read
-// with every value it has had, then each block, prop, choice and icon that came after ui's first
-// revision, once there is one, then the host inventory a
-// build made from these specs hands every module, and last the release table: the framework
+// calls, such as links, still lists what it lets a module ask for, each signal it sends, and each
+// limit a client can read with every value it has had, then each block, prop, choice and icon that
+// came after the first framework's baseline, once there is one, then the host inventory a build
+// made from these specs hands every module, and last the release table: the framework
 // baseline every supported host has and each release with the module host, oldest first, as
 // releases.json records them. The revisions come from the lock the generator writes beside it, so
 // the SDK, the host's inventory and the CLI's diagnostics all read one history.
@@ -71,6 +71,16 @@ export function catalogue(
         Object.keys(model.spec.permissions).map(id => [id, { since: introduced.permissions[id] }]),
       ),
       calls: model.calls.map(call => sdkPath(model.spec, call)),
+      ...(introduced.signals === undefined
+        ? {}
+        : {
+            signals: Object.fromEntries(
+              Object.entries(introduced.signals).map(([signal, since]) => [
+                signal,
+                { since, keys: { ...introduced.signalKeys?.[signal] } },
+              ]),
+            ),
+          }),
       limits: Object.fromEntries(
         clientLimits(model.spec).map(([limit]) => [
           limit,
@@ -175,8 +185,9 @@ export function tsCatalogue(
     "// The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its",
     '// wire name, its capability, the revision of that capability that brought it, each of its',
     '// args with the revision that brought that, and the permission it needs, then each',
-    "// capability's title, revision, permissions and limits, one with no calls included, the host",
-    '// inventory a build made from these specs hands every module, and the release table.',
+    "// capability's title, revision, permissions, signals and limits, one with no calls",
+    '// included, the host inventory a build made from these specs hands every module, and the',
+    '// release table.',
     "// catalogue.json beside it holds the same for tools that don't read TypeScript.",
     'export interface CatalogueArg {',
     '  readonly name: string',
@@ -200,6 +211,14 @@ export function tsCatalogue(
     '  readonly revision: number',
     '  readonly permissions: { readonly [id: string]: { readonly since: number } }',
     '  readonly calls: readonly string[]',
+    '  // Each signal it sends and each key of its value, with the revision that brought it, or',
+    '  // nothing for one that sends none.',
+    '  readonly signals?: {',
+    '    readonly [name: string]: {',
+    '      readonly since: number',
+    '      readonly keys: { readonly [key: string]: number }',
+    '    }',
+    '  }',
     ...comment(
       [
         'Each limit a module can size what it sends by, with every value it has had, oldest first,',

@@ -71,9 +71,9 @@ function areCardsWithin(cards: readonly DiscussCard[], limits: ClientLimits): bo
   return cards.length <= limits.discussCards && cards.every(fits)
 }
 
-// The shapes of Slack's ids, slack.json's formats (SlackIDs.swift). A channel is C and 8 to 30
-// capital letters or digits, which leaves out direct messages (D) and group messages (G), a user
-// is U or W and the same, and a message's ts is 10 digits, a dot and 6 digits.
+// The shapes of Slack's ids, slack.json's formats (SlackIDs.swift). A channel is a capital letter
+// and 8 to 30 more or digits, a user is U or W and the same, and a message's ts is 10 digits, a dot
+// and 6 digits. A shape doesn't say a module may read the channel: only the user's choice does.
 export const slackIDs = Object.freeze({
   isChannel: slackFormats.isChannel,
   isUser: slackFormats.isUser,

@@ -54,6 +54,7 @@ const shipped: readonly Shipped[] = [
       name: `installed ${name}`,
       from: join(appFixtures, 'OldClients', name, 'source'),
     })),
+  { name: 'the module kept from a release', from: join(modules, 'test/fixtures/released-client') },
   { name: 'installed same-bundle', from: join(modules, 'framework/test/fixtures/same-bundle') },
   ...[
     { file: manifest, entry: 'src/app.tsx' },

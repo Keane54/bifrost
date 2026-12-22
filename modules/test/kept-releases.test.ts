@@ -1,0 +1,117 @@
+// The module kept from each release that has one (scripts/keep-release.ts), held to today's SDK
+// and Bifrost. The first release that let people install modules has to have one, so a release
+// table with a row and no kept module fails here, which is how the step in docs/release.md can't be
+// forgotten. HeimdallTests runs the same builds in the real module host. Until 2.0.0 is out there's
+// nothing kept, and the checks run over the same module built with today's SDK, so they're known
+// to work before they're needed. It reads the built framework, so pnpm build comes first. Vitest
+// runs this file as it is: pnpm exec vitest run test/kept-releases.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { onTestFinished, test } from 'vitest'
+
+import { buildModule } from '../framework/src/build/index.ts'
+import type { CapabilityName } from '../framework/src/client/generated/baseline.ts'
+import type { CatalogueInventory } from '../framework/src/client/generated/catalogue.ts'
+import { hostInventory } from '../framework/src/testing/generated/index.ts'
+import * as harness from '../framework/src/testing/index.ts'
+import type { Kept } from '../scripts/keep-release.ts'
+import { digests, oldClients, releasedClient, seenBy } from '../scripts/keep-release.ts'
+import { moduleFrom } from '../scripts/recipes.ts'
+
+const readJSON = (...path: string[]) => JSON.parse(readFileSync(join(...path), 'utf8'))
+const releases: readonly { readonly bifrost: string }[] = readJSON(
+  import.meta.dirname,
+  '../protocol/releases.json',
+).releases
+const kept = readdirSync(oldClients).filter(name => existsSync(join(oldClients, name, 'kept.json')))
+
+// What's still to do after the first release with a row, or null when it's done.
+function toDo(rows: typeof releases, folders: readonly string[]): string | null {
+  const [first] = rows
+  if (first === undefined || folders.includes(`v${first.bifrost}`)) return null
+  return `Run node modules/scripts/keep-release.ts v${first.bifrost} and commit what it makes.`
+}
+
+test('theFirstReleaseHasAModuleKept', () => {
+  assert.equal(toDo(releases, kept), null)
+})
+
+test('aFirstReleaseWithNothingKeptSaysWhatToRun', () => {
+  const rows = [{ bifrost: '2.0.0' }, { bifrost: '2.1.0' }]
+  assert.match(toDo(rows, ['v2.1.0']) ?? '', /keep-release\.ts v2\.0\.0 /)
+  assert.equal(toDo(rows, ['v2.0.0']), null)
+  assert.equal(toDo([], []), null)
+})
+
+// What today's SDK builds from the module's source, type check and all, in a folder that goes with
+// the test.
+async function builtToday(source: string): Promise<string> {
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-kept-')))
+  onTestFinished(() => rmSync(temp, { recursive: true, force: true }))
+  // Without its own settings, which name that release's packages.
+  const settings = /\/(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json)$/
+  cpSync(source, join(temp, 'source'), { recursive: true, filter: path => !settings.test(path) })
+  const root = await moduleFrom(join(temp, 'source'), join(temp, 'module'))
+  await buildModule({ root })
+  return join(root, 'dist')
+}
+
+// It has nothing to be held to yet, so this only shows that every step gives an answer.
+test('theModuleToKeepStillWorks', async () => {
+  const { reports, texts, links } = await seenBy(harness, await builtToday(releasedClient))
+  const refused = Object.entries(reports).flatMap(([step, fields]) => {
+    const { ok = true, code = null } = fields as { ok?: boolean; code?: string | null }
+    return ok ? [] : [`${step} ${code}`]
+  })
+  assert.deepEqual(refused, ['bad-key bad-input', 'slack-not-chosen channel-not-chosen'])
+  assert.deepEqual(reports['hook-storage'], { read: 'from the sample', took: true })
+  assert.deepEqual(reports['hook-job'], { answer: true })
+  assert.deepEqual(texts, ['Job: Blue, most days.', 'Sessions: 2', 'Storage: from the hook'])
+  assert.equal(links.length, 2)
+})
+
+// The rest is for each one that's kept.
+for (const tag of kept) {
+  const folder = join(oldClients, tag)
+  const record: Kept = readJSON(folder, 'kept.json')
+  const seen = readJSON(folder, 'seen.json')
+  const host: CatalogueInventory = readJSON(folder, 'host.json')
+
+  test(`${tag} is as it was kept`, () => {
+    assert.equal(record.release, tag)
+    assert.deepEqual(digests(folder), record.sha256)
+    // The lockfile says which framework built it, by the same integrity.
+    const lock = readFileSync(join(folder, 'source', 'pnpm-lock.yaml'), 'utf8')
+    const integrity = record.packages['@bifrost-modules/module-framework']
+    assert.ok(integrity !== undefined && lock.includes(integrity))
+  })
+
+  test(`${tag}'s compiled module sees what it did, on today's Bifrost`, async () => {
+    assert.deepEqual(await seenBy(harness, join(folder, 'built'), hostInventory), seen)
+  })
+
+  test(`${tag}'s source builds with today's SDK, for that release and for today's`, async () => {
+    const built = await builtToday(join(folder, 'source'))
+    assert.deepEqual(await seenBy(harness, built), seen)
+    assert.deepEqual(await seenBy(harness, built, host), seen)
+  })
+
+  // So a module's own test on that release plays the host it really was.
+  test(`${tag}'s host is the one inventoryAt makes`, () => {
+    const revisions = Object.fromEntries(
+      Object.entries(host.capabilities).map(([name, { revision }]) => [name, revision]),
+    ) as Record<CapabilityName, number>
+    assert.deepEqual(harness.inventoryAt(revisions), host)
+  })
+}

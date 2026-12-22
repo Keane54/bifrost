@@ -4,8 +4,9 @@
 // The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its
 // wire name, its capability, the revision of that capability that brought it, each of its
 // args with the revision that brought that, and the permission it needs, then each
-// capability's title, revision, permissions and limits, one with no calls included, the host
-// inventory a build made from these specs hands every module, and the release table.
+// capability's title, revision, permissions, signals and limits, one with no calls
+// included, the host inventory a build made from these specs hands every module, and the
+// release table.
 // catalogue.json beside it holds the same for tools that don't read TypeScript.
 export interface CatalogueArg {
   readonly name: string
@@ -29,6 +30,14 @@ export interface CatalogueCapability {
   readonly revision: number
   readonly permissions: { readonly [id: string]: { readonly since: number } }
   readonly calls: readonly string[]
+  // Each signal it sends and each key of its value, with the revision that brought it, or
+  // nothing for one that sends none.
+  readonly signals?: {
+    readonly [name: string]: {
+      readonly since: number
+      readonly keys: { readonly [key: string]: number }
+    }
+  }
   // Each limit a module can size what it sends by, with every value it has had, oldest first, and
   // the revision that brought each, in the units of the inventory.
   readonly limits: {
@@ -124,7 +133,7 @@ export const catalogue = {
     },
     slack: {
       title: 'Slack',
-      revision: 2,
+      revision: 3,
       permissions: { 'slack-read': { since: 1 } },
       calls: [
         'bifrost.slack.channels',
@@ -132,6 +141,7 @@ export const catalogue = {
         'bifrost.slack.thread',
         'bifrost.slack.user',
       ],
+      signals: { update: { since: 1, keys: { slack: 1, connection: 1, chosen: 1 } } },
       limits: {
         slackHistory: [{ since: 1, value: 50 }],
         slackHistoryDefault: [{ since: 1, value: 30 }],
@@ -149,6 +159,11 @@ export const catalogue = {
       revision: 1,
       permissions: {},
       calls: [],
+      signals: {
+        refresh: { since: 1, keys: {} },
+        panels: { since: 1, keys: {} },
+        focus: { since: 1, keys: {} },
+      },
       limits: {
         nodes: [{ since: 1, value: 5000 }],
         depth: [{ since: 1, value: 24 }],
@@ -295,7 +310,7 @@ export const catalogue = {
         limits: { discussTitle: 80, discussCards: 8, discussLabel: 40, discussText: 4000 },
       },
       slack: {
-        revision: 2,
+        revision: 3,
         calls: {
           'slack.channels': [],
           'slack.history': ['channel', 'limit'],
@@ -328,7 +343,7 @@ export const catalogue = {
       'bifrost-data': 2,
       jobs: 3,
       discuss: 1,
-      slack: 2,
+      slack: 3,
       links: 1,
       ui: 1,
     },

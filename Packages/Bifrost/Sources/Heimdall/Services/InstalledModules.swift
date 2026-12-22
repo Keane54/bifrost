@@ -442,6 +442,7 @@ package final class InstalledModules {
         switch outcome {
         case .allowed(let given):
             choice = given
+            core.takeAway(choice, asked: entry)
         case .denied:
             // Not now keeps the old version. One that asks for more says so on the row, and one
             // that doesn't stays on offer.
@@ -544,6 +545,7 @@ package final class InstalledModules {
         guard case .allowed(let choice) = await core.ask(entry, kind: .reload),
             installed(id) == module
         else { return .cancelled }
+        core.takeAway(choice, asked: entry)
         let back = InstalledModule(
             id: id, manifest: files.manifest, source: module.source, repoID: module.repoID,
             current: previous, previous: module.current, tags: module.tags)

@@ -150,7 +150,7 @@
     },
     "slack": {
       "title": "Slack",
-      "revision": 2,
+      "revision": 3,
       "doc": [
         "Reads the public Slack channels the user chose for the module, through Bifrost's",
         "own connection, so a module never holds a token."
@@ -186,7 +186,7 @@
       "revision": 1,
       "doc": [
         "The building blocks a module draws with, the icons they can name, the signals",
-        "Bifrost sends it and the caps on what it draws. There are no calls and nothing",
+        "about its panels and the caps on what it draws. There are no calls and nothing",
         "to allow, so it has no service."
       ],
       "operations": [],
@@ -603,7 +603,7 @@
           "optional": false,
           "options": false,
           "format": "channel",
-          "pattern": "C[A-Z0-9]{8,30}",
+          "pattern": "[A-Z][A-Z0-9]{8,30}",
           "target": "slack-read"
         },
         {
@@ -669,7 +669,7 @@
           "optional": false,
           "options": false,
           "format": "channel",
-          "pattern": "C[A-Z0-9]{8,30}",
+          "pattern": "[A-Z][A-Z0-9]{8,30}",
           "target": "slack-read"
         },
         {
@@ -1510,7 +1510,9 @@
     "SlackChannel": {
       "capability": "slack",
       "doc": [
-        "A public channel the user chose, by its id and its name without the #."
+        "A public channel the user chose, by its id and its name without the #. A",
+        "channel's id is only a name for it, so don't read anything into its first",
+        "letter."
       ],
       "fields": [
         {
@@ -1519,7 +1521,7 @@
           "since": 1,
           "later": false,
           "format": "channel",
-          "pattern": "C[A-Z0-9]{8,30}"
+          "pattern": "[A-Z][A-Z0-9]{8,30}"
         },
         {
           "name": "name",
@@ -1639,6 +1641,28 @@
     }
   },
   "signals": {
+    "update": {
+      "capability": "slack",
+      "since": 1,
+      "value": {
+        "slack": {
+          "list": "string"
+        },
+        "connection": {
+          "only": true,
+          "optional": true
+        },
+        "chosen": {
+          "only": true,
+          "optional": true
+        }
+      },
+      "doc": [
+        "The module's Slack channels, by id, with something new to read. chosen is there",
+        "when the user has just chosen or unticked them, or turned slack-read on or off,",
+        "and connection when Slack has just connected or gone."
+      ]
+    },
     "refresh": {
       "capability": "ui",
       "since": 1,
@@ -1666,28 +1690,6 @@
       "doc": [
         "The id of a panel that just got the focus, and again when the window comes back",
         "to it."
-      ]
-    },
-    "update": {
-      "capability": "ui",
-      "since": 1,
-      "value": {
-        "slack": {
-          "list": "string"
-        },
-        "connection": {
-          "only": true,
-          "optional": true
-        },
-        "chosen": {
-          "only": true,
-          "optional": true
-        }
-      },
-      "doc": [
-        "The module's Slack channels, by id, with something new to read. chosen is there",
-        "when the user has just chosen or unticked them, or turned slack-read on or off,",
-        "and connection when Slack has just connected or gone."
       ]
     }
   }

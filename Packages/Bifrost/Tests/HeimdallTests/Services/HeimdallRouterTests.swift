@@ -326,7 +326,7 @@ struct HeimdallRouterTests {
         noCalls.callBurst = 0
         var noNotes = CallLimits.standard
         noNotes.notifyBurst = 0
-        let bad: [String: WireValue] = ["channel": .string("D0123ABCD")]
+        let bad: [String: WireValue] = ["channel": .string("general")]
         let good: [String: WireValue] = ["channel": .string(channelID)]
         let chose = "hasChannel \(channelID)"
         let asked = ["isOn", "has slack-read"]
@@ -570,7 +570,7 @@ struct HeimdallRouterTests {
     // MARK: Slack
 
     // A channel the user didn't choose is refused straight after the parse, before the reader
-    // is asked anything, and a direct message's id never gets as far as the check. A module
+    // is asked anything, and so is a direct message's id, which nobody can choose. A module
     // without slack-read isn't asked about its channels at all.
     @Test func aChannelThatWasntChosenIsRefused() async {
         let rig = Rig()
@@ -588,8 +588,9 @@ struct HeimdallRouterTests {
         let direct = Rig()
         #expect(
             await direct.call("slack.history", ["channel": .string("D0123ABCD")])
-                == refused(.badInput))
-        #expect(direct.services.events == ["isOn", "has slack-read"])
+                == refused(.channelNotChosen))
+        #expect(
+            direct.services.events == ["isOn", "has slack-read", "hasChannel D0123ABCD"])
 
         let quiet = Rig()
         quiet.services.change { $0.allowed.remove(.slackRead) }

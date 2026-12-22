@@ -31,7 +31,7 @@ pnpm exec bifrost-module fix --require slack@1 --dry-run
 ```
 
 ```text
-Every Bifrost that runs modules has Slack 2.
+Every Bifrost that runs modules has Slack 3.
 ```
 
 That's the answer for everything there is so far. For a later revision it shows the change to
@@ -89,6 +89,20 @@ const older = page ? (await page(channel, { cursor: oldest })).messages : []
 
 Have the fallback do something true without the option. Calling `history` without `cursor` here
 would only show the newest page twice.
+
+## A signal is only a hint
+
+You can listen for a later signal with no guard and nothing in `requires`, as an older Bifrost just
+never sends it, and the check has nothing to say about it. Bifrost can also drop one when a module
+is busy, so have something true to do without it. While its page is pending, `useSlack` asks again
+every 10 seconds, six times at most, and then waits for `update` or Refresh. `useSlackChannels` only
+does that after `too-fast` or `too-many-calls`, so if the `update` for a newly ticked channel is
+lost, the list stays as it was until Refresh or `reload()`. `inspect` with a signal's name says
+which revision brought it.
+
+If the module can't be right without hearing something, use the call it goes with, and guard or
+require that. In a signal's value, read the keys you know and leave the rest, as a later Bifrost can
+add more.
 
 ## Being there isn't being allowed
 

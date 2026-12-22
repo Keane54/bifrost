@@ -16,14 +16,22 @@ its rules in `docs/behaviour/registry.md`.
 
 ## The safe write
 
-Every store writes its file the same way, so a crash or a power cut never leaves half a file
-behind.
+Every store writes its file the same way, so a crash doesn't leave half a file behind, and the file
+is synced before the rename so that a power cut shouldn't either.
 
 - A write goes to a temporary file in the same folder, named with a new UUID and ending in `.tmp`,
   and opened with `O_EXCL` so that it can never take over a file that's already there. The write
   syncs that file with `F_FULLFSYNC` (falling back to `F_BARRIERFSYNC`, then `fsync`) and then
   renames it over the real file, which gets the mode 0600. If any step fails, the temporary file
-  is removed and the old file stays as it was.
+  is removed and the old file stays as it was, apart from a failed sync of the folder (below), when
+  the new file is already in place.
+- That's enough for whole files, but not for the newest one, as until the disk gets round to keeping
+  the rename a power cut can bring the old file back. `heimdall.json` is the one file where that
+  matters enough to wait for, so its save also syncs the `Modules` folder after the rename
+  (`WriteSteps.syncingFolder`) and only counts as saved once that's done. It adds about 2.5 ms to a
+  save of about 4.5 ms, off the main actor. When the folder can't be synced the save counts as
+  failed and is tried again. A volume that has no way to sync a folder at all, which says so with
+  `EINVAL`, `ENOTSUP` or `EOPNOTSUPP`, is let off, and there a power cut can still undo the rename.
 - The text uses two spaces of indent, sorted keys, `/` left unescaped and a final newline.
 - The UI state store and the window state store each have one save task (`SaveQueue`), which
   writes the newest state off the main actor, one write at a time. A state that's waiting while a
@@ -382,6 +390,13 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   when it does, so they can't come back with an Allow that never showed them. The one thing that can
   outlive its permission is a daily cap you picked, when the record had no stamp (below), as it only
   ever makes the next Allow give less.
+- An Allow that gives a permission afresh, or turns it back on, only gives what its ask showed. So
+  it leaves out whatever a later Bifrost keeps for that permission that this one can't show, a field
+  inside its settings or the whole entry of a permission that has none here
+  (`PermissionSettings.allowAfresh`). A permission that still stands keeps those, as one of them
+  could be what narrows it. The Slack channels you'd picked do come back with the switch, on
+  purpose, and Settings lists them under it, but if a later Bifrost had something of its own beside
+  them they go too and you choose again, as this one can't tell what it said about them.
 - `ModulePermission.setting`, in `ModuleRecord.swift`, says which permission has which settings, and
   it's the only place that does. Reading, writing, dropping, taking back and seeing that a module
   may do less than before all go through it, so a new permission doesn't compile until somebody has
@@ -422,7 +437,11 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and
   `channels` or `hosts` that can't be read are none. An entry in `settings` that isn't an object is
   read as the strictest there is for its permission, no channels, no hosts or a cap of 1, and when
-  `settings` itself isn't one, so is every permission you've answered about. The file keeps the
+  `settings` itself isn't one, so is every permission you've answered about. `null` isn't an object
+  either, so only a missing entry reads as nothing picked. Damage to the whole of `settings` takes
+  the entries of permissions this version doesn't know with it. Their grants stay, and the first
+  save here writes no entry for them, so a later Bifrost finds missing settings there rather than
+  bad ones. That's left as it is, as Bifrost never writes a file like that. The file keeps the
   record as it was until something in it changes, so a later Bifrost with a wider range finds its
   own number again. Only the count is put right straight away: the open saves it as the cap reached
   that day, as with no job able to start nothing else might, and every launch would hold the
@@ -448,8 +467,9 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
 
 A full disk refuses to save `heimdall.json`, and the old file would then still allow something
 you'd just turned off. Deleting a file usually still works on a full disk, so each module with
-anything allowed has a stamp, an empty file at `module-grants/<id>` in the support folder, and a
-record only counts for what it allows while its stamp is there (`GrantStamps`).
+anything allowed, or with settings kept for a permission you've turned off, has a stamp, an empty
+file at `module-grants/<id>` in the support folder, and a record only counts for either while its
+stamp is there (`GrantStamps`, `ModuleRecord.needsStamp`).
 
 - When the store opens, a record that allows something with no stamp keeps what you turned off, but
   allows nothing until you allow it again, which the module's next start asks you ("What a module's
@@ -459,28 +479,70 @@ record only counts for what it allows while its stamp is there (`GrantStamps`).
   the model and the job suggestion come from what the ask shows. Only a daily cap you'd picked
   stays, and the Allow drops that too when it's higher than the one the ask shows. Only a plain file
   counts as a stamp, and stamps that can't be read count as none.
-- A module with everything turned off has no stamp and doesn't need one, so its permissions
-  keep their settings for when you turn one back on.
+- A module with everything turned off keeps its permissions' settings for when you turn one back on,
+  so it needs a stamp as well. Without one those settings go the same way, a later Bifrost's among
+  them, and turning `slack-read` back on brings the channel picker up. Your answers still stand, so
+  its next start doesn't ask. Otherwise a channel you'd taken away could come back: with
+  `slack-read` turned on and a channel unticked while the disk's full, the file still has it off
+  with the old channels.
+- Bifrost Dev builds from before that kept no stamp for a module with everything off, so the first
+  open after one drops those modules' channels, hosts and models, once, and keeps their daily caps
+  and answers. A module with anything allowed already has its stamp and loses nothing. Going back
+  to one of those builds and changing such a module there costs it the same again.
 - Taking anything away deletes the stamp first and saves the record after, in that order. That
-  covers a permission's switch, a Slack channel you untick, a host, a lower daily cap while
-  `llm-jobs` is on, a Remove and a permission an update or a Reload no longer asks for, as
-  `HeimdallStore` works out for itself that the module may do less than before. The stamp only comes
-  back once a write that has the change in it has landed, and an older write that lands meanwhile
-  doesn't count.
-- When the stamps can't be read at the open they may all still be there, so the first answer about a
-  module that was withdrawn for it counts as taking something away too. Its stamp goes first and its
-  row says so until the answer's saved.
-- An Allow saves the record first and makes the stamp after, so a stamp never stands for something
-  the file doesn't say.
+  covers a permission's switch, a Slack channel you untick, a host, a lower daily cap or another
+  model while `llm-jobs` is on, a Remove and a permission an update or a Reload no longer asks for,
+  as `HeimdallStore` works out for itself that the module may do less than before. Any change of
+  model counts, as Bifrost doesn't say that one costs less than another. The stamp only comes back
+  once a write that has the change in it has landed, and an older write that lands meanwhile doesn't
+  count.
+- A permission you switch off in the approval of an update or a Go back is taken away as you answer,
+  before the new version is saved, so it stays off when that save fails and the module stays on the
+  version it was on.
+- A stamp only vouches for a record this Bifrost read or wrote. When the stamps or `heimdall.json`
+  can't be read at the open, or the record can't, an old stamp may still be there, so the first
+  answer about the module deletes it whatever the answer is, and it's made again once that answer's
+  saved. When the file itself can't be read nothing is saved at all, so the module asks again at the
+  next open rather than having what the file said back.
+- An Allow saves the record first and makes the stamp after, so in one running Bifrost a stamp is
+  only made for what's been saved. That goes for a change made as Bifrost quits too, which only gets
+  its stamp from its own save.
 - So a write that fails, a crash or a quit between the two leaves the module with nothing allowed
   after a restart, and the most it costs you is allowing the rest of it again.
 - While a change like that isn't saved, the permission's row in Settings > Modules says so, the
-  Event log has a line, and Health shows the failed save.
-- One case is left. If the support folder refuses the delete as well as the write, and goes on
-  refusing until Bifrost quits, the old file and its stamp are both still there, so what you turned
-  off can be on again after a restart. The row says so from the moment it happens. A power cut can
-  also land between the two changes in whatever order the disk kept them, as neither the delete nor
-  the folder is synced.
+  Event log has a line, and Health shows the failed save. When the old stamp can't be deleted, or
+  the disk can't be made to keep that it was, both say the change may be undone after a restart. If
+  the store never saw what was taken, because it couldn't read the file, the rows of every
+  permission you've answered about say it.
+- A power cut can undo whatever the disk hasn't been made to keep, so two things are synced. The
+  `module-grants` folder is, as soon as a stamp's deleted, off the main actor and whether or not the
+  save works, which takes about 3 ms. And the save doesn't count until the `Modules` folder is ("The
+  safe write", above), so on a volume that can sync a folder, the disk is asked to keep the file
+  before the stamp is made. Without the first, a stamp that had just been deleted was still there on
+  a copy of the disk made 15 seconds later, when no save had gone through. Making a stamp isn't
+  synced, as losing one only means you're asked again.
+- A sync of a deleted stamp that fails is tried again with each retry of the save, and once more at
+  a quit, which waits for it. When `heimdall.json` couldn't be read there's no save to retry, so
+  only the quit does. A save that lands settles it, as the file is right by then.
+
+These aren't the same thing, and each leaves something else behind. When Bifrost itself crashes,
+whatever the file system already has is still there, so a deleted stamp stays deleted. When the file
+system refuses a write or a delete, Bifrost knows and can say so. When the power goes, only what the
+disk has been made to keep is sure to be there. And once a write is finished and synced, Bifrost
+takes the disk's word for it.
+
+What's left, and why:
+
+| What can happen | Which kind |
+| --- | --- |
+| The power goes within a few milliseconds of what you took away, before the first sync is done, and it's on again after the restart. | Power loss. Until the sync has finished the change may not be on the disk. |
+| The power goes while neither the save nor the sync of the deleted stamp has worked, which the row says. After a quit like that nothing asks the disk again until the module's next change. | Power loss, on a disk that's already refusing. |
+| The support folder refuses the delete as well as the write until Bifrost quits, as when it's read-only or the disk is failing, so the old file and its stamp are both still there. The row says so from the moment it happens. | The file system refusing. Bifrost keeps trying and the row says so, but has nowhere else it writes this. |
+| A disk says it has kept something when it hasn't, or something other than Bifrost puts an older copy of the support folder back, such as a restored backup. | Bifrost can't detect it. It relies on what the disk reports. |
+| Two copies of the same app run on one support folder, as `open -n` starts them. Each saves the whole file from its own memory, so the second can bring back what you took away in the first. | Not dealt with yet. Quit the second copy. |
+| The power goes, or Bifrost crashes, after a save and before its stamp is made or kept, so the module asks again and you pick its channels again. | A choice. It's the safe way round, and syncing the stamp as well would only spare you the ask. |
+| A cap or a model you change while `llm-jobs` is off, on a disk that refuses it, is the old one after a restart. | A choice. Turning `llm-jobs` on shows the cap and the model it gives, and never gives more. |
+| The cap for all modules, on a disk that refuses it, is the old one after a restart. | A choice. It isn't what any one module may do, no stamp stands for it, and its row says it isn't saved. |
 
 ## Modules/data/\<id\>/storage.json
 
