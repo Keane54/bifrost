@@ -65,6 +65,13 @@ package actor ModuleRuntime {
         case line([UInt8]), tooLong, ended
     }
 
+    // A call that has passed the runtime's own checks and goes to the router.
+    private struct Call: Sendable {
+        let id: Int
+        let name: String
+        let args: WireValue
+    }
+
     private enum CodeLine {
         case ready([UInt8])
         case refused(StartFailure)
@@ -92,6 +99,8 @@ package actor ModuleRuntime {
     private var lastDropCount: Duration?
     private var watchdog: Watchdog
     private var callsWaiting: Set<Int> = []
+    // The module's storage calls in the order they came, which one task answers one at a time.
+    private let storageCalls = AsyncStream.makeStream(of: Call.self)
     private var attached = false
     private var generation = 0
     private let decoder = JSONDecoder()
@@ -414,7 +423,9 @@ package actor ModuleRuntime {
     // MARK: While the module runs
 
     // The writer and the watchdog run as children, and the reader runs in the body so it can add
-    // a child for each call. Once the reader stops, everything else is cancelled.
+    // a child for each call. The storage calls share one child, as two of them can touch the same
+    // key: with a child each, an older save could land after a newer one. Once the reader stops,
+    // everything else is cancelled, and the storage calls still in line are dropped.
     private func serve(_ channel: ProcessChannel, elapsed: @escaping @Sendable () -> Duration)
         async
     {
@@ -423,6 +434,12 @@ package actor ModuleRuntime {
             // watchdog finds out which.
             group.addTask { try? await channel.pumpOutbox() }
             group.addTask { await self.watch(channel, elapsed: elapsed) }
+            group.addTask { [calls = storageCalls.stream] in
+                for await call in calls {
+                    if self.hasEnded { return }
+                    await self.answer(call, on: channel)
+                }
+            }
             await read(channel, elapsed: elapsed, calls: &group)
             group.cancelAll()
         }
@@ -520,11 +537,20 @@ package actor ModuleRuntime {
             case .object = args, HostLimits.callArgsFit(args)
         else { return .protocolFault("bad-call") }
         callsWaiting.insert(id)
-        group.addTask { [router] in
-            let outcome = await router.answer(name: name, args: args)
-            await self.settle(id, with: outcome, on: channel)
+        let call = Call(id: id, name: name, args: args)
+        if StorageCall.Name(exactly: name) != nil {
+            storageCalls.continuation.yield(call)
+        } else {
+            group.addTask { await self.answer(call, on: channel) }
         }
         return nil
+    }
+
+    // Runs off the actor, so a slow answer never holds up the reader.
+    @concurrent
+    private nonisolated func answer(_ call: Call, on channel: ProcessChannel) async {
+        let outcome = await router.answer(name: call.name, args: call.args)
+        await settle(call.id, with: outcome, on: channel)
     }
 
     // The result waits its turn in the outbox rather than being dropped, as the module's promise

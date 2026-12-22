@@ -1007,6 +1007,14 @@ before any of that.
 - An optional arg can be left out, but `null` doesn't count as leaving it out, so a notification's
   `body`, a job's `input` or `json`, a Discuss request's `cards` or Slack's `limit` sent as `null`
   is `bad-input`. Only `storage.set` takes `null`, as its `value`, to remove the key.
+- One run's storage calls are handled one at a time, in the order the module made them. So the
+  last of several quick saves is the one that stays, and a `storage.get` sees every set and remove
+  the module made before it, whether or not it waited for them. A module can only count on that for
+  storage. Every other call runs beside the rest, so a slow job or Slack read never holds up a save,
+  a save never holds up a notification, and two of them sent together can be handled in either
+  order, such as two notifications, two jobs or two Discuss requests. A module that needs one to
+  come after another waits for the first one's answer. When the module stops, the storage calls
+  still waiting their turn are dropped with every other call that hasn't been handled yet.
 - The answer to every call but `storage.get` goes through the secret filter on the way out, so a
   token in a session name, a job's answer or anywhere else reaches the module as `***`. Every text
   and key in it is cleaned of hidden characters first, all but tab and LF, so a module that shows
