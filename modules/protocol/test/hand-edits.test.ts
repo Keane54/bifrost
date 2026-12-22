@@ -2,7 +2,7 @@
 // still to change by hand, on a copy of the good fixture. Vitest runs this file as it is:
 // pnpm exec vitest run protocol/test/hand-edits.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -14,8 +14,12 @@ const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-hand-edits-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
-const services = 'Packages/Bifrost/Sources/Heimdall/Services'
+const heimdall = 'Packages/Bifrost/Sources/Heimdall'
+const services = `${heimdall}/Services`
 const framework = 'modules/framework/src'
+const sameBundle =
+  '  Packages/Bifrost/Tests/HeimdallTests/Fixtures/SameBundle/built ' +
+  '(node modules/framework/test/same-bundle.ts, last)'
 const readme = '"What a new call costs" in modules/protocol/README.md says what each one needs.'
 
 // The parts of a spec file these tests change, read as plain JSON.
@@ -68,21 +72,19 @@ test('aNewCallEndsTheRunWithTheFilesToChangeByHand', () => {
   })
   const files = [
     `  ${services}/Capabilities/SlackService.swift`,
+    `  ${heimdall}/Model/SampleData.swift`,
+    `  ${framework}/build/sample-data.ts`,
     `  ${services}/Capabilities/SlackSamples.swift`,
     `  ${framework}/testing/samples/slack.ts`,
     `  ${framework}/testing/sample.ts`,
+    `  ${framework}/testing/call-args.ts`,
+    `  ${framework}/testing/check-answer.ts`,
     `  ${framework}/client/calls.ts`,
     `  ${framework}/client/index.ts`,
+    sameBundle,
   ]
   const start = "Still to change by hand for slack.rooms, where it isn't done yet:"
   assert.deepEqual(lines, [start, ...files, readme])
-
-  // One whose arg has a target needs the harness to know which channel it reads too.
-  const targeted = byHand(slack => {
-    copyCall(slack, 'slack.thread', 'slack.replies', 'replies(channel, ts)')
-    return undefined
-  })
-  assert.ok(targeted.includes(`  ${framework}/testing/call-args.ts`))
 })
 
 test('aNewCapabilityEndsTheRunWithItsServiceAndSampleToo', () => {
@@ -120,12 +122,42 @@ test('aNewCapabilityEndsTheRunWithItsServiceAndSampleToo', () => {
       "where it isn't done yet:",
     `  ${services}/Capabilities/CalendarService.swift`,
     `  ${services}/HeimdallCore.swift`,
+    `  ${services}/HeimdallLinks.swift`,
     `  ${services}/Capabilities/CapabilitySamples.swift`,
+    `  ${heimdall}/Model/ModuleRecord.swift`,
+    `  ${heimdall}/UI/ApprovalView.swift`,
+    '  Packages/Bifrost/Sources/BifrostApp/UI/ShellHeimdall.swift',
+    `  ${heimdall}/Model/SampleData.swift`,
+    `  ${framework}/build/sample-data.ts`,
     `  ${framework}/testing/sample.ts`,
+    `  ${framework}/testing/call-args.ts`,
+    `  ${framework}/testing/check-answer.ts`,
     `  ${framework}/client/calls.ts`,
     `  ${framework}/client/index.ts`,
+    '  modules/framework/guides/permissions.md ' +
+      '(pnpm build in modules, then node modules/framework/tools/tables.ts)',
+    sameBundle,
     readme,
   ])
+})
+
+// The files a new call or capability doesn't make, so each is there to change.
+test('everyFileItNamesIsThere', () => {
+  const lines = byHand(slack => {
+    copyCall(slack, 'slack.channels', 'slack.rooms', 'rooms()')
+    slack.permissions['slack-rooms'] = { ...slack.permissions['slack-read'] }
+    delete slack.permissions['slack-rooms'].target
+    slack.permissions['slack-rooms'].title = 'See your rooms'
+    slack.permissions['slack-rooms'].tier = 'standard'
+    delete slack.permissions['slack-rooms'].swift
+    for (const call of Object.values<Loose>(slack.calls)) call.permission = 'slack-read'
+    slack.calls['slack.rooms'].permission = 'slack-rooms'
+    return undefined
+  })
+  const repo = join(import.meta.dirname, '..', '..', '..')
+  const files = lines.filter(line => line.startsWith('  ')).map(line => line.trim().split(' (')[0])
+  assert.ok(files.length > 12)
+  for (const file of files) assert.ok(existsSync(join(repo, file)), file)
 })
 
 test('aChangeThatAddsNoCallNamesNoFiles', () => {

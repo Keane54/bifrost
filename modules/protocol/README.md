@@ -804,6 +804,10 @@ that isn't. The harness checks a call's target with
 `channelOf` in `testing/call-args.ts`, which is written by hand, so a new call that reads a channel,
 or names any other target, needs it there too.
 
+A sample answer has to be read on both sides as well: `parse` in `SampleData.swift` reads it for
+Use sample data, and `build/sample-data.ts` has a check for each call, so the framework doesn't
+compile until a new one has its own.
+
 A brand new capability needs a spec, its place in `core.json`'s list (and any new refusal code in
 `refusalOrder`), a service that the core makes and adds to its lifecycle, and a sample, generated
 or hand-written. `CapabilityServices` gets a field for it from the spec, so the compiler won't

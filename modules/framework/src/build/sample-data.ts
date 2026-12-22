@@ -135,22 +135,37 @@ export function checkSampleData(value: unknown): void {
     calls = value.calls
   }
   if (Object.hasOwn(value, 'storage')) checkStorage(value.storage)
-  // Each data call's answer as Bifrost reads it, where only usage.get's can be null, which it
-  // gives before Bifrost has read any usage.
-  for (const name of ['sessions.list', 'usage.get', 'serviceStatus.get']) {
-    checkAnswer(calls, name, checkBifrostDataSample)
-  }
-  if (Object.hasOwn(calls, 'llm.job')) checkJobAnswer(calls['llm.job'])
-  for (const name of ['slack.channels', 'slack.history', 'slack.thread', 'slack.user']) {
-    checkAnswer(calls, name, checkSlackSample)
+  for (const name of sampleCallKeys) {
+    if (Object.hasOwn(calls, name)) answerChecks[name](calls, name)
   }
 }
 
-// Reads the file's answer for a call, when it has one, and refuses one of the wrong shape by its
-// call, with the first key that's at fault when it's a key the answer hasn't got or one it's
-// missing, as "pins in sessions.list". That's how Bifrost names a key it leaves out too.
+type AnswerCheck = (calls: Fields, name: string) => void
+
+// Checks a call's answer as Bifrost reads it, with the reader its capability's spec generates.
+const readBy =
+  (check: typeof checkSlackSample): AnswerCheck =>
+  (calls, name) =>
+    checkAnswer(calls, name, check)
+
+// How each call's answer is checked. It has every key the file's calls can hold, so a new call
+// doesn't compile until it says how here, rather than letting any answer through. Only usage.get's
+// can be null, which it gives before Bifrost has read any usage.
+const answerChecks: Readonly<Record<(typeof sampleCallKeys)[number], AnswerCheck>> = {
+  'sessions.list': readBy(checkBifrostDataSample),
+  'usage.get': readBy(checkBifrostDataSample),
+  'serviceStatus.get': readBy(checkBifrostDataSample),
+  'llm.job': (calls, name) => checkJobAnswer(calls[name]),
+  'slack.channels': readBy(checkSlackSample),
+  'slack.history': readBy(checkSlackSample),
+  'slack.thread': readBy(checkSlackSample),
+  'slack.user': readBy(checkSlackSample),
+}
+
+// Refuses an answer of the wrong shape by its call, with the first key that's at fault when it's a
+// key the answer hasn't got or one it's missing, as "pins in sessions.list". That's how Bifrost
+// names a key it leaves out too.
 function checkAnswer(calls: Fields, name: string, check: typeof checkSlackSample) {
-  if (!Object.hasOwn(calls, name)) return
   const faults: string[] = []
   if (check(name, calls[name], undefined, field => faults.push(field)) !== null) return
   const [field] = faults
