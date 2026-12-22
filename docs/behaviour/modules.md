@@ -364,7 +364,9 @@ either installed on one complete version or not installed at all, and the next s
 whatever was left over.
 
 Anything Heimdall still keeps for the id, left from a Remove that didn't finish, is forgotten
-before the question, so a new install asks for everything and starts with empty storage. One
+before the question, so a new install asks for everything and starts with empty storage. The
+exception is storage when `installed.json` or `dev-modules.json` was damaged and opened empty
+(`docs/behaviour/stores.md`), as what's kept could be this very module's. One
 install, update or going back of a module runs at a time, and a second one is called off with
 nothing to say.
 
@@ -374,6 +376,7 @@ nothing to say.
 | The tag names another version than the manifest | The release tag \<tag\> doesn't match the module's version, \<version\>. |
 | An installed module has the id, or comes from the same repo, whatever its case | A module with the id \<id\> is already installed. |
 | A dev module has the id, even with Developer mode off | A module with the id \<id\> is already loaded. |
+| `dev-modules.json` can't be read, so Bifrost can't tell which ids it has, which is refused before anything's asked | Bifrost can't read its list of loaded modules, so it can't add a new one. |
 | You said Don't install, or closed Heimdall's panel | This module wasn't installed, as you didn't allow it. |
 | The files couldn't be written or didn't read back, the record didn't save, or `installed.json` is one Bifrost never saves over, such as a later version's, which is refused before anything's asked | Bifrost couldn't save this module's files. |
 
@@ -555,6 +558,7 @@ button: one of the refusals in "The manifest", or one of these.
 | You answered Don't allow when Load asked | This module didn't load, as its permissions were denied. |
 | The folder has gone | Bifrost couldn't find this module's folder. |
 | `installed.json` can't be saved, such as a later version's, so Bifrost can't tell which ids are installed | Bifrost can't read its list of installed modules, so it can't load a new one. |
+| `dev-modules.json` can't be read, so Bifrost can't tell which ids it has | Bifrost can't read its list of loaded modules, so it can't add a new one. |
 
 A module that asks for no permissions starts at once. One that asks for at least one shows the
 approval in Heimdall's panel first (see "Permissions and the approval"), and the module only joins

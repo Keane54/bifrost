@@ -439,22 +439,23 @@ package final class HeimdallCore {
     // channel picker go, its Reload and switch approvals are answered No, its record is deleted,
     // and each service forgets it, which deletes its storage and, once the module's jobs have
     // ended, empties its job folder, as a run empties its folder again at its end, so nothing can
-    // bring it back. A call that needs the storage meanwhile waits for all of this.
-    package func forget(_ id: String) async {
-        await startForget(id).value
+    // bring it back. A call that needs the storage meanwhile waits for all of this. keepingStorage
+    // leaves what the module stored, for an id whose module may have been on a list that's lost.
+    package func forget(_ id: String, keepingStorage: Bool = false) async {
+        await startForget(id, keepingStorage: keepingStorage).value
     }
 
     // The forget, started now: everything in memory goes at once, each service hears the run's
     // end in this turn, which cancels the module's jobs, and the services' forgets and the files
     // follow in the task, which ends once they've gone.
-    func startForget(_ id: String) -> Task<Void, Never> {
+    func startForget(_ id: String, keepingStorage: Bool = false) -> Task<Void, Never> {
         for service in everyService { service.runEnded(module: id) }
         desk.drop(module: id)
         desk.refuseChanges(of: id)
         modules[id] = nil
         whenOpen { [weak self] store in self?.forgetRecord(id, in: store) }
         let previous = forgetting[id]
-        let services = everyService
+        let services = everyService.filter { !keepingStorage || $0 !== storageService }
         let work = Task {
             await previous?.value
             // The newest save holds the forget, whether it ran now or once the store opened.
@@ -855,12 +856,12 @@ package final class HeimdallCore {
         changes += 1
     }
 
-    private func openedStore() async -> HeimdallStore {
     // The job terms an approval shows for the manifest, which are what its Allow gives.
     private func jobTerms(_ manifest: ModuleManifest) -> JobTerms {
         JobTerms(manifest.suggests, standardCap: limits.dailyCap)
     }
 
+    private func openedStore() async -> HeimdallStore {
         if let store { return store }
         let store = await opening.value
         opened(store)

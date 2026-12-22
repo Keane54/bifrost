@@ -221,6 +221,23 @@ one loads.
   can list.
 - The list saves through one save task, as the UI state does, and a quit waits for its last save.
 
+### When a list can't be read
+
+Heimdall keeps what you allowed a module and what it stored by its id alone, and a Load or an
+install forgets both before it asks, as the id is free. When `dev-modules.json` or `installed.json`
+opens empty over a file with something in it, Bifrost can't tell whether the id is free
+(`ModuleListState`), and what it does depends on whether it will ever save over that file. The same
+goes for a Reload whose folder now holds another id.
+
+- A list Bifrost won't save over refuses all three before anything's asked or forgotten: either file
+  when it or the `Modules` folder can't be read or made private, and `installed.json` when it's of
+  another version or its `modules` isn't a list.
+- A list it will save over can't refuse, or nothing could ever be added again: either file when it
+  doesn't parse, and `dev-modules.json` when it's of another version or its `modules` isn't a list.
+  There the module asks for everything afresh, but what the id has stored stays, even if you answer
+  Don't allow. That lasts until Bifrost quits, as by then the file names only what's been added
+  since.
+
 ### What never changes in these files
 
 An older Bifrost can come back to any of these files, and there are two changes it can't meet
@@ -291,9 +308,7 @@ module host opens it, and it follows the rules of `dev-modules.json` above.
   save this module's files." before it asks anything, and the file and every folder under
   `installed` stay as they were. A save that named only this build's modules would let the next
   open's tidy take all the others, which is why there's no backup copy here as the other files
-  have. A Load, or a Reload whose folder now holds another id, is refused too while the file can't
-  be saved, as Bifrost can't tell whether the id is an installed module's and would forget what you
-  allowed it and what it stored.
+  have. A Load is refused too (see "When a list can't be read" above).
 - A file that doesn't parse at all opens with no modules too, and its folders stay through that
   open, but it is saved over: it's copied to `installed.json.unreadable` before the first save,
   and the open after that save tidies away every folder the new record doesn't name.

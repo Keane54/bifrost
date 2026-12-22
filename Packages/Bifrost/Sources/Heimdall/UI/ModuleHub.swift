@@ -90,7 +90,7 @@ package final class ModuleHub {
     let config: ModuleHubConfig
     package let core: HeimdallCore?
     // The installed modules, or nil in a build with no host.
-    private let installed: InstalledModules?
+    let installed: InstalledModules?
     let developerMode: @MainActor () -> Bool
     private let open: @MainActor (PanelID) -> Void
     let close: @MainActor (PanelID) -> Void
@@ -214,6 +214,7 @@ package final class ModuleHub {
         }
         guard let installed else { return }
         installed.isDevListed = { [weak self] in self?.isSaved($0) ?? false }
+        installed.devListState = { [weak self] in self?.store?.state ?? .whole }
         installed.waitForDevList = { [weak self] in _ = await self?.openedStore() }
         installed.changed = { [weak self] in self?.installedChanged($0) }
         Task { [weak self] in
@@ -312,13 +313,13 @@ package final class ModuleHub {
         // anything Bifrost still keeps for it is left over, from a Remove that didn't finish or a
         // list that lost the entry, and it's forgotten before the question, so the module asks
         // again and starts empty.
-        // With installed.json unreadable nothing says which ids are installed, so no Load goes
-        // that far.
+        // With either list unreadable nothing says which ids are free, so no Load goes that far,
+        // and with one lost the id keeps what it stored.
         let id = module.manifest.id
         guard !isTaken(id, in: store) else { return .duplicate(id) }
-        guard installed?.knowsEveryID != false else { return .installedListUnreadable }
+        if let refusal = unknownIDs(in: store) { return refusal }
         if let core {
-            await core.forget(id)
+            await core.forget(id, keepingStorage: isListLost(store))
             let outcome = await core.ask(module.entry, kind: .load)
             guard !isTaken(id, in: store) else { return .duplicate(id) }
             switch outcome {
@@ -420,7 +421,7 @@ package final class ModuleHub {
         if let core {
             // A folder that now holds another id is a new module, so like a Load it starts from
             // nothing and its approval reads as a Load's.
-            if newID != id { await core.forget(newID) }
+            if newID != id { await core.forget(newID, keepingStorage: isListLost(store)) }
             let outcome = await core.ask(module.entry, kind: newID == id ? .reload : .load)
             if case .failure(let refusal) = place(of: old, in: store) { return .refused(refusal) }
             if let refusal = takenElsewhere(newID, replacing: id, in: store) {
@@ -1034,7 +1035,7 @@ package final class ModuleHub {
     }
 
     // A Reload whose folder now holds an id that another dev module or an installed one has is
-    // refused, and so is one with any other id while installed.json can't say whether it has it.
+    // refused, and so is one with any other id while a list can't say whether it has it.
     private func takenElsewhere(_ newID: String, replacing id: String, in store: DevModuleStore)
         -> LoadRefusal?
     {
@@ -1042,13 +1043,25 @@ package final class ModuleHub {
         let refusal: LoadRefusal
         if isTaken(newID, in: store) {
             refusal = .duplicate(newID)
-        } else if installed?.knowsEveryID == false {
-            refusal = .installedListUnreadable
+        } else if let unknown = unknownIDs(in: store) {
+            refusal = unknown
         } else {
             return nil
         }
         refused(id, refusal)
         return refusal
+    }
+
+    // Why nothing can take an id: a list that never saves opens empty whatever its file holds.
+    private func unknownIDs(in store: DevModuleStore) -> LoadRefusal? {
+        if installed?.listState == .closed { return .installedListUnreadable }
+        return store.state == .closed ? .loadedListUnreadable : nil
+    }
+
+    // True when either list opened empty over a file that had something in it, so an id that's
+    // taken now could have been on it.
+    private func isListLost(_ store: DevModuleStore) -> Bool {
+        store.state == .lost || installed?.listState == .lost
     }
 
     // A refused Reload shows in the panels of a module that isn't running. One that runs keeps
