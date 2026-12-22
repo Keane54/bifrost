@@ -45,6 +45,18 @@ watches its built files. With Use sample data on, Bifrost answers the module's c
 The module asks only for `llm-jobs`, so a Summarise waits until you press Refresh in the panel's
 title bar.
 
+## Installing it
+
+Once the module has a release, anyone with Bifrost can install it from this repo:
+
+1. In Bifrost, open Settings > Modules and choose Install from GitHub….
+2. Paste the repo's address, such as `github.com/owner/name`, and choose Install.
+3. Bifrost shows what the module asks for. Choose Install again if you're happy with it.
+
+Bifrost checks for a newer release every day and asks before it updates.
+
+If your repo is public, add the `bifrost-module` topic to it on GitHub, so people can find it there.
+
 ## Releasing
 
 To release, bump `version` in `bifrost-module.json`, commit, and push a tag that's `v` plus the

@@ -591,8 +591,10 @@ function checkOptions(
     if (typeof chosen !== 'string' || typeof label !== 'string') {
       fail(`${where}: ${option} ${shown(item)} isn't {value, label}, both text`)
     }
-    if (seen.has(chosen)) fail(`${where}: ${option} has the value ${shown(chosen)} again`)
-    seen.add(chosen)
+    // Composed, as Swift takes two ways to write the same accented letter for one text.
+    const same = chosen.normalize('NFC')
+    if (seen.has(same)) fail(`${where}: ${option} has the value ${shown(chosen)} again`)
+    seen.add(same)
     for (const [field, text] of [
       ['value', chosen],
       ['label', label],

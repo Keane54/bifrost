@@ -237,8 +237,8 @@ includes, wherever it lives outside `node_modules`, so shared source in a worksp
 module counts as yours, and JavaScript too once `checkJs` is on or the file starts with
 `// @ts-check`. It checks each call to `bifrost` against what the manifest guarantees, so a call
 from a later revision has to be guarded or required, and neither a `// @ts-ignore` or
-`// @ts-expect-error` above one nor a `!` or a cast that takes its `undefined` away, through `any`
-or another cast included, hides it. It checks every API you use against what the module runtime
+`// @ts-expect-error` above one nor a `!` or a cast on the call itself hides it, through `any` or
+another cast included. It checks every API you use against what the module runtime
 has, as well as ordinary type errors.
 
 Some code it can't vouch for: JavaScript without `checkJs`, a file with `// @ts-nocheck`, and a
@@ -248,6 +248,9 @@ builds the module all the same and says it's only partially validated. The check
 dependencies' code and declarations to them, only trusts global declarations in the module's own
 folder, so a shared `.d.ts` beside it that declares Node's globals doesn't make them yours, and
 can't see a call through a name worked out while the module runs, such as `bifrost.slack[name]`.
+Nor does it follow a cast one step away from the call, such as `(bifrost.slack as any).search(q)`,
+or a `!` on a call you've copied into an object of your own. Those build, and then fail on a Bifrost
+that hasn't got the call, so guard the call rather than cast round it.
 It judges a `!` or a cast where it's written, so one you keep in a const and only call behind a
 guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
 still stops the build: leave the cast out and guard the call as it is. Whatever gets through,

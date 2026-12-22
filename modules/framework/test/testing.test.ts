@@ -1550,6 +1550,29 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   assert.throws(() => inventoryAt({ slack: newest + 1 }), { message })
 })
 
+// Swift takes two texts for the same when they'd read the same, however their accents are written,
+// so an option from outside, such as a file's name, can be a second one to Heimdall alone.
+test('twoOptionsWrittenDifferentlyThatReadTheSameAreRefused', async () => {
+  const option = (value: string) => ({ value, label: value })
+  const select = (options: Json) => [
+    ['create', 1, 'Panel', { id: 'main' }],
+    ['create', 2, 'Select', { value: null, options, onChange: { $fn: 1 } }],
+    ['append', 1, 2],
+    ['append', 0, 1],
+  ]
+  const refusalsOf = async (...values: string[]) => {
+    const run = runModule(`__bifrostSend(${JSON.stringify(select(values.map(option)))})`, {
+      manifest,
+    })
+    await run.settle()
+    return run.refusals
+  }
+  assert.deepEqual(await refusalsOf('caf\u00e9', 'cafe'), [])
+  assert.deepEqual(await refusalsOf('caf\u00e9', 'cafe\u0301'), [
+    'Select node 2: options[1] has the value "cafe\u0301" again',
+  ])
+})
+
 // A module that throws as it loads draws nothing, and an empty tree on its own never said why.
 test('anErrorTheModuleDidntCatchSaysWhatItWas', async () => {
   const run = runModule("process.env.DEBUG; console.log('never')", { manifest })
