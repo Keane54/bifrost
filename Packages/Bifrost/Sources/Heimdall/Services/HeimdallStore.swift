@@ -103,7 +103,7 @@ extension HeimdallFile {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
         let version = try? container.decode(Double.self, forKey: .version)
-        guard version == 1 else {
+        guard version == Double(ModuleStoreFiles.version) else {
             laterVersion = version.flatMap { $0 > 1 ? $0 : nil }
             return
         }
@@ -164,7 +164,7 @@ extension HeimdallFile {
     // Every key goes out, with null for the standard cap and before the first job counts.
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
-        try container.encode(1, forKey: .version)
+        try container.encode(ModuleStoreFiles.version, forKey: .version)
         var modules = container.nestedContainer(keyedBy: DynamicKey.self, forKey: .modules)
         for (id, record) in records {
             let key = DynamicKey(stringValue: id)

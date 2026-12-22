@@ -312,8 +312,11 @@ package final class ModuleHub {
         // anything Bifrost still keeps for it is left over, from a Remove that didn't finish or a
         // list that lost the entry, and it's forgotten before the question, so the module asks
         // again and starts empty.
+        // With installed.json unreadable nothing says which ids are installed, so no Load goes
+        // that far.
         let id = module.manifest.id
         guard !isTaken(id, in: store) else { return .duplicate(id) }
+        guard installed?.knowsEveryID != false else { return .installedListUnreadable }
         if let core {
             await core.forget(id)
             let outcome = await core.ask(module.entry, kind: .load)
@@ -1031,13 +1034,21 @@ package final class ModuleHub {
     }
 
     // A Reload whose folder now holds an id that another dev module or an installed one has is
-    // refused.
+    // refused, and so is one with any other id while installed.json can't say whether it has it.
     private func takenElsewhere(_ newID: String, replacing id: String, in store: DevModuleStore)
         -> LoadRefusal?
     {
-        guard newID != id, isTaken(newID, in: store) else { return nil }
-        refused(id, .duplicate(newID))
-        return .duplicate(newID)
+        guard newID != id else { return nil }
+        let refusal: LoadRefusal
+        if isTaken(newID, in: store) {
+            refusal = .duplicate(newID)
+        } else if installed?.knowsEveryID == false {
+            refusal = .installedListUnreadable
+        } else {
+            return nil
+        }
+        refused(id, refusal)
+        return refusal
     }
 
     // A refused Reload shows in the panels of a module that isn't running. One that runs keeps

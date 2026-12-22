@@ -554,6 +554,7 @@ button: one of the refusals in "The manifest", or one of these.
 | Another listed module has the id, or an installed one does | A module with the id \<id\> is already loaded. |
 | You answered Don't allow when Load asked | This module didn't load, as its permissions were denied. |
 | The folder has gone | Bifrost couldn't find this module's folder. |
+| `installed.json` can't be saved, such as a later version's, so Bifrost can't tell which ids are installed | Bifrost can't read its list of installed modules, so it can't load a new one. |
 
 A module that asks for no permissions starts at once. One that asks for at least one shows the
 approval in Heimdall's panel first (see "Permissions and the approval"), and the module only joins

@@ -37,7 +37,7 @@ extension DevModulesFile {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
         let version = try? container.decode(Double.self, forKey: .version)
-        guard version == 1 else {
+        guard version == Double(ModuleStoreFiles.version) else {
             laterVersion = version.flatMap { $0 > 1 ? $0 : nil }
             return
         }
@@ -57,7 +57,7 @@ extension DevModulesFile {
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
-        try container.encode(1, forKey: .version)
+        try container.encode(ModuleStoreFiles.version, forKey: .version)
         var list = container.nestedUnkeyedContainer(forKey: .modules)
         try entries.encode(modules, to: &list)
         try unknown.encode(to: encoder)

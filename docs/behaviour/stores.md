@@ -221,6 +221,20 @@ one loads.
   can list.
 - The list saves through one save task, as the UI state does, and a quit waits for its last save.
 
+### What never changes in these files
+
+An older Bifrost can come back to any of these files, and there are two changes it can't meet
+without losing something. So neither is ever made.
+
+- The `version` of `heimdall.json`, `installed.json`, `dev-modules.json` and each module's
+  `storage.json` stays 1. An older Bifrost opens a later version empty and saves its own over it,
+  with only a backup that nothing reads again, or in the case of `installed.json` shows no modules
+  at all. A new field does the job instead, at the top of the file, a record or an entry, as every
+  Bifrost keeps the ones it doesn't know there.
+- The format of a module's id never widens from 2 to 40 lower-case letters, digits and hyphens,
+  starting with a letter. An older Bifrost drops an entry with any other id and deletes its folder.
+  A new kind of name, such as one with an owner in it, goes in a new field beside the id.
+
 ### Entries Bifrost can't use
 
 These rules hold for `dev-modules.json` and `installed.json` alike (`KeptEntries`), so going back to
@@ -277,7 +291,9 @@ module host opens it, and it follows the rules of `dev-modules.json` above.
   save this module's files." before it asks anything, and the file and every folder under
   `installed` stay as they were. A save that named only this build's modules would let the next
   open's tidy take all the others, which is why there's no backup copy here as the other files
-  have.
+  have. A Load, or a Reload whose folder now holds another id, is refused too while the file can't
+  be saved, as Bifrost can't tell whether the id is an installed module's and would forget what you
+  allowed it and what it stored.
 - A file that doesn't parse at all opens with no modules too, and its folders stay through that
   open, but it is saved over: it's copied to `installed.json.unreadable` before the first save,
   and the open after that save tidies away every folder the new record doesn't name.

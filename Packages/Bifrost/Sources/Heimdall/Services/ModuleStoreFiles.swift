@@ -14,6 +14,11 @@ protocol ModuleStoreFile: Codable, Sendable {
 // The open and the folder rules those files share, from docs/behaviour/stores.md. Each call
 // works on the current thread, so a caller runs it off the main actor.
 enum ModuleStoreFiles {
+    // The version of installed.json, dev-modules.json, heimdall.json and storage.json, which is
+    // never raised: an older Bifrost opens a later one empty, and saves over all but
+    // installed.json. A field can be added instead, as the older one keeps it.
+    static let version = 1
+
     // Reads the file. A missing file opens with the default and a save works, one that doesn't
     // parse is copied to <file>.unreadable before the first save over it, and one of a later
     // version is copied to <name>.v<version>.backup.json beside it. What the decode dropped goes

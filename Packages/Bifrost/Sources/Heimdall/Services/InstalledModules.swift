@@ -152,6 +152,11 @@ package final class InstalledModules {
             || store?.held.contains { $0.id == id } == true
     }
 
+    // False once installed.json has opened as a file Bifrost never saves over, such as a later
+    // version's. The list is empty then whatever the file holds, so claims can't be relied on and
+    // nothing may take an id.
+    var knowsEveryID: Bool { store?.canSave != false }
+
     // Reads the latest release of the repo the user typed and checks its files, ready for
     // install. progress hears each step as it starts, for the install dialog to show.
     package func prepareFromRelease(

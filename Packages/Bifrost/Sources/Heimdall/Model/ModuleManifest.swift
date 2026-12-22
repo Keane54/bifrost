@@ -392,7 +392,9 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
 
     // True for an id Load would take: 2 to 40 lower-case ASCII letters, digits and hyphens,
     // starting with a letter. The stores check an id with it too before it names a record or a
-    // folder, so "..", "a/b" or a look-alike letter never reaches a path.
+    // folder, so "..", "a/b" or a look-alike letter never reaches a path. What it takes never
+    // widens, as an older Bifrost drops an entry with any other id and deletes its folder. A new
+    // kind of name goes in a field of its own.
     package static func isValidID(_ id: String) -> Bool {
         guard idLength.contains(id.utf8.count), let first = id.utf8.first, isLowerLetter(first)
         else { return false }
