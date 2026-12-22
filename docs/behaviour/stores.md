@@ -491,7 +491,8 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   another version opens empty, one of a later version is copied to `heimdall.v<version>.backup.json`
   once before the first save over it, and a file that doesn't parse is copied to
   `heimdall.json.unreadable` first.
-- A write that fails is tried again until it saves, and once more at a quit.
+- A write that fails is tried again until it saves, and once more at a quit. A quit also waits for
+  the save of anything you change while it's waiting, within the 2 seconds all its saves share.
 - Remove deletes the module's record, and everything Bifrost kept for it, so loading or installing
   it again asks again. The records are kept by module id, so an update or a going back keeps what
   you allowed, and an install first forgets anything a Remove that didn't finish left under its id.

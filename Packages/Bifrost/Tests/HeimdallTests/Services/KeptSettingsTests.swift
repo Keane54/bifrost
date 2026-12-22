@@ -637,6 +637,55 @@ struct KeptSettingsTests {
         #expect(disk.tries == 2)
     }
 
+    // A quit waits for the disk to keep the last stamp's delete, and a switch turned off in that
+    // time has a save of its own, which the quit waits for too.
+    @Test func aSwitchTurnedOffLateInAQuitIsSavedBeforeItEnds() async throws {
+        let launches = try Launches(
+            asks: [PermissionCase.entry("notify"), PermissionCase.entry("read-usage")])
+        defer { launches.remove() }
+        let first = await launches.launch()
+        first.allow(launches.demo)
+        await launches.quit(first)
+
+        let disk = StampDisk()
+        let writes = WriteGate()
+        defer {
+            disk.gate.openAll()
+            writes.openAll()
+        }
+        disk.saves.letThrough()
+        disk.failSyncs(false)
+        var steps = disk.steps
+        steps.sync = writes.steps.sync
+        let second = await launches.launch(steps: steps)
+        writes.open()
+        second.setPermission(.notify, on: false, module: "demo")
+        await disk.gate.waitUntilHolding()
+        #expect(await waitUntil { second.taken("demo") == nil })
+        let quit = Task { await launches.quit(second) }
+        #expect(await goesOn(quit, for: .milliseconds(100)))
+
+        second.setPermission(.readUsage, on: false, module: "demo")
+        await writes.waitUntilWriting()
+        disk.gate.openAll()
+        #expect(await goesOn(quit, for: .milliseconds(200)))
+        writes.openAll()
+        await ended(quit)
+        #expect(second.taken("demo") == nil)
+        #expect(await reopened(launches.support).record("demo").grants.allowed.isEmpty)
+    }
+
+    // True when the task hasn't ended by the limit. A signal that ran out stays that way, so each
+    // look has its own.
+    private func goesOn(_ task: Task<Void, Never>, for limit: Duration) async -> Bool {
+        let over = TestSignal()
+        Task {
+            await task.value
+            over.send()
+        }
+        return await !over.value(within: limit)
+    }
+
     // demo with slack-read allowed and both channels, saved and stamped.
     private func allowBoth(_ support: URL) async {
         let store = await reopened(support)

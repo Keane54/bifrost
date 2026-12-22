@@ -656,13 +656,18 @@ package final class HeimdallCore {
 
     // Waits until every forget has finished, each service has flushed, so each storage's newest
     // values are on disk, and heimdall.json holds the newest records, changes made before it
-    // opened included, so a quit keeps them. One that couldn't be saved gets one more try.
+    // opened included, so a quit keeps them. One that couldn't be saved gets one more try, and a
+    // change made while that goes on has a save of its own, which this waits for in turn.
     func waitForWrites() async {
         if !pending.isEmpty { _ = await openedStore() }
         for task in forgetting.values { await task.value }
         for service in everyService { await service.flush() }
-        await lastSave?.value
-        await store?.retryNow()
+        var saved: Task<Void, Never>?
+        repeat {
+            saved = lastSave
+            await saved?.value
+            await store?.retryNow()
+        } while lastSave != saved
     }
 
     // MARK: For the services

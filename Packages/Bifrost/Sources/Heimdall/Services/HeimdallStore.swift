@@ -223,7 +223,7 @@ extension HeimdallFile {
 //   there's no save to try, only the deletes are tried again, at the quit, and taken says that
 //   nothing will be saved. R.aFailedSwitchOffStaysOffAndTriesAgain,
 //   R.aStampThatCantBeDeletedIsStuckUntilItCan, K.anAnswerWhoseOldStampWontGoSaysSo,
-//   K.aChangeNothingCanSaveHoldsUntilTheQuit
+//   K.aChangeNothingCanSaveHoldsUntilTheQuit, K.aSwitchTurnedOffLateInAQuitIsSavedBeforeItEnds
 // - An Allow gives only what its ask showed. K.aFreshAllowLeavesOutWhatALaterBifrostAdded
 @MainActor
 package final class HeimdallStore {
