@@ -1,0 +1,40 @@
+{
+  "name": "target-changed-after-the-parents-work-came-in",
+  "what": "The parent had nothing of its own at the review. Then it got a commit, the child was rebased onto it, and it was squashed into main. The merge base is the same as before and the diff isn't, so the answer can't say it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 4,
+  "compare": "reviewed head",
+  "shown": [
+    "b.txt"
+  ],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": {
+    "name": true,
+    "diff": "not compared",
+    "files": []
+  },
+  "viewedMarksKept": [
+    "a.txt"
+  ],
+  "words": "Since last review. Target changed from `parent` to `main`.",
+  "commits": {
+    "head": "a7e655e168912def710b634e603bb4c011f59846",
+    "main": "7588ad2c69cdff2a7b54e950475d90e2455a4dad",
+    "parent": "d70b83fa9c31c21919c317dbf9ea51947222d20e",
+    "reviewed": "e4fe7a9f9a32945a647696360a95503efe262daa",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

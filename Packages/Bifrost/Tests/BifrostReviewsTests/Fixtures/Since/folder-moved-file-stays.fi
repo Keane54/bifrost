@@ -1,0 +1,395 @@
+commit refs/fixture/start
+mark :1
+author Fixture <fixture@example.invalid> 1767225660 +0000
+committer Fixture <fixture@example.invalid> 1767225660 +0000
+data 5
+start
+deleteall
+M 100644 inline a.txt
+data 291
+a line 1
+a line 2
+a line 3
+a line 4
+a line 5
+a line 6
+a line 7
+a line 8
+a line 9
+a line 10
+a line 11
+a line 12
+a line 13
+a line 14
+a line 15
+a line 16
+a line 17
+a line 18
+a line 19
+a line 20
+a line 21
+a line 22
+a line 23
+a line 24
+a line 25
+a line 26
+a line 27
+a line 28
+a line 29
+a line 30
+
+M 100644 inline b.txt
+data 291
+b line 1
+b line 2
+b line 3
+b line 4
+b line 5
+b line 6
+b line 7
+b line 8
+b line 9
+b line 10
+b line 11
+b line 12
+b line 13
+b line 14
+b line 15
+b line 16
+b line 17
+b line 18
+b line 19
+b line 20
+b line 21
+b line 22
+b line 23
+b line 24
+b line 25
+b line 26
+b line 27
+b line 28
+b line 29
+b line 30
+
+M 100644 inline c.txt
+data 291
+c line 1
+c line 2
+c line 3
+c line 4
+c line 5
+c line 6
+c line 7
+c line 8
+c line 9
+c line 10
+c line 11
+c line 12
+c line 13
+c line 14
+c line 15
+c line 16
+c line 17
+c line 18
+c line 19
+c line 20
+c line 21
+c line 22
+c line 23
+c line 24
+c line 25
+c line 26
+c line 27
+c line 28
+c line 29
+c line 30
+
+M 100644 inline src/one.txt
+data 351
+one line 1
+one line 2
+one line 3
+one line 4
+one line 5
+one line 6
+one line 7
+one line 8
+one line 9
+one line 10
+one line 11
+one line 12
+one line 13
+one line 14
+one line 15
+one line 16
+one line 17
+one line 18
+one line 19
+one line 20
+one line 21
+one line 22
+one line 23
+one line 24
+one line 25
+one line 26
+one line 27
+one line 28
+one line 29
+one line 30
+
+M 100644 inline src/two.txt
+data 351
+two line 1
+two line 2
+two line 3
+two line 4
+two line 5
+two line 6
+two line 7
+two line 8
+two line 9
+two line 10
+two line 11
+two line 12
+two line 13
+two line 14
+two line 15
+two line 16
+two line 17
+two line 18
+two line 19
+two line 20
+two line 21
+two line 22
+two line 23
+two line 24
+two line 25
+two line 26
+two line 27
+two line 28
+two line 29
+two line 30
+
+M 100644 inline src/three.txt
+data 411
+three line 1
+three line 2
+three line 3
+three line 4
+three line 5
+three line 6
+three line 7
+three line 8
+three line 9
+three line 10
+three line 11
+three line 12
+three line 13
+three line 14
+three line 15
+three line 16
+three line 17
+three line 18
+three line 19
+three line 20
+three line 21
+three line 22
+three line 23
+three line 24
+three line 25
+three line 26
+three line 27
+three line 28
+three line 29
+three line 30
+
+commit refs/fixture/reviewed
+mark :2
+author Fixture <fixture@example.invalid> 1767225720 +0000
+committer Fixture <fixture@example.invalid> 1767225720 +0000
+data 8
+reviewed
+from :1
+M 100644 inline src/new.txt
+data 351
+new line 1
+new line 2
+new line 3
+new line 4
+new line 5
+new line 6
+new line 7
+new line 8
+new line 9
+new line 10
+new line 11
+new line 12
+new line 13
+new line 14
+new line 15
+new line 16
+new line 17
+new line 18
+new line 19
+new line 20
+new line 21
+new line 22
+new line 23
+new line 24
+new line 25
+new line 26
+new line 27
+new line 28
+new line 29
+new line 30
+
+commit refs/fixture/main
+mark :3
+author Fixture <fixture@example.invalid> 1767225780 +0000
+committer Fixture <fixture@example.invalid> 1767225780 +0000
+data 4
+main
+from :1
+D src/one.txt
+D src/two.txt
+D src/three.txt
+M 100644 inline lib/one.txt
+data 351
+one line 1
+one line 2
+one line 3
+one line 4
+one line 5
+one line 6
+one line 7
+one line 8
+one line 9
+one line 10
+one line 11
+one line 12
+one line 13
+one line 14
+one line 15
+one line 16
+one line 17
+one line 18
+one line 19
+one line 20
+one line 21
+one line 22
+one line 23
+one line 24
+one line 25
+one line 26
+one line 27
+one line 28
+one line 29
+one line 30
+
+M 100644 inline lib/two.txt
+data 351
+two line 1
+two line 2
+two line 3
+two line 4
+two line 5
+two line 6
+two line 7
+two line 8
+two line 9
+two line 10
+two line 11
+two line 12
+two line 13
+two line 14
+two line 15
+two line 16
+two line 17
+two line 18
+two line 19
+two line 20
+two line 21
+two line 22
+two line 23
+two line 24
+two line 25
+two line 26
+two line 27
+two line 28
+two line 29
+two line 30
+
+M 100644 inline lib/three.txt
+data 411
+three line 1
+three line 2
+three line 3
+three line 4
+three line 5
+three line 6
+three line 7
+three line 8
+three line 9
+three line 10
+three line 11
+three line 12
+three line 13
+three line 14
+three line 15
+three line 16
+three line 17
+three line 18
+three line 19
+three line 20
+three line 21
+three line 22
+three line 23
+three line 24
+three line 25
+three line 26
+three line 27
+three line 28
+three line 29
+three line 30
+
+commit refs/fixture/head
+mark :4
+author Fixture <fixture@example.invalid> 1767225840 +0000
+committer Fixture <fixture@example.invalid> 1767225840 +0000
+data 4
+head
+from :3
+M 100644 inline src/new.txt
+data 351
+new line 1
+new line 2
+new line 3
+new line 4
+new line 5
+new line 6
+new line 7
+new line 8
+new line 9
+new line 10
+new line 11
+new line 12
+new line 13
+new line 14
+new line 15
+new line 16
+new line 17
+new line 18
+new line 19
+new line 20
+new line 21
+new line 22
+new line 23
+new line 24
+new line 25
+new line 26
+new line 27
+new line 28
+new line 29
+new line 30
+
+done

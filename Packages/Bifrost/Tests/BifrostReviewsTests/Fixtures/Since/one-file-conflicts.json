@@ -1,0 +1,37 @@
+{
+  "name": "one-file-conflicts",
+  "what": "Rebased over a conflict in a.txt. That file falls back to its full diff, and the other two are still told apart.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 6,
+  "compare": "replay",
+  "shown": [
+    "b.txt"
+  ],
+  "couldNotSeparate": [
+    "a.txt"
+  ],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [
+    "c.txt"
+  ],
+  "words": "Since last review, without changes from `main`",
+  "commits": {
+    "head": "a67914a08f79e3bd528ec88e205cc94a9a39f8dc",
+    "main": "eb65a8941409218693daeadae10eac8443110d4f",
+    "reviewed": "4069fb2136f96370fefe0f778c8c5f075b44e467",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

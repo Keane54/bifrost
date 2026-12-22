@@ -20,6 +20,9 @@ package struct SavedReview: Sendable, Equatable {
     package var earlier: [String] = []
     // The review that may have reached GitHub, or that differs from what you sent.
     package var submission: Submission?
+    // The newest review of yours that isn't of a run, with what it was about. One from github.com
+    // is saved by OutsideReviews.
+    package var lastReview: ReviewedVersion?
     // When a poll first said that the PR has closed or left every list, or nil while it's open.
     package var goneSince: Date?
     // The runs that this Bifrost can't read, as they are in the file.
@@ -163,10 +166,13 @@ package struct SavedReview: Sendable, Equatable {
             guard let submission = Submission(submission) else { return .unreadable }
             review.submission = submission
         }
+        // One that doesn't read only means that the window shows you more.
+        review.lastReview = fields["lastReview"].flatMap(ReviewedVersion.init)
         // It only serves the clean-up, so one that doesn't read starts the time again.
         review.goneSince = fields["goneSince"]?.time
         var known: Set = ["version", "pr", "runs", "earlier", "submission", "goneSince"]
         if typed != nil { known.insert("typed") }
+        known.insert("lastReview")
         review.unknown = UnknownFields(fields, known: known)
         return .review(review)
     }
@@ -197,6 +203,7 @@ package struct SavedReview: Sendable, Equatable {
         if !runs.isEmpty { fields["runs"] = .array(runs) }
         if !earlier.isEmpty { fields["earlier"] = .array(earlier.map(JSONValue.string)) }
         fields["submission"] = submission?.json
+        fields["lastReview"] = lastReview?.json
         if let goneSince { fields["goneSince"] = .time(goneSince) }
         return .object(unknown.merged(with: fields))
     }

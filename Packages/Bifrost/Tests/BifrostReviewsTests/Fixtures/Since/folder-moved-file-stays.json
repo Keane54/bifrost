@@ -1,0 +1,39 @@
+{
+  "name": "folder-moved-file-stays",
+  "what": "Main moved a folder, and the PR's new file stayed where it was. Git's own setting guesses that it should move.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 6,
+  "compare": "replay",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [
+    "src/new.txt"
+  ],
+  "words": "Since last review, without changes from `main`",
+  "firstDesign": {
+    "shown": [
+      "src/new.txt"
+    ],
+    "wrong": "shows a file you reviewed as newly added"
+  },
+  "commits": {
+    "head": "475761049456c1912a9dba63cf751fa403e18390",
+    "main": "feb492d86d7cdb67156507de8f1ef9fc07db416f",
+    "reviewed": "4555c4521d2a4841a12c30cb5f438537f4460f4b",
+    "start": "580daf82253f58385c2cb1c8c849931726cc6155"
+  }
+}

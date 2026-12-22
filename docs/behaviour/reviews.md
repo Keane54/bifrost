@@ -518,32 +518,33 @@ without dropping the PR.
 | Review requests and request events | 10 and the newest 10 | Not marked |
 
 A To review PR reads no reviews, threads or comments. It reads the latest opinion of each reviewer,
-which gives your own last review (for the Approve button) and the count of other approvals. A My
-PRs PR reads the whole conversation, and its latest opinions give the decisions. It also reads its
-merge state (`mergeable`: mergeable, conflicting or unknown while GitHub works it out) and the
-commit its base branch is on (`baseRefOid`), which the conflict rounds need, and it reads up to 50
-checks rather than 20, because the CI rounds only act on a full list. On top of that it reads what
-the Merge button needs (see "Merging"): GitHub's merge state (`mergeStateStatus`) and the merge
-settings of its base repository as you see them (`viewerDefaultMergeMethod`,
-`squashMergeAllowed`, `mergeCommitAllowed` and `rebaseMergeAllowed`). They're plain fields, so they
-don't make the query cost any more. The settings come through `baseRepository`, which GitHub can
-give as null, so an error in one of them only takes that object with it rather than the whole PR.
-When GitHub leaves one of these out, or gives null, the button just doesn't show and the log names
-the field. A PR of yours whose draft flag is missing counts as a draft for the same reason, and the
-log names that too.
+which gives your own last review (for the Approve button) and the count of other approvals, and the
+commit its target is on. A My PRs PR reads the whole conversation, and its latest opinions give the
+decisions. It also reads its merge state (`mergeable`: mergeable, conflicting or unknown while
+GitHub works it out) and the commit its base branch is on (`baseRefOid`), which the conflict rounds
+need, and it reads up to 50 checks rather than 20, because the CI rounds only act on a full list.
+On top of that it reads what the Merge button needs (see "Merging"): GitHub's merge state
+(`mergeStateStatus`) and the merge settings of its base repository as you see them
+(`viewerDefaultMergeMethod`, `squashMergeAllowed`, `mergeCommitAllowed` and `rebaseMergeAllowed`).
+They're plain fields, so they don't make the query cost any more. The settings come through
+`baseRepository`, which GitHub can give as null, so an error in one of them only takes that object
+with it rather than the whole PR. When GitHub leaves one of these out, or gives null, the button
+just doesn't show and the log names the field. A PR of yours whose draft flag is missing counts as
+a draft for the same reason, and the log names that too.
 
 A PR you've reviewed reads only what its Reviewed or Closed row needs (`ReviewedPR`): the title,
-the author, when it last changed, whether and when it merged or closed, its head commit, your
-reviews and its newest 20 commits. Your reviews come from two lists, the latest opinion and the
-latest review of each reviewer, because a review that's only a comment never shows in the first.
-Your verdict is your newest approval or change request that still stands, and with neither, a
-comment or a dismissed review reads as Commented, so a comment after an approval still reads You
-approved, as it does on To review. The time of your review is the time of your newest one of any
-kind, so the new commits count from the last time you looked: they're the commits after that
-review's commit among the newest 20, and the count is unknown when that commit isn't there, after
-a force push say, or once more than 20 commits have landed. A pending review isn't submitted, so
-it doesn't count. Each list covers 20 reviewers, so on a PR with more than that your review can be
-missing until you review again, and such a PR makes no new mark (see "What each poll records").
+the author, when it last changed, whether and when it merged or closed, its head commit, its target
+branch with that one's commit, your reviews and its newest 20 commits. Your reviews come from two
+lists, the latest opinion and the latest review of each reviewer, because a review that's only a
+comment never shows in the first. Your verdict is your newest approval or change request that still
+stands, and with neither, a comment or a dismissed review reads as Commented, so a comment after an
+approval still reads You approved, as it does on To review. The time of your review is the time of
+your newest one of any kind, so the new commits count from the last time you looked: they're the
+commits after that review's commit among the newest 20, and the count is unknown when that commit
+isn't there, after a force push say, or once more than 20 commits have landed. A pending review
+isn't submitted, so it doesn't count. Each list covers 20 reviewers, so on a PR with more than that
+your review can be missing until you review again, and such a PR makes no new mark (see "What each
+poll records").
 
 Neither of the reviewed searches ever fails a poll. When one is missing or can't be read, the answer
 still counts and that list counts as cut, while an error inside one PR only drops that PR. GitHub's
@@ -764,6 +765,7 @@ alone.
 | `runs[].findings` | Each finding's `id`, kind, text, path, line and side, the text of its `lines` on that commit, your version of the text (`edited`), and its `state`: `open`, `included`, `dismissed` or `submitted` |
 | `earlier` | Texts an earlier build kept without the review they belong to, until you delete them |
 | `submission` | A review that may have reached GitHub, or that isn't there as you sent it: when you clicked, the account, the commit, and a list of `operations`, which holds one review for now, with its `state`, exactly what went, the IDs of the reviews you already had, and the ID GitHub gave it. The state `differs` without that ID means only you can settle it |
+| `lastReview` | Your newest review from github.com, when Bifrost could tell what it was about: its `commit`, the time and its `base`, as a run has them (see [Since last review](review-diff.md#since-last-review)) |
 | `goneSince` | When a poll first said that the PR has closed or left every list |
 
 A new round adds its result beside the earlier ones, so nothing you edited or ticked is replaced.

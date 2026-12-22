@@ -1,0 +1,38 @@
+{
+  "name": "two-merge-bases-same-as-before",
+  "what": "Two merge bases, and the same two as at the review. Only a commit was added, so there is nothing unknown.",
+  "seen": {
+    "commit": "head",
+    "base": "parent",
+    "mergeBases": [
+      "parent",
+      "main"
+    ]
+  },
+  "now": {
+    "head": "head-2",
+    "base": "parent",
+    "tip": "parent-merged",
+    "merged": null
+  },
+  "step": 4,
+  "compare": "reviewed head",
+  "shown": [
+    "a.txt"
+  ],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [],
+  "words": "Since last review",
+  "commits": {
+    "child-merged": "c6ae47fb94437c8d9508f51df13a4bcd9ac6e620",
+    "head": "8a5c2e5c358270ecffeefef5a9e2bed57587d079",
+    "head-2": "90cd0e7ad1de391002784fa04feb5268822fa4a2",
+    "main": "e24bd7ff7dd8afd20c5dbcad2c9f68003a373457",
+    "parent": "79352307d21bb95e8cd84dbb2b2e695f692535dc",
+    "parent-merged": "0df638183f697864485ec32c89dd081fae121d29",
+    "reviewed": "6d73cbbe98e6043ae406566b44de514e434665b4",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

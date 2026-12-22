@@ -1,0 +1,349 @@
+commit refs/fixture/start
+mark :1
+author Fixture <fixture@example.invalid> 1767225660 +0000
+committer Fixture <fixture@example.invalid> 1767225660 +0000
+data 5
+start
+deleteall
+M 100644 inline a.txt
+data 291
+a line 1
+a line 2
+a line 3
+a line 4
+a line 5
+a line 6
+a line 7
+a line 8
+a line 9
+a line 10
+a line 11
+a line 12
+a line 13
+a line 14
+a line 15
+a line 16
+a line 17
+a line 18
+a line 19
+a line 20
+a line 21
+a line 22
+a line 23
+a line 24
+a line 25
+a line 26
+a line 27
+a line 28
+a line 29
+a line 30
+
+M 100644 inline b.txt
+data 291
+b line 1
+b line 2
+b line 3
+b line 4
+b line 5
+b line 6
+b line 7
+b line 8
+b line 9
+b line 10
+b line 11
+b line 12
+b line 13
+b line 14
+b line 15
+b line 16
+b line 17
+b line 18
+b line 19
+b line 20
+b line 21
+b line 22
+b line 23
+b line 24
+b line 25
+b line 26
+b line 27
+b line 28
+b line 29
+b line 30
+
+M 100644 inline c.txt
+data 291
+c line 1
+c line 2
+c line 3
+c line 4
+c line 5
+c line 6
+c line 7
+c line 8
+c line 9
+c line 10
+c line 11
+c line 12
+c line 13
+c line 14
+c line 15
+c line 16
+c line 17
+c line 18
+c line 19
+c line 20
+c line 21
+c line 22
+c line 23
+c line 24
+c line 25
+c line 26
+c line 27
+c line 28
+c line 29
+c line 30
+
+commit refs/fixture/parent
+mark :2
+author Fixture <fixture@example.invalid> 1767228600 +0000
+committer Fixture <fixture@example.invalid> 1767228600 +0000
+data 6
+parent
+from :1
+M 100644 inline b.txt
+data 289
+b line 1
+b line 2
+b line 3
+b line 4
+parent
+b line 6
+b line 7
+b line 8
+b line 9
+b line 10
+b line 11
+b line 12
+b line 13
+b line 14
+b line 15
+b line 16
+b line 17
+b line 18
+b line 19
+b line 20
+b line 21
+b line 22
+b line 23
+b line 24
+b line 25
+b line 26
+b line 27
+b line 28
+b line 29
+b line 30
+
+commit refs/fixture/reviewed
+mark :3
+author Fixture <fixture@example.invalid> 1767231600 +0000
+committer Fixture <fixture@example.invalid> 1767231600 +0000
+data 8
+reviewed
+from :2
+M 100644 inline a.txt
+data 288
+a line 1
+a line 2
+a line 3
+a line 4
+child
+a line 6
+a line 7
+a line 8
+a line 9
+a line 10
+a line 11
+a line 12
+a line 13
+a line 14
+a line 15
+a line 16
+a line 17
+a line 18
+a line 19
+a line 20
+a line 21
+a line 22
+a line 23
+a line 24
+a line 25
+a line 26
+a line 27
+a line 28
+a line 29
+a line 30
+
+commit refs/fixture/main
+mark :4
+author Fixture <fixture@example.invalid> 1767226200 +0000
+committer Fixture <fixture@example.invalid> 1767226200 +0000
+data 4
+main
+from :1
+M 100644 inline c.txt
+data 287
+c line 1
+c line 2
+c line 3
+c line 4
+c line 5
+c line 6
+c line 7
+c line 8
+main
+c line 10
+c line 11
+c line 12
+c line 13
+c line 14
+c line 15
+c line 16
+c line 17
+c line 18
+c line 19
+c line 20
+c line 21
+c line 22
+c line 23
+c line 24
+c line 25
+c line 26
+c line 27
+c line 28
+c line 29
+c line 30
+
+commit refs/fixture/parent-merged
+mark :5
+author Fixture <fixture@example.invalid> 1767231660 +0000
+committer Fixture <fixture@example.invalid> 1767231660 +0000
+data 13
+parent-merged
+from :2
+merge :4
+M 100644 inline c.txt
+data 287
+c line 1
+c line 2
+c line 3
+c line 4
+c line 5
+c line 6
+c line 7
+c line 8
+main
+c line 10
+c line 11
+c line 12
+c line 13
+c line 14
+c line 15
+c line 16
+c line 17
+c line 18
+c line 19
+c line 20
+c line 21
+c line 22
+c line 23
+c line 24
+c line 25
+c line 26
+c line 27
+c line 28
+c line 29
+c line 30
+
+commit refs/fixture/child-merged
+mark :6
+author Fixture <fixture@example.invalid> 1767231720 +0000
+committer Fixture <fixture@example.invalid> 1767231720 +0000
+data 12
+child-merged
+from :3
+merge :4
+M 100644 inline c.txt
+data 287
+c line 1
+c line 2
+c line 3
+c line 4
+c line 5
+c line 6
+c line 7
+c line 8
+main
+c line 10
+c line 11
+c line 12
+c line 13
+c line 14
+c line 15
+c line 16
+c line 17
+c line 18
+c line 19
+c line 20
+c line 21
+c line 22
+c line 23
+c line 24
+c line 25
+c line 26
+c line 27
+c line 28
+c line 29
+c line 30
+
+commit refs/fixture/head
+mark :7
+author Fixture <fixture@example.invalid> 1767231780 +0000
+committer Fixture <fixture@example.invalid> 1767231780 +0000
+data 4
+head
+from :6
+M 100644 inline a.txt
+data 284
+a line 1
+a line 2
+a line 3
+a line 4
+child
+a line 6
+a line 7
+a line 8
+a line 9
+a line 10
+a line 11
+a line 12
+a line 13
+a line 14
+later
+a line 16
+a line 17
+a line 18
+a line 19
+a line 20
+a line 21
+a line 22
+a line 23
+a line 24
+a line 25
+a line 26
+a line 27
+a line 28
+a line 29
+a line 30
+
+done

@@ -46,7 +46,9 @@ private func samples() throws -> [GitCommand] {
         .updateRef(HeldRef(number: 7, commit: try commit())),
         .deleteRef(HeldRef(number: 7, commit: try commit())), .seenRefs(number: 7),
         .keepSeen(SeenRef(number: 7, commit: try commit())),
-        .dropSeen(SeenRef(number: 7, commit: try commit())), .fileList(from: head, to: other),
+        .dropSeen(SeenRef(number: 7, commit: try commit())),
+        .fileList(from: head, to: other, renames: true),
+        .replay(try commit(), from: try commit(), onto: try commit()),
         .patch(from: head, to: other, ["src/a.swift"]), .blobPatch(head, other), .blobSize(head),
         .find(["-x"], in: head, ["src/a.swift"]), .generatedMarks(in: head, ["src/a.swift"]),
         .isHere(try commit()),
@@ -99,6 +101,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .dropSeen: "dropSeen"
     case .seenRefs: "seenRefs"
     case .fileList: "fileList"
+    case .replay: "replay"
     case .patch: "patch"
     case .blobPatch: "blobPatch"
     case .blobSize: "blobSize"
@@ -111,7 +114,7 @@ private func caseName(_ command: GitCommand) -> String {
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 48)
+        #expect(Set(try samples().map(caseName)).count == 49)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -253,7 +256,8 @@ struct GitCommandTests {
         #expect(GitCommand.add([]).isRefused)
         // A diff or a search takes object IDs only, and a search needs a text and a path.
         for command: GitCommand in [
-            .fileList(from: "-x", to: head), .fileList(from: head, to: "HEAD"),
+            .fileList(from: "-x", to: head, renames: true),
+            .fileList(from: head, to: "HEAD", renames: false),
             .patch(from: head, to: "--output=x", []), .blobPatch("-x", head), .blobSize("-x"),
             .generatedMarks(in: "HEAD", ["a"]), .find(["a"], in: "HEAD", ["a"]),
             .find([], in: head, ["a"]), .find(["a"], in: head, []), .find([""], in: head, ["a"]),

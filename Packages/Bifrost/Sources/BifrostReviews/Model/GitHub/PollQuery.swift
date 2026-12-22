@@ -129,7 +129,7 @@ package enum PollQuery {
     // comment-only review never shows in latestOpinionatedReviews, and its newest commits, to
     // count the ones after your review.
     private static let reviewed = """
-        number title updatedAt state mergedAt closedAt headRefOid
+        number title updatedAt state mergedAt closedAt headRefOid baseRefName baseRefOid
         repository { name owner { login } }
         author { login }
         latestOpinionatedReviews(first: \(opinionsLimit)) { nodes { \(yourReview) } }
@@ -158,7 +158,9 @@ package enum PollQuery {
           }
         }
         fragment ReviewedFields on PullRequest { \(reviewed) }
-        fragment ToReviewFields on PullRequest { \(head) \(opinions) \(checks(checksLimit)) }
+        fragment ToReviewFields on PullRequest {
+          \(head) \(opinions) \(checks(checksLimit)) baseRefOid
+        }
         fragment MineFields on PullRequest {
           \(head) \(opinions) \(conversation) \(checks(mineChecksLimit)) \(mergeState)
           \(mergeButton)

@@ -1,0 +1,34 @@
+{
+  "name": "folder-moved-file-follows",
+  "what": "The same, and the author moved the new file along. It shows as moved, which it was.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 6,
+  "compare": "replay",
+  "shown": [
+    "lib/new.txt",
+    "src/new.txt"
+  ],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [],
+  "words": "Since last review, without changes from `main`",
+  "commits": {
+    "head": "c7776366fc90088b33d3b5e62b4fee5816d76ea4",
+    "main": "feb492d86d7cdb67156507de8f1ef9fc07db416f",
+    "reviewed": "4555c4521d2a4841a12c30cb5f438537f4460f4b",
+    "start": "580daf82253f58385c2cb1c8c849931726cc6155"
+  }
+}

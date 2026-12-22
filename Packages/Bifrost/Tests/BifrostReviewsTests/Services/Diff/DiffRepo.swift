@@ -44,12 +44,14 @@ struct DiffRepo {
 
     // The output of plain git in the made-up repository. fails: an exit code of 1 is an answer too.
     @discardableResult
-    func run(_ args: [String], fails: Bool = false) async throws -> String {
+    func run(_ args: [String], fails: Bool = false, input: Data? = nil) async throws
+        -> String
+    {
         let identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
         let result = await ProcessRunner().run(
             Command(
                 testGit, identity + ["-C", work] + args, environment: env, timeout: .seconds(30),
-                outputLimit: 32 * 1_048_576))
+                outputLimit: 32 * 1_048_576, input: input))
         let ok = result.succeeded || fails && result.end == .exited(1)
         try #require(ok, "git \(args.joined(separator: " ")): \(result.stderr)")
         return result.stdout
@@ -78,15 +80,14 @@ struct DiffRepo {
         return try #require(CommitID(try await run(["rev-parse", "HEAD"]).trimmed()))
     }
 
-    // Bifrost's clone gets every branch as it is now.
-    func fetch() async throws {
+    // Bifrost's clone gets every branch as it is now, or the refs of the refspec.
+    func fetch(_ refspec: String = "+refs/heads/*:refs/remotes/origin/*") async throws {
         if !FileManager.default.fileExists(atPath: clone.path(percentEncoded: false)) {
             try FileManager.default.createDirectory(at: clone, withIntermediateDirectories: true)
             let cloned = await git.run(.clone(URL(filePath: work)), in: .newClone(clone))
             try #require(cloned.succeeded, "\(cloned.stderr)")
         }
-        let all = "+refs/heads/*:refs/remotes/origin/*"
-        let fetched = await git.run(.fetch(refspec: all), in: .clone(name))
+        let fetched = await git.run(.fetch(refspec: refspec), in: .clone(name))
         try #require(fetched.succeeded, "\(fetched.stderr)")
     }
 

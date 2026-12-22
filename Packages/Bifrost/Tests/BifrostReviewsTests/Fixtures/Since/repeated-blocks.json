@@ -1,0 +1,33 @@
+{
+  "name": "repeated-blocks",
+  "what": "Main added a fourth copy of a block and the author's edit ended up in another copy. Showing the file is right, as nothing proves it's the same.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "main",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 6,
+  "compare": "replay",
+  "shown": [
+    "d.txt"
+  ],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": null,
+  "viewedMarksKept": [],
+  "words": "Since last review, without changes from `main`",
+  "commits": {
+    "head": "ca324684103dbb6b260800cf075290cd0a6e19e5",
+    "main": "7715ffcaee7a6276e0e800a219d682491c96e7dd",
+    "reviewed": "1ae8d695967487f20bf6b6ef041e4737393e2b63",
+    "start": "5f79b90cf52552a72056cdd9c7e3a47f9c16cd7e"
+  }
+}

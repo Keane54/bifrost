@@ -1,0 +1,37 @@
+{
+  "name": "target-changed-same-diff",
+  "what": "Nothing was pushed. The PR points at main instead of develop, and both leave from the same commit, so the diff is the same.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "develop",
+    "mergeBases": [
+      "start"
+    ]
+  },
+  "now": {
+    "head": "reviewed",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 2,
+  "compare": "nothing",
+  "shown": [],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": {
+    "name": true,
+    "diff": "same",
+    "files": []
+  },
+  "viewedMarksKept": [
+    "a.txt"
+  ],
+  "words": "No new commits. Target changed from `develop` to `main`.",
+  "commits": {
+    "develop": "316609af74a7702494a96807ee34af0b9b123c76",
+    "main": "f709f452a2c53a169d024630c05a8ea32ce5f01a",
+    "reviewed": "3a7c5f3e106b557f8e1254fd234df85a3360c79a",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

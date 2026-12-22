@@ -1,0 +1,48 @@
+{
+  "name": "seed-508-target-changed-then-main-merged-in",
+  "what": "Seed 508 in its shortest form. Before the review: main. After it: retarget cmain. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven mixed"
+  ],
+  "step": 6,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": true,
+    "diff": "changed",
+    "files": [
+      "f2"
+    ]
+  },
+  "commits": {
+    "reviewed": "0799d73302d93a9ec6cb82d742eb46c1f671d188",
+    "head": "fd6fff93388a316fad328224e301ae74d2cda5c0",
+    "target": "112c11d2a1e05d1245c25918ee52c44b37a5d161",
+    "merge-base-then-1": "ee5f87e38ff24d4f445943272ce4805e2cd4ca44"
+  },
+  "withoutSecondReplay": {
+    "shown": [
+      "f2"
+    ],
+    "couldNotSeparate": [],
+    "target": {
+      "name": true,
+      "diff": "not compared",
+      "files": []
+    }
+  }
+}

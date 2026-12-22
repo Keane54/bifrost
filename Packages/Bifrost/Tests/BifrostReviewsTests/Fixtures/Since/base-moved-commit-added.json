@@ -1,0 +1,47 @@
+{
+  "name": "base-moved-commit-added",
+  "what": "The parent was squashed into main and the child points at main now, but its author only added a commit. The parent's file is in the diff again.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "parent"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "main",
+    "merged": null
+  },
+  "step": 4,
+  "compare": "reviewed head",
+  "shown": [
+    "a.txt"
+  ],
+  "couldNotSeparate": [],
+  "noLongerChanged": [],
+  "target": {
+    "name": true,
+    "diff": "changed",
+    "files": [
+      "b.txt"
+    ]
+  },
+  "viewedMarksKept": [],
+  "words": "Since last review. Target changed from `parent` to `main`.",
+  "firstDesign": {
+    "shown": [
+      "a.txt",
+      "b.txt"
+    ],
+    "wrong": "shows the parent's b.txt as the author's new work"
+  },
+  "commits": {
+    "head": "47ed8d0bcf53557b755c4979feef61ca696014f1",
+    "main": "79e95dac1187791defc8d93aee5f124ef9256cb1",
+    "parent": "327ee9a60d79b83f8125729b278b134188846b25",
+    "reviewed": "52288d869b5fdbb36f94c01d6a65d7c107e826bd",
+    "start": "2b91405c93bccfa3db89c6292e1a1c4d4df34955"
+  }
+}

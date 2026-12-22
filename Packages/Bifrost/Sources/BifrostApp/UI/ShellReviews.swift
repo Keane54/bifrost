@@ -617,9 +617,13 @@ package final class ReviewsParts {
             // poll can show a comment, and tidy what's saved of PRs that have been gone for long.
             // This wraps whatever the setup and the rounds hooked up.
             let answered = watcher.answered
+            let outside = repos.flatMap { repos in
+                seen.map { OutsideReviews(git: repos.git, files: store.files, seen: $0) }
+            }
             watcher.answered = { [weak writes, files = store.files, now] answer in
                 answered(answer)
                 writes?.checkReviews()
+                outside?.polled(answer, now: now())
                 files.tidy(now: now(), isGone: answer.isGone)
             }
             settleConsents(store)

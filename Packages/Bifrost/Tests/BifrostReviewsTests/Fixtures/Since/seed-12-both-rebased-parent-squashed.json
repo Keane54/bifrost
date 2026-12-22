@@ -1,0 +1,48 @@
+{
+  "name": "seed-12-both-rebased-parent-squashed",
+  "what": "Seed 12 in its shortest form. Before the review: nothing. After it: prebase crebase squash. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven mixed"
+  ],
+  "step": 6,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": true,
+    "diff": "changed",
+    "files": [
+      "f2"
+    ]
+  },
+  "commits": {
+    "reviewed": "48f61aec71937b5eea6a6f795db7ee7ab7a3a60a",
+    "head": "bfe994b0e98b1f2df215a8126a96be980cb1e4aa",
+    "target": "6a1b2d5c604bce50e40e2128847977a7681821a2",
+    "merge-base-then-1": "3b9af69662bd32ac70f975892f8f5e91c1a45dd7"
+  },
+  "withoutSecondReplay": {
+    "shown": [
+      "f2"
+    ],
+    "couldNotSeparate": [],
+    "target": {
+      "name": true,
+      "diff": "not compared",
+      "files": []
+    }
+  }
+}

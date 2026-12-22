@@ -1,0 +1,44 @@
+{
+  "name": "seed-818-parent-merged-in-and-rebased-again",
+  "what": "Seed 818 in its shortest form. Before the review: main. After it: prebase cparent prebase. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "parent",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven mixed"
+  ],
+  "step": 6,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": false,
+    "diff": "changed",
+    "files": [
+      "f2"
+    ]
+  },
+  "commits": {
+    "reviewed": "77e521ccbbab609197fbce23dd7ff80ce43552a5",
+    "head": "37f3505ba06d36ff8a21bbf2939be8f4780d568b",
+    "target": "76acadc16eb07dde0bad79b7697875d037d36bd3",
+    "merge-base-then-1": "3b9af69662bd32ac70f975892f8f5e91c1a45dd7"
+  },
+  "withoutSecondReplay": {
+    "shown": [
+      "f2"
+    ],
+    "couldNotSeparate": [],
+    "target": null
+  }
+}

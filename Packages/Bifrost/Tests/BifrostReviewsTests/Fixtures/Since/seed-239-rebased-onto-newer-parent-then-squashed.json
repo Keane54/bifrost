@@ -1,0 +1,40 @@
+{
+  "name": "seed-239-rebased-onto-newer-parent-then-squashed",
+  "what": "Seed 239 in its shortest form. Before the review: nothing. After it: parent crebase squash. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "rule also",
+    "seven also"
+  ],
+  "step": 4,
+  "shown": [
+    "f0"
+  ],
+  "couldNotSeparate": [],
+  "target": {
+    "name": true,
+    "diff": "changed",
+    "files": [
+      "f0"
+    ]
+  },
+  "commits": {
+    "reviewed": "a95f0b219a1b76380c619dc32d1a5e144ddf3839",
+    "head": "00d33458b410803cae129d2395542e172e514827",
+    "target": "97c9870d3a1a076f989d19676dbfa579f9415a0a",
+    "merge-base-then-1": "cff472411e7aec615e845b8bc5912a98cb66785f"
+  }
+}

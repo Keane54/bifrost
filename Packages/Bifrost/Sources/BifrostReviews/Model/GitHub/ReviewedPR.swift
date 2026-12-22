@@ -35,6 +35,30 @@ package struct ReviewedPR: Sendable, Equatable {
     // nil when neither list holds a submitted review of yours.
     package var yours: YourReview?
     package var since: CommitsSince
+    // nil when GitHub gave none.
+    package var target: PRTarget?
+}
+
+// The branch a PR goes into, and the commit it was on.
+package struct PRTarget: Sendable, Equatable {
+    package var name: BranchName
+    package var tip: CommitID
+
+    package init(name: BranchName, tip: CommitID) {
+        self.name = name
+        self.tip = tip
+    }
+
+    init?(_ name: String?, _ tip: String?) {
+        guard let name = name.flatMap(BranchName.init), let tip = tip.flatMap(CommitID.init) else {
+            return nil
+        }
+        self.init(name: name, tip: tip)
+    }
+}
+
+extension PullRequest {
+    var target: PRTarget? { PRTarget(baseRef, baseSHA) }
 }
 
 extension YourReview {

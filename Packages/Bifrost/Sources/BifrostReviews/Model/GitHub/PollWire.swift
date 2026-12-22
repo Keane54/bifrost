@@ -519,7 +519,8 @@ extension PullRequestWire {
             yours: yours,
             since: CommitsSince(
                 after: yours, head: headRefOid,
-                commits: recentCommits?.nodes?.map { $0.decoded?.commit?.oid }))
+                commits: recentCommits?.nodes?.map { $0.decoded?.commit?.oid }),
+            target: PRTarget(baseRefName, baseRefOid))
     }
 
     // The merge state, or nil when GitHub gave none or a value that Bifrost does not know.

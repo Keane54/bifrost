@@ -1,0 +1,37 @@
+{
+  "name": "seed-20-parent-squashed-nothing-pushed",
+  "what": "Seed 20 in its shortest form. Before the review: nothing. After it: squash. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "main",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven out"
+  ],
+  "step": 2,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": true,
+    "diff": "changed",
+    "files": [
+      "f0"
+    ]
+  },
+  "commits": {
+    "reviewed": "f75a57a88b6510506c52c225705f282dc6305364",
+    "head": "f75a57a88b6510506c52c225705f282dc6305364",
+    "target": "70014bbd44bc2103dc1776597687922577b1d8fe",
+    "merge-base-then-1": "166e37964c7d4331ef0a5464615f98375ddbc16f"
+  }
+}

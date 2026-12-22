@@ -7,8 +7,8 @@ import BifrostFoundation
 import Foundation
 
 package struct CloneReader: Sendable {
-    private let git: RepoGit
-    private let repo: RepoName
+    let git: RepoGit
+    let repo: RepoName
 
     package init(git: RepoGit, repo: RepoName) {
         self.git = git
@@ -42,20 +42,22 @@ package struct CloneReader: Sendable {
                 generated: GeneratedFile.reason(file.path, marked: marks[file.path]))
         }
         let says: ComparisonSays =
-            switch (pr.merged, scope) {
-            case (.unknown, _), (_, .sinceReview): .couldntCompare
-            case (.no, .all) where bases.base.mergeBases == [pr.head]: .empty
+            switch pr.merged {
+            case .unknown: .couldntCompare
+            case .no where bases.base.mergeBases == [pr.head]: .empty
             default: .all
             }
-        return Comparison(
-            scope: scope, bases: bases, files: files, says: says, target: .unknown,
+        let all = Comparison(
+            scope: .all, bases: bases, files: files, says: says, target: .unknown,
             from: start.hex,
             shown: Dictionary(compared.map { ($0.path, $0) }) { first, _ in first })
+        guard scope == .sinceReview, let seen = saved.reviewed else { return all }
+        return try await since(seen, pr, all)
     }
 
     // Every file that differs between two commits or trees, with its lines.
-    private func compared(from: String, to: String) async throws -> [ComparedFile] {
-        let listed = try await mustRun(.fileList(from: from, to: to))
+    func compared(from: String, to: String) async throws -> [ComparedFile] {
+        let listed = try await mustRun(.fileList(from: from, to: to, renames: true))
         guard let entries = RawEntry.parse(listed.stdout) else { throw Self.unreadable }
         if entries.isEmpty { return [] }
         let patch = await git.run(.patch(from: from, to: to, []), in: .clone(repo))
@@ -81,7 +83,7 @@ package struct CloneReader: Sendable {
         return entries.compactMap { files[$0.path] }
     }
 
-    private func compared(_ entries: ArraySlice<RawEntry>, from: String, to: String) async throws
+    func compared(_ entries: ArraySlice<RawEntry>, from: String, to: String) async throws
         -> [ComparedFile]
     {
         let command = GitCommand.patch(from: from, to: to, entries.map(\.path))
@@ -116,7 +118,7 @@ package struct CloneReader: Sendable {
         ComparedFile(entry, [], tooLarge: try await size(entry.new ?? entry.old ?? ""))
     }
 
-    private func mergeBases(_ first: CommitID, _ second: CommitID) async throws -> [CommitID] {
+    func mergeBases(_ first: CommitID, _ second: CommitID) async throws -> [CommitID] {
         let found = await git.run(.mergeBase(first, second), in: .clone(repo))
         // Two histories with nothing in common, which isn't a failure.
         if found.end == .exited(1), found.stderr.isEmpty { return [] }
@@ -243,7 +245,10 @@ package struct CloneReader: Sendable {
         // case of ASCII letters.
         if !text.utf8.allSatisfy({ $0 < 0x80 }) { texts += [text.lowercased(), text.uppercased()] }
         var new: [String: Int] = [:]
-        var old: [String: Int] = [:]
+        // The old lines are in the tree each file is compared with: for one that's shown whole
+        // that's the merge base, whatever the rest is compared with.
+        var old: [String: [String: Int]] = [:]
+        let base = comparison.bases.base.mergeBases.first?.hex ?? comparison.from
         // The deletions of each file, in order.
         var deletions: [Int: [LineChange]] = [:]
         for (index, file) in comparison.files.enumerated() {
@@ -252,7 +257,8 @@ package struct CloneReader: Sendable {
             let gone = shown.changes.filter { !$0.old.isEmpty }
             if gone.isEmpty { continue }
             deletions[index] = gone
-            old[shown.oldPath ?? shown.path] = index
+            let isWhole = if case .fullDiff = file.state { true } else { false }
+            old[isWhole ? base : comparison.from, default: [:]][shown.oldPath ?? shown.path] = index
         }
         // Each match with its place from the top: the file, the new line it's at or above, and the
         // old lines before the new ones.
@@ -269,11 +275,13 @@ package struct CloneReader: Sendable {
         for line in try await lines(texts, in: comparison.bases.head.hex, new.keys.sorted()) {
             if let index = new[line.path] { add(line, index, .right, at: line.number) }
         }
-        for line in try await lines(texts, in: comparison.from, old.keys.sorted()) {
-            guard let index = old[line.path],
-                let deletion = Self.deletion(of: line.number, deletions[index] ?? [])
-            else { continue }
-            add(line, index, .left, at: deletion.new.lowerBound)
+        for (tree, old) in old {
+            for line in try await lines(texts, in: tree, old.keys.sorted()) {
+                guard let index = old[line.path],
+                    let deletion = Self.deletion(of: line.number, deletions[index] ?? [])
+                else { continue }
+                add(line, index, .left, at: deletion.new.lowerBound)
+            }
         }
         return found.sorted { $0.place.lexicographicallyPrecedes($1.place) }.map(\.match)
     }
@@ -401,26 +409,42 @@ package struct CloneReader: Sendable {
 
     // The blob of the file in the commit, or nil when it has none there.
     private func blob(_ path: String, in commit: CommitID) async throws -> String? {
-        // <mode> <type> <blob>, a tab and the path
-        for entry in try await mustRun(.treeEntries(commit, [path])).stdout.nulFields {
-            let sides = entry.split(separator: "\t", maxSplits: 1)
-            let fields = sides[0].split(separator: " ")
-            guard sides.count == 2, sides[1] == path, fields.count == 3 else { continue }
-            return fields[1] == "blob" ? String(fields[2]) : nil
+        let version = try await versions([path], in: commit)[path]
+        return version?.isSubmodule == true ? nil : version?.id
+    }
+
+    // What each path is in the commit: a blob, or the commit of a submodule. A path that isn't
+    // there, or that's a folder, has none.
+    func versions(_ paths: [String], in commit: CommitID) async throws
+        -> [String: (id: String, isSubmodule: Bool)]
+    {
+        let asked = Set(paths)
+        var versions: [String: (id: String, isSubmodule: Bool)] = [:]
+        for part in Self.parts(paths, path: \.self) {
+            // <mode> <type> <id>, a tab and the path
+            let listed = try await mustRun(.treeEntries(commit, Array(part)))
+            for entry in listed.stdout.nulFields {
+                let sides = entry.split(separator: "\t", maxSplits: 1)
+                let fields = sides[0].split(separator: " ")
+                guard sides.count == 2, fields.count == 3, asked.contains(String(sides[1])) else {
+                    continue
+                }
+                versions[String(sides[1])] = (String(fields[2]), fields[1] == "commit")
+            }
         }
-        return nil
+        return versions
     }
 
     // MARK: - Running git
 
     private static let failed = "Bifrost couldn't read the changes: "
-    private static let unreadable = RepoError.git(failed + "git's answer didn't make sense.")
+    static let unreadable = RepoError.git(failed + "git's answer didn't make sense.")
 
-    private func mustRun(_ command: GitCommand) async throws -> ExecResult {
+    func mustRun(_ command: GitCommand) async throws -> ExecResult {
         try Self.checked(await git.run(command, in: .clone(repo)))
     }
 
-    private static func checked(_ result: ExecResult) throws -> ExecResult {
+    static func checked(_ result: ExecResult) throws -> ExecResult {
         if result.end == .cancelled { throw CancellationError() }
         guard result.succeeded else { throw RepoError.git(failed + RepoStore.reason(result)) }
         return result

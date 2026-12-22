@@ -1,0 +1,269 @@
+feature done
+blob
+mark :1
+original-oid f59c3e03d0580d07e3a70840130b244dfbb30d5e
+data 222
+0.0 a
+0.0 b
+0.0 c
+0.1 a
+0.1 b
+0.1 c
+0.2 a
+0.2 b
+0.2 c
+0.3 a
+0.3 b
+0.3 c
+0.4 a
+0.4 b
+0.4 c
+0.5 a
+0.5 b
+0.5 c
+0.6 a
+0.6 b
+0.6 c
+0.7 a
+0.7 b
+0.7 c
+0.8 a
+0.8 b
+0.8 c
+0.9 a
+0.9 b
+0.9 c
+0.10 a
+0.10 b
+0.10 c
+0.11 a
+0.11 b
+0.11 c
+
+blob
+mark :2
+original-oid 2b60dc7225ddff3065b7cba3ed92a26193a52776
+data 222
+1.0 a
+1.0 b
+1.0 c
+1.1 a
+1.1 b
+1.1 c
+1.2 a
+1.2 b
+1.2 c
+1.3 a
+1.3 b
+1.3 c
+1.4 a
+1.4 b
+1.4 c
+1.5 a
+1.5 b
+1.5 c
+1.6 a
+1.6 b
+1.6 c
+1.7 a
+1.7 b
+1.7 c
+1.8 a
+1.8 b
+1.8 c
+1.9 a
+1.9 b
+1.9 c
+1.10 a
+1.10 b
+1.10 c
+1.11 a
+1.11 b
+1.11 c
+
+blob
+mark :3
+original-oid b7b209ca094b21511043b2f5be5296fb87e64bc9
+data 222
+2.0 a
+2.0 b
+2.0 c
+2.1 a
+2.1 b
+2.1 c
+2.2 a
+2.2 b
+2.2 c
+2.3 a
+2.3 b
+2.3 c
+2.4 a
+2.4 b
+2.4 c
+2.5 a
+2.5 b
+2.5 c
+2.6 a
+2.6 b
+2.6 c
+2.7 a
+2.7 b
+2.7 c
+2.8 a
+2.8 b
+2.8 c
+2.9 a
+2.9 b
+2.9 c
+2.10 a
+2.10 b
+2.10 c
+2.11 a
+2.11 b
+2.11 c
+
+reset refs/fixture/target
+commit refs/fixture/target
+mark :4
+original-oid 1722fe8bb8ada15f8a89fd3e5c9be0da3fa89db1
+author t <t@example.invalid> 1767225660 +0000
+committer t <t@example.invalid> 1767225660 +0000
+data 2
+1
+M 100644 :1 f0
+M 100644 :2 f1
+M 100644 :3 f2
+
+blob
+mark :5
+original-oid 4db30e529728fc7cd76175fd33ace91f01c0b57e
+data 230
+0.0 a
+0.0 b
+0.0 c
+0.1 a
+0.1 b
+0.1 c
+0.2 a
+0.2 b
+0.2 c
+0.3 a
+0.3 b
+0.3 c
+0.4 a
+0.4 b
+0.4 c
+0.5 a
+0.5 b
+0.5 c
+0.6 a
+0.6 b
+0.6 c
+0.7 a
+0.7 b
+0.7 c
+0.8 a
+0.8 b
+0.8 c
+0.9 a
+!parent 1 0.9
+0.9 c
+0.10 a
+0.10 b
+0.10 c
+0.11 a
+0.11 b
+0.11 c
+
+commit refs/fixture/merge-base-then-1
+mark :6
+original-oid 166e37964c7d4331ef0a5464615f98375ddbc16f
+author t <t@example.invalid> 1767225720 +0000
+committer t <t@example.invalid> 1767225720 +0000
+data 2
+2
+from :4
+M 100644 :5 f0
+
+blob
+mark :7
+original-oid 60de6774ba357c20aeace182388b9a40a422f611
+data 229
+2.0 a
+2.0 b
+2.0 c
+2.1 a
+!child 2 2.1
+2.1 c
+2.2 a
+2.2 b
+2.2 c
+2.3 a
+2.3 b
+2.3 c
+2.4 a
+2.4 b
+2.4 c
+2.5 a
+2.5 b
+2.5 c
+2.6 a
+2.6 b
+2.6 c
+2.7 a
+2.7 b
+2.7 c
+2.8 a
+2.8 b
+2.8 c
+2.9 a
+2.9 b
+2.9 c
+2.10 a
+2.10 b
+2.10 c
+2.11 a
+2.11 b
+2.11 c
+
+commit refs/fixture/reviewed
+mark :8
+original-oid f2331cb9e4983125e5b2a9c313aaf3ca2f13fcbb
+author t <t@example.invalid> 1767225780 +0000
+committer t <t@example.invalid> 1767225780 +0000
+data 2
+3
+from :6
+M 100644 :7 f2
+
+commit refs/fixture/head
+mark :9
+original-oid 70014bbd44bc2103dc1776597687922577b1d8fe
+author t <t@example.invalid> 1767225840 +0000
+committer t <t@example.invalid> 1767225840 +0000
+data 2
+4
+from :4
+M 100644 :5 f0
+
+commit refs/fixture/head
+mark :10
+original-oid 69cd9d2e12c1e68cf9286d8c5045348391c68bec
+author t <t@example.invalid> 1767225900 +0000
+committer t <t@example.invalid> 1767225900 +0000
+data 2
+5
+from :9
+M 100644 :7 f2
+
+commit refs/fixture/target
+mark :11
+original-oid 92fa14a012f75b6df46420fcd42079610841a352
+author t <t@example.invalid> 1767225960 +0000
+committer t <t@example.invalid> 1767225960 +0000
+data 2
+6
+from :4
+M 100644 :5 f0
+
+done

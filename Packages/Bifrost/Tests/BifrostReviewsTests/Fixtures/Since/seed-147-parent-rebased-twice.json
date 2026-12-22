@@ -1,0 +1,44 @@
+{
+  "name": "seed-147-parent-rebased-twice",
+  "what": "Seed 147 in its shortest form. Before the review: nothing. After it: prebase crebase prebase. Every changed line names whose it is.",
+  "seen": {
+    "commit": "reviewed",
+    "base": "parent",
+    "mergeBases": [
+      "merge-base-then-1"
+    ]
+  },
+  "now": {
+    "head": "head",
+    "base": "parent",
+    "tip": "target",
+    "merged": null
+  },
+  "authorChanged": [],
+  "wentWrongAs": [
+    "seven mixed"
+  ],
+  "step": 6,
+  "shown": [],
+  "couldNotSeparate": [],
+  "target": {
+    "name": false,
+    "diff": "changed",
+    "files": [
+      "f0"
+    ]
+  },
+  "commits": {
+    "reviewed": "f2331cb9e4983125e5b2a9c313aaf3ca2f13fcbb",
+    "head": "69cd9d2e12c1e68cf9286d8c5045348391c68bec",
+    "target": "92fa14a012f75b6df46420fcd42079610841a352",
+    "merge-base-then-1": "166e37964c7d4331ef0a5464615f98375ddbc16f"
+  },
+  "withoutSecondReplay": {
+    "shown": [
+      "f0"
+    ],
+    "couldNotSeparate": [],
+    "target": null
+  }
+}

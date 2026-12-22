@@ -53,6 +53,65 @@ apart. Bifrost goes by the name for lockfiles, minified code, source maps, Proto
 that wins in both directions. It's read from before the PR, so an author can't mark their own work
 as generated in the same PR and have it moved out of the way.
 
+## Since last review
+
+When you've reviewed a PR before, the window can show only what its author did after that. If
+somebody just adds a commit, that's the difference between two commits. After a rebase or a merge of
+the target it isn't, as most of that difference is other people's work. A mistake here would hide
+code from you, so the rule comes from a trial on real and random histories, and it's kept exactly as
+it was measured. Don't improve it without a history that shows it going wrong.
+
+The rule needs the commit you reviewed, the name of the target and every merge base, all as they
+were at your review (`ReviewedVersion`). The first of these that fits is the answer (`SinceAnswer`):
+
+| | When | What you see |
+| --- | --- | --- |
+| 1 | GitHub hasn't got the commit you reviewed any more | Everything, and that this is why |
+| 2 | Nothing was pushed | That, and what the target did to the diff |
+| 3 | The PR is merged and nobody knows how, or it's in its target already | Everything, or that nothing's left in it |
+| 4 | Nothing came in from the target | The commit you reviewed against the newest one |
+| 5 | There's more than one merge base, none was saved, or Git fails | Everything |
+| 6 | Anything else, such as a rebase | What the author did, without the target's changes |
+
+For step 6 Git replays what you reviewed onto the new base, as a rebase with no commits of its own
+would, and what differs between that and the newest commit is the author's. Nothing is checked out
+for it. PRs that stand on another PR need a second look, as the parent's work may have moved with
+them: a file that only came along with the parent isn't the author's, and one with the work of both
+is shown whole.
+
+Whatever can't be told apart is shown whole and says why. When the answer is everything, the
+comparison is the same one as All changes, and `says` has the reason. "The changes are the same" is
+only ever said when nothing was pushed.
+
+If the clone has lost the commit you reviewed, Bifrost asks GitHub for it by its ID and keeps it
+(`SeenCommits`). When GitHub can't be reached that's an error, as it can work a minute later.
+
+A review you wrote on github.com counts as well (`OutsideReviews`). GitHub says which commit it was
+about but not what the target was then, so Bifrost works that out from the last poll before it. If
+the target has only moved on since then, and the merge bases are the same with the target of that
+poll as with the one of now, they were the same at your review too. They're then saved with it, and
+the commit is kept. Otherwise the review is left out: when Bifrost wasn't running, when the target
+was rewritten, renamed or took part of the PR in between, or when the repository has no clone. The
+comparison is then with the review before it, which shows you more and never less, or there's none.
+
+### What each file is
+
+Every file that's in the PR now, or was at your review, has one state:
+
+- **Changed**: the author changed it since your review, and you see only that.
+- **Full diff**: the whole diff of the file. Either the author's changes couldn't be separated from
+  the target's, or the target changed what the file's diff is, for example because the PR has
+  another target now. If both changed it, you see the whole diff too, as that has both.
+- **No longer changed**: it was in the PR when you reviewed it and isn't now. No comment goes on it.
+- **Unchanged**: nothing happened to it since your review.
+
+### What the target did
+
+A PR can get another target, or its target can be rewritten, and the diff changes with nothing
+pushed. A comparison of commits can't show that, so it's said beside it (`TargetChange`). It's only
+"rewritten" when the old merge base isn't in the target any more. A target that took a part of the
+PR changes the diff as well, and then the files say so by themselves.
+
 ## Lines and rows
 
 Git ends a line at a newline and nowhere else. The text of a line comes without its ending, and the

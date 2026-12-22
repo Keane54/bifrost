@@ -140,8 +140,7 @@ package struct PullRequest: Sendable, Equatable {
     package var headRef: String
     package var headSHA: String
     package var baseRef: String
-    // The commit of the base branch, or empty when GitHub gave none. Only a PR of the user reads
-    // it.
+    // The commit of the base branch, or empty when GitHub gave none.
     package var baseSHA: String
     // The merge state. Only a PR of the user reads it; it is nil on To review and when GitHub gave
     // no known state.

@@ -415,9 +415,9 @@ struct PollAnswerTests {
         let toReviewStart = try #require(text.range(of: "fragment ToReviewFields"))
         let toReview = String(text[toReviewStart.lowerBound..<mineStart.lowerBound])
         let mine = String(text[mineStart.lowerBound...])
-        // The merge state and the base commit: only a PR of the user.
+        // The merge state: only a PR of the user.
         #expect(mine.contains("mergeable baseRefOid"))
-        #expect(!toReview.contains("mergeable") && !toReview.contains("baseRefOid"))
+        #expect(!toReview.contains("mergeable") && toReview.contains("baseRefOid"))
         #expect(text.components(separatedBy: "mergeable").count == 2)
         // The Merge button's fields: only a PR of the user, and only plain fields, so the poll
         // costs no more. The settings come through baseRepository, which may be null, so an error
@@ -894,7 +894,7 @@ struct PollAnswerTests {
             "$reviewed: String!", "$closed: String!",
             "reviewed: search(query: $reviewed, type: ISSUE, first: 50)",
             "closed: search(query: $closed, type: ISSUE, first: 30)",
-            "number title updatedAt state mergedAt closedAt headRefOid",
+            "number title updatedAt state mergedAt closedAt headRefOid baseRefName baseRefOid",
             "latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt",
             "latestReviews(first: 20) { nodes { author { login } state submittedAt commit { oid",
             "recentCommits: commits(last: 20) { nodes { commit { oid } } }",
@@ -936,6 +936,27 @@ struct PollAnswerTests {
         // A change request, with one commit pushed after it.
         let asked = try reviewed(answer.reviewed, 306)
         #expect(asked.yours?.verdict == .requestChanges && asked.since == .count(1))
+    }
+
+    // Bifrost works out from it what a review on github.com was about, and a PR lacks nothing else
+    // without it.
+    @Test func bothListsReadTheTarget() throws {
+        let tip = oid(301, 9)
+        let data = try FixtureFiles.edited("poll-reviewed") { root in
+            for (list, number) in [("reviewed", 301), ("toReview", 306)] {
+                editPR(&root, list: list, number: number) { node in
+                    node["baseRefName"] = "main"
+                    node["baseRefOid"] = tip
+                }
+            }
+        }
+        let answer = try decoded(data)
+        let target = PRTarget(
+            name: try #require(BranchName("main")), tip: try #require(CommitID(tip)))
+        #expect(try reviewed(answer.reviewed, 301).target == target)
+        #expect(try reviewed(answer.reviewed, 304).target == nil)
+        #expect(answer.toReview.first?.target == target)
+        #expect(answer.faults.isEmpty)
     }
 
     @Test func aCommentAfterAnApprovalKeepsTheApproval() throws {

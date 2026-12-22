@@ -106,6 +106,9 @@ package enum GitCommand: Sendable, Equatable {
     case mergeTreeNames(ours: CommitID, theirs: CommitID)
     // The tree of the index, as an object of the clone.
     case writeTree
+    // What the commit did since the old base, put on the new one: a tree, and the paths that
+    // conflict.
+    case replay(CommitID, from: CommitID, onto: CommitID)
     // A commit of a tree with these parents. It never signs.
     case commitTree(tree: String, parents: [CommitID], message: String)
     // The commit ID of a revision, for example refs/bifrost/pr/7^{commit}.
@@ -145,7 +148,7 @@ package enum GitCommand: Sendable, Equatable {
     // The diff of the review window (docs/behaviour/review-diff.md): what differs between two
     // commits or trees, as modes, blob IDs and paths, with renames and submodules. Only a rename
     // that isn't exact needs the contents of files.
-    case fileList(from: String, to: String)
+    case fileList(from: String, to: String, renames: Bool)
     // The patch of the same two, in the same order. With paths it's only theirs, with no renames.
     case patch(from: String, to: String, [String])
     // The same patch of two blobs.
@@ -228,6 +231,17 @@ package enum GitCommand: Sendable, Equatable {
                 "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", ours.hex,
                 theirs.hex,
             ]
+        case .replay(let commit, let old, let new):
+            Self.noUserAttributes
+                + [
+                    // A folder the target renamed doesn't take the author's new files along. The
+                    // rest is git's own default, as a config of the user could run a program.
+                    "-c", "merge.directoryRenames=false", "-c", "merge.renames=true",
+                    "-c", "merge.renameLimit=7000", "-c", "merge.default=text",
+                    "-c", "merge.renormalize=false", "-c", "diff.algorithm=histogram",
+                    "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages",
+                    "--merge-base=\(old.hex)", new.hex, commit.hex,
+                ]
         case .writeTree: ["write-tree"]
         case .commitTree(let tree, let parents, let message):
             ["commit-tree", "--no-gpg-sign"] + parents.flatMap { ["-p", $0.hex] }
@@ -264,8 +278,9 @@ package enum GitCommand: Sendable, Equatable {
                 "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "--ignore-submodules=none", "--name-only", "-z", from.hex, to.hex, "--",
             ]
-        case .fileList(let from, let to):
-            Self.reviewDiff + ["--raw", "-z", "--no-abbrev"] + Self.renames + [from, to, "--"]
+        case .fileList(let from, let to, let renames):
+            Self.reviewDiff + ["--raw", "-z", "--no-abbrev"]
+                + (renames ? Self.renames : ["--no-renames"]) + [from, to, "--"]
         case .patch(let from, let to, let paths):
             Self.reviewDiff + Self.patch + (paths.isEmpty ? Self.renames : ["--no-renames"])
                 + [from, to, "--"] + paths
@@ -363,7 +378,7 @@ package enum GitCommand: Sendable, Equatable {
             paths.isEmpty || paths.contains { CommitFileRule.pathRefusal($0, for: .held) != nil }
         case .checkoutPaths(_, let paths): paths.isEmpty
         case .commitTree(let tree, _, _): !CommitID.isObjectID(tree)
-        case .fileList(let one, let other), .patch(let one, let other, _),
+        case .fileList(let one, let other, _), .patch(let one, let other, _),
             .blobPatch(let one, let other):
             !CommitID.isObjectID(one) || !CommitID.isObjectID(other)
         case .blobSize(let id): !CommitID.isObjectID(id)
