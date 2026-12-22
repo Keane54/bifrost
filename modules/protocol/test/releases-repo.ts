@@ -23,11 +23,15 @@ export const noDocs: RunOptions = { noDocs: true }
 export const withBase = (base: string): RunOptions => ({ ...noDocs, base })
 
 // The test's git, with no config but the repo's own and none of the GIT_ variables it was started
-// with, so nothing of the user's reaches the test's repo.
+// with, so nothing of the user's reaches the test's repo. Git's own upkeep is off, as each commit
+// and fetch would start a process for it.
 export const gitEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'maintenance.auto',
+  GIT_CONFIG_VALUE_0: 'false',
   GIT_AUTHOR_NAME: 'Test',
   GIT_AUTHOR_EMAIL: 'test@example.invalid',
   GIT_COMMITTER_NAME: 'Test',

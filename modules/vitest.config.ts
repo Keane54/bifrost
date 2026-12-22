@@ -58,8 +58,8 @@ const projects = [
       name: 'protocol',
       root: 'protocol',
       ...packageTests,
-      // The slowest tests make git repos and take about 4 s on a quiet machine, several times that
-      // under load, so 30 s only stops a hang.
+      // The slowest tests make git repos and start dozens of processes one after another. They take
+      // about 8 s on a fairly busy Mac and more as it gets busier, so 30 s only stops a hang.
       testTimeout: 30_000,
       // The emit tests run the TypeScript the generator writes to their scratch folder, and Node
       // loads it there rather than Vite, so Node's own type stripping and imports still judge it.
