@@ -1,12 +1,12 @@
 // Each git command of Reviews, and nothing else (docs/behaviour/reviews.md, "Safety"). RepoGit
 // runs only these cases, with the safe config items before them. The push has one form: a fast
 // forward of one commit to one branch, with no force, no delete and no other ref. No command
-// signs, and no command has the word "force": a worktree goes with worktreePrune after its folder
-// goes. Each list of paths comes after "--", and each other text that is not an ID, or a ref name
-// that Bifrost builds from a PR number, comes after --end-of-options, so a text can never read as
-// an option. No command looks into a submodule folder, which a session can write: status and diff
-// ignore the submodules, and reset does not go into them (RepoGit also refuses add and commit in
-// a worktree with a submodule).
+// signs, and no command has the word "force" or removes a worktree: a copy moves away with git's
+// record of it (CopyMove). Each list of paths comes after "--", and each other text that is not an
+// ID, or a ref name that Bifrost builds from a PR number, comes after --end-of-options, so a text
+// can never read as an option. No command looks into a submodule folder, which a session can write:
+// status and diff ignore the submodules, and reset does not go into them (RepoGit also refuses add
+// and commit in a worktree with a submodule).
 import Foundation
 
 // The local ref of a held commit of PR <number>: refs/bifrost/held/<number>/<commit>. The commit
@@ -46,7 +46,6 @@ package enum GitCommand: Sendable, Equatable {
     case fetch(refspec: String)
     // A detached worktree at the commit.
     case worktreeAdd(URL, CommitID)
-    case worktreePrune
     case resetHard(CommitID)
     // HEAD and the index go to the commit, and the files of the work tree stay as they are: the
     // files of a commit that did not reach GitHub become changes again (RepoStore.uncommit).
@@ -129,6 +128,11 @@ package enum GitCommand: Sendable, Equatable {
     // The tree and the parents of each commit after the given one that Bifrost has from GitHub, one
     // line each, after a line with the commit. A missing ref gives nothing.
     case published(after: CommitID, number: Int)
+    // The files of the worktree that git ignores, a folder with only such files as one entry.
+    case ignored
+    // Keep every commit that a HEAD of the clone was at for good. Without it, git forgets one that
+    // nothing names any more after 30 or 90 days.
+    case keepReflogs(unreachable: Bool)
     // Point the placed ref of PR <number> at the commit where Bifrost put its worktree.
     case place(number: Int, CommitID)
     // Point a held ref at its commit. --no-deref writes the ref itself, never a ref that a
@@ -151,7 +155,6 @@ package enum GitCommand: Sendable, Equatable {
             ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", "origin", refspec]
         case .worktreeAdd(let folder, let commit):
             ["worktree", "add", "--quiet", "--detach", "--", folder.plainPath, commit.hex]
-        case .worktreePrune: ["worktree", "prune"]
         // "--" ends the revisions, so a file named as the commit never makes it ambiguous.
         case .resetHard(let commit):
             ["reset", "--hard", "--quiet", "--no-recurse-submodules", commit.hex, "--"]
@@ -241,6 +244,13 @@ package enum GitCommand: Sendable, Equatable {
                 "refs/bifrost/pr/\(number)", "refs/bifrost/remote/\(number)", "--not", commit.hex,
                 "--",
             ]
+        case .ignored:
+            [
+                "ls-files", "--others", "--ignored", "--exclude-standard", "--directory",
+                "--no-empty-directory", "-z",
+            ]
+        case .keepReflogs(let unreachable):
+            ["config", unreachable ? "gc.reflogExpireUnreachable" : "gc.reflogExpire", "never"]
         case .place(let number, let commit):
             [
                 "update-ref", "--no-deref", "refs/bifrost/placed/\(number)/head", commit.hex,
@@ -257,7 +267,8 @@ package enum GitCommand: Sendable, Equatable {
     package var needsWorkTree: Bool {
         switch self {
         case .resetHard, .resetIndex, .clean, .checkoutPaths, .status, .add, .addHeld, .commit,
-            .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject:
+            .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject,
+            .ignored:
             true
         default: false
         }

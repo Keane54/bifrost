@@ -21,6 +21,10 @@ struct RepoFixture {
     let git: RepoGit
     let clock = ManualClock()
     let log = Recorder<ReviewsLogEvent>()
+    // The lines of the store for the Event log.
+    let events = Recorder<String>()
+    // The folder that stands in for the Trash.
+    let trash: String
     let store: RepoStore
     // The git that holds each clone, for a test of a stop during a clone, or nil. Its runner
     // runs the grace of a stop on gitClock.
@@ -48,7 +52,11 @@ struct RepoFixture {
             identity: GitTestRepo.identity, localRemotesForTestHome: true, runner: runner)
         let sources = root + "/sources"
         address = { URL(filePath: "\(sources)/\($0.key).git", directoryHint: .isDirectory) }
-        store = RepoStore(layout: layout, git: git, cloneAddress: address, clock: clock, log: log)
+        trash = root + "/trash"
+        store = RepoStore(
+            layout: layout, git: git, cloneAddress: address, clock: clock, log: log,
+            trash: .folder(URL(filePath: trash, directoryHint: .isDirectory)))
+        store.eventLine = { [events] in events.record($0) }
     }
 
     // The work and sources folders of a set-up that many tests share, made once per test process.
@@ -910,7 +918,7 @@ extension RepoStoreTests.Clones {
         try #require(await waitUntil { holding.clones.count == 1 })
         let restarted = RepoStore(
             layout: f.layout, git: f.git, cloneAddress: f.address, clock: ManualClock(),
-            log: Recorder<ReviewsLogEvent>())
+            log: Recorder<ReviewsLogEvent>(), trash: .folder(URL(filePath: f.trash)))
         let second = Task { try? await restarted.ensureClone(name) }
         try #require(await waitUntil { holding.clones.count == 2 })
         let clones = holding.clones

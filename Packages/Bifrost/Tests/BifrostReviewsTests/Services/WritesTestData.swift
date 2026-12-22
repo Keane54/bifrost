@@ -242,7 +242,8 @@ final class WritesFixture {
         store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
         repos = RepoStore(
             layout: layout, git: git, cloneAddress: { _ in address }, clock: ManualClock(),
-            log: Recorder<ReviewsLogEvent>())
+            log: Recorder<ReviewsLogEvent>(),
+            trash: .folder(layout.folder.appending(path: "trash")))
         self.github = github(self.head)
         let lines = lines
         writes = RoundWrites(

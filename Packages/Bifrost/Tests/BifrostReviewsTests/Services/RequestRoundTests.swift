@@ -542,7 +542,8 @@ private final class RequestFixture {
     func restartedRepoStore() -> RepoStore {
         RepoStore(
             layout: repos.layout, git: repos.git, cloneAddress: repos.address,
-            clock: ManualClock(), log: Recorder<ReviewsLogEvent>())
+            clock: ManualClock(), log: Recorder<ReviewsLogEvent>(),
+            trash: .folder(URL(filePath: repos.trash)))
     }
 
     func restartedWrites() -> RoundWrites {

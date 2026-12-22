@@ -140,7 +140,7 @@ final class ReviewRound {
         await sessions.remove(pr, .review)
         try checkHalt()
         let worktree = try await git { () async throws(RepoError) in
-            try await repos.prepareWorktree(pr, head: fetched.head)
+            try await repos.prepareWorktree(pr, head: fetched.head, deletesOld: true)
         }
         let token = UUID().uuidString.lowercased()
         let input = try await writeInput(

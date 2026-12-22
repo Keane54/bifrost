@@ -198,6 +198,7 @@ package final class ReviewRounds {
         self.now = now
         self.clock = clock
         timeline = Timeline(clock)
+        repos.eventLine = { [weak self] in self?.eventLine($0) }
     }
 
     // MARK: - Start and stop
