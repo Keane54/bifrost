@@ -16,8 +16,10 @@ import { pascal } from './model.ts'
 import type { Block, Prop, PropForm, Spec } from './spec.ts'
 
 // What came later than the first framework baseline, and the revision of ui this framework's own
-// baseline has. A module may not have what came after that one, and can ask about all of it, so a
-// guard written for one framework still compiles with the next.
+// baseline has. A module may not have what came after that one, and can ask about all of it, so
+// what was written with ifSupported for one framework still compiles with the next. A test for a
+// block mostly does too, but once the block is always there TypeScript refuses one whose answer
+// doesn't use it, such as Ribbon ? children : null (TS2774).
 export interface Later {
   readonly since: LaterUI
   readonly baseline: number
