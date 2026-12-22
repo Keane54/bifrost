@@ -20,6 +20,7 @@ import type { Problem } from './check.ts'
 import { pathText, SpecError } from './check.ts'
 import type { Lock } from './lock.ts'
 import { readLock } from './lock.ts'
+import { laterUI } from './model.ts'
 import { specFile } from './plan.ts'
 import type { Snapshots } from './released.ts'
 import {
@@ -478,6 +479,25 @@ export function snapshotProblems(table: Releases, snapshots: Snapshots, atTag: A
     )
   })
   return [...new Set(lines)]
+}
+
+// Something is only ever later than what a release shipped, and a module that draws something its
+// Bifrost hasn't got is paused, which every release with the module host tells the user about. So
+// until one has its row, the baseline goes up with whatever ui gains to draw with, and this is the
+// refusal of one that hasn't.
+export function baselineBelowUI(table: Releases, lock: Lock): string[] {
+  if (table.releases.length > 0) return []
+  const has = table.baselines[framework].ui ?? 1
+  const [first, ...others] = laterUI(lock, has).keys()
+  if (first === undefined) return []
+  const [and, them] =
+    others.length === 0
+      ? ['', 'it']
+      : [` and ${others.length} other${others.length === 1 ? '' : 's'}`, 'them']
+  return [
+    `${releasesName}: ${baselineName} has ui at ${has}, but ${first}${and} came after that, and ` +
+      `no release is out for ${them} to be later than, so set it to ${lock.capabilities.ui.revision}`,
+  ]
 }
 
 // Why a change that takes something away, opens an enum, grows ui while it can't, or touches the

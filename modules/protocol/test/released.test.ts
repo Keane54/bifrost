@@ -474,13 +474,35 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
     edit(at.protocol, name, change)
     return [false, true].map(check => run(at.protocol, at.root, check, withBase('HEAD')))
   }
-  describe.each(rows)('%s', (_kind, name, change, line) => {
-    test('withNoRelease', () => {
-      const [made, checked] = both(uiRepo(), name, change)
-      assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
-      assert.deepEqual([checked.breaches, checked.releaseRefusals, checked.stale], [[], [], []])
-    })
+  // Until a release has its row the baseline goes up with ui, as there's nothing for the icon to be
+  // later than, and once it has, nothing in ui is later yet.
+  test('aNewIconTakesTheBaselineWithItWhileNothingIsOut', () => {
+    const at = uiRepo()
+    const plus = (s: Loose) => s.icons.push('plus')
+    for (const result of both(at, 'ui', plus)) {
+      assert.deepEqual([result.breaches, result.written], [[], []])
+      assert.deepEqual(result.releaseRefusals, [
+        'releases.json: the framework 1 baseline has ui at 1, but icons.plus came after that, ' +
+          'and no release is out for it to be later than, so set it to 2',
+      ])
+    }
+    writeTable(at.protocol, tableOf({ ...shipped, notes: 3, ui: 2 }))
+    for (const result of both(at, 'ui', () => {})) {
+      assert.deepEqual([result.breaches, result.releaseRefusals], [[], []])
+    }
+    const file = 'modules/framework/src/client/generated/catalogue.json'
+    const { later, capabilities } = JSON.parse(readFileSync(join(at.root, file), 'utf8'))
+    assert.deepEqual([later, capabilities.ui.revision], [undefined, 2])
+  })
 
+  test('anOpenedEnumGoesThroughWhileNothingIsOut', () => {
+    const [[, name, change]] = rows
+    const [made, checked] = both(uiRepo(), name, change)
+    assert.deepEqual([made.breaches, made.releaseRefusals], [[], []])
+    assert.deepEqual([checked.breaches, checked.releaseRefusals, checked.stale], [[], [], []])
+  })
+
+  describe.each(rows)('%s', (_kind, name, change, line) => {
     test('withAnUnrecordedRelease', () => {
       const at = uiRepo()
       git(at.root, 'tag', 'v1.8.0')

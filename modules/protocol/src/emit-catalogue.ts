@@ -18,6 +18,7 @@ import {
   clientLimits,
   clientOrder,
   clientValue,
+  firstUI,
   inventory,
   inventorySchema,
   isOptional,
@@ -79,7 +80,7 @@ export function catalogue(
     }
   }
   const { schema, capabilities: inventoried } = inventory(specs, lock)
-  const later = lock.capabilities.ui === undefined ? {} : Object.fromEntries(laterUI(lock))
+  const later = Object.fromEntries(laterUI(lock, firstUI(releases.baselines)))
   return {
     generatedBy,
     catalogueVersion,

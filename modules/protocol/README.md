@@ -387,12 +387,13 @@ gets a line:
 
 ### What `ui` needs before it can grow
 
-A release that has the notice for a paused module has to be out first, as that's what a user sees
-when a module draws something their Bifrost doesn't have. After that it's only `ModuleCompiler`,
-which has to check a module's blocks by the revision of `ui` its manifest guarantees, so that one
-it draws without testing for it is BF-CAP-001, as a call is. Once a made-up block works all the way
-from `ui.json` to a module's build, `uiCanGrow` can go, and something new takes the next revision of
-`ui`.
+Nothing can be later until a release with the module host is out and has its row, as the baseline
+goes up with `ui` until then and the generator refuses one that hasn't. Every release with the host
+has the notice for a paused module, so a user whose Bifrost doesn't have what a module draws always
+hears why. After that it's only `ModuleCompiler`, which has to check a module's blocks by the
+revision of `ui` its manifest guarantees, so that one it draws without testing for it is BF-CAP-001,
+as a call is. Once a made-up block works all the way from `ui.json` to a module's build, `uiCanGrow`
+can go, and something new takes the next revision of `ui`.
 
 The rest is there, and comes to life with the first thing that needs it. Whatever came after the
 framework baseline is typed by the revision that brought it, so a block is `undefined` until a
@@ -657,10 +658,11 @@ fixtures inside it.
 The baseline is set by hand and reviewed, like the lock's seed, as it's what the first release with
 the module host really ships (user decision, 2026-12-17). Until that release has a row it can move,
 down as well as up, as long as no release that's out is missing its row, and today it's the lock's
-revisions. Once there's a row it has to match the first row and never changes again, so the npm SDK
-that ships with that release already carries the right baseline. A missed release that comes before
-the row the baseline froze with has to match it too, as the baseline can't move, so a mismatch there
-is refused for someone to look into.
+revisions. A new block, prop, choice or icon takes it up with `ui` until then, as there's no release
+for it to be later than. Once there's a row it has to match the first row and never changes again,
+so the npm SDK that ships with that release already carries the right baseline. A missed release
+that comes before the row the baseline froze with has to match it too, as the baseline can't move,
+so a mismatch there is refused for someone to look into.
 
 Both commands check the table with the specs, and refuse it, writing nothing and saying what to do
 about each problem, when
@@ -671,6 +673,7 @@ about each problem, when
 - a row or the baseline has a capability above the lock's revision, or one the lock doesn't have,
   or a core above the lock's;
 - the baseline doesn't match the first row, or it changed after the base had a row;
+- no release is out and the baseline is below something `ui` has to draw with;
 - a row's tag is here and its lock says something else, or has no lock at all. CI's checkout is
   shallow, so its base step also fetches the tag of each row the table names, which holds every
   row to its tag before it can reach main, and stops on a row whose tag isn't there. It fetches the

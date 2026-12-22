@@ -57,6 +57,7 @@ import {
 } from './released.ts'
 import type { ReleaseRow, Releases } from './releases.ts'
 import {
+  baselineBelowUI,
   loadReleases,
   readReleases,
   recordRelease,
@@ -271,8 +272,13 @@ export function run(
     options.record === undefined &&
     baseTable !== undefined &&
     releasesText(table) !== releasesText(baseTable)
-  if (result.releaseRefusals.length === 0 && (narrows || touches)) {
-    result.releaseRefusals = unrecorded(protocol, repo, table, atTag, narrows)
+  // A release that's out and has no row is the first thing to put right, as what's new in ui would
+  // be later than that.
+  const below = baselineBelowUI(table, plan.lock)
+  const goesAgainst = narrows || below.length > 0
+  if (result.releaseRefusals.length === 0 && (goesAgainst || touches)) {
+    const missing = unrecorded(protocol, repo, table, atTag, goesAgainst)
+    result.releaseRefusals = missing.length > 0 ? missing : below
   }
   if (result.releaseRefusals.length > 0) return result
 

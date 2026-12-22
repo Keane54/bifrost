@@ -12,6 +12,8 @@ import { join } from 'node:path'
 import { describe, test } from 'vitest'
 
 import { lockText, readLock } from '../src/lock.ts'
+import type { Releases } from '../src/releases.ts'
+import { baselineBelowUI, framework } from '../src/releases.ts'
 import type { UISpec } from './later-ui.ts'
 import { laterUI, laterUIFiles, steps, uiBaselines } from './later-ui.ts'
 
@@ -203,6 +205,30 @@ test('aThingInTheFirstBaselineIsPlain', () => {
   assert.match(textOf(made, 'blocks'), /\nexport const Card = block<CardProps>\('Card'\)\n/)
   assert.doesNotMatch(textOf(made, 'blocks'), /ifSupported|Requires|Later/)
   assert.doesNotMatch(textOf(made, 'rules'), /later/)
+  assert.equal(catalogued(made), undefined)
+})
+
+// Something is only ever later than what a release shipped. So while the table has no release, the
+// baseline goes up with ui, and by the time anything can be later there's a release out with the
+// module host, which tells the user why a module is paused when it draws what their Bifrost hasn't
+// got. The generator holds that rather than whoever adds the first later block.
+describe('untilAReleaseHasItsRow', () => {
+  const { lock } = laterUI(steps.slice(0, 1))
+  const problems = (table: Releases) => baselineBelowUI(table, lock)
+
+  test('aNewBlockIsRefusedByNameWhileTheBaselineIsBelowIt', () => {
+    assert.deepEqual(problems(uiBaselines(1)), [
+      'releases.json: the framework 1 baseline has ui at 1, but Ribbon and 4 others came after ' +
+        'that, and no release is out for them to be later than, so set it to 2',
+    ])
+    assert.deepEqual(problems(uiBaselines(2)), [])
+  })
+
+  test('onceItHasOneTheyreLater', () => {
+    const { baselines } = uiBaselines(1)
+    const row = { bifrost: '2.0.0', core: 1, capabilities: baselines[framework] ?? {} }
+    assert.deepEqual(problems({ baselines, releases: [row] }), [])
+  })
 })
 
 // Nothing has come later yet, so the real blocks are written as they always were, with nothing an
