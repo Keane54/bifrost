@@ -2534,12 +2534,17 @@ whether this merge reached GitHub. Choose Resolve now to check again, and push i
 there." Either way Bifrost keeps the merge under a held ref and in the attempt, and no conflict
 round starts on that head by itself, not even when the base branch gets new commits.
 
-Resolve now looks on the branch once more, then pushes that same merge with no new session. While it
-can't look it sends nothing and keeps the merge. A new head lets the merge go, since it's a new
-pair, and so does a clone that has lost it: Resolve now then resolves the conflicts afresh. A merge
-that nobody needs any more at the start (the PR closed, the head moved, the conflicts are gone, the
-setting is off with no click) ends quietly. An older Bifrost doesn't know about the kept merge. It
-shows the same reason, and its Resolve now makes a new merge in the session.
+Resolve now looks on the branch once more, then pushes that same merge with no new session, also
+while GitHub is still working out whether there are conflicts. While Bifrost can't look, it sends
+nothing and keeps the merge. A new head lets the merge go, since it's a new pair, and so does a
+clone that has lost it: Resolve now then resolves the conflicts afresh. A merge that nobody needs
+any more at the start (the PR closed, the head moved, the conflicts are gone, the setting is off
+with no click) ends quietly. An older Bifrost doesn't know about the kept merge. It shows the same
+reason, and its Resolve now makes a new merge in the session.
+
+With no merge kept, a click that finds GitHub still working it out starts nothing, and the row says
+"GitHub hasn't worked out yet whether this pull request still has conflicts. Choose Resolve now to
+try again in a moment."
 
 A session that ends by itself during a round (its row goes, and nobody stopped it) records "Claude's
 session ended before the round finished, so Bifrost pushed nothing." in the same way. A request
@@ -2818,6 +2823,15 @@ still in the chain, it also stops the CI rounds on that head, as it does on the 
 keeps the PR's request session from the idle stop until you've dealt with it, just like a comment's
 held change (see "PR sessions").
 
+**A fix that was taken off.** Once Bifrost has made a commit to go on top of another one, a fix or a
+merge, no CI round starts by itself on that lower commit again. When the branch is back on it,
+somebody probably took the fix off on purpose. So a failure there, even one of a new run, asks
+"Bifrost already made a commit to go on top of this one, but it isn't on the branch now. It may have
+been taken off on purpose, so Bifrost won't make another one by itself. Say what to try next to
+start one, or fix it yourself." An answer starts a round with one more fix, as for any CI question.
+It goes by the commits Bifrost keeps for the chain, so a new push of yours that gets a round of its
+own starts a new chain and forgets it.
+
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
 already made two fixes and Bifrost has re-run the failed jobs once for this commit, but CI is still
@@ -2850,7 +2864,7 @@ files, whatever "Sign commits through GitHub" says by then:
 | Isn't on the branch, and it isn't needed or allowed any more | Keeps it as out of date or drops it, like a fix that's just been finished (see "Whether the fix is still needed") |
 | May be there, because Bifrost can't read the PR or fetch the branch | Pushes nothing. The fix waits on a card with "Pending review - Bifrost couldn't tell whether this reached GitHub", and it joins the chain, so a failure on it keeps the budget. When it's the PR that Bifrost can't read, it asks about that as well. Apply on the card looks on the branch first, so it never sends the fix twice |
 | Can't be looked for, because the PR isn't open and its branch is gone from GitHub | Drops it, with one line in the Event log |
-| Should wait on a card, but git can't read it just now | Keeps it in the CI question, which says "There's a finished fix for this, but git couldn't read it just now. Bifrost will keep trying, or you can tell it what to try next.", and it joins the chain. Each poll then does the same look again, and once git answers the fix is on its card |
+| Should wait on a card, but git can't read it just now | Keeps it in the CI question, which says "There's a finished fix for this, but git couldn't read it just now. Bifrost will keep trying, or you can tell it what to try next.", and it joins the chain. The next three polls do the same look again, and once git answers the fix is on its card. If it never does, the question changes to "There's a finished fix for this, but git can't read it, so Bifrost has stopped trying. Say what to try next to start another one, or fix it yourself.", with one line in the Event log, and a new commit gets its rounds as usual. A restart gives it another three polls |
 
 Bifrost can't tell a push that never arrived from a fix that arrived and was then taken off the
 branch, as the branch looks the same after both, and the round only saves that it's about to push.

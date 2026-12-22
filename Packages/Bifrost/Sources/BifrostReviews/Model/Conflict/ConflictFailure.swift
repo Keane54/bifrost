@@ -6,6 +6,8 @@ import BifrostFoundation
 package enum ConflictFailure: Error, Sendable, Equatable {
     // git merged the base branch with no conflict: GitHub may not have the new state yet.
     case noConflict
+    // GitHub hadn't worked out whether the PR still has conflicts when the user chose Resolve now.
+    case notWorkedOut
     // The merge has conflicts in more than MergeStart.maxFiles (50) files.
     case tooMany
     // A conflict is not a change of plain text: a file was deleted or renamed, or it is binary,
@@ -52,6 +54,9 @@ package enum ConflictFailure: Error, Sendable, Equatable {
         case .noConflict:
             return "Bifrost merged the base branch without any conflicts, so GitHub may not have "
                 + "caught up yet. Click Refresh, or choose Resolve now to try again."
+        case .notWorkedOut:
+            return "GitHub hasn't worked out yet whether this pull request still has conflicts. "
+                + "Choose Resolve now to try again in a moment."
         case .tooMany:
             return "This merge has conflicts in more than 50 files, which is too many for Claude. "
                 + "Resolve them yourself."

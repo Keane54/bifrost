@@ -193,6 +193,10 @@ final class ConflictRound {
             throw .failed(.session(.notYours))
         }
         guard !read.isFork else { throw .failed(.session(.fork)) }
+        // A click gets an answer. An automatic round just waits for a later poll.
+        if clicked, read.mergeable != .conflicting, read.mergeable != .mergeable {
+            throw .failed(.notWorkedOut)
+        }
         guard read.mergeable == .conflicting, let readBase = read.base, gateOpen() else {
             throw .quiet
         }
@@ -337,7 +341,9 @@ final class ConflictRound {
         case .branchGone: throw .quiet
         case .no: break
         }
-        guard read.state == .open, read.head == mark.head, read.mergeable == .conflicting else {
+        // UNKNOWN is GitHub still working it out, so the merge may well be needed, as at a start
+        // (resumePosting).
+        guard read.state == .open, read.head == mark.head, read.mergeable != .mergeable else {
             pair = polled
             return nil
         }

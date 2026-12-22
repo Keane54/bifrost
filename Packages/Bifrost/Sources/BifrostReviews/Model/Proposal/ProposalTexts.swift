@@ -397,6 +397,17 @@ package enum ProposalTexts {
         + "off the branch on purpose, so Bifrost won't make another one by itself. Say what to try "
         + "next to start one, or fix it yourself."
 
+    // The CI question when the PR is back on a commit that Bifrost made another one for.
+    package static let ciFixTakenOff =
+        "Bifrost already made a commit to go on top of this one, but it isn't on the branch now. "
+        + "It may have been taken off on purpose, so Bifrost won't make another one by itself. Say "
+        + "what to try next to start one, or fix it yourself."
+
+    // The CI question about a finished fix, once Bifrost has stopped trying to read it.
+    package static let ciFixUnreadable =
+        "There's a finished fix for this, but git can't read it, so Bifrost has stopped trying. "
+        + "Say what to try next to start another one, or fix it yourself."
+
     // A held CI fix whose Apply went.
     package static func pushedFix(_ commit: CommitID) -> String {
         "Pushed \(commit.short)."

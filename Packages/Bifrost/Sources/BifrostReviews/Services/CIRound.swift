@@ -91,6 +91,9 @@ final class CIRound {
         case unused(CIUnused)
         // The chain has no fix and no re-run left. The round had no session.
         case limits
+        // The PR is back on a commit that Bifrost already made another one for (CIRule.takenOff).
+        // The round had no session.
+        case takenOff
     }
 
     // The services of the rounds.
@@ -255,6 +258,7 @@ final class CIRound {
         key = read.checks.jobKey
         takenNames = Set(failed.map(\.name))
         answered = Self.isAnswered(mark, head: read.head)
+        if !answered, CIRule.takenOff(mark, head: read.head) { return .takenOff }
         let allowed: Set<CIAction>
         switch CIRule.step(mark, answered: answered) {
         case .limits: return .limits

@@ -863,6 +863,43 @@ extension ConflictRoundTests.Stops {
         await f.end()
     }
 
+    // GitHub is still working out whether the PR has conflicts when the user chooses Resolve now.
+    // The kept merge goes, as it still may be needed, with no new session. With none kept, the row
+    // says why nothing happened, and the next click works.
+    @Test(arguments: [false, true])
+    func aClickWhileGitHubWorksItOutKeepsTheMerge(_ kept: Bool) async throws {
+        let f = try await ConflictFixture()
+        var merge: CommitID?
+        if kept {
+            merge = try await f.postingRound(pushed: false)
+            await f.restart()
+            await ended(f.rounds.queue.task(of: f.pr))
+            try #require(f.mark?.kept == merge)
+        }
+        let conflicting = f.github.answers[HeadQueries.name]
+        f.github.answers[HeadQueries.name] = .success(
+            ConflictFixture.headRead(head: f.head, base: f.base, mergeable: "UNKNOWN"))
+        await f.rounds.resolveNow(f.pr)
+        await ended(f.rounds.queue.task(of: f.pr))
+        #expect(f.bgRuns.isEmpty && f.store.state.prs[f.pr]?.resolveNow == false)
+        if let merge {
+            #expect(try await f.branch() == merge)
+            #expect(f.mark?.outcome == .pushed(merge) && f.mark?.kept == nil)
+        } else {
+            #expect(try await f.branch() == f.head)
+            #expect(
+                f.mark?.outcome
+                    == .failed(
+                        "GitHub hasn't worked out yet whether this pull request still has "
+                            + "conflicts. Choose Resolve now to try again in a moment."))
+            f.github.answers[HeadQueries.name] = conflicting
+            await f.rounds.resolveNow(f.pr)
+            await f.sessionWorks()
+            #expect(f.bgRuns.count == 1)
+        }
+        await f.end()
+    }
+
     // The push of the click is cut off by a quit as well: the merge waits for another click.
     @Test func aQuitInThePushOfAClickKeepsTheMergeAgain() async throws {
         let f = try await ConflictFixture()
@@ -881,9 +918,11 @@ extension ConflictRoundTests.Stops {
     @Test(arguments: [false, true])
     func aKeptMergeThatNoLongerFitsGivesWay(_ moved: Bool) async throws {
         let f = try await ConflictFixture()
-        _ = try await f.postingRound(pushed: false)
+        let merge = try await f.postingRound(pushed: false)
         await f.restart()
         await ended(f.rounds.queue.task(of: f.pr))
+        try #require(f.mark?.kept == merge && f.mark?.head == f.head)
+        try #require(try await f.branch() == f.head)
         let pr = f.pr
         if moved {
             let head = try await f.otherPush()
@@ -1301,17 +1340,23 @@ extension ConflictRoundTests.Checks {
         await f.end()
     }
 
-    // A pushed merge goes on the CI chain of its head, so it counts in the budget of that head.
+    // A pushed merge goes on the CI chain of its head, so it counts in the budget of that head. An
+    // open question about that head goes, as the branch has moved on.
     @Test func aPushedMergeJoinsTheCIChainOfItsHead() async throws {
         let f = try await ConflictFixture()
         let (pr, head) = (f.pr, f.head)
         await f.store.update { state in
             var prState = PRState()
-            prState.ci = CIMark(chain: [head])
+            prState.ci = CIMark(
+                chain: [head],
+                question: CIQuestion(
+                    text: "Is the network down?", head: head, jobs: ["test"], at: Rows.now,
+                    byClaude: true))
             state.prs[pr] = prState
         }
         let merge = try await f.resolvedRound()
         #expect(f.store.state.prs[pr]?.ci?.chain == [head, merge])
+        #expect(f.store.state.prs[pr]?.ci?.question == nil)
         await f.end()
     }
 

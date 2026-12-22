@@ -18,7 +18,9 @@
 //   handle it" marks the head as the head of the user, so no CI round starts on it. A poll that
 //   shows the head passed takes an unanswered question away.
 // - A finished fix that git couldn't read at a start stays in the CI question (CIQuestion.fix), and
-//   each poll gives it another go as the posting round it was, until it's on a card.
+//   the next few polls give it another go as the posting round it was, until it's on a card.
+// - When a commit of Bifrost's was taken off the branch again, no round starts by itself on the
+//   commit below it (CIRule.takenOff). It gets a question, and an answer starts one.
 // - A fix that CIFixRule holds waits as a held change (CIHold), and so does one that may not be
 //   needed any more (CIRule.need), out of date from the start once its head passed or moved. A poll
 //   sends a current one out of date in the same way, and Ask for changes turns it into an answered
@@ -27,6 +29,9 @@ import BifrostFoundation
 import Foundation
 
 extension ReviewRounds {
+    // How many polls try a finished fix that git can't read again before the PR gets on without it.
+    static let maxUnreadTries = 3
+
     // MARK: - The poll
 
     // Queue a CI round for each PR of the user of the poll that CIRule accepts, unless the same
@@ -58,7 +63,8 @@ extension ReviewRounds {
 
     // Give each finished fix that git couldn't read another go, as the posting round it was
     // (CIRound.resumePosting), so it looks on the branch and holds the fix like any start. The
-    // question stays until then. Nothing else may be going on with the PR.
+    // question stays until then. Nothing else may be going on with the PR. After maxUnreadTries it
+    // stops, so a damaged commit never holds up the PR's other rounds.
     private func retryUnreadFixes(_ poll: PollAnswer) {
         let free = poll.mine.map(\.key).filter { !conflictBusy($0) }
         let time = now()
@@ -67,7 +73,8 @@ extension ReviewRounds {
             for pr in free where !state.queue.contains(where: { $0.pr == pr }) {
                 guard let prState = state.prs[pr], let question = prState.ci?.question,
                     let fix = question.fix, question.answer == nil, prState.round == nil,
-                    prState.outbox == nil, prState.waiting == nil
+                    prState.outbox == nil, prState.waiting == nil,
+                    unreadTries(pr, fix) < Self.maxUnreadTries
                 else { continue }
                 state.prs[pr]?.round = ActiveRound(
                     phase: .posting, startedAt: time, at: time, headSHA: question.head,
@@ -78,6 +85,11 @@ extension ReviewRounds {
         guard !again.isEmpty else { return }
         changed()
         for pr in again { queue.add(QueuedJob(pr: pr, kind: .ci, since: time)) }
+    }
+
+    private func unreadTries(_ pr: PRKey, _ fix: CommitID) -> Int {
+        guard let tried = unreadFixes[pr], tried.fix == fix else { return 0 }
+        return tried.count
     }
 
     // A held CI fix goes out of date once a poll shows the head moved off it or passed
@@ -495,17 +507,20 @@ extension ReviewRounds {
             eventLine(why.eventLine(for: pr))
             await endCI(pr) { _ in }
             ended()
-        case .limits:
+        case .limits, .takenOff:
             // The round had no session: the mark of its chain keeps the failure, so it asks one
             // time.
             let (mark, key) = (round.mark, round.key)
+            let text =
+                if case .takenOff = end { ProposalTexts.ciFixTakenOff } else {
+                    CIStop.limits.question
+                }
             await endCI(pr) { prState in
                 guard let head, var ci = mark else { return }
                 ci.handledHead = head
                 ci.handled = key
                 ci.question = CIQuestion(
-                    text: CIStop.limits.question, head: head, jobs: jobs, at: time,
-                    byClaude: false)
+                    text: text, head: head, jobs: jobs, at: time, byClaude: false)
                 prState.ci = ci
             }
             notify(.needsYou(pr, questions: 1))
@@ -517,12 +532,11 @@ extension ReviewRounds {
     // empty text (a moved or a rewritten branch) gives no question. The line of git or of GitHub
     // goes to the Event log. A fix of an unsigned push whose outcome Bifrost can't tell joins the
     // chain, so a failure on it keeps the budget. So does a finished fix that git couldn't read,
-    // which the question keeps. When a poll tried that one again, the question stays as it is, with
-    // no second line in the Event log.
+    // which the question keeps. When a poll tried that one again, keepUnread takes it from there.
     func failCI(_ pr: PRKey, _ failure: CIStop, round: CIRound) async {
         let (asked, unread) = (store.state.prs[pr]?.ci?.question, round.unreadFix)
         if let unread, asked?.fix == unread {
-            await endCI(pr) { $0.ci?.question = asked }
+            await keepUnread(pr, unread, asked)
             return
         }
         if let line = failure.eventLine(for: pr) {
@@ -547,6 +561,23 @@ extension ReviewRounds {
             }
             prState.ci = ci
         }
+    }
+
+    // git still couldn't read the finished fix at a poll. The question stays as it is, with no line
+    // in the Event log, until the last try, when both say that Bifrost has stopped. A restart gives
+    // it a few more tries, and says nothing twice.
+    private func keepUnread(_ pr: PRKey, _ fix: CommitID, _ asked: CIQuestion?) async {
+        let count = unreadTries(pr, fix) + 1
+        unreadFixes[pr] = (fix, count)
+        var asked = asked
+        if count >= Self.maxUnreadTries, asked?.text != ProposalTexts.ciFixUnreadable {
+            asked?.text = ProposalTexts.ciFixUnreadable
+            eventLine(
+                "Reviews: git still can't read the finished CI fix for \(pr.text), so Bifrost has "
+                    + "stopped trying.")
+        }
+        let question = asked
+        await endCI(pr) { $0.ci?.question = question }
     }
 
     // The end of a CI round in one save: the round goes, and the question that kept its fix, then

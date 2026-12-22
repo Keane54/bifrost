@@ -148,6 +148,9 @@ package final class ReviewRounds {
     // text, and the time of that end. The poll waits WorkRule.readRetry after it
     // (waitsAfterQuietCI).
     var quietCI: [PRKey: (head: CommitID, key: [JobID], at: Duration)] = [:]
+    // The finished fix of each PR that git couldn't read, and how many polls have tried it again
+    // (retryUnreadFixes).
+    var unreadFixes: [PRKey: (fix: CommitID, count: Int)] = [:]
     private(set) var config: ReviewsConfig
     // Remove all clones while it runs (removeAll). Its result is the failure of the removal of
     // the folders.
@@ -204,14 +207,15 @@ package final class ReviewRounds {
 
     // Take the rounds of the state: a posting review round fails, a posting request round sends
     // the rest of its writes, a preparing round goes back to the queue (or fails when the user
-    // stopped it), and a running round waits for its session. A request round that fails holds
-    // its items. A conflict round that runs or posts goes on in its job, which also ends a round
-    // that the user stopped; its failures go to its conflict mark. A CI round never writes
-    // lastError: a posting fix pushes again, a posting re-run is never sent again and its head
-    // gets the question that sends the user to GitHub, a running round waits for its session, a
-    // stopped round gets the stop question on its head, and a preparing round goes back to the
-    // queue with the job key of its head cleared (it never got its turn). Then queue each entry
-    // of the file, oldest first.
+    // stopped it), and a running round waits for its session. A request round that fails holds its
+    // items. A conflict round that runs goes on in its job, which also ends a round that the user
+    // stopped; its failures go to its conflict mark. A posting merge or CI fix is looked for on
+    // the branch and never pushed again by itself: one that isn't there is kept for a click. A CI
+    // round never writes lastError: a posting re-run is never sent again and its head gets the
+    // question that sends the user to GitHub, a running round waits for its session, a stopped
+    // round gets the stop question on its head, and a preparing round goes back to the queue with
+    // the job key of its head cleared (it never got its turn). Then queue each entry of the file,
+    // oldest first.
     package func start() {
         // The end of a turn of a request session: an own request of the user can go now.
         sessions.requestFree = { [weak self] pr in self?.checkOwnRequest(pr) }

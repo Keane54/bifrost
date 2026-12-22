@@ -1581,6 +1581,38 @@ extension CIRoundTests.Writes {
         await f.end()
     }
 
+    // The commit of the fix is damaged, so no poll will ever read it. After a few tries Bifrost
+    // stops and says so once, and the question stays. The next head then gets its round.
+    @Test func aFixGitCanNeverReadDoesntHoldUpThePR() async throws {
+        let git = CIBrokenGit()
+        let f = try await CIFixture(runner: git)
+        let fix = try await f.postingFix(pushed: false)
+        git.fail("cat-file")
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        for _ in 1...3 { await ended(try f.pollNow()) }
+        #expect(
+            f.mark?.question?.text
+                == "There's a finished fix for this, but git can't read it, so Bifrost has stopped "
+                + "trying. Say what to try next to start another one, or fix it yourself.")
+        #expect(f.mark?.question?.fix == fix && f.held == nil)
+        #expect(
+            f.events.values.last
+                == "Reviews: git still can't read the finished CI fix for Owner-A/Repo-A#7, so "
+                + "Bifrost has stopped trying.")
+        #expect(f.events.values.count == 2)
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        #expect(Rows.mine(f.poll, f.store.state, f.config).first?.questions == 1)
+        git.fail(fix.hex)
+        let moved = try await f.userPush()
+        try f.github(head: moved, jobs: [CIJob(id: 202, run: 9002, name: "test")])
+        _ = try f.pollNow()
+        await f.sessionWorks()
+        #expect(f.mark?.chain == [moved] && f.bgRuns.count == 1)
+        await f.end()
+    }
+
     // While git couldn't read the fix, its head passed: the fix is kept as unused, as any finished
     // fix is, and the question goes only then.
     @Test func aFixGitCouldntReadIsKeptAfterAPass() async throws {
@@ -3037,6 +3069,58 @@ extension CIRoundTests.Held {
         #expect(f.rounds.queue.task(of: f.pr) != nil)
         await f.end()
     }
+
+    // Bifrost pushed a fix, and somebody put the branch back to the commit before it. A failure
+    // there, even of a new run, starts nothing by itself: the PR gets a question, once, and only an
+    // answer starts a round.
+    @Test func aFixTakenOffTheBranchIsntMadeAgain() async throws {
+        let f = try await CIFixture()
+        let fix = try await f.fixedRound()
+        try #require(fix != f.head && f.mark?.chain == [f.head, fix])
+        try await f.repos.setup(["update-ref", "refs/heads/feat", f.head.hex], in: f.bare)
+        try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
+        await ended(try f.pollNow())
+        #expect(try await f.branch() == f.head)
+        #expect(f.bgRuns.count == 1 && f.prompts.sends.isEmpty)
+        #expect(f.mark?.question?.text == Self.takenOff && f.mark?.question?.head == f.head)
+        #expect(f.mark?.fixes == 1 && f.store.state.prs[f.pr]?.round == nil)
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        #expect(await f.rounds.answerCI(f.pr, .text("Try it again.")))
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        try f.fix("line eleven fixed again")
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let again = try await f.branch()
+        #expect(again != f.head && f.mark?.chain == [f.head, fix, again])
+        #expect(f.mark?.question == nil)
+        await f.end()
+    }
+
+    // The same for a fix that may have been pushed when Bifrost quit. Its head passed, so its card
+    // went out of date and holds nothing up any more, and then the head fails again.
+    @Test func aFixThatMayHaveGoneIsntMadeAgainAfterAPass() async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: false)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        try #require(f.mark?.chain == [f.head, fix] && f.held?.outOfDate == false)
+        try f.passes(polled: true)
+        f.rounds.afterPoll(f.poll)
+        try #require(f.held?.outOfDate == true)
+        try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
+        await ended(try f.pollNow())
+        #expect(try await f.branch() == f.head && f.bgRuns.isEmpty)
+        #expect(f.mark?.question?.text == Self.takenOff && f.heldChange?.commit == fix)
+        await f.end()
+    }
+
+    static let takenOff =
+        "Bifrost already made a commit to go on top of this one, but it isn't on the branch now. "
+        + "It may have been taken off on purpose, so Bifrost won't make another one by itself. Say "
+        + "what to try next to start one, or fix it yourself."
 
     // GitHub couldn't be read at the start, so Bifrost held the fix and asked about its head. Once
     // the fix is on the branch, that question goes with the card, whether a poll finds it there or

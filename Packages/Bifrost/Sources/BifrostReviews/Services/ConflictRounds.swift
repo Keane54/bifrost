@@ -272,6 +272,8 @@ extension ReviewRounds {
                 prState.conflict = ConflictMark(
                     head: pair.head, base: pair.base, at: time, outcome: .pushed(merge))
                 Self.joinChain(merge, on: pair.head, &prState)
+                // The branch has moved on, as after a CI fix that landed (CIHold.land).
+                prState.ci?.dropAsked(about: pair.head)
             }
             state.prs[pr] = prState
         }
