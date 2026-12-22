@@ -263,7 +263,7 @@ host has no row, or while a release after the first of them has no lock to read 
 
 | Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 3 | 1 | 1 |
+| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 4 | 1 | 1 |
 
 <!-- /generated:releases -->
 
@@ -1086,12 +1086,14 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `no-sample-data` | sample-data.json has no answer for this call. |
 | `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings > Modules. |
 | `channel-not-chosen` | The user hasn't chosen this channel for this module. |
+| `channel-not-readable` | Bifrost can't read this channel, as it's gone or Slack doesn't say it's public. (since slack 4) |
 
 <!-- /generated:refusals -->
 
-Slack's own failures reach the module as `call-failed`, with the method and Slack's error code in
-the Event log only. The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and
-`bad-answer`, stay as they were, and Heimdall never hears of them.
+Slack's own failures reach the module as `call-failed`, apart from a channel that's gone or isn't
+public, with the method and Slack's error code in the Event log only. The host's own refusals,
+`too-many-calls`, `call-too-large`, `bad-call` and `bad-answer`, stay as they were, and Heimdall
+never hears of them.
 
 ### Specs and services
 
@@ -1478,10 +1480,17 @@ Slack asked Bifrost to slow down." at most once a minute for each method.
   cursor that's run out, so a code Bifrost doesn't know counts as one. `thread_not_found` only takes
   its own thread, whichever page of it Slack was asked for.
 - The same goes when `conversations.info` says a channel isn't public or that Slack doesn't have it,
-  and then a read of it is `call-failed` with no request to Slack for as long as that answer is
-  kept, an hour at most, or until the picker's list has the channel as public again. A list that was
+  and then a read of it is refused with no request to Slack for as long as that answer is kept, an
+  hour at most, or until the picker's list has the channel as public again. A list that was
   already on its way when Slack said so doesn't count. The Event log says why the channel went
   quiet, once until Slack says it's public again.
+- A channel that's gone or isn't public any more is `channel-not-readable` to a module that has it
+  ticked, for its messages and its threads, rather than `call-failed`, so the framework's hooks take
+  the old page off the screen instead of keeping it beside a retry that can't work. It comes when
+  Slack says `channel_not_found` or a lookup didn't show the channel's public, and it doesn't say
+  which. `slack.channels` leaves the same channel out, so a module learns nothing it couldn't tell
+  already. Anything else Slack refuses a channel for, a code Bifrost doesn't know among them, is
+  still `call-failed`.
 - A module can have at most 20 fetches waiting.
 
 What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the
@@ -1545,7 +1554,7 @@ verifier, a state or anything Slack wrote:
 | The keychain stopped a Disconnect | Slack: couldn't disconnect, the keychain didn't open. |
 | A callback Bifrost didn't start, once a minute at most | Slack: a sign-in link Bifrost didn't start was ignored. |
 | Slack failed a call, once a minute for each method and code | Slack: \<method\> failed (\<code\>). |
-| A lookup says a chosen channel isn't public, or that Slack doesn't have it | Slack: stopped reading a channel, as it isn't public any more. |
+| A lookup says a chosen channel isn't public, or that Slack doesn't have it | Slack: stopped reading a channel, as it's gone or isn't public any more. |
 | A lookup of a chosen channel leaves out `is_private` or `is_mpim` | Slack: stopped reading a channel, as Slack didn't say if it's public. |
 | Slack asked Bifrost to wait, once a minute for each method | Slack: \<method\> is waiting \<n\> s, as Slack asked Bifrost to slow down. |
 | The Release app's sign-in went to the login keychain, once a launch | Slack: the keychain wouldn't keep Bifrost's sign-in in its own item, so it's in your login keychain instead. |

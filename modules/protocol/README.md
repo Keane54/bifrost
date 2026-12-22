@@ -580,10 +580,12 @@ module may read isn't the wire's to say. The framework 1 baseline moved with the
 fixed it where it was. That took no revision, and its history says it was always Slack's, as no
 release had shipped it anywhere. After that `ui`'s entry started keeping whether a handler is given
 a value and whether a text is cut to fit, which moved its fingerprint and nothing else, as a change
-to either would have gone by without a word. This is the lock's SHA-256, which
+to either would have gone by without a word. Then `slack` went to 4 for `channel-not-readable`, a
+chosen channel that's gone or isn't public any more, and the baseline with it. A module built for
+`slack` 3 takes that code as it takes `call-failed`. This is the lock's SHA-256, which
 `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`bcfd8ea58d1e193e7a9cbf1dd24ff36edaad6dd423ddb8bfd10b2f545b2635fe`
+`7887afd39f1c3dc19b2e285479a7176d1c0d8e236f829dd964aa5fd5723339da`
 
 A change to the lock before then needs a new digest here and in `src/run.ts`, once it's been
 reviewed. These are the entries of the seed as 17 December left it, by revision and by the

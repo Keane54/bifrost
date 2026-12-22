@@ -1633,8 +1633,15 @@ test('useSlackAsksAgainWhileThePageIsPending', async t => {
 
 // The refusals that pass, which keep what a Slack hook holds, and the ones that say the module
 // can't read the channel any more, which clear it.
-const passing = ['too-fast', 'too-many-calls', 'call-failed', 'bad-answer']
-const access = ['not-allowed', 'module-off', 'channel-not-chosen', 'slack-not-connected']
+// a-later-code stands for one a later Bifrost has added, which a hook takes as it does call-failed.
+const passing = ['too-fast', 'too-many-calls', 'call-failed', 'bad-answer', 'a-later-code']
+const access = [
+  'not-allowed',
+  'module-off',
+  'channel-not-chosen',
+  'slack-not-connected',
+  'channel-not-readable',
+]
 
 // Answers each call with the value, or refuses it with the code while one is set.
 function standOrRefuse(value: (args: Record<string, unknown>) => unknown) {
@@ -3024,6 +3031,10 @@ test('aCallWithOptionsComesBackWithItsOwnRefusal', async () => {
       "Slack isn't connected, so ask the user to connect it in Settings > Modules.",
     ],
     ['channel-not-chosen', "The user hasn't chosen this channel for this module."],
+    [
+      'channel-not-readable',
+      "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public.",
+    ],
   ]
   for (const [code, message] of refusals) {
     const calls = stand(() => {

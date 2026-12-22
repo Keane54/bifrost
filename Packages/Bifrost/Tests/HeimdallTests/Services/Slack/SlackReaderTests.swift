@@ -911,7 +911,9 @@ struct SlackReaderTests {
             await bed.history()
                 == .success(SlackPage(messages: [], fetchedAt: nil, pending: true)))
         let again = await bed.reader.thread(channel, ts: SlackFixtures.ts(2), for: module)
-        #expect(again == .failure(.notSeen))
+        // A thread of a channel that's gone says so as well, until the channel has been read.
+        let gone = code == "channel_not_found"
+        #expect(again == .failure(gone ? .slack(code) : .notSeen))
         #expect(await bed.reader.user(SlackFixtures.author, for: module) == .success(nil))
         #expect(bed.calls(.conversationsReplies).count == 1)
     }
@@ -1033,7 +1035,7 @@ struct SlackReaderTests {
         var line: String {
             self == .unsaid
                 ? "Slack: stopped reading a channel, as Slack didn't say if it's public."
-                : "Slack: stopped reading a channel, as it isn't public any more."
+                : "Slack: stopped reading a channel, as it's gone or isn't public any more."
         }
     }
 
@@ -1108,7 +1110,7 @@ struct SlackReaderTests {
         for _ in 0..<3 {
             #expect(await bed.history() == .failure(.slack("not_public")))
             let thread = await bed.reader.thread(channel, ts: SlackFixtures.ts(2), for: module)
-            #expect(thread == .failure(.notSeen))
+            #expect(thread == .failure(.slack("not_public")))
             #expect(await bed.reader.user(SlackFixtures.author, for: module) == .success(nil))
             bed.clock.advance(by: .seconds(60))
         }
@@ -1167,7 +1169,7 @@ struct SlackReaderTests {
         bed.tokens.holdBudget(at: nil)
         #expect(await bed.reader.names([channel], for: module) == .success([]))
         gate.openAll()
-        #expect(await ended(reading) == .failure(.notSeen))
+        #expect(await ended(reading) == .failure(.slack("not_public")))
         #expect(bed.calls(.conversationsReplies).isEmpty)
     }
 

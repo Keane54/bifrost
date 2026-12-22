@@ -66,6 +66,7 @@ that, for a page Bifrost already has.
 | --- | --- |
 | `slack-not-connected` | Point the user to Settings > Modules, where they connect it |
 | `channel-not-chosen` | Offer the channels from `useSlackChannels` instead |
+| `channel-not-readable` | It's gone or isn't public any more, so offer the others and no retry |
 | `not-allowed` | Say the module isn't allowed to read Slack |
 | `call-failed` | Keep what's on screen and offer a retry with `reload()` |
 

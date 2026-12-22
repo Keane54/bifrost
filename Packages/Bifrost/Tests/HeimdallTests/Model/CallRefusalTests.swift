@@ -52,6 +52,10 @@ struct CallRefusalTests {
                 .channelNotChosen, "channel-not-chosen",
                 "The user hasn't chosen this channel for this module."
             ),
+            (
+                .channelNotReadable, "channel-not-readable",
+                "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public."
+            ),
         ]
         #expect(CallRefusal.allCases == rows.map { $0.0 })
         for (refusal, code, message) in rows {

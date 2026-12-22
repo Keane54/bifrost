@@ -125,6 +125,7 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
     case noSampleData = "no-sample-data"
     case slackNotConnected = "slack-not-connected"
     case channelNotChosen = "channel-not-chosen"
+    case channelNotReadable = "channel-not-readable"
 
     // The texts the user approved, each on the day its spec gives.
     package var message: String {
@@ -149,6 +150,8 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
         case .slackNotConnected:
             "Slack isn't connected, so ask the user to connect it in Settings > Modules."
         case .channelNotChosen: "The user hasn't chosen this channel for this module."
+        case .channelNotReadable:
+            "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public."
         }
     }
 }
@@ -416,7 +419,7 @@ extension HostInventory {
                 "discussText": 4_000,
             ]),
         "slack": Capability(
-            revision: 3,
+            revision: 4,
             calls: [
                 "slack.channels": [],
                 "slack.history": ["channel", "limit"],

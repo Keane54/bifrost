@@ -150,7 +150,7 @@
     },
     "slack": {
       "title": "Slack",
-      "revision": 3,
+      "revision": 4,
       "doc": [
         "Reads the public Slack channels the user chose for the module, through Bifrost's",
         "own connection, so a module never holds a token."
@@ -571,7 +571,8 @@
         "not-allowed"
       ],
       "capabilityRefusals": [
-        "slack-not-connected"
+        "slack-not-connected",
+        "channel-not-readable"
       ],
       "limits": [],
       "sample": {
@@ -626,7 +627,8 @@
         "channel-not-chosen"
       ],
       "capabilityRefusals": [
-        "slack-not-connected"
+        "slack-not-connected",
+        "channel-not-readable"
       ],
       "limits": [
         "slackHistory",
@@ -691,7 +693,8 @@
         "channel-not-chosen"
       ],
       "capabilityRefusals": [
-        "slack-not-connected"
+        "slack-not-connected",
+        "channel-not-readable"
       ],
       "limits": [],
       "sample": {
@@ -747,7 +750,8 @@
         "not-allowed"
       ],
       "capabilityRefusals": [
-        "slack-not-connected"
+        "slack-not-connected",
+        "channel-not-readable"
       ],
       "limits": [],
       "sample": {
@@ -1038,6 +1042,13 @@
       "since": 1,
       "message": [
         "The user hasn't chosen this channel for this module."
+      ]
+    },
+    "channel-not-readable": {
+      "from": "slack",
+      "since": 4,
+      "message": [
+        "Bifrost can't read this channel, as it's gone or Slack doesn't say it's public."
       ]
     }
   },

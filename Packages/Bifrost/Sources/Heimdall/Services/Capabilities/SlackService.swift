@@ -25,9 +25,10 @@ import Observation
 // those last moments can't stop an answer that had already passed. Slack not being connected, or
 // having signed Bifrost out, is slack-not-connected, a thread the reader hasn't seen is bad-input,
 // a read the reader dropped as the module left the channel is channel-not-chosen, even when the
-// user ticked it again meanwhile, one it dropped as the run stopped is module-off, and anything
-// else is call-failed, with the method and Slack's code in the Event log only, as the reader writes
-// it. A read that's handed over writes its Permissive line.
+// user ticked it again meanwhile, one it dropped as the run stopped is module-off, one of a channel
+// that's gone or isn't public is channel-not-readable, and anything else is call-failed, with the
+// method and Slack's code in the Event log only, as the reader writes it. A read that's handed over
+// writes its Permissive line.
 //
 // A run's end and slack-read turned off hand the reader the module's stop, and a Disconnect or a
 // sign-out has it drop everything it held, then tells the core every module that held slack-read
@@ -169,7 +170,7 @@ package final class SlackService: SlackCalls {
         let answer: Result<SlackPage, CallRefusal>
         switch await ask.reader.history(channel, limit: limit, for: module.id, seen: ask.seen) {
         case .success(let page): answer = .success(await Self.cut(page, thread: false))
-        case .failure(let problem): answer = .failure(Self.refusal(problem))
+        case .failure(let problem): answer = .failure(Self.readRefusal(problem))
         }
         return handOver(answer, to: ask, module, channel: channel, part: .history, target: channel)
     }
@@ -186,7 +187,7 @@ package final class SlackService: SlackCalls {
         let answer: Result<SlackPage, CallRefusal>
         switch await ask.reader.thread(channel, ts: ts, for: module.id, seen: ask.seen) {
         case .success(let page): answer = .success(await Self.cut(page, thread: true))
-        case .failure(let problem): answer = .failure(Self.refusal(problem))
+        case .failure(let problem): answer = .failure(Self.readRefusal(problem))
         }
         return handOver(answer, to: ask, module, channel: channel, part: .thread, target: channel)
     }
@@ -405,6 +406,15 @@ package final class SlackService: SlackCalls {
     private static func namesRefusal(_ problem: SlackProblem) -> CallRefusal {
         if case .rateLimited = problem { return .tooFast }
         return refusal(problem)
+    }
+
+    // A read of a channel that's gone or isn't public says so, so the framework's hooks take the
+    // old page away rather than keep it for a retry that can't work. The channel's one the user
+    // ticked, and slack.channels leaves it out too, so it tells the module nothing more. Any other
+    // code that empties a channel, one Bifrost doesn't know among them, doesn't say which of those
+    // it is, or that it's either.
+    private static func readRefusal(_ problem: SlackProblem) -> CallRefusal {
+        SlackCodes.isGone(problem) ? .channelNotReadable : refusal(problem)
     }
 
     private static func refusal(_ problem: SlackProblem) -> CallRefusal {

@@ -1031,21 +1031,66 @@ struct SlackServiceTests {
         await bed.stop()
     }
 
-    // Slack's own failure reaches the module as call-failed with the usual message, and the
-    // method and Slack's code go to the Event log only. Nothing was read, so there's no
-    // Permissive line.
-    @Test(.tags(.realProcess))
-    func aSlackFailureIsCallFailedWithTheDetailInTheLogOnly() async throws {
+    // Slack's own failure reaches the module as call-failed with the usual message, and the method
+    // and Slack's code go to the Event log only. Only a channel Slack doesn't have is
+    // channel-not-readable: every other refusal, one Bifrost doesn't know among them, says nothing
+    // about whether the channel is there or public. Nothing was read, so there's no Permissive
+    // line.
+    @Test(
+        .tags(.realProcess),
+        arguments: [
+            ("channel_not_found", CallRefusal.channelNotReadable), ("missing_scope", .callFailed),
+            ("not_in_channel", .callFailed), ("a_code_nobody_knows", .callFailed),
+            ("internal_error", .callFailed),
+        ])
+    func aSlackFailureHasItsDetailInTheLogOnly(code: String, refusal: CallRefusal) async throws {
         try TestSandbox.require()
         let rig = try CoreRig()
         defer { rig.remove() }
         let bed = try await SlackBed(rig)
-        bed.web.answer(.conversationsHistory, SlackFixtures.failure("channel_not_found"))
+        bed.web.answer(.conversationsHistory, SlackFixtures.failure(code))
         let outcome = await bed.call("slack.history", ["channel": .string(SlackFixtures.channel)])
-        #expect(outcome == CallRefusal.callFailed.outcome)
-        let line = "Slack: conversations.history failed (channel_not_found)."
+        #expect(outcome == refusal.outcome)
+        let line = "Slack: conversations.history failed (\(code))."
         #expect(bed.lines.values.contains(line))
         #expect(bed.permissive.isEmpty)
+        await bed.stop()
+    }
+
+    // A chosen channel that turns private, or goes, is channel-not-readable for its messages and
+    // its threads once a lookup has said so, with no more asked of Slack, and slack.channels, which
+    // made the lookup, leaves it out, so the code tells a module nothing that list didn't. A
+    // channel the user hasn't ticked is channel-not-chosen whatever Slack thinks of it.
+    @Test(.tags(.realProcess), arguments: ["private", "unsaid", "gone"])
+    func aChannelThatIsntPublicAnyMoreSaysSo(_ what: String) async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let bed = try await SlackBed(rig)
+        let channel = SlackFixtures.channel
+        let parent = SlackFixtures.message(1, replies: 1)
+        bed.web.answer(.conversationsHistory, SlackFixtures.page([parent]))
+        var object = SlackFixtures.channelObject(channel, name: "general")
+        if what == "private" { object["is_private"] = true }
+        if what == "unsaid" { object["is_private"] = nil }
+        bed.web.answer(
+            .conversationsInfo,
+            what == "gone"
+                ? SlackFixtures.failure("channel_not_found") : SlackFixtures.info(object))
+        let history: [String: WireValue] = ["channel": .string(channel)]
+        let thread = history.merging(["ts": .string(SlackFixtures.ts(1))]) { $1 }
+        guard case .value = await bed.call("slack.history", history) else {
+            Issue.record("The channel's first read didn't give its page.")
+            return
+        }
+        #expect(await bed.call("slack.channels") == .value(.array([])))
+        let refused = CallRefusal.channelNotReadable.outcome
+        #expect(await bed.call("slack.history", history) == refused)
+        #expect(await bed.call("slack.thread", thread) == refused)
+        #expect(bed.web.calls(.conversationsHistory).count == 1)
+        #expect(bed.web.calls(.conversationsReplies).isEmpty)
+        let unticked: [String: WireValue] = ["channel": .string("C0EXAMPLE99")]
+        #expect(await bed.call("slack.history", unticked) == CallRefusal.channelNotChosen.outcome)
         await bed.stop()
     }
 

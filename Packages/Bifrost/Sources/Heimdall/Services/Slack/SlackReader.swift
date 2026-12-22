@@ -121,9 +121,6 @@ package actor SlackReader {
     static let failedLineEvery = Duration.seconds(60)
     static let listWait = Duration.seconds(30)
 
-    // What a read of a channel that isn't public gets, in the form of Slack's own codes.
-    static let notPublic = SlackProblem.slack("not_public")
-
     static func failedLine(_ method: SlackMethod, _ problem: SlackProblem) -> String {
         "Slack: \(method.rawValue) failed (\(problem.code))."
     }
@@ -136,7 +133,7 @@ package actor SlackReader {
     }
 
     // Why a chosen channel has gone quiet, with no name or id in either.
-    static let goneLine = "Slack: stopped reading a channel, as it isn't public any more."
+    static let goneLine = "Slack: stopped reading a channel, as it's gone or isn't public any more."
     static let unsaidLine =
         "Slack: stopped reading a channel, as Slack didn't say if it's public."
 
@@ -311,7 +308,7 @@ package actor SlackReader {
         let budget = await tokens.budget()
         guard started == generation, !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
-        if isFoundPrivate(channel) { return .failure(Self.notPublic) }
+        if isFoundPrivate(channel) { return .failure(SlackCodes.notPublic) }
         let at = elapsed()
         channels[channel, default: Entry(askedAt: at, askers: [])].asked(by: module, at: at)
         seenUsers[module] = nil
@@ -327,7 +324,7 @@ package actor SlackReader {
         }
         if let problem = await waitIfItCanStart(fetch, started) { return .failure(problem) }
         // The channel can have gone while this waited, through a lookup or a thread's read.
-        if isFoundPrivate(channel) { return .failure(Self.notPublic) }
+        if isFoundPrivate(channel) { return .failure(SlackCodes.notPublic) }
         if let failure = channels[channel]?.failure, failure.at >= at {
             return .failure(failure.value)
         }
@@ -344,13 +341,14 @@ package actor SlackReader {
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
         sweep()
-        guard SlackIDs.isTimestamp(ts), holdsParent(channel, ts) else { return .failure(.notSeen) }
+        guard SlackIDs.isTimestamp(ts) else { return .failure(.notSeen) }
+        guard holdsParent(channel, ts) else { return .failure(noParent(channel)) }
         let started = generation
         let budget = await tokens.budget()
         guard started == generation, !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
         // The channel's messages can have gone while this waited for the budget.
-        guard holdsParent(channel, ts) else { return .failure(.notSeen) }
+        guard holdsParent(channel, ts) else { return .failure(noParent(channel)) }
         let key = Key.thread(channel, ts)
         let at = elapsed()
         if threads[key] == nil { makeRoomForAThread() }
@@ -368,7 +366,7 @@ package actor SlackReader {
         }
         if let problem = await waitIfItCanStart(fetch, started) { return .failure(problem) }
         // The channel's messages went while this waited, and the thread with them.
-        if threads[key] == nil, !holdsParent(channel, ts) { return .failure(.notSeen) }
+        if threads[key] == nil, !holdsParent(channel, ts) { return .failure(noParent(channel)) }
         // A thread that made room for another while this waited has nothing to give yet, so the
         // module hears to ask again rather than that it has no replies.
         return .success(told(module, key, threadPage(key, pending: threads[key] == nil)))
@@ -645,6 +643,14 @@ package actor SlackReader {
     // True when the reader holds the message in the channel, and it has replies.
     private func holdsParent(_ channel: String, _ ts: String) -> Bool {
         channels[channel]?.cache.messages.contains { $0.ts == ts && $0.replies > 0 } == true
+    }
+
+    // Why there's no such message to read a thread from: the channel's gone or isn't public, by the
+    // last thing Slack said of it, or the module hasn't seen it.
+    private func noParent(_ channel: String) -> SlackProblem {
+        if isFoundPrivate(channel) { return SlackCodes.notPublic }
+        if let last = channels[channel]?.failure?.value, SlackCodes.isGone(last) { return last }
+        return .notSeen
     }
 
     // The users the messages held for the module's own asks name, so a module can only look up
