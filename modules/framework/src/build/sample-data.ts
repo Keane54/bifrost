@@ -179,7 +179,8 @@ function checkStorage(value: unknown) {
     .filter(key => storageKey(key) === null)
     .sort(byCodePoint)[0]
   if (bad !== undefined) {
-    const place = { path: `storage${keyed(bad, longestKey)}`, expected: 'a key storage.set takes' }
+    const expected = `a key storage.set takes (1 to ${limits.storageKey} of a-z, 0-9, ., _ and -)`
+    const place = { path: `storage${keyed(bad, longestKey)}`, expected }
     throw new SampleDataError('badAnswer', shown('storage.', bad), '', place)
   }
   const kept = Object.fromEntries(Object.entries(value).filter(([, each]) => each !== null))

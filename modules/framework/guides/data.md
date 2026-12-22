@@ -79,6 +79,8 @@ const { page } = useSlack(loading ? null : picked)
   anything it was still waiting to save is lost.
 - One value stops at about 32 KiB, so give a list that grows a key for each day, such as
   `log.2026-12-22`, and drop the old ones by setting them to `null`.
+- A key can't have capitals, and a Slack channel id is all capitals, so put the id in lower case for
+  one, as in `ignored.${channel.toLowerCase()}`.
 - Name the type for a union, an empty array or `null`, as in the example, and in a generic hook of
   your own. The default comes from `initial`, and `[]` on its own can hold nothing.
 
