@@ -35,9 +35,6 @@ private func expectedText(_ refusal: ActionRefusal) -> String {
     case .claudeExited(let code):
         "Claude Code stopped before it finished (code \(code)). Try again in a moment."
     case .claudeFailed: "A Claude Code command failed. Try again in a moment."
-    case .accountUnknown:
-        "Bifrost couldn't check which account pays, so it didn't start this, as your API key could "
-            + "be billed. Try again, or look in Settings > General."
     case .claudeNotFound:
         "Bifrost can't find Claude Code. Check that the claude command works in a terminal."
     case .startGaveNoId: "Claude Code didn't give the new session an ID. Try again in a moment."
@@ -124,8 +121,7 @@ private let samples: [ActionRefusal] = [
     .noFolder, .noName, .nameTooLong, .nameLines, .nameHidden, .nameFlag, .promptTooLong,
     .promptFlag, .promptIsCommand, .dirMissing, .noGit, .badSessionId, .badPid,
     .notClaudeProcess(pid: 4242), .signalFailed, .noResumeId, .trust(dir: "/p"),
-    .claudeReported("bad"), .claudeExited(code: 2), .claudeFailed, .accountUnknown,
-    .claudeNotFound,
+    .claudeReported("bad"), .claudeExited(code: 2), .claudeFailed, .claudeNotFound,
     .startGaveNoId, .notStarted(shortId: "abcd1234"), .notResumed, .notEnded,
     .resumeFailed(shortId: nil), .resumeFailed(shortId: "abcd1234"), .unknownSession, .locked,
     .creating, .resumeAllRuns, .cancelled, .external, .parked, .onlyExternal, .onlyRunning,

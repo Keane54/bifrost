@@ -421,9 +421,6 @@ public final class PTYManager {
         guard !Task.isCancelled else { return nil }
         let run = PTYRun { [weak self] in self?.removeTrust($0) }
         trust = run
-        // The user can type a prompt in it, so a new plan counts here too. With an account that
-        // isn't known it runs without the key, as it only asks about the folder.
-        _ = await claude.mayStart()
         try await start(run.channel, arguments: [], directory: checked.folder, size: size)
         return run.isOpen ? run : nil
     }

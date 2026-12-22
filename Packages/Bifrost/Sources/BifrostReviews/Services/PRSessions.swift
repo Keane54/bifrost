@@ -269,7 +269,7 @@ package final class PRSessions {
                     """)
             }
             failedStart(started, name: name)
-            throw ClaudeOutput.isAccountUnknown(result) ? .accountUnknown : .startFailed
+            throw .startFailed
         }
         let row: SessionRow
         do throws(RowWaitError) {
@@ -739,8 +739,6 @@ package final class PRSessions {
             if let woken { stopWoken(woken, old: old) }
             throw .stopped
         }
-        // The session only waits, so a new one doesn't take its place.
-        if ClaudeOutput.isAccountUnknown(result) { throw .accountUnknown }
         guard result.succeeded, let shortID = woken else {
             Self.logger.error(
                 """

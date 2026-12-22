@@ -13,8 +13,6 @@ import Testing
 //   text of agents.json. "attach <short id>" prints "FAKE ATTACH <short id>" and waits. Its
 //   SIGHUP adds the line "hup" to attach-hup, and the fake exits. A start ("--bg ...") prints
 //   start-output once setStart has written it, and is an unknown command until then.
-//   "auth status --json" prints auth.json once setSignIn has written it, else that nobody is
-//   signed in, with exit 1. Each run with ANTHROPIC_API_KEY adds its arguments to keyed-runs.
 // - login/shell: the fake login shell. "-lic 'command -v claude'" prints the path of the fake
 //   claude. Another script runs with the fixed env of loginEnvironment. When the file
 //   login/hold exists, the shell first makes login/waiting, then waits until login/go exists.
@@ -61,8 +59,6 @@ package struct FakeClaude {
     package var envFile: String { folder.appending("claude-env") }
     package var runsFile: String { folder.appending("claude-runs") }
     package var startFile: String { folder.appending("start-output") }
-    package var signInFile: String { folder.appending("auth.json") }
-    package var keyedRunsFile: String { folder.appending("keyed-runs") }
     // The SIGHUPs of the fake attach, one line for each.
     package var attachHupFile: String { folder.appending("attach-hup") }
     // A folder name that only the env of the fake login shell has.
@@ -106,8 +102,7 @@ package struct FakeClaude {
             claude,
             Self.claudeScript(
                 envFile: envFile, runsFile: runsFile, agentsFile: agentsFile,
-                hupFile: attachHupFile, startFile: startFile, signInFile: signInFile,
-                keyedRunsFile: keyedRunsFile))
+                hupFile: attachHupFile, startFile: startFile))
         try Self.writeScript(
             shell,
             Self.shellScript(
@@ -125,18 +120,6 @@ package struct FakeClaude {
     // What each later start of the fake claude prints, as claude --bg would.
     package func setStart(_ output: String) throws {
         try Data(output.utf8).write(to: URL(fileURLWithPath: startFile), options: .atomic)
-    }
-
-    // Sign the fake claude in with this method, as "claude auth status" names it.
-    package func setSignIn(_ method: String) throws {
-        let answer = #"{"loggedIn":true,"authMethod":"\#(method)"}"#
-        try Data(answer.utf8).write(to: URL(fileURLWithPath: signInFile), options: .atomic)
-    }
-
-    // The arguments of each claude run that got an API key.
-    package func keyedRuns() -> [String] {
-        guard let data = FileManager.default.contents(atPath: keyedRunsFile) else { return [] }
-        return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 
     // The env of the last claude run, or nil before the first run.
@@ -167,7 +150,7 @@ package struct FakeClaude {
 
     private static let backgroundReads: Set<String> = [
         "agents --json", "agents --json --all", "--version", "plugin list --json",
-        "plugin marketplace list --json", "auth status --json",
+        "plugin marketplace list --json",
     ]
 
     // Make each later run of the fake login shell wait until releaseTheLoginShell().
@@ -197,18 +180,13 @@ package struct FakeClaude {
     // The attach waits in a loop of short sleeps: a SIGHUP that comes just before a long wait
     // would run its trap only at the end of that wait.
     private static func claudeScript(
-        envFile: String, runsFile: String, agentsFile: String, hupFile: String, startFile: String,
-        signInFile: String, keyedRunsFile: String
+        envFile: String, runsFile: String, agentsFile: String, hupFile: String, startFile: String
     ) -> String {
         """
         #!/bin/sh
         echo "$*" >> '\(runsFile)'
         /usr/bin/env -0 > '\(envFile).tmp' && /bin/mv '\(envFile).tmp' '\(envFile)'
-        [ -z "${ANTHROPIC_API_KEY:-}" ] || echo "$*" >> '\(keyedRunsFile)'
         case "$*" in
-          'auth status --json')
-            if [ -f '\(signInFile)' ]; then /bin/cat '\(signInFile)'; exit 0; fi
-            echo '{"loggedIn":false,"authMethod":"none"}'; exit 1 ;;
           'agents --json' | 'agents --json --all') /bin/cat '\(agentsFile)' ;;
           'attach '*)
             trap "echo hup >> '\(hupFile)'; exit 0" HUP

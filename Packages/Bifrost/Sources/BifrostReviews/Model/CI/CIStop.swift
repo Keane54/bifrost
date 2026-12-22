@@ -110,9 +110,6 @@ package enum CIStop: Error, Sendable, Equatable {
         case .sessionEnded:
             "The session ended partway through, so Bifrost didn't push anything. Give Claude a "
                 + "hint and it'll try again, or handle it yourself."
-        case .accountUnknown:
-            "Bifrost couldn't check which account pays, so it didn't start on the failed checks, "
-                + "as your API key could be billed. Settings > General says more." + next
         default: "Bifrost couldn't get Claude started on the failed checks." + next
         }
     }

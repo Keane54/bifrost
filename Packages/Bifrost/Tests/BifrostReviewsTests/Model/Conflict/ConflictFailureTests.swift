@@ -124,12 +124,6 @@ struct ConflictFailureTests {
                     + "time." + again
             ),
             (.startFailed, "Bifrost couldn't get Claude started on these conflicts." + again),
-            (
-                .accountUnknown,
-                "Bifrost couldn't check which account pays, so it didn't start on these conflicts, "
-                    + "as your API key could be billed. Look in Settings > General, or choose "
-                    + "Resolve now to try again."
-            ),
             (.prepareFailed, "Bifrost couldn't get Claude started on these conflicts." + again),
         ]
         for (failure, text) in texts {

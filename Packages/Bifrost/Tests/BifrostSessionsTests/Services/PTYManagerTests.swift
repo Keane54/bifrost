@@ -550,27 +550,6 @@ struct PTYManagerTrustTests {
         #expect(spawner.fakes[0].written.isEmpty)
     }
 
-    // The user can type a prompt in a trust run, so a sign-in with a plan counts for it too.
-    @Test func aTrustRunChecksWhichAccountPays() async throws {
-        let clone = try await Clone()
-        defer { clone.folder.remove() }
-        let method = Mutex("none")
-        let runner = FakeRunner { _ in
-            ExecResult(.exited(0), stdout: #"{"authMethod":"\#(method.withLock { $0 })"}"#)
-        }
-        let claude = ClaudeRunner(
-            path: "/bin/claude", baseEnvironment: ["ANTHROPIC_API_KEY": "k"], runner: runner)
-        let spawner = FakeSpawner()
-        let m = PTYManager(claude: claude, spawner: spawner)
-        _ = try await m.openTrust(clone.run, size: size)
-        #expect(spawner.spawns.last?.environment["ANTHROPIC_API_KEY"] == "k")
-        method.withLock { $0 = "claude.ai" }
-        _ = try await m.openTrust(clone.run, size: size)
-        #expect(spawner.spawns.count == 2)
-        #expect(spawner.spawns.last?.environment["ANTHROPIC_API_KEY"] == nil)
-        m.closeAll()
-    }
-
     @Test func closeAllClosesTheTrustRun() async throws {
         let clone = try await Clone()
         defer { clone.folder.remove() }

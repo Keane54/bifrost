@@ -84,16 +84,15 @@ it appears.
 | 6 | Sound for a red box | A check box |
 | 7 | Start at login | A check box |
 | 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
-| 9 | Account that pays | It says who pays for what Bifrost runs: "Your plan", "The API key in your shell", "The key, token, gateway or cloud provider you set up", "Nobody yet" or "Not known", with a hint on what that means for a key in your shell ("Which account pays" in [process.md](process.md)). It's read each time Settings opens, and "Nobody yet" and "Not known" have a Check again button |
-| 10 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
-| 11 | Snap distance | Pixels from 0 to 32 |
-| 12 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |
-| 13 | Animated background | A check box, with the hint "Slowly shifting colours behind the panels. Turn it off to save battery." |
-| 14 | Interface scale | A menu from 80% to 150%, in steps of 10 |
-| 15 | Terminal font | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
-| 16 | Display mode | Window, Borderless or Fullscreen, as three choice buttons |
-| 17 | Layout | Panels or Fixed, as two choice buttons, with a hint |
-| 18 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
+| 9 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
+| 10 | Snap distance | Pixels from 0 to 32 |
+| 11 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |
+| 12 | Animated background | A check box, with the hint "Slowly shifting colours behind the panels. Turn it off to save battery." |
+| 13 | Interface scale | A menu from 80% to 150%, in steps of 10 |
+| 14 | Terminal font | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
+| 15 | Display mode | Window, Borderless or Fullscreen, as three choice buttons |
+| 16 | Layout | Panels or Fixed, as two choice buttons, with a hint |
+| 17 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
 
 A few rows need more than their control to explain them:
 

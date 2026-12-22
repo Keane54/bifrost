@@ -66,18 +66,15 @@ private struct FakeClaudeHome {
     func realPath(_ name: String) -> String { "\(folder.realPath)/\(name)" }
 
     // The claude runner of the fake: the fake first on the PATH, and the test home as HOME and
-    // as BIFROST_TEST_HOME. clock: the clock of the time limits, or nil for the real clock. more:
-    // what else the shell of the user has.
-    func runner(
-        clock: (any Clock<Duration>)? = nil, more: [String: String] = [:]
-    ) -> ClaudeRunner {
+    // as BIFROST_TEST_HOME. clock: the clock of the time limits, or nil for the real clock.
+    func runner(clock: (any Clock<Duration>)? = nil) -> ClaudeRunner {
         let bin = URL(fileURLWithPath: fake).deletingLastPathComponent().path
         return ClaudeRunner(
             path: fake,
             baseEnvironment: [
                 "PATH": "\(bin):/usr/bin:/bin", "HOME": path, "BIFROST_TEST_HOME": path,
                 "LANG": "en_US.UTF-8",
-            ].merging(more) { $1 },
+            ],
             runner: clock.map { ProcessRunner(clock: $0) } ?? ProcessRunner())
     }
 
@@ -139,50 +136,6 @@ struct SessionActionsTests {
             ])
         #expect(c.deps.row(newId)?.kind == .owned)
         #expect(await c.started() == [newId])
-    }
-
-    // A new session never gets the API key of the shell while the fake is signed in with a plan,
-    // and gets it with only the key.
-    @Test(arguments: [true, false])
-    func aNewSessionGetsTheKeyOnlyWithNoPlan(plan: Bool) async throws {
-        let home = try FakeClaudeHome()
-        defer { home.remove() }
-        let folder = try home.makeFolder("alpha")
-        if plan {
-            try home.write("fake-auth.json", #"{"loggedIn":true,"authMethod":"claude.ai"}"#)
-        }
-        let claude = home.runner(more: ["ANTHROPIC_API_KEY": "sk-test"])
-        await claude.checkAccount()
-        #expect(claude.payer == (plan ? .plan(leavesKeyOut: true) : .shellKey))
-        let c = await CommandHarness(claude: { _ in claude })
-        let job = c.start(.create(try newSession(cwd: folder)))
-        await c.waitForSleepers(1)
-        await c.deps.show(home.agents)
-        #expect(await c.result(of: job) == .success(.created(sessionId: newId)))
-        // With only the key, the account is checked once more just before the start.
-        #expect(home.calls.count == (plan ? 2 : 3))
-        #expect(home.text("claude-key-calls.log") == (plan ? nil : home.calls[2] + "\n"))
-    }
-
-    // With a key and an account that can't be checked, a new session doesn't start, and the reason
-    // says why. The next try checks again.
-    @Test func aNewSessionSaysWhenTheAccountIsntKnown() async throws {
-        let home = try FakeClaudeHome()
-        defer { home.remove() }
-        let folder = try home.makeFolder("alpha")
-        try home.write("fake-auth.json", "not an answer")
-        let claude = home.runner(more: ["ANTHROPIC_API_KEY": "sk-test"])
-        let c = await CommandHarness(claude: { _ in claude })
-        let refused = c.start(.create(try newSession(cwd: folder)))
-        #expect(await c.result(of: refused) == .failure(.accountUnknown))
-        #expect(home.calls == ["auth status --json"])
-        #expect(ActionRefusal.accountUnknown.message.contains("Try again"))
-        try home.write("fake-auth.json", #"{"loggedIn":false,"authMethod":"none"}"#)
-        let job = c.start(.create(try newSession(cwd: folder)))
-        await c.waitForSleepers(1)
-        await c.deps.show(home.agents)
-        #expect(await c.result(of: job) == .success(.created(sessionId: newId)))
-        #expect(home.text("claude-key-calls.log") == home.calls[2] + "\n")
     }
 
     // A session that the fake started stops with its short ID, and its process ends.

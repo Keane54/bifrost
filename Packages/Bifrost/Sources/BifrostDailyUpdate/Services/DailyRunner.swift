@@ -131,12 +131,7 @@ package final class DailyRunner {
         }
         try stopIfCancelled()
         let prs = try await mergedPRs(settings, state: state, now: now)
-        let inventory: MCPInventory?
-        do throws(ActionRefusal) {
-            inventory = try await InventoryReader(claude: claude).read(in: folder)
-        } catch {
-            throw .claudeFailed(error.message)
-        }
+        let inventory = await InventoryReader(claude: claude).read(in: folder)
         try stopIfCancelled()
         guard let inventory else { throw .claudeFailed(Self.noServers) }
         if let status = Inventory.problem(of: server, in: inventory) {

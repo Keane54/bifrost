@@ -83,39 +83,13 @@ package enum ClaudeLocator {
 // A PTY of PTYManager gets this env with TERM and COLORTERM.
 package struct ClaudeRunner: Sendable {
     package let path: String
-    // The clean env, which can still have an API key that a run must not get.
-    private let base: [String: String]
+    package let environment: [String: String]
     let runner: any CommandRunner
-    package let account: ClaudeAccount
 
-    // Runners of the same claude share one account.
-    package init(
-        path: String, baseEnvironment: [String: String], runner: any CommandRunner,
-        account: ClaudeAccount = ClaudeAccount()
-    ) {
+    package init(path: String, baseEnvironment: [String: String], runner: any CommandRunner) {
         self.path = path
-        base = ChildEnvironment.make(from: baseEnvironment, pty: false)
+        environment = ChildEnvironment.make(from: baseEnvironment, pty: false)
         self.runner = runner
-        self.account = account
-    }
-
-    // The env of a run now, with no API key while a plan pays (ClaudeAccount).
-    package var environment: [String: String] { account.environment(base) }
-
-    package var payer: AccountPayer { account.payer(base) }
-
-    // True when the env has an API key, so what a run gets depends on the account.
-    package var hasKey: Bool { ClaudeAccount.hasKey(base) }
-
-    package func checkAccount() async {
-        await account.check(base, path: path, runner: runner)
-    }
-
-    // True when a run that a model answers may start now. false: which account pays isn't known,
-    // and the caller says so (ClaudeAccount.unknownText). run asks this itself. A caller that
-    // starts claude some other way asks it just before it takes the env.
-    package func mayStart() async -> Bool {
-        await account.mayStart(base, path: path, runner: runner)
     }
 
     // On top of the env of every print run (-p). Claude Code reads each file that an @path in a
@@ -130,17 +104,11 @@ package struct ClaudeRunner: Sendable {
     // other command can start the background service of Claude Code, which hands its own env to
     // every session, and the user's sessions keep their mentions.
     package func environment(for arguments: [String]) -> [String: String] {
-        guard arguments.first != "--bg", Self.prints(arguments) else { return environment }
+        let prints = arguments.contains { $0 == "-p" || $0 == "--print" }
+        guard prints, arguments.first != "--bg" else { return environment }
         return environment.merging(Self.printEnvironment) { _, own in own }
     }
 
-    private static func prints(_ arguments: [String]) -> Bool {
-        arguments.contains { $0 == "-p" || $0 == "--print" }
-    }
-
-    // A session (--bg) or a print run, which a model answers, starts only when mayStart says so.
-    // Else the result is notStarted with ClaudeAccount.unknownText as its stderr. The other
-    // commands, such as the session list, bill nothing and never wait for a check.
     // A cancel of the calling task stops the run. The kill signal stops the run at the timeout
     // and at a cancel: SIGKILL by default. Give terminate only for a command that a SIGKILL can
     // leave half done. A program that still runs at the end of terminateGrace then gets SIGKILL;
@@ -160,11 +128,6 @@ package struct ClaudeRunner: Sendable {
         extraEnvironment: [String: String] = [:], ownsGroup: Bool = false,
         started: (@Sendable (pid_t) -> Void)? = nil
     ) async -> ExecResult {
-        if arguments.first == "--bg" || Self.prints(arguments) {
-            guard await mayStart() else {
-                return ExecResult(.notStarted, stderr: ClaudeAccount.unknownText)
-            }
-        }
         let env = environment(for: arguments).merging(extraEnvironment) { _, extra in extra }
         let command = Command(
             path, arguments, directory: directory, environment: env, timeout: timeout,

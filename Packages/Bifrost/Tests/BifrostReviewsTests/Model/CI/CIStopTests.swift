@@ -66,11 +66,6 @@ struct CIStopTests {
                 "Bifrost couldn't get Claude started on the failed checks." + s
             ),
             (
-                .session(.accountUnknown),
-                "Bifrost couldn't check which account pays, so it didn't start on the failed "
-                    + "checks, as your API key could be billed. Settings > General says more." + s
-            ),
-            (
                 .session(.notSaved),
                 "Bifrost couldn't get Claude started on the failed checks." + s
             ),

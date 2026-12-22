@@ -13,7 +13,6 @@ package enum GeneralRow: String, Sendable, CaseIterable {
     case redBoxSound = "Sound for a red box"
     case startAtLogin = "Start at login"
     case accountUsage = "Account usage from Anthropic"
-    case payer = "Account that pays"
     case poll = "Poll interval"
     case snap = "Snap distance"
     case transparency = "Panel transparency"

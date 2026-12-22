@@ -703,8 +703,6 @@ package final class SessionActions {
         guard hasMessages else { throw .noMessages }
         // Find claude before the signal: without claude, Bifrost cannot resume the session.
         let claude = try runner()
-        // Nor can it while it isn't known who pays, and then the terminal session goes on.
-        guard await claude.mayStart() else { throw .accountUnknown }
         let found = await probe.claudeProcess(pid)
         try checkCancel()
         guard let process = found else { throw .notClaudeProcess(pid: pid) }

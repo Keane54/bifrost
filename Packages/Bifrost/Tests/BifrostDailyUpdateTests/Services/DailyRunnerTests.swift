@@ -178,18 +178,6 @@ struct DailyRunnerTests {
         }
     }
 
-    // With a key and an account that can't be checked, no print run starts, the probe included, and
-    // the failure says why.
-    @Test func anUnknownAccountStopsTheRunBeforeItsProbe() async throws {
-        let home = try RunHome(more: ["ANTHROPIC_API_KEY": "sk-test"])
-        defer { home.finish() }
-        try home.write("fake-auth.json", "not an answer")
-        await #expect(throws: RunFailure.claudeFailed(ClaudeAccount.unknownText)) {
-            try await home.runner().run(boardOnly(), state: .empty, now: now)
-        }
-        #expect(home.calls == ["auth status --json"])
-    }
-
     // The PRs go into the input. The tool calls that the permissions refused and a failure of gh
     // go to the Event log, and the run goes on.
     @Test func theNoticesOfARunGoToTheEventLog() async throws {

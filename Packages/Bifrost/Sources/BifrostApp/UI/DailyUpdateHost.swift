@@ -285,12 +285,10 @@ package final class DailyUpdateHost {
     // that holds the Daily update does not stop it.
     func readInventory() async -> InventoryRead {
         guard let claude = tools?.claude else { return .noClaude }
-        do throws(ActionRefusal) {
-            let found = try await InventoryReader(claude: claude).read(in: layout.folder)
-            return found.map { InventoryRead.found($0) } ?? .failed
-        } catch {
-            return .refused(error.message)
+        guard let inventory = await InventoryReader(claude: claude).read(in: layout.folder) else {
+            return .failed
         }
+        return .found(inventory)
     }
 
     // MARK: - The stop

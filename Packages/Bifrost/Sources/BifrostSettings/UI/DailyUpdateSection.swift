@@ -29,8 +29,6 @@ package enum InventoryRead: Sendable, Equatable {
     case noClaude
     // The probe ended with no list of servers.
     case failed
-    // The probe didn't start, for this reason.
-    case refused(String)
 }
 
 // The values and the actions of the Daily update that the section needs. The shell gives them
@@ -162,7 +160,6 @@ package struct DailyUpdateSection: View {
         case .found(let inventory): state.inventory = inventory
         case .noClaude: state.readError = DailyUpdateRows.noClaude
         case .failed: state.readError = DailyUpdateRows.readFailed
-        case .refused(let reason): state.readError = reason
         }
     }
 

@@ -40,8 +40,7 @@ import Observation
 //    the settings run (SettingsEffects). Then usage-alerts.json opens, and the usage notification
 //    follows the session usage and the account values. The poller polls while Account usage is
 //    on in Settings, and the check of the status pages starts.
-// 2. Find claude and the base env of each claude run (see ClaudeLookup). With an API key in that
-//    env, also check which account pays (ClaudeAccount).
+// 2. Find claude and the base env of each claude run (see ClaudeLookup).
 // 3. With no claude, the model shows "claude not found", and nothing more starts until
 //    findClaudeAgain() finds one. The start then goes on from step 4.
 // 4. Make the PTY manager of the chats with the claude runner, so it exists before the first rows
@@ -180,12 +179,6 @@ public final class AppServices {
     @ObservationIgnored private var loginItem: (any LoginItemService)?
     // The claude runner, after start() found claude. The version check of liveSources uses it.
     @ObservationIgnored private var claude: ClaudeRunner?
-    // Which account pays for the runs, for Settings, or nil before the first check.
-    package private(set) var payer: AccountPayer?
-    @ObservationIgnored private var payerRead: Task<Void, Never>?
-    // The checks after a first one that failed.
-    @ObservationIgnored private var payerRetries: Task<Void, Never>?
-    private static let payerWaits: [Duration] = [.seconds(2), .seconds(10), .seconds(30)]
 
     // What step 4 needs, kept while the start waits for a claude (findClaudeAgain()).
     private struct Opened {
@@ -466,8 +459,6 @@ public final class AppServices {
     public func stop() {
         phase = .stopped
         search?.cancel()
-        payerRead?.cancel()
-        payerRetries?.cancel()
         if settings == nil { settingsWontOpen = true }
         // The microphone closes at a quit.
         dictation.stopAll()
@@ -771,51 +762,12 @@ public final class AppServices {
         ClaudeRunner(
             path: claude.path,
             baseEnvironment: PluginCLI.environment(claude.environment, testHome: plan.pluginHome),
-            runner: runner, account: claude.account)
-    }
-
-    // Find claude. With an API key in its env, the check of the account comes before anything can
-    // start a run, as the first one can start the background service of Claude Code, which hands
-    // its env to every session. Without a key nothing depends on it, so it waits for Settings.
-    // A check that failed doesn't hold the start up: a few more follow on their own, and until one
-    // works, each run that needs the answer asks again and says why it doesn't start.
-    private func findClaude() async -> ClaudeRunner? {
-        let claude = await lookUpClaude()
-        if let claude, claude.hasKey {
-            let known = await claude.mayStart()
-            payer = claude.payer
-            if !known { checkAccountAgain(claude) }
-        }
-        return claude
-    }
-
-    private func checkAccountAgain(_ claude: ClaudeRunner) {
-        payerRetries?.cancel()
-        payerRetries = Task { [weak self, clock] in
-            for wait in Self.payerWaits {
-                guard (try? await clock.sleep(for: wait)) != nil else { return }
-                let known = await claude.mayStart()
-                guard let self, !Task.isCancelled else { return }
-                payer = claude.payer
-                if known { return }
-            }
-        }
-    }
-
-    // Read which account pays again, each time Settings opens and at its Check again, as the user
-    // can sign in or out in a terminal while Bifrost runs. A call during a read does nothing.
-    package func readPayerAgain() {
-        guard let claude, payerRead == nil else { return }
-        payerRead = Task {
-            await claude.checkAccount()
-            payer = claude.payer
-            payerRead = nil
-        }
+            runner: runner)
     }
 
     // The claude runner, or nil when the app cannot find claude. The base env of the runner is
     // the env of the lookup, so each claude run gets the child env of that env.
-    private func lookUpClaude() async -> ClaudeRunner? {
+    private func findClaude() async -> ClaudeRunner? {
         switch plan.claude {
         case .environmentPath:
             let path = ClaudeLocator.findOnPath("claude", path: environment["PATH"])

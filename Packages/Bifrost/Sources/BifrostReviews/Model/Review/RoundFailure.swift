@@ -6,7 +6,6 @@
 // again by itself. message is the text of a review round; message(for:) gives the text of each
 // kind of round.
 import BifrostFoundation
-import BifrostSessions
 
 package enum RoundFailure: Error, Sendable, Equatable {
     // The full diff or the diff since the baseline is over ReviewInput.maxDiffBytes.
@@ -38,8 +37,6 @@ package enum RoundFailure: Error, Sendable, Equatable {
     case prepareFailed
     // claude did not start the session.
     case startFailed
-    // Bifrost didn't start claude, as it doesn't know which account would pay.
-    case accountUnknown
     // Claude Code does not trust the clone of the repository: the round waits for the trust step.
     case notTrusted
     // Bifrost could not save the state before a write to GitHub, so it wrote nothing.
@@ -182,7 +179,6 @@ package enum RoundFailure: Error, Sendable, Equatable {
                 + "Try again."
         case .startFailed:
             "Bifrost couldn't start the review session. Nothing was posted. Try again."
-        case .accountUnknown: ClaudeAccount.unknownText
         case .notTrusted:
             "Claude Code doesn't trust Bifrost's copy of this repository yet. Click Trust at "
                 + "the top of the panel."

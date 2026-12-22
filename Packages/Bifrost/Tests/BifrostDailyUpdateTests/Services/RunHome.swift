@@ -21,10 +21,8 @@ final class RunHome {
     let clock = ManualClock()
     private(set) var events: [DailyRunEvent] = []
 
-    // ghResult is the answer of each gh call, and more goes on top of the env of claude.
-    init(
-        ghResult: ExecResult = ExecResult(.exited(0), stdout: "[]"), more: [String: String] = [:]
-    ) throws {
+    // ghResult is the answer of each gh call.
+    init(ghResult: ExecResult = ExecResult(.exited(0), stdout: "[]")) throws {
         folder = try TemporaryFolder()
         layout = DailyLayout(folder: folder.url.appending(path: ".bifrost/daily-update"))
         skills = folder.url.appending(path: "bifrost-skills", directoryHint: .isDirectory)
@@ -34,7 +32,7 @@ final class RunHome {
         let base = [
             "PATH": "\(bin):/usr/bin:/bin", "HOME": folder.path, "BIFROST_TEST_HOME": folder.path,
             "LANG": "en_US.UTF-8",
-        ].merging(more) { $1 }
+        ]
         claude = ClaudeRunner(path: fake, baseEnvironment: base, runner: ProcessRunner())
         gh = FakeRunner(ghResult)
         try write("fake-mcp-init.json", initLine + "\n")

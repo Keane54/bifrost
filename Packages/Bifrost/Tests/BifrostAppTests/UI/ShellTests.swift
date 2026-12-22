@@ -668,18 +668,6 @@ struct ShellTests {
         }
     }
 
-    // Each open of Settings reads which account pays, and its link follows.
-    @Test func anOpenOfSettingsReadsWhichAccountPays() async throws {
-        try await withShell { scope in
-            await scope.services.start()
-            try scope.fake.setSignIn("claude.ai")
-            let links = scope.shell.settingsLinks()
-            #expect(links.payer() == nil)
-            links.onPanelOpen()
-            #expect(await waitUntil { links.payer() == .plan(leavesKeyOut: false) })
-        }
-    }
-
     // The links give the Settings model the display mode of the window, both ways, the state of
     // the login item of the services and a finder of the installed apps. The display mode is not
     // a setting, so the settings do not change.

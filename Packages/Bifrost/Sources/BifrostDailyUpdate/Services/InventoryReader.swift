@@ -27,12 +27,8 @@ package struct InventoryReader: Sendable {
     }
 
     // The servers and the tools, or nil when the probe ended with no init event (claude failed,
-    // or the time limit came first). It's a print run, so it throws with no probe when it isn't
-    // known which account would pay.
-    @concurrent package func read(in folder: URL) async throws(ActionRefusal)
-        -> MCPInventory?
-    {
-        guard await claude.mayStart() else { throw .accountUnknown }
+    // or the time limit came first).
+    @concurrent package func read(in folder: URL) async -> MCPInventory? {
         let line = await ProcessLines.firstLine(command(in: folder)) {
             Inventory.parseInit($0) != nil
         }
