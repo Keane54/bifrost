@@ -1608,6 +1608,34 @@ test('twoOptionsWrittenDifferentlyThatReadTheSameAreRefused', async () => {
   ])
 })
 
+// A refused call looks like any other in run.calls, and what it left off the screen is where a test
+// first notices.
+test('aBlockThatIsntThereSaysWhichCallWasRefused', async () => {
+  const call = (name: string, args: string) => `__bifrostCall('${name}', ${args}).catch(() => {});`
+  const failure = async (code: string) => {
+    const run = runModule(code, { manifest })
+    await run.settle()
+    return () => run.find('Panel')
+  }
+  const kept = call('storage.set', "{ key: 'kept', value: 1 }")
+  const capitals = call('storage.set', "{ key: 'ignored.C0HELP0001', value: 1 }")
+  const long = call('storage.set', "{ key: 'long', value: 'x'.repeat(40_000) }")
+  const says = "There's no Panel on screen"
+  assert.throws(await failure(kept), { message: says })
+  assert.throws(await failure(capitals + kept), {
+    message: `${says}. The last call Bifrost refused was storage.set (bad-input)`,
+  })
+  assert.throws(await failure(long), {
+    message: `${says}. The last call Bifrost refused was storage.set (call-too-large)`,
+  })
+  const uncaught = 'Uncaught Error: No rows'
+  assert.throws(await failure(`${call('usage.get', '{}')} throw new Error('No rows')`), {
+    message:
+      `${says}. The last call Bifrost refused was usage.get (not-allowed). ` +
+      `The module has an error it didn't catch: ${uncaught}`,
+  })
+})
+
 // A module that throws as it loads draws nothing, and an empty tree on its own never said why.
 test('anErrorTheModuleDidntCatchSaysWhatItWas', async () => {
   const run = runModule("process.env.DEBUG; console.log('never')", { manifest })

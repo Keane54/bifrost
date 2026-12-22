@@ -85,6 +85,20 @@ test('aPanelThatReadsSlackWithoutAskingIsWarnedOnce', async () => {
   const [machine] = machineReport({ diagnostics }).diagnostics
   assert.equal(machine?.category, 'warning')
   assert.equal(machine?.blocks, false)
+  assert.equal(machine?.reference, 'useSlack')
+})
+
+// useCall's own card only says it needs whatever the call needs.
+test('aCallUseCallIsHandedIsTheOneToLookUp', async () => {
+  const body = '  const { value } = useCall(bifrost.usage)\n  return <Text>{value?.source}</Text>'
+  const files = { 'src/module.tsx': panel(['useCall', 'bifrost'], body) }
+  const diagnostics = await checked(linkedModule(t, { permissions: [], files }))
+  assert.deepEqual(
+    diagnostics.map(each => ('hook' in each ? each.hook : undefined)),
+    ['useCall'],
+  )
+  const [machine] = machineReport({ diagnostics }).diagnostics
+  assert.equal(machine?.reference, 'bifrost.usage')
 })
 
 test('anOptionalPermissionCountsAsAsked', async () => {
@@ -126,6 +140,52 @@ describe('theCallsItFollows', () => {
     assert.deepEqual(await warned(all), ['src/module.tsx:2:13 notify'])
   })
 
+  // Whichever of the two is asked about first, both run.
+  describe('functionsThatCallEachOther', () => {
+    const poll = 'function poll() { bifrost.usage().then(schedule, schedule) }'
+    const schedule = "function schedule() { bifrost.notify('Hi'); setTimeout(poll, 60_000) }"
+    test.each([
+      ['called last', [poll, schedule, 'poll()'], ['2:27 read-usage', '3:31 notify']],
+      ['called first', ['poll()', poll, schedule], ['3:27 read-usage', '4:31 notify']],
+      ['the other way round', [schedule, poll, 'poll()'], ['2:31 notify', '3:27 read-usage']],
+      ['by the other one', [poll, schedule, 'schedule()'], ['2:27 read-usage', '3:31 notify']],
+    ])('%s', async (_, body, at) => {
+      const found = await warned(`${imports('bifrost')}${body.join('\n')}\n`)
+      assert.deepEqual(
+        found,
+        at.map(each => `src/module.tsx:${each}`),
+      )
+    })
+
+    test('threeInARingWithOneThatOnlyLeadsToThem', async () => {
+      const code =
+        `${imports('bifrost')}function one() { bifrost.usage(); two() }\n` +
+        "function two() { bifrost.notify('Hi'); three(); one() }\n" +
+        'function three() { one(); two() }\nfunction start() { three() }\nstart()\n'
+      const found = await warned(code)
+      assert.deepEqual(found, ['src/module.tsx:2:26 read-usage', 'src/module.tsx:3:26 notify'])
+    })
+
+    test('componentsThatDrawEachOther', async () => {
+      const before =
+        'function Folder({ depth }: { depth: number }) {\n' +
+        '  return depth > 3 ? null : <Entry depth={depth + 1} />\n}\n' +
+        'function Entry({ depth }: { depth: number }) {\n' +
+        "  useSlack('C0123ABCD')\n  return <Folder depth={depth} />\n}\n"
+      const code = panel(['useSlack'], '  return <Folder depth={0} />', before)
+      assert.deepEqual(await warned(code), ['src/module.tsx:6:3 slack-read'])
+    })
+  })
+
+  test('aDefaultExportThatsDrawn', async () => {
+    const spare =
+      `${imports('useSlack', 'Text')}function Spare() {\n  useSlack('C0123ABCD')\n` +
+      '  return <Text>Spare</Text>\n}\nexport default Spare\n'
+    const code = `import Spare from './spare.tsx'\n${panel([], '  return <Spare />')}`
+    const found = await warned(code, [], { 'src/spare.tsx': spare })
+    assert.deepEqual(found, ['src/spare.tsx:3:3 slack-read'])
+  })
+
   test('inAnotherFileOfTheModules', async () => {
     const say = `${imports('bifrost')}export const say = () => bifrost.notify('Hi')\n`
     const found = await warned("import { say } from './say.ts'\nsay()\n", [], { 'src/say.ts': say })
@@ -165,6 +225,23 @@ describe('whatIsTooUncertainToSay', () => {
     ['a type alone', 'type Say = typeof bifrost.notify\nexport type Said = ReturnType<Say>'],
   ])('%s', async (_, body) => {
     assert.deepEqual(await warned(`${imports('bifrost')}${body}\n`), [])
+  })
+
+  test('functionsThatOnlyCallEachOther', async () => {
+    const code =
+      `${imports('bifrost')}function poll() { bifrost.usage().then(schedule, schedule) }\n` +
+      "export function schedule() { bifrost.notify('Hi'); setTimeout(poll, 60_000) }\n"
+    assert.deepEqual(await warned(code), [])
+  })
+
+  test('aDefaultExportNothingImports', async () => {
+    const spare =
+      `${imports('useSlack', 'Text')}export const label = 'Spare'\n` +
+      "function Spare() {\n  useSlack('C0123ABCD')\n  return <Text>{label}</Text>\n}\n" +
+      'export default Spare\n'
+    const imported = "import { label } from './spare.tsx'\n"
+    const code = imported + panel([], '  return <Text>{label}</Text>')
+    assert.deepEqual(await warned(code, [], { 'src/spare.tsx': spare }), [])
   })
 
   test('aFileTheModuleNeverImports', async () => {

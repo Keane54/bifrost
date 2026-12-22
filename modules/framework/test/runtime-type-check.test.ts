@@ -10,7 +10,9 @@
 // declare empty interfaces of those names, and where its advice is about the global an API is a
 // property of, as Atomics.waitAsync's is about Atomics, which the module config hides, at that
 // global. A name it only says it can't find, such as fetch, is BF-CAP-006 too. It leaves
-// TypeScript's error as it is anywhere else, as for a method the console hasn't got.
+// TypeScript's error as it is anywhere else, as for a method the console hasn't got. process alone
+// gets nothing from tsc, as the SDK gives it a type for process.env.NODE_ENV's sake
+// (node-env.test.ts), so the compiler's BF-CAP-006 is the only refusal of it.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
@@ -125,6 +127,11 @@ describe('everyApiTheRuntimeLacksFailsTheModuleTypeCheck', () => {
   test.each(cases)('$name', ({ name, macOS }) => {
     const file = fileOf(name)
     const typescript = fromTsc.get(file) ?? []
+    if (name === 'process') {
+      const refused = `BF-CAP-006 1:${columnOf(name)} Bifrost modules can't use process.`
+      assert.deepEqual([typescript, (fromCompiler.get(file) ?? []).map(shown)], [[], [refused]])
+      return
+    }
     assert.equal(typescript.length, 1, `tsc gave ${typescript.map(shown).join('; ') || 'nothing'}`)
     const [error] = typescript
     assert.ok(error !== undefined)

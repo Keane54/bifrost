@@ -125,6 +125,11 @@ describe('thePlaceAndWhatGoesThere', () => {
     ['the version', { version: 2 }, 'Expected the number 1 at version.'],
     ['calls', { version: 1, calls: [] }, 'Expected an object at calls.'],
     ['storage', { version: 1, storage: [] }, 'Expected an object at storage.'],
+    [
+      'a storage key',
+      { version: 1, storage: { Running: 1 } },
+      'Expected a key storage.set takes (1 to 64 of a-z, 0-9, ., _ and -) at storage["Running"].',
+    ],
   ])('%s', (_, value, expected) => {
     assert.equal(says(value), expected)
   })

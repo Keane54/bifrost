@@ -95,14 +95,15 @@ export interface Shown {
 
 // Checks the module, and throws a CheckError naming the out folder, as it's shown, when anything
 // the check found stops the build or the check read a file outside the module's view. What comes
-// back is what didn't, such as warnings. The check is a fresh compiler's, closed again afterwards,
-// unless the caller runs it elsewhere and passes diagnose.
+// back is what didn't, such as warnings, and the files the check read. The check is a fresh
+// compiler's, closed again afterwards, unless the caller runs it elsewhere and passes diagnose.
 export async function checkModule(
   module: ModuleInput,
   options: { readonly folder: string; readonly allowUnchecked: boolean },
   diagnose: Diagnose = each => freshCheck(each),
-): Promise<Checked> {
-  return judge(inView(module.root, await diagnose(module)), options)
+): Promise<Checked & Pick<CheckRun, 'files'>> {
+  const run = await diagnose(module)
+  return { ...judge(inView(module.root, run), options), files: run.files }
 }
 
 // Whether what the check found stops the build: a CheckError naming the out folder when it does,

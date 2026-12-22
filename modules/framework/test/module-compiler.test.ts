@@ -862,8 +862,9 @@ const directives = [
   '',
   '// @ts-ignore',
   "export const top = bifrost.slack.search('top')",
-  'export const view = <text>{/* @ts-ignore */}',
-  "  {bifrost.slack.search('jsx')}</text>",
+  'export const view = <Text>{/* @ts-ignore */}',
+  "  {bifrost.slack.search('jsx')}</Text>",
+  'function Text(_: { readonly children?: unknown }): null { return null }',
   '',
 ]
 

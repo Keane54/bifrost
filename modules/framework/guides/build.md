@@ -38,6 +38,7 @@ code is right.
 | BF-CAP-005 | Types for APIs that Bifrost may not have, brought in by a package or a setting. Only a warning. |
 | BF-CAP-006 | A use of an API the module runtime hasn't got, even if a declaration says it's there. |
 | BF-CAP-007 | Something the module uses that needs a permission its manifest doesn't ask for. Only a warning. |
+| BF-CAP-008 | A lower-case JSX tag, such as a div, which Bifrost has no way to draw. |
 | BF-INP-001 | A file outside the module's folder and the packages it declares. |
 | BF-INP-002 | A package that whatever imports it doesn't declare. |
 | BF-INP-003 | A second copy of a package, reached some other way than the module's own. |
@@ -48,6 +49,7 @@ code is right.
 | BF-INP-008 | A stylesheet. |
 | BF-INP-009 | A worker. |
 | BF-INP-010 | A file named in new URL(..., import.meta.url), which Vite would read into the bundle. |
+| BF-INP-011 | A file that was saved every time the build tried to read it. |
 | BF-SYN-001 | A form macOS 26.0's JavaScript engine can't run, such as a decorator or import.meta. |
 | BF-SYN-002 | A regular expression macOS 26.0's JavaScript engine can't run. |
 | BF-SYN-003 | Newer syntax that macOS 26.0's JavaScript engine doesn't know. |
@@ -76,8 +78,11 @@ of yours isn't read. A plugin has nowhere to go either.
 The type check covers your own code, and any other source the module imports from outside
 `node_modules`. A few things get past it:
 
-- A call by a name worked out as the module runs, such as `bifrost.slack[name]`, or through a cast
-  one step away. Bifrost still refuses it if it isn't there.
+- A call by a name worked out as the module runs, such as `bifrost.slack[name]`. A `!`, a cast or a
+  `// @ts-ignore` on the call itself doesn't get past the check, but a cast one step away does, such
+  as `const host = bifrost as any`. Bifrost still refuses the call if it isn't there.
+- A global that a package with code of its own declares, as the package may well set it. BF-CAP-005
+  warns about its types, so try that part in Bifrost Dev.
 - What's wrong inside a `.d.ts` file. A misspelt type in one turns into `any` without a word, so
   keep your types in `.ts` files.
 - A dependency's code. BF-SYN-005 warns about what it can see there, so test the part that needs the
@@ -86,6 +91,8 @@ The type check covers your own code, and any other source the module imports fro
 The tests run in Node, which has things JavaScriptCore on the user's Mac may not. The type check
 keeps those out, so run it before you trust a test. `inspect` with a name, such as `fetch` or
 `Math.sumPrecise`, says whether a module has it, and `inspect list runtime` lists what it hasn't.
+`process.env.NODE_ENV` is the one part of `process` that works, as the build puts `'production'` in
+its place.
 
 ## When module.js gets big
 

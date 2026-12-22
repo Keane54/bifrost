@@ -50,7 +50,9 @@ import {
   isImportEqualsDeclaration,
   isInterfaceDeclaration,
   isJsxAttribute,
+  isJsxClosingElement,
   isJsxExpression,
+  isJsxNamespacedName,
   isJsxOpeningElement,
   isJsxSelfClosingElement,
   isNamedImports,
@@ -66,6 +68,7 @@ import {
   isTypeAliasDeclaration,
   isTypeAssertion,
   isTypeNode,
+  isTypeOfExpression,
   isVariableDeclaration,
   isVariableStatement,
   NodeFlags,
@@ -150,6 +153,10 @@ export interface FoundDiagnostic {
   // Set on a use in the module's own files of an API only extra declarations have, which
   // TypeScript took, so it has no code or message of TypeScript's.
   readonly leak?: Leak
+  // Where TypeScript puts its own error for the same use, as line:column, when it has one.
+  readonly covers?: readonly string[]
+  // Set on a lower-case JSX tag in the module's own code, to the tag as it's written.
+  readonly tag?: string
 }
 
 export type Directive = 'ts-ignore' | 'ts-expect-error'
@@ -211,8 +218,10 @@ const possiblyUndefinedCall = 2722
 const possiblyUndefinedName = 18048
 const possiblyUndefinedObject = 2532
 
-// TypeScript's errors for a property a type hasn't got, the second when another name is close.
+// TypeScript's errors for a property a type hasn't got, the second when another name is close, and
+// with the one for a property read by a string too.
 const noSuchProperty = new Set([2339, 2551])
+const missingProperty = new Set([...noSuchProperty, 7053])
 
 // TypeScript's errors that tell an author to widen lib or add Node's types, which for a module is
 // the wrong advice: "Property 'x' does not exist on type 'y'. Do you need to change your target
@@ -319,6 +328,12 @@ interface Scan {
   // Whether a declaration, by its file's canonical path, is one the module config allows: an
   // allowed lib file, the SDK, or the module's own.
   readonly allowed: (path: string) => boolean
+  // Whether a declaration is the SDK's stand-in for process, which is only there so that
+  // process.env.NODE_ENV has a type, and gives a module nothing else.
+  readonly standsIn: (handle: NodeHandle) => boolean
+  // Whether an extra declaration of a global can't come with the global itself: it's only a type,
+  // or it's in a lib file for web pages or a package that only has types.
+  readonly onlyTypes: (handle: NodeHandle) => boolean
   // The API each extra declaration is of, by handleKey, as JavaScript names it.
   readonly apis: ReadonlyMap<string, string>
   // What brought in the declaration a handle points at.
@@ -825,15 +840,78 @@ export class CompilerSession {
     const scan = this.#scan(program)
     const diagnostics = this.#collect(program, scan)
     const hidden = this.#hidden(snapshot, program, declarations, diagnostics, scan)
-    // A program with no declarations beyond the config has nothing a use could leak through.
-    const leaks = scan === undefined || scan.extras.length === 0 ? [] : this.#leaks(program, scan)
+    const leaks = scan === undefined ? [] : this.#leaks(program, scan)
     const asserted = this.#asserted(program)
+    // TypeScript's error for what process hasn't got is about the use the leak names already.
+    const covered = new Set(
+      leaks.flatMap(({ file, covers = [] }) => covers.map(at => `${file}\0${at}`)),
+    )
+    const typed = diagnostics.filter(
+      ({ code, file, line, column }) =>
+        !missingProperty.has(code) || !covered.has(`${file}\0${line}:${column}`),
+    )
+    const all = merged(merged(merged(typed, hidden), leaks), asserted)
     return {
-      diagnostics: merged(merged(merged(diagnostics, hidden), leaks), asserted),
+      diagnostics: this.#tagged(program, all),
       unchecked: uncheckedFiles(program, loaded),
       extras: scan?.extras ?? [],
       uses: wanted === undefined ? [] : this.#uses(program, wanted),
     }
+  }
+
+  // What was found, with the lower-case tags in the module's own code that runs, such as <div>.
+  // JSX makes one an element of a web page by its name alone, whatever the module has bound to the
+  // name, and Bifrost draws none, so there's nothing to ask the compiler. A tag the types haven't
+  // got is an error of TypeScript's too, at the opening tag and the closing one, and those go, as
+  // they're about the same thing. A file or a tsconfig that gives JSX to something other than React
+  // is left alone, as it can turn a tag into anything.
+  #tagged(program: Program, found: FoundDiagnostic[]): FoundDiagnostic[] {
+    const loaded = this.#require()
+    const { jsxImportSource } = loaded.options
+    if (jsxImportSource !== undefined && jsxImportSource !== 'react') return found
+    const tags: FoundDiagnostic[] = []
+    const elements = new Set<string>()
+    for (const name of program.getSourceFileNames()) {
+      if (!isModuleCode(loaded.files.root, name) || !/\.(?:[jt]sx|[cm]?js)$/.test(name)) continue
+      const file = program.getSourceFile(name)
+      if (file === undefined || !/<[a-z]|<[^\s>]*-/.test(file.text)) continue
+      if (/@jsx/.test(file.text)) continue
+      const at = (node: Node) => position(file, node.getStart(file))
+      const visit = (node: Node): void => {
+        if (
+          isJsxOpeningElement(node) ||
+          isJsxSelfClosingElement(node) ||
+          isJsxClosingElement(node)
+        ) {
+          const tag = elementTag(node.tagName)
+          if (tag !== undefined) {
+            const { line, column } = at(node)
+            elements.add(`${name}\0${line}\0${column}`)
+            if (!isJsxClosingElement(node)) {
+              const place = { file: name, ...at(node.tagName) }
+              tags.push({ code: 0, category: 'error', ...place, message: '', tag })
+            }
+          }
+        }
+        node.forEachChild(visit)
+      }
+      file.forEachChild(visit)
+    }
+    if (tags.length === 0 || program.getSyntacticDiagnostics().length > 0) return found
+    const unchecked = new Set(uncheckedFiles(program, loaded).map(({ file }) => file))
+    const running = new Set<string>(
+      filesRun(program, program.getProject().checker, loaded.files).flatMap(({ fileName }) =>
+        unchecked.has(fileName) ? [] : [fileName],
+      ),
+    )
+    const drawn = tags.filter(({ file = '' }) => running.has(file))
+    const others = found.filter(
+      ({ code, file = '', line, column }) =>
+        !noSuchProperty.has(code) ||
+        !running.has(file) ||
+        !elements.has(`${file}\0${line}\0${column}`),
+    )
+    return merged(others, drawn)
   }
 
   // Which of the SDK's calls, hooks and blocks the module's code certainly uses. It's certain only
@@ -980,6 +1058,21 @@ export class CompilerSession {
       { document: first.name, position: 0 },
       SymbolFlags.Value | SymbolFlags.Type,
     )
+    const standIns = new Set(
+      (scope.find(({ name }) => name === 'process')?.declarations ?? [])
+        .filter(({ path }) => sdk !== undefined && packageOf(byPath.get(path) ?? path) === sdk)
+        .map(handleKey),
+    )
+    const standsIn = (handle: NodeHandle) => standIns.has(handleKey(handle))
+    const onlyTypes = ({ kind, path }: NodeHandle) => {
+      // An interface gives a name no value, as React's types do for HTMLElement, so whatever else
+      // declares it is what counts.
+      if (kind === SyntaxKind.InterfaceDeclaration) return true
+      const lib = libs.get(path)
+      if (lib !== undefined) return /^(?:dom|webworker|scripthost)(?:\.|$)/.test(lib)
+      const at = packageOf(byPath.get(path) ?? path)
+      return at !== undefined && packages.onlyTypes(at, root)
+    }
     const globals: Globals = {
       all: new Set(scope.map(symbol => symbol.name)),
       values: new Set(
@@ -1002,9 +1095,10 @@ export class CompilerSession {
     for (const symbol of scope) {
       // An ambient module such as "fs" isn't a global a module's code can name.
       if (symbol.name.startsWith('"')) continue
-      const extraHandles = symbol.declarations.filter(handle => !allowed(handle.path))
+      const made = symbol.declarations.filter(handle => !standsIn(handle))
+      const extraHandles = made.filter(handle => !allowed(handle.path))
       if (extraHandles.length === 0) continue
-      if (extraHandles.length === symbol.declarations.length) {
+      if (extraHandles.length === made.length) {
         if ((symbol.flags & SymbolFlags.Value) !== 0) add(symbol.name, extraHandles)
         continue
       }
@@ -1024,7 +1118,15 @@ export class CompilerSession {
         member(symbol.name, each)
       }
     }
-    const scan: Scan = { extras: [], globals, allowed, apis, causeOf: () => [] }
+    const scan: Scan = {
+      extras: [],
+      globals,
+      allowed,
+      standsIn,
+      onlyTypes,
+      apis,
+      causeOf: () => [],
+    }
     if (outside.size === 0) return scan
 
     // Only now are the references read, from the top of each file on disk, which is where
@@ -1245,9 +1347,20 @@ export class CompilerSession {
   // resolved as what they read. Types, imports and exports aren't uses, as they're gone once the
   // module's built, a name the module binds itself, such as its own fetch, is its own declaration,
   // so it's allowed, and process.env.NODE_ENV is left to the bundle, which defines it. A name
-  // worked out while the module runs, such as globalThis[name], can't be seen.
+  // worked out while the module runs, such as globalThis[name], can't be seen. A program with no
+  // declarations beyond the config has nothing a use could reach but process, which the SDK gives a
+  // type for NODE_ENV's sake, so a file that never says process is never walked then.
+  //
+  // A leak is only refused when the runtime's table has it, or when the global certainly isn't
+  // there. That takes a declaration that can't bring the global with it, so not one from a package
+  // with code, which may well set it, and a bare name that's read in code that's bundled. A module
+  // that asks whether the global's there, with typeof or as a property of globalThis, may have an
+  // answer for when it isn't, so that's left to the warning. toString and the like are there
+  // whatever declares them, as globalThis is an object.
   #leaks(program: Program, scan: Scan): FoundDiagnostic[] {
     const { files } = this.#require()
+    const only = scan.extras.length === 0 ? 'process' : undefined
+    const wanted = (name: string) => only === undefined || name === only
     const places: { file: SourceFile; node: Node }[] = []
     const bindings: { file: SourceFile; node: Node; pattern: Node; property: string }[] = []
     const shorthands: { file: SourceFile; node: Node; property: Node }[] = []
@@ -1255,7 +1368,7 @@ export class CompilerSession {
       if (!isModuleCode(files.root, name)) continue
       if (isDeclaration(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
       const file = program.getSourceFile(name)
-      if (file === undefined) continue
+      if (file === undefined || (only !== undefined && !file.text.includes(only))) continue
       const visit = (node: Node): void => {
         if (
           isTypeNode(node) ||
@@ -1266,7 +1379,7 @@ export class CompilerSession {
           isTypeAliasDeclaration(node)
         )
           return
-        if (isIdentifier(node)) {
+        if (isIdentifier(node) && wanted(node.text)) {
           const { parent } = node
           const destructured =
             parent !== undefined &&
@@ -1287,9 +1400,8 @@ export class CompilerSession {
         }
         if (isElementAccessExpression(node)) {
           const argument = node.argumentExpression
-          if (isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)) {
-            places.push({ file, node: argument })
-          }
+          const written = isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)
+          if (written && wanted(argument.text)) places.push({ file, node: argument })
         }
         node.forEachChild(visit)
       }
@@ -1315,28 +1427,53 @@ export class CompilerSession {
       resolved.push({ file, node, symbol: checker.getShorthandAssignmentValueSymbol(property) })
     }
     const found: FoundDiagnostic[] = []
+    const asked = new Set<string>()
+    const missing = new Set<FoundDiagnostic>()
     resolved.forEach(place => {
-      const { symbol } = place
-      if (symbol === undefined) return
-      const handles = symbol.declarations
-      if (handles.length === 0 || handles.some(handle => scan.allowed(handle.path))) return
-      const api = apiFor(symbol, scan)
-      if (api === undefined) return
+      const { symbol, file, node } = place
+      if (symbol === undefined || symbol.declarations.length === 0) return
+      const handles = symbol.declarations.filter(each => !scan.standsIn(each))
+      if (handles.some(handle => scan.allowed(handle.path))) return
       const [handle] = handles
+      const api = handle === undefined ? symbol.name : apiFor(symbol, scan)
+      if (api === undefined) return
       const [source] = handle === undefined ? [] : scan.causeOf(handle)
-      if (handle === undefined || source === undefined) return
-      const line = lineOf(handle)
-      const { file, node } = place
-      const declaration = line === undefined ? undefined : { file: byName(program, handle), line }
-      found.push({
+      if (handle !== undefined && source === undefined) return
+      const line = handle === undefined ? undefined : lineOf(handle)
+      const declaration =
+        handle === undefined || source === undefined || line === undefined
+          ? undefined
+          : { file: byName(program, handle), line, cause: source.cause }
+      const leaked: FoundDiagnostic = {
         code: 0,
         category: 'error',
         file: file.fileName,
         ...position(file, node.getStart(file)),
         message: '',
-        leak: { api, cause: source.cause, declaration },
-      })
+        leak: { api, declaration },
+        ...(api === 'process' ? { covers: readsOf(file, node) } : {}),
+      }
+      found.push(leaked)
+      if (isAsked(node)) asked.add(api)
+      else if (
+        isIdentifier(node) &&
+        node.text === api &&
+        !(api in Object.prototype) &&
+        isValueUse(node) &&
+        handles.length > 0 &&
+        handles.every(scan.onlyTypes)
+      )
+        missing.add(leaked)
     })
+    if (missing.size > 0) {
+      const run = new Set<string>(filesRun(program, checker, files).map(({ fileName }) => fileName))
+      found.forEach((each, index) => {
+        const { leak, file = '' } = each
+        if (leak === undefined || !missing.has(each) || asked.has(leak.api) || !run.has(file))
+          return
+        found[index] = { ...each, leak: { ...leak, absent: true } }
+      })
+    }
     return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
   }
 
@@ -1594,6 +1731,13 @@ function writtenName(node: ElementAccessExpression): Node | undefined {
     : undefined
 }
 
+// The name of a tag JSX takes for an element of a web page, as TypeScript and the bundler both read
+// one: it starts with a small letter or has a hyphen or a namespace in it.
+function elementTag(name: Node): string | undefined {
+  if (isJsxNamespacedName(name)) return name.getText()
+  return isIdentifier(name) && /^[a-z]|-/.test(name.text) ? name.text : undefined
+}
+
 // Whether an element certainly gives a prop: it's written out, nothing spread over the element can
 // change it, and its value can't be missing.
 function givesProp(
@@ -1734,9 +1878,14 @@ function destructured(node: Node): { readonly property: string; readonly value: 
 class Running {
   readonly #files: ReadonlySet<string>
   readonly #references: (name: Node) => readonly Node[]
-  // The answer for each declaration, false while it's being worked out, so a pair of functions
-  // that only name each other don't keep each other running.
-  readonly #known = new Map<string, boolean>()
+  // The declarations that are used and the ones that aren't. A yes is certain once it's found. A no
+  // can come from a pair of functions that name each other and are still being worked out, so it's
+  // only kept once the question that began it all is answered no, when it holds for every
+  // declaration that was asked about on the way.
+  readonly #yes = new Set<string>()
+  readonly #no = new Set<string>()
+  // The declarations asked about for the question being answered, null between questions.
+  #asked: Set<string> | null = null
 
   constructor(files: ReadonlySet<string>, references: (name: Node) => readonly Node[]) {
     this.#files = files
@@ -1767,15 +1916,40 @@ class Running {
     const { name } = declaration as Node & { readonly name?: Node }
     if (name === undefined || !isIdentifier(name)) return false
     const key = `${sourceOf(name).fileName}\0${name.pos}`
-    const known = this.#known.get(key)
-    if (known !== undefined) return known
-    this.#known.set(key, false)
-    const used = this.#references(name).some(
-      each => !sameNode(each, name) && isValueUse(each) && this.runs(each),
-    )
-    this.#known.set(key, used)
-    return used
+    if (this.#yes.has(key)) return true
+    if (this.#no.has(key) || this.#asked?.has(key)) return false
+    const first = this.#asked === null
+    const asked = this.#asked ?? new Set()
+    this.#asked = asked.add(key)
+    try {
+      const used = this.#references(name).some(
+        each =>
+          !sameNode(each, name) && isValueUse(each) && !isDefaultExport(each) && this.runs(each),
+      )
+      if (used) this.#yes.add(key)
+      else if (first) for (const each of asked) this.#no.add(each)
+      return used
+    } finally {
+      if (first) this.#asked = null
+    }
   }
+}
+
+// Whether a name is only looked for: by typeof, or as a property of an object such as globalThis.
+function isAsked(name: Node): boolean {
+  const { parent } = name
+  if (parent === undefined) return false
+  if (isPropertyAccessExpression(parent)) return sameNode(parent.name, name)
+  if (isElementAccessExpression(parent)) return sameNode(parent.argumentExpression, name)
+  const around = outside(name)
+  return isBindingElement(parent) || (around !== undefined && isTypeOfExpression(around))
+}
+
+// Whether a name is all there is to an export default, which only passes it on, so whoever imports
+// it is what uses it.
+function isDefaultExport(name: Node): boolean {
+  const { parent } = name
+  return parent !== undefined && isExportAssignment(parent) && !parent.isExportEquals
 }
 
 const isClass = (node: Node) => isClassDeclaration(node) || isClassExpression(node)
@@ -2074,19 +2248,43 @@ function sameNode(a: Node | undefined, b: Node): boolean {
 }
 
 // Whether a name is the process in process.env.NODE_ENV, which the bundle step defines for Vite
-// to replace, so that exact chain runs in Bifrost whatever process is.
+// to replace, so that chain runs in Bifrost whatever process is. Vite reads it through parentheses,
+// types, a ?. and a string in brackets, and leaves one that's being set.
 function isNodeEnv(name: Node): boolean {
   if (!isIdentifier(name) || name.text !== 'process') return false
-  const env = name.parent
-  if (env === undefined || !isPropertyAccessExpression(env) || env.name.text !== 'env') return false
-  if (!sameNode(env.expression, name)) return false
-  const nodeEnv = env.parent
-  return (
-    nodeEnv !== undefined &&
-    isPropertyAccessExpression(nodeEnv) &&
-    nodeEnv.name.text === 'NODE_ENV' &&
-    sameNode(nodeEnv.expression, env)
-  )
+  const env = readOf(name)
+  const nodeEnv = env?.name === 'env' ? readOf(env.access) : undefined
+  return nodeEnv?.name === 'NODE_ENV' && !isAssigned(nodeEnv.access)
+}
+
+// The property read straight from an expression, with its name as it's written.
+function readOf(object: Node): { access: Node; at: Node; name: string } | undefined {
+  let access = outside(object)
+  while (isAssertion(access)) access = outside(access as Node)
+  if (access === undefined) return undefined
+  const at = isPropertyAccessExpression(access)
+    ? access.name
+    : isElementAccessExpression(access)
+      ? writtenName(access)
+      : undefined
+  if (at === undefined || !('expression' in access)) return undefined
+  if (!sameNode(unasserted(access.expression as Node), unasserted(object))) return undefined
+  return { access, at, name: (at as Node & { readonly text: string }).text }
+}
+
+// Where TypeScript puts its error for what's read from process, or from its env, when it hasn't
+// got it: at the property's name, or at the whole of a read by a string.
+function readsOf(file: SourceFile, process: Node): string[] {
+  const found: string[] = []
+  let read = readOf(process)
+  for (let depth = 0; read !== undefined && depth < 2; depth += 1) {
+    for (const node of [read.at, read.access]) {
+      const { line, column } = position(file, node.getStart(file))
+      found.push(`${line}:${column}`)
+    }
+    read = read.name === 'env' ? readOf(read.access) : undefined
+  }
+  return found
 }
 
 // A function of one argument that works out each answer once.
@@ -2486,17 +2684,40 @@ class PackageLookup {
   // The name in a folder's package.json, when it has one.
   name(folder: string): string | undefined {
     if (this.#names.has(folder)) return this.#names.get(folder)
-    let name: string | undefined
-    try {
-      const json: unknown = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
-      if (typeof json === 'object' && json !== null && 'name' in json) {
-        name = typeof json.name === 'string' ? json.name : undefined
-      }
-    } catch {
-      name = undefined
-    }
+    const { name: given } = packageJson(folder)
+    const name = typeof given === 'string' ? given : undefined
     this.#names.set(folder, name)
     return name
+  }
+
+  // Whether a package has types and nothing that could run: one of @types whose own package isn't
+  // installed where the module can reach it, or one with no code that its package.json or Node's
+  // own rules would find. One that only might have some doesn't count.
+  onlyTypes(folder: string, root: string): boolean {
+    const typed = /^@types\/(.+)$/.exec(this.name(folder) ?? '')?.[1]
+    if (typed !== undefined) {
+      const name = typed.includes('__') ? `@${typed.replace('__', '/')}` : typed
+      for (let at = root; ; at = dirname(at)) {
+        if (existsSync(join(at, 'node_modules', name))) return false
+        if (dirname(at) === at) return true
+      }
+    }
+    const json = packageJson(folder)
+    const entries = ['main', 'module', 'browser', 'exports', 'bin'].map(key => json[key])
+    return (
+      entries.every(entry => entry === undefined || entry === '') &&
+      !existsSync(join(folder, 'index.js'))
+    )
+  }
+}
+
+// What a folder's package.json holds, nothing when there isn't one that can be read.
+function packageJson(folder: string): Readonly<Record<string, unknown>> {
+  try {
+    const json: unknown = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
+    return typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : {}
+  } catch {
+    return {}
   }
 }
 

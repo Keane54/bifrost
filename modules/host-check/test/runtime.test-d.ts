@@ -6,8 +6,12 @@
 import { assertType, test } from 'vitest'
 
 test('noNodeOrDomGlobalReachesTheModuleProgram', () => {
+  // process.env.NODE_ENV has a type, as the build replaces it, and nothing else of process does.
+  assertType<string | undefined>(process.env.NODE_ENV)
   // @ts-expect-error Node's process
-  assertType<unknown>(process)
+  assertType<unknown>(process.cwd)
+  // @ts-expect-error Node's environment
+  assertType<unknown>(process.env.HOME)
   // @ts-expect-error Node's Buffer
   assertType<unknown>(Buffer)
   // @ts-expect-error Node's setImmediate

@@ -84,7 +84,8 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   each with its code and where it is, and `dist` stays as it was. The build
   rewrites only the files that changed and writes `bifrost-publication.json` last, the record of
   each file's SHA-256 that tells Bifrost the build is whole, and a second build into the same
-  folder waits for the first.
+  folder waits for the first. A file you save while it builds makes it start again, so what it
+  bundles is always what it checked.
   `--allow-unchecked` lets a module with files the check can't look at, such as JavaScript without
   checkJs, build all the same, only partially validated, and `--json` puts the outcome on stdout as
   JSON and nothing else.
@@ -98,13 +99,14 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   `dist`. A local import that isn't there yet is watched for too, so making its file is enough to
   build again. Each watched file holds a file watch open and is looked at once a second, which
   costs a few milliseconds of CPU a second for a scaffolded module's 35 files and about 30 for a
-  module whose build reads 2,000. It holds `dist`'s lock while it runs, so a `bifrost-module build`
-  beside it waits up to ten seconds, then says what's using `dist` and exits with 1, which is
-  BF-PUB-001 in `--json`. Without `--json` it shows what each build found, as
-  `build` does, and with it, each build is one line of JSON on stdout, with what it built and how
-  long the type check, the bundle and the publication took, or why it stopped. It takes
-  `--allow-unchecked` too. dev keeps the SDK it started with, so after you update the framework,
-  TypeScript or Vite, stop it and start it again.
+  module whose build reads 2,000. It holds `dist`'s lock while it runs. A `bifrost-module build`
+  beside it, such as the one in `pnpm test`, writes nothing and is done as soon as `dist` holds the
+  same build, which dev has usually put there already. If it doesn't within ten seconds, `build`
+  says what's using `dist` and exits with 1, which is BF-PUB-001 in `--json`. Without `--json` dev
+  shows what each build found, as `build` does, and with it, each build is one line of JSON on
+  stdout, with what it built and how long the type check, the bundle and the publication took, or
+  why it stopped. It takes `--allow-unchecked` too. dev keeps the SDK it started with, so after you
+  update the framework, TypeScript or Vite, stop it and start it again.
 - `bifrost-module test` runs the module's tests with Vitest, through Vitest's own `vitest run` and
   a config the framework ships, so the module needs no `vitest.config.ts`, and the command doesn't
   read one it has. That config is the build's own base, with each test file run in Node, `test`,
@@ -126,9 +128,10 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   analysed, and exits 0.
 - `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
   `bifrost-module.json` and `module.js` to the tag's GitHub release with `gh`, then checks GitHub's
-  checksums match. It won't add files to a release that already has them, as Bifrost won't use
-  files that change on a tag it's seen. The scaffold's release workflow runs it when you push a
-  tag. It takes `--allow-unchecked` too.
+  checksums match. Run it again and it leaves a file that already matches as it is and adds one
+  that's missing, but it refuses a release with a different one, as Bifrost won't use files that
+  change on a tag it's seen. The scaffold's release workflow runs it when you push a tag. It takes
+  `--allow-unchecked` too.
 - `bifrost-module fix --require <capability>@<revision>` raises the module's minimum of a
   capability, such as `slack@3`, in `bifrost-module.json`. With `--dry-run` it shows the change as a
   diff and what the type check would find afterwards, and writes nothing. With `--apply` it makes

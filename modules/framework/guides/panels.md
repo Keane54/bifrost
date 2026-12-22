@@ -7,8 +7,12 @@ What a module can draw, how long text is handled, and when its code runs.
 A module draws only with Bifrost's building blocks, which the framework exports as React components.
 There's no HTML and no CSS, and a block has no colours, fonts or sizes beyond its own props, so
 every module fits the app around it. `inspect list block` has them all, and `inspect Button` the
-props of one. Each prop is typed from the rules Bifrost checks, so `pnpm typecheck` finds most of
-what Bifrost would refuse.
+props of one. A lower-case tag such as `<div>` stops the build with BF-CAP-008.
+
+Each prop is typed from the rules Bifrost checks, so `pnpm typecheck` finds a prop that isn't there
+or has the wrong kind of value. The rest is only checked when the panel's drawn: whether a number is
+in its range, and what can go inside a block, such as words straight inside a `Stack`. A test that
+draws the panel finds those.
 
 React works as it does anywhere else: state, effects, context and refs, with keys on a list.
 

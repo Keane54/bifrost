@@ -36,11 +36,16 @@ export interface Extra {
 }
 
 // A use in the module's own files of an API only extra declarations have, at the use's name, with
-// the declaration it reached and what brought that in.
+// the declaration it reached and what brought that in, or of process, which has neither when the
+// SDK's own declaration for process.env.NODE_ENV is all there is.
 export interface Leak {
   readonly api: string
-  readonly cause: Cause
-  readonly declaration: { readonly file: string; readonly line: number } | undefined
+  readonly declaration:
+    | { readonly file: string; readonly line: number; readonly cause: Cause }
+    | undefined
+  // Set on a global that certainly isn't there as the code runs, whether or not the runtime's
+  // table has it: see the leaks in adapter.ts.
+  readonly absent?: true
 }
 
 // The names of the globals, and of the ones among them with a value, which tell a member's

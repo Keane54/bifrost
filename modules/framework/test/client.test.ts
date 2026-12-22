@@ -276,7 +276,7 @@ test('useStorageLoadsThenSets', async () => {
   await waitFor(() => !counter()[2].loading, 'the load')
   assert.equal(counter()[0], 3)
 
-  await counter()[1](4)
+  assert.equal(await counter()[1](4), true)
   await waitFor(() => counter()[0] === 4, 'the set')
   assert.deepEqual(calls, [
     ['storage.get', { key: 'count' }],
@@ -285,7 +285,7 @@ test('useStorageLoadsThenSets', async () => {
 
   // A refused set goes back to the value Bifrost holds and keeps the refusal.
   refuseSets = true
-  await counter()[1](5)
+  assert.equal(await counter()[1](5), false)
   await waitFor(() => counter()[2].error !== null, 'the refusal')
   assert.equal(counter()[0], 4)
   assert.equal(counter()[2].error?.code, 'too-fast')
@@ -445,6 +445,42 @@ test('useStorageSettlesSavesInOrder', async t => {
   calls[5].refuse(refused())
   await both(5, 'back to the last one taken')
   assert.equal(second()[2].error?.code, 'storage-full')
+})
+
+// Whoever waits for a save does the next thing by its answer, so it's about that save alone: one
+// that Bifrost took is true though a newer one has replaced it, and one it refused is false though
+// a newer one has gone in, with nothing in error to say so.
+test('useStorageAnswersEachSaveForItself', async t => {
+  const refused = () => refusal('storage-full', 'Full.')
+  const calls = hold()
+  const read = mount(t, () => useStorage('answers', 0))
+  await waitFor(() => calls.length === 1, 'the load')
+  calls[0].answer(1)
+  await waitFor(() => !read()[2].loading, 'the load answer')
+  const both = async (from: number) => {
+    const saves = [read()[1](from), read()[1](from + 1)]
+    await waitFor(() => calls.length === from + 1, 'two saves')
+    return saves
+  }
+
+  let saves = await both(2)
+  calls[1].refuse(refused())
+  calls[2].answer(null)
+  assert.deepEqual(await Promise.all(saves), [false, true])
+  assert.deepEqual([read()[0], read()[2].error], [3, null])
+
+  // The newer one's answer comes first.
+  saves = await both(4)
+  calls[4].answer(null)
+  calls[3].answer(null)
+  assert.deepEqual(await Promise.all(saves), [true, true])
+
+  saves = await both(6)
+  calls[5].answer(null)
+  calls[6].refuse(refused())
+  assert.deepEqual(await Promise.all(saves), [true, false])
+  await waitFor(() => read()[2].error !== null, 'the refusal')
+  assert.equal(read()[0], 6)
 })
 
 // The value belongs to the key, so a component that changes key shows the new key's own at once,

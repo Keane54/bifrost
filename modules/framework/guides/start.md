@@ -22,8 +22,7 @@ what's in it.
 It starts from one panel with a count that's still there next time, which is about as small as a
 module gets. `--starter notes` starts from a bigger one, a note you can save and a Summarise button
 that asks an AI model for a one-line summary. Both are recipes, whole modules that come with the
-framework, tests and all, and there's one that reads Slack and one that watches your plan's usage
-too.
+framework, tests and all. There's one that reads Slack and one that watches your plan's usage too.
 
 ## Working offline
 
@@ -76,6 +75,7 @@ the ones it's tested with.
   "extends": "@bifrost-modules/module-framework/tsconfig.module.json",
   "compilerOptions": {
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     "module": "preserve",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",

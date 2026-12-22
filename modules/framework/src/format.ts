@@ -199,13 +199,15 @@ export function referenceOf(record: ModuleDiagnostic | Finding): string | undefi
   if (code === undefined || !isDiagnosticCode(code)) {
     return typeof about.reference === 'string' ? about.reference : undefined
   }
+  // useCall makes whichever call it's handed, so the call's card is the one with something to say.
+  const hook = about.hook === 'useCall' ? undefined : about.hook
   const named =
     code === 'BF-CAP-001'
       ? about.call
       : code === 'BF-CAP-006'
         ? runtimeEntry(String(about.api))
         : code === 'BF-CAP-007'
-          ? (about.hook ?? about.block ?? about.call)
+          ? (hook ?? about.block ?? about.call)
           : undefined
   return typeof named === 'string' ? named : code
 }
@@ -381,10 +383,19 @@ function render(record: ModuleDiagnostic, options: FormatOptions): Words {
         details: unavailableDetails(record),
         remedies: networkApis.includes(record.api) ? [remedy('BF-CAP-006', 'network', {})] : [],
       }
-    default:
+    // The message says who asks for what, and whether to ask for it is the author's to decide.
+    case 'BF-CAP-007':
       return { message: record.message, remedies: [] }
+    case 'BF-CAP-008':
+      return { message: record.message, remedies: [remedy(record.code, 'blocks', {})] }
+    default:
+      return typescriptWords(record)
   }
 }
+
+// TypeScript's own words. Only its diagnostics are taken, so a code of ours the switch above
+// doesn't name won't compile, rather than leave out the remedy diagnostics.ts has for it.
+const typescriptWords = ({ message }: Typed): Words => ({ message, remedies: [] })
 
 function titleOf(capability: string, options: FormatOptions): string {
   return options.capabilities?.find(({ name }) => name === capability)?.title ?? capability
@@ -394,6 +405,7 @@ type Unguarded = Extract<ModuleDiagnostic, { code: 'BF-CAP-001' }>
 type Unchecked = Extract<ModuleDiagnostic, { code: 'BF-CAP-004' }>
 type Extra = Extract<ModuleDiagnostic, { code: 'BF-CAP-005' }>
 type Unavailable = Extract<ModuleDiagnostic, { code: 'BF-CAP-006' }>
+type Typed = Extract<ModuleDiagnostic, { code: `TS${number}` }>
 
 // How to guard a call so the check can see it. TypeScript only narrows a call through a constant of
 // its own, so a test of anything else, such as the host's revision or a boolean, leaves the call

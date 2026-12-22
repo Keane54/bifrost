@@ -61,6 +61,11 @@ export { replay } from './replay.ts'
 export type { Answer, AnswerContext } from './sample.ts'
 export { refusalTexts, sampleAnswers } from './sample.ts'
 
+// The code of each refusal the host makes before a call goes to Bifrost, as its prelude has it.
+const hostCodes = new Map(
+  [...prelude.matchAll(/\[(-\d), \['([a-z-]+)'/g)].map(([, id, code]) => [Number(id), code]),
+)
+
 // JSON that's only read, such as the generated hostInventory, which is readonly all the way down.
 type ReadonlyJson =
   | null
@@ -177,7 +182,8 @@ export interface ModuleRun {
   tree(): Shown[]
   /**
    * The first block of the type on screen that holds the text, in its words or in any text prop:
-   * `run.find('Button', 'Save')`. It throws when there isn't one, so it's a check of its own.
+   * `run.find('Button', 'Save')`. It throws when there isn't one, so it's a check of its own, and
+   * names the last call that was refused, as that's often why.
    */
   find(type: BlockType, match?: string): ShownNode
   /**
@@ -272,6 +278,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   const calls: { name: string; args: Json }[] = []
   const logs: string[] = []
   const refusals: string[] = []
+  // The last call that was refused, with its code, for find to say.
+  let refusedCall = ''
   let paused: string | null = null
   // The first answer Bifrost could never have given, which everything throws from then on, as
   // nothing the module does after it says how it would do in Bifrost.
@@ -338,7 +346,10 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   }
   const sendCall = (name: string, json: string): number => {
     const checked = checkCall(name, json, waiting.size)
-    if ('refusal' in checked) return checked.refusal
+    if ('refusal' in checked) {
+      refusedCall = `${name} (${hostCodes.get(checked.refusal)})`
+      return checked.refusal
+    }
     // Ids stay within the protocol's whole numbers, as the host's do.
     lastCall = lastCall === maxWireID ? 1 : lastCall + 1
     const id = lastCall
@@ -384,6 +395,9 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
         activity += 1
         return
       }
+    }
+    if ('error' in outcome) {
+      refusedCall = `${name} (${(outcome.error as { readonly code: string }).code})`
     }
     let json: string
     try {
@@ -523,7 +537,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
       const holding = match === undefined ? '' : ` holding ${JSON.stringify(match)}`
       const [error] = uncaught()
       const why = error === undefined ? '' : `. The module has an error it didn't catch: ${error}`
-      throw new Error(`There's no ${type}${holding} on screen${why}`)
+      const last = refusedCall === '' ? '' : `. The last call Bifrost refused was ${refusedCall}`
+      throw new Error(`There's no ${type}${holding} on screen${last}${why}`)
     },
     press(node, prop = 'onPress', value = null) {
       running()

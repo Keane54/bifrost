@@ -87,8 +87,9 @@ export const diagnostics = {
     },
     instead:
       "When it's your tsconfig, extend the framework's and take your own target, lib and " +
-      "types out. When it's a package, there's nothing to do unless you use one of those " +
-      'APIs, which is BF-CAP-006.',
+      "types out. When it's a package, there's nothing to change, but its types no longer tell " +
+      "you what's there. The build refuses what it's sure is missing with BF-CAP-006. It can't " +
+      'be sure of something a package with code of its own declares, so try that in Bifrost Dev.',
   },
   'BF-CAP-006': {
     about: "A use of an API the module runtime hasn't got, even if a declaration says it's there.",
@@ -99,8 +100,10 @@ export const diagnostics = {
     },
     remedies: { network: 'Use a supported SDK call for the data you need.' },
     instead:
-      'Do it another way, or bundle a package that does it in plain JavaScript. bifrost-module ' +
-      'inspect with its name says what there is instead.',
+      'Do it another way, or import it by name from a package that exports it, written in plain ' +
+      'JavaScript. bifrost-module inspect with its name says what there is instead, when there ' +
+      'is something. If a package you import really does put it on globalThis, say so by ' +
+      "declaring the name in a .d.ts file of the module's own.",
   },
   'BF-CAP-007': {
     about: "Something the module uses that needs a permission its manifest doesn't ask for.",
@@ -109,6 +112,18 @@ export const diagnostics = {
     instead:
       'Bifrost refuses it as it stands. If the module needs it, ask for the permission in ' +
       'bifrost-module.json, with a reason for the user to read, and otherwise take it out.',
+  },
+  'BF-CAP-008': {
+    about: 'A lower-case JSX tag, such as a div, which Bifrost has no way to draw.',
+    blocks: 'always',
+    says: { tag: "Bifrost can't draw <{tag}>, as it isn't one of the SDK's blocks." },
+    remedies: {
+      blocks: "Use the SDK's blocks, such as Stack to lay things out and Text for words.",
+    },
+    instead:
+      'React takes a lower-case tag for part of a web page, and TypeScript has types for those, ' +
+      'so only Bifrost refuses it. bifrost-module inspect list block has every block. A ' +
+      'component of your own needs a name that starts with a capital letter.',
   },
   'BF-INP-001': {
     about: "A file outside the module's folder and the packages it declares.",
@@ -192,6 +207,18 @@ export const diagnostics = {
       'Take it out, comments and strings included, as Vite reads those too. If the module needs ' +
       "the file's data, import it as JSON.",
   },
+  'BF-INP-011': {
+    about: 'A file that was saved every time the build tried to read it.',
+    blocks: 'always',
+    says: {
+      changing: '{file} kept changing while the build read it, so nothing was published.',
+    },
+    remedies: { settle: "Build again once nothing's saving the module's files." },
+    instead:
+      'The type check and the bundle each read the files, and a build only goes ahead when both ' +
+      'read the same ones. Look for something that writes the file as you build, such as a ' +
+      'formatter or a code generator on watch.',
+  },
   'BF-SYN-001': {
     about: "A form macOS 26.0's JavaScript engine can't run, such as a decorator or import.meta.",
     blocks: 'always',
@@ -243,7 +270,16 @@ export const diagnostics = {
         "Couldn't update {folder}: another build or bifrost-module dev is using it (process " +
         '{pid}).',
     },
-    instead: 'Let the other build finish, or stop dev with Ctrl-C, and build again.',
+    remedies: {
+      ask:
+        "If it's bifrost-module dev, ask whoever is running it to stop it with Ctrl-C, then " +
+        "build again. Don't end the process yourself.",
+    },
+    instead:
+      'If another build is running, let it finish and build again. If dev is, it may still be ' +
+      'building the last save, so try once more, then ask whoever is running it to stop it with ' +
+      "Ctrl-C. Don't end the process yourself. Beside dev, a build goes through when dist " +
+      'already holds the same build.',
   },
   'BF-PUB-002': {
     about: "A dist that couldn't be written.",

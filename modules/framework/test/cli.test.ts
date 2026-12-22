@@ -4,9 +4,17 @@
 // and then dev, which runs until it's stopped, and a build run beside it.
 // Vitest runs this file as it is: pnpm exec vitest run framework/test/cli.test.ts, from modules/.
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
+import { join, resolve } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
 
@@ -496,6 +504,10 @@ function save(root: string, text: string) {
   renameSync(temporary, join(root, 'src', 'module.tsx'))
 }
 
+const askToStop =
+  "If it's bifrost-module dev, ask whoever is running it to stop it with Ctrl-C, then build " +
+  "again. Don't end the process yourself."
+
 const published = (root: string) => existsSync(join(root, 'dist', 'bifrost-publication.json'))
 const lines = (text: string) => text.split('\n').filter(line => line !== '')
 
@@ -745,6 +757,14 @@ test('twoSignalsWhileDevIsBusyEndItAtOnce', async () => {
   assert.ok(ended.signal === 'SIGINT' || ended.signal === 'SIGTERM', String(ended.signal))
 })
 
+// Whoever reads dev's output reads a line at a time, whatever it's told.
+test('devInJsonSaysAUsageOnOneLine', () => {
+  const done = command(tempModule(t), 'dev', '--json', 'now')
+  assert.equal(done.status, 2)
+  assert.equal(lines(done.stdout).length, 1, done.stdout)
+  assert.equal(JSON.parse(done.stdout).outcome, 'usage')
+})
+
 test.each([
   { wrong: 'an unknown flag', args: ['dev', '--verbose'] },
   { wrong: 'something after it', args: ['dev', 'now'] },
@@ -755,33 +775,62 @@ test.each([
   assert.match(done.stderr, usageLine)
 })
 
-// A build run beside dev, as `pnpm build` in a second terminal is, waits for the lock the session
-// holds and refuses once its wait runs out, naming the session's process, and the session's build
-// stays.
-test('aBuildBesideDevWaitsForItsLockAndRefuses', { timeout: 60_000 }, async () => {
+// pnpm test builds first, so it has to work while somebody has dev open. dev has already put the
+// same build in dist, so there's nothing to wait for or to write.
+test('aBuildBesideDevFinishesWhenDevHasPublishedTheSame', { timeout: 60_000 }, async () => {
   const root = tempModule(t)
   const running = devCommand(root, '--json')
   await until(() => lines(running.output.stdout).length === 1)
-  const code = readFileSync(join(root, 'dist', 'module.js'))
-  const started = Date.now()
-  const beside = spawn(process.execPath, [cli, 'build', '--json'], { cwd: root })
-  t.onTestFinished(() => void beside.kill('SIGKILL'))
-  let stdout = ''
-  beside.stdout.on('data', data => {
-    stdout += String(data)
-  })
-  const status = await new Promise<number | null>(resolve => beside.on('exit', resolve))
-  assert.equal(status, 1)
-  assert.ok(Date.now() - started >= 10_000, 'it refused without waiting')
-  const report = JSON.parse(stdout)
-  assert.equal(report.outcome, 'refused')
-  const [finding] = report.diagnostics
-  const by = `another build or bifrost-module dev is using it (process ${running.child.pid})`
-  assert.deepEqual(
-    [finding.code, finding.message, finding.folder, finding.pid],
-    ['BF-PUB-001', `Couldn't update dist: ${by}.`, 'dist', running.child.pid],
-  )
-  assert.deepEqual(readFileSync(join(root, 'dist', 'module.js')), code)
+  const dist = join(root, 'dist')
+  const held = () =>
+    [dist, ...readdirSync(dist).sort()].map(name => {
+      const { ino, mtimeMs, ctimeMs } = lstatSync(resolve(dist, name))
+      return [name, ino, mtimeMs, ctimeMs]
+    })
+  const before = held()
+  const done = command(root, 'build', '--json')
+  assert.equal(done.status, 0, done.stderr)
+  assert.equal(JSON.parse(done.stdout).outcome, 'built')
+  assert.equal(command(root, 'build').stdout, builtLine(root))
+  assert.deepEqual(held(), before)
   running.child.kill('SIGINT')
   assert.deepEqual(await running.ended, { code: 0, signal: null })
 })
+
+// A second dev, or a build whose files aren't the ones in dist, waits for the lock the session
+// holds and refuses once its wait runs out. It names the session's process and says to ask for it
+// to be stopped, as an agent given only a process would end it. dev's lines stay one each.
+test.each(['build', 'dev'])(
+  'a different %s beside dev refuses',
+  { timeout: 60_000 },
+  async name => {
+    const root = tempModule(t)
+    const running = devCommand(root, '--json')
+    await until(() => lines(running.output.stdout).length === 1)
+    const code = Buffer.from('another build')
+    writeFileSync(join(root, 'dist', 'module.js'), code)
+    const started = Date.now()
+    const beside = spawn(process.execPath, [cli, name, '--json'], { cwd: root })
+    t.onTestFinished(() => void beside.kill('SIGKILL'))
+    let stdout = ''
+    beside.stdout.on('data', data => {
+      stdout += String(data)
+    })
+    const status = await new Promise<number | null>(resolve => beside.on('exit', resolve))
+    assert.equal(status, 1)
+    assert.ok(Date.now() - started >= 10_000, 'it refused without waiting')
+    if (name === 'dev') assert.equal(lines(stdout).length, 1, stdout)
+    const report = JSON.parse(stdout)
+    assert.equal(report.outcome, 'refused')
+    const [finding] = report.diagnostics
+    const by = `another build or bifrost-module dev is using it (process ${running.child.pid})`
+    assert.deepEqual(
+      [finding.code, finding.message, finding.folder, finding.pid],
+      ['BF-PUB-001', `Couldn't update dist: ${by}.`, 'dist', running.child.pid],
+    )
+    assert.deepEqual(finding.remedies, [askToStop])
+    assert.deepEqual(readFileSync(join(root, 'dist', 'module.js')), code)
+    running.child.kill('SIGINT')
+    assert.deepEqual(await running.ended, { code: 0, signal: null })
+  },
+)

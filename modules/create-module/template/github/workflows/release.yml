@@ -99,7 +99,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Refuses a tag that isn't the manifest's version, and a release that already has the files.
+      # Refuses a tag that isn't the manifest's version, and a release that already has different
+      # files.
       - name: Attach the build to the release
         env:
           GH_TOKEN: ${{ github.token }}

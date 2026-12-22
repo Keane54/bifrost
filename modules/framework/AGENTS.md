@@ -26,8 +26,7 @@ These answer from the SDK that's installed, and from any folder. Add `--json` to
   refusal: what it needs, its limits, what it's refused with and what refreshes by itself.
 - `pnpm exec bifrost-module inspect guide` lists short guides to jobs such as reading Slack, testing
   or releasing, and a name after it prints one.
-- `pnpm exec bifrost-module inspect recipe` lists the working modules that ship with the SDK. Start
-  from the nearest one.
+- `pnpm exec bifrost-module inspect recipe` lists the SDK's working modules, to start from one.
 
 Look up each name before you use it, even one you think you know. "Isn't in SDK" means this version
 hasn't got it, so don't declare it, cast to it or write a stand-in. When the answer has an
@@ -37,12 +36,13 @@ hasn't got it, so don't declare it, cast to it or write a stand-in. When the ans
 
 1. `pnpm typecheck` checks the types and `pnpm lint` the code. `pnpm format` fixes the layout.
 2. `pnpm test` builds the module and runs its tests.
-3. `pnpm exec bifrost-module build --json` gives what the build found as data, each with a code and
-   what to do about it in `remedies`.
+3. `pnpm exec bifrost-module build --json` gives what the build found as data, each with a code, and
+   what to do about it in `remedies`, or a `reference` to look up with `inspect`.
 
 `pnpm exec bifrost-module inspect project --check` says what the module asks for and what to fix
 first, and `pnpm exec bifrost-module analyze` shows what's in a bundle that's too big. Leave
-`bifrost-module dev` to the person, as it never exits. Don't edit `dist`, which each build writes.
+`bifrost-module dev` to the person, as it never exits. If a build is refused with BF-PUB-001, ask
+them to stop dev, and never end its process yourself. Don't edit `dist`, which each build writes.
 
 ## What's easy to get wrong
 

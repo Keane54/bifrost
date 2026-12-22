@@ -130,19 +130,69 @@ test('aStaleFileInDistNeverGoesUp', async t => {
   assert.deepEqual(shown(sampled.fake)[1], ['release', 'create', 'v1.2.0', ...files, ...flags()])
 })
 
-test('aReleaseThatAlreadyHasAFileIsRefused', async t => {
+test('aReleaseThatAlreadyHasADifferentFileIsRefused', async t => {
   for (const name of ['module.js', 'bifrost-module.json']) {
     const assets = [
       { name: 'notes.txt', digest: null },
-      { name, digest: null },
+      { name, digest: `sha256:${'0'.repeat(64)}` },
     ]
     const { root, fake } = setUp(t, { release: { assets } })
     const message =
-      `The release v1.2.0 already has ${name}. Bifrost won't use files that change on a tag ` +
-      "it's seen, so make a new version instead."
+      `The release v1.2.0 already has a different ${name}. Bifrost won't use files that change ` +
+      "on a tag it's seen, so make a new version instead."
     await assert.rejects(attachRelease('v1.2.0', { root, gh: fake.gh }), refusal(message))
     assert.deepEqual(fake.calls(), [read])
   }
+})
+
+// A file with no checksum could be anything, so nothing goes up beside it.
+test('aReleaseWithAFileThatHasNoChecksumIsRefused', async t => {
+  for (const name of ['module.js', 'bifrost-module.json']) {
+    const { root, fake } = setUp(t, { release: { assets: [{ name, digest: null }] } })
+    const message =
+      `GitHub hasn't given ${name} a checksum, and Bifrost won't install a release ` +
+      'without one.'
+    await assert.rejects(attachRelease('v1.2.0', { root, gh: fake.gh }), refusal(message))
+    assert.deepEqual(fake.calls(), [read])
+  }
+})
+
+// The same tag can run twice, as when its workflow is run again or the first run stopped between
+// GitHub and the end, and the version is still good as long as every file there is this build's.
+test('aReleaseThatRunsAgainOverItsOwnFilesFinishes', async t => {
+  const { root, fake } = setUp(t)
+  const first = await attachRelease('v1.2.0', { root, gh: fake.gh })
+  const before = fake.release()
+  const again = await attachRelease('v1.2.0', { root, gh: fake.gh })
+  assert.equal(again.codeSha256, first.codeSha256)
+  assert.deepEqual(shown(fake).slice(3), [read])
+  assert.deepEqual(fake.release(), before)
+})
+
+test('aReleaseWithOneOfItsFilesGetsOnlyTheOther', async t => {
+  const made = setUp(t)
+  await attachRelease('v1.2.0', { root: made.root, gh: made.fake.gh })
+  const assets = made.fake.release()?.assets ?? []
+  for (const name of files) {
+    const there = assets.filter(asset => asset.name === name)
+    const { root, fake } = setUp(t, { release: { assets: there } })
+    await attachRelease('v1.2.0', { root, gh: fake.gh })
+    const [missing = ''] = files.filter(file => file !== name)
+    assert.deepEqual(shown(fake), [read, ['release', 'upload', 'v1.2.0', missing], read])
+    const names = fake.release()?.assets.map(asset => asset.name)
+    assert.deepEqual(names, [name, missing])
+  }
+})
+
+test('aReleaseWithOneOfItsFilesAndADifferentOtherIsRefused', async t => {
+  const made = setUp(t)
+  await attachRelease('v1.2.0', { root: made.root, gh: made.fake.gh })
+  const [manifestFile, codeFile] = made.fake.release()?.assets ?? []
+  assert.ok(manifestFile !== undefined && codeFile !== undefined)
+  const assets = [manifestFile, { ...codeFile, digest: `sha256:${'0'.repeat(64)}` }]
+  const { root, fake } = setUp(t, { release: { assets } })
+  await assert.rejects(attachRelease('v1.2.0', { root, gh: fake.gh }), /a different module\.js/)
+  assert.deepEqual(fake.calls(), [read])
 })
 
 test('anEmptyExistingReleaseGetsTheFilesUploaded', async t => {

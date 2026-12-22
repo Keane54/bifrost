@@ -268,10 +268,11 @@ export interface ExtraDeclarationsDiagnostic {
   readonly names?: readonly string[]
 }
 
-// A use of an API the module runtime lacks, from module-runtime.ts's table: one the minimum macOS
-// doesn't have yet, or one a module never has. Either TypeScript refused it, and this replaces its
-// advice to widen lib or add Node's types, or it only took it because of extra declarations, in
-// which case the declaration it reached and what brought that in come with it.
+// A use of an API the module runtime lacks: one from module-runtime.ts's table, which the minimum
+// macOS doesn't have yet or a module never has, or any other global that only the types for a web
+// page or a package with no code of its own say is there. Either TypeScript refused it, and this
+// replaces its advice to widen lib or add Node's types, or it only took it because of extra
+// declarations, in which case the declaration it reached and what brought that in come with it.
 export interface UnavailableDiagnostic {
   readonly code: 'BF-CAP-006'
   readonly category: 'error'
@@ -321,6 +322,18 @@ export interface PermissionDiagnostic {
   readonly manifest: string
 }
 
+// A lower-case JSX tag in the module's own code, such as <div>. React's types take it, as it's an
+// element of a web page to them, but Bifrost only draws the SDK's blocks and refuses it.
+export interface TagDiagnostic {
+  readonly code: 'BF-CAP-008'
+  readonly category: 'error'
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly message: string
+  readonly tag: string
+}
+
 export type ModuleDiagnostic =
   | CapabilityDiagnostic
   | RequirementDiagnostic
@@ -329,6 +342,7 @@ export type ModuleDiagnostic =
   | ExtraDeclarationsDiagnostic
   | UnavailableDiagnostic
   | PermissionDiagnostic
+  | TagDiagnostic
   | TypeScriptDiagnostic
 
 export interface Diagnostics extends Provenance {
@@ -783,6 +797,12 @@ export class ModuleCompiler {
       const hidden = unavailable(place, tabled(found, found.api), inputs.files.root)
       return hidden === undefined ? undefined : { ...hidden, suppressedBy: found.suppressedBy }
     }
+    if (found.tag !== undefined) {
+      const { tag, line, column } = found
+      if (file === null || line === undefined || column === undefined) return undefined
+      const message = say('BF-CAP-008', 'tag', { tag })
+      return { code: 'BF-CAP-008', category: 'error', file, line, column, message, tag }
+    }
     if (found.leak !== undefined) {
       if (file === null || found.line === undefined || found.column === undefined) return undefined
       const place = { file, line: found.line, column: found.column }
@@ -919,7 +939,8 @@ function tabled(found: FoundDiagnostic, api: string): string {
   return laterBuiltIns.has(property) || neverAvailable.has(property) ? property : api
 }
 
-// BF-CAP-006 for a use of an API the table names, and nothing for any other.
+// BF-CAP-006 for a use of an API the table names, or of a global the compiler is certain isn't
+// there, and nothing for any other.
 function unavailable(
   place: { readonly file: string; readonly line: number; readonly column: number },
   api: string,
@@ -927,7 +948,7 @@ function unavailable(
   leak?: Leak,
 ): UnavailableDiagnostic | undefined {
   const macOS = laterBuiltIns.get(api)
-  if (macOS === undefined && !neverAvailable.has(api)) return undefined
+  if (macOS === undefined && !neverAvailable.has(api) && leak?.absent !== true) return undefined
   const message =
     macOS === undefined
       ? say('BF-CAP-006', 'never', { api })
@@ -938,7 +959,7 @@ function unavailable(
       : {
           file: fromRoot(root, leak.declaration.file),
           line: leak.declaration.line,
-          ...named(root, leak.cause),
+          ...named(root, leak.declaration.cause),
         }
   return {
     code: 'BF-CAP-006',
