@@ -90,10 +90,12 @@ package enum CIHold {
         }
     }
 
-    // The held fix is on GitHub as the commit, which joins its chain, and its card goes.
+    // The held fix is on GitHub as the commit, which joins its chain, and its card goes. So does a
+    // question about the commit it was made for (CIMark.dropAsked).
     package static func land(_ commit: CommitID, in prState: inout PRState) {
         guard let held = waiting(in: prState) else { return }
         join(commit, held.change, &prState)
+        prState.ci?.dropAsked(about: held.change.base)
         prState.questions[item] = nil
         prState.dropStaleScopeReason()
     }
@@ -107,21 +109,51 @@ package enum CIHold {
     }
 
     // The commit of the held fix is gone from the clone, so nothing can push it. Its card goes, and
-    // the Apply that was kept for it, and the failure it was for is free again, so the next poll
-    // starts a round if CI still fails. The fix still counts in the budget, and it joins the chain
-    // when its push had begun. False when the PR holds no such fix, or it's out of date already.
-    package static func lose(_ commit: CommitID, from prState: inout PRState) -> Bool {
-        guard let held = waiting(in: prState), held.change.commit == commit,
-            !held.question.outOfDate
-        else { return false }
+    // the Apply that was kept for it, also one whose card is missing. The fix still counts in the
+    // budget. The failure it was for is free again, so the next poll starts a round if CI still
+    // fails. But when its push may have begun, somebody may have taken it off the branch on
+    // purpose, so only the user starts another one (leave). headMoved: the PR has another head by
+    // now. Nil when the PR holds no such fix, or it's out of date already.
+    package static func lose(
+        _ commit: CommitID, from prState: inout PRState, headMoved: Bool = false
+    ) -> LostFix? {
+        let held = waiting(in: prState)
+        if let held, held.change.commit != commit || held.question.outOfDate { return nil }
+        let kept = prState.outbox.flatMap { isApply($0) ? $0 : nil }
+        guard let base = held?.change.base ?? kept?.headSHA else { return nil }
+        let mayHaveGone =
+            kept.map(pushBegan) == true || prState.ci?.chain.contains(commit) == true
         _ = takeBack(&prState, why: nil)
         prState.questions[item] = nil
-        if prState.ci?.handledHead == held.change.base {
+        prState.dropStaleScopeReason()
+        let answered = prState.ci?.question?.head == base && prState.ci?.question?.answer != nil
+        if mayHaveGone && !answered {
+            let time = held?.question.at ?? kept?.startedAt ?? .distantPast
+            leave(base, at: time, asks: !headMoved, in: &prState)
+            return .leftToUser
+        }
+        if prState.ci?.handledHead == base {
             prState.ci?.handledHead = nil
             prState.ci?.handled = []
         }
-        prState.dropStaleScopeReason()
-        return true
+        return .madeAgain
+    }
+
+    // No round starts by itself on the head any more, as after I'll handle it. The job IDs of the
+    // failure alone wouldn't do, since a re-run changes them. With asks, the CI question of the PR
+    // says why, so the row counts it, and an answer starts a round (CIRounds.answerCI). It takes
+    // the place of an open question, but not of one that keeps a finished fix.
+    private static func leave(
+        _ head: CommitID, at time: Date, asks: Bool, in prState: inout PRState
+    ) {
+        var ci = prState.ci ?? CIMark(chain: [head])
+        ci.userHandles = head
+        if asks, ci.question?.fix == nil {
+            ci.question = CIQuestion(
+                text: ProposalTexts.ciFixMayHaveGone, head: head, jobs: [], at: time,
+                byClaude: false)
+        }
+        prState.ci = ci
     }
 
     // True while the PR has a held fix that nobody needs any more: its head passed or moved. It
@@ -155,4 +187,12 @@ package enum CIHold {
                 + "it isn't in the commits of the PR. Your reason for it: " + question.text,
             head: change.base, jobs: [], at: time, byClaude: false, answer: answer)
     }
+}
+
+// What happens to the failure of a held CI fix whose commit is gone from the clone.
+package enum LostFix: Sendable, Equatable {
+    // The next poll starts another round for it.
+    case madeAgain
+    // The fix may have been on the branch, so a round only starts on that head when the user asks.
+    case leftToUser
 }

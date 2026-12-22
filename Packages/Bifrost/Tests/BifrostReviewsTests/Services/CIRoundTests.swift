@@ -2975,7 +2975,7 @@ extension CIRoundTests.Held {
             await f.pollEnds()
         } else {
             let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
-            #expect(ends == [CIHold.item: .lost])
+            #expect(ends == [CIHold.item: .lost(.madeAgain)])
         }
         #expect(f.held == nil && f.store.state.prs[f.pr]?.outbox == nil)
         #expect(f.mark?.handledHead == nil && f.mark?.fixes == 1)
@@ -2985,6 +2985,114 @@ extension CIRoundTests.Held {
                     + "it'll make another one if CI still fails."
             ])
         _ = try f.pollNow()
+        await f.end()
+    }
+
+    // A fix that may have been on the branch and taken off again isn't made a second time when its
+    // commit goes from the clone, not even once somebody has run the failed job again. The failure
+    // is the user's from then on, and the Event log says so.
+    @Test(arguments: [false, true])
+    func aLostFixThatMayHaveBeenTakenOffIsLeftToTheUser(_ kept: Bool) async throws {
+        let f = try await CIFixture()
+        if kept {
+            try await f.heldRound()
+            try await f.keepApply(try #require(f.heldChange), landed: false)
+        } else {
+            _ = try await f.postingFix(pushed: false)
+            await f.restart()
+            await ended(f.rounds.queue.task(of: f.pr))
+            try #require(f.held?.outOfDate == false)
+        }
+        try FileManager.default.removeItem(atPath: f.repos.clone(f.pr.repo))
+        f.givesFullRead(head: f.head)
+        if kept {
+            await f.restart()
+            await f.pollEnds()
+        } else {
+            let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+            #expect(ends == [CIHold.item: .lost(.leftToUser)])
+        }
+        #expect(f.held == nil && f.store.state.prs[f.pr]?.outbox == nil)
+        #expect(f.mark?.handledHead == f.head && f.mark?.userHandles == f.head)
+        #expect(
+            f.events.values.last
+                == "Reviews: the CI fix for Owner-A/Repo-A#7 isn't in Bifrost's clone any more. "
+                + "It may have been taken off the branch on purpose, so Bifrost won't make "
+                + "another one by itself.")
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil)
+        try f.github(head: f.head, jobs: [CIJob(id: 202, run: 9001, name: "test")])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        #expect(try await f.branch() == f.head)
+        let row = Rows.mine(f.poll, f.store.state, f.config).first
+        #expect(row?.questions == 1)
+        #expect(
+            f.rounds.ciQuestion(of: f.pr)?.question.text
+                == "Bifrost made a fix for this, but it isn't in its clone any more. It may have "
+                + "been taken off the branch on purpose, so Bifrost won't make another one by "
+                + "itself. Say what to try next to start one, or fix it yourself.")
+        #expect(await f.rounds.answerCI(f.pr, .text("Try it again.")))
+        #expect(f.mark?.userHandles == nil && f.mark?.question?.answer == "Try it again.")
+        #expect(f.rounds.queue.task(of: f.pr) != nil)
+        await f.end()
+    }
+
+    // GitHub couldn't be read at the start, so Bifrost held the fix and asked about its head. Once
+    // the fix is on the branch, that question goes with the card, whether a poll finds it there or
+    // Apply sends it. Ask for changes on the next held fix would do nothing while it stayed.
+    @Test(arguments: [false, true])
+    func aFixThatLandsTakesTheQuestionAboutItsHead(_ applied: Bool) async throws {
+        let f = try await CIFixture()
+        let fix = try await f.postingFix(pushed: !applied)
+        f.github.answers[HeadQueries.name] = .failure(.timedOut)
+        await f.restart()
+        await ended(f.rounds.queue.task(of: f.pr))
+        let held = try #require(f.heldChange)
+        try #require(f.mark?.question?.head == f.head && f.mark?.question?.answer == nil)
+        if applied {
+            try f.github(head: f.head)
+            f.givesFullRead(head: f.head)
+            let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+            #expect(ends == [CIHold.item: .done(pushed: fix)])
+        }
+        try f.github(head: fix, jobs: [])
+        await f.pollEnds()
+        #expect(f.held == nil && f.mark?.question == nil)
+        #expect(f.mark?.chain == [f.head, fix])
+        try f.github(head: fix, jobs: [CIJob(id: 202, run: 9002, name: "test")])
+        let next = HeldChange(
+            owner: CIHold.item, commit: try #require(CommitID(String(repeating: "e", count: 40))),
+            base: fix, message: held.message, paths: held.paths, stat: held.stat)
+        let pr = f.pr
+        await f.store.update {
+            $0.prs[pr]?.questions[CIHold.item] = CIHold.question(
+                next, why: .changesBehaviour, summary: "The limit is 20.", at: Rows.now)
+        }
+        #expect(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test."))
+        #expect(f.mark?.question?.answer == "Fix only the test.")
+        await f.end()
+    }
+
+    // A kept Apply whose card is missing from the state can't go once its commit is gone, and
+    // nothing else would end it, so it ends there and the PR's other work goes on.
+    @Test(arguments: [false, true])
+    func aKeptApplyWithNoCardAndNoCommitEnds(_ pushing: Bool) async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        try await f.keepApply(change, landed: false, pushing: pushing)
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.questions[CIHold.item] = nil }
+        let ref = HeldRef(number: 7, commit: change.commit).name
+        try await f.repos.setup(["update-ref", "-d", ref], in: f.repos.clone(f.pr.repo))
+        await f.restart()
+        await f.pollEnds()
+        #expect(f.store.state.prs[f.pr]?.outbox == nil && f.events.values.count == 1)
+        #expect(f.mark?.userHandles == (pushing ? f.head : nil))
+        f.rounds.afterPoll(f.poll)
+        #expect((f.rounds.queue.task(of: f.pr) == nil) == pushing)
+        #expect(try await f.branch() == f.head)
         await f.end()
     }
 

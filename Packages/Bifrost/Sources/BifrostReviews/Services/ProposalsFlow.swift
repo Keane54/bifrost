@@ -156,9 +156,7 @@ package final class ProposalsFlow {
                 if applying.contains(id) {
                     card.phase = .applying
                     card.canApply = false
-                } else if let mark, mark.question == question, mark.phase != .gone,
-                    mark.phase != .lost
-                {
+                } else if let mark, mark.question == question, !mark.phase.isGone {
                     card.phase = mark.phase
                     if mark.phase.isSettled { card.canApply = false }
                 }
@@ -491,8 +489,8 @@ package final class ProposalsFlow {
             let prState = store.state.prs[pr] ?? PRState()
             let open = card.id.item.map { Self.isOpen($0, prState) } ?? false
             phase = open ? .blocked(ProposalTexts.notNow(reason)) : .gone
-        case .lost:
-            phase = .lost
+        case .lost(let lost):
+            phase = .lost(lost)
         case .outOfDate:
             return
         }
@@ -580,8 +578,8 @@ package final class ProposalsFlow {
         return card
     }
 
-    // The commit of the held CI fix is gone from the clone, so the card goes and says so, and the
-    // failure gets another round (CIHold.lose). One that an Apply holds is left to that Apply.
+    // The commit of the held CI fix is gone from the clone, so the card goes and says so, with
+    // what happens to the failure (CIHold.lose). One that an Apply holds is left to that Apply.
     private func loseCIFix(_ held: HeldChange) async {
         let id = CardID.item(CIHold.item)
         guard held.owner == CIHold.item, let card = card(id), !card.isUnusedFix,
@@ -589,7 +587,7 @@ package final class ProposalsFlow {
             !applyingItems.union(links.applying()).contains(CIHold.item)
         else { return }
         let pr = pr
-        var lost = false
+        var lost: LostFix?
         await store.update { state in
             guard var prState = state.prs[pr],
                 prState.outbox.map(CIHold.isApply) != true
@@ -597,10 +595,11 @@ package final class ProposalsFlow {
             lost = CIHold.lose(held.commit, from: &prState)
             state.prs[pr] = prState
         }
-        guard lost else { return }
-        marks[id] = Mark(phase: .lost, card: settled(card, .lost), question: nil, ci: nil)
+        guard let lost else { return }
+        marks[id] = Mark(
+            phase: .lost(lost), card: settled(card, .lost(lost)), question: nil, ci: nil)
         closeBox(id)
-        links.eventLine(ProposalTexts.ciFixLostEvent(pr))
+        links.eventLine(ProposalTexts.ciFixLostEvent(pr, lost))
     }
 
     // The held commit is gone from the clone: every open question that holds it goes out of

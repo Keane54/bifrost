@@ -39,9 +39,8 @@ package enum ApplyEnd: Sendable, Equatable {
     case done(pushed: CommitID?)
     // The PR moved under the change, or its held commit is gone, so it needs redoing.
     case outOfDate
-    // The commit of a held CI fix is gone from the clone, so its card went and a poll can start a
-    // new round (CIHold.lose).
-    case lost
+    // The commit of a held CI fix is gone from the clone, so its card went (CIHold.lose).
+    case lost(LostFix)
     // The change touches a workflow file and the gh login has no workflow scope.
     case noWorkflowScope
     // Nothing went, and the reason says why, for the card and the Event log.
@@ -514,7 +513,7 @@ final class ProposalApply {
         case .over: _ = await outOfDate(commit, pr)
         case .unread, .unseen:
             if await HeldChanges(git: repos.git).find(commit, pr: pr) == .gone {
-                _ = await lost(commit, pr)
+                _ = await lost(commit, pr, headMoved: true)
             }
         case .needed, .goes, .unclear: break
         }
@@ -749,20 +748,22 @@ final class ProposalApply {
         return .outOfDate
     }
 
-    // The commit of the held CI fix is gone from the clone, so its card goes, with a line in the
-    // Event log, and the failure gets another round (CIHold.lose).
-    private func lost(_ commit: CommitID, _ pr: PRKey) async -> ApplyEnd {
+    // The commit of the held CI fix is gone from the clone, so its card and its kept Apply go, with
+    // a line in the Event log that says what happens to the failure (CIHold.lose).
+    private func lost(_ commit: CommitID, _ pr: PRKey, headMoved: Bool = false) async
+        -> ApplyEnd
+    {
         unread[pr] = nil
-        var lost = false
+        var lost: LostFix?
         await store.update { state in
             guard var prState = state.prs[pr] else { return }
-            lost = CIHold.lose(commit, from: &prState)
+            lost = CIHold.lose(commit, from: &prState, headMoved: headMoved)
             state.prs[pr] = prState
         }
         changed()
-        guard lost else { return .notNow(.changed) }
-        event(ProposalTexts.ciFixLostEvent(pr))
-        return .lost
+        guard let lost else { return .notNow(.changed) }
+        event(ProposalTexts.ciFixLostEvent(pr, lost))
+        return .lost(lost)
     }
 
     // The ticket field changed since the card read it: the question goes out of date while it

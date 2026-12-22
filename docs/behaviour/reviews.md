@@ -2667,11 +2667,11 @@ round to redo then, so the card only offers I'll handle it, and it stops holding
 failure there gets a round, and a fix that round holds takes the old card's place. Its line then
 ends "It replaces an earlier fix that wasn't used." A fix that reached GitHub after all isn't
 unused, though. When the poll's new head is the fix itself, the card goes and the fix is recorded in
-the chain. When it's another commit and the fix may have been pushed, Bifrost looks for it on the
-branch first, under newer commits or as GitHub's signed commit, and only a fix that isn't there goes
-out of date. While it can't look, the card stays as it is until the next poll. The row stops
-counting the old card as pending and says "1 unused fix" instead, so a PR that passed can offer
-Merge.
+the chain, and an open CI question about the old head goes with it, as it does after Apply. When
+it's another commit and the fix may have been pushed, Bifrost looks for it on the branch first,
+under newer commits or as GitHub's signed commit, and only a fix that isn't there goes out of date.
+While it can't look, the card stays as it is until the next poll. The row stops counting the old
+card as pending and says "1 unused fix" instead, so a PR that passed can offer Merge.
 
 When the commit of a held CI fix is gone from the clone, after Remove all clones say, and it hadn't
 gone out of date, nothing can push it but CI may well still need it. So Bifrost doesn't call it
@@ -2679,6 +2679,13 @@ unused: the card says "This fix isn't in Bifrost's clone any more, so it'll make
 still fails.", the Event log gets the same, and the next poll that shows the failure starts a round
 for it. The lost fix still counts as one of the chain's two. It's found at a click on Apply, by an
 Apply that goes on by itself, or when the panel reads the patch.
+
+A lost fix whose push may have begun is different, as somebody may have taken it off the branch on
+purpose. Bifrost doesn't make that one again by itself, not even once the failed job has run again.
+The card and the Event log say "It may have been taken off the branch on purpose, so Bifrost won't
+make another one by itself.", and the row counts a CI question that says the same. An answer there
+starts a round with one more fix, as for any CI question, and I'll handle it leaves the failure to
+you. A new commit on the branch gets rounds as usual.
 
 Ask for changes reads the head first in the same way, and after a pass or a newer commit it keeps
 the fix, out of date, and starts nothing. A round only starts on a head that failed, so while CI

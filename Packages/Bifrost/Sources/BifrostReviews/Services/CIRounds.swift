@@ -211,6 +211,7 @@ extension ReviewRounds {
                 else { return }
                 question.answer = text
                 ci.question = question
+                if ci.userHandles == head { ci.userHandles = nil }
                 if ci.handledHead == head {
                     ci.handledHead = nil
                     ci.handled = []

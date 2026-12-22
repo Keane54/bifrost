@@ -362,14 +362,27 @@ package enum ProposalTexts {
         "The checks have changed since this fix was made, so it might be outdated."
 
     // A held CI fix whose commit is gone from the clone, on its card and in the Event log.
-    package static let ciFixLost = "This fix " + lostWhy
+    package static func ciFixLost(_ lost: LostFix) -> String { "This fix " + why(lost) }
 
-    package static func ciFixLostEvent(_ pr: PRKey) -> String {
-        "Reviews: the CI fix for \(pr.text) " + lostWhy
+    package static func ciFixLostEvent(_ pr: PRKey, _ lost: LostFix) -> String {
+        "Reviews: the CI fix for \(pr.text) " + why(lost)
     }
 
-    private static let lostWhy =
-        "isn't in Bifrost's clone any more, so it'll make another one if CI still fails."
+    private static func why(_ lost: LostFix) -> String {
+        switch lost {
+        case .madeAgain:
+            "isn't in Bifrost's clone any more, so it'll make another one if CI still fails."
+        case .leftToUser:
+            "isn't in Bifrost's clone any more. It may have been taken off the branch on purpose, "
+                + "so Bifrost won't make another one by itself."
+        }
+    }
+
+    // The CI question about that failure.
+    package static let ciFixMayHaveGone =
+        "Bifrost made a fix for this, but it isn't in its clone any more. It may have been taken "
+        + "off the branch on purpose, so Bifrost won't make another one by itself. Say what to try "
+        + "next to start one, or fix it yourself."
 
     // A held CI fix whose Apply went.
     package static func pushedFix(_ commit: CommitID) -> String {

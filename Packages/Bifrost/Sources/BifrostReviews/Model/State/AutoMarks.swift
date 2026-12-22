@@ -188,6 +188,15 @@ package struct CIMark: StoredValue, Sendable, Equatable {
     // The head whose CI the user fixes: no CI round starts on it.
     package var userHandles: CommitID?
 
+    // A fix for the head is on GitHub, so a question about that head that has no answer goes, as it
+    // would hold back the notes for a later fix (CIRounds.reworkCI). One that keeps a finished fix
+    // stays.
+    package mutating func dropAsked(about head: CommitID) {
+        guard let asked = question, asked.head == head, asked.answer == nil, asked.fix == nil
+        else { return }
+        question = nil
+    }
+
     package init(
         chain: [CommitID], fixes: Int = 0, retries: Int = 0, handledHead: CommitID? = nil,
         handled: [JobID] = [], retrying: CommitID? = nil, question: CIQuestion? = nil,

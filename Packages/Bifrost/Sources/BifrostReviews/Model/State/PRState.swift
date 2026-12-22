@@ -483,15 +483,18 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // later Apply posts them a second time. One whose answer may have gone keeps its card with the
     // outbox's start (Question.sentFrom), so its next Apply looks on GitHub before it posts. A
     // held CI fix that went adds the commit the branch now has to the CI chain it was made in, so
-    // it keeps counting in that chain's budget, as a fix a round pushes does. Any other outbox
-    // changes nothing.
+    // it keeps counting in that chain's budget, as a fix a round pushes does, and takes the
+    // question about the head it was made for. Any other outbox changes nothing.
     package mutating func dropApplied(_ outbox: Outbox) {
         guard outbox.applying else { return }
         let applied = OutboxRules.applied(outbox)
         if applied.contains(CIHold.item), let pushed = OutboxRules.pushedHead(outbox),
-            var mark = ci, mark.chain.contains(outbox.headSHA), !mark.chain.contains(pushed)
+            var mark = ci
         {
-            mark.chain.append(pushed)
+            if mark.chain.contains(outbox.headSHA), !mark.chain.contains(pushed) {
+                mark.chain.append(pushed)
+            }
+            mark.dropAsked(about: outbox.headSHA)
             ci = mark
         }
         for item in applied { questions[item] = nil }

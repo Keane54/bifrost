@@ -54,7 +54,7 @@ package enum CardPhase: Sendable, Equatable {
     // Like a done card, it stays until the panel closes.
     case gone
     // A held CI fix whose commit is gone from the clone. It stays the way a gone card does.
-    case lost
+    case lost(LostFix)
 
     // The line that stands for the card's state, or nil while it's ready.
     package var text: String? {
@@ -66,7 +66,15 @@ package enum CardPhase: Sendable, Equatable {
         case .working: ProposalTexts.working
         case .noWorkflowScope: ProposalTexts.noWorkflowScope
         case .gone: ProposalTexts.notNow(.changed)
-        case .lost: ProposalTexts.ciFixLost
+        case .lost(let lost): ProposalTexts.ciFixLost(lost)
+        }
+    }
+
+    // True once the card's proposal has left the state with no Apply.
+    package var isGone: Bool {
+        switch self {
+        case .gone, .lost: true
+        default: false
         }
     }
 
@@ -359,11 +367,11 @@ package enum ProposalCards {
     // it's nil, so a panel with only CI cards keeps the CI intro.
     package static func intro(_ cards: [ProposalCard]) -> String? {
         let open = cards.filter { card in
-            if card.id == .ci || card.phase == .gone || card.phase == .lost || card.isUnusedFix {
-                return false
+            if card.id == .ci || card.isUnusedFix { return false }
+            switch card.phase {
+            case .done, .gone, .lost: return false
+            default: return true
             }
-            if case .done = card.phase { return false }
-            return true
         }
         let fixes = open.count(where: \.isCI)
         let comments = open.count - fixes
