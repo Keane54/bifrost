@@ -256,9 +256,8 @@ struct SideBarModelTests {
     }
 
     // New session and Resume all are the global buttons. Each has the state of the action model
-    // and a tooltip with the title, and an off button gives its reason on a second line. The
-    // labels follow the label set. A click on an off button does nothing. With no action runner,
-    // both buttons are off.
+    // and a tooltip with the title, and an off button gives its reason on a second line. A
+    // click on an off button does nothing. With no action runner, both buttons are off.
     @Test func theGlobalButtonsHaveTheirStatesAndTooltips() async throws {
         let h = try await ActionsHarness(active: [Entry.running(s1)])
         let sideBar = SideBarModel(layout: h.layout, store: h.store)
@@ -279,9 +278,6 @@ struct SideBarModelTests {
         buttons[0].action()
         try h.newSessionDialog().cancel()
         #expect(!h.dialogs.isOpen)
-        h.values.settings.labels = .space
-        #expect(view.globalButtons.map(\.label) == ["Launch", "Reactivate all"])
-        #expect(view.globalButtons.map(\.tip) == ["Launch", "Reactivate all\n\(nothing)"])
         // A parked session that ran at the last close turns Resume all on.
         let parked = try await ActionsHarness(
             store: RegistryStore(lastActive: [s1]), all: [Entry.stopped(s1)])

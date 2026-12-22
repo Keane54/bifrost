@@ -457,10 +457,8 @@ one. What opens can depend on the default apps of your Mac.
   menu by itself. Choose it, and the Delete should work with no error. Then do the same with a
   second `bifrost-test-` session, using the Stop and Delete buttons of the Selected Item panel
   instead of the row menu. ([actions X33](ports/actions/DELIBERATE-DIFFERENCES.md))
-- [ ] Set Labels to Space in Settings > General. The side bar's New session and Resume all
-  tooltips, the Selected Item buttons and the row menu should switch to the space titles straight
-  away, with no restart, and back again when you set Plain. Change the terminal app in Settings:
-  Open project in the row menu should list the new terminal app.
+- [ ] Change the terminal app in Settings > General. Open project in the row menu should list the
+  new terminal app straight away, with no restart.
 - [ ] Use Open in terminal on a `bifrost-test-` session with Warp or Terminal as the terminal app,
   and quit Bifrost Dev within 30 seconds. Start it again: `~/.bifrost-native-dev/run` should hold
   no `attach-*.command` file once the Overview lists the sessions.
@@ -1141,10 +1139,9 @@ tests can't: how the tabs look, and what real GitHub does.
   should all feel at home next to the other panels.
   ([settings S3](ports/settings/DELIBERATE-DIFFERENCES.md))
 - [ ] Go through the rows of Settings > General. A new scale, transparency, snap distance,
-  background or terminal font should show at once, Row flash should stop and start the flashing
-  boxes of the Overview, and Space labels should rename the rows of Settings > Keys, so New session
-  shows as Launch. Pick Menlo from the menu beside the font family, then type 30 as the size and
-  leave the field: the row should say "Enter a whole number from 9 to 24." and show the old size
+  background or terminal font should show at once, and Row flash should stop and start the flashing
+  boxes of the Overview. Pick Menlo from the menu beside the font family, then type 30 as the size
+  and leave the field: the row should say "Enter a whole number from 9 to 24." and show the old size
   again. The terminal menu should list only your installed terminals after Automatic, and "Default
   app for "Open project"" should never offer Finder. Switch Display mode to Borderless and back,
   then use View > Fullscreen: the row should follow the window.

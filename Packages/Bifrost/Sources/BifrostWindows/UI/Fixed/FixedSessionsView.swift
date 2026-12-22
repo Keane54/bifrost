@@ -201,7 +201,7 @@ private struct SessionLineStyle: ButtonStyle {
     }
 }
 
-// New session with its plus icon, the width of the column. Its label and tip follow the label set.
+// New session with its plus icon, the width of the column.
 private struct NewSessionButton: View {
     let model: FixedSessionsModel
     let style: PanelStyle

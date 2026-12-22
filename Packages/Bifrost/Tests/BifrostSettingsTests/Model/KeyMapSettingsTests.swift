@@ -21,7 +21,7 @@ struct KeyMapSettingsTests {
     // gives the default key map.
     @Test
     func defaultsForBadData() {
-        let bad: [JSONValue] = [.null, [], "x", 7, ["version": 2], ["labels": "space"]]
+        let bad: [JSONValue] = [.null, [], "x", 7, ["version": 2], ["rowFlash": false]]
         for value in bad {
             let keys = decodedSettings(value).keys
             #expect(KeyChanges(stored: keys).isEmpty, "\(String(describing: value))")
@@ -43,7 +43,7 @@ struct KeyMapSettingsTests {
     func damagedFile() {
         let keys: JSONValue = ["nope:mod": "Mod+J", "open:mod": "Mod+K"]
         let parsed = decodedSettings(
-            stored(["keys": keys, "labels": "space", "pollSeconds": 0, "theme": "light"]))
+            stored(["keys": keys, "rowFlash": false, "pollSeconds": 0, "theme": "light"]))
         #expect(KeyChanges(stored: parsed.keys) == keyChanges(["open:mod": "Mod+K"]))
         #expect(KeyMap(stored: parsed.keys)[keySlot("open:mod")] == .chord(chord("Mod+K")))
     }

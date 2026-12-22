@@ -99,10 +99,8 @@ Interrupt, Show Info, Open in terminal and Stop session as buttons, and hides Op
 window is open (see "The Selected Item panel"). The Hand over button turns to its warning colour
 once the session's context is at 80 percent or more, rounded to the nearest whole percent.
 
-Each action has a plain label and a space label, and the labels setting picks the set, so Open
-can read "Warp to" and Delete session "Self-destruct". Send message, Rename, Stop session and
-Delete session ask for more before they act, so their labels end in "...". A tooltip shows the
-name without them.
+Send message, Rename, Stop session and Delete session ask for more before they act, so their
+labels end in "...". A tooltip shows the name without them.
 
 ## The row menu
 
@@ -206,8 +204,8 @@ the side bar's New session and Resume all buttons, the Overviews (a double-click
 right-click opens the row menu) and the Selected Item panel. Until that moment none of these can
 act: the keys and the buttons do nothing and the Selected Item panel stays empty, which is also what
 you see if Bifrost can't find `claude` at all. The runner reads the settings each time it needs
-them, from the settings store, which is observable, so a change such as the space labels reaches the
-buttons, the tooltips and the menus straight away.
+them, from the settings store, which is observable, so a change such as a new slash command reaches
+the menus straight away.
 
 Once it has a plan, it opens the chat, the panel or the dialog, or runs the call:
 
@@ -391,19 +389,19 @@ strong text colour.
 
 ## Confirmations
 
-Stop, Delete and Take control can ask before they act. The dialog has a title, a body and a
-confirm button, all in the words of your label set, and it names the session by its name, adding
-`(Claude Code name: <name>)` when the session has a local name so there's no doubt which one you
-mean. Names, branches and terminal app names show without the hidden characters that a name can't
-hold, so a bidi control can't make the rest of the text read backwards.
+Stop, Delete and Take control can ask before they act. The dialog has a title, a body and a confirm
+button, and it names the session by its name, adding `(Claude Code name: <name>)` when the session
+has a local name so there's no doubt which one you mean. Names, branches and terminal app names show
+without the hidden characters that a name can't hold, so a bidi control can't make the rest of the
+text read backwards.
 
 - Stop asks only while the session is working: "fix-a is working right now. Stop it anyway? The
-  current turn will end." The space labels say "Power it down" instead of "Stop it".
+  current turn will end."
 - Take control always asks: "This closes the session in Warp and moves it into Bifrost." When
   Bifrost doesn't know the terminal app, it says "its terminal", and a session with a local name
   gets both names after "the session".
-- Delete always asks. Its title is the verb and the session's name, such as "Delete fix-a" or
-  "Self-destruct fix-a", and its body depends on what Bifrost knows about the session's worktree.
+- Delete always asks. Its title names the session, such as "Delete fix-a", and its body depends on
+  what Bifrost knows about the session's worktree.
 
 | What the Delete knows | Body | Asks twice |
 | --- | --- | --- |
@@ -416,20 +414,17 @@ The work reads like "2 commits that are not merged and 3 changed files", in the 
 and a count of zero leaves its part out. Changed files add "Claude Code keeps a worktree with
 changes that are not committed, so commit or discard them first.", because `claude rm` won't
 remove such a worktree. The body never says the conversation goes, since `claude rm` keeps the
-transcript. With the space labels the verb is "Self-destruct" throughout, so the question becomes
-"Are you sure you want to self-destruct this?". Open worktree shows the worktree in Finder and
-leaves the dialog open, so you can look at the work before you decide. After a failed check, it
-opens the worktree of the session's folder, or for a stopped session, the worktree Bifrost stored
-while it ran.
+transcript. Open worktree shows the worktree in Finder and leaves the dialog open, so you can look
+at the work before you decide. After a failed check, it opens the worktree of the session's folder,
+or for a stopped session, the worktree Bifrost stored while it ran.
 
 The dialog has Open worktree on the left, when there's a folder to open, then Cancel and the
 confirm button on the right. Cancel and Esc give no.
 
-A dialog that asks twice changes its confirm button to "Delete anyway" (or "Self-destruct
-anyway") on the first click, and only a second click confirms. That second click counts only 500
-ms or more after the label changed, so a held key or a quick double click can't get through both
-steps. The second half of a double click never counts as the second click, and neither does the
-repeat of a held key.
+A dialog that asks twice changes its confirm button to "Delete anyway" on the first click, and only
+a second click confirms. That second click counts only 500 ms or more after the label changed, so a
+held key or a quick double click can't get through both steps. The second half of a double click
+never counts as the second click, and neither does the repeat of a held key.
 
 ## Rename
 
@@ -453,12 +448,11 @@ If the check box is ticked but the session can't take `/rename` right now, for e
 prompt came up, the dialog says "Bifrost can't rename it in Claude Code right now. Save keeps the
 name in Bifrost only." and a save treats the box as unticked.
 
-The dialog's title and its save button say "Rename" ("Set callsign" with the space labels), and it
-reads the row afresh at every step, so the check box and the note follow the session while the
-dialog is open. With the check box ticked, the `/rename` goes first, and the local name only
-changes once that send has worked, so a failed send leaves everything as it was. A save that fails
-shows its reason under the field and leaves the dialog open, and while a save runs, the buttons are
-off and the dialog stays.
+The dialog's title and its save button say "Rename", and it reads the row afresh at every step, so
+the check box and the note follow the session while the dialog is open. With the check box ticked,
+the `/rename` goes first, and the local name only changes once that send has worked, so a failed
+send leaves everything as it was. A save that fails shows its reason under the field and leaves the
+dialog open, and while a save runs, the buttons are off and the dialog stays.
 
 Sending `/rename` yourself, from the send box or Run slash command, has the same effect as the
 check box, so the local name goes. That command also stays out of your recent slash commands,

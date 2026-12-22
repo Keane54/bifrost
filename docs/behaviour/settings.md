@@ -76,24 +76,23 @@ it appears.
 
 | Row | Label | Control |
 | --- | --- | --- |
-| 1 | Labels | Plain or Space, as two choice buttons |
-| 2 | Terminal app | A menu: "Automatic (first installed: Warp, Ghostty, iTerm2, Terminal)", then each installed terminal app |
-| 3 | Default app for "Open project" | A menu: "Automatic (VS Code, else Zed, else your terminal app)", then each installed app except Finder |
-| 4 | Escalation time | Minutes from 0 to 120, where 0 turns escalation off |
-| 5 | Row flash | A check box |
-| 6 | macOS notification | A check box |
-| 7 | Sound for a red box | A check box |
-| 8 | Start at login | A check box |
-| 9 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." |
-| 10 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
-| 11 | Snap distance | Pixels from 0 to 32 |
-| 12 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |
-| 13 | Animated background | A check box, with the hint "Slowly shifting colours behind the panels. Turn it off to save battery." |
-| 14 | Interface scale | A menu from 80% to 150%, in steps of 10 |
-| 15 | Terminal font | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
-| 16 | Display mode | Window, Borderless or Fullscreen, as three choice buttons |
-| 17 | Layout | Panels or Fixed, as two choice buttons, with a hint |
-| 18 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
+| 1 | Terminal app | A menu: "Automatic (first installed: Warp, Ghostty, iTerm2, Terminal)", then each installed terminal app |
+| 2 | Default app for "Open project" | A menu: "Automatic (VS Code, else Zed, else your terminal app)", then each installed app except Finder |
+| 3 | Escalation time | Minutes from 0 to 120, where 0 turns escalation off |
+| 4 | Row flash | A check box |
+| 5 | macOS notification | A check box |
+| 6 | Sound for a red box | A check box |
+| 7 | Start at login | A check box |
+| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." |
+| 9 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
+| 10 | Snap distance | Pixels from 0 to 32 |
+| 11 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |
+| 12 | Animated background | A check box, with the hint "Slowly shifting colours behind the panels. Turn it off to save battery." |
+| 13 | Interface scale | A menu from 80% to 150%, in steps of 10 |
+| 14 | Terminal font | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
+| 15 | Display mode | Window, Borderless or Fullscreen, as three choice buttons |
+| 16 | Layout | Panels or Fixed, as two choice buttons, with a hint |
+| 17 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
 
 A few rows need more than their control to explain them:
 
@@ -255,11 +254,10 @@ Most settings need nothing more than the save to take effect. The window applies
 Interface scale, the snap distance, the panel transparency, the animated background and the
 terminal font of the chats included, every time the settings change, and the Overviews take Row
 flash at the same time. The registry follows the escalation time and the poll interval on its
-own, and the names of the session actions follow Labels because they're read from the settings
-each time they're shown. A few settings reach further, into macOS or into a part of
-the app that has to start, stop or rebuild something, and that work is the effect of the change
-(`SettingsEffects`). Bifrost compares the settings before and after each change and runs one effect
-for each of these settings that changed, always in this order:
+own. A few settings reach further, into macOS or into a part of the app that has to start, stop or
+rebuild something, and that work is the effect of the change (`SettingsEffects`). Bifrost compares
+the settings before and after each change and runs one effect for each of these settings that
+changed, always in this order:
 
 | Order | Setting | Effect |
 | --- | --- | --- |

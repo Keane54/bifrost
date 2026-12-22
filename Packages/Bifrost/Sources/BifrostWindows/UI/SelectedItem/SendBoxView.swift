@@ -35,7 +35,6 @@ package final class SendBoxView: NSView {
         var draft: String
         var enabled: Bool
         var sending: Bool
-        var label: String
     }
 
     package let model: SendBoxModel
@@ -57,6 +56,8 @@ package final class SendBoxView: NSView {
         identifier = FocusMark.sendBox
         wantsLayer = true
         field.owner = self
+        field.setAccessibilityLabel(field.placeholder)
+        field.setAccessibilityPlaceholderValue(field.placeholder)
         field.isRichText = false
         field.importsGraphics = false
         field.allowsUndo = true
@@ -146,13 +147,12 @@ package final class SendBoxView: NSView {
     // The state of now: the selection and the model.
     private func current() -> Shown {
         let id = selected()
-        let label = ActionID.sendMessage.label(model.runner.labels)
         guard let id else {
-            return Shown(sessionId: nil, draft: "", enabled: false, sending: false, label: label)
+            return Shown(sessionId: nil, draft: "", enabled: false, sending: false)
         }
         return Shown(
             sessionId: id, draft: model.draft(id), enabled: model.state(id).enabled,
-            sending: model.isSending(id), label: label)
+            sending: model.isSending(id))
     }
 
     private func apply(_ state: Shown) {
@@ -171,9 +171,6 @@ package final class SendBoxView: NSView {
         field.isEditable = state.enabled && !state.sending
         field.isSelectable = state.enabled
         alphaValue = state.enabled ? 1 : 0.4
-        field.placeholder = state.label
-        field.setAccessibilityLabel(state.label)
-        field.setAccessibilityPlaceholderValue(state.label)
         field.needsDisplay = true
         shown = state
     }
@@ -266,7 +263,7 @@ package final class SendBoxView: NSView {
 package final class SendTextView: NSTextView, NSTextViewDelegate {
     weak var owner: SendBoxView?
     // The label of Send message: the placeholder of an empty field.
-    var placeholder = ""
+    let placeholder = ActionID.sendMessage.label
     // False while Send message is off: the field then takes no focus.
     var isEnabled = true
     private let undo = UndoManager()

@@ -11,14 +11,12 @@ private let external = SessionRow.test(sessionId: "e", shortId: nil, kind: .exte
 private let parked = SessionRow.test(sessionId: "p", state: .parked)
 
 private func context(
-    chatOpen: Bool = true, labels: LabelSet = .plain, slashFavourites: [String] = [],
-    slashRecent: [String] = []
+    chatOpen: Bool = true, slashFavourites: [String] = [], slashRecent: [String] = []
 ) -> ActionContext {
     ActionContext(
         chatOpen: chatOpen, folderShared: false,
         apps: [ProjectApp(id: .finder, label: "Finder"), ProjectApp(id: .warp, label: "Warp")],
-        labels: labels, running: false, slashFavourites: slashFavourites,
-        slashRecent: slashRecent)
+        running: false, slashFavourites: slashFavourites, slashRecent: slashRecent)
 }
 
 private func watching(_ row: SessionRow, _ colour: WatchColour) -> SessionRow {
@@ -117,18 +115,6 @@ struct RowMenuModelTests {
         #expect(
             entry(.handOver, in: RowMenuModel.entries(owned, context()))
                 == .item(.handOver, label: "Hand over", state: .on))
-    }
-
-    @Test func theSpaceLabelsChangeEachLabel() {
-        let menu = labels(RowMenuModel.entries(owned, context(chatOpen: false, labels: .space)))
-        #expect(menu.first == "Warp to")
-        #expect(menu.contains("Hail..."))
-        #expect(menu.contains("Compress cargo"))
-        #expect(menu.contains("Transfer command"))
-        #expect(menu.contains("Power down..."))
-        #expect(menu.contains("Track"))
-        let watched = RowMenuModel.entries(watching(owned, .green), context(labels: .space))
-        #expect(labels(watched).contains("Stop tracking"))
     }
 
     @Test func anUnwatchedRowGetsAddToWatchlistWithTheEightColours() {

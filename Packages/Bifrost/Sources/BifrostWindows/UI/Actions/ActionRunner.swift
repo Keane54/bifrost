@@ -182,9 +182,6 @@ package final class ActionRunner {
     // The history of the dialogs and of the slash commands.
     package var history: History { uiState.state.dialogHistory }
 
-    // The labels of the settings now.
-    package var labels: LabelSet { settings().labels }
-
     package func context(_ sessionId: String) -> ActionContext {
         let rows = registry.rows
         let row = rows.first { $0.sessionId == sessionId }
@@ -196,8 +193,7 @@ package final class ActionRunner {
         let shown = SessionID(sessionId).map(layout.chatShown) ?? false
         return ActionContext(
             chatOpen: shown, folderShared: shared ?? false,
-            apps: installedApps().map(\.app), labels: settings.labels,
-            running: isRunning(sessionId),
+            apps: installedApps().map(\.app), running: isRunning(sessionId),
             slashFavourites: settings.slashCommands, slashRecent: history.recentSlash)
     }
 
@@ -210,7 +206,7 @@ package final class ActionRunner {
     package var globalContext: GlobalContext {
         GlobalContext(
             resumable: registry.rows.filter(\.resumable).count,
-            resumeAllRunning: resumingAll || actions.resumeAllRunning, labels: settings().labels)
+            resumeAllRunning: resumingAll || actions.resumeAllRunning)
     }
 
     // The app of Open project with no menu choice, for the key of Open project. nil when no
@@ -542,7 +538,7 @@ package final class ActionRunner {
                 seen = result.flatMap(SeenCounts.init)
             }
             let now = self.row(sessionId) ?? row
-            guard let text = Confirm.text(.delete(check), now, labels) else { return .cancelled }
+            guard let text = Confirm.text(.delete(check), now) else { return .cancelled }
             let openFolder: (() -> Void)? =
                 text.openFolder == nil ? nil : { [weak self] in self?.openWorktree(sessionId) }
             guard await dialogs.confirm(text, openFolder: openFolder, onBusy: { dialogBusy() })

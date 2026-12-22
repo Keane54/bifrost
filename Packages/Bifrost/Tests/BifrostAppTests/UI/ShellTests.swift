@@ -1076,8 +1076,8 @@ struct ShellTests {
 
     // When the services found claude, the shell makes the action runner and links it to the
     // keys, the side bar, the Overviews and the Selected Item panel, whose frame of the default
-    // layout gets its body. The labels of the side bar follow a change of the settings. The
-    // command files of an earlier run leave the run folder.
+    // layout gets its body. The runner follows a change of the settings. The command files of an
+    // earlier run leave the run folder.
     @Test func theRunnerLinksTheActionsOfTheWindow() async throws {
         try await withShell { scope in
             let shell = scope.shell
@@ -1103,10 +1103,9 @@ struct ShellTests {
             let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
             #expect(shell.layout.layout.frame(of: .chat(alpha)) != nil)
             await waitUntil { !FileManager.default.fileExists(atPath: old) }
-            #expect(shell.sideBar.labels == .plain)
             let store = try #require(scope.services.settings)
-            _ = try await store.edit { $0.labels = .space }
-            #expect(shell.sideBar.labels == .space)
+            _ = try await store.edit { $0.slashCommands = ["/review"] }
+            #expect(runner.context(FakeClaude.alpha.sessionId).slashFavourites == ["/review"])
         }
     }
 

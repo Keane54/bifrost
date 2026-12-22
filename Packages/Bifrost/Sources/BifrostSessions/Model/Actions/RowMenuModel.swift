@@ -54,7 +54,7 @@ package enum RowMenuModel {
     // shows for each row, and is off with its reason where it does not apply.
     package static func entries(_ row: SessionRow, _ ctx: ActionContext) -> [RowMenuEntry] {
         func entry(_ id: ActionID) -> RowMenuEntry {
-            let label = id.label(ctx.labels)
+            let label = id.label
             let state = ActionModel.state(id, row, ctx)
             guard submenuActions.contains(id) else { return .item(id, label: label, state: state) }
             return .submenu(id, label: label, state: state, items: items(id, row, ctx))

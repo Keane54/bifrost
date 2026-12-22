@@ -14,7 +14,6 @@
 // menu: a press outside only closes it (BifrostMenu.OutsidePress.closesOnly). The colour menu of
 // Add to watchlist in the Selected Item panel uses the same watch of the row.
 import AppKit
-import BifrostFoundation
 import BifrostLook
 import BifrostSessions
 import Observation
@@ -73,7 +72,7 @@ package enum RowMenu {
                 return .separator
             case .item(let action, let label, let state):
                 choices[action.rawValue] = (action, nil)
-                return .item(spec(action, label, state, ctx.labels))
+                return .item(spec(action, label, state))
             case .submenu(let action, let label, let state, let items):
                 var sub: [MenuRow] = []
                 let checked = RowMenuModel.checkedKey(items)
@@ -88,19 +87,19 @@ package enum RowMenu {
                     sub.append(
                         radio ? .radio(itemSpec, checked: item.key == checked) : .item(itemSpec))
                 }
-                return .submenu(spec(action, label, state, ctx.labels), rows: sub)
+                return .submenu(spec(action, label, state), rows: sub)
             }
         }
         return Menu(rows: rows, choices: choices)
     }
 
     // The parts of an entry row. A disabled entry has the title and the reason as its tooltip.
-    private static func spec(
-        _ action: ActionID, _ label: String, _ state: ActionState, _ labels: LabelSet
-    ) -> MenuItemSpec {
+    private static func spec(_ action: ActionID, _ label: String, _ state: ActionState)
+        -> MenuItemSpec
+    {
         MenuItemSpec(
             id: action.rawValue, label: label, enabled: state.enabled,
-            reason: state.enabled ? nil : ActionModel.buttonTip(action, state, labels))
+            reason: state.enabled ? nil : ActionModel.buttonTip(action, state))
     }
 
     // The colour square of a choice: the colour of a priority or of a watch colour. None and the

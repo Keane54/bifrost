@@ -1,6 +1,5 @@
 // The key editor and the menus name each session action the same way: the label of the key slot
 // of an action is the title of that action, with the text that the key adds after it.
-import BifrostFoundation
 import BifrostKeyboard
 import BifrostSessions
 import Testing
@@ -21,9 +20,7 @@ struct ActionKeyLabelTests {
         #expect(shared.count == 16)
         for (command, id, after) in shared {
             let slot = try #require(KeySlot.all.first { $0.command == command })
-            for labels in LabelSet.allCases {
-                #expect(slot.label(labels) == id.title(labels) + after)
-            }
+            #expect(slot.label == id.title + after)
         }
     }
 }

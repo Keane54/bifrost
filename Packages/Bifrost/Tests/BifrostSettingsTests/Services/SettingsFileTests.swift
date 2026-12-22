@@ -30,7 +30,7 @@ struct SettingsFileTests {
         let dir = folder.url
         let file = dir.appending(path: "settings.json")
         let stored: JSONValue = [
-            "version": 1, "labels": "space", "theme": "light",
+            "version": 1, "terminalApp": "warp", "theme": "light",
             "future": ["list": [1, 2], "on": true], "pollSeconds": 4,
         ]
         try JSONFile.write(try JSONFile.encode(stored), to: file)
@@ -43,7 +43,7 @@ struct SettingsFileTests {
         let fields = try #require(try readValue(file)?.fields, "the saved file is an object")
         #expect(fields["theme"] == "light")
         #expect(fields["future"] == ["list": [1, 2], "on": true])
-        #expect(fields["labels"] == "space")
+        #expect(fields["terminalApp"] == "warp")
         #expect(fields["pollSeconds"] == 5)
         #expect(try load(file) == changed)
     }
@@ -63,7 +63,7 @@ struct SettingsFileTests {
         #expect(settings.dailyUpdate?.you == "me")
         #expect(settings.dailyUpdate?.days == [1, 2])
         var changed = settings
-        changed.labels = .space
+        changed.rowFlash = false
         try save(changed, file)
         let fields = try #require(try readValue(file)?.fields, "the saved file is an object")
         #expect(fields["keys"] == keys)

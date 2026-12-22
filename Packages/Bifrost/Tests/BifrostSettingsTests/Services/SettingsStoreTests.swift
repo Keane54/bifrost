@@ -43,7 +43,7 @@ private func with(_ change: (inout Settings) -> Void) -> Settings {
     return settings
 }
 
-private let space = with { $0.labels = .space }
+private let warp = with { $0.terminalApp = .warp }
 
 // A settings.json in the form that the Electron app writes: JSON.stringify with an indent of 2
 // and a final newline. The keys are in sorted order. Each field has a value that is not the
@@ -139,7 +139,6 @@ private let storeSettings = """
       "keys" : {
         "open:mod" : "Mod+K"
       },
-      "labels" : "plain",
       "notifications" : true,
       "panelTransparency" : 15,
       "pollSeconds" : 2,
@@ -232,10 +231,10 @@ struct SettingsStoreTests {
         let file = dir.appending(path: "settings.json")
         let store = await openStore(file)
         #expect(store.settings == Settings())
-        let next = try await store.edit { $0.labels = .space }
-        #expect(next == space)
+        let next = try await store.edit { $0.terminalApp = .warp }
+        #expect(next == warp)
         #expect(store.settings == next)
-        #expect(try readSaved(file) == json(space))
+        #expect(try readSaved(file) == json(warp))
         #expect(try mode(file) == 0o600)
     }
 
@@ -260,7 +259,7 @@ struct SettingsStoreTests {
         let file = dir.appending(path: "settings.json")
         let keys: JSONValue = ["nope:mod": "Mod+J", "open:mod": "Mod+K"]
         let stored: JSONValue = [
-            "keys": keys, "labels": "space", "pollSeconds": 0,
+            "keys": keys, "terminalApp": "warp", "pollSeconds": 0,
             "slashCommands": ["/review", "/two\nlines"],
             "terminalFont": ["family": "Menlo", "size": 200], "theme": "light", "version": 1,
         ]
@@ -271,7 +270,7 @@ struct SettingsStoreTests {
             store.settings
                 == with {
                     $0.keys = keys
-                    $0.labels = .space
+                    $0.terminalApp = .warp
                     $0.slashCommands = ["/review"]
                     $0.terminalFont = TerminalFont(family: "Menlo", size: 13)
                     $0.unknown = UnknownFields(["theme": "light"])
@@ -291,9 +290,9 @@ struct SettingsStoreTests {
         let error = FileError.system(.read, path: path(file), code: EISDIR)
         #expect(log.values == [.readFailed(file: path(file), what: "the settings", error: error)])
         #expect(store.settings == Settings())
-        let next = try await store.edit { $0.labels = .space }
-        #expect(next.labels == .space)
-        #expect(store.settings.labels == .space)
+        let next = try await store.edit { $0.terminalApp = .warp }
+        #expect(next.terminalApp == .warp)
+        #expect(store.settings.terminalApp == .warp)
         #expect(log.values.count == 1)
         // Nothing writes: the folder stays empty and no temporary file is next to it.
         #expect(isFolder(file))
@@ -310,13 +309,13 @@ struct SettingsStoreTests {
         let file = dir.appending(path: "settings.json")
         let store = await openStore(file)
         let first = observe(store)
-        let next = try await store.edit { $0.labels = .space }
+        let next = try await store.edit { $0.terminalApp = .warp }
         #expect(first.calls == 1)
         #expect(store.settings == next)
-        #expect(next == space)
+        #expect(next == warp)
         try FileManager.default.removeItem(at: file)
         let second = observe(store)
-        #expect(try await store.edit { $0.labels = .space } == next)
+        #expect(try await store.edit { $0.terminalApp = .warp } == next)
         #expect(second.calls == 0)
         #expect(!FileManager.default.fileExists(atPath: path(file)))
     }
@@ -374,7 +373,7 @@ struct SettingsStoreTests {
         let third = Task.immediate {
             try await store.edit {
                 steps.all.append("edit 3")
-                $0.labels = .space
+                $0.terminalApp = .warp
             }
         }
         // The edits started at once (Task.immediate) and wait for the first.
@@ -386,7 +385,7 @@ struct SettingsStoreTests {
         #expect(results.map(\.interfaceScale) == [110, 120, 120])
         let expected = with {
             $0.interfaceScale = 120
-            $0.labels = .space
+            $0.terminalApp = .warp
         }
         #expect(store.settings == expected)
         #expect(try readSaved(file) == json(expected))
@@ -405,7 +404,7 @@ struct SettingsStoreTests {
         let store = await openStore(file, log, steps: failing.steps)
         let told = observe(store)
         let error = await #expect(throws: SettingsError.self) {
-            try await store.edit { $0.labels = .space }
+            try await store.edit { $0.terminalApp = .warp }
         }
         let failure = FileError.system(.save, path: path(file), code: EIO)
         #expect(error == .notSaved(failure))
@@ -428,7 +427,7 @@ struct SettingsStoreTests {
         let file = dir.appending(path: "settings.json")
         let later = """
             {
-                "labels": "space",
+                "terminalApp": "warp",
                 "newThing": {
                     "a": 1
                 },
@@ -449,7 +448,7 @@ struct SettingsStoreTests {
         #expect(field(saved, "pollSeconds") == 5)
         #expect(field(saved, "version") == 1)
         // A good copy of a later version logs nothing more than the load line.
-        #expect(log.values == [.defaulted(file: path(file), keys: ["labels", "version"])])
+        #expect(log.values == [.defaulted(file: path(file), keys: ["terminalApp", "version"])])
         // The second write does not copy again.
         try FileManager.default.removeItem(at: backup)
         try await store.edit { $0.pollSeconds = 10 }
@@ -499,7 +498,7 @@ struct SettingsStoreTests {
         try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(try await store.edit { $0.labels = .space } == space)
+        #expect(try await store.edit { $0.terminalApp = .warp } == warp)
         let error = FileError.system(.copy(to: path(backup)), path: path(file), code: EISDIR)
         #expect(
             log.values == [
@@ -515,7 +514,7 @@ struct SettingsStoreTests {
         try await store.edit { $0.rowFlash = false }
         #expect(try readSaved(backup) == ["version": 4])
         #expect(await openStore(file).settings == store.settings)
-        #expect(store.settings.labels == .space && store.settings.pollSeconds == 5)
+        #expect(store.settings.terminalApp == .warp && store.settings.pollSeconds == 5)
     }
 
     // A file from a newer app has fields that this app does not know. Each save keeps them.
@@ -526,7 +525,7 @@ struct SettingsStoreTests {
         let file = dir.appending(path: "settings.json")
         let future: JSONValue = ["list": [1, 2], "on": true]
         let stored: JSONValue = [
-            "version": 1, "labels": "space", "theme": "light", "future": future,
+            "version": 1, "terminalApp": "warp", "theme": "light", "future": future,
         ]
         try JSONFile.write(try JSONFile.encode(stored), to: file)
         let store = await openStore(file)
@@ -536,7 +535,7 @@ struct SettingsStoreTests {
         #expect(field(saved, "theme") == "light")
         #expect(field(saved, "future") == future)
         #expect(
-            field(saved, "labels") == "space" && field(saved, "pollSeconds") == 5
+            field(saved, "terminalApp") == "warp" && field(saved, "pollSeconds") == 5
                 && field(saved, "rowFlash") == false)
         let decoded = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: file))
         #expect(decoded == store.settings)
@@ -544,7 +543,8 @@ struct SettingsStoreTests {
 
     // A settings.json in the form that the Electron app writes (JSON.stringify with an indent of
     // 2), with a value that is not the default in each field. Each value loads, and a save
-    // keeps each field as it is, also the raw keys and the raw daily update.
+    // keeps each field as it is, also the raw keys, the raw daily update and labels, a setting
+    // Bifrost no longer has.
     @Test func anElectronFileLoadsEachValueAndASaveKeepsEachField() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -555,7 +555,6 @@ struct SettingsStoreTests {
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
         #expect(log.values.isEmpty)
-        #expect(store.settings.unknown.values.isEmpty)
         #expect(
             store.settings
                 == with {
@@ -566,7 +565,6 @@ struct SettingsStoreTests {
                     $0.escalationMinutes = 0
                     $0.interfaceScale = 120
                     $0.keys = ["open:mod": "Mod+K", "stop:mod": .null]
-                    $0.labels = .space
                     $0.notifications = false
                     $0.panelTransparency = 30
                     $0.pollSeconds = 5
@@ -589,6 +587,7 @@ struct SettingsStoreTests {
                     $0.startAtLogin = true
                     $0.terminalApp = .ghostty
                     $0.terminalFont = TerminalFont(family: "Menlo", size: 14)
+                    $0.unknown = UnknownFields(["labels": "space"])
                 })
         try await store.edit { $0.pollSeconds = 10 }
         var fields = try #require(tree.fields, "the file is an object")
@@ -633,7 +632,7 @@ struct SettingsStoreTests {
         defer { folder.remove() }
         let dir = folder.url
         let file = dir.appending(path: "settings.json")
-        let stored = #"{"keys":{"open:mod":1e400},"labels":"space","version":1}"#
+        let stored = #"{"keys":{"open:mod":1e400},"terminalApp":"warp","version":1}"#
         try write(stored, file)
         let gate = WriteGate()
         defer { gate.openAll() }
@@ -667,10 +666,10 @@ struct SettingsStoreTests {
         defer { folder.remove() }
         let dir = folder.url
         let file = dir.appending(path: "settings.json")
-        try write(#"{"labels":"space","pollSeconds":1e400,"version":1}"#, file)
+        try write(#"{"terminalApp":"warp","pollSeconds":1e400,"version":1}"#, file)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(store.settings == space)
+        #expect(store.settings == warp)
         #expect(log.values == [.defaulted(file: path(file), keys: ["pollSeconds"])])
         try await store.edit { $0.pollSeconds = 5 }
         #expect(try names(dir) == ["settings.json"])
@@ -688,7 +687,7 @@ struct SettingsStoreTests {
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
         let store = await openStore(file, log)
-        #expect(try await store.edit { $0.labels = .space } == space)
+        #expect(try await store.edit { $0.terminalApp = .warp } == warp)
         let error = FileError.system(.copy(to: path(copy)), path: path(file), code: EISDIR)
         #expect(
             log.values == [
@@ -718,11 +717,11 @@ struct SettingsStoreTests {
         let dir = folder.url
         let file = dir.appending(path: "settings.json")
         // A lone surrogate escape in a raw value. JSONDecoder refuses it.
-        let stored = #"{"keys":{"open:mod":"\ud800"},"labels":"space","version":1}"#
+        let stored = #"{"keys":{"open:mod":"\ud800"},"terminalApp":"warp","version":1}"#
         try write(stored, file)
         let copy = dir.appending(path: "settings.json.unreadable")
         try write("old", copy)
-        try await openStore(file).edit { $0.labels = .space }
+        try await openStore(file).edit { $0.terminalApp = .warp }
         #expect(try text(copy) == stored)
         #expect(try names(dir) == ["settings.json", "settings.json.unreadable"])
     }
@@ -734,7 +733,7 @@ struct SettingsStoreTests {
         let dir = folder.url
         let file = dir.appending(path: "settings.json")
         let stored: JSONValue = [
-            "labels": "space", "pollSeconds": 0, "slashCommands": ["/review", "/two\nlines"],
+            "terminalApp": "warp", "pollSeconds": 0, "slashCommands": ["/review", "/two\nlines"],
             "terminalFont": ["family": "Menlo", "size": 200], "theme": "light", "version": 1,
         ]
         try JSONFile.write(try JSONFile.encode(stored), to: file)
@@ -743,7 +742,7 @@ struct SettingsStoreTests {
         let keys = ["pollSeconds", "slashCommands", "terminalFont"]
         #expect(log.values == [.defaulted(file: path(file), keys: keys)])
         // A good file logs nothing.
-        let good: JSONValue = ["labels": "space", "version": 1]
+        let good: JSONValue = ["terminalApp": "warp", "version": 1]
         try JSONFile.write(try JSONFile.encode(good), to: file)
         let quiet = Recorder<StoreEvent>()
         _ = await openStore(file, quiet)

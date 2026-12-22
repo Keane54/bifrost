@@ -37,7 +37,7 @@ struct SettingsErrorTextTests {
         try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false)
         let log = Recorder<StoreEvent>()
         let store = await SettingsStore.open(file: file, log: log)
-        _ = try await store.edit { $0.labels = .space }
+        _ = try await store.edit { $0.rowFlash = false }
         let text = FileError.system(.copy(to: path(backup)), path: path(file), code: EISDIR)
         #expect(text.message == "Cannot copy \(path(file)) to \(path(backup)): Is a directory.")
         #expect(
@@ -60,7 +60,7 @@ struct SettingsErrorTextTests {
         #expect(chmod(path(dir), 0o500) == 0)
         let store = await SettingsStore.open(file: file, log: Recorder<StoreEvent>())
         let error = await #expect(throws: SettingsError.self) {
-            try await store.edit { $0.labels = .space }
+            try await store.edit { $0.rowFlash = false }
         }
         #expect(error == .notSaved(.system(.save, path: path(file), code: EACCES)))
         #expect(error?.message == "Cannot save \(path(file)): Permission denied.")

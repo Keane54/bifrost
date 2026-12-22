@@ -8,12 +8,12 @@ import Testing
 @testable import BifrostSessions
 
 private func context(
-    labels: LabelSet = .plain, running: Bool = false, slashFavourites: [String] = ["/compact"]
+    running: Bool = false, slashFavourites: [String] = ["/compact"]
 ) -> ActionContext {
     ActionContext(
         chatOpen: true, folderShared: false,
         apps: [ProjectApp(id: .finder, label: "Finder"), ProjectApp(id: .warp, label: "Warp")],
-        labels: labels, running: running, slashFavourites: slashFavourites, slashRecent: [])
+        running: running, slashFavourites: slashFavourites, slashRecent: [])
 }
 
 private let infoId: SessionID = "0f8fad5b-d9cb-469f-a165-70867728950e"
@@ -112,7 +112,7 @@ struct RunPlanTests {
         #expect(
             plan(.stop, working)
                 == .call(
-                    .stop, confirm: Confirm.text(.stop, working, .plain), after: .closeWindow))
+                    .stop, confirm: Confirm.text(.stop, working), after: .closeWindow))
         guard case .call(_, let confirm?, _) = plan(.stop, working) else {
             Issue.record("Stop of a working session has no confirmation.")
             return
@@ -124,7 +124,7 @@ struct RunPlanTests {
     // The runner opens the chat window with the loader before the call, and restarts the chat
     // after it, because an ended terminal attaches again only after a restart.
     @Test func takeControlAsksWithTheTerminalNameAndRestartsTheChat() {
-        let confirm = Confirm.text(.takeControl, external, .plain)
+        let confirm = Confirm.text(.takeControl, external)
         #expect(
             plan(.takeControl, external)
                 == .call(.takeControl, confirm: confirm, after: .restartChat))
@@ -133,16 +133,15 @@ struct RunPlanTests {
 
     // The runner makes the final text after the check of the worktree.
     @Test func deleteAsksAndClosesTheChatWindowAfter() {
-        let confirm = Confirm.text(.delete(.unchecked), owned, .plain)
+        let confirm = Confirm.text(.delete(.unchecked), owned)
         #expect(plan(.delete, owned) == .call(.remove, confirm: confirm, after: .closeChat))
         #expect(
             confirm?.body == "Delete fix-a? This removes the session from Claude Code and Bifrost.")
     }
 
-    @Test(arguments: LabelSet.allCases)
-    func takeControlAndDeleteAlwaysAsk(labels: LabelSet) {
+    @Test func takeControlAndDeleteAlwaysAsk() {
         for (id, row) in [(ActionID.takeControl, external), (.delete, parked), (.delete, owned)] {
-            guard case .call(_, let confirm, _) = plan(id, row, context(labels: labels)) else {
+            guard case .call(_, let confirm, _) = plan(id, row) else {
                 Issue.record("\(id) plans no call.")
                 continue
             }

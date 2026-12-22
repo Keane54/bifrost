@@ -32,7 +32,7 @@ struct KeysSectionTests {
                 "Single keys (not in a chat window or a text box)", "Hold a key and click a row",
                 "Hold to dictate in a chat window",
             ])
-        #expect(await shownLabels(section) == KeySlot.all.map { $0.label(.plain) })
+        #expect(await shownLabels(section) == KeySlot.all.map { $0.label })
         let rows = section.groups.flatMap(\.rows)
         #expect(rows.first.map { KeysSection.keyText($0.binding) } == "⌘ N")
         #expect(rows.last?.label == "Dictation key")
@@ -83,8 +83,7 @@ struct KeysSectionTests {
         #expect(s.model.error(of: KeysSection.row) == nil)
     }
 
-    // A conflict names the action of the other slot, in the label set of the user. Nothing
-    // saves.
+    // A conflict names the action of the other slot. Nothing saves.
     @Test func aConflictShowsTheNameOfTheOtherAction() async throws {
         let p = try await SettingsParts()
         let section = KeysSection(model: p.model, hit: nil)
@@ -95,9 +94,6 @@ struct KeysSectionTests {
             p.model.recording
                 == SettingsModel.Recording(
                     slot: open, refusal: "New session already uses this key."))
-        #expect(await p.model.save(.general(.labels)) { $0.labels = .space }.value)
-        #expect(section.record(commandKey("N"), for: open) == nil)
-        #expect(p.model.recording?.refusal == "Launch already uses this key.")
         #expect(p.store.settings.keys == nil)
         // A new recording starts with no reason.
         section.startRecording(keySlot("copy-id:mod"))
@@ -304,7 +300,7 @@ struct KeysSectionTests {
             // Each search of the model runs on the main actor. Each slot first lets the other
             // jobs of the main actor run, so the loop holds the main actor for one slot at a time.
             await Task.yield()
-            p.model.query = slot.label(.plain)
+            p.model.query = slot.label
             #expect(Self.keysHit(p.model)?.rows.contains(slot.text) == true, "\(slot)")
             guard let chord = KeyMap.defaults[slot].chord else { continue }
             p.model.query = chord.shown

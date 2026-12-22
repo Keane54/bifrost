@@ -121,8 +121,8 @@ struct ChoiceEdgeTests {
     @Test(
         "a stored choice that the type holds stays",
         arguments: [
-            ("labels", "plain"), ("labels", "space"), ("reviewsRequestModel", ""),
-            ("reviewsRequestModel", "opus"), ("reviewsRequestModel", "sonnet"),
+            ("reviewsRequestModel", ""), ("reviewsRequestModel", "opus"),
+            ("reviewsRequestModel", "sonnet"),
             ("reviewsReviewModel", "haiku"), ("terminalApp", "warp"), ("terminalApp", "ghostty"),
             ("terminalApp", "iterm2"), ("terminalApp", "terminal"), ("projectApp", "finder"),
             ("projectApp", "vscode"), ("projectApp", "zed"), ("projectApp", "warp"),
@@ -140,9 +140,7 @@ struct ChoiceEdgeTests {
     @Test(
         "a stored choice outside the values gives the default",
         arguments: [
-            ("labels", JSONValue.string("fancy")), ("labels", "Plain"), ("labels", ""),
-            ("labels", 7), ("labels", .null), ("labels", .bool(true)),
-            ("reviewsRequestModel", "fable"), ("reviewsRequestModel", "gpt"),
+            ("reviewsRequestModel", JSONValue.string("fable")), ("reviewsRequestModel", "gpt"),
             ("reviewsRequestModel", "Opus"), ("reviewsRequestModel", " opus"),
             ("reviewsReviewModel", "fable"), ("reviewsReviewModel", .null),
             ("reviewsReviewModel", 1),
