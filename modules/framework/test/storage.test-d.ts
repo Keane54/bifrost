@@ -73,8 +73,8 @@ test('aSaveSaysWhetherBifrostTookIt', async () => {
   expectTypeOf(all).toEqualTypeOf<boolean[]>()
 })
 
-// In 1.7.0 a save gave a Promise<void>, so a module's own functions can be declared to give one, and
-// a save still fits wherever 1.7.0's did.
+// In 1.7.0 a save gave a Promise<void>, so a module's own functions can be declared to give one,
+// and a save still fits wherever 1.7.0's did.
 test('aSaveFitsWhereAPromiseOfNothingIsWanted', () => {
   const stored: [string, (value: string) => Promise<void>, unknown] = useStorage('note', '')
   const [note, save] = useStorage<string>('note', '')
@@ -84,7 +84,7 @@ test('aSaveFitsWhereAPromiseOfNothingIsWanted', () => {
   async function returnedFromAsync(): Promise<void> {
     return save('')
   }
-  const either = (): Promise<void> => (note === '' ? Promise.resolve() : save(''))
+  const either = (): Promise<void> => (note ? save('') : Promise.resolve())
   const chained = (): Promise<void> => save('a').then(() => save('b'))
   const props: {
     readonly onSave: (value: string) => Promise<void>
