@@ -52,10 +52,12 @@ private struct HeimdallFile: ModuleStoreFile {
     var stamped: Set<String> = []
     // Only set by the decode: the entries it dropped, for the log, the version of a file a later
     // app wrote (a number above 1), which the store copies before the first save over it, and
-    // whether jobsInAll was there but couldn't be read, which the store reads as the cap reached.
+    // whether jobsInAll, or the count of any record, was there but couldn't be read, which the
+    // store reads as the cap reached and writes down as that straight away.
     var dropped: [String] = []
     var laterVersion: Double?
     var countUnread = false
+    var recordCountUnread = false
 
     init(
         records: [String: ModuleRecord] = [:], asRead: [String: ReadRecord] = [:],
@@ -74,14 +76,19 @@ private struct HeimdallFile: ModuleStoreFile {
 }
 
 // A record as the file gave it: the record, or nil when it doesn't decode, and its JSON, or nil
-// when a value in it has no JSON form.
+// when a value in it has no JSON form. A count of its jobs that can't be read is the one thing
+// that's already put right in the JSON, as the record would read as full again on every day it's
+// still there.
 private struct ReadRecord: Decodable, Sendable {
     let record: ModuleRecord?
     let raw: JSONValue?
+    let countUnread: Bool
 
     init(from decoder: any Decoder) throws {
         record = try? ModuleRecord(from: decoder)
-        raw = try? JSONValue(from: decoder)
+        countUnread = record != nil && ModuleRecord.hasUnreadableCount(decoder)
+        let read = try? JSONValue(from: decoder)
+        raw = countUnread ? read.flatMap { [record] in record?.countWritten(into: $0) } : read
     }
 }
 
@@ -115,6 +122,7 @@ extension HeimdallFile {
                     if let record = entry.record, ModuleManifest.isValidID(id) {
                         records[id] = record
                         asRead[id] = entry
+                        if entry.countUnread { recordCountUnread = true }
                     } else {
                         dropped.append("modules.\(ModuleManifest.printableID(id))")
                         if ModuleManifest.isValidID(id) { unread[id] = entry.raw }
@@ -300,15 +308,19 @@ package final class HeimdallStore {
     // dev-modules.json: a missing file opens empty, a bad entry goes on its own and is logged, a
     // file that doesn't parse is copied to <file>.unreadable and one of a later version to
     // heimdall.v<version>.backup.json, each before the first save over it. The retries of a save
-    // that failed wait on the clock. A test gives its own log, and the steps of the safe write.
+    // that failed wait on the clock. A job count that couldn't be read is saved at once as the cap
+    // reached today, as no job can start to save it, so it only holds jobs back for that day. A
+    // test gives its own log, and the steps of the safe write.
     package static func open(
         folder: URL, clock: any Clock<Duration> = ContinuousClock(),
         log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
     ) async -> HeimdallStore {
         let stamps = GrantStamps(support: folder)
         let opened = await openFile(file(in: folder), stamps: stamps, log: log, steps: steps)
-        return HeimdallStore(
+        let store = HeimdallStore(
             opened.value, saver: opened.saver, stamps: stamps, clock: clock, log: log)
+        if opened.value.countUnread || opened.value.recordCountUnread { _ = store.save() }
+        return store
     }
 
     // The module's record, or an empty one (nothing allowed, no choices, no jobs) for a module

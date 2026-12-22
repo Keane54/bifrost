@@ -220,6 +220,20 @@ extension ModuleRecord {
             ? range.upperBound : range.lowerBound
     }
 
+    // True when the record holds a count or a day for it that can't be read.
+    static func hasUnreadableCount(_ decoder: any Decoder) -> Bool {
+        guard let container = try? decoder.container(keyedBy: CodingKeys.self) else { return false }
+        return count(in: container) == nil
+    }
+
+    // The JSON of a record with this one's count in it, and everything else as it was.
+    func countWritten(into json: JSONValue) -> JSONValue {
+        guard case .object(var fields) = json else { return json }
+        fields[CodingKeys.jobDay.rawValue] = jobDay.map(JSONValue.string) ?? .null
+        fields[CodingKeys.jobsToday.rawValue] = .int(jobsToday)
+        return .object(fields)
+    }
+
     // The day and its count, or nil when either can't be read.
     private static func count(in container: KeyedDecodingContainer<CodingKeys>)
         -> (day: String?, count: Int)?

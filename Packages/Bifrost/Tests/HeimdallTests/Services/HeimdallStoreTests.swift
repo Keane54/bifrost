@@ -98,7 +98,8 @@ struct HeimdallStoreTests {
     // use takes the strict end: a cap over the range is the top of it and one under it or of the
     // wrong type the bottom, a count or its day that can't be read is a cap that's reached, and
     // channels or hosts that can't be read are none. The record goes back as it came until
-    // something in it changes.
+    // something in it changes, apart from a count that can't be read, which goes out as the cap
+    // reached today.
     @Test func aFieldThatCantBeReadTakesTheStrictEnd() async throws {
         let range = CallLimits.standard.dailyCapRange
         let (top, bottom) = (range.upperBound, range.lowerBound)
@@ -149,13 +150,48 @@ struct HeimdallStoreTests {
             #expect(reads(record), "\(text): \(record)")
         }
         await ended(store.addDiscussSession("session"))
-        for (id, text) in records {
-            #expect(
-                try StoreText.record(id, in: folder.url) == StoreText.json(text), "\(text)")
+        for (index, (text, _)) in cases.enumerated() {
+            let id = "case-\(index)"
+            var expected = try StoreText.json(try #require(records[id]))
+            if text.contains("jobsToday") {
+                expected = expected.setting(["jobDay"], to: .string(JobsService.today()))
+                    .setting(["jobsToday"], to: .int(JobsInAll.most))
+            }
+            #expect(try StoreText.record(id, in: folder.url) == expected, "\(text)")
         }
         await ended(store.update("case-0") { $0.grants.set(.notify, on: false) })
         let saved = try StoreText.record("case-0", in: folder.url)
         #expect(saved?.object?["dailyCap"] == .int(top))
+    }
+
+    // A count that can't be read holds the jobs back for the day it's found and no longer, so the
+    // open writes it down as the cap reached that day, with nothing else having to change first.
+    // The rest of the record goes back as it came, and a launch later that day still has none.
+    @Test func aCountThatCantBeReadOnlyHoldsForTheDay() async throws {
+        let today = JobsService.today()
+        let bad = [
+            #""jobDay":"\#(today)","jobsToday":-1"#, #""jobDay":"yesterday","jobsToday":3"#,
+            #""jobDay":"2026-12-01","jobsToday":"3""#, #""jobDay":7"#,
+        ]
+        for count in bad {
+            let folder = try TemporaryFolder()
+            defer { folder.remove() }
+            let grants = #""grants":{"allowed":["llm-jobs"],"removed":[]}"#
+            let text = "{\(grants),\"dailyCap\":800,\"later\":[1],\(count)}"
+            let fine = #"{"grants":{"allowed":[],"removed":[]},"dailyCap":800,"jobsToday":2}"#
+            try StoreText.writeGrants(["demo": text, "fine": fine], in: folder.url)
+            let store = await openStore(folder)
+            #expect(store.record("demo").usedToday(today) == JobsInAll.most, "\(count)")
+            await store.retryNow()
+            let written = try StoreText.json(text)
+                .setting(["jobDay"], to: .string(today))
+                .setting(["jobsToday"], to: .int(JobsInAll.most))
+            #expect(try StoreText.record("demo", in: folder.url) == written, "\(count)")
+            #expect(try StoreText.record("fine", in: folder.url) == StoreText.json(fine))
+            let next = await openStore(folder).record("demo")
+            #expect(next.usedToday(today) == JobsInAll.most, "\(count)")
+            #expect(next.usedToday("2999-01-01") == 0 && next.grants.allowed == [.jobs])
+        }
     }
 
     // A record of the wrong shape, with grants it can't read or under an id Load wouldn't take goes
@@ -315,6 +351,7 @@ struct HeimdallStoreTests {
             #expect(store.jobsInAll == full, "\(cap) \(count)")
             #expect(store.records == ["good": ModuleRecord(jobsToday: 2)])
             let path = file.path(percentEncoded: false)
+            await store.retryNow()
             #expect(log.values == [.defaulted(file: path, keys: ["dailyCapInAll", "jobsInAll"])])
         }
         for (cap, count) in [(1, 0), (1_000, 7), (200, 1_000_000)] {
@@ -331,8 +368,8 @@ struct HeimdallStoreTests {
 
     // A count for all modules that can't be read, one out of range or with a day that isn't a
     // yyyy-MM-dd date, reads as the cap reached today rather than as no jobs, so a bad file holds
-    // every module's jobs back for the day instead of starting the count again, and the next
-    // launch reads the same from what the first save wrote (final review M3).
+    // every module's jobs back for the day instead of starting the count again. The open writes
+    // that down, so the next launch reads the same that day and nothing used the day after.
     @Test func aCountInAllThatCantBeReadIsTheCapReachedToday() async throws {
         let today = JobsService.today()
         let bad = [
@@ -349,8 +386,14 @@ struct HeimdallStoreTests {
             try writeStore(support, #"{"jobsInAll":\#(counted),"version":1}"#)
             let store = await openStore(support)
             #expect(store.usedInAll(on: today) > most, "\(counted)")
-            await ended(store.setDailyCapInAll(nil))
-            #expect(await openStore(support).usedInAll(on: today) > most, "\(counted)")
+            await store.retryNow()
+            let written = try StoreText.read(StoreText.grants, in: support.url)
+            #expect(
+                written.object?["jobsInAll"]
+                    == ["count": .int(JobsInAll.most), "day": .string(today)], "\(counted)")
+            let next = await openStore(support)
+            #expect(next.usedInAll(on: today) > most, "\(counted)")
+            await next.retryNow()
         }
     }
 
