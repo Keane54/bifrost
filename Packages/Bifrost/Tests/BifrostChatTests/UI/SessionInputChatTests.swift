@@ -80,16 +80,33 @@ private final class ReplyRecord: TerminalDelegate {
     }
 }
 
-// The chats of a ChatFixture with a session input on its PTY manager, as the shell wires them.
+// The chats of a ChatFixture with a session input on its PTY manager, as the shell wires them. The
+// input gets a clock that only the test moves. On the real one, a main thread that's busy with
+// other tests can use up the 15 s an attach has to get ready before the input reads its output.
 @MainActor
-private func withInput(_ chat: ChatFixture) -> SessionInput {
+private func withInput(_ chat: ChatFixture, clock: ManualClock) -> SessionInput {
     let input = SessionInput(
         ptys: chat.ptys, sizes: SessionSizeReader(inspector: chat.sizes),
         rows: { [weak chat] in chat?.rows ?? [] },
-        makeTerminal: { HiddenTerminalModel(size: $0) }, clock: ContinuousClock())
+        makeTerminal: { HiddenTerminalModel(size: $0) }, clock: clock)
     chat.chats.attach(ptys: chat.ptys, input: input)
     return input
 }
+
+// Wait until the input sleeps for exactly this time, then move its clock past it.
+@MainActor
+private func pass(
+    _ time: Duration, on clock: ManualClock, sourceLocation: SourceLocation = #_sourceLocation
+) async {
+    let end = clock.now.advanced(by: time)
+    await waitUntil(sourceLocation: sourceLocation) { clock.nextDeadline == end }
+    clock.advance(by: time)
+}
+
+// The time from the first output of an attach to the Esc of an Interrupt, and from that Esc to the
+// close of a hidden attach.
+private let escDelay = Duration.milliseconds(300)
+private let closeDelay = Duration.seconds(1)
 
 // The reason of a refused Interrupt of the fake session, or nil.
 @MainActor
@@ -113,6 +130,27 @@ private func sendReason(_ input: SessionInput, _ text: String) async -> String? 
     }
 }
 
+// A send or an Interrupt that runs beside the test, which moves its clock. A defect can leave it
+// asleep on that clock, so the wait for its end has the limit of every other wait.
+@MainActor
+private final class Running {
+    private var reason: String?
+    private var ended = false
+
+    init(_ work: @escaping @MainActor () async -> String?) {
+        Task {
+            reason = await work()
+            ended = true
+        }
+    }
+
+    // Wait for the end, then give the reason of a refusal, or nil.
+    func refusal(sourceLocation: SourceLocation = #_sourceLocation) async -> String? {
+        await waitUntil(sourceLocation: sourceLocation) { self.ended }
+        return reason
+    }
+}
+
 // The reason of the agent view (InputRefusal.agentView of the session input).
 @MainActor
 private let agentViewReason =
@@ -126,10 +164,13 @@ struct SessionInputChatTests {
     // the chat told the session input its attach. No hidden attach opens.
     @Test func anInterruptOfAChatSessionGoesThroughTheAttachOfTheChat() async throws {
         let chat = try ChatFixture()
-        let input = withInput(chat)
+        let clock = ManualClock()
+        let input = withInput(chat, clock: clock)
         chat.open()
         try #require(await chat.waitForAttach())
-        #expect(await interruptReason(input) == nil)
+        let interrupting = Running { await interruptReason(input) }
+        await pass(escDelay, on: clock)
+        #expect(await interrupting.refusal() == nil)
         await waitUntil { chat.input().contains(0x1b) }
         #expect(chat.input().filter { $0 == 0x1b }.count == 1)
         #expect(chat.spawner.log.pids.count == 1)
@@ -144,12 +185,18 @@ struct SessionInputChatTests {
         let chat = try ChatFixture(size: size) { home in
             [FakeSession.row(folder: home, pid: 4242)]
         }
-        let input = withInput(chat)
-        let interrupting = Task { await interruptReason(input) }
+        let clock = ManualClock()
+        let input = withInput(chat, clock: clock)
+        let interrupting = Running { await interruptReason(input) }
         await waitUntil { chat.spawner.log.pids.count == 1 }
         let hidden = try #require(chat.spawner.log.pids.first)
         chat.open()
-        let reason = await interrupting.value
+        await pass(escDelay, on: clock)
+        await waitUntil { chat.input().contains(0x1b) }
+        // The Esc is there and the hidden attach is still open, so the chat has no attach yet.
+        #expect(chat.spawner.log.events == [.spawn(size)])
+        await pass(closeDelay, on: clock)
+        let reason = await interrupting.refusal()
         #expect(reason == nil, "The Interrupt was refused: \(reason ?? "")")
         try #require(await chat.waitForAttach())
         let events = Array(chat.spawner.log.events.prefix(3))
@@ -172,16 +219,18 @@ struct SessionInputChatTests {
         let chat = try ChatFixture(size: size) { home in
             [FakeSession.row(folder: home, pid: 4242)]
         }
-        let input = withInput(chat)
+        let clock = ManualClock()
+        let input = withInput(chat, clock: clock)
         let gate = TestGate()
         defer { gate.openAll() }
         chat.spawner.holdNext(gate)
         chat.open()
         await gate.waitUntilHolding()
-        let interrupting = Task { await interruptReason(input) }
+        let interrupting = Running { await interruptReason(input) }
         gate.open()
-        #expect(await interrupting.value == nil)
         try #require(await chat.waitForAttach())
+        await pass(escDelay, on: clock)
+        #expect(await interrupting.refusal() == nil)
         #expect(chat.spawner.log.opens.count == 1)
         await waitUntil { chat.input().contains(0x1b) }
         #expect(chat.input().filter { $0 == 0x1b }.count == 1)
@@ -196,7 +245,8 @@ struct SessionInputChatTests {
         let chat = try ChatFixture(size: size) { home in
             [FakeSession.row(folder: home, pid: 4242)]
         }
-        let input = withInput(chat)
+        let clock = ManualClock()
+        let input = withInput(chat, clock: clock)
         let gate = TestGate()
         defer { gate.openAll() }
         chat.spawner.holdNext(gate)
@@ -205,31 +255,35 @@ struct SessionInputChatTests {
         chat.chats.sync(layout: WindowLayout(bounds: LayoutSize(w: 1200, h: 800)), loaded: true)
         gate.open()
         await waitUntil { chat.spawner.log.signals.count == 1 }
-        var reason: String?? = .none
-        Task { reason = .some(await interruptReason(input)) }
-        await waitUntil { reason != nil }
-        #expect(reason == .some(nil))
+        let interrupting = Running { await interruptReason(input) }
+        await pass(escDelay, on: clock)
+        await waitUntil { chat.input().contains(0x1b) }
+        await pass(closeDelay, on: clock)
+        #expect(await interrupting.refusal() == nil)
         // The spawn of the chat, then the hidden attach at the session size.
         #expect(chat.spawner.log.opens.count == 2)
         #expect(chat.spawner.log.opens.last == size)
-        await waitUntil { chat.input().contains(0x1b) }
         await chat.close()
     }
 
     // A left arrow key in a chat can open the agent view, so a send to the chat waits 2 s after
     // it. The paste then comes after the key.
-    @Test(.tags(.timing)) func aSendToAChatWaitsAfterALeftArrowKey() async throws {
+    @Test func aSendToAChatWaitsAfterALeftArrowKey() async throws {
         let chat = try ChatFixture()
-        let input = withInput(chat)
+        let clock = ManualClock()
+        let input = withInput(chat, clock: clock)
         chat.open()
         try #require(await chat.waitForAttach())
         let terminal = try chat.terminal()
         #expect(chat.window.makeFirstResponder(terminal.view))
         chat.key("ArrowLeft")
-        let keyAt = ContinuousClock.now
         await waitUntil { SessionInput.hasLeftKey(chat.input()) }
-        #expect(await sendReason(input, "hi") == nil)
-        #expect(ContinuousClock.now - keyAt >= .milliseconds(2000))
+        let sending = Running { await sendReason(input, "hi") }
+        // The output is quiet after 1.5 s, and the send still sleeps to the end of the 2 s.
+        await pass(.milliseconds(1500), on: clock)
+        await pass(.milliseconds(500), on: clock)
+        await pass(InputPlan.pasteCRDelay, on: clock)
+        #expect(await sending.refusal() == nil)
         let paste = bytes("\u{1b}[200~hi\u{1b}[201~\r")
         await waitUntil { contains(chat.input(), paste) }
         await chat.close()
@@ -239,7 +293,8 @@ struct SessionInputChatTests {
     // to the chat with the reason of the agent view.
     @Test func aSendToAChatThatShowsTheAgentViewIsRefused() async throws {
         let chat = try ChatFixture()
-        let input = withInput(chat)
+        let clock = ManualClock()
+        let input = withInput(chat, clock: clock)
         try chat.writeScreen(
             "\u{1b}[2J\u{1b}[H0 awaiting input · 0 working · 6 completed\r\n\r\n  session one\r\n"
                 + "enter to return · space to reply · hold space to speak · ? for shortcuts\r\n")

@@ -54,7 +54,9 @@ private final class Fixture {
     let reporter: HealthReporter
     let monitor: PerformanceMonitor
 
-    init(watch: MainThreadWatch = MainThreadWatch()) throws {
+    // The watch gets a run loop that never runs, as on a busy Mac the real main thread can be slow
+    // enough to change the level that a test checks.
+    init(watch: MainThreadWatch? = nil) throws {
         temp = try TemporaryFolder()
         let (reporter, events) = HealthReporter.make()
         self.reporter = reporter
@@ -66,7 +68,7 @@ private final class Fixture {
                 pressure: { nil }, swap: { nil }, cpuTicks: { nil }, thermal: { .nominal },
                 battery: { nil }),
             network: nil, disk: DiskState(home: temp.url, clones: nil), github: nil,
-            mainThread: watch)
+            mainThread: watch ?? MainThreadWatch(runLoop: idleRunLoop()))
         monitor = PerformanceMonitor(
             events: events, samplers: samplers, log: HealthLog(folder: temp.url), clock: clock,
             now: { start })

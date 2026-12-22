@@ -176,12 +176,13 @@ out, so a `null` the call doesn't take is `bad-input`, on both sides.
 
 The router checks the one arg with a `target` against what the user chose, so the checker won't let
 a call forget it. Where any permission of the spec has a target with a `format`, an arg of that
-format has to say `"target": "<that permission>"`, or the one its call needs when that targets the
-format too, and it can't be `optional`, as nothing would check a call that leaves it out. That goes
-for a call that needs no permission, or one with no target, as much as any other. An arg that only
-holds the format somewhere inside, in a list, a `nullable`, a map's key or a type's field, can't
-have a target, so take the value as an arg of its own. A permission some call needs can't have a
-target without a `format` either. If an arg really is safe without the check, such as a second
+format has to say `"target": "<that permission>"`, and it can't be `optional`, as nothing would
+check a call that leaves it out. The call has to need that same permission too, as the router keeps
+the user's choices when they turn a permission off, and only a call that needs it then stops. That
+goes for a call that needs no permission, or one with no target, as much as any other. An arg that
+only holds the format somewhere inside, in a list, a `nullable`, a map's key or a type's field,
+can't have a target, so take the value as an arg of its own. A permission some call needs can't have
+a target without a `format` either. If an arg really is safe without the check, such as a second
 channel in one call whose service checks it itself, say so and say why:
 
 ```json
@@ -194,10 +195,10 @@ the run lists it under "Needs review", and changing its words later takes a revi
 its own. The line names the permission it skips, and says so when the call doesn't need that
 permission either. It's only for an arg that never had a target: one that already had one keeps it
 (see "What earns a revision"). The checker goes by the format's name, and won't take a second format
-in the spec with the same pattern. It still can't tell when a call takes a channel as plain text, in
-a `json` value or in a format whose pattern is written another way, which is why an id a user
-chooses always gets the one format, and `SlackService` checks the channel again whatever the router
-did.
+with the same pattern, in that spec or any other. It still can't tell when a call takes a channel as
+plain text, in a `json` value or in a format whose pattern is written another way, which is why an
+id a user chooses always gets the one format, and `SlackService` checks the channel again whatever
+the router did.
 
 A pattern is a run of ASCII characters and classes of ASCII ranges, each with an optional count,
 `{n}`, `{n,m}` or the name of a range limit, as in `"[a-z0-9._-]{storageKey}"`. Nothing else is
