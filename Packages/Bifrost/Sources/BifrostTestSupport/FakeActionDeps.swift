@@ -119,6 +119,15 @@ package final class FakeActionDeps {
         await waitUntil { lists.activeCalls > before }
     }
 
+    // From now on, claude stop takes every session off the active list, as the real list does once
+    // the process has gone.
+    package func stopEmptiesTheList() {
+        calls.answerClaude { [lists] arguments in
+            if arguments.first == "stop" { lists.active = [] }
+            return ExecResult(.exited(0))
+        }
+    }
+
     // Give the registry this active list, and wait until the rows meet the condition. With no
     // condition, the wait ends when the read started: a job that waits for a row then gives the
     // end.

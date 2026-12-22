@@ -152,9 +152,11 @@ struct RepoFixture {
 
     // A git command of the set-up, with plain git, as the user would run it.
     func setup(_ args: [String], in dir: String) async throws {
+        // A commit leaves git's own maintenance running in the folder for a moment, and a copy that
+        // a program stands in doesn't move (StandingPrograms).
         let identity = [
             "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c",
-            "init.defaultBranch=main",
+            "init.defaultBranch=main", "-c", "maintenance.auto=false",
         ]
         let result = await ProcessRunner().run(
             Command(

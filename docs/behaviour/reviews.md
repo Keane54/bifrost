@@ -1819,8 +1819,8 @@ the PR out, so a restart doesn't begin the count again:
 | GitHub says | The session and the copy | The cards and held changes |
 | --- | --- | --- |
 | Merged | Go at once, unless the copy has work that's nowhere else | Go at once |
-| Closed, or not found | Go after 24 hours, if the copy is clean | Stay for 30 days, or until the PR is back or merged |
-| Open, but the search leaves it out | Go after 24 hours, if the copy is clean | The same 30 days |
+| Closed, or not found | Go after 24 hours, unless the copy has work | Stay for 30 days, or until the PR is back or merged |
+| Open, but the search leaves it out | Go after 24 hours, unless the copy has work | The same 30 days |
 
 The cards are the proposals, the questions and the marks of a failed round, a conflict attempt and
 CI, so a PR that's reopened looks as it did and starts nothing twice. "Not found" is no proof that a
@@ -1828,31 +1828,39 @@ PR has gone: GitHub gives the same answer for a private repository that the sign
 can't see. Once only the cards are left, Bifrost reads the state once a day. A poll that lists the
 PR again ends all of this. The items Bifrost already handled always stay.
 
-A copy is clean when git shows no change that no round made, no commit of yours that GitHub lacks,
-and no outbox. A fix that Bifrost pushed isn't yours, also after a rebase, or when GitHub signed a
-commit of its own for it. One that isn't clean stays, with its session, and the Event log says so
-once, with where it is and the first three files: "Reviews: owner/repo#7 was merged. Bifrost kept
-its copy in <folder>, with 2 changes that aren't on GitHub: a.swift, b.swift." When there are no
-files to name, as with a commit, it reads "Bifrost kept its copy in <folder>, because it has changes
-that aren't on GitHub. Remove all clones deletes it." An open PR's line doesn't name the folder or
-the files.
+"Go" means that the copy moves to the Trash whole (see "Moving a copy away") and then the session is
+deleted. The copy itself decides whether it has work: any changed or new file, whoever made it, a
+commit of yours that GitHub lacks, a request of yours that hasn't been sent, or a copy git can't
+read. A fix that Bifrost pushed isn't yours, also after a rebase, or when GitHub signed a commit of
+its own for it. Files that only the row still names don't count, as they've gone from the copy.
 
-Bifrost looks at a kept copy again at each read, and the copy goes once it's clean. A merged PR has
-no row left to settle anything on, so there only the copy itself counts: files nobody committed, a
-commit of yours that GitHub lacks, or a copy git can't read. An own request whose files are gone
-doesn't keep it.
+A copy with work stays, with its session, and the Event log says so once, with where it is and the
+first three files: "Reviews: owner/repo#7 was merged. Bifrost kept its copy in <folder>, with 2
+changes that aren't on GitHub: a.swift, b.swift." With no files to name it gives the reason, such as
+"because it has a commit that isn't on GitHub". An open PR's line doesn't name the folder or the
+files. Bifrost looks at a kept copy again at each read, one copy after another, and it goes once
+there's nothing left in it.
 
-Nothing goes while a session is in use, whatever GitHub says, and Bifrost looks again at the next
-read. A merge or a close does stop the PR's running or queued round, with nothing more posted. A PR
-that's open or not found keeps its round. The session stops first, as the agent goes on writing
-until its process has gone, and if there's no proof of that within 15 seconds nothing is deleted.
-Whatever is in the copy then stays there, because a file you saved during the round looks the same
-as one of the agent's. A merged PR's copy stays with it, with the line above, and a PR that's
-reopened shows the files as changes that aren't on GitHub, for you to push or discard.
+Nothing goes while a session is in use, whatever GitHub says. Bifrost reads the list of sessions
+right before it stops one, and again when the copy has its new name and nobody can start a turn in
+it any more, so a message you type in between keeps the copy and the chat. Then the session has to
+stop, and without proof within 15 seconds that its process has gone, everything stays until the next
+read. A terminal that stands in the copy keeps it too.
 
-Each deletion gets one line in the Event log, with the proposals that went: "Reviews: owner/repo#7
-was merged, so Bifrost deleted its copy and 2 proposals." There's no line when there was neither a
-copy nor a proposal.
+A merge or a close stops the PR's running or queued round, with nothing more posted. A PR that's
+open or not found keeps its round. Whatever is in the copy stays there, because a file you saved
+during the round looks the same as one of the agent's. A PR that's reopened shows the files as
+changes that aren't on GitHub, for you to push or discard.
+
+Replies that a round never sent wait for Try again with their session, and go with the cards after
+30 days when the PR is closed. The input folder goes with the copy. Bifrost deletes its own files in
+there by name, and if there's anything else in it, such as a file you asked the session for, the
+folder stays and the line says where.
+
+Each move gets one line in the Event log, as nothing else tells you that something is in the Trash:
+"Reviews: owner/repo#7 was merged, so Bifrost moved its copy to the Trash as <name>, where git still
+works in it, and deleted 2 proposals." It ends with "It has files that git ignores: .env.local,
+node_modules/." when there are any. There's no line when there was neither a copy nor a proposal.
 
 No round or own request of the PR starts while its drop runs, and Remove all clones waits for the
 drop.

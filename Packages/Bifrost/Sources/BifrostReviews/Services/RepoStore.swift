@@ -874,6 +874,22 @@ package final class RepoStore {
         }
     }
 
+    // The input folder of a PR whose copy went. Bifrost's own files go by name, and the folder goes
+    // when nothing else is in it. The result is the folder when it stays.
+    package func clearInput(_ pr: PRKey) async -> String? {
+        let path = layout.inputFolder(pr.repo, number: pr.number).plainPath
+        let folders = folders
+        return await BlockingExecutor.run { () -> String? in
+            guard folders.isFolder(path) else { return nil }
+            for name in folders.names(in: path)
+            where RoundFiles.isOwn(name) && !folders.isFolder(path + "/" + name) {
+                try? folders.remove(path + "/" + name)
+            }
+            // rmdir refuses a folder with anything in it.
+            return rmdir(path) == 0 ? nil : path
+        }
+    }
+
     // Move the copy at the name to the Trash.
     private func takeToTrash(_ pr: PRKey, _ move: CopyMove, _ name: String)
         async throws(FileError) -> MovedCopy

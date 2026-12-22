@@ -139,6 +139,8 @@ package final class ReviewRounds {
     // not read the PR again for WorkRule.readRetry, or for WorkRule.keptRetry once only its cards
     // are left (dropIfClosed).
     var leftOutReads: [PRKey: Duration] = [:]
+    // The looks at the copies of the PRs that went away, one after another.
+    private let looks = SerialWork()
     // The PRs of the user that the last poll listed (clearLeftOut).
     private var listedMine: Set<PRKey> = []
     // The pair of the poll of each PR whose last automatic conflict round ended with no text, and
@@ -470,13 +472,21 @@ package final class ReviewRounds {
         }
         // A person works in the session: the next read looks again.
         if sessions.requestInUse(pr) { return }
-        if merged {
-            if await sessions.requestInUseNow(pr) { return }
+        // One PR after another, so many copies that stay don't all run git at the same time.
+        await looks.run { [weak self] in
+            await self?.dropAway(pr, lifecycle, since: since, kept: kept != nil)
+        }
+    }
+
+    private func dropAway(
+        _ pr: PRKey, _ lifecycle: PRLifecycle?, since: Date, kept: Bool
+    ) async {
+        if lifecycle == .merged {
             await dropMerged(pr)
             return
         }
         let away = now().timeIntervalSince(since)
-        if kept != nil {
+        if kept {
             if away >= Self.seconds(WorkRule.keptLimit) { await dropOldCards(pr, lifecycle) }
         } else if away >= Self.seconds(WorkRule.leftOutLimit) {
             await leftOutDrop(pr, lifecycle, since: since)
@@ -499,55 +509,105 @@ package final class ReviewRounds {
         return time
     }
 
-    // The PR of the user merged: its cards and held changes go, and so does its copy. A copy with
-    // work that's nowhere else stays until the work is gone: a change that no round made, a commit
-    // that GitHub lacks, or a copy that git can't read. The copy itself decides, as the files that
-    // the state still names (the row's, an own request's) can be gone from it by now.
+    // How the clean-up of the copy of a PR of the user ended.
+    private enum CopyEnd {
+        // It's in the Trash, or there was none. rest: what the Event log line says after that.
+        case gone(trash: String?, rest: String)
+        // It has work, or it couldn't go. why follows "kept its copy in <path>".
+        case stays(path: String, why: String, files: Bool)
+        // The session or a program needs it, or a stop has no proof: the next read looks again.
+        case later
+    }
+
+    // The clean-up of the copy and the session of a PR of the user. Nothing here is deleted before
+    // the copy is in the Trash (RepoStore.trashCopy). A copy with work stays with its session. The
+    // list of the sessions is read right before the stop, and again when nobody can start a turn
+    // in the copy any more, so a message that you type in between keeps both. away: false when
+    // the PR came back during the waits.
+    private func endCopy(_ pr: PRKey, while away: @MainActor () -> Bool) async -> CopyEnd {
+        await repos.finishMove(pr)
+        let place = repos.layout.worktree(pr.repo, number: pr.number).plainPath
+        func stays(_ work: CopyWork, at path: String? = nil) -> CopyEnd {
+            var files = false
+            if case .files = work { files = true }
+            return .stays(path: path ?? place, why: CopyTexts.work(work), files: files)
+        }
+        if let work = await repos.copyWork(pr) { return stays(work) }
+        guard await !sessions.inUseNow(pr, .request), away(), await sessions.end(pr, .request)
+        else { return .later }
+        let moved = await repos.trashCopy(pr) {
+            await !sessions.inUseNow(pr, .request) && away()
+        }
+        var (trash, rest): (String?, String) = (nil, "")
+        switch moved {
+        case .noCopy:
+            guard await !sessions.inUseNow(pr, .request), away() else { return .later }
+        case .trashed(let name, let ignored):
+            (trash, rest) = (CopyTexts.trash(name), CopyTexts.ignored(ignored))
+        case .kept(let work?, let path): return stays(work, at: path)
+        case .kept(nil, let path):
+            return .stays(path: path ?? place, why: CopyTexts.taken, files: false)
+        case .inUse: return .later
+        case .refused(let reason):
+            return .stays(path: place, why: CopyTexts.refused(reason), files: false)
+        }
+        await sessions.remove(pr, .request)
+        if let folder = await repos.clearInput(pr) { rest += CopyTexts.input(folder) }
+        return .gone(trash: trash, rest: rest)
+    }
+
+    // The PR of the user merged: its cards and held changes go, and so does its copy, unless it
+    // has work that's nowhere else (endCopy). The copy itself decides, as the files that the state
+    // still names (the row's, an own request's) can be gone from it by now.
     private func dropMerged(_ pr: PRKey) async {
         let proposals = proposalCount(pr)
-        let (files, unread) = await changesOfNoRound(pr)
-        let hasCopy = await repos.hasWorktree(pr)
-        let ownCommit = hasCopy ? await repos.hasOwnCommit(pr) : false
-        let changed = hasCopy && !files.isEmpty ? await repos.changedPaths(pr) : []
-        if unread || ownCommit || changed.map({ !$0.isDisjoint(with: files) }) ?? true {
+        switch await endCopy(pr, while: { true }) {
+        case .later: return
+        case .stays(let path, let why, let files):
             await dropCards(pr)
             if proposals > 0 { eventLine(Self.goneLine(pr, .merged, proposals: proposals)) }
             noteLeftOut(pr)
-            noteKeptCopy(pr, .merged, files: files)
-            return
-        }
-        await dropRequest(pr)
-        if hasCopy || proposals > 0 {
-            eventLine(Self.goneLine(pr, .merged, copy: hasCopy, proposals: proposals))
+            noteKeptCopy(pr, .merged, path: path, why: why, files: files)
+        case .gone(let trash, let rest):
+            await dropRequest(pr)
+            guard trash != nil || proposals > 0 || !rest.isEmpty else { return }
+            eventLine(Self.goneLine(pr, .merged, trash: trash, proposals: proposals, rest: rest))
         }
     }
 
-    // The PR of the user stayed away for WorkRule.leftOutLimit. A clean copy goes, and the cards
-    // stay (dropCopy). A copy with changes that are not on GitHub stays, and one line of the Event
-    // log says so one time. The cards of a closed or missing PR go after WorkRule.keptLimit even
-    // while its copy stays.
+    // The PR of the user stayed away for WorkRule.leftOutLimit. A copy with no work goes, and the
+    // cards stay (dropCopy). One with work stays, and one line of the Event log says so one time.
+    // The cards of a closed or missing PR, and the replies that a round never sent, go after
+    // WorkRule.keptLimit even while its copy stays.
     private func leftOutDrop(_ pr: PRKey, _ lifecycle: PRLifecycle?, since: Date) async {
-        if lifecycle != .open, store.state.prs[pr]?.hasCards == true,
+        let prState = store.state.prs[pr]
+        let unsent = prState?.outbox.map { !$0.own } ?? false
+        if lifecycle != .open, prState?.hasCards == true || unsent,
             now().timeIntervalSince(since) >= Self.seconds(WorkRule.keptLimit)
         {
             await dropOldCards(pr, lifecycle)
         }
-        let (files, unread) = await changesOfNoRound(pr)
-        let hasCopy = await repos.hasWorktree(pr)
-        let unpublished = hasCopy ? await repos.hasOwnCommit(pr) : false
-        let clean =
-            !unread && files.isEmpty && !unpublished && store.state.prs[pr]?.outbox == nil
-        // The git reads above wait, and the rows of the registry are old: a fresh poll shows a
-        // turn that a person started in the meantime.
-        if clean, await sessions.requestInUseNow(pr) { return }
-        // A poll that listed the PR again during these waits ended its time.
+        // Replies wait for Try again with their session. An own request waits for an open PR
+        // only: a closed one has no row to send it from. The line of an open PR covers both.
+        if let outbox = store.state.prs[pr]?.outbox, !outbox.own || lifecycle == .open,
+            await repos.copyWork(pr) == nil
+        {
+            guard lifecycle == .open, store.state.prs[pr]?.leftOutSince == since else { return }
+            noteKeptCopy(pr, .open, path: "", why: "", files: false)
+            return
+        }
+        // A poll that listed the PR again during the waits ended its time.
+        let end = await endCopy(pr) { store.state.prs[pr]?.leftOutSince == since }
         guard store.state.prs[pr]?.leftOutSince == since else { return }
-        if clean {
+        switch end {
+        case .later: return
+        case .stays(let path, let why, let files):
+            noteKeptCopy(pr, lifecycle, path: path, why: why, files: files)
+        case .gone(let trash, let rest):
             queue.cancel(pr)
             await dropCopy(pr)
-            if hasCopy { eventLine(Self.goneLine(pr, lifecycle, copy: true)) }
-        } else {
-            noteKeptCopy(pr, lifecycle, files: files)
+            guard trash != nil || !rest.isEmpty else { return }
+            eventLine(Self.goneLine(pr, lifecycle, trash: trash, rest: rest))
         }
     }
 
@@ -567,35 +627,36 @@ package final class ReviewRounds {
         store.state.prs[pr]?.questions.values.count(where: \.ask.isProposal) ?? 0
     }
 
-    // One line of the Event log for each time that the PR goes away with changes in its copy. The
-    // line of a PR that ended says where the copy is and names the files, as its row is gone.
-    private func noteKeptCopy(_ pr: PRKey, _ lifecycle: PRLifecycle?, files: [String]) {
+    // One line of the Event log for each time that the PR goes away with work in its copy. The line
+    // of a PR that ended says where the copy is and why, as its row is gone.
+    private func noteKeptCopy(
+        _ pr: PRKey, _ lifecycle: PRLifecycle?, path: String, why: String, files: Bool
+    ) {
         guard store.state.prs[pr]?.leftOutNoted != true else { return }
         store.change { state in state.prs[pr]?.leftOutNoted = true }
         let went = Self.whereItWent(pr, lifecycle, after: WorkRule.leftOutLimit)
-        let folder = repos.layout.worktree(pr.repo, number: pr.number).plainPath as NSString
-        let place = lifecycle == .open ? "" : " in \(folder.abbreviatingWithTildeInPath)"
-        if lifecycle == .open || files.isEmpty {
+        if lifecycle == .open {
             eventLine(
-                "Reviews: \(went). Bifrost kept its copy\(place), because it has changes that "
-                    + "aren't on GitHub. Remove all clones deletes it.")
+                "Reviews: \(went). Bifrost kept its copy, because it has changes that aren't on "
+                    + "GitHub. Remove all clones deletes it.")
             return
         }
-        let count = files.count == 1 ? "1 change that isn't" : "\(files.count) changes that aren't"
-        let names = files.prefix(3).joined(separator: ", ")
         eventLine(
-            "Reviews: \(went). Bifrost kept its copy\(place), with \(count) on GitHub: \(names)"
-                + "\(files.count > 3 ? ", and more" : "").")
+            "Reviews: \(went). Bifrost kept its copy in \(CopyTexts.place(path)), \(why)."
+                + (files ? "" : " Remove all clones deletes it."))
     }
 
+    // What went, in one line. rest is one or more sentences of its own, each with a space first.
     private static func goneLine(
         _ pr: PRKey, _ lifecycle: PRLifecycle?, after limit: Duration = WorkRule.leftOutLimit,
-        copy: Bool = false, proposals: Int = 0
+        trash: String? = nil, proposals: Int = 0, rest: String = ""
     ) -> String {
-        var gone = copy ? ["its copy"] : []
-        if proposals > 0 { gone.append(proposals == 1 ? "1 proposal" : "\(proposals) proposals") }
-        return "Reviews: \(whereItWent(pr, lifecycle, after: limit)), so Bifrost deleted "
-            + gone.joined(separator: " and ") + "."
+        var did = trash.map { ["moved its copy to \($0)"] } ?? []
+        if proposals > 0 {
+            did.append("deleted " + (proposals == 1 ? "1 proposal" : "\(proposals) proposals"))
+        }
+        let what = did.isEmpty ? "removed its session" : did.joined(separator: ", and ")
+        return "Reviews: \(whereItWent(pr, lifecycle, after: limit)), so Bifrost \(what).\(rest)"
     }
 
     // What GitHub said about a PR that the poll no longer lists. nil: GitHub didn't find it.
@@ -610,23 +671,6 @@ package final class ReviewRounds {
         case .open: "GitHub's search hasn't listed \(pr.text) for \(span)"
         case nil: "GitHub hasn't found \(pr.text) for \(span)"
         }
-    }
-
-    // The files of the worktree of the PR that no round made: the unknown changes, the files that
-    // the row keeps, and the files of an own request that did not go. Each file is there once.
-    // The second value is true when git did not show the unknown changes.
-    private func changesOfNoRound(_ pr: PRKey) async -> (files: [String], unread: Bool) {
-        let prState = store.state.prs[pr]
-        let unknown = await repos.unknownChanges(pr)
-        var files = unknown ?? []
-        files += prState?.waiting?.files ?? []
-        if let outbox = prState?.outbox, outbox.own {
-            for post in outbox.posts {
-                if case .commit(let paths, _, _) = post.write { files += paths }
-            }
-        }
-        var seen: Set<String> = []
-        return (files.filter { seen.insert($0).inserted }, unknown == nil)
     }
 
     // The trust step of the repository ended: its rounds can start.
@@ -1059,7 +1103,7 @@ package final class ReviewRounds {
     // again shows them as changes to settle. True when the process of the session is gone.
     private func endTurn(_ pr: PRKey) async -> Bool {
         guard store.state.prs[pr]?.round?.sessionID != nil else { return true }
-        let ended = await sessions.end(pr)
+        let ended = await sessions.end(pr, .request)
         repos.forgetLeftovers(pr)
         return ended
     }

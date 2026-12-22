@@ -713,19 +713,20 @@ extension ReviewRounds {
         changed()
     }
 
-    // The request session, worktree, input folder and queue entries (request, conflict and CI) of a
-    // PR of the user go with its clicks. Its cards stay (PRState.hasCards), and their held refs
-    // stay with them, as those live in the clone. keptSince gets the time that the PR went away.
+    // The copy and the request session of a PR of the user went (endCopy). Its queue entries
+    // (request, conflict and CI) and its clicks go too. Its cards stay (PRState.hasCards), and
+    // their held refs stay with them, as those live in the clone. keptSince gets the time that the
+    // PR went away.
     func dropCopy(_ pr: PRKey) async {
         readFailures[pr] = nil
         own.forgetRoundMark(pr)
-        await sessions.remove(pr, .request)
-        await repos.removePR(pr)
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
             guard var prState = state.prs[pr] else { return }
             prState.keptSince = prState.hasCards ? prState.leftOutSince ?? prState.keptSince : nil
             prState.clearCopy()
+            // The copy has none of the user's change any more, so its own request can't go.
+            if prState.outbox?.own == true { prState.outbox = nil }
             state.prs[pr] = prState
         }
         changed()

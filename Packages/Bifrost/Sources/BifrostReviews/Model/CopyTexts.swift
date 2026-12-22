@@ -27,6 +27,17 @@ package enum CopyTexts {
         }
     }
 
+    // Why a copy that looked clean stays.
+    static let taken = "because something else took its place"
+    static func refused(_ reason: String) -> String {
+        "because it couldn't move it to the Trash (\(reason))"
+    }
+
+    // One more sentence for the files that aren't Bifrost's in the input folder.
+    static func input(_ folder: String) -> String {
+        " There are other files in \(place(folder))."
+    }
+
     // The first three names.
     private static func names(_ paths: [String]) -> String {
         paths.prefix(3).joined(separator: ", ") + (paths.count > 3 ? ", and more" : "")

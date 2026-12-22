@@ -805,6 +805,7 @@ extension ConflictRoundTests.Stops {
         let f = try await ConflictFixture()
         let round = try f.pollNow()
         await f.sessionWorks()
+        f.deps.stopEmptiesTheList()
         f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
         f.rounds.afterPoll(Rows.answer(mine: []))
         await ended(round)

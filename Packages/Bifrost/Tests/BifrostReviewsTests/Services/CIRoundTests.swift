@@ -756,8 +756,8 @@ extension CIRoundTests.Rounds {
         await waitUntil { f.rounds.drops[f.pr] == nil }
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
-        #expect(
-            f.events.values == ["Reviews: \(f.pr.text) was merged, so Bifrost deleted its copy."])
+        #expect(f.events.values.count == 1)
+        #expect(f.events.values.first?.contains("moved its copy to the Trash") == true)
         await f.end()
     }
 
