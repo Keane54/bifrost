@@ -1,7 +1,8 @@
 // Makes a new module's folder: the template's files, a starter's code, test and sample data, and a
-// package.json and bifrost-module.json with the module's id and name in. Everything is checked before anything is written, so a
-// refusal leaves the disk as it was, and a write that fails part way takes out the folder the
-// scaffold made. It doesn't run pnpm install or git init, as those are the author's to run.
+// package.json and bifrost-module.json with the module's id and name in. Everything is checked
+// before anything is written, so a refusal leaves the disk as it was, and a write that fails part
+// way takes out the folder the scaffold made. It doesn't run pnpm install or git init, as those
+// are the author's to run.
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -273,8 +274,8 @@ function destination(path: string): string {
   return join(renamed, ...rest)
 }
 
-// Every file under a folder, by its path from there, less Finder's .DS_Store, which can turn up in a
-// checkout's template and is no part of a module.
+// Every file under a folder, by its path from there, less Finder's .DS_Store, which can turn up in
+// a checkout's template and is no part of a module.
 async function filesIn(folder: string): Promise<string[]> {
   const entries = await readdir(folder, { recursive: true, withFileTypes: true })
   return entries

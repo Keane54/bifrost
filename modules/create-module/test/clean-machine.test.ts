@@ -333,8 +333,8 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   await devBuildsAndRebuilds(folder, env)
 })
 
-// The compiler, inspect's reference and the recipes stay in the build tools: nothing of them reaches
-// the bundle the host runs.
+// The compiler, inspect's reference and the recipes stay in the build tools: nothing of them
+// reaches the bundle the host runs.
 function holdsNoTools(folder: string): void {
   const code = readFileSync(join(folder, 'dist', 'module.js'), 'utf8').toLowerCase()
   const markers = ['typescript', 'useCaseSensitiveFileNames', 'referenceVersion', 'covers:']

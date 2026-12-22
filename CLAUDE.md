@@ -56,8 +56,8 @@ Each part, and the one rule to keep to in it:
   - `src/testing` is the harness, which has to refuse whatever Bifrost would.
 - `modules/framework/recipes`: example modules `inspect recipe` prints for people to copy. Packing
   stops unless each one builds and passes its tests.
-- `modules/create-module`: the scaffold, which pins every version exactly. Its starters are copies of
-  two recipes, made by the build.
+- `modules/create-module`: the scaffold, which pins every version exactly. Its starters are copies
+  of two recipes, made by the build.
 - `modules/host-check` has the test modules, built as an author's are, `modules/test` and
   `modules/scripts` the workspace's tests and packing, `modules/capcheck` the compiler's benchmark.
 - `Packages/Bifrost/Sources/Heimdall`: the Swift host, the only check that counts at run time.

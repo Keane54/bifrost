@@ -15,7 +15,8 @@ dist/
 
 # What the module workspace builds: each published package's lib/ and the scaffold's copies of its
 # starters from pnpm build, the two demo modules' folders from the host check's build.ts, and the
-# report pnpm test:coverage writes. The lines above already cover the workspace's node_modules/ and the test module's dist/.
+# report pnpm test:coverage writes. The lines above already cover the workspace's node_modules/
+# and the test module's dist/.
 modules/framework/lib/
 modules/create-module/lib/
 modules/create-module/template/starters/
