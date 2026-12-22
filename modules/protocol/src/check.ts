@@ -955,6 +955,7 @@ function checkSpec(
   }
 
   checkArgTexts(scope, spec.calls)
+  checkAnswerMosts(scope, spec.calls)
 
   const sampleNames = new Set<string>()
   for (const [sample, raw] of check.entries(['samples'], spec.samples, 'sample', names.lower)) {
@@ -1025,6 +1026,44 @@ function checkArgTexts(scope: Scope, calls: unknown): void {
   for (const [name, call] of Object.entries(calls)) {
     if (!isObject(call) || !isObject(call.args)) continue
     for (const [arg, form] of Object.entries(call.args)) visit(form, ['calls', name, 'args', arg])
+  }
+}
+
+// Nothing cuts a list an answer gives to its most, as only a fit cuts an answer, so a most with no
+// fit would publish a cap Bifrost doesn't keep. Without one, a list anywhere in the answer, through
+// nullables, maps and the fields of each type, can't say most.
+function checkAnswerMosts(scope: Scope, calls: unknown): void {
+  if (!isObject(calls)) return
+  for (const [name, call] of Object.entries(calls)) {
+    if (!isObject(call) || has(call, 'fit')) continue
+    const reached = new Set<string>()
+    const visit = (form: unknown, path: Path): void => {
+      if (typeof form === 'string') {
+        const fields = scope.fields.get(form)
+        if (fields === undefined || reached.has(form)) return
+        reached.add(form)
+        for (const [field, each] of Object.entries(fields)) {
+          visit(each, ['types', form, 'fields', field])
+        }
+        return
+      }
+      if (!isObject(form)) return
+      if (has(form, 'list') && has(form, 'most')) {
+        scope.check.fail(
+          [...path, 'most'],
+          `nothing cuts ${name}'s answer to it, so put it in the sample's shape, or give the ` +
+            'call a fit that cuts the list',
+        )
+      }
+      if (has(form, 'type')) visit(form.type, path)
+      if (has(form, 'list')) visit(form.list, [...path, 'list'])
+      if (has(form, 'nullable')) visit(form.nullable, [...path, 'nullable'])
+      if (isObject(form.map)) visit(form.map.value, [...path, 'map', 'value'])
+      if (Array.isArray(form.oneOf)) {
+        for (const [index, each] of form.oneOf.entries()) visit(each, [...path, 'oneOf', index])
+      }
+    }
+    visit(call.answer, ['calls', name, 'answer'])
   }
 }
 

@@ -1249,6 +1249,30 @@ const badCases: BadCase[] = [
   },
 
   // A list an arg takes has a limit of its own, and a $repeat has a size.
+  // Only a fit cuts what a call answers, so without one a most is a cap nobody keeps.
+  {
+    name: "an answer's list with a most and no fit",
+    change: files => {
+      delete notes(files).calls['notes.list'].fit
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.list"].answer.most',
+    message:
+      "nothing cuts notes.list's answer to it, so put it in the sample's shape, or give the call " +
+      'a fit that cuts the list',
+  },
+  {
+    name: 'a most on a list inside what a call with no fit answers',
+    change: files => {
+      notes(files).types.NoteText.fields.tags = { list: 'string', most: 5 }
+      notes(files).types.NoteText.sample = { tags: [] }
+    },
+    file: 'capabilities/notes.json',
+    path: 'types.NoteText.fields.tags.most',
+    message:
+      "nothing cuts notes.tidy's answer to it, so put it in the sample's shape, or give the call " +
+      'a fit that cuts the list',
+  },
   {
     name: 'a list arg with no most',
     change: files => {

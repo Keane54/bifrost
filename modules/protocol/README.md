@@ -178,7 +178,7 @@ Values, in args, answers and fields, are one of these:
 | `{"text": "<limit>", "min": 0, "lines": "\n"}` | Text a call sends, refused rather than cleaned when it's outside `min` (1 when it's left out) to the limit's units, holds a hidden character other than those `lines` allows, or has more than four combining marks on one character |
 | `{"clean": "<limit>", "lines": true, "notBlank": true}` | Text that's cleaned of hidden characters and then measured, which only a job's prompt and input are |
 | `{"kept": 80, "trim": true, "lines": true, "ellipsis": true}` | Text Bifrost hands out: cleaned, trimmed when it says `trim`, and cut at a whole character to that many units, with an ellipsis when it says `ellipsis` |
-| `{"list": T, "most": 20, "unique": "id"}` | An array, with at most `most` items (a number or a limit's name) and no two sharing the `unique` field. A list a call takes has to say `most` |
+| `{"list": T, "most": 20, "unique": "id"}` | An array, with at most `most` items (a number or a limit's name) and no two sharing the `unique` field. A list a call takes has to say `most`. One in an answer can only say it when the call has a `fit` that cuts the list, as nothing else holds Bifrost to it, so put it in the sample's shape otherwise |
 | `{"nullable": T}` | T or `null` |
 | `{"oneOf": ["A", "B"]}` | One of several types, told apart by their keys |
 | `{"map": {"key": "channel/ts", "value": T}}` | An object keyed by a format, or by two joined with a slash |
