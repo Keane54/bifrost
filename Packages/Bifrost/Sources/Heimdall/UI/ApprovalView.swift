@@ -3,12 +3,13 @@ import BifrostSessions
 import SwiftUI
 
 // One permission as the approval lists it: Bifrost's title for it, the author's reason in quotes,
-// as that part is the module's own words, whether it's marked New, and Bifrost's own note under
-// it, if it has one (ApprovalView.note).
+// as that part is the module's own words, whether it's marked New or Optional, and Bifrost's own
+// note under it, if it has one (ApprovalView.note).
 struct ApprovalRow: Equatable {
     let title: String
     let reason: String
     let new: Bool
+    var optional = false
     var note: String? = nil
 }
 
@@ -32,6 +33,8 @@ struct ApprovalView: View {
     static let loadIntro =
         "It asks for these permissions. You can remove any of them later in Settings > Modules."
     static let newMark = "New"
+    // On a permission the module says it works without.
+    static let optionalMark = "Optional"
     static let neverHeading = "What a module can never do"
     static let never = [
         "Access secrets: tokens, logins, keys, .env files, session transcripts, terminal output "
@@ -119,7 +122,7 @@ struct ApprovalView: View {
         let rows = approval.permissions.map { asked in
             ApprovalRow(
                 title: asked.permission.title, reason: "\"\(asked.reason)\"",
-                new: marks && approval.new.contains(asked.permission),
+                new: marks && approval.new.contains(asked.permission), optional: asked.optional,
                 note: note(asked, in: approval))
         }
         return rows.filter(\.new) + rows.filter { !$0.new }
@@ -322,6 +325,7 @@ struct PermissionLine: View {
                     .foregroundStyle(ThemeTokens.textStrong.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if row.optional { TierBadge(text: ApprovalView.optionalMark, style: style) }
                 if row.new { NewMark(style: style) }
             }
             Text(verbatim: row.reason)
