@@ -44,10 +44,11 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
   Slack's markup, `bifrost` for the calls themselves and `onSignal` for Bifrost's signals.
 - `@bifrost-modules/module-framework/testing` has `runModule`, which runs a bundled module in a
   `node:vm` context with only the globals Bifrost's host gives it, checks every batch it sends the
-  way Heimdall does and lets a test press buttons, type into fields and send signals. `node:vm`
-  isn't a sandbox, so it's for testing your own module, not for running code you don't trust. Its
-  `sampleAnswers` answers the module's calls from its sample data, and `inventoryAt` makes the host
-  inventory of an older Bifrost for a run to play.
+  way Heimdall does and lets a test press buttons, type into fields, send signals and move the
+  module's clock on. It throws for an answer Bifrost could never give. `node:vm` isn't a sandbox, so
+  it's for testing your own module, not for running code you don't trust. Its `sampleAnswers`
+  answers the module's calls from its sample data, and `inventoryAt` makes the host inventory of an
+  older Bifrost for a run to play.
 - `@bifrost-modules/module-framework/build` has `bundle` and `buildModule`, and the checks behind
   the command: `checkManifest`, `readManifest`, `readSampleData`, `parseVersion` and `checkTag`.
   `buildModule` throws a `CheckError` with the type check's diagnostics when the check stops it,

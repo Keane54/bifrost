@@ -18,7 +18,7 @@ export const discussWait = callLimits.discussCooldown
 export function discussSampleAnswers(): (call: DiscussParsedCall, context?: AnswerContext) => Json {
   let last: number | null = null
   return (call, context) => {
-    const now = Date.now()
+    const now = context?.now?.() ?? Date.now()
     if (last !== null && now - last < discussWait) {
       throw new BifrostCallError('discuss-too-soon', discussRefusalTexts['discuss-too-soon'])
     }

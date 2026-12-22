@@ -32,6 +32,8 @@ import { storageSampleAnswers } from './samples/storage.ts'
 // has none of.
 export interface AnswerContext {
   log(text: string): void
+  /** The time by the module's clock, which `advance` moves, in ms since 1970. */
+  now?(): number
   readonly host?: AnswerHost
   readonly slackChannels?: readonly string[]
 }

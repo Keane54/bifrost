@@ -976,7 +976,12 @@ your own hears every channel. The run it gives back has:
   would, such as `run.signal('refresh', null)` for a press of Refresh, or
   `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that has landed;
 - `calls`, `logs`, `batches` and `refusals`, to look at;
-- `settle()`, which waits until the module has had 20 ms with nothing to do.
+- `settle()`, which waits until the module has had 20 ms with nothing to do;
+- `advance(ms)`, which moves the module's clock on, its timers and its `Date` together, and then
+  settles. `await run.advance(3_600_000)` runs every read an hour of a poll makes.
+
+Use `advance` in place of `vi.useFakeTimers()`, which can't reach the module's `Date`. The harness
+throws while fake timers are on, and says so.
 
 A run needs at least one open panel, as Bifrost only runs a module while it has one, so an empty
 `openPanels` throws. `run.signal('panels', [])` closes the last panel and ends the run: the timers
@@ -998,6 +1003,25 @@ const answer: Answer = (name, args, context) => {
   return sample(name, args, context)
 }
 ```
+
+An answer has to be one Bifrost could give, or your test would only show that the module agrees with
+the test. A field Bifrost hasn't got, one that's missing, a value of the wrong kind or a refusal
+with a made-up code stops the run, and `settle()` and the rest throw with what's wrong:
+
+```text
+The test's answer to sessions.list isn't one Bifrost could give: [0].title isn't a field.
+The fields are name, state, folder and branch.
+```
+
+A later Bifrost may add a session `state`, a usage `source` or a refusal code, and a module should
+cope with one it doesn't know. To test that, name the value in `laterValues`:
+
+```ts
+const run = runModule(code, { manifest, answer, laterValues: ['paused'] })
+```
+
+Your answer's third argument has the module's time in `context.now()`, for an answer that says when
+something happened.
 
 Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
 answer sees it, as in Bifrost. A run allows every permission the manifest does ask for, optional or
@@ -1054,6 +1078,9 @@ The harness runs your module as the host does, but a few things can't be the sam
 - Bifrost's caps on the lines between it and the host aren't kept either, so a job's answer over
   64 KiB, which reaches a module in Bifrost as `call-too-large`, or an update over 1 MiB, which
   pauses it, goes through here.
+- `advance` doesn't wait for an answer that takes real time, such as one that waits on a timer of
+  its own, and a formatter such as `Intl.DateTimeFormat().format()` reads the real clock when you
+  give it no date.
 - `edit` sends the text as it is, where Bifrost cuts a field's text to its `maxLength`, so a test
   that types past it sees more than a user could.
 - Sizes are measured with `JSON.stringify`, which writes a few numbers differently from Bifrost, so

@@ -39,6 +39,7 @@ import { incompatibleLine, inventoryFrom, playedHost, unmetOf } from '../src/tes
 import { answerBytes, discussWait, permissionFor, refusalTexts } from '../src/testing/sample.ts'
 import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
+import { plainAnswer } from './plain-answer.ts'
 import { findLet, matchesBetween, readSwift, swiftFile } from './swift-source.ts'
 
 const repo = join(import.meta.dirname, '..', '..', '..')
@@ -1107,12 +1108,12 @@ test.each(lockedCalls)('$wire $needs', async ({ wire, permission }) => {
     error => console.log(error.code, error.message),
   )`
   const notAllowed = "not-allowed This module doesn't have the permission this call needs."
-  const without = runModule(code, { manifest, answer: () => null })
+  const without = runModule(code, { manifest, answer: plainAnswer })
   await without.settle()
   assert.equal(without.logs.length, 1)
   assert.equal(without.logs[0] === notAllowed, permission !== null, without.logs[0])
   const asking = { ...manifest, permissions: everyPermission }
-  const allowed = runModule(code, { manifest: asking, answer: () => null })
+  const allowed = runModule(code, { manifest: asking, answer: plainAnswer })
   await allowed.settle()
   assert.equal(allowed.logs.length, 1)
   assert.notEqual(allowed.logs[0], notAllowed)
@@ -1834,7 +1835,7 @@ function playMatrix(
       const run = runModule(await code, {
         manifest: { ...manifest, permissions: everyPermission },
         inventory: inventoryFrom(source, revisions),
-        answer: () => null,
+        answer: plainAnswer,
       })
       await run.settle()
       return run
