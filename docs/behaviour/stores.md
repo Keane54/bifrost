@@ -396,6 +396,9 @@ record only counts for what it allows while its stamp is there (`GrantStamps`).
   update or a Reload no longer asks for, as `HeimdallStore` works out for itself that the module
   may do less than before. The stamp only comes back once a write that has the change in it has
   landed, and an older write that lands meanwhile doesn't count.
+- When the stamps can't be read at the open they may all still be there, so the first answer about a
+  module that was withdrawn for it counts as taking something away too. Its stamp goes first and its
+  row says so until the answer's saved.
 - An Allow saves the record first and makes the stamp after, so a stamp never stands for something
   the file doesn't say.
 - So a write that fails, a crash or a quit between the two leaves the module with nothing allowed

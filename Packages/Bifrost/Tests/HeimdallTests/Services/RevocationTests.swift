@@ -86,6 +86,20 @@ struct RevocationTests {
         #expect(record.dailyCap == 50 && record.model == .opus)
     }
 
+    // An Allow that gives back exactly what the file had when its stamp was gone is stamped like
+    // any other, so the module isn't asked about again.
+    @Test func gettingEverythingBackMakesTheStamp() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let allowing = #"{"grants":{"allowed":["notify"],"removed":["discuss"]}}"#
+        try StoreText.writeGrants(["demo": allowing], in: folder.url, stamped: [])
+        let store = await reopened(folder.url)
+        #expect(store.record("demo").grants.allowed.isEmpty)
+        await ended(store.update("demo") { $0.grants.allowed = [.notify] })
+        #expect(stamps(folder.url) == ["demo"] && store.taken.isEmpty)
+        #expect(await reopened(folder.url).record("demo").grants.allowed == [.notify])
+    }
+
     // An Allow is on disk before its stamp is, so a stamp never vouches for a file that hasn't
     // got it.
     @Test func anAllowIsStampedOnlyOnceSaved() async throws {
@@ -200,6 +214,49 @@ struct RevocationTests {
         let entries = [PermissionCase.entry("notify"), PermissionCase.entry("discuss")]
         let manifest = try ModuleManifest.parse(moduleBytes(entries: entries).manifest).get()
         #expect(next.record("demo").grants.unapproved(in: manifest) == [.notify])
+    }
+
+    // Stamps that couldn't be read at the open are all still there, so an answer about a module
+    // that was withdrawn for it takes its stamp first, whether or not anything was allowed in
+    // memory by then, and says so while it isn't saved. Otherwise the old answer would be back on
+    // after a restart.
+    @Test(arguments: [false, true])
+    func anAnswerAfterUnreadableStampsHolds(deletable: Bool) async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        try StoreText.writeGrants(
+            ["demo": Self.allowing, "notes": Self.allowing], in: folder.url)
+        let stampFolder = GrantStamps(support: folder.url).folder
+        try setMode(0, stampFolder)
+        defer { try? setMode(openMode, stampFolder) }
+        let saves = FailingSaves()
+        let store = await HeimdallStore.open(
+            folder: folder.url, clock: ManualClock(), log: Recorder<StoreEvent>(),
+            steps: saves.steps)
+        #expect(store.record("demo").grants.allowed.isEmpty)
+        try setMode(deletable ? openMode : lockedMode, stampFolder)
+        let entries = [PermissionCase.entry("notify"), PermissionCase.entry("read-usage")]
+        let manifest = try ModuleManifest.parse(moduleBytes(entries: entries).manifest).get()
+        await ended(store.update("demo") { $0.grants.refuse(manifest) })
+        #expect(
+            store.taken["demo"]
+                == .init(
+                    state: deletable ? .unsaved : .stuck,
+                    permissions: [.notify, .readUsage, .slackRead]))
+        #expect(stamps(folder.url) == (deletable ? ["notes"] : ["demo", "notes"]))
+        if deletable {
+            #expect(await reopened(folder.url).record("demo").grants.allowed.isEmpty)
+        }
+        try setMode(openMode, stampFolder)
+        saves.letThrough()
+        await store.retryNow()
+        #expect(store.taken.isEmpty)
+        #expect(await reopened(folder.url).record("demo").grants.removed.contains(.notify))
+
+        // Once a write has landed the file allows nothing either, so nothing's left to take.
+        saves.failAgain()
+        await ended(store.update("notes") { $0.grants.refuse(manifest) })
+        #expect(store.taken.isEmpty)
     }
 
     @Test func otherModulesKeepTheirGrants() async throws {

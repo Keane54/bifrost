@@ -248,6 +248,9 @@ package final class HeimdallStore {
     private var due: [String: Int] = [:]
     // The modules whose stamp has to go and couldn't be deleted.
     private var stuck: Set<String> = []
+    // What the file still allows the modules whose record was withdrawn at the open, until an
+    // answer about one or a write that lands. Their stamps may only have been unreadable then.
+    private var withdrawn: [String: ModuleRecord.Reach] = [:]
     // Hears of a module whose taken has changed, with what it was before.
     var takenChanged: (String, Taken?) -> Void = { _, _ in }
 
@@ -262,12 +265,11 @@ package final class HeimdallStore {
     ) {
         self.stamps = stamps
         self.log = log
-        records = file.records.reduce(into: [:]) { records, entry in
-            var record = entry.value
-            if !file.stamped.contains(entry.key), record.grants.allowsAnything {
-                record.withdraw()
-            }
-            records[entry.key] = record
+        records = file.records
+        for (id, record) in file.records
+        where !file.stamped.contains(id) && record.grants.allowsAnything {
+            withdrawn[id] = record.reach
+            records[id]?.withdraw()
         }
         asRead = file.asRead
         unread = file.unread
@@ -323,19 +325,20 @@ package final class HeimdallStore {
     package func update(
         _ id: String, told: () -> Void = {}, _ change: (inout ModuleRecord) -> Void
     ) -> Task<Void, Never> {
-        let before = record(id)
-        var record = before
+        var record = record(id)
+        let inFile = withdrawn.removeValue(forKey: id)
+        let before = inFile ?? record.reach
         change(&record)
         records[id] = record
         unread[id] = nil
         told()
-        return save(id, before: before.reach, after: record.reach)
+        return save(id, before: before, after: record.reach, stampGoes: inFile != nil)
     }
 
     // Drops the module's record, so the id starts again from nothing.
     @discardableResult
     package func forget(_ id: String) -> Task<Void, Never> {
-        let before = record(id).reach
+        let before = withdrawn.removeValue(forKey: id) ?? record(id).reach
         records[id] = nil
         asRead[id] = nil
         unread[id] = nil
@@ -355,7 +358,10 @@ package final class HeimdallStore {
     // MARK: Stamps
 
     // Saves a change to what a module may do. The stamp goes ahead of the write when the module
-    // lost anything, and either way has to wait for this write before it can be made.
+    // lost anything, and either way has to wait for this write before it can be made. For the
+    // first change to a record that was withdrawn at the open, before is what the file allows, so
+    // whatever it hasn't got back counts as lost, and the stamp goes even when it got it all back,
+    // as only this write can vouch for that.
     private func save(
         _ id: String, before: ModuleRecord.Reach, after: ModuleRecord.Reach,
         stampGoes: Bool = false
@@ -381,11 +387,12 @@ package final class HeimdallStore {
         }
     }
 
-    // The file has everything up to the generation, so each module that waited for it gets its
-    // stamp, or loses one that couldn't be deleted when it's allowed nothing now. A stamp that
-    // can't be made is tried again as the next write lands, and until then the module would only
-    // ask again after a restart.
+    // The file has everything up to the generation, withdrawn records among it, so each module
+    // that waited for it gets its stamp, or loses one that couldn't be deleted when it's allowed
+    // nothing now. A stamp that can't be made is tried again as the next write lands, and until
+    // then the module would only ask again after a restart.
     private func land(_ generation: Int) {
+        withdrawn = [:]
         for (id, needed) in due where needed <= generation {
             stuck.remove(id)
             setTaken(id, nil)
