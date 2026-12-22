@@ -197,6 +197,57 @@ struct ClaudeAccountTests {
         }
     }
 
+    // However the address of the API itself is written, and with a value that's no address, it's no
+    // gateway, so a plan still keeps the key out.
+    @Test(arguments: [
+        "https://API.Anthropic.com", "https://api.anthropic.com.", " https://api.anthropic.com ",
+        "api.anthropic.com", " ",
+    ])
+    func theAPIsOwnAddressIsNoGateway(address: String) async {
+        let env = Self.shell.merging(["ANTHROPIC_BASE_URL": address]) { $1 }
+        let runner = Self.runner("claude.ai")
+        let claude = ClaudeRunner(path: "/c", baseEnvironment: env, runner: runner)
+        await claude.checkAccount()
+        #expect(claude.environment["ANTHROPIC_API_KEY"] == nil)
+        #expect(claude.payer == .plan(leavesKeyOut: true))
+    }
+
+    @Test func aBlankTokenForTheAPIIsNoSetUp() async {
+        let env = Self.shell.merging(["ANTHROPIC_AUTH_TOKEN": " "]) { $1 }
+        let runner = Self.runner("claude.ai")
+        let claude = ClaudeRunner(path: "/c", baseEnvironment: env, runner: runner)
+        await claude.checkAccount()
+        #expect(claude.environment["ANTHROPIC_API_KEY"] == nil)
+        #expect(claude.payer == .plan(leavesKeyOut: true))
+    }
+
+    // A cloud provider the user set in their shell reaches the runs and comes before the key, so
+    // the key stays out, no run waits for a check, and one that fails stops nothing.
+    @Test(arguments: [
+        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    ])
+    func aProviderInTheShellPays(name: String) async {
+        let env = Self.shell.merging([name: "1"]) { $1 }
+        let runner = Self.runner(nil)
+        let claude = ClaudeRunner(path: "/c", baseEnvironment: env, runner: runner)
+        #expect(claude.payer == .other)
+        #expect(await claude.run(Self.start).succeeded)
+        #expect(runner.commands.map(\.arguments) == [Self.start])
+        #expect(runner.commands.last?.environment?[name] == "1")
+        #expect(runner.commands.last?.environment?["ANTHROPIC_API_KEY"] == nil)
+    }
+
+    // A provider that's switched off doesn't pay, so the usual rule holds.
+    @Test func aProviderThatIsOffChangesNothing() async {
+        let env = Self.shell.merging(["CLAUDE_CODE_USE_BEDROCK": "0"]) { $1 }
+        let claude = ClaudeRunner(path: "/c", baseEnvironment: env, runner: Self.runner("none"))
+        await claude.checkAccount()
+        #expect(claude.payer == .shellKey)
+        #expect(claude.environment["ANTHROPIC_API_KEY"] == "sk-test")
+    }
+
     // Each sign-in, with who pays when the shell has no key and when it has one.
     private static let signIns: [(method: String?, plain: AccountPayer, keyed: AccountPayer)] = [
         ("claude.ai", .plan(leavesKeyOut: false), .plan(leavesKeyOut: true)),

@@ -97,7 +97,10 @@ package enum ConflictFailure: Error, Sendable, Equatable {
                 + "Resolve now when it's finished."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub. \(error.message)" + again
-        case .accountUnknown: failure.message
+        case .accountUnknown:
+            "Bifrost couldn't check which account pays, so it didn't start on these conflicts, as "
+                + "your API key could be billed. Look in Settings > General, or choose Resolve "
+                + "now to try again."
         default: "Bifrost couldn't get Claude started on these conflicts." + again
         }
     }

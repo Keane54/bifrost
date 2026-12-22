@@ -147,7 +147,11 @@ doesn't have them anyway, so removing them keeps a development run the same as a
 - The environment drops `CLAUDECODE`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `TERM_SESSION_ID`
   and every key that starts with `CLAUDE_CODE_` or `WARP_`. All other keys stay, and so does
   `CLAUDE_CODE_OAUTH_TOKEN`: it has the prefix, but it's a plan's long-lived token that you set
-  yourself, and says nothing about a session.
+  yourself, and says nothing about a session. For the same reason the variables that choose a cloud
+  provider stay: `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE`, `CLAUDE_CODE_USE_VERTEX`,
+  `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_USE_ANTHROPIC_AWS` and
+  `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD`. The ones that skip a provider's own sign-in
+  (`CLAUDE_CODE_SKIP_BEDROCK_AUTH` and the like) still go.
 - A PTY child also gets `TERM=xterm-256color` and `COLORTERM=truecolor`. A claude run without a
   terminal gets neither.
 
@@ -176,22 +180,32 @@ answer:
 - With a key in the environment Bifrost asks before anything else runs. If that check fails, the
   start goes on and three more checks follow, after 2, 10 and 30 seconds.
 - A new session, a resume, a print run and the trust terminal of Reviews ask again just before they
-  start, but only when they'd get the key or when the account isn't known. So a sign-in with a plan
-  counts from the next run, and with a plan or without a key nothing ever waits for a check. Runs
-  that start together share one. The session list and the other short commands don't ask, as they
-  don't use a model, and neither does the attach of a chat, which only shows a session that's
-  already running.
+  start, as Take control does before it ends the session in your terminal, but only when they'd get
+  the key or when the account isn't known. So a sign-in with a plan counts from the next run, and
+  with a plan or without a key nothing ever waits for a check. Runs that start together share one.
+  The session list and the other short commands don't ask, as they don't use a model.
+- The attach of a chat doesn't ask either, and nor does the one a hidden send makes, as a check on
+  each chat would slow them all down for a rare case. It normally shows a session that's already
+  running. But if the session stopped since the last read of the list, Claude Code can start it
+  again at the attach, and just after a sign-in that nothing has noticed yet, that start still has
+  the key.
 - While the account isn't known, those runs don't start, and the place you started them from says
   "Bifrost couldn't check which account pays, so it didn't start this, as your API key could be
   billed. Try again, or look in Settings > General." Each new try checks again first. The trust
   terminal still opens, without the key. A plan that's known stays known when a later check fails,
   as it only keeps the key out.
+- A plan that's known isn't asked about before a run, so a sign-out to go back to the key counts
+  once Settings opens or Bifrost restarts. Until then the runs start without the key and aren't
+  signed in.
 - Settings > General says who pays, under Account that pays. It asks each time Settings opens, and
   again with Check again.
-- When `ANTHROPIC_BASE_URL` points anywhere other than `api.anthropic.com`, the key belongs to that
-  gateway, and `ANTHROPIC_AUTH_TOKEN` comes before the key. You set those up for Claude Code itself,
-  so with either of them the environment stays whole and no run waits for a check. A key that Claude
-  Code's own settings give it stays too.
+- When `ANTHROPIC_BASE_URL` is an address with a host other than `api.anthropic.com`, the key
+  belongs to that gateway, and `ANTHROPIC_AUTH_TOKEN` comes before the key. You set those up for
+  Claude Code itself, so with either of them the environment stays whole and no run waits for a
+  check. A key that Claude Code's own settings give it stays too.
+- With one of the cloud provider variables switched on (`1`, `true`, `yes` or `on`), the provider
+  pays, as it would in your terminal. The key has no use there, so it stays out and no run waits for
+  a check.
 - A terminal you open keeps your key, also one that Open in terminal opens, as it gets its
   environment from your shell.
 
@@ -199,10 +213,20 @@ The background service of Claude Code is the one place this can't reach. The fir
 it, and it hands the environment it started with to the sessions after that. So if Bifrost started
 it while a key was all you had, or a terminal did with the key in its shell, later sessions can
 still get the key after you've signed in with a plan. Bifrost can't read what the service has and
-never stops it, because your sessions run in it. Settings says so when you have a plan and a key,
-with the way out: `claude daemon stop --any --keep-workers`, then a new session in Bifrost within a
-minute, which starts a fresh service. It goes the other way as well: a service that started without
-the key may not give it to a session later, even when the key is all you have.
+never stops it, because your sessions run in it. Settings says so when you have a plan and a key. To
+clear it:
+
+1. Run `claude daemon stop --any --keep-workers` in a terminal. That stops the service and leaves
+   the sessions running.
+2. Start a new session in Bifrost straight away, which starts a fresh service without the key.
+   Claude Code's documentation says the running sessions stop when there's no service for about a
+   minute. A service that you start from a terminal with the key in its shell has the key again.
+3. Stop and resume the sessions from before the sign-in, the ones of your pull requests as well.
+   They keep the key they started with until then.
+
+These steps follow Claude Code's documentation and haven't been tried with an account. It goes the
+other way as well: a service that started without the key may not give it to a session later, even
+when the key is all you have.
 
 ## Finding claude when the app starts
 

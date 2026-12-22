@@ -147,6 +147,22 @@ struct SessionActionsTakeControlTests {
         #expect(c.calls.signals == [.signal(terminalPid, SIGTERM)])
     }
 
+    // With a key and an account that can't be checked, the resume wouldn't start. So the check
+    // comes before the signal, and the session in the terminal goes on.
+    @Test func anUnknownAccountGetsNoSignal() async throws {
+        let temp = try transcripts(s1)
+        defer { temp.remove() }
+        let claude = ClaudeRunner(
+            path: "/c", baseEnvironment: ["ANTHROPIC_API_KEY": "sk-test"],
+            runner: FakeRunner(ExecResult(.exited(1), stderr: "no answer")))
+        let c = await CommandHarness(
+            active: [Entry.interactive(s1)], projects: temp.url, claude: { _ in claude })
+        c.deps.inspector.identities = [terminalPid: claudeIdentity]
+        #expect(await c.takeControl() == .failure(.accountUnknown))
+        #expect(c.calls.signals.isEmpty)
+        #expect(c.deps.registry.rows.first?.kind == .external)
+    }
+
     // Claude Code cannot resume a session with no user message.
     @Test func aSessionWithNoMessagesGetsNoSignal() async throws {
         let temp = try transcripts(noMessages: [s1])

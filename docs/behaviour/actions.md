@@ -821,7 +821,8 @@ anything it checks, in this order:
 - The project folder exists.
 - The transcript of the current ID has a user message, because Claude Code can't resume a session
   without one.
-- Bifrost can find `claude`, since without it the session couldn't come back.
+- Bifrost can find `claude`, and with an API key in your shell it knows which account pays ("Which
+  account pays" in [process](process.md)), since the session couldn't come back without either.
 - The process is a `claude` process, read by the process probe, and it isn't Bifrost itself.
 - After all those reads, the row still has the same process ID and the same current ID, no other
   row has that process ID, and the rules above still hold. A `/clear` during the reads would

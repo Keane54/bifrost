@@ -8,7 +8,8 @@ package enum AccountPayer: Sendable, Equatable {
     case plan(leavesKeyOut: Bool)
     // The API key in the user's shell.
     case shellKey
-    // Another key, a token or a gateway, from the shell or the agent's own settings.
+    // Another key, a token, a gateway or a cloud provider, from the shell or the agent's own
+    // settings.
     case other
     case nobody
     // No check has worked, or its answer has a name that this version doesn't know.
@@ -66,7 +67,7 @@ package final class ClaudeAccount: Sendable {
     }
 
     func payer(_ base: [String: String]) -> AccountPayer {
-        if Self.isSetUp(base) { return .other }
+        if Self.isSetUp(base) || Self.hasProvider(base) { return .other }
         let leavesKeyOut = leavesKeyOut(base)
         switch signIn {
         case nil, .unnamed: return .unknown(leavesKeyOut: leavesKeyOut)
@@ -131,11 +132,13 @@ package final class ClaudeAccount: Sendable {
 
     // True when the env has a key that a run could be billed to.
     static func hasKey(_ base: [String: String]) -> Bool {
-        has(key, base) && !isSetUp(base)
+        base[key]?.isEmpty == false && !isSetUp(base) && !hasProvider(base)
     }
 
+    // A provider comes before the key, so the key has no use there.
     private func leavesKeyOut(_ base: [String: String]) -> Bool {
-        Self.hasKey(base) && signIn?.letsTheKeyIn != true
+        if Self.hasProvider(base) { return !Self.isSetUp(base) }
+        return Self.hasKey(base) && signIn?.letsTheKeyIn != true
     }
 
     private static func withoutKey(_ base: [String: String]) -> [String: String] {
@@ -146,12 +149,19 @@ package final class ClaudeAccount: Sendable {
     // whose key it is, as the plan's own token would go there without it, or a token for the API,
     // which Claude Code takes before the key.
     private static func isSetUp(_ base: [String: String]) -> Bool {
-        if has("ANTHROPIC_AUTH_TOKEN", base) { return true }
-        guard let address = base["ANTHROPIC_BASE_URL"], !address.isEmpty else { return false }
-        return URL(string: address)?.host() != "api.anthropic.com"
+        if base["ANTHROPIC_AUTH_TOKEN"]?.trimmed().isEmpty == false { return true }
+        guard let address = base["ANTHROPIC_BASE_URL"]?.trimmed(),
+            let host = URL(string: address)?.host()?.lowercased()
+        else { return false }
+        return host != "api.anthropic.com" && host != "api.anthropic.com."
     }
 
-    private static func has(_ name: String, _ base: [String: String]) -> Bool {
-        base[name]?.isEmpty == false
+    // True when the user chose a cloud provider in their shell. A value that doesn't switch it on
+    // for certain doesn't count, as the key or a plan would pay then.
+    private static func hasProvider(_ base: [String: String]) -> Bool {
+        ChildEnvironment.providers.contains { name in
+            let value = base[name]?.trimmed().lowercased() ?? ""
+            return ["1", "true", "yes", "on"].contains(value)
+        }
     }
 }

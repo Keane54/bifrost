@@ -71,6 +71,15 @@ struct ChildEnvironmentTests {
         }
     }
 
+    // Only the names that choose a provider stay, not everything that starts the same way.
+    @Test("the child environment keeps the cloud provider that the user chose")
+    func keepsTheProvider() {
+        let more = ["CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"]
+        let env = ChildEnvironment.make(from: source.merging(more) { $1 }, pty: false)
+        #expect(env["CLAUDE_CODE_USE_BEDROCK"] == "1")
+        #expect(env["CLAUDE_CODE_USE_POWERSHELL_TOOL"] == nil)
+    }
+
     @Test("a PTY child gets TERM and COLORTERM")
     func pty() {
         let env = ChildEnvironment.make(from: source, pty: true)

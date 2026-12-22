@@ -84,7 +84,7 @@ it appears.
 | 6 | Sound for a red box | A check box |
 | 7 | Start at login | A check box |
 | 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
-| 9 | Account that pays | It says who pays for what Bifrost runs: "Your plan", "The API key in your shell", "The key, token or gateway you set up", "Nobody yet" or "Not known", with a hint on what that means for a key in your shell ("Which account pays" in [process.md](process.md)). It's read each time Settings opens, and "Nobody yet" and "Not known" have a Check again button |
+| 9 | Account that pays | It says who pays for what Bifrost runs: "Your plan", "The API key in your shell", "The key, token, gateway or cloud provider you set up", "Nobody yet" or "Not known", with a hint on what that means for a key in your shell ("Which account pays" in [process.md](process.md)). It's read each time Settings opens, and "Nobody yet" and "Not known" have a Check again button |
 | 10 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
 | 11 | Snap distance | Pixels from 0 to 32 |
 | 12 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |

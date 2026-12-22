@@ -127,12 +127,11 @@ package struct GeneralSection: View {
         case .plan(true):
             (
                 "Your plan",
-                "There's an API key in your shell too. Bifrost leaves it out of everything it "
-                    + "starts, and terminals you open keep it. The agent's background service can "
-                    + "still have it, if it started before you signed in or from a terminal, and "
-                    + "new sessions could then be billed to it. To clear that, run claude daemon "
-                    + "stop --any --keep-workers in a terminal and start a new session in Bifrost "
-                    + "within a minute, or the sessions that are running stop too."
+                "Bifrost leaves the API key in your shell out of everything it starts. Sessions "
+                    + "that already have the key keep it until you stop and resume them, and the "
+                    + "agent's background service can pass it on to new ones. If it might have "
+                    + "started with the key, run claude daemon stop --any --keep-workers in a "
+                    + "terminal, then start a session in Bifrost straight away."
             )
         case .shellKey:
             (
@@ -142,7 +141,7 @@ package struct GeneralSection: View {
             )
         case .other:
             (
-                "The key, token or gateway you set up",
+                "The key, token, gateway or cloud provider you set up",
                 "It comes from your shell or the agent's own settings, and Bifrost doesn't "
                     + "change it."
             )

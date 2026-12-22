@@ -331,6 +331,7 @@ struct GeneralSectionTests {
         // What the background service has isn't known, so the hint says how to clear it.
         #expect(plan.hint?.contains("claude daemon stop --any --keep-workers") == true)
         #expect(plan.hint?.contains("nothing is billed") == false)
+        #expect(plan.hint?.contains("until you stop and resume them") == true)
         let key = GeneralSection.payerText(.shellKey)
         #expect(key.text == "The API key in your shell")
         #expect(key.hint?.contains("billed to this key") == true)
