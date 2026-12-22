@@ -156,6 +156,23 @@ struct BoardTicketsTests {
         #expect(f.lines.values.count == 3)
     }
 
+    // The board says why it can't read, for the cards, from the last version check.
+    @Test func theWaitFollowsTheVersion() async throws {
+        let f = try BoardFixture()
+        defer { f.end() }
+        #expect(f.board.wait == nil)
+        let cases: [(String, TicketWait?)] = [
+            ("hello", .unknownVersion), ("2.1.298 (Claude Code)", .oldVersion),
+            ("2.1.299 (Claude Code)", nil),
+        ]
+        for (text, wait) in cases {
+            f.version.text.withLock { $0 = text }
+            _ = await f.board.prepare(
+                key: "PTF-0808", field: .criteria, change: "Leave bots out.")
+            #expect(f.board.wait == wait, "\(text)")
+        }
+    }
+
     // The user switches the field off while a prepare waits for its turn: the job reads the
     // settings at its turn and stops with no tool or no board, and that's no failure of the board,
     // so the Event log gets no line. Nothing runs either way.

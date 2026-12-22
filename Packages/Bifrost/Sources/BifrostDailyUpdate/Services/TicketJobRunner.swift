@@ -2,6 +2,7 @@ import BifrostFoundation
 import BifrostSessions
 import Foundation
 import OSLog
+import Observation
 
 // The two locked jobs of a ticket edit on the daily update's board (docs/behaviour/reviews.md,
 // "Ticket edits"). Prepare reads the field and gives its text now and after the change, and apply
@@ -29,6 +30,7 @@ import OSLog
 // stops it the same way, with stopped. The job ends only after its programs ended. It writes no
 // Event log line itself, the caller does that with the failure's message.
 @MainActor
+@Observable
 package final class TicketJobRunner {
     // The number of job folders to keep, the new one included. It has to be more than
     // maxRunning, so the prune never needs the folder of a job that runs.
@@ -36,6 +38,10 @@ package final class TicketJobRunner {
     // The most jobs that run at once. Reviews prepares the tickets of each PR in a task of its
     // own, so without this the count would grow with the PRs.
     package static let maxRunning = 3
+
+    // The last version check, when it stopped its job, or nil once a job gets past it. A view that
+    // shows it follows it, so a waiting card changes as soon as the version is right.
+    package private(set) var refused: ClaudeVersionCheck?
 
     private let claude: ClaudeRunner
     private let layout: DailyLayout
@@ -171,6 +177,7 @@ package final class TicketJobRunner {
             claude, minimum: ClaudeVersionCheck.mentionsMinimum,
             directory: folder.path(percentEncoded: false))
         try stopIfCancelled()
+        refused = version.ok ? nil : version
         guard version.ok else {
             await RunFolders.remove(folder)
             throw .claudeTooOld(version.version)

@@ -285,6 +285,46 @@ struct ProposalCardsTests {
         #expect(reply.after == "Apply posts this reply and resolves the thread.")
     }
 
+    // While the board can't read any ticket, a card with no texts yet says why in place of the
+    // reading line, and its buttons stay as they were. A card that has its texts, or a reason of
+    // its own, doesn't change. Once the board can read again, the card is back to reading.
+    @Test func aTicketThatCantBeReadForNowSaysWhy() throws {
+        func card(_ edit: TicketEdit, _ wait: TicketWait?, outOfDate: Bool = false) throws
+            -> ProposalCard
+        {
+            let question = Self.question(
+                .ticket(edit), line: "add it", minutes: 60, outOfDate: outOfDate)
+            let board = BoardFacts(name: "Board-A", wait: wait) { _ in true }
+            return try #require(
+                Self.cards(try Self.state([("PRRT_1", question)]), board: board).first)
+        }
+        var unread = Self.ticket
+        unread.texts = nil
+        let old = try card(unread, .oldVersion)
+        #expect(
+            old.phase
+                == .blocked(
+                    "Update Claude Code to 2.1.299 or later. Bifrost then reads PTF-0808 by "
+                        + "itself."))
+        let unknown = try card(unread, .unknownVersion)
+        #expect(
+            unknown.phase
+                == .blocked(
+                    "Bifrost couldn't check your Claude Code version. It'll try again by itself."))
+        for waiting in [old, unknown] {
+            #expect(waiting.actions == [.askForChanges, .handleMyself])
+        }
+        let reading = try card(unread, nil)
+        #expect(reading.phase == .ready && reading.actions == old.actions)
+        #expect(reading.after == ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"))
+        var failed = unread
+        failed.prepareFailed = true
+        #expect(try card(Self.ticket, .oldVersion) == card(Self.ticket, nil))
+        #expect(try card(failed, .oldVersion) == card(failed, nil))
+        #expect(
+            try card(unread, .oldVersion, outOfDate: true) == card(unread, nil, outOfDate: true))
+    }
+
     // A held CI fix is a change card about the checks: its place is the failed checks of its
     // head, its line says why Bifrost held it, and what Apply does and why it went out of date say
     // so without a thread. Out of date, it only offers I'll handle it, since there's nothing left
@@ -375,7 +415,9 @@ struct ProposalCardsTests {
         #expect(ProposalTexts.pushedFix(commit) == "Pushed \(commit.short).")
     }
 
-    // No text of a card, in any kind or state, names the provider.
+    // No text of a card, in any kind or state, names the provider, apart from the lines of a
+    // ticket that waits for a version of Claude Code (ProposalTexts.waiting), which have to say
+    // what to update.
     @Test func theCardsNameNoProvider() throws {
         var failed = Self.ticket
         failed.texts = nil

@@ -18,10 +18,22 @@ package enum TicketRead: Sendable, Equatable {
     case later
 }
 
+// Why the board can't read any ticket for now, for the cards that wait for their texts.
+package enum TicketWait: Sendable, Equatable {
+    // Claude Code is older than ClaudeVersionCheck.mentionsMinimum.
+    case oldVersion
+    // Its version couldn't be read.
+    case unknownVersion
+}
+
 @MainActor
 package protocol TicketBoard: AnyObject {
     // The board's name, for the texts that name it, or nil when there's no board.
     var name: String? { get }
+
+    // Why the last prepare or apply job didn't start, or nil once one gets past that check. It's
+    // only kept in memory, as every poll finds it again.
+    var wait: TicketWait? { get }
 
     // True when a proposal may edit the field now: there's a board, the field is ticked and it
     // has a write tool that only changes things.

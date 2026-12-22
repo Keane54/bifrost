@@ -169,7 +169,7 @@ struct TicketPrepTests {
     // are, the read ends at the first one, and each poll tries again until the board can.
     @Test func aBoardThatCantReadForNowLeavesTheEditWaiting() async throws {
         let f = try await PrepFixture()
-        f.board.later = true
+        f.board.wait = .oldVersion
         f.board.texts["OPS-1"] = Self.texts
         try await f.ask([("PRRT_1", Self.edit(), 30), ("PRRT_2", Self.edit("OPS-1"), 20)])
         let poll = Rows.answer(mine: [try Rows.pull("Owner-A/Repo-A#7")])
@@ -179,7 +179,7 @@ struct TicketPrepTests {
             #expect(f.board.calls.count == reads)
             #expect(try f.edit("PRRT_1") == Self.edit() && f.edit("PRRT_2") == Self.edit("OPS-1"))
         }
-        f.board.later = false
+        f.board.wait = nil
         f.rounds.afterPoll(poll)
         await ended(f.rounds.ticketPreps[f.pr])
         #expect(try f.edit("PRRT_1")?.texts == Self.texts && f.edit("PRRT_2")?.texts == Self.texts)

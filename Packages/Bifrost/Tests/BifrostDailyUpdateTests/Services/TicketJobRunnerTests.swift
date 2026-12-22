@@ -250,6 +250,31 @@ struct TicketJobRunnerTests {
                 + "or later.")
     }
 
+    // A refused version is there for the waiting cards, and it goes as soon as a job gets past the
+    // check, while that job still runs.
+    @Test func theRefusedVersionGoesWhileTheNextJobRuns() async throws {
+        let home = try RunHome()
+        defer { home.finish() }
+        let runner = home.ticketRunner()
+        #expect(runner.refused == nil)
+        try home.write("fake-version", "2.1.298 (Claude Code)\n")
+        await #expect(throws: TicketJobFailure.claudeTooOld("2.1.298")) {
+            try await runner.prepare(
+                ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+        }
+        #expect(runner.refused?.version == "2.1.298")
+        try home.write("fake-version", "2.1.299 (Claude Code)\n")
+        try home.write("fake-daily-hang", "")
+        let job = Task {
+            try await runner.prepare(
+                ticketSettings, key: "PTF-0808", field: .criteria, change: change)
+        }
+        try #require(await waitUntil { home.hangingPid != nil })
+        #expect(runner.refused == nil)
+        job.cancel()
+        #expect(await outcome(job) == .stopped)
+    }
+
     // Apply re-reads the field before it writes, so with no read tool it never runs, also when
     // the field has its write tool. The probe still runs, since it says which tools are there.
     @Test func anApplyWithNoReadToolRunsNothing() async throws {

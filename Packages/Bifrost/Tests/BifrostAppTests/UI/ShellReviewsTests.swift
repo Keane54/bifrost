@@ -1079,6 +1079,33 @@ struct ShellReviewsTests {
         await h.end()
     }
 
+    // The cards read from the board why it can't read a ticket for now, and go back to reading
+    // once it can.
+    @Test func aTicketCardSaysWhatTheBoardWaitsFor() async throws {
+        let board = FakeTicketBoard()
+        let h = try await Harness(
+            [], mine: [Poll.conflicting(55)], sessions: true, board: board)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#55"))
+        try await h.watch()
+        let rounds = try #require(h.parts.rounds)
+        rounds.queue.isReady = { _ in false }
+        board.wait = .oldVersion
+        let edit = TicketEdit(
+            key: "PTF-0808", field: .criteria, change: "Leave bots out.", reply: "Done.")
+        let thread = try await ask(h, pr, .ticket(edit))
+        let flow = try #require(h.parts.proposalsFlow(for: pr))
+        #expect(
+            flow.card(.item(thread))?.phase
+                == .blocked(ProposalTexts.waiting(.oldVersion, key: "PTF-0808")))
+        board.wait = nil
+        let card = try #require(flow.card(.item(thread)))
+        #expect(card.phase == .ready)
+        #expect(card.after == ProposalTexts.readingTicket(key: "PTF-0808", board: "board"))
+        try await h.unwatch()
+        await h.parts.setupTask?.value
+        await h.end()
+    }
+
     // The watcher keeps the row of a PR whose approval GitHub confirmed until the end of the
     // hold, also when the poll that follows the approval drops the PR. Then the row goes, with
     // no other poll.

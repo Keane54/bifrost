@@ -34,6 +34,10 @@ package final class BoardTickets: TicketBoard {
 
     package var name: String? { settings().source.server }
 
+    package var wait: TicketWait? {
+        runner.refused.map { $0.version == nil ? .unknownVersion : .oldVersion }
+    }
+
     // A board, the field ticked and a write tool that doesn't delete or remove things
     // (DailySettings.writeTool(for:)), the same check the apply job makes.
     package func canEdit(_ field: TicketField) -> Bool {
