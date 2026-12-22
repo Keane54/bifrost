@@ -826,6 +826,41 @@ struct ShellReviewsTests {
         await h.end()
     }
 
+    // A quit gives up after a while (QuitWait), and work that's still ending can take all of it. So
+    // what you typed is on the disk before that ends. The work here reads a PR that left the list.
+    @Test func aQuitSavesWhatYouTypedBeforeItWaitsForTheRounds() async throws {
+        let head = String(repeating: "a", count: 40)
+        let state = """
+            {"version": 1, "prs": {"owner-a/repo-a#55": {"ci": {
+            "chain": ["\(head)"], "fixes": 0, "retries": 0, "handled": [],
+            "question": {"text": "CI still fails. What next?", "head": "\(head)",
+            "jobs": ["test"], "at": 1794300000000, "byClaude": true}}}}}
+            """
+        let h = try await Harness([], state: state, sessions: true)
+        let release = TestSignal()
+        h.github.onRead = { name in
+            if name != "poll" { await release.wait(for: "end of the read") }
+        }
+        try await h.watch()
+        try #require(await waitUntil { h.github.calls.count > 1 })
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        try #require(h.parts.store).files.type(pr) { $0.draft.summary = "Two points." }
+        let file = h.layout.reviewFile(pr)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let quit = h.parts.closeForQuit()
+        #expect(
+            await waitUntil {
+                (try? String(contentsOf: file, encoding: .utf8))?.contains("Two points.") == true
+            })
+        // The read hasn't ended, so the store is still open.
+        await #expect(throws: ReviewsStoreError.otherCopy) {
+            try await ReviewsStore.open(layout: h.layout, log: Recorder<StoreEvent>())
+        }
+        release.send()
+        await quit.value
+        await h.end()
+    }
+
     // With no claude there is no part: Watch GitHub on says that Claude Code is missing, while
     // the services still look for claude it says that Reviews starts, and Watch GitHub off says
     // that Reviews is off.

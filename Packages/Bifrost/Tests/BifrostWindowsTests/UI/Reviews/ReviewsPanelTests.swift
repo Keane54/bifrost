@@ -1408,6 +1408,11 @@ struct ReviewsPanelTests {
         #expect(f.draft.error == nil && f.github.calls.isEmpty)
         f.draft.deleteEarlier()
         #expect(f.draft.earlier.isEmpty && model.menuItems(f.pr) == [.openOnGitHub])
+        #expect(await f.store.files.save(f.pr) { $0.draft.summary = "Unsent." })
+        #expect(model.menuItems(f.pr) == [.openOnGitHub, .seeText])
+        #expect(f.draft.draftTexts == ["Unsent."])
+        f.draft.deleteDraft()
+        #expect(model.menuItems(f.pr) == [.openOnGitHub])
         // An open that fails shows it too.
         flow.summary = "Again."
         await f.store.update { $0.prs[f.pr]?.recommendation = nil }
@@ -1446,6 +1451,12 @@ struct ReviewsPanelTests {
         #expect(f.draft.earlier == ["Two points."] && f.github.calls.isEmpty)
         f.draft.deleteEarlier()
         #expect(model.keptPRs.isEmpty)
+        // A draft you never sent counts just as much, and it shows without a review below it.
+        #expect(await f.store.files.save(gone) { $0.draft.summary = "Unsent." })
+        #expect(model.keptPRs == [gone] && f.draft.draftTexts == ["Unsent."])
+        #expect(f.draft.earlier.isEmpty && f.draft.canDeleteDraft)
+        f.draft.deleteDraft()
+        #expect(model.keptPRs.isEmpty && f.draft.draftTexts.isEmpty && !f.draft.canDeleteDraft)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }

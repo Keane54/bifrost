@@ -3429,7 +3429,11 @@ Reviewed and Closed, which opens the panel on just that text ("You typed this on
 of this pull request."). An open that fails shows it as well. When the PR has no row at all, as
 after a merge or when its repository was renamed, To review ends with a quiet line for it, "Unsent
 review of *owner/repo#12*, no longer listed", which opens the same panel to read, copy or delete the
-text. The line goes with the text.
+text. The line goes with the text. A draft you never sent counts in the same way. It shows under
+"Unsent draft" ("You wrote this for a review of this pull request and didn't send it."), with each
+comment's place, how many conversations you'd ticked to resolve, and a line when there's something
+in it that only a newer Bifrost can read. Delete draft takes all of it but that last part, and isn't
+there while a submission still holds some of it.
 
 #### The draft form
 
