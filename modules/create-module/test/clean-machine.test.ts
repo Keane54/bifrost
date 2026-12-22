@@ -9,6 +9,7 @@
 // pnpm --dir modules seed-offline has to run first, with the network, which check.sh's install
 // step does. The test uses the real store and metadata cache on purpose, as they're what the
 // workspace's install and the seed fill, and an offline install can't get packages anywhere else.
+// The two tests of what an offline install needs give pnpm a store and a cache of their own.
 //
 // Every command runs with pnpm's proxy pointed at a closed port and no retries, so anything that
 // does reach for the network fails at once, which the second test proves. pnpm 12 takes its
@@ -20,6 +21,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -31,7 +33,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { afterAll, beforeAll, describe, inject, onTestFinished, test } from 'vitest'
@@ -48,6 +50,7 @@ import {
   tarballs,
   tempRoot,
 } from './packed-module.ts'
+import { seedStore, seedVerdict } from './scratch-store.ts'
 
 const workspace = join(import.meta.dirname, '..', '..')
 
@@ -421,6 +424,79 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
     assert.ok(seconds < 10, `pnpm ${args.join(' ')} took ${seconds.toFixed(1)} s to fail`)
   }
   assert.equal(existsSync(join(project, 'node_modules', 'react')), false)
+})
+
+// The second offline promise: a module with its lockfile installs, tests and builds with no network
+// on a machine that's installed it before. Three things make that work, and here each is all there
+// is of its kind: the lockfile, a store with just the packages it names, and pnpm's record that the
+// lockfile meets the release-age policy. The metadata cache isn't one of them. Without the record
+// pnpm wants the registry to check the versions' ages again, so a full store isn't enough.
+test('aModuleWithItsLockfileInstallsFromASeededStoreAlone', { timeout: 120_000 }, async t => {
+  const root = tempRoot(t)
+  const env = environment(root)
+  const first = join(root, 'first')
+  await scaffoldFrom(packedPackages(), root, first, env)
+  await run('pnpm', ['install', '--offline'], first, env)
+  const lockfile = join(realpathSync(first), 'pnpm-lock.yaml')
+
+  const folder = join(root, 'again')
+  cpSync(first, folder, { recursive: true, filter: path => basename(path) !== 'node_modules' })
+  const [store, cache] = [join(root, 'store'), join(root, 'cache')]
+  const scratch = { ...env, pnpm_config_store_dir: store, pnpm_config_cache_dir: cache }
+  const install = ['install', '--offline', '--frozen-lockfile']
+
+  seedStore(lockfile, store, env)
+  const unchecked = await attempt('pnpm', install, folder, scratch)
+  assert.equal(unchecked.ok, false, "it installed a lockfile whose versions' ages it can't know")
+  assert.match(unchecked.output, /Lockfile failed supply-chain policy check/)
+  assert.ok(lacksOfflineMetadata(unchecked.output), unchecked.output)
+
+  seedVerdict(lockfile, cache)
+  const unstocked = await attempt('pnpm', install, folder, {
+    ...scratch,
+    pnpm_config_store_dir: join(root, 'empty-store'),
+  })
+  assert.equal(unstocked.ok, false, 'it installed from an empty store')
+  assert.match(unstocked.output, /ERR_PNPM_NO_OFFLINE_TARBALL/)
+
+  await run('pnpm', install, folder, scratch)
+  assert.equal(readFileSync(join(folder, 'pnpm-lock.yaml'), 'utf8'), readFileSync(lockfile, 'utf8'))
+  assert.match(await run('pnpm', ['test'], folder, scratch), /Test Files {2}1 passed \(1\)/)
+  await run('pnpm', ['build'], folder, scratch)
+  assert.ok(existsSync(join(folder, 'dist', 'module.js')))
+  assert.deepEqual(readdirSync(cache), ['lockfile-verified.jsonl'])
+})
+
+// The third is no promise at all: a brand-new module has no lockfile, so its first install needs
+// the registry's metadata for everything it might pick, as well as the packages. The tests above
+// have both from the seed. With neither, the first thing pnpm misses is the metadata for the pnpm
+// the module pins, before it gets to any of the module's own packages, and with only the metadata
+// it's the first package. Either way it's the install that fails, and it leaves nothing behind.
+test('aNewModulesFirstInstallNeedsTheRegistrysMetadataAndEveryPackage', {
+  timeout: 60_000,
+}, async t => {
+  const root = tempRoot(t)
+  const env = environment(root)
+  const folder = join(root, 'hello-module')
+  await scaffoldFrom(packedPackages(), root, folder, env)
+  const noPackages = { ...env, pnpm_config_store_dir: join(root, 'store') }
+  const nothing = { ...noPackages, pnpm_config_cache_dir: join(root, 'cache') }
+
+  const cold = await attempt('pnpm', ['install', '--offline'], folder, nothing)
+  assert.equal(cold.ok, false, 'it installed with an empty cache')
+  assert.ok(lacksOfflineMetadata(cold.output), cold.output)
+  const missing = cold.output.replace(/\s+/g, ' ')
+  assert.match(missing, new RegExp(`Failed to resolve pnpm@${versions.pnpm} in package mirror`))
+
+  const closed = await attempt('pnpm', ['install'], folder, nothing)
+  assert.equal(closed.ok, false, 'it installed with the network closed')
+  assert.ok(couldntReachTheRegistry(closed.output), closed.output)
+  assert.match(closed.output, /https:\/\/registry\.npmjs\.org\/pnpm\b/)
+
+  const warm = await attempt('pnpm', ['install', '--offline'], folder, noPackages)
+  assert.equal(warm.ok, false, 'it installed from an empty store')
+  assert.match(warm.output, /ERR_PNPM_NO_OFFLINE_TARBALL/)
+  assert.equal(existsSync(join(folder, 'node_modules', FRAMEWORK)), false)
 })
 
 // The pnpm a module pins waits a day before it takes a newly published version of anything, as
