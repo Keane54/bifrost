@@ -748,7 +748,7 @@ Fixed layout a module's panel opens as a tab in the middle.
 
 ### Signals
 
-A module hears four signals on protocol 2's signal line, each as `{"name": …, "type": "signal",
+A module hears four signals on the signal line, which came with protocol 2, each as `{"name": …, "type": "signal",
 "value": …}`, which the host hands to `__bifrostOnSignal`:
 
 - `refresh`, with no value, when you press Refresh.
@@ -822,6 +822,7 @@ there.
 | This module isn't installed or loaded. Add it again from Settings > Modules. | A panel restored from a saved layout whose module is on neither list, or a dev module's panel with Developer mode off | None |
 | The reason in Settings > Modules, such as "Modules were running in another copy of Bifrost when this one opened. Quit that one if it's still open, then open this one again to use them here." | A panel in a saved layout, in a copy of Bifrost that runs no modules ("Where a module can run", above) | None |
 | Bifrost couldn't find this module's folder. | A start or a Reload found a dev module's folder gone | Reload |
+| Incompatible with this version of Bifrost. | The module needs something this Bifrost doesn't have, such as after you've gone back to an older one (see "What a module requires") | None |
 
 A pause always means a fresh host, because a module whose batch was refused no longer agrees with
 Heimdall's copy of its tree, so every later batch would be refused too. Resume starts that fresh
@@ -953,7 +954,8 @@ Bifrost deletes the module's stamp before it saves anything you take away (`modu
 `docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,
 so a full disk that refuses the save doesn't bring the permission back. The row then says "Off.
 Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
-module's next start asks you for its other permissions again. If not even the stamp could be
+module's next start asks you for all it had, the one you turned off included, as the file still has
+the older answers. If not even the stamp could be
 deleted, or the disk couldn't be made to keep that it was, it says "Off for now, but Bifrost
 couldn't save it, so it may be on again after a restart. Bifrost is still trying." A Slack channel
 you untick, a daily cap you lower or a model you change says the same of the change, as `slack-read`
