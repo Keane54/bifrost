@@ -951,7 +951,10 @@ deleted, or the disk couldn't be made to keep that it was, it says "Off for now,
 couldn't save it, so it may be on again after a restart. Bifrost is still trying." A Slack channel
 you untick, a daily cap you lower or a model you change says the same of the change, as `slack-read`
 or `llm-jobs` itself can still be on. The Event log says when it couldn't be saved, and again once
-it has been.
+it has been. When nothing can be saved for as long as Bifrost runs, as it couldn't read
+`heimdall.json` or couldn't make the copy that goes ahead of the first save over it, the row says
+"Bifrost can't save this change. It applies until Bifrost quits, and then the module asks again."
+and the Event log says the same.
 
 ### What a module's start asks
 

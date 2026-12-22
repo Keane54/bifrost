@@ -64,6 +64,10 @@ package enum ModulesRows {
                 + "Bifrost is still trying."
         }
     }
+    // The same when nothing can be saved for as long as Bifrost runs, on or off.
+    package static let unsavedUntilQuit =
+        "Bifrost can't save this change. It applies until Bifrost quits, and then the module asks "
+        + "again."
 
     // An entry a later Bifrost wrote that this one can't read, on a row that only has Remove.
     package static let held =

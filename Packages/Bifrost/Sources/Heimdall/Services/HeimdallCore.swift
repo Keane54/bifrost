@@ -925,6 +925,9 @@ package final class HeimdallCore {
             saidUnsaved.insert(id)
             let text = TakenText.unsaved(on: on, afterRestart: now?.state == .stuck)
             log("\(id): \(text)")
+        case .untilQuit:
+            saidUnsaved.insert(id)
+            log("\(id): \(TakenText.untilQuit)")
         case .saving: break
         case nil:
             if saidUnsaved.remove(id) != nil { log("\(id): \(TakenText.saved(on: on))") }
@@ -1005,14 +1008,19 @@ private enum TakenText {
             "Bifrost couldn't save a change to what this module may do. It still applies, and "
                 + "Bifrost is trying again."
         case (true, true):
-            "Bifrost couldn't save a change that lets this module do less, so it may be undone "
-                + "after a restart. Bifrost is still trying."
+            "Bifrost couldn't save a change to what this module may do, so it may be undone after "
+                + "a restart. Bifrost is still trying."
         }
     }
 
+    // When nothing can be saved for as long as Bifrost runs.
+    static let untilQuit =
+        "Bifrost can't save what this module may do, so this change applies until Bifrost quits, "
+        + "and then the module asks again."
+
     static func saved(on: Bool) -> String {
         on
-            ? "The change that lets this module do less is saved now."
+            ? "The change to what this module may do is saved now."
             : "The permission that was taken away is saved now."
     }
 }

@@ -220,9 +220,10 @@ extension HeimdallFile {
 //   K.aDeleteTheDiskWontKeepIsTriedAgain, K.aQuitWaitsForTheDiskToKeepADelete
 // - What isn't saved stays as the user left it, is tried again until it is and once more at a quit,
 //   and taken says so, and whether a restart could undo it. When heimdall.json couldn't be read
-//   there's no save to try, and only the deletes are tried again, at the quit.
+//   there's no save to try, and only the deletes are tried again, at the quit. When its first copy
+//   couldn't be made the save is off too, and taken says of both that nothing will be saved.
 //   R.aFailedSwitchOffStaysOffAndTriesAgain, R.aStampThatCantBeDeletedIsStuckUntilItCan,
-//   K.anAnswerWhoseOldStampWontGoSaysSo
+//   K.anAnswerWhoseOldStampWontGoSaysSo, K.aChangeNothingCanSaveHoldsUntilTheQuit
 // - An Allow gives only what its ask showed. K.aFreshAllowLeavesOutWhatALaterBifrostAdded
 @MainActor
 package final class HeimdallStore {
@@ -234,6 +235,10 @@ package final class HeimdallStore {
             // The write failed, but the stamp has gone, so it's off when Bifrost next starts, and
             // after a power cut once the delete is synced.
             case unsaved
+            // The same, but with nothing to try again, as the file couldn't be read or the copy
+            // that goes ahead of its first save couldn't be made. So it holds until Bifrost quits,
+            // and then the module asks again.
+            case untilQuit
             // The stamp couldn't be deleted either, or the disk couldn't be made to keep that, so
             // what the file still allows may be on again after a restart.
             case stuck
@@ -549,7 +554,8 @@ package final class HeimdallStore {
     }
 
     private func failedState(_ id: String) -> Taken.State {
-        mayComeBack(id) ? .stuck : .unsaved
+        if mayComeBack(id) { return .stuck }
+        return queue?.lastWriteSkipped ?? true ? .untilQuit : .unsaved
     }
 
     // Every permission the user has answered about, which is what an old stamp that won't go is

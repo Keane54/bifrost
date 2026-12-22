@@ -199,6 +199,9 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     package private(set) var task: Task<Void, Never>?
     // The generation of the last save. The value of the open is generation 0.
     package private(set) var generation = 0
+    // True when the last write that ended wrote nothing, as the saver's save is off or the value
+    // was over its limit, so trying the same value again won't help.
+    package private(set) var lastWriteSkipped = false
     // The last write that ended. The value of the open counts as saved, because a new open reads
     // the same value again.
     private var written = (generation: 0, saved: true)
@@ -259,6 +262,7 @@ package final class SaveQueue<Value: Encodable & Sendable> {
                 if case .failed(let failure) = result, retries == nil || failures == 1 {
                     saver.log.record(.saveFailed(what: saver.what, error: failure))
                 }
+                lastWriteSkipped = result == .skipped
                 finish(next.generation, saved: result == .saved)
             }
             self.task = nil

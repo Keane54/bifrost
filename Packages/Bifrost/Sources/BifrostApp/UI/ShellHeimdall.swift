@@ -358,7 +358,7 @@ extension Shell {
         // With no core nothing's granted, as an empty record allows nothing.
         let record = core?.record(manifest.id) ?? ModuleRecord()
         let jobs = record.grants.has(.jobs, in: manifest)
-        let taken = core?.taken(manifest.id).flatMap { $0.state == .saving ? nil : $0 }
+        let taken = core?.taken(manifest.id)
         return manifest.permissions.map { asked in
             let on = record.grants.has(asked.permission, in: manifest)
             let unsaved = taken?.permissions.contains(asked.permission) == true
@@ -368,8 +368,16 @@ extension Shell {
                 detail: permissionDetail(asked, record: record, manifest: manifest, core: core),
                 action: asked.permission == .slackRead && on ? ModulesRows.chooseChannels : nil,
                 optional: asked.optional,
-                warning: unsaved
-                    ? ModulesRows.unsaved(on: on, afterRestart: taken?.state == .stuck) : nil)
+                warning: unsaved ? unsavedWarning(taken?.state, on: on) : nil)
+        }
+    }
+
+    private static func unsavedWarning(_ state: HeimdallStore.Taken.State?, on: Bool) -> String? {
+        switch state {
+        case nil, .saving: nil
+        case .unsaved: ModulesRows.unsaved(on: on, afterRestart: false)
+        case .untilQuit: ModulesRows.unsavedUntilQuit
+        case .stuck: ModulesRows.unsaved(on: on, afterRestart: true)
         }
     }
 

@@ -511,6 +511,11 @@ stamp is there (`GrantStamps`, `ModuleRecord.needsStamp`).
   the disk can't be made to keep that it was, both say the change may be undone after a restart. If
   the store never saw what was taken, because it couldn't read the file, the rows of every
   permission you've answered about say it.
+- Two things turn saving off for as long as Bifrost runs: a `heimdall.json` it couldn't read, and a
+  first copy (`heimdall.json.unreadable`, or the backup of a later version's file) it couldn't make.
+  Then there's no later try to promise, so the row and the Event log say the change applies until
+  Bifrost quits and the module asks again after that. If the old stamp won't go either, they say
+  the change may be undone, as above.
 - A power cut can undo whatever the disk hasn't been made to keep, so two things are synced. The
   `module-grants` folder is, as soon as a stamp's deleted, off the main actor and whether or not the
   save works, which takes about 3 ms. And the save doesn't count until the `Modules` folder is ("The

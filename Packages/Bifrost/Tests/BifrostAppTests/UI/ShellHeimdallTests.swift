@@ -397,6 +397,58 @@ struct ShellHeimdallTests {
         #expect(await waitUntil { warnings() == [nil, nil, nil] })
     }
 
+    // When nothing can be saved for as long as Bifrost runs, as heimdall.json can't be read or the
+    // copy that goes ahead of its first save can't be made, the row says the change ends there. It
+    // says so of a permission that's off and of a lower cap on one that's on.
+    @Test(arguments: ["no read", "no first copy"])
+    func whenSavingIsOffTheRowSaysHowLongTheChangeHolds(broken: String) async throws {
+        let folder = try TemporaryFolder()
+        let support = folder.url.appending(path: "support", directoryHint: .isDirectory)
+        let modules = support.appending(path: "Modules", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: modules, withIntermediateDirectories: true)
+        let file = modules.appending(path: "heimdall.json")
+        try Data("{ no".utf8).write(to: file)
+        if broken == "no read" {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0], ofItemAtPath: file.path(percentEncoded: false))
+        } else {
+            try FileManager.default.createDirectory(
+                at: modules.appending(path: "heimdall.json.unreadable"),
+                withIntermediateDirectories: false)
+        }
+        let core = HeimdallCore(
+            supportFolder: support,
+            jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
+            links: .none, clock: ManualClock(), log: { _ in })
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        let manifest = ModuleManifest(
+            id: "demo", name: "Demo", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Demo")],
+            permissions: [
+                PermissionRequest(permission: .notify, reason: "Says when it's done."),
+                PermissionRequest(permission: .jobs, reason: "Sums it up."),
+            ])
+        let module = DevModule(manifest: manifest, folder: folder.appending("demo"), sha256: "")
+            .entry
+        core.listed = { $0 == "demo" ? module : nil }
+        await core.waitForOpen()
+        core.allow(module)
+        let warnings = { Shell.permissionRows(module, core: core).map(\.warning) }
+        #expect(warnings() == [nil, nil])
+
+        core.setPermission(.notify, on: false, module: "demo")
+        let text =
+            "Bifrost can't save this change. It applies until Bifrost quits, and then the module "
+            + "asks again."
+        #expect(await waitUntil { warnings() == [text, nil] })
+        core.setDailyCap(1, module: "demo")
+        #expect(await waitUntil { warnings() == [text, text] })
+        #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true])
+    }
+
     // A module's slack-read row in Settings lists the channels chosen for it, and has Choose
     // channels… only while slack-read is on. Its open-links row names the hosts whose links open
     // straight away: those the user allowed that the manifest still names while it's on, and the
