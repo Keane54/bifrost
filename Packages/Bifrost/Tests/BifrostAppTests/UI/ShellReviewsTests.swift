@@ -1117,7 +1117,8 @@ struct ShellReviewsTests {
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.recommendation = RecommendationMark(
-                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at)
+                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at,
+                target: "main")
             state.prs[pr] = prState
         }
         h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
@@ -1160,7 +1161,8 @@ struct ShellReviewsTests {
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.recommendation = RecommendationMark(
-                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at)
+                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: at,
+                target: "main")
             state.prs[pr] = prState
         }
         h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
@@ -1442,7 +1444,8 @@ struct ShellReviewsTests {
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.recommendation = RecommendationMark(
-                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: now)
+                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: now,
+                target: "main")
             state.prs[pr] = prState
         }
         h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
@@ -1492,7 +1495,7 @@ struct ShellReviewsTests {
             var prState = state.prs[pr] ?? PRState()
             prState.recommendation = RecommendationMark(
                 value: .approve, why: "the retry works", headSHA: head, reviewID: nil, at: at,
-                note: "What the change does.", findings: [minor, nit])
+                note: "What the change does.", findings: [minor, nit], target: "main")
             state.prs[pr] = prState
         }
         h.github.answers["poll"] = .success(try Poll.answer([Poll.pr(101, head: head.hex)]))

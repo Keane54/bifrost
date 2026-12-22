@@ -735,10 +735,13 @@ struct ReviewsStateTests {
         ]
         var dropped = DroppedFields()
         let mark = try #require(RecommendationMark(stored: old, dropped: &dropped))
-        #expect(mark.note == "" && mark.findings == [])
+        #expect(mark.note == "" && mark.findings == [] && mark.target == nil)
         #expect(mark.value == .approve && mark.reviewID == nil && mark.why == "Looks good.")
         #expect(dropped.sorted.isEmpty)
         #expect(mark.stored == old)
+        var targeted = mark
+        targeted.target = "main"
+        #expect(RecommendationMark(stored: targeted.stored, dropped: &dropped) == targeted)
     }
 
     // A mark whose findings do not read in full goes as a whole, so a damaged file never makes a

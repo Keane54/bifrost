@@ -773,12 +773,23 @@ package final class ReviewsPanelModel {
         case nil:
             break
         }
+        startApproval(pr, target: nil, click: click)
+    }
+
+    // target: the branch the user confirmed. When the PR is for another branch than at the review,
+    // Bifrost's own dialog asks, and its Approve is the click that sends. Without it, the reason
+    // shows in the error line.
+    private func startApproval(_ pr: PRKey, target: String?, click: UserClick) {
         guard let approver = links.approver() else { return }
         error = nil
-        approval = Task.immediate { [weak self] in
+        approval = Task.immediate { [weak self, links] in
             do throws(ApproveRefusal) {
-                try await approver.approve(pr, click: click)
+                try await approver.approve(pr, target: target, click: click)
             } catch {
+                if let question = error.targetQuestion, await links.confirm(question.text) {
+                    self?.startApproval(pr, target: question.target, click: UserClick())
+                    return
+                }
                 self?.error = error.message
                 if error.linksToGitHub { self?.errorPR = pr }
             }

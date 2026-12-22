@@ -2841,6 +2841,20 @@ and never use it, so an unfinished one of another app doesn't hold an approval b
 doesn't say, Bifrost can't tell and doesn't approve. Only an approval asks for all this, so an
 account that may not read it can still comment and request changes.
 
+An approval is also for the branch the review was for. The result keeps its name, and the read
+before the approval compares it with the one the PR has now. If somebody pointed the PR at another
+branch, Bifrost's own dialog says so ("Target changed from *basket-v2* to *main*."), and only its
+Approve sends the approval, which again goes only if the PR is still for that branch. Cancel leaves
+the reason in the error line, with Open on GitHub, and Approve can be clicked again. New commits on
+the same branch are no change, but a branch that was renamed looks the same as another one, so it
+asks as well. A result from Bifrost 1.7 or older has no branch, so its approval asks once which one
+you expect. Comment and Request changes don't ask, as they don't let anything merge.
+
+What's read can still change until GitHub has the approval. That's the time to save the record and
+to start `gh` once more, about a second as a rule, and never more than the 30 seconds `gh` gets.
+GitHub holds the approval to the commit, but it takes no branch, so a target that changes in just
+that moment isn't noticed.
+
 No results, a result Bifrost can't read and a
 result for an older commit are never taken for a pass. That also means Bifrost can't approve a PR in
 a repository without CI for now, so it says so and links to the PR on GitHub, where you can. An

@@ -190,6 +190,8 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
     package var value: Recommendation
     package var why: String
     package var headSHA: CommitID
+    // The branch the PR was for at the review, or nil from an older Bifrost.
+    package var target: String?
     // The pending review on GitHub that a round of an older Bifrost made or added to. A round of
     // this one leaves nil. It doesn't prove who made that review.
     package var reviewID: NodeID?
@@ -205,8 +207,9 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
 
     package init(
         value: Recommendation, why: String, headSHA: CommitID, reviewID: NodeID?, at: Date,
-        deleted: Bool = false, note: String = "", findings: [Finding] = []
+        deleted: Bool = false, note: String = "", findings: [Finding] = [], target: String? = nil
     ) {
+        self.target = target
         self.value = value
         self.why = why
         self.headSHA = headSHA
@@ -253,7 +256,8 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
             value: mark, why: why, headSHA: headSHA,
             reviewID: object.read("reviewId", &dropped, \.nodeID), at: at,
             deleted: object.flag("deleted", &dropped),
-            note: object.read("note", &dropped, \.string) ?? "", findings: findings)
+            note: object.read("note", &dropped, \.string) ?? "", findings: findings,
+            target: object.read("target", &dropped, \.string))
     }
 
     package var stored: JSONValue {
@@ -262,6 +266,7 @@ package struct RecommendationMark: Sendable, Equatable, StoredValue {
             "reviewId": .text(reviewID?.text), "at": .time(at),
         ]
         if deleted { fields["deleted"] = true }
+        if let target { fields["target"] = .string(target) }
         if !note.isEmpty { fields["note"] = .string(note) }
         if !findings.isEmpty { fields["findings"] = .array(findings.map(\.stored)) }
         return .object(fields)

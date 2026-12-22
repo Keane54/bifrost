@@ -1217,6 +1217,55 @@ struct ReviewsPanelTests {
         await f.end()
     }
 
+    // The PR is for another branch than at the review. Bifrost's own dialog says so, from the row
+    // and from the panel, and only its Approve sends. Without it, the reason shows with the way to
+    // GitHub, and Approve can be clicked again.
+    @Test(arguments: [false, true])
+    func anotherTargetAsksBeforeItApproves(_ panel: Bool) async throws {
+        let f = try await DraftPanelFixture(.approve, draft: false)
+        f.target = "basket-v2"
+        if panel {
+            await f.setFindingsMark()
+            f.row.approveCheck = .findings
+            f.row.findingsPanel = true
+            f.draft.openFindings(f.pr)
+            f.draft.findings?.ticked = []
+        } else {
+            await f.setMark(.approve, draft: false)
+        }
+        f.answerFresh(pending: false)
+        let approve = GitHubWrite.approveCommit(
+            pr: try #require(NodeID("PR_node7")), commit: f.head, click: UserClick())
+        f.answer(approve, state: "APPROVED")
+        let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
+        let asked = Recorder<ConfirmText>()
+        // Cancel the first time, Approve the second.
+        f.links.confirm = {
+            asked.record($0)
+            return asked.values.count == 2
+        }
+        func click() async {
+            if panel {
+                f.draft.approveFindings(click: UserClick())
+                await f.draft.task?.value
+                await f.draft.task?.value
+            } else {
+                model.approve(f.pr, click: UserClick())
+                await model.approval?.value
+                await model.approval?.value
+            }
+        }
+        await click()
+        let refusal = ApproveRefusal.targetChanged(from: "basket-v2", to: "main")
+        #expect(asked.values == [try #require(refusal.targetQuestion).text])
+        #expect(f.written.isEmpty && (panel ? f.draft.error : model.error) == refusal.message)
+        await click()
+        #expect(asked.values.count == 2 && f.written == [approve])
+        #expect((panel ? f.draft.error : model.error) == nil)
+        f.panels.releaseBody(for: .reviews)
+        await f.end()
+    }
+
     // Approve on a row where Claude found only nits approves at once with no text: one plain
     // approval, and no Review panel.
     @Test func approveOnANitsOnlyRowApprovesAtOnce() async throws {

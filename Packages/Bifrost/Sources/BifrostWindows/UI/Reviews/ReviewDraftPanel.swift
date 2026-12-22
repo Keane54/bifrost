@@ -426,9 +426,13 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     // Approve in the findings form: the ticked findings and the summary go with the approval,
     // and with nothing ticked and no summary it is a plain approval with no text.
     package func approveFindings(click: UserClick) {
+        approveFindings(target: nil, click: click)
+    }
+
+    private func approveFindings(target: String?, click: UserClick) {
         guard canPost, let findings else { return }
         runFindings(findings) { () async throws(FindingsRefusal) in
-            try await findings.approve(click: click)
+            try await findings.approve(target: target, click: click)
         }
     }
 
@@ -480,6 +484,15 @@ package final class ReviewDraftPanels: PanelBodiesPart {
                 refusal = error
             }
             guard let self, self.findings === findings else { return }
+            // The PR is for another branch than at the review: the Approve of the dialog sends.
+            if case .approveRefused(let approval)? = refusal,
+                let question = approval.targetQuestion, await links.confirm(question.text)
+            {
+                guard self.findings === findings else { return }
+                approveFindings(target: question.target, click: UserClick())
+                return
+            }
+            guard self.findings === findings else { return }
             if let refusal {
                 error = refusal.message
                 errorMayHaveChanged = refusal.mayHaveChanged

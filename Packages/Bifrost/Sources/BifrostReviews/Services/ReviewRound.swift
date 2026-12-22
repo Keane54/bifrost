@@ -270,7 +270,8 @@ final class ReviewRound {
         let saved = store.files[pr].runs.last { $0.id == run.id } ?? run
         let mark = RecommendationMark(
             value: saved.verdict, why: saved.reason, headSHA: saved.commit, reviewID: nil,
-            at: saved.at, note: saved.note, findings: saved.findings.map(\.finding))
+            at: saved.at, note: saved.note, findings: saved.findings.map(\.finding),
+            target: saved.base?.branch)
         await store.update { state in
             var prState = state.prs[pr] ?? PRState()
             prState.round = nil

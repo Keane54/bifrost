@@ -29,7 +29,7 @@ package enum DraftQueries {
           viewer { login }
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-              id url state
+              id url state baseRefName
               author { login }
               \(PollQuery.checks(checksLimit))
               \(more)

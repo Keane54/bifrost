@@ -16,7 +16,8 @@ struct ApproveGuardTests {
     ) throws -> FreshPR {
         FreshPR(
             account: Rows.viewer, id: try ReviewData.node("PR_node7"), url: url, author: author,
-            headSHA: try ReviewData.commit(), checks: HeadChecks(rollup: ci, onHead: true),
+            headSHA: try ReviewData.commit(), target: "main",
+            checks: HeadChecks(rollup: ci, onHead: true),
             toCome: .none, pending: pending, opinions: opinions)
     }
 
@@ -25,7 +26,8 @@ struct ApproveGuardTests {
     {
         RecommendationMark(
             value: value, why: "", headSHA: try ReviewData.commit(),
-            reviewID: try review.map(ReviewData.node), at: Rows.now, deleted: deleted)
+            reviewID: try review.map(ReviewData.node), at: Rows.now, deleted: deleted,
+            target: "main")
     }
 
     // Claude's Approve mark with the note and the findings: no draft, unless the test gives one.
@@ -33,7 +35,7 @@ struct ApproveGuardTests {
         RecommendationMark(
             value: .approve, why: "", headSHA: try ReviewData.commit(),
             reviewID: try review.map(ReviewData.node), at: Rows.now, note: FlowFixture.note,
-            findings: FlowFixture.findings)
+            findings: FlowFixture.findings, target: "main")
     }
 
     private func refusal(_ read: FreshPR, _ mark: RecommendationMark) -> ApproveRefusal? {

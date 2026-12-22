@@ -186,8 +186,8 @@ package final class FindingsFlow {
     }
 
     // Approve with the ticked findings and the summary. With neither it is a plain approval with no
-    // text (ApproveFlow).
-    package func approve(click: UserClick) async throws(FindingsRefusal) {
+    // text (ApproveFlow). target is the branch the user confirmed after a refusal about it.
+    package func approve(target: String? = nil, click: UserClick) async throws(FindingsRefusal) {
         try await act { () async throws(FindingsRefusal) in
             let (pr, mark, run, _) = try startWrite(.approve)
             // An approval from the row gets its own text; any other write is still sending.
@@ -195,7 +195,8 @@ package final class FindingsFlow {
             if writes.running.contains(pr) { throw .busy }
             do throws(ApproveRefusal) {
                 try await approver.approve(
-                    pr, panel: PanelApproval(mark: mark, run: run), click: click)
+                    pr, panel: PanelApproval(mark: mark, run: run), target: target,
+                    click: click)
             } catch {
                 throw .approveRefused(error)
             }

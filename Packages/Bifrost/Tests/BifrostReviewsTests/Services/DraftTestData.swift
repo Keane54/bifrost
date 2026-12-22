@@ -137,7 +137,7 @@ final class FlowFixture {
         RecommendationMark(
             value: value, why: "The reason.", headSHA: head,
             reviewID: draft ? try ReviewData.node(Self.claudeReview) : nil, at: Rows.at(-30),
-            note: note)
+            note: note, target: "main")
     }
 
     // The mark of a result on this Mac for the head, with the private note and the findings: an
@@ -147,7 +147,7 @@ final class FlowFixture {
     {
         RecommendationMark(
             value: value, why: "the retry change is correct", headSHA: head, reviewID: nil,
-            at: at, note: Self.note, findings: Self.findings)
+            at: at, note: Self.note, findings: Self.findings, target: "main")
     }
 
     // The fresh read of the PR: open, by user-a, on the head, with Claude's draft as the pending

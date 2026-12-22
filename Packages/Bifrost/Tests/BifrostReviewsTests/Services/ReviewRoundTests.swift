@@ -324,6 +324,7 @@ extension ReviewRoundTests.Rounds {
         #expect(run.commit == f.head && run.summary == "One bug blocks this.")
         #expect(run.findings.map(\.finding.body) == ["Use `<` here."])
         #expect(run.findings.map(\.lines) == ["line eleven"])
+        #expect(mark.target == "main")
         #expect(run.base == base && base?.branch == "main" && base?.mergeBases.count == 1)
         #expect(state.lastReviewedCommit == f.head)
         #expect(state.reviewSession?.name == RoundFixture.name)

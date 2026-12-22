@@ -7,6 +7,7 @@
 // user ticked). Approve never submits a draft review: Claude's old Approve draft opens in the
 // Review panel, so the user sees it first.
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 
 // The PR as GitHub gives it just before a write of the Approve button or of the Review panel
@@ -25,6 +26,8 @@ package struct FreshPR: Sendable, Equatable {
     package var checks: HeadChecks
     // What may still be to come on that commit after a pass.
     package var toCome: PendingChecks
+    // The branch the PR is for. A value made without one matches no review.
+    package var target: String
     // The pending review of the viewer, or nil.
     package var pending: PendingDraft?
     // The newest opinions of the viewer (approvals, change requests and dismissals).
@@ -34,7 +37,7 @@ package struct FreshPR: Sendable, Equatable {
 
     package init(
         account: String, id: NodeID, url: String, state: PRLifecycle = .open, author: String,
-        headSHA: CommitID,
+        headSHA: CommitID, target: String = "",
         checks: HeadChecks = HeadChecks(), toCome: PendingChecks = .unread,
         pending: PendingDraft? = nil, opinions: [ViewerOpinion] = [], ownReviews: [String] = []
     ) {
@@ -46,6 +49,7 @@ package struct FreshPR: Sendable, Equatable {
         self.headSHA = headSHA
         self.checks = checks
         self.toCome = toCome
+        self.target = target
         self.pending = pending
         self.opinions = opinions
         self.ownReviews = ownReviews
@@ -75,7 +79,9 @@ package struct FreshPR: Sendable, Equatable {
                     commit: item["commit"]?.object?["oid"]?.string.flatMap(CommitID.init))
             }.first
             let opinions = ViewerOpinion.list(node["opinions"].nodes)
-            guard node["own"]?.object != nil else { return .failure(.badAnswer) }
+            guard node["own"]?.object != nil, let target = node["baseRefName"]?.string else {
+                return .failure(.badAnswer)
+            }
             let own = node["own"].nodes.compactMap { $0["id"]?.string }
             let checks = wire.data.repository.pullRequest.headChecks(&faults)
             return .success(
@@ -83,7 +89,8 @@ package struct FreshPR: Sendable, Equatable {
                     account: wire.data.viewer.login, id: id, url: node["url"]?.string ?? "",
                     state: state,
                     author: node["author"]?.object?["login"]?.string ?? "", headSHA: head,
-                    checks: checks, toCome: PendingChecks(node, head: head, checks: checks),
+                    target: target, checks: checks,
+                    toCome: PendingChecks(node, head: head, checks: checks),
                     pending: pending, opinions: opinions, ownReviews: own))
         }
     }
@@ -145,6 +152,12 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     case checksMissing([String])
     // The user has a pending review of their own: an approval can't go next to it.
     case pendingReview
+    // The PR is for another branch than at the review, so its changes may be others. Nothing was
+    // sent.
+    case targetChanged(from: String, to: String)
+    // The review is from an older Bifrost, which saved no target. This is the one of now. Nothing
+    // was sent.
+    case targetUnknown(String)
     // The guard refused the write: it didn't match Claude's review. Nothing was sent.
     case guardRefused
     // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
@@ -182,9 +195,31 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
     package var linksToGitHub: Bool {
         switch self {
         case .ciFailing, .ciRunning, .noChecks, .checksBehind, .checksUnread, .checksMissing,
-            .pendingReview, .shut:
+            .pendingReview, .shut, .targetChanged, .targetUnknown:
             true
         default: false
+        }
+    }
+
+    // The question that lets the approval go to the branch the PR is for now, or nil for another
+    // refusal. Only its Approve sends it, so a quick second click never does.
+    package var targetQuestion: (target: String, text: ConfirmText)? {
+        switch self {
+        case .targetChanged(let from, let to):
+            let text = ConfirmText(
+                title: "Target changed from \(from) to \(to).",
+                body: "The changes may be different from the ones reviewed. Look at the pull "
+                    + "request as it is now before you approve it.",
+                confirm: "Approve")
+            return (to, text)
+        case .targetUnknown(let target):
+            let text = ConfirmText(
+                title: "Approve this pull request for \(target)?",
+                body: "This review is from an older Bifrost, which didn't save the target "
+                    + "branch. Check that it's the one you expect.",
+                confirm: "Approve")
+            return (target, text)
+        default: return nil
         }
     }
 
@@ -223,6 +258,12 @@ package enum ApproveRefusal: Error, Sendable, Equatable {
         case .pendingReview:
             "You have a pending review on GitHub. Submit or delete it before submitting this one."
         case .notSaved: FindingsRefusal.notSaved.message
+        case .targetChanged(let from, let to):
+            "Target changed from \(from) to \(to). Look at the pull request as it is now, then "
+                + "approve again."
+        case .targetUnknown(let target):
+            "This review is from an older Bifrost, which didn't save the target branch. It's "
+                + "\(target) now. Look at the pull request, then approve again."
         case .guardRefused:
             "Bifrost stopped this approval because it didn't match Claude's review. Nothing was "
                 + "posted."
@@ -254,7 +295,8 @@ package enum ApproveGuard {
     // wins. panel: the approval comes from the findings form, where the user can approve against
     // the suggestion with the findings in front of them.
     package static func refusal(
-        _ fresh: FreshPR, viewer: String, mark: RecommendationMark, panel: Bool = false
+        _ fresh: FreshPR, viewer: String, mark: RecommendationMark, panel: Bool = false,
+        confirmed: String? = nil
     ) -> ApproveRefusal? {
         if fresh.account.lowercased() != viewer.lowercased() { return .otherAccount }
         if fresh.state != .open { return .closed }
@@ -268,7 +310,20 @@ package enum ApproveGuard {
             return .alreadyApproved
         }
         // GitHub keeps one pending review for each user: an approval can't go next to one.
-        return fresh.pending == nil ? nil : .pendingReview
+        if fresh.pending != nil { return .pendingReview }
+        return targetRefusal(fresh, mark: mark, confirmed: confirmed)
+    }
+
+    // Why the branch the PR is for doesn't let an approval go, or nil. It has to be the one of the
+    // review, or the one the user confirmed in the question about it. Only the name counts: new
+    // commits on that branch are no change. A renamed branch looks the same as another one, so it
+    // asks too.
+    package static func targetRefusal(
+        _ fresh: FreshPR, mark: RecommendationMark, confirmed: String?
+    ) -> ApproveRefusal? {
+        guard let expected = confirmed ?? mark.target else { return .targetUnknown(fresh.target) }
+        return expected == fresh.target
+            ? nil : .targetChanged(from: expected, to: fresh.target)
     }
 
     // Why the checks don't let an approval go, or nil. Only an explicit pass of the head does (user
@@ -301,10 +356,11 @@ package enum ApproveGuard {
     // summary or a finding goes in one review write with the event Approve (FindingsPlan.write).
     package static func write(
         _ fresh: FreshPR, pr: PRKey, mark: RecommendationMark, panel: PanelApproval? = nil,
-        click: UserClick
+        confirmed: String? = nil, click: UserClick
     ) -> GitHubWrite? {
         guard fresh.key == pr, isApprovable(mark) || panel?.mark == mark, mark.reviewID == nil,
-            fresh.headSHA == mark.headSHA, checksRefusal(fresh) == nil, fresh.pending == nil
+            fresh.headSHA == mark.headSHA, checksRefusal(fresh) == nil, fresh.pending == nil,
+            targetRefusal(fresh, mark: mark, confirmed: confirmed) == nil
         else { return nil }
         guard let run = panel?.run, !FindingsPlan.review(run, .approve).isEmpty else {
             return .approveCommit(pr: fresh.id, commit: fresh.headSHA, click: click)

@@ -222,7 +222,10 @@ struct FindingsFlowTests {
     @Test(arguments: [ReviewEvent.comment, .requestChanges, .approve])
     func onlyAnApprovalNeedsTheRulesOfTheBranch(_ verdict: ReviewEvent) async throws {
         let f = try await FlowFixture()
-        await f.setMark(f.findingsMark())
+        // They don't let anything merge either, so another target than at the review is fine.
+        var mark = f.findingsMark()
+        if verdict != .approve { mark.target = "basket-v2" }
+        await f.setMark(mark)
         f.answerFresh(pending: .some(nil))
         let refused = GitHubError.refused("Resource not accessible.")
         f.github.onQuery = { query in

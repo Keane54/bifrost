@@ -60,6 +60,7 @@ package enum DraftAnswers {
     package static func fresh(
         _ pr: PRKey, viewer: String = "viewer-a", id: String = "PR_node7", url: String? = nil,
         state: String = "OPEN", author: String = "user-a", head: CommitID,
+        target: String = "main",
         ci: String? = "SUCCESS", checks: [JSONValue] = [], checked: CommitID? = nil,
         pending: Pending? = nil, opinions: [Opinion] = [], own: [String] = [],
         suites: JSONValue = suites([suite("github-actions", "COMPLETED")]),
@@ -92,7 +93,8 @@ package enum DraftAnswers {
                 "viewer": ["login": .string(viewer)],
                 "repository": [
                     "pullRequest": [
-                        "id": .string(id), "url": .string(url ?? pr.webURL.absoluteString),
+                        "id": .string(id), "baseRefName": .string(target),
+                        "url": .string(url ?? pr.webURL.absoluteString),
                         "state": .string(state), "headRefOid": .string(head.hex),
                         "author": ["login": .string(author)],
                         "commits": ["nodes": [["commit": commit]]],

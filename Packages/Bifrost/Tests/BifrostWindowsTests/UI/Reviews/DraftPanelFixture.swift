@@ -63,6 +63,8 @@ final class DraftPanelFixture {
     let review: NodeID
     let claudeComment: NodeID
     let userComment: NodeID
+    // The branch the PR was for at the review.
+    var target: String? = "main"
     // The To review row of the PR in the snapshot.
     var row: ReviewRow
 
@@ -206,7 +208,8 @@ final class DraftPanelFixture {
     ) async {
         let mark = RecommendationMark(
             value: value, why: "Two small bugs.", headSHA: head, reviewID: draft ? review : nil,
-            at: Date(timeIntervalSince1970: 1_794_312_000), note: note, findings: findings)
+            at: Date(timeIntervalSince1970: 1_794_312_000), note: note, findings: findings,
+            target: target)
         await setMark(mark, on: pr)
     }
 
@@ -219,7 +222,7 @@ final class DraftPanelFixture {
     ) async {
         let mark = RecommendationMark(
             value: value, why: "the retry change is correct", headSHA: head, reviewID: nil,
-            at: at, note: Self.note, findings: Self.findings)
+            at: at, note: Self.note, findings: Self.findings, target: target)
         await setMark(mark, on: pr ?? self.pr)
     }
 

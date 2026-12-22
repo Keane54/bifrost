@@ -2,6 +2,7 @@
 // the write, the refusals, the one write of each kind of mark, and the progress of an approval on
 // the manual clock. No test reaches GitHub.
 import BifrostFoundation
+import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -11,9 +12,12 @@ import Testing
 @MainActor
 @Suite("the Approve button", .testTimeLimit)
 struct ApproveFlowTests {
-    private func approve(_ f: FlowFixture, panel: PanelApproval? = nil) async -> ApproveRefusal? {
+    private func approve(
+        _ f: FlowFixture, panel: PanelApproval? = nil, target: String? = nil
+    ) async -> ApproveRefusal? {
         do throws(ApproveRefusal) {
-            try await f.approver.approve(f.pr, panel: panel, click: UserClick())
+            try await f.approver.approve(
+                f.pr, panel: panel, target: target, click: UserClick())
             return nil
         } catch {
             return error
@@ -89,7 +93,7 @@ struct ApproveFlowTests {
         let suggestion = f.findingsMark()
         let deleted = RecommendationMark(
             value: .comment, why: "", headSHA: f.head, reviewID: nil, at: Rows.at(-9),
-            deleted: true)
+            deleted: true, target: "main")
         let panel = PanelApproval(
             mark: suggestion, run: FlowFixture.run(suggestion, ticked: [], summary: "Looks good."))
         f.github.answers[DraftQueries.freshName] = .success(try ci.fresh(f))
@@ -143,6 +147,112 @@ struct ApproveFlowTests {
         #expect(f.written == (failed ? [] : [write]))
         #expect(refusal == (failed ? .readFailed(.refused("No access.")) : nil))
         await f.end()
+    }
+
+    // The PR was pointed at another branch after the review, or the review is from an older Bifrost
+    // that didn't save the branch. Nothing goes, from the row or from the panel, until the user
+    // confirmed the branch of now, and then only while it's still that one.
+    @Test(arguments: ["basket-v2", nil], [false, true])
+    func anApprovalNeedsTheTargetOfTheReview(_ target: String?, _ panel: Bool) async throws {
+        let f = try await FlowFixture()
+        f.answerFresh(pending: .some(nil))
+        var mark = f.findingsMark()
+        mark.target = target
+        await f.setMark(mark)
+        let post = panel ? PanelApproval(mark: mark, run: ReviewRun(mark)) : nil
+        let refusal: ApproveRefusal =
+            target.map { .targetChanged(from: $0, to: "main") } ?? .targetUnknown("main")
+        #expect(await approve(f, panel: post) == refusal)
+        #expect(await approve(f, panel: post) == refusal)
+        #expect(
+            await approve(f, panel: post, target: "release")
+                == .targetChanged(from: "release", to: "main"))
+        #expect(f.written.isEmpty && f.store.files[f.pr].submission == nil)
+        let fresh = FreshPR(
+            account: FlowFixture.viewer, id: try ReviewData.node("PR_node7"),
+            url: f.pr.webURL.absoluteString, author: "user-a", headSHA: f.head, target: "main",
+            checks: HeadChecks(rollup: .passed, onHead: true), toCome: .none)
+        #expect(ApproveGuard.write(fresh, pr: f.pr, mark: mark, click: UserClick()) == nil)
+        let write = try #require(
+            ApproveGuard.write(
+                fresh, pr: f.pr, mark: mark, panel: post, confirmed: "main", click: UserClick()))
+        f.answerWrite(write, state: "APPROVED")
+        #expect(await approve(f, panel: post, target: "main") == nil)
+        #expect(f.written == [write])
+        await f.end()
+    }
+
+    // A review of 1.7, which only had state.json, and one of the first build with a file per PR,
+    // whose run had no base yet, still open with all that's in them. Their approval asks for the
+    // branch once.
+    @Test(arguments: [false, true])
+    func aReviewOfAnEarlierBuildStillOpens(_ hasFile: Bool) async throws {
+        let folder = try TemporaryFolder()
+        let layout = ReviewsLayout(
+            folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
+        let pr = try ReviewData.pr()
+        let head = ReviewData.headHex
+        func put(_ text: String, _ file: URL) throws {
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        try put(
+            """
+            {"version": 1, "autoFixConsent": false, "baseline": [], "ciConsent": null,
+             "conflictConsent": null, "drafts": [], "fixFrom": 1794000000000, "hidden": {},
+             "pauses": {}, "posted": [], "queue": [], "repos": {}, "requests": {},
+             "setUpAt": null, "turnedOnAt": null, "voicePairs": [], "prs": {"\(pr.text)": {
+              "actedAt": null, "checkedAt": null, "firstCopilotReview": null,
+              "handleCopilot": false, "handleOlder": false, "handled": {}, "held": [],
+              "lastError": null, "lastReviewedCommit": "\(head)", "outbox": null,
+              "questions": {}, "request": null, "rerequested": {}, "review": null, "round": null,
+              "recommendation": {
+               "value": "approve", "why": "It works.", "headSha": "\(head)", "reviewId": null,
+               "at": 1794310200000, "note": "The note.", "findings": [
+                {"kind": "minor", "body": "A point.", "onDiff": false}]}}}}
+            """, layout.stateFile)
+        if hasFile {
+            try put(
+                """
+                {"version": 1, "pr": "\(pr.text)", "runs": [{
+                 "id": "r1", "commit": "\(head)", "at": 1794310200000, "verdict": "approve",
+                 "reason": "It works.", "note": "The note.", "summary": "",
+                 "editedSummary": "Mine.",
+                 "findings": [{"id": "r1-0", "state": "included", "kind": "minor",
+                  "body": "A point.", "onDiff": false, "edited": "My point."}]}]}
+                """, layout.reviewFile(pr))
+        }
+        let f = try await FlowFixture(earlier: folder)
+        f.answerFresh(pending: .some(nil))
+        let flow = f.findingsFlow()
+        try flow.open(f.pr)
+        #expect(flow.shown?.note == "The note." && flow.summary == (hasFile ? "Mine." : ""))
+        #expect(flow.run?.findings.map(\.current.body) == [hasFile ? "My point." : "A point."])
+        var refusal: FindingsRefusal?
+        do { try await flow.approve(click: UserClick()) } catch { refusal = error }
+        #expect(refusal == .approveRefused(.targetUnknown("main")) && f.written.isEmpty)
+        let write = try f.write(of: flow, .approve)
+        try f.answerReview(write)
+        try await flow.approve(target: "main", click: UserClick())
+        #expect(f.written == [write])
+        await f.end()
+    }
+
+    @Test func aRefusalAboutTheTargetSaysWhichOne() throws {
+        let changed = ApproveRefusal.targetChanged(from: "basket-v2", to: "main")
+        #expect(
+            changed.message
+                == "Target changed from basket-v2 to main. Look at the pull request as it is now, "
+                + "then approve again.")
+        #expect(changed.linksToGitHub && ApproveRefusal.targetUnknown("main").linksToGitHub)
+        let question = try #require(changed.targetQuestion)
+        #expect(question.target == "main" && question.text.confirm == "Approve")
+        #expect(question.text.title == "Target changed from basket-v2 to main.")
+        #expect(
+            ApproveRefusal.targetUnknown("main").targetQuestion?.text.title
+                == "Approve this pull request for main?")
+        #expect(ApproveRefusal.ciRunning.targetQuestion == nil)
     }
 
     // Other apps open a suite on each commit and may never report on it, so theirs says nothing.
@@ -323,7 +433,7 @@ struct ApproveFlowTests {
         await f.setMark(
             RecommendationMark(
                 value: .comment, why: "", headSHA: f.head, reviewID: nil, at: Rows.at(-9),
-                deleted: true))
+                deleted: true, target: "main"))
         #expect(await approve(f) == nil)
         #expect(f.written == [write])
         await f.setMark(try f.mark(.comment))
