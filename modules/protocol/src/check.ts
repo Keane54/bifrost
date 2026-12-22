@@ -324,6 +324,7 @@ const specKeys = [
   'examples',
   'signals',
   'signalDocs',
+  'signalsWithout',
   'caps',
 ]
 // The keys only the spec named uiSpec takes, as there's one set of blocks.
@@ -441,6 +442,7 @@ function fillSpec(raw: Obj, limits: ReadonlyMap<string, number>): Spec {
     icons: raw.icons ?? [],
     signals: raw.signals ?? {},
     signalDocs: raw.signalDocs ?? {},
+    signalsWithout: raw.signalsWithout ?? {},
     caps: raw.caps ?? [],
   } as Spec
 }
@@ -1281,6 +1283,9 @@ function checkUI(scope: Scope, spec: Obj): void {
   }
 }
 
+// A signal's name, or a signal's and one of its keys', such as update.slack.
+const signalOrKey = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)?$/
+
 // The signals a spec's capability sends. A module hears one by its name alone, so a name is only
 // ever one spec's.
 function checkSignals(check: FileCheck, spec: Obj, define: Define): void {
@@ -1292,6 +1297,20 @@ function checkSignals(check: FileCheck, spec: Obj, define: Define): void {
     const path = ['signalDocs', name]
     if (!isObject(spec.signals) || !has(spec.signals, name)) {
       check.fail(path, `"${name}" isn't one of the signals`)
+    }
+    check.doc(path, doc)
+  }
+  for (const [name, doc] of check.entries(
+    ['signalsWithout'],
+    spec.signalsWithout,
+    'signal',
+    signalOrKey,
+  )) {
+    const path = ['signalsWithout', name]
+    const [signal, key] = name.split('.')
+    const form = isObject(spec.signals) && has(spec.signals, signal) ? spec.signals[signal] : null
+    if (form === null || (key !== undefined && !(isObject(form) && has(form, key)))) {
+      check.fail(path, `"${name}" isn't one of the signals or a signal's key`)
     }
     check.doc(path, doc)
   }

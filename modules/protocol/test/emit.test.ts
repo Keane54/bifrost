@@ -1013,6 +1013,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     icons: [],
     signals: {},
     signalDocs: {},
+    signalsWithout: {},
   }
   const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
   const made = outputs(

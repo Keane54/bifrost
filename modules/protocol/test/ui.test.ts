@@ -186,14 +186,6 @@ describe('uiCantGrowUntilTheCompilerKnows', () => {
     ],
     ['an icon', spec => spec.icons.push('plus'), ['the icon plus is new']],
     [
-      'a signal and a key',
-      spec => {
-        spec.signals.theme = 'string'
-        spec.signals.update.connection = { only: true, optional: true }
-      },
-      ['the signal theme is new', "the signal update's key connection is new"],
-    ],
-    [
       'a prop that takes more',
       spec => {
         spec.blocks.Field.props.width.int = [0, 20]
@@ -228,13 +220,6 @@ describe('uiCantGrowUntilTheCompilerKnows', () => {
       },
       ['Source allows more than it did'],
     ],
-    [
-      "a key that's always there now",
-      spec => {
-        spec.signals.update.chosen = { only: true }
-      },
-      ["the signal update's key chosen is always there now"],
-    ],
   ]
   test.each(cases)('%s', (_name, change, lines) => {
     assert.deepEqual(
@@ -263,6 +248,16 @@ describe('uiCantGrowUntilTheCompilerKnows', () => {
     assert.deepEqual(planLock(newer, first, released).breaches, [
       'capabilities/ui.json: the icon plus is gone (2.1.0 shipped ui 2)',
     ])
+  })
+
+  // Nothing breaks on a signal it's never heard of, so they needn't wait for the blocks.
+  test('aSignalIsntHeldBack', () => {
+    const { plan, breaches } = planned(spec => {
+      spec.signals.theme = 'string'
+      spec.signals.update.connection = { only: true, optional: true }
+    })
+    assert.equal(breaches, '')
+    assert.equal(plan.lock.capabilities.ui.revision, 2)
   })
 
   test('nothingElseIsHeldBack', () => {
@@ -396,6 +391,13 @@ describe('aBlockAnIconOrASignalThatGivesLessIsRefused', () => {
       "the signal update's key slack has another type now",
     ],
     [
+      "a signal's key that's always there now",
+      spec => {
+        spec.signals.update.chosen = { only: true }
+      },
+      "the signal update's key chosen is always there now, where an older Bifrost leaves it out",
+    ],
+    [
       'a limit no prop names',
       spec => {
         spec.limits.nodes.value = 49
@@ -509,6 +511,20 @@ describe('aBadUISpecIsRefused', () => {
       'ui.json: signals.focus',
     ],
     [
+      'what a module does without a signal there is none of',
+      spec => {
+        spec.signalsWithout = { theme: ['It stays as it was.'] }
+      },
+      'ui.json: signalsWithout.theme',
+    ],
+    [
+      "what a module does without a key there's none of",
+      spec => {
+        spec.signalsWithout = { 'update.users': ['It asks for them.'] }
+      },
+      'ui.json: signalsWithout["update.users"]',
+    ],
+    [
       'a signal another spec has',
       (_spec, slack) => {
         slack.signals = { refresh: 'null' }
@@ -601,7 +617,12 @@ describe('whatTheFrameworkGetsForABlock', () => {
     Source.props.href = { link: true, doc: ['A page.'] }
     spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
   })
-  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] }, nothingReleased)
+  const made = outputs(
+    specs,
+    locked,
+    { baselines: { 1: { ui: 1 } }, releases: [] },
+    nothingReleased,
+  )
   const file = (name: string) => made.get(`modules/framework/src/blocks/generated/${name}.ts`) ?? ''
   const holds = (name: string, ...lines: string[]) => {
     const text = file(name)
@@ -682,7 +703,12 @@ describe('whatHeimdallGetsForABlock', () => {
     spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
   })
   const folder = 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities'
-  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] }, nothingReleased)
+  const made = outputs(
+    specs,
+    locked,
+    { baselines: { 1: { ui: 1 } }, releases: [] },
+    nothingReleased,
+  )
   const text = made.get(`${folder}/Blocks.generated.swift`) ?? ''
   const rows: [string, string[]][] = [
     ['itsKind', ['    case badge = "Badge"']],
@@ -709,8 +735,9 @@ describe('whatHeimdallGetsForABlock', () => {
 // change to the wire. They're all in one interface whichever spec they come from, as a module hears
 // one by its name alone.
 describe('theSignalsAModuleHears', () => {
+  // The baseline has both capabilities at 1, so anything a case adds came after it.
+  const releases = { baselines: { 1: { ui: 1, slack: 1 } }, releases: [] }
   const signalsFile = (specs: Specs, lock: Lock) => {
-    const releases = { baselines: { 1: {} }, releases: [] }
     const made = outputs(specs, lock, releases, nothingReleased)
     return made.get('modules/framework/src/client/generated/signals.ts') ?? ''
   }
@@ -746,7 +773,13 @@ describe('theSignalsAModuleHears', () => {
       spec.signals.update.connection = { only: true, optional: true }
       spec.signals.update.channelNames = { list: 'string', optional: true }
       spec.signals.update.workspace = 'string'
+      spec.signalsWithout = {
+        'update.connection': ['Ask again in a while.'],
+        'update.channelNames': ['Ask for them.'],
+        'update.workspace': ['Leave it out.'],
+      }
     })
+    // workspace is always there on a Bifrost that has it, and an older one still leaves it out.
     holds(
       signalsFile(specs, plan.lock),
       '  readonly update: {',
@@ -754,7 +787,7 @@ describe('theSignalsAModuleHears', () => {
       '    readonly chosen?: true',
       '    readonly connection?: true',
       '    readonly channelNames?: string[]',
-      '    readonly workspace: string',
+      '    readonly workspace?: string',
       '  }',
     )
   })
@@ -763,6 +796,7 @@ describe('theSignalsAModuleHears', () => {
     const { plan, specs } = grown((_ui, slack) => {
       slack.signals = { posted: { channel: 'string' } }
       slack.signalDocs = { posted: ['Somebody posted in a channel.'] }
+      slack.signalsWithout = { posted: ['Read the channel on a timer.'] }
     })
     assert.deepEqual(plan.breaches, [])
     assert.equal(plan.lock.capabilities.slack.introduced.signals?.posted, 2)
@@ -770,10 +804,88 @@ describe('theSignalsAModuleHears', () => {
     holds(text, '  readonly refresh: null')
     holds(
       text,
-      '  /** Somebody posted in a channel. */',
+      '  /**',
+      '   * Somebody posted in a channel.',
+      '   *',
+      '   * Since slack 2, so an older Bifrost never sends it. Read the channel on a timer.',
+      '   */',
       '  readonly posted: { readonly channel: string }',
     )
     assert.equal(text.split('export interface Signals {').length, 2)
+  })
+
+  // What came after a release says what a module does without it, or the files aren't written.
+  test('aLaterOneSaysWhatAModuleDoesWithoutIt', () => {
+    const change = (signalsWithout: Loose) => (spec: Loose) => {
+      spec.signals.closing = 'null'
+      spec.signals.update.users = { list: 'string' }
+      spec.signalsWithout = signalsWithout
+    }
+    const closing = ['Save as things change.']
+    const users = ['Ask for the names it draws.']
+    const refusal = (name: string) =>
+      `capabilities/ui.json: ${name}\nSay in "signalsWithout" what a module does on a Bifrost ` +
+      "that never sends it. If it can't do without, give it a call."
+    const { plan, entry } = planned(change({}))
+    assert.deepEqual(plan.breaches, [])
+    assert.deepEqual([entry.from, entry.to], [1, 2])
+    for (const [without, missing] of [
+      [{}, 'update.users'],
+      [{ closing }, 'update.users'],
+      [{ 'update.users': users }, 'closing'],
+    ] as const) {
+      assert.throws(() => signalsFile(specsWith(change(without)), plan.lock), {
+        name: 'Error',
+        message: refusal(missing),
+      })
+    }
+    const both = { closing, 'update.users': users }
+    holds(
+      signalsFile(specsWith(change(both)), plan.lock),
+      '  /** Since ui 2, so an older Bifrost never sends users. Ask for the names it draws. */',
+      '  readonly update: { readonly slack: string[]; readonly chosen?: true; ' +
+        'readonly users?: string[] }',
+      '  /** Since ui 2, so an older Bifrost never sends it. Save as things change. */',
+      '  readonly closing: null',
+    )
+    // It's wording, so changing it is no change to the wire.
+    const { ui: worded } = planned(change(both)).plan.lock.capabilities
+    assert.equal(worded.sha256, plan.lock.capabilities.ui.sha256)
+  })
+
+  // A module that's already installed hears a new key on a signal it listens for, so a person has
+  // to look at whether it belongs there. Nothing listens for a new signal yet.
+  test('aNewKeyNeedsReviewAndANewSignalDoesnt', () => {
+    const review = planned(spec => {
+      spec.signals.closing = 'null'
+      spec.signals.update.users = { list: 'string', optional: true }
+    }).entry.review
+    assert.deepEqual(review, [
+      "the signal update's key users is new, and every module that listens for update hears it, " +
+        'so it has to be about the same thing',
+    ])
+  })
+
+  // The harness reads when each came from the catalogue, and a capability with none has no signals
+  // there at all.
+  test('theCatalogueSaysWhenEachCame', () => {
+    const { plan, specs } = grown(spec => {
+      spec.signals.closing = 'null'
+      spec.signals.update.users = { list: 'string' }
+      spec.signalsWithout = { closing: ['Save sooner.'], 'update.users': ['Ask for them.'] }
+    })
+    const made = outputs(specs, plan.lock, releases, nothingReleased)
+    const { capabilities } = JSON.parse(
+      made.get('modules/framework/src/client/generated/catalogue.json') ?? '',
+    )
+    assert.deepEqual(capabilities.ui.signals, {
+      refresh: { since: 1, keys: {} },
+      focus: { since: 1, keys: {} },
+      panels: { since: 1, keys: {} },
+      update: { since: 1, keys: { slack: 1, chosen: 1, users: 2 } },
+      closing: { since: 2, keys: {} },
+    })
+    assert.ok(!Object.hasOwn(capabilities.slack, 'signals'))
   })
 })
 

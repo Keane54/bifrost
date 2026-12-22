@@ -153,6 +153,16 @@
         "bifrost.slack.thread",
         "bifrost.slack.user"
       ],
+      "signals": {
+        "update": {
+          "since": 1,
+          "keys": {
+            "slack": 1,
+            "connection": 1,
+            "chosen": 1
+          }
+        }
+      },
       "limits": {
         "slackHistory": [
           {
@@ -184,6 +194,20 @@
       "revision": 1,
       "permissions": {},
       "calls": [],
+      "signals": {
+        "refresh": {
+          "since": 1,
+          "keys": {}
+        },
+        "panels": {
+          "since": 1,
+          "keys": {}
+        },
+        "focus": {
+          "since": 1,
+          "keys": {}
+        }
+      },
       "limits": {
         "nodes": [
           {

@@ -788,8 +788,11 @@ const answers = (surface: Surface): Json[] => Object.values(surface.calls).map(c
 const argForms = (surface: Surface): Json[] =>
   Object.values(surface.calls).flatMap(call => Object.values(call.args).map(arg => arg.form))
 
+const signalMembers = new Set(['signals', 'signalKeys'])
+
 // Each thing ui has now that the contract a release shipped hasn't, or that allows more than it
-// did, which can't come in while uiCanGrow is false. What a change takes away is entryNarrowing's.
+// did, which can't come in while uiCanGrow is false. What a change takes away is entryNarrowing's,
+// and a signal can come in at any time, as nothing breaks on one it's never heard of.
 export function uiGrowth(
   old: Pick<LockEntry, 'surface' | 'policy'>,
   now: Pick<LockEntry, 'surface' | 'policy'>,
@@ -799,7 +802,7 @@ export function uiGrowth(
   const had = new Set(itemsOf(old).map(itemKey))
   return [
     ...itemsOf(now)
-      .filter(item => !had.has(itemKey(item)))
+      .filter(item => !had.has(itemKey(item)) && !signalMembers.has(item.member))
       .map(item => `${itemText(item)} is new`),
     ...changes(old.surface, old.policy, now.surface, now.policy).filter(
       line => !/ (decreased|narrowed) from /.test(line),

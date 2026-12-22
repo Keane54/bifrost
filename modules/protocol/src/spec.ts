@@ -320,6 +320,9 @@ export interface Spec {
   // What each signal says, for the module's author. It's apart from signals as the lock keeps those
   // whole, and rewording a doc is no change to the wire.
   signalDocs: Record<string, string[]>
+  // What a module does on a Bifrost that never sends it, for each signal that came after the
+  // framework baseline, and each key that did as signal.key, such as update.slack.
+  signalsWithout: Record<string, string[]>
   // Only the docs read caps, so a spec with none can leave it out.
   caps?: CapRow[]
 }

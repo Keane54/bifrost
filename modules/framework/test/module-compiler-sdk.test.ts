@@ -255,6 +255,27 @@ test('belowTheBaselineEachUnguardedCallOnTheRealClientIsBfCap001', async t => {
 // D2's acceptance case for a permission: on a host from before Slack, as v1.7.0 was, a module
 // that asks for slack-read is sure of Slack 1 with no requires entry, so its unguarded call is
 // direct and the minimum says it came from the permission.
+// A signal is a hint, so listening for one the module's oldest Bifrost never sends is fine, where a
+// call it hasn't got isn't. Here that's a Bifrost from before Slack.
+test('aSignalAboveTheBaselineIsClean', async t => {
+  const listen = [
+    "import { bifrost, onSignal } from '@bifrost-modules/module-framework'",
+    '',
+    "export const revision = bifrost.host.revision('slack')",
+    "export const stop = onSignal('update', () => console.log('Something new'))",
+  ]
+  const check = async (lines: string[]) => {
+    const root = sdkProject(t, { code: [...lines, ''].join('\n') })
+    return (await compiler(t, atBaseline({})).check({ root })).diagnostics
+  }
+  assert.deepEqual(await check(listen), [])
+  const found = await check([...listen, 'export const channels = () => bifrost.slack.channels()'])
+  assert.deepEqual(
+    found.map(each => each.code),
+    ['BF-CAP-001'],
+  )
+})
+
 test('askingForSlackReadGuaranteesSlack1WithNoRequires', async t => {
   const older = atBaseline(testBaseline)
   const without = await compiler(t, older).check({

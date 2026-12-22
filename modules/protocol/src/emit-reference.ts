@@ -121,7 +121,12 @@ export function protocolReference(specs: Specs, lock: Lock): Obj {
         capability: name,
         since: introduced.signals?.[signal] ?? 1,
         value: form as Json,
-        doc: text(spec.signalDocs[signal] ?? []),
+        doc: text([
+          ...(spec.signalDocs[signal] ?? []),
+          ...Object.entries(spec.signalsWithout)
+            .filter(([name]) => name.split('.')[0] === signal)
+            .flatMap(([, without]) => without),
+        ]),
       }
     }
   }

@@ -131,6 +131,7 @@ is the smallest that still has a bit of everything.
 | `examples` | Calls in sample mode, each with the answer or the refusal it gives |
 | `signals` | What each signal about the capability hands a module: `"null"`, `"string"`, `{"list": "string"}` or an object of keys, where one that isn't always there says `"optional": true` and one that's only ever true is `{"only": true}`. A module hears one by its name alone, so no two specs can have the same one |
 | `signalDocs` | What each of those says, as a `doc` by the signal's name, which goes on the `Signals` type in the client. It's apart from `signals` because the lock keeps those whole, and rewording a doc is no change to the wire |
+| `signalsWithout` | What a module does on a Bifrost that never sends it, as a `doc` by the signal's name, or by a key's as `update.slack`, for each one that came after the framework baseline. It goes on the `Signals` type after the revision it came in, and it isn't in the lock |
 | `caps` | The rows in the docs' call caps table, a capability's in its spec and the router's own in `core.json`, each the cap's name and its value as text, where `{limitName}` stands for that limit as the docs write it, such as "1 MiB" or "10 min" |
 
 `ui.json` is the one spec with these two keys and with no calls or permissions, so it has no
@@ -344,15 +345,14 @@ limits are compared by value, and a refill of another kind counts as fewer. In `
 code of the core's or the host's that goes, or a limit or bucket that goes or allows less, such as a
 lower `callsPerSecond`. A spec that goes is refused too.
 
-`ui.json` is held to the same idea, so whatever a module drew still draws and whatever it heard it
-still hears: a block, prop, choice, icon, signal or signal's key can't go, a prop can't take less,
-change type or become one the block can't do without, a block can't hold something else, and a key
-that was always there can't become optional.
+`ui.json` is held to the same idea, so whatever a module drew still draws: a block, prop, choice or
+icon can't go, a prop can't take less, change type or become one the block can't do without, and a
+block can't hold something else.
 
-For now nothing in `ui` can grow either once a release has shipped it: no new block, prop, choice,
-icon, signal or key, and nothing that takes or allows more than it did. A module says which revision
-of `ui` it needs, but its build can't tell yet which revision the blocks it draws with came in, so
-one that used something new could still say it runs on a Bifrost that would refuse its tree.
+For now none of that can grow either once a release has shipped it: no new block, prop, choice or
+icon, and nothing that takes or allows more than it did. A module says which revision of `ui` it
+needs, but its build can't tell yet which revision the blocks it draws with came in, so one that
+used something new could still say it runs on a Bifrost that would refuse its tree.
 `uiCanGrow` in `ui.ts` is what holds it back, and "What `ui` needs before it can grow" below says
 what has to be built first. Until the first release `ui` grows like any other.
 
@@ -385,6 +385,31 @@ gets a line:
   that went up, as every older Bifrost calls a manifest past the old one malformed.
 - A new value in an enum a manifest names, such as a model, as a module that names it needs the new
   revision in its `requires`.
+- A new key on a signal that was already there, as every module that listens for it hears that too.
+
+### How a signal can grow
+
+Whatever a module heard it still hears, so a signal or one of its keys can't go, a signal can't get
+another value, a key that was always there can't become optional, and one that wasn't can't become
+always there, as an older Bifrost still leaves it out. A new signal, or a new key, can come at any
+time and takes the next revision of its capability. A module that's never heard of it does nothing
+with it, whichever SDK built it, which `client.test.ts` and `old-client.test.ts` hold the client
+and two compiled modules to.
+
+What a new one can't be is something a module relies on. An older Bifrost never sends it, and any
+Bifrost can drop one when a module's queue is full, so a signal is a hint and a call is the promise.
+The spec says in `signalsWithout` what a module does without it, and the generator stops until it
+does. If there's nothing true to say there, it needs a call as well, one that turns the signal on or
+gives the state it's about, which an author then guards or requires like any other call.
+
+A few things the generator can't see are for whoever writes the spec:
+
+- A signal goes in the spec of the capability it's about, and a key on a signal has to be about the
+  same thing. Every Slack hook asks again when an `update` comes, whatever it says, so one about
+  something else would cost each module a call for each hook, for as long as it's installed.
+- Sending a signal more often costs the same way, so anything frequent gets a signal of its own and
+  a call that turns it on.
+- A list of known values has no form yet. When it gets one it has to be open, as an answer's can be.
 
 ### What `ui` needs before it can grow
 
