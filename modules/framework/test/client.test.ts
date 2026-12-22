@@ -2379,6 +2379,44 @@ for (const [index, [what, value]] of accessChanges.entries()) {
     await settle()
   })
 
+  // A lookup from before that fails once the new one has been answered with no name doesn't count
+  // as the new one's failure, so an update still has the name asked for.
+  test(`anOldFailureStopsNoAskingAfter ${what}`, async t => {
+    const calls = hold()
+    const id = user('F')
+    const name = mount(t, () => useSlackUser(id))
+    await waitFor(() => calls.length === 1, 'the lookup')
+    signal('update', value)
+    await waitFor(() => calls.length === 2, 'the lookup after the change')
+    calls[1].answer(null)
+    await settle()
+    calls[0].refuse(refusal('call-failed', 'Failed.'))
+    await settle()
+    signal('update', { slack: [channel] })
+    await waitFor(() => calls.length === 3, 'the lookup on an update')
+    calls[2].answer({ id, name: 'user-a' })
+    await waitFor(() => name() === 'user-a', 'the name')
+  })
+
+  // A lookup from before that ends leaves the new one in its place, so a component that comes
+  // meanwhile shares it rather than make a call of its own.
+  test(`anOldLookupLeavesTheNewOneSharedAfter ${what}`, async t => {
+    const calls = hold()
+    const id = user('G')
+    const first = mount(t, () => useSlackUser(id))
+    await waitFor(() => calls.length === 1, 'the lookup')
+    signal('update', value)
+    await waitFor(() => calls.length === 2, 'the lookup after the change')
+    calls[0].answer(null)
+    await settle()
+    const second = mount(t, () => useSlackUser(id))
+    await settle()
+    const asked = calls.length
+    for (const call of calls.slice(1)) call.answer({ id, name: 'user-a' })
+    await waitFor(() => first() === 'user-a' && second() === 'user-a', 'the name')
+    assert.equal(asked, 2)
+  })
+
   // Lookups still waiting their turn when it changes never go out, as the hooks have asked again
   // since. The new ones keep to four at a time with the old ones that are still out.
   test(`aQueuedLookupDoesntGoOutAfter ${what}`, async t => {
