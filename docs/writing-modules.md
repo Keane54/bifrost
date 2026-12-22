@@ -397,8 +397,8 @@ branch on it.
   `useSlack(loading ? null : picked)`.
 - `useModuleJob()` gives `{ run, result, loading, error }`. `run({ prompt, input, json })` starts a
   job, and `result` is `{ text }`, or `{ json }` for a job with `json: true`.
-- `useCall(call, { every })` reads something and gives `{ value, loading, error, reload }`, which is
-  how to show the session list, usage and service status (see below).
+- `useCall(call, { every, deps })` reads something and gives `{ value, loading, error, reload }`,
+  which is how to show the session list, usage and service status (see below).
 - `useRefresh(listener)` runs the listener each time the user presses Refresh in the panel's title
   bar.
 - `useDiscuss()` gives `{ request, error }`, where `request(title, cards)` asks Bifrost to show a
@@ -431,9 +431,15 @@ seconds away. `loading` is true for the first read, a Refresh and a `reload()`, 
 so a panel doesn't blink. `useCall` stops with its component, so nothing's read once the panel has
 closed.
 
-A call with args goes in a function, `useCall(() => bifrost.slack.thread(channel, ts))`. A new
-function on the next render doesn't read again by itself, so when what it reads changes, give the
-component a `key` that changes with it, such as `<Thread key={ts} ts={ts} />`.
+A call with args goes in a function, with what it reads with in `deps`:
+
+```tsx
+const { value, loading } = useCall(() => bifrost.slack.thread(channel, ts), { deps: [channel, ts] })
+```
+
+`deps` is compared as an effect's is. When one changes, the old `value` goes, `loading` is true and
+it asks again, and an answer to the earlier question is dropped. Without `deps`, a new `channel`
+would go on showing the old one's messages under the new one's name.
 
 `bifrost` holds every call, `limits` the caps on what each one sends and on what a panel draws, and
 `onSignal(name, listener)` Bifrost's raw signals, for when a hook doesn't fit. `limits` holds the
@@ -453,8 +459,8 @@ const search = bifrost.slack.search
 const found = search ? await search(query) : searchLoadedMessages(query)
 ```
 
-In a component that's `useCall(search && (() => search(query)))`, whose `error` is
-`not-available-yet` on a Bifrost without the call.
+In a component that's `useCall(search && (() => search(query)), { deps: [query] })`, whose `error`
+is `not-available-yet` on a Bifrost without the call.
 
 Keep that shape, with the call in a constant and the constant checked, as it's the one the type
 check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it

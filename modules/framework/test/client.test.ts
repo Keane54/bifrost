@@ -924,6 +924,68 @@ test('useCallStopsWithItsComponent', async () => {
   assert.equal(calls.length, 2)
 })
 
+// With deps, what the function reads can change: the old value is never drawn beside the new input,
+// not even in the render that changes it, and an answer to the earlier question changes nothing.
+test('useCallAsksAgainWhenItsDepsChange', async t => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const calls = hold()
+  const drawn: [string, string | undefined, boolean, string | undefined][] = []
+  const read = mount(t, () => {
+    const [id, setId] = React.useState('A')
+    const [, draw] = React.useState(0)
+    const found = useCall(() => bifrost.slack.thread(id, '1'), {
+      every: 30_000,
+      deps: [id, Number.NaN],
+    })
+    drawn.push([id, textOf(found.value), found.loading, found.error?.code])
+    return { ...found, setId, draw }
+  })
+  const asked = async (count: number, what: string) => {
+    await drain()
+    assert.equal(calls.length, count, what)
+  }
+  await asked(1, 'the first ask')
+  calls[0].answer(pageOf('In A'))
+  await asked(1, 'the first answer')
+  // A render with the same deps asks nothing, and NaN counts as the same, as it does for React.
+  read().draw(1)
+  await asked(1, 'another render')
+  assert.equal(textOf(read().value), 'In A')
+
+  // The poll for A is on its way when the input changes.
+  vi.advanceTimersByTime(30_000)
+  await asked(2, 'the poll')
+  drawn.length = 0
+  read().setId('B')
+  await asked(3, 'the new input')
+  assert.equal(calls[2].args.channel, 'B')
+  calls[1].answer(pageOf('Late, in A'))
+  await drain()
+  vi.advanceTimersByTime(60_000)
+  await asked(3, 'with B on its way, as the wait for A has gone')
+  assert.deepEqual(
+    new Set(drawn.map(each => JSON.stringify(each))),
+    new Set(['["B",null,true,null]']),
+  )
+  calls[2].refuse(refusal('call-failed', 'Refused.'))
+  await drain()
+  assert.deepEqual([read().value, read().error?.code], [null, 'call-failed'])
+
+  // Nor does a refusal stay for the next input, and going back asks again rather than remembering.
+  drawn.length = 0
+  read().setId('A')
+  await asked(4, 'going back')
+  assert.deepEqual(
+    new Set(drawn.map(each => JSON.stringify(each))),
+    new Set(['["A",null,true,null]']),
+  )
+  calls[3].answer(pageOf('In A again'))
+  await drain()
+  assert.equal(textOf(read().value), 'In A again')
+  vi.advanceTimersByTime(30_000)
+  await asked(5, 'the polling goes on')
+})
+
 // A function written in the component is a new one each render, which doesn't ask again on its own,
 // and the newest one is what the next ask makes. A call this Bifrost hasn't got is never made, and
 // polling for it would change nothing.

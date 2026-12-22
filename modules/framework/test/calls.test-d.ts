@@ -80,6 +80,9 @@ test('useCallTakesACallWhetherOrNotItMayBeAbsent', () => {
   useCall(() => notes.list({ limit: 5 }))
   // @ts-expect-error A call that needs args goes in a function that gives them.
   useCall(bifrost.slack.history)
+  expectTypeOf(useCall(bifrost.usage, { deps: ['a', 1] as const })).toHaveProperty('reload')
+  // @ts-expect-error deps is a list, even of one.
+  useCall(bifrost.sessions, { deps: 'channel' })
   // @ts-expect-error every is a number of milliseconds.
   useCall(bifrost.sessions, { every: '1m' })
 })

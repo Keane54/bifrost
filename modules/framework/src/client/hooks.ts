@@ -82,10 +82,15 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
 
 /**
  * Reads something from Bifrost and keeps it for the panel to show: `useCall(bifrost.sessions)`, or
- * `useCall(() => bifrost.slack.thread(channel, ts))` for a call with args. It asks when the
- * component appears, when the user presses Refresh and when `reload` is called, and with `every` it
- * also asks again that many milliseconds after each answer, for as long as the component is on
- * screen. The shortest wait is 1,000.
+ * `useCall(() => bifrost.slack.thread(channel, ts), { deps: [channel, ts] })` for a call with args.
+ *
+ * `deps` holds what the function reads with, compared as an effect's are. When one changes the old
+ * `value` goes, `loading` is true and it asks again. Without `deps` a new channel would go on
+ * showing the last one's messages.
+ *
+ * It also asks when the component appears, when the user presses Refresh and when `reload` is
+ * called, and with `every` it asks again that many milliseconds after each answer, for as long as
+ * the component is on screen. The shortest wait is 1,000.
  *
  * `value` is null until the first answer. `loading` is true during the first read, a Refresh and a
  * `reload`, but not a poll, so a panel doesn't blink. A refusal goes in `error`, which the next
@@ -93,27 +98,29 @@ function pollWait(every: number | undefined, error: BifrostCallError | null): nu
  * poll is at least 10 seconds away. The last value stays through a refusal, unless it says the
  * module can't read it any more, such as `not-allowed`.
  *
- * A function that reads something else on a later render doesn't ask again by itself, so give the
- * component a `key` that changes with what it reads. A call that may not be on this Bifrost can go
- * in as it is, or as `list && (() => list(options))`, and gives `not-available-yet` when it's not.
+ * A call that may not be on this Bifrost can go in as it is, or as `list && (() => list(options))`,
+ * and gives `not-available-yet` when it's not.
  */
 // Only the newest ask's answer counts, and the call and every come from the latest render.
 export function useCall<T>(
   call: (() => Promise<T>) | undefined,
-  options: { every?: number } = {},
+  options: { every?: number; deps?: readonly unknown[] } = {},
 ): CallState & { value: T | null; reload(): void } {
-  const { every } = options
-  const [state, setState] = useState<{ value: T | null } & CallState>({
-    value: null,
-    loading: true,
-    error: null,
-  })
+  const { every, deps = [] } = options
+  // Stands for what's being asked, a new object whenever one of the deps changes. What's held says
+  // which it's for, so nothing from an earlier question is ever drawn, even before the new one has
+  // been asked.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the caller gives the deps
+  const question = useMemo(() => ({}), deps)
+  const unanswered = { question, value: null, loading: true, error: null }
+  const [state, setState] = useState<{ question: object; value: T | null } & CallState>(unanswered)
   const current = useRef({ call, every })
   useLayoutEffect(() => {
     current.current = { call, every }
   })
   const asker = useRef<{ load(): void; wait(): void } | null>(null)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new question starts again
   useEffect(() => {
     let latest = 0
     let asking = false
@@ -137,11 +144,13 @@ export function useCall<T>(
       asking = true
       const mine = ++latest
       orAbsent(current.current.call)().then(
-        value => settled(mine, null, () => setState({ value, loading: false, error: null })),
+        value =>
+          settled(mine, null, () => setState({ question, value, loading: false, error: null })),
         refused => {
           const error = refusalOf(refused)
           settled(mine, error, () =>
             setState(now => ({
+              question,
               value: losesAccess(error) ? null : now.value,
               loading: false,
               error,
@@ -151,7 +160,10 @@ export function useCall<T>(
       )
     }
     const load = () => {
-      setState(now => (now.loading ? now : { ...now, loading: true }))
+      setState(now => {
+        if (now.question !== question) return unanswered
+        return now.loading ? now : { ...now, loading: true }
+      })
       ask()
     }
     asker.current = { load, wait }
@@ -164,13 +176,14 @@ export function useCall<T>(
       offRefresh()
       asker.current = null
     }
-  }, [])
+  }, [question])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies(every): a new every starts a new wait
   useEffect(() => asker.current?.wait(), [every])
 
   const reload = useCallback(() => asker.current?.load(), [])
-  return { ...state, reload }
+  const { value, loading, error } = state.question === question ? state : unanswered
+  return { value, loading, error, reload }
 }
 
 // The type a stored value gets from its default, with each literal widened, so '' gives string, 0
