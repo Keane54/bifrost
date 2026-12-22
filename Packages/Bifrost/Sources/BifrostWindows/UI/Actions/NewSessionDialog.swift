@@ -5,7 +5,9 @@
 // the start run, the fields and the buttons are off, the dialog stays open and shows "Starting
 // the session...". A failed check shows its reason in the dialog. When claude --bg starts, the
 // dialog closes at once, and the action runner runs the rest of the start
-// (ActionRunner.beginSession).
+// (ActionRunner.beginSession). The prompt is kept as it's typed (UnsentTextStore), so Esc, a click
+// beside the dialog, a failed start or a restart brings it back in the next dialog. Cancel drops
+// it.
 import AppKit
 import BifrostFoundation
 import BifrostKeyboard
@@ -65,7 +67,9 @@ package final class NewSessionDialogModel {
         pickFolder: @escaping (String?) async -> String?, holdFocus: @escaping () -> Void,
         close: @escaping (NewSessionDialogModel) -> Void
     ) {
-        form = NewSessionForm.initial(runner.history, suffix: NewSessionForm.newSuffix())
+        var form = NewSessionForm.initial(runner.history, suffix: NewSessionForm.newSuffix())
+        form.apply(.prompt(runner.unsent.promptToShow()))
+        self.form = form
         folders = runner.recentDirectories
         self.runner = runner
         checkTimer = TimerSlot(clock: clock)
@@ -114,6 +118,7 @@ package final class NewSessionDialogModel {
             reason = nil
         }
         if form.cwd != before.cwd { startCheck() }
+        if form.prompt != before.prompt { runner?.unsent.setPrompt(form.prompt) }
     }
 
     // The start: the values are checked again first. The first value that fails gives the
@@ -151,8 +156,16 @@ package final class NewSessionDialogModel {
         if let folder = await pickFolder(start.isEmpty ? nil : start) { apply(.cwd(folder)) }
     }
 
-    // Cancel, Esc and a click on the backdrop. The checks of a start keep the dialog open.
+    // Cancel: the prompt goes too. The checks of a start keep the dialog open.
     package func cancel() {
+        guard !busy else { return }
+        runner?.unsent.setPrompt("")
+        dismiss()
+    }
+
+    // Esc and a click on the backdrop: the prompt stays for the next dialog. The checks of a
+    // start keep the dialog open.
+    package func dismiss() {
         guard !busy else { return }
         checkTimer.stop()
         close(self)

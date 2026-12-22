@@ -45,6 +45,16 @@ private func account(_ limits: RateLimits, extraUsage: Bool? = nil, fetchedAt: I
     AccountUsage(fetchedAt: fetchedAt, limits: limits, extraUsage: extraUsage)
 }
 
+private let creditsTitle = "Extra usage credits were used"
+
+// Account values whose spend went up in the 5 minutes before the time.
+private func rising(at time: Int, _ limits: RateLimits = fiveAt(40)) -> AccountUsage {
+    AccountUsage(
+        fetchedAt: time, limits: limits, extraUsage: true,
+        credits: ExtraUsageCredits(used: 100, currency: "USD"),
+        rise: CreditsRise(from: time - 5 * minute, to: time))
+}
+
 private func date(_ ms: Int) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
 
 // The read of the flag of ~/.claude.json in a test: it gives a fixed value and counts the reads.
@@ -74,6 +84,7 @@ private final class Inputs {
     var now = start
     var enabled = true
     var shown: [Shown] = []
+    var sources: [AlertNote.Source] = []
 }
 
 // A monitor with a real store in a temporary folder. The home is a folder of that folder.
@@ -112,8 +123,9 @@ private final class MonitorFixture {
         _ store: UsageAlertStore, home: URL, inputs: Inputs, flag: FakeFlag?
     ) -> UsageAlertMonitor {
         let enabled: @MainActor () -> Bool = { inputs.enabled }
-        let notify: @MainActor (String, String) -> Void = { title, body in
-            inputs.shown.append(Shown(title: title, body: body))
+        let notify: @MainActor (AlertNote) -> Void = { note in
+            inputs.shown.append(Shown(title: note.title, body: note.body))
+            inputs.sources.append(note.source)
         }
         let now = { date(inputs.now) }
         guard let flag else {
@@ -197,6 +209,91 @@ struct UsageAlertMonitorTests {
             #expect(f.store.periods == NotifiedPeriods(fiveHour: fiveReset))
             let saved = try readSaved(f.file)
             #expect(saved == ["fiveHour": .int(fiveReset), "sevenDay": .null])
+        }
+    }
+
+    // The text says since when, and never that credits are being used now or who used them. The
+    // values of the sessions change often, and none of those changes notifies again.
+    @Test func aRiseOfTheSpendShowsOneNotification() async throws {
+        try await withMonitor { f in
+            f.account(rising(at: start))
+            for percent in 10..<15 { f.session(snap(fiveAt(Double(percent)))) }
+            await f.settle()
+            #expect(
+                f.shown == [
+                    Shown(
+                        title: creditsTitle,
+                        body: "Your account has used extra usage credits since 11:55. Click to "
+                            + "see your usage.")
+                ])
+            #expect(f.inputs.sources == [.extraUsage])
+            #expect(f.store.periods.extraUsageQuietUntil == start + 5 * hour)
+            #expect(f.writes.writes == 1)
+        }
+    }
+
+    // Fast mode can use credits all day while the plan has room. That's one stretch of use, so it's
+    // one notification. A rise long after the last one starts a new stretch.
+    @Test func aRiseEveryHourForTwoDaysShowsOneNotification() async throws {
+        try await withMonitor { f in
+            for step in 0..<48 {
+                f.inputs.now = start + step * hour
+                f.account(rising(at: f.inputs.now, fiveAt(40, f.inputs.now + 2 * hour)))
+            }
+            #expect(f.shown.map(\.title) == [creditsTitle])
+            f.inputs.now += 6 * hour
+            f.account(rising(at: f.inputs.now, fiveAt(40, f.inputs.now + 2 * hour)))
+            #expect(f.shown.map(\.title) == [creditsTitle, creditsTitle])
+        }
+    }
+
+    // The quiet time is in the file, so a restart in the same stretch shows nothing.
+    @Test func aRestartDoesNotNotifyAgainForTheSameStretch() async throws {
+        try await withMonitor { f in
+            f.account(rising(at: start))
+            await f.restart()
+            f.inputs.now = start + 10 * minute
+            f.account(rising(at: f.inputs.now))
+            await f.settle()
+            #expect(f.shown == [])
+        }
+    }
+
+    // With Notifications off, a rise shows nothing and still moves the quiet time on, so turning
+    // the setting on in the middle of a stretch doesn't notify late.
+    @Test func aRiseWhileTheSettingIsOffCountsAsTold() async throws {
+        try await withMonitor(enabled: false) { f in
+            f.account(rising(at: start))
+            f.inputs.enabled = true
+            f.inputs.now = start + hour
+            f.account(rising(at: f.inputs.now))
+            #expect(f.shown == [])
+            #expect(f.store.periods.extraUsageQuietUntil == start + 6 * hour)
+        }
+    }
+
+    // Extra usage that's on, a limit at 100% and money spent earlier don't say that credits are
+    // used now. Only the limit's own warning shows.
+    @Test func aFullLimitAndAnOldSpendAreNoRise() async throws {
+        try await withMonitor { f in
+            f.account(
+                AccountUsage(
+                    fetchedAt: start, limits: fiveAt(100), extraUsage: true,
+                    credits: ExtraUsageCredits(used: 4000, limit: 5000, currency: "USD")))
+            await f.settle()
+            #expect(f.shown.map(\.title) == [warning])
+            #expect(f.inputs.sources == [.usageLimit])
+            #expect(f.store.periods.extraUsageQuietUntil == nil)
+        }
+    }
+
+    // After a sleep, the last values can still hold a rise from hours ago.
+    @Test func aRiseThatIsNotRecentShowsNothing() async throws {
+        try await withMonitor { f in
+            f.inputs.now = start + 16 * minute
+            f.account(rising(at: start))
+            #expect(f.shown == [])
+            #expect(f.store.periods.extraUsageQuietUntil == nil)
         }
     }
 

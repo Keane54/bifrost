@@ -42,19 +42,41 @@ private struct FakeKeychain: CommandRunner {
     func run(_ command: Command) async -> ExecResult { keychain }
 }
 
-// A fetcher that gives one answer each time and counts the fetches. It records no token.
+// An answer with this spend of extra usage credits, out of a limit of 5000.
+private func spent(_ credits: Int) -> Data {
+    Data(
+        """
+        {"five_hour":{"utilization":100,"resets_at":"2026-11-12T13:00:00+00:00"},\
+        "seven_day":{"utilization":95,"resets_at":"2026-11-14T13:00:00+00:00"},\
+        "extra_usage":{"is_enabled":true,"used_credits":\(credits),"monthly_limit":5000,\
+        "currency":"USD"}}
+        """.utf8)
+}
+
+// A fetcher that gives the answers in their order, then the last one again, and counts the
+// fetches. It records no token.
 private final class FakeFetcher: UsageFetcher {
-    private let body: Data
+    private let bodies: [Data]
     private let count = Mutex(0)
 
-    init(_ body: Data) { self.body = body }
+    init(_ bodies: [Data]) { self.bodies = bodies }
 
     var fetches: Int { count.withLock { $0 } }
 
     func fetch(token: String, timeout: Duration) async -> UsageResponse? {
-        count.withLock { $0 += 1 }
-        return UsageResponse(status: 200, body: body)
+        let index = count.withLock { count in
+            count += 1
+            return count - 1
+        }
+        return UsageResponse(status: 200, body: bodies[min(index, bodies.count - 1)])
     }
+}
+
+// The first Manage usage link below the view, or nil.
+@MainActor
+private func manageLink(in view: NSView) -> ManageUsageButton? {
+    if let link = view as? ManageUsageButton { return link }
+    return view.subviews.lazy.compactMap { manageLink(in: $0) }.first
 }
 
 // What a click on a usage notification asked of the shell.
@@ -74,15 +96,20 @@ private final class HUDFixture {
     let poller: AccountPoller
     let registry: RegistryService
     let panels: UsageHUDPanels
+    let opened = Recorder<URL>()
     let window: NSWindow
     let frame = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 180))
 
-    init(answer: Data = bothWindows) {
+    convenience init(answer: Data = bothWindows) {
+        self.init(answers: [answer])
+    }
+
+    init(answers: [Data]) {
         UITestApp.prepare()
         let wall: @Sendable () -> Date = { [clock] in
             Date(timeIntervalSince1970: Double(start) / 1000 + clock.now.offset / .seconds(1))
         }
-        fetcher = FakeFetcher(answer)
+        fetcher = FakeFetcher(answers)
         poller = AccountPoller(
             runner: FakeKeychain(), fetcher: fetcher, clock: clock, now: wall,
             log: Recorder<AccountUsageEvent>())
@@ -99,7 +126,8 @@ private final class HUDFixture {
         let poller = poller
         panels = UsageHUDPanels(
             usage: { registry.usage }, poller: { poller },
-            metrics: { CanvasMetrics(interfaceScale: 100) }, clock: clock, now: wall, zone: .gmt)
+            metrics: { CanvasMetrics(interfaceScale: 100) }, clock: clock, now: wall, zone: .gmt,
+            open: { [opened] in opened.record($0) })
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
             backing: .buffered, defer: false)
@@ -221,6 +249,42 @@ struct UsageHUDPanelTests {
         #expect(f.hud.content.bars.map(\.label) == ["7-day limit"])
         #expect(f.hud.content.bars.map(\.percentText) == ["30%"])
         #expect(f.hud.content.source == "From your Anthropic account, updated 0 s ago.")
+    }
+
+    // The first answer shows the spend with no notice, and a higher one after it brings the notice.
+    // Manage usage can take the keyboard focus, though the host can't, and a press opens the
+    // provider's page. A test opens no browser.
+    @Test func theHUDShowsTheSpendAndTheNoticeOfARise() async throws {
+        let f = HUDFixture(answers: [spent(1000), spent(1234)])
+        defer { f.close() }
+        let host = try f.body()
+        #expect(f.hud.extraUsage == nil)
+        await f.startPoller()
+        #expect(
+            f.hud.extraUsage
+                == ExtraUsageView(
+                    status: "Extra usage is on.",
+                    spent: "Spent this billing period: US$10.00 of US$50.00, US$40.00 left"))
+        f.clock.advance(by: .seconds(61))
+        f.poller.hudOpened()
+        await f.pollEnded()
+        #expect(f.hud.extraUsage?.notice == "Extra usage credits used since 12:00")
+        #expect(
+            f.hud.extraUsage?.spent
+                == "Spent this billing period: US$12.34 of US$50.00, US$37.66 left")
+        f.frame.addSubview(host)
+        host.frame = f.frame.bounds
+        await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return manageLink(in: host) != nil
+        }
+        let link = try #require(manageLink(in: host))
+        #expect(!host.acceptsFirstResponder)
+        #expect(link.acceptsFirstResponder)
+        #expect(f.window.makeFirstResponder(link))
+        #expect(f.window.firstResponder === link)
+        link.performClick(nil)
+        #expect(f.opened.values.map(\.absoluteString) == ["https://claude.ai/settings/usage"])
     }
 
     // The HUD asks the poller for a poll when it comes into a window in a frame that shows. A body

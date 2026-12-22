@@ -119,6 +119,7 @@ final class RequestRound {
 
     private let parts: Parts
     private let trigger: RoundTrigger
+    private let isClick: Bool
     private let model: ModelChoice
     // The setting "Sign commits through GitHub" at the start of the round. The outbox keeps it.
     private let signed: Bool
@@ -136,13 +137,14 @@ final class RequestRound {
     private let releaseHalts: () -> Bool
 
     init(
-        pr: PRKey, parts: Parts, trigger: RoundTrigger, model: ModelChoice, signed: Bool,
-        coAuthor: CoAuthor?, autoFix: @escaping () -> Bool, hooks: RoundHooks,
+        pr: PRKey, parts: Parts, trigger: RoundTrigger, isClick: Bool, model: ModelChoice,
+        signed: Bool, coAuthor: CoAuthor?, autoFix: @escaping () -> Bool, hooks: RoundHooks,
         holdHalts: @escaping () -> Void, releaseHalts: @escaping () -> Bool
     ) {
         self.pr = pr
         self.parts = parts
         self.trigger = trigger
+        self.isClick = isClick
         self.model = model
         self.signed = signed
         self.coAuthor = coAuthor
@@ -205,7 +207,7 @@ final class RequestRound {
         let wanted = WorkRule.wanted(
             full, state.prs[pr] ?? PRState(), fixFrom: state.fixFrom ?? state.turnedOnAt,
             viewer: viewer, trigger: trigger, autoFix: state.allowsAutoFix(autoFix()),
-            baseline: Set(state.baseline))
+            baseline: Set(state.baseline), posted: Set(state.posted.map(\.id)))
         if full.truncated && !wanted.isEmpty {
             chosen = wanted.map(\.id)
             await markRead(full)
@@ -392,6 +394,7 @@ final class RequestRound {
             await end(full, spent: false)
             return .closed
         }
+        let checked = await checkFix(outcome, full: full, input: input)
         // The held changes come first, while the worktree still has every file of the session.
         // Each held change sits in a commit of its own now, or Bifrost couldn't keep it, so the
         // files of the round's changes go back to the head straight away, even while a person
@@ -400,19 +403,44 @@ final class RequestRound {
         // task of their own, as the record at the end of the turn does, so a Stop can't cut their
         // git short and leave the held files behind.
         let (held, left) = await Task {
-            let (held, putBack) = await self.holdChanges(outcome, head: input.headSHA)
+            let (held, putBack) = await self.holdChanges(checked, head: input.headSHA)
             return (held, await self.repos.putBack(self.pr, paths: putBack, to: input.headSHA))
         }.value
         if !left.isEmpty { parts.writes.event(ProposalTexts.putBackFailedEvent(pr, left)) }
         // With no fix to commit, the other files of the session go now.
-        if outcome.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
-        let saved = try await accept(outcome, full: full, held: held)
+        if checked.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
+        let saved = try await accept(checked, full: full, held: held)
         let final = try await send(saved.outbox)
         await succeed()
         if let failure = saved.unkept { await failHeld(failure) }
         await moveHeld(held, from: input.headSHA, onto: OutboxRules.pushedHead(final))
         await pruneHeld()
-        return .accepted(outcome, added: saved.added)
+        return .accepted(checked, added: saved.added)
+    }
+
+    // Whether the round's fix is still wanted, by the fresh read after the turn. When somebody
+    // finished every item it was for, or pushed a change to one of its files, nobody knows that it
+    // still fits, so it's held for the user like any other proposal. A branch that can't be read
+    // here leaves that to the push, which checks the files again (Pusher).
+    private func checkFix(_ outcome: RequestOutcome, full: FullPR, input: RequestInput) async
+        -> RequestOutcome
+    {
+        guard let commit = outcome.commit else { return outcome }
+        let state = store.state
+        let isOver = OutboxRules.isOver(
+            outcome.fixedByRound, full: full, viewer: hooks.viewer() ?? input.viewer,
+            posted: Set(state.posted.map(\.id)), seen: state.prs[pr]?.round?.items ?? [:])
+        guard let isOver else { return outcome.holdingFix(ProposalTexts.uncheckedMeanwhile) }
+        if isOver { return outcome.holdingFix(ProposalTexts.finishedMeanwhile) }
+        guard full.headSHA != input.headSHA, let target = PushTarget(full), !target.isFork else {
+            return outcome
+        }
+        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        guard let remote = try? await pusher.fetchBranch(target.branch, pr: pr),
+            (try? await pusher.changed(commit.paths, from: input.headSHA, to: remote, pr: pr))
+                == true
+        else { return outcome }
+        return outcome.holdingFix(ProposalTexts.pushedMeanwhile)
     }
 
     // Reset the worktree after the turn (RequestSessionTurn.reset). The session of the round
@@ -545,6 +573,7 @@ final class RequestRound {
             else { return }
             // A mark that waited too long goes before any item reads it.
             prState.pruneSentFrom(now: time)
+            var asked: Set<NodeID> = []
             for item in outcome.items {
                 // A reply of an earlier Apply may be on GitHub (Question.sentFrom), so the new
                 // question of the item keeps that mark, and its Apply still looks before it posts.
@@ -565,7 +594,7 @@ final class RequestRound {
                     prState.questions[item.id] = Self.question(
                         text, item: item.id, full: full, at: time, seenUntil: until)
                     prState.questions[item.id]?.sentFrom = sentFrom
-                    added += 1
+                    asked.insert(item.id)
                 case .proposal(let plan):
                     let change: HeldChange?
                     switch Self.heldChange(of: plan, item: item.id, in: held) {
@@ -583,11 +612,15 @@ final class RequestRound {
                         plan.summary, ask: ProposalRules.ask(for: plan, held: change, keys: keys),
                         line: plan.line, item: item.id, full: full, at: time, seenUntil: until)
                     prState.questions[item.id]?.sentFrom = sentFrom
-                    added += 1
+                    asked.insert(item.id)
                 case .fixed, .noFix:
                     break
                 }
             }
+            // A conversation that somebody resolved during the turn makes its question start quiet,
+            // and it's nothing to notify about.
+            prState.hear(full.prThreads)
+            added = asked.count { prState.questions[$0]?.isQuiet == false }
             prState.hold(unkept.items)
             prState.outbox = OutboxRules.plan(
                 outcome, order: order, full: full, seen: round.items, head: head,
@@ -628,10 +661,10 @@ final class RequestRound {
     // Step 9, and the writes of an earlier round: send the writes of the outbox. A cancel (a
     // quit) keeps the state for the next start. The result is the outbox as the writes left it.
     @discardableResult
-    private func send(_ outbox: Outbox) async throws(Stop) -> Outbox {
+    private func send(_ outbox: Outbox, byItself: Bool = false) async throws(Stop) -> Outbox {
         let final: Outbox
         do throws(RoundFailure) {
-            final = try await parts.writes.run(outbox, for: pr)
+            final = try await parts.writes.run(outbox, for: pr, byItself: byItself)
         } catch {
             try checkHalt()
             // The files of the fix with an edit that no round made, for the row.
@@ -648,18 +681,26 @@ final class RequestRound {
     // The writes of an own request of the user go through OwnRequests, with its texts, its Event
     // log lines and its Needs you. When they do not go, the round stops: the change of the user
     // is in the worktree (or in its commit, which the outbox keeps), so the round must not move
-    // the worktree. The row keeps the reason of the own request.
+    // the worktree. The row keeps the reason of the own request. Only a click of this start sends a
+    // push again that may have gone (QueuedJob.isClick). An Apply that doesn't go on goes back to
+    // its card, so the round goes on without it.
     private func sendEarlier(_ outbox: Outbox) async throws(Stop) {
         holdHalts()
         var went = true
         if outbox.own {
-            went = await parts.own.resend(pr)
+            went = await parts.own.resend(pr, byItself: !isClick)
         } else {
             do throws(Stop) {
-                try await send(outbox)
+                try await send(outbox, byItself: !isClick)
             } catch {
-                _ = releaseHalts()
-                throw error
+                guard !isClick, outbox.applying, store.state.prs[pr]?.outbox == nil,
+                    case .wrote(let why) = error, why.isBackOnCard
+                else {
+                    _ = releaseHalts()
+                    throw error
+                }
+                hooks.changed()
+                parts.writes.event(ProposalTexts.applyHeld(pr, why))
             }
         }
         let halted = releaseHalts()
@@ -750,7 +791,8 @@ final class RequestRound {
     // summary), the ask and a proposal's line, the place of the item (the file and the line, or
     // the author of the comment) and the quote of the request. Each text is cut to its limit
     // before the save. The session only asks a plain question for a comment that wants it to
-    // break its rules, so one with no other ask is stored as off-limits.
+    // break its rules, so one with no other ask is stored as off-limits. Nobody waits for an answer
+    // to a comment that's gone, so its question starts quiet.
     static func question(
         _ text: String, ask: Ask = .question(.offLimits), line: String? = nil, item: NodeID,
         full: FullPR, at time: Date, seenUntil: Date
@@ -758,7 +800,7 @@ final class RequestRound {
         guard let request = full.request(of: item) else {
             return Question(
                 text: text, ask: ask, line: line, place: "A deleted comment", at: time,
-                seenUntil: seenUntil)
+                seenUntil: seenUntil, thread: full.truncated ? nil : .resolved)
         }
         let place: String
         if request.inThread, let thread = full.threads.first(where: { $0.thread.id == item }) {

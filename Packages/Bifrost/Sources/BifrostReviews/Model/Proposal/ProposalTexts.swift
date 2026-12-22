@@ -168,6 +168,96 @@ package enum ProposalTexts {
 
     package static let replied = "Replied and resolved the thread."
 
+    // An Apply whose conversation was resolved on GitHub once its change or ticket edit was there,
+    // so it needed no reply.
+    package static func pushedUnanswered(_ commit: CommitID) -> String {
+        "Pushed \(commit.short). " + alreadyResolved
+    }
+
+    package static func updatedUnanswered(_ key: String) -> String {
+        "Updated \(key). " + alreadyResolved
+    }
+
+    // A held reply that didn't go has only this.
+    package static let alreadyResolved =
+        "The conversation was already resolved or deleted, so there's no reply."
+
+    // An Apply whose reply went and whose conversation stays open, since somebody wrote there too
+    // or opened it again.
+    package static func pushedOpen(_ commit: CommitID) -> String {
+        "Pushed \(commit.short) and replied. " + stillOpen
+    }
+    package static func updatedOpen(_ key: String) -> String {
+        "Updated \(key) and replied. " + stillOpen
+    }
+    package static let repliedOpen = "Replied. " + stillOpen
+
+    private static let stillOpen =
+        "The conversation is still open, as somebody commented or opened it again."
+
+    // Somebody wrote in the conversation after the card was, and the start of what they said.
+    package static func newComment(_ comment: PRComment, isEdit: Bool) -> String {
+        let text = comment.body.split(separator: "\n").first { !$0.allSatisfy(\.isWhitespace) }
+        let said = (text.map(String.init) ?? "").trimmed().cut(utf16: 160)
+        let did = isEdit ? "changed their comment" : "commented"
+        return "\(comment.author.login) has \(did) here since this was written: “\(said)” "
+            + "Check it still fits, then try again."
+    }
+
+    // MARK: - A fix that didn't go by itself
+
+    // The lines of a round's fix that waits on a card: somebody pushed to one of its files, or
+    // finished its conversations, before it went.
+    package static let pushedMeanwhile =
+        "Someone pushed to this branch while the agent worked, so check this before it goes."
+    package static let finishedMeanwhile =
+        "This conversation was finished before the fix was pushed, so Bifrost kept the fix here."
+    package static let uncheckedMeanwhile =
+        "Bifrost couldn't check whether this conversation is still open, so the fix wasn't pushed."
+
+    // The line of a change whose Apply a quit cut off in its push, once it isn't on the branch. It
+    // comes before the session's line, so a long one never hides it.
+    package static func notOnBranch(_ line: String?) -> String {
+        guard let line, !line.isEmpty else { return notOnBranch }
+        return line.hasPrefix(notOnBranch)
+            ? line : (notOnBranch + " " + line).cut(utf16: Question.maxLine)
+    }
+
+    // The Event log line of an Apply that a quit cut off and that didn't go on by itself.
+    package static func applyHeld(_ pr: PRKey, _ why: String) -> String {
+        "Reviews: Bifrost didn't go on with what you applied on \(pr.text). \(why)"
+    }
+
+    package static func applyHeld(_ pr: PRKey, _ why: RoundFailure) -> String {
+        if case .pushFailed(.unknown) = why { return applyHeld(pr, notOnBranch) }
+        return applyHeld(pr, why.message(for: .request))
+    }
+
+    package static let notOnBranch = sentence(.notOnBranch) + "."
+
+    // MARK: - A conversation finished on GitHub
+
+    // The section of the quiet cards, and its buttons.
+    package static func resolvedSection(_ count: Int) -> String { "Resolved on GitHub (\(count))" }
+    package static let bringBack = "Bring back"
+    package static let clear = "Clear"
+
+    package static func askedBefore(_ answer: String) -> String {
+        "You asked for a change before this was resolved. You said: \(answer)"
+    }
+
+    package static let ticketNotEdited = "This ticket edit hasn't been made."
+    package static let broughtBack = "This conversation is resolved. Apply still sends this."
+    package static let reopened =
+        "This conversation was resolved, then reopened. Check this still fits."
+
+    // The card of a conversation the user has answered on GitHub since the round, and the first
+    // Apply on it, which sends nothing. The next one goes.
+    package static let youReplied =
+        "You've replied here since this was written. Check it's still needed."
+    package static let youEdited =
+        "You've changed your comment here since this was written. Check it's still needed."
+
     // MARK: - Why a card can't apply
 
     package static let outOfDate =

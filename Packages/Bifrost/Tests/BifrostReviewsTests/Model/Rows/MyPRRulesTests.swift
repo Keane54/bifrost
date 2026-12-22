@@ -648,6 +648,78 @@ struct MyPRRulesTests {
         #expect(answered.mineState?.claude == .waiting && answered.questions == 0)
     }
 
+    // Proposals whose conversations were resolved on GitHub wait for nobody: the row offers Merge,
+    // keeps its place and says how many there are in a dim note, and a click still opens them.
+    @Test func aQuietProposalLeavesTheRowSortingAndDot() throws {
+        var state = R.turnedOn()
+        for id in ["PRRT_1", "PRRT_2"] {
+            var quiet = asked(.reply("It's needed."))
+            quiet.thread = .resolved
+            state.prs[try key(), default: PRState()].questions[try R.node(id)] = quiet
+        }
+        let shown = try row(ready(), state)
+        guard case .readyToMerge? = shown.mineState?.claude else {
+            Issue.record("The row doesn't offer Merge.")
+            return
+        }
+        #expect(shown.notes == ["2 unused proposals"] && shown.questions == 0)
+        #expect(shown.unusedProposals == 2 && shown.opensProposals)
+        #expect(shown.tip(ofNote: "2 unused proposals") == RowText.unusedProposalsTip)
+        #expect(shown.tip(ofNote: "1 older comment") == nil)
+        let changes = try R.review("PRR_c", by: member, .changesRequested)
+        let other = try R.pull("owner-a/repo-a#2", updatedAt: R.at(-90), decisions: [changes])
+        let rows = R.mine(R.answer(mine: [try ready(), other]), state)
+        #expect(rows.map(\.id) == [other.key, try key()])
+    }
+
+    // Open work beside a quiet proposal still counts, and so does a reopened or brought back one.
+    // An answered one that went quiet is kept with the other quiet ones.
+    @Test func otherWorkStaysVisibleBesideAQuietProposal() throws {
+        var state = R.turnedOn()
+        func add(_ id: String, _ ask: Ask, _ mark: ThreadMark?, answer: String? = nil) throws {
+            var question = asked(ask, answer: answer)
+            question.thread = mark
+            state.prs[try key(), default: PRState()].questions[try R.node(id)] = question
+        }
+        try add("PRRT_1", .reply("It's needed."), .resolved)
+        try add("PRRT_2", .reply("It's needed."), .resolved, answer: "Make it shorter.")
+        try add("PRRT_3", .reply("It's needed."), nil)
+        try add("PRRT_4", .question(.asked), nil)
+        var counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
+        #expect(counts == (1, 1, 2))
+        try add("PRRT_5", .reply("It's needed."), .reopened)
+        try add("PRRT_6", .reply("It's needed."), .broughtBack)
+        counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
+        #expect(counts == (3, 1, 2))
+        #expect(try row(ready(), state).mineState?.claude == .proposals(proposals: 3, questions: 1))
+    }
+
+    // Every kind goes quiet with its conversation, whole, but nothing about the body of a review or
+    // a PR comment does, since GitHub can't resolve those.
+    @Test func eachKindGoesQuietButNotAReviewSummaryOrAPRComment() throws {
+        var state = R.turnedOn()
+        let asks = try proposalAsks() + [.question(.asked)]
+        for (index, ask) in asks.enumerated() {
+            state.prs[try key(), default: PRState()].questions[try R.node("PRRT_\(index)")] = asked(
+                ask)
+        }
+        state.prs[try key()]?.questions[try R.node("PRR_1")] = asked(.reply("It's needed."))
+        state.prs[try key()]?.questions[try R.node("IC_1")] = asked(.reply("It's needed."))
+        let before = try #require(state.prs[try key()]).questions
+        let pr = try R.pull(
+            "owner-a/repo-a#1",
+            reviews: [try R.review("PRR_1", by: member, .commented, body: "Rename these.")],
+            threads: try asks.indices.map {
+                try R.thread("PRRT_\($0)", by: member, resolved: true)
+            }, comments: [try R.comment("IC_1", by: member)])
+        state.recordPoll(R.answer(mine: [pr]), now: R.now)
+        var questions = try #require(state.prs[try key()]).questions
+        #expect(questions.values.count(where: \.isQuiet) == asks.count)
+        #expect(try row(pr, state).mineState?.claude == .proposals(proposals: 2, questions: 0))
+        for id in questions.keys { questions[id]?.thread = nil }
+        #expect(questions == before)
+    }
+
     // A row where proposals wait still needs you, so it comes first, ahead of a newer row with
     // changes requested, and keeps its amber text.
     @Test func aRowWithProposalsComesFirst() throws {
@@ -753,6 +825,47 @@ struct MyPRRulesTests {
         #expect(try shown() == .fork)
         fork = false
         #expect(try shown() == .conflicts(nil))
+    }
+
+    // The reason of a failed round goes once GitHub says that each conversation it held is
+    // resolved. One that's open, that the answer doesn't list or doesn't say it for, or that has no
+    // conversation keeps it, and so do an unsent write and a question that waits.
+    @Test func aFailedRoundsReasonEndsWithItsConversations() throws {
+        func reason(
+            _ said: [String: Bool?], held: [String] = ["PRRT_1", "PRRT_2"], cut: Bool = false,
+            _ change: (inout PRState) throws -> Void = { _ in }
+        ) throws -> String? {
+            var state = R.turnedOn()
+            var prState = PRState()
+            prState.lastError = "The push failed."
+            prState.held = try held.map(R.node)
+            try change(&prState)
+            state.prs[try key()] = prState
+            let pr = try R.pull(
+                "owner-a/repo-a#1",
+                threads: try said.map { try R.thread($0.key, by: member, resolved: $0.value) },
+                cutThreads: cut)
+            state.recordPoll(R.answer(mine: [pr]), now: R.now)
+            return state.prs[try key()]?.lastError
+        }
+        let head = try R.commit("a")
+        let done: [String: Bool?] = ["PRRT_1": true, "PRRT_2": true]
+        #expect(try reason(done) == nil && reason(done, cut: true) == nil)
+        #expect(try reason(["PRRT_1": true, "PRRT_2": false]) != nil)
+        #expect(try reason(["PRRT_1": true, "PRRT_2": nil]) != nil)
+        #expect(try reason(["PRRT_1": true]) != nil && reason([:], cut: true) != nil)
+        #expect(try reason(done, held: ["PRRT_1", "PRRT_2", "IC_1"]) != nil)
+        #expect(try reason([:], held: []) == nil && reason([:], held: [], cut: true) != nil)
+        #expect(try reason(["PRRT_1": false], held: []) != nil)
+        #expect(
+            try reason(done) {
+                $0.questions[try R.node("IC_1")] = asked(.reply("It's needed."))
+            } != nil)
+        #expect(
+            try reason(done) {
+                $0.outbox = Outbox(
+                    headSHA: head, mergeBase: head, startedAt: R.now, seen: [:], posts: [])
+            } != nil)
     }
 
     // Resolve now can start a conflict round only on a PR with conflicts that is not a fork,

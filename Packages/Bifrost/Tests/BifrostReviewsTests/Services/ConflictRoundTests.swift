@@ -469,6 +469,10 @@ private final class ConflictFixture {
                         "baseRefName": "main", "headRefName": "feat",
                         "headRefOid": .string(head.hex), "updatedAt": "2026-11-10T11:30:00Z",
                         "repository": ["defaultBranchRef": ["name": "main"]],
+                        "latestOpinionatedReviews": [
+                            "nodes": [], "pageInfo": ["hasNextPage": false],
+                        ],
+                        "reviewRequests": ["nodes": [], "pageInfo": ["hasNextPage": false]],
                         "pending": ["nodes": []],
                         "reviews": [
                             "nodes": [], "pageInfo": ["hasNextPage": false, "endCursor": .null],

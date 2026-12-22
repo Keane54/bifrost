@@ -152,6 +152,7 @@ struct CommentWire: Decodable {
     var authorAssociation: String?
     var body: String?
     var createdAt: String?
+    var lastEditedAt: String?
     var url: String?
     var pullRequestReview: IDWire?
 }
@@ -164,6 +165,7 @@ struct ReviewWire: Decodable {
     var state: String?
     var body: String?
     var submittedAt: String?
+    var lastEditedAt: String?
     var commit: CommitWire?
     var url: String?
 }
@@ -809,7 +811,7 @@ extension CommentWire {
             id: id, databaseID: databaseId ?? 0,
             author: author.author(association: authorAssociation), body: body ?? "",
             createdAt: PullRequestWire.date(createdAt) ?? PullRequestWire.never,
-            url: url.flatMap(URL.init(string:)))
+            url: url.flatMap(URL.init(string:)), editedAt: PullRequestWire.date(lastEditedAt))
     }
 }
 
@@ -823,7 +825,7 @@ extension ReviewWire {
             id: id, databaseID: databaseId ?? 0,
             author: author.author(association: authorAssociation), state: state,
             body: body ?? "", submittedAt: PullRequestWire.date(submittedAt), commit: commit?.oid,
-            url: url.flatMap(URL.init(string:)))
+            url: url.flatMap(URL.init(string:)), editedAt: PullRequestWire.date(lastEditedAt))
     }
 
     // The opinion of the viewer, or nil for a review of another author or with an unknown state.
@@ -848,8 +850,9 @@ extension ThreadWire {
         guard let id = id.flatMap(NodeID.init) else { return nil }
         let first = comments?.nodes.first
         return PRThread(
-            id: id, isResolved: isResolved ?? false, path: path ?? "", line: line,
+            id: id, resolved: isResolved, path: path ?? "", line: line,
             reviewID: first?.pullRequestReview?.id.flatMap(NodeID.init),
-            comments: (comments?.nodes ?? []).compactMap(\.comment))
+            comments: (comments?.nodes ?? []).compactMap(\.comment),
+            commentsCut: comments?.mayLack ?? true)
     }
 }

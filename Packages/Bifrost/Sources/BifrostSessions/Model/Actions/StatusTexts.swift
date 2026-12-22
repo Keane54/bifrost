@@ -1,9 +1,8 @@
-// The texts of the status icon in the name line of the Selected Item panel
-// (docs/behaviour/actions.md, "The Selected Item panel"). The error of the actions, the notice of
-// the actions and the line of the send box show in the tooltip of one icon, not as lines under the
-// send box.
+// The texts of the error line and the info icon of the Selected Item panel
+// (docs/behaviour/actions.md, "The Selected Item panel"): the error of the actions, the notice of
+// the actions and the line of the send box. An error shows them in words under the name line, and
+// with no error they're in the tooltip of the info icon.
 package struct StatusTexts: Sendable, Equatable {
-    // The look of the icon: the error icon or the info icon.
     package enum Kind: Sendable {
         case error, info
     }

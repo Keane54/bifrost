@@ -83,7 +83,7 @@ final class OwnRequests {
     func run(_ pr: PRKey) async {
         if let outbox = store.state.prs[pr]?.outbox {
             guard outbox.own, store.state.prs[pr]?.waitsForYou == nil else { return }
-            _ = await send(outbox, for: pr)
+            _ = await send(outbox, for: pr, byItself: true)
             return
         }
         let read = await repos.readOwnRequest(pr)
@@ -131,12 +131,13 @@ final class OwnRequests {
 
     // Try again on a PR with a kept own outbox: send the rest of its writes. The result is true
     // when they went (or the PR has no own outbox), and false when they stopped, with the reason
-    // on the row, or when a cancel (a quit) stopped them.
-    func resend(_ pr: PRKey) async -> Bool {
+    // on the row, or when a cancel (a quit) stopped them. byItself: the round that sends them came
+    // from no click (RoundWrites.run).
+    func resend(_ pr: PRKey, byItself: Bool) async -> Bool {
         guard let outbox = store.state.prs[pr]?.outbox, outbox.own else { return true }
         await store.update { $0.prs[pr]?.waiting = nil }
         changed()
-        return await send(outbox, for: pr)
+        return await send(outbox, for: pr, byItself: byItself)
     }
 
     // A conflict round found the own request file of the PR at the end of its turn: the file goes
@@ -146,6 +147,23 @@ final class OwnRequests {
         forgetRoundMark(pr)
         guard await repos.removeOwnRequest(pr) else { return }
         await stop(pr, reason, fromRound: true)
+    }
+
+    // After a poll: the row waits for changes in the copy that weren't on GitHub. When the copy has
+    // none any more and is at the head GitHub has, somebody committed and pushed them, or undid
+    // them, so the reason goes. A file that git ignores counts while no round made it, and anything
+    // git can't answer keeps the reason.
+    func endWaiting(_ pr: PRKey, head: CommitID) async {
+        guard let prState = store.state.prs[pr], let waiting = prState.waiting,
+            waiting.kind != .askAgain, !waiting.files.isEmpty, prState.outbox == nil,
+            let at = await repos.worktreeCommit(pr), at.commit == head, at.conflictHead == nil,
+            await repos.changedPaths(pr)?.isEmpty == true,
+            await repos.unknownChanges(pr)?.isEmpty == true
+        else { return }
+        await store.update { state in
+            if state.prs[pr]?.waiting == waiting { state.prs[pr]?.waiting = nil }
+        }
+        changed()
     }
 
     // The commit of the file, and the commit that the worktree is at.
@@ -174,9 +192,12 @@ final class OwnRequests {
 
     // Send the commit and the push of the outbox. A good end clears the reason of the row. The
     // result is true when the writes went. fromRound: the file came from the turn of a round.
-    private func send(_ outbox: Outbox, for pr: PRKey, fromRound: Bool = false) async -> Bool {
+    // byItself: a quit cut the outbox off and no click sends it (RoundWrites.run).
+    private func send(
+        _ outbox: Outbox, for pr: PRKey, fromRound: Bool = false, byItself: Bool = false
+    ) async -> Bool {
         do throws(RoundFailure) {
-            try await writes.run(outbox, for: pr)
+            try await writes.run(outbox, for: pr, byItself: byItself)
         } catch {
             // A quit: the outbox stays, and the next run sends the rest.
             if Task.isCancelled { return false }

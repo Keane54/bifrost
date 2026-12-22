@@ -20,17 +20,25 @@ import SwiftUI
 package struct OverviewPanelState: Equatable, Sendable {
     package var table: TableInput
     // The text of the error line: the error of the last update of the session list, or the text
-    // of a missing claude. nil hides the line.
+    // of a missing claude, then the error of the actions that no other panel shows. nil hides the
+    // line.
     package var error: String?
+    // True when the text has an error of the actions, which the user can close.
+    package var closes: Bool
 
     @MainActor
     package init(model: OverviewModel, panel: PanelID, look: PanelLook) {
         table = TableInput(model: model, panel: panel, look: look)
-        switch model.sessions.status {
-        case .failed(let error): self.error = error.message
-        case .claudeNotFound: error = AgentListError.claudeNotFound.message
-        case .starting, .ready: error = nil
-        }
+        let list: String? =
+            switch model.sessions.status {
+            case .failed(let error): error.message
+            case .claudeNotFound: AgentListError.claudeNotFound.message
+            case .starting, .ready: nil
+            }
+        let action = model.unseenActionError
+        let lines = [list, action].compactMap(\.self)
+        error = lines.isEmpty ? nil : lines.joined(separator: "\n")
+        closes = action != nil
     }
 }
 
@@ -98,6 +106,7 @@ package final class OverviewPanel: NSView {
 
     private func show(_ state: OverviewPanelState) {
         rows.apply(state.table)
+        errorLine.onClose = state.closes ? { [weak model] in model?.closeActionError() } : nil
         errorLine.show(state.error, metrics: state.table.metrics)
         needsLayout = true
     }

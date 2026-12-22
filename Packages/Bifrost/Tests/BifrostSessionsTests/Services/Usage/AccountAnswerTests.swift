@@ -42,7 +42,31 @@ struct AccountAnswerTests {
                 == AccountUsage(
                     fetchedAt: fetchedAt,
                     limits: RateLimits(fiveHour: fiveHourWindow, sevenDay: sevenDayWindow),
-                    extraUsage: true))
+                    extraUsage: true, credits: ExtraUsageCredits(used: 0, limit: 5000)))
+    }
+
+    // The amounts stay in the unit of the answer. A field with another shape counts as missing, and
+    // an answer with no usable one gives no credits at all.
+    @Test func theCreditsComeAsTheAnswerGivesThem() throws {
+        func credits(_ extra: JSONValue?) throws -> ExtraUsageCredits? {
+            var answer: [String: JSONValue] = ["five_hour": fiveHour]
+            answer["extra_usage"] = extra
+            return try #require(try parse(.object(answer))).credits
+        }
+        #expect(
+            try credits([
+                "is_enabled": true, "used_credits": 1234, "monthly_limit": 5000, "currency": "USD",
+            ]) == ExtraUsageCredits(used: 1234, limit: 5000, currency: "USD"))
+        #expect(
+            try credits(["used_credits": 12.5, "monthly_limit": .null, "currency": .null])
+                == ExtraUsageCredits(used: 12.5))
+        #expect(
+            try credits(["used_credits": -1, "monthly_limit": "5000", "currency": "EUR"])
+                == ExtraUsageCredits(currency: "EUR"))
+        #expect(try credits(["is_enabled": true]) == nil)
+        #expect(try credits(["used_credits": "12", "currency": 1]) == nil)
+        #expect(try credits([1]) == nil)
+        #expect(try credits(nil) == nil)
     }
 
     @Test func oneGoodWindowIsEnough() throws {

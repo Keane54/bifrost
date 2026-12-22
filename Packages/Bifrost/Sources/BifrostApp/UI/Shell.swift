@@ -587,8 +587,9 @@ public final class Shell {
         canvas.overviews = overviews
         canvas.dialogLayer = dialogs.view
         // The dots of the side bar: the warning of the live model on Settings, the attention of
-        // the watcher on Reviews, the marker of the service on Daily update and the level of the
-        // monitor on Performance. Each reads an observed value, so the buttons follow each change.
+        // the watcher on Reviews, a recent rise of the extra usage spend on the Usage HUD, the
+        // marker of the service on Daily update and the level of the monitor on Performance. Each
+        // reads an observed value, so the buttons follow each change.
         sideBar = SideBarModel(
             layout: layout, store: uiStore,
             dot: { [weak services] panel in
@@ -598,6 +599,11 @@ public final class Shell {
                 case .reviews:
                     services?.reviews?.attention == true
                         ? SideBarDot(text: SideBarView.reviewsAttention) : nil
+                case .usageHud:
+                    services?.poller?.value?.rise != nil
+                        ? SideBarDot(
+                            text: SideBarView.usageAttention, colour: ThemeTokens.usageRaised)
+                        : nil
                 case .dailyUpdate:
                     dailyUpdate.marker ? SideBarDot(text: SideBarView.dailyUpdateAttention) : nil
                 case .performance:
@@ -779,16 +785,18 @@ public final class Shell {
 
     // The window closed: the session of a later click on a notification waits for the next show,
     // each chat stops its dictation and detaches, the dictation service stops, and the layout
-    // saves now.
+    // and the unsent text save now.
     private func closed() {
         windowOpen = false
         alerts.windowClosed()
         chats.detachAll()
         services.dictation.stopAll()
         Task { [uiStore] in await uiStore.saveNow() }
+        Task { [services] in await services.unsentText?.saveNow() }
     }
 
-    // A quit: the normal bounds of an open window, the layout save, the close of the Reviews
+    // A quit: the normal bounds of an open window, the saves of the layout and the unsent
+    // text, the close of the Reviews
     // store with its last saves, the close of the Daily update store with its last save, a
     // settings write in flight, the last saves of the modules (dev-modules.json, installed.json
     // with any Remove still under way, and Heimdall's records) and the save of the notified
@@ -810,11 +818,14 @@ public final class Shell {
             work: { [uiStore, windowStore, services, modules] in
                 if let bounds { await windowStore.update(bounds: bounds) }
                 await uiStore.saveNow()
+                await services.unsentText?.saveNow()
                 await reviews?.value
                 await daily.value
                 await settings?.waitForWrites()
                 await modules.waitForWrites()
                 await services.usageAlertsSave?.value
+                // Once more, for what was typed or sent during the waits.
+                await services.unsentText?.saveNow()
             }, done: done)
     }
 
@@ -927,7 +938,8 @@ public final class Shell {
             settings: { [weak services] in
                 services?.settings?.settings ?? BifrostSettings.Settings()
             },
-            installedApps: { installedApps.apps }, clock: services.clock, handOver: handOver)
+            installedApps: { installedApps.apps }, clock: services.clock, handOver: handOver,
+            unsent: services.unsentText)
         self.runner = runner
         commands.runner = runner
         sideBar.runner = runner

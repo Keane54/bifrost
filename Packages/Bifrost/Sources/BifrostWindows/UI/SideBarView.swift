@@ -10,6 +10,7 @@
 // 2026-11-09). While Live details or Claude Code has a warning, the Settings button shows a small
 // square dot at its top right, and its tooltip and its accessibility hint say that something
 // needs attention. The Reviews button shows the same dot while a pull request waits for the user.
+// The Usage HUD button has it in amber while the account used extra usage credits lately.
 // The Daily update button has the same dot on a due day after the draft time while an area is not
 // sent. The Performance button, the last panel button, has a dot in the colour of the level while
 // Bifrost's health is Warning or Problem. A module panel's button and its minimised button show
@@ -64,6 +65,9 @@ public struct SideBarView: View {
             label: BuiltInNames.selectedItem, tip: BuiltInNames.selectedItem
         ) { [model] in model.open(.selectedItem) }
     }
+
+    // The text of the dot of the Usage HUD button.
+    package static let usageAttention = "Usage HUD - extra usage credits used recently"
 
     // The text of the dot of the Daily update button.
     package static let dailyUpdateAttention = "Daily update - Not sent yet"
