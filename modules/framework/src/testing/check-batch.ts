@@ -1,6 +1,6 @@
 // Checks a module's batches the way Heimdall's shadow tree does (ShadowTree.swift, with the block
-// rules in schema.ts), so a test fails on a batch Bifrost would refuse, which in Bifrost pauses the
-// module. The root takes only Panels, a Panel goes only under the root and draws a panel the
+// rules in schema.ts, less what the Bifrost a run plays hasn't got yet), so a test fails on a batch
+// Bifrost would refuse, which in Bifrost pauses the module. The root takes only Panels, a Panel goes only under the root and draws a panel the
 // manifest names, once, a block holds only what its rule lets it, each prop has its rule's type
 // and size, no text holds a hidden character, and the node, depth, ops and text caps hold.
 //
@@ -14,6 +14,8 @@ import { blocks, icons, maxWireID, moduleLimits } from '../blocks/schema.ts'
 import { isHostName } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
 import type { ClientLimits } from '../client/generated/baseline.ts'
+import type { Catalogue } from '../client/generated/catalogue.ts'
+import { catalogue } from '../client/generated/catalogue.ts'
 import { limits as ownLimits } from '../client/generated/index.ts'
 import { isHidden } from '../text.ts'
 import { discussCards, slackIDs } from './call-args.ts'
@@ -43,6 +45,14 @@ interface Tree {
 }
 
 const rules: Readonly<Record<BlockType, BlockRule>> = blocks
+const { later = {}, capabilities }: Catalogue = catalogue
+
+// Whether a Bifrost has a block, a prop, a choice or an icon, by the catalogue's path for it.
+type Has = (path: string) => boolean
+const hasAt =
+  (ui: number): Has =>
+  path =>
+    (later[path] ?? 1) <= ui
 const LF = 0x0a
 const TAB = 0x09
 
@@ -85,6 +95,7 @@ const isWhole = (value: unknown, min: number, max: number): value is number =>
 export class BatchChecker {
   readonly #panels: ReadonlySet<string>
   readonly #limits: ClientLimits
+  readonly #has: Has
   #tree: Tree = {
     nodes: new Map([[0, { content: { kind: 'root' }, parent: null, children: [], hidden: false }]]),
     loose: new Set(),
@@ -94,10 +105,16 @@ export class BatchChecker {
   // panels are the ids of the manifest's panels, which are the only ones a Panel can draw. limits
   // are those of the Bifrost a run plays, this SDK's own when left out, and every cap on a text
   // goes by them. The caps on the tree itself, such as its nodes and depth, are the same on every
-  // Bifrost, as ui.json can't change one yet.
-  constructor(panels: readonly string[], limits: ClientLimits = ownLimits) {
+  // Bifrost, as ui.json can't change one yet. ui is its revision of the blocks, this SDK's own when
+  // left out too, and anything that came after it is refused as something it has never heard of.
+  constructor(
+    panels: readonly string[],
+    limits: ClientLimits = ownLimits,
+    ui: number = capabilities.ui.revision,
+  ) {
     this.#panels = new Set(panels)
     this.#limits = limits
+    this.#has = hasAt(ui)
   }
 
   /**
@@ -153,7 +170,7 @@ export class BatchChecker {
     if (name === 'create' && shape(4)) {
       const made = id(first)
       if (typeof second !== 'string') throw badOp(op, index)
-      if (!Object.hasOwn(rules, second)) {
+      if (!Object.hasOwn(rules, second) || !this.#has(second)) {
         fail(`op ${index} makes a ${shown(second)}, which is a block ${unknown}`)
       }
       if (!isObject(third)) throw badOp(op, index)
@@ -166,7 +183,7 @@ export class BatchChecker {
     } else if ((name === 'append' && shape(3)) || (name === 'insert' && shape(4))) {
       const parent = id(first, true)
       const child = id(second)
-      place(tree, child, parent, name === 'insert' ? id(third) : null, index)
+      place(tree, child, parent, name === 'insert' ? id(third) : null, index, this.#has)
     } else if (name === 'remove' && shape(3)) {
       const parent = id(first, true)
       remove(tree, id(second), parent, index)
@@ -190,7 +207,7 @@ export class BatchChecker {
     for (const key of Object.keys(props).sort()) {
       const value = props[key]
       if (value === null || value === undefined) continue
-      checkProp(type, key, value, where, this.#limits)
+      checkProp(type, key, value, where, this.#limits, this.#has)
       kept[key] = value
     }
     checkRequired(type, kept, where)
@@ -211,10 +228,10 @@ export class BatchChecker {
     for (const key of Object.keys(changes).sort()) {
       const change = changes[key]
       if (change === null || change === undefined) {
-        checkKnown(type, key, where)
+        checkKnown(type, key, where, this.#has)
         delete props[key]
       } else {
-        checkProp(type, key, change, where, this.#limits)
+        checkProp(type, key, change, where, this.#limits, this.#has)
         props[key] = change
       }
     }
@@ -314,10 +331,17 @@ function checkNodeText(text: string, id: number, limits: ClientLimits) {
 // Hangs a child on a parent, before one of the parent's children or at the end. Placing a child
 // that's already the parent's own moves it, which is how a renderer reorders, but a node never
 // moves to another parent.
-function place(tree: Tree, child: number, parent: number, before: number | null, index: number) {
+function place(
+  tree: Tree,
+  child: number,
+  parent: number,
+  before: number | null,
+  index: number,
+  has: Has,
+) {
   const parentNode = nodeAt(tree, parent, index)
   const childNode = nodeAt(tree, child, index)
-  checkFits(tree, child, parent, index)
+  checkFits(tree, child, parent, index, has)
   if (before !== null) {
     const beforeNode = nodeAt(tree, before, index)
     if (before === child || beforeNode.parent !== parent) {
@@ -345,7 +369,7 @@ function place(tree: Tree, child: number, parent: number, before: number | null,
 
 // The root takes only Panels, a Panel goes only under the root, and every other block takes what
 // its rule says: nothing, only text nodes, or blocks.
-function checkFits(tree: Tree, child: number, parent: number, index: number) {
+function checkFits(tree: Tree, child: number, parent: number, index: number, has: Has) {
   const outer = nodeAt(tree, parent, index).content
   const inner = nodeAt(tree, child, index).content
   const what = describe(tree, child)
@@ -357,7 +381,8 @@ function checkFits(tree: Tree, child: number, parent: number, index: number) {
   if (inner.kind === 'block' && inner.type === 'Panel') {
     fail(`${what} can't go in ${into}, as a Panel only goes at the root`)
   }
-  const holds = outer.kind === 'block' ? rules[outer.type].children : 'none'
+  const isHolder = outer.kind === 'block' && has(`${outer.type}.children`)
+  const holds = isHolder ? rules[outer.type].children : 'none'
   if (holds === 'text' && inner.kind === 'block') {
     fail(`${into} only holds text, so ${what} can't go in it`)
   }
@@ -424,10 +449,11 @@ function remove(tree: Tree, child: number, parent: number, index: number) {
   }
 }
 
-function checkKnown(type: BlockType, key: string, where: string): PropRule {
+function checkKnown(type: BlockType, key: string, where: string, has: Has): PropRule {
   const rule = rules[type]
-  if (Object.hasOwn(rule.props, key)) return rule.props[key]
-  const known = Object.keys(rule.props)
+  const isKnown = (prop: string) => has(`${type}.${prop}`)
+  if (Object.hasOwn(rule.props, key) && isKnown(key)) return rule.props[key]
+  const known = Object.keys(rule.props).filter(isKnown)
   const takes = known.length === 0 ? 'it takes no props' : `it only takes ${either(known, 'and')}`
   return fail(`${where} has a prop ${unknown}, ${shown(key)}, as ${takes}`)
 }
@@ -448,8 +474,15 @@ function checkRequired(type: BlockType, props: Props, where: string) {
 
 // Checks one prop's value against its rule: its type and size, and no hidden character anywhere
 // in it.
-function checkProp(type: BlockType, key: string, value: Json, where: string, limits: ClientLimits) {
-  const rule = checkKnown(type, key, where)
+function checkProp(
+  type: BlockType,
+  key: string,
+  value: Json,
+  where: string,
+  limits: ClientLimits,
+  has: Has,
+) {
+  const rule = checkKnown(type, key, where, has)
   const prop = `${where}: ${key}`
   switch (rule.kind) {
     case 'text':
@@ -472,10 +505,10 @@ function checkProp(type: BlockType, key: string, value: Json, where: string, lim
       if (typeof value !== 'boolean') fail(`${prop} ${shown(value)} isn't true or false`)
       return
     case 'choice':
-      checkValue(value, rule.values, prop)
+      checkValue(value, rule.values, prop, each => has(`${type}.${key}.${each}`))
       return
     case 'icon':
-      checkValue(value, icons, prop)
+      checkValue(value, icons, prop, each => has(`icons.${each}`))
       return
     case 'options':
       checkOptions(value, rule, key, where, limits)
@@ -511,10 +544,11 @@ function checkProp(type: BlockType, key: string, value: Json, where: string, lim
 }
 
 // One of the names a choice or an icon can be.
-function checkValue(value: Json, values: readonly string[], prop: string) {
+function checkValue(value: Json, values: readonly string[], prop: string, has: Has) {
   if (typeof value !== 'string') fail(`${prop} ${shown(value)} isn't text`)
-  if (values.includes(value)) return
-  fail(`${prop} ${shown(value)} is a value ${unknown}, as it only takes ${either(values, 'and')}`)
+  if (values.includes(value) && has(value)) return
+  const known = either(values.filter(has), 'and')
+  fail(`${prop} ${shown(value)} is a value ${unknown}, as it only takes ${known}`)
 }
 
 // The longest a web link can be, in UTF-16 units (LinkRule.maxUnits).
@@ -657,4 +691,21 @@ function unitsIn(value: Json): number {
   if (typeof value === 'string') return value.length
   if (typeof value !== 'object' || value === null) return 0
   return Object.values(value).reduce<number>((sum, item) => sum + unitsIn(item), 0)
+}
+
+// What to add when all React says is that something it was given to draw was undefined, and only in
+// a link. On a Bifrost older than a block that's nearly always the block, so this names each one it
+// hasn't got.
+export function undefinedBlock(line: string, ui: number): string {
+  if (!/Minified React error #130;.*args\[\]=undefined/.test(line)) return ''
+  const missing = Object.entries(later).filter(([path, since]) => !path.includes('.') && since > ui)
+  const [first] = missing
+  if (first === undefined) return ''
+  const { title } = capabilities.ui
+  const named = either(missing.map(([name, since]) => `${name} (${title} ${since})`))
+  return (
+    ` The Bifrost this run plays has ${title} ${ui}, so it has no ${named}, and a block it hasn't ` +
+    `got is undefined. Test for it first, as in \`${first[0]} ? <${first[0]} /> : null\`, or ` +
+    'require the revision that brought it.'
+  )
 }
