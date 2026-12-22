@@ -176,7 +176,8 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
       '  try {',
       '    const checked = await compiler.check({ root: folder })',
       "    if (name === 'current') {",
-      '      results[name] = { checked }',
+      "      const slack = catalogue.capabilities.find(each => each.name === 'slack')",
+      '      results[name] = { checked, baseline: slack.baseline }',
       '      continue',
       '    }',
       '    const previewed = await compiler.simulate({ root: folder }, { requires: { slack: 1 } })',
@@ -207,9 +208,9 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
     'BF-CAP-006 SharedArrayBuffer ts-expect-error',
   ]
   const { current, older } = compiled
-  assert.deepEqual(Object.keys(current), ['checked'])
+  assert.deepEqual(Object.keys(current), ['checked', 'baseline'])
   assert.deepEqual(current.checked.diagnostics.map(found), unavailable)
-  assert.equal(current.checked.minimums.slack, 1)
+  assert.equal(current.checked.minimums.slack, current.baseline)
   assert.deepEqual(older.checked.diagnostics.map(found), [
     'BF-CAP-001 slack.channels',
     ...unavailable,
