@@ -156,6 +156,8 @@ package enum DraftRefusal: Error, Sendable, Equatable {
     // A review write of the findings form of the PR may have gone, and no poll after it has
     // shown the true state on GitHub (ReviewWrites.waitsForPoll). Nothing was sent.
     case waitsForPoll
+    // gh is signed in to another account than the one the last poll was for.
+    case otherAccount
     case closed
     case ownPR
     case gone
@@ -186,9 +188,9 @@ package enum DraftRefusal: Error, Sendable, Equatable {
     case notChanged(GitHubError)
     // Approve instead stopped before the delete of the draft, for the reason of the approval.
     case approveRefused(ApproveRefusal)
-    // Approve instead deleted the draft, and then the approval didn't go through, or GitHub can
-    // have saved it.
-    case insteadFailed
+    // Approve instead deleted the draft, and then the approval didn't go through, for the reason,
+    // or GitHub can have saved it.
+    case insteadFailed(ApproveRefusal)
     case insteadUnknown
 
     // True when the state on GitHub can be other than the state that Bifrost knows: GitHub can
@@ -203,12 +205,21 @@ package enum DraftRefusal: Error, Sendable, Equatable {
         }
     }
 
+    // True when it's about the checks, so the error line links to the PR on GitHub.
+    package var isAboutChecks: Bool {
+        switch self {
+        case .approveRefused(let refusal), .insteadFailed(let refusal): refusal.isAboutChecks
+        default: false
+        }
+    }
+
     package var message: String {
         switch self {
         case .notOffered:
             "You can't change this draft right now. The row in the Reviews panel shows why."
         case .busy: "Bifrost is still working on this draft. Wait for it to finish, then try again."
         case .waitsForPoll: FindingsRefusal.unknown.message
+        case .otherAccount: ApproveRefusal.otherAccount.message
         case .closed:
             "This pull request is closed or merged, so Bifrost didn't change the draft."
         case .ownPR: "This is your own pull request, so Bifrost didn't change the draft."
@@ -255,9 +266,8 @@ package enum DraftRefusal: Error, Sendable, Equatable {
             "Bifrost couldn't tell if GitHub deleted the draft. Click Refresh to check."
         case .notChanged(let error): "Bifrost couldn't change the draft. \(error.message)"
         case .approveRefused(let refusal): refusal.message
-        case .insteadFailed:
-            "The draft is deleted, but the approval didn't go through. Click Approve on the row "
-                + "to try again."
+        case .insteadFailed(let refusal):
+            "The draft is deleted, but the approval didn't go through. \(refusal.message)"
         case .insteadUnknown:
             "The draft is deleted, but Bifrost couldn't tell if GitHub saved your approval. "
                 + "Click Refresh to check."
@@ -279,6 +289,7 @@ package enum DraftEdits {
     package static func refusal(
         _ fresh: FreshPR, viewer: String, mark: RecommendationMark, needsHead: Bool
     ) -> DraftRefusal? {
+        if fresh.account.lowercased() != viewer.lowercased() { return .otherAccount }
         if fresh.state != .open { return .closed }
         if fresh.author.lowercased() == viewer.lowercased() { return .ownPR }
         // The read gives only pending reviews, so a draft that isn't pending is missing.

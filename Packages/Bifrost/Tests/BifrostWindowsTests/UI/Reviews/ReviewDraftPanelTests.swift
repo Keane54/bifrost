@@ -81,6 +81,21 @@ struct ReviewDraftPanelTests {
         await f.end()
     }
 
+    // Approve instead on a commit with no CI result deletes nothing, and its line links to GitHub.
+    @Test func anApproveThatCIStopsLinksToGitHub() async throws {
+        let f = try await DraftPanelFixture(.comment)
+        await f.open()
+        f.answerFresh(ci: nil)
+        f.draft.approveInstead(click: UserClick())
+        if f.draft.confirm != nil { f.draft.approveInstead(click: UserClick()) }
+        await f.draft.task?.value
+        #expect(f.draft.error == DraftRefusal.approveRefused(.noChecks).message)
+        #expect(f.draft.errorLinks && f.written.isEmpty)
+        f.draft.closeError()
+        #expect(!f.draft.errorLinks)
+        await f.end()
+    }
+
     // Each button gives GitHub its one write, with the click of the user: Send review submits the
     // draft as it is, Discard draft deletes it (after the confirm for the user's comment), and
     // Approve instead deletes it and approves the head. Each one that worked closes the panel. The

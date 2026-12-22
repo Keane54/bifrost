@@ -37,7 +37,12 @@ package struct ReviewsPanel: View {
             // The gh line stays until a poll works, so it has no close button.
             if let line = model.ghLine { ErrorLineView(text: line, metrics: metrics, close: nil) }
             if let error = model.error {
-                ErrorLineView(text: error, metrics: metrics) { model.closeError() }
+                ErrorLineView(
+                    text: error, metrics: metrics,
+                    link: model.errorPR.map { pr in
+                        ErrorLink("Open on GitHub") { model.openOnGitHub(pr) }
+                    }
+                ) { model.closeError() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

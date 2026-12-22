@@ -16,8 +16,8 @@ struct FindingsPlanTests {
         pending: PendingDraft? = nil, url: String = "https://github.com/Owner-A/Repo-A/pull/7"
     ) throws -> FreshPR {
         FreshPR(
-            id: try ReviewData.node("PR_node7"), url: url, state: state, author: author,
-            headSHA: try head ?? ReviewData.commit(), pending: pending)
+            account: Rows.viewer, id: try ReviewData.node("PR_node7"), url: url, state: state,
+            author: author, headSHA: try head ?? ReviewData.commit(), pending: pending)
     }
 
     // Claude's mark on the head with the note and the findings: Approve with no draft, unless the

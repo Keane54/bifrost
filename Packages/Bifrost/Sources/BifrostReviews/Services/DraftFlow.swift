@@ -170,7 +170,7 @@ package final class DraftFlow {
                 guard error.mayHaveApproved else {
                     // The delete is done, so a poll shows the row as it is now.
                     ended()
-                    throw .insteadFailed
+                    throw .insteadFailed(error)
                 }
                 throw .insteadUnknown
             }
@@ -217,11 +217,7 @@ package final class DraftFlow {
             if ToReviewRules.approvedOnHead(fresh.opinions, head: fresh.headSHA.hex) {
                 throw .approveRefused(.alreadyApproved)
             }
-            switch fresh.ci {
-            case .failing?: throw .approveRefused(.ciFailing)
-            case .running?: throw .approveRefused(.ciRunning)
-            case .passed?, nil: break
-            }
+            if let refusal = ApproveGuard.refusal(fresh.checks) { throw .approveRefused(refusal) }
         }
         try await write(.discard, pr: pr, mark: mark, fresh: fresh, draft: draft, click: click)
         self.opened = nil

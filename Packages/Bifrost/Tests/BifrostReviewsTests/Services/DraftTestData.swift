@@ -82,9 +82,9 @@ final class FlowFixture {
     let pr: PRKey
     let head: CommitID
 
-    // mark: the mark of the PR in the state.
-    init(mark: RecommendationMark? = nil) async throws {
-        folder = try TemporaryFolder()
+    // mark: the mark of the PR in the state. earlier: the folder of a Bifrost that ran before.
+    init(mark: RecommendationMark? = nil, earlier: TemporaryFolder? = nil) async throws {
+        folder = try earlier ?? TemporaryFolder()
         let layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
         store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
@@ -177,14 +177,15 @@ final class FlowFixture {
     // review, unless the test gives other values. pending: .some(nil) gives no pending review.
     func answerFresh(
         head: CommitID? = nil, author: String = "user-a", state: String = "OPEN",
-        ci: String? = nil, pending: DraftAnswers.Pending?? = .none,
+        viewer: String = FlowFixture.viewer, ci: String? = "SUCCESS", checks: [JSONValue] = [],
+        checked: CommitID? = nil, pending: DraftAnswers.Pending?? = .none,
         opinions: [DraftAnswers.Opinion] = []
     ) {
         let claude = DraftAnswers.Pending(id: Self.claudeReview, commit: self.head)
         github.answers[DraftQueries.freshName] = .success(
             DraftAnswers.fresh(
-                pr, state: state, author: author, head: head ?? self.head, ci: ci,
-                pending: pending ?? claude, opinions: opinions))
+                pr, viewer: viewer, state: state, author: author, head: head ?? self.head, ci: ci,
+                checks: checks, checked: checked, pending: pending ?? claude, opinions: opinions))
     }
 
     // The read of Claude's draft: the summary and the comments, pending on the head.
@@ -212,8 +213,53 @@ final class FlowFixture {
 
     var savedMark: RecommendationMark? { store.state.prs[pr]?.recommendation }
 
+    // Bifrost quits and starts again: the store closes, and new services open the same folder.
+    // GitHub has no answer yet.
+    func restart() async throws -> FlowFixture {
+        await ended(store.close())
+        return try await FlowFixture(earlier: folder)
+    }
+
     func end() async {
         await ended(store.close())
         folder.remove()
+    }
+}
+
+// How the checks of the head can come back for an approval. Only a pass of the head lets one go.
+enum CIAnswer: CaseIterable, CustomTestStringConvertible {
+    case failing, running, passedWithAJobRunning, noChecks, unknownWord, anotherCommit
+
+    var testDescription: String { "\(self)" }
+
+    var refusal: ApproveRefusal {
+        switch self {
+        case .failing: .ciFailing
+        case .running, .passedWithAJobRunning: .ciRunning
+        case .noChecks: .noChecks
+        case .unknownWord: .checksUnread
+        case .anotherCommit: .checksBehind
+        }
+    }
+
+    @MainActor
+    func fresh(_ f: FlowFixture, pending: DraftAnswers.Pending? = nil) throws -> Data {
+        let old = try ReviewData.commit(ReviewData.oldHex)
+        func answer(
+            _ ci: String?, checks: [JSONValue] = [], checked: CommitID? = nil
+        ) -> Data {
+            DraftAnswers.fresh(
+                f.pr, head: f.head, ci: ci, checks: checks, checked: checked, pending: pending)
+        }
+        let done = DraftAnswers.job("build", conclusion: "SUCCESS")
+        return switch self {
+        case .failing: answer("FAILURE", checks: [DraftAnswers.job("test", conclusion: "FAILURE")])
+        case .running: answer("PENDING")
+        case .passedWithAJobRunning:
+            answer("SUCCESS", checks: [done, DraftAnswers.job("test", conclusion: nil)])
+        case .noChecks: answer(nil)
+        case .unknownWord: answer("NEWWORD", checks: [done])
+        case .anotherCommit: answer("SUCCESS", checks: [done], checked: old)
+        }
     }
 }

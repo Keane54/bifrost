@@ -38,6 +38,7 @@ import BifrostFoundation
 import BifrostLayout
 import BifrostLook
 import BifrostReviews
+import BifrostSessions
 import Observation
 import SwiftUI
 
@@ -82,8 +83,13 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     package private(set) var confirm: Confirm?
     // The reason of the open or of the last action that didn't work, until the user closes it.
     package private(set) var error: String? {
-        didSet { if error == nil { errorMayHaveChanged = false } }
+        didSet {
+            errorLinks = false
+            if error == nil { errorMayHaveChanged = false }
+        }
     }
+    // True when the error line links to the PR on GitHub, for an approval that CI stopped.
+    package private(set) var errorLinks = false
     // True when the error line is about a write that GitHub may have acted on, so it already says
     // as much as the wait strip would, in its own words.
     private var errorMayHaveChanged = false
@@ -374,6 +380,18 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         error = nil
     }
 
+    // Open the PR of the panel on GitHub.
+    package func openOnGitHub() {
+        guard let pr else { return }
+        task = Task { [weak self, links] in
+            do throws(ActionRefusal) {
+                try await links.openOnGitHub(pr)
+            } catch {
+                self?.error = error.message
+            }
+        }
+    }
+
     // The text of a comment in the panel, by its ID.
     func text(of comment: NodeID) -> Binding<String> {
         Binding(
@@ -417,6 +435,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             if let refusal {
                 error = refusal.message
                 errorMayHaveChanged = refusal.mayHaveChanged
+                errorLinks = refusal.isAboutChecks
             } else {
                 links.closePanel(.reviewDraft)
             }
@@ -443,6 +462,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             if let refusal {
                 error = refusal.message
                 errorMayHaveChanged = refusal.mayHaveChanged
+                errorLinks = refusal.isAboutChecks
             } else {
                 links.closePanel(.reviewDraft)
             }
@@ -513,7 +533,11 @@ struct ReviewDraftPanel: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if let error = panels.error {
-                ErrorLineView(text: error, metrics: style.metrics) { panels.closeError() }
+                ErrorLineView(
+                    text: error, metrics: style.metrics,
+                    link: panels.errorLinks
+                        ? ErrorLink("Open on GitHub") { panels.openOnGitHub() } : nil
+                ) { panels.closeError() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

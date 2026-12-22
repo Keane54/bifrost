@@ -29,7 +29,8 @@ private enum Poll {
     static let viewer = "viewer-a"
 
     // A PR of a list. requested is the time of the request for the viewer, or for a team with
-    // team true. pending is the ID of the pending review of the viewer, or nil.
+    // team true. pending is the ID of the pending review of the viewer, or nil. CI has passed on
+    // the head.
     static func pr(
         _ number: Int, owner: String = "owner-a", repo: String = "repo-a",
         requested: String = "2026-11-02T10:00:00Z", team: Bool = false, head: String = "aaaa",
@@ -38,6 +39,8 @@ private enum Poll {
         let reviewer: [String: Any] =
             team
             ? ["__typename": "Team", "slug": "team-a"] : ["__typename": "User", "login": viewer]
+        let contexts: [String: Any] = ["nodes": [Any](), "pageInfo": ["hasNextPage": false]]
+        let passed: [String: Any] = ["state": "SUCCESS", "contexts": contexts]
         var pr: [String: Any] = [
             "number": number, "title": "Change \(number)", "isDraft": false, "additions": 3,
             "deletions": 1, "createdAt": "2026-11-01T09:00:00Z",
@@ -46,6 +49,7 @@ private enum Poll {
             "headRefOid": head, "headRefName": "change-\(number)", "baseRefName": "main",
             "reviewRequests": ["nodes": [["requestedReviewer": reviewer]]],
             "timelineItems": ["nodes": [["createdAt": requested, "requestedReviewer": reviewer]]],
+            "commits": ["nodes": [["commit": ["oid": head, "statusCheckRollup": passed]]]],
         ]
         if let pending { pr["pendingReviews"] = ["nodes": [["id": pending]]] }
         return pr

@@ -220,7 +220,8 @@ enum ToReviewRules {
     // The Approve button (user decision, 2026-11-13): a Looks good or a Draft ready row that
     // shows a mark that lets the user approve (ApproveGuard.isApprovable) for the head commit,
     // while the latest opinion of the user is not an approval of that commit. Failing CI gives no
-    // button, and running CI gives a button that waits.
+    // button, and only a pass gives one that acts: while CI runs, with no checks, or with a result
+    // Bifrost can't read, it's off and says why. The click reads CI again.
     static func approveOffer(
         _ pr: PullRequest, _ rowState: ToReviewState, _ mark: RecommendationMark?
     ) -> ApproveOffer? {
@@ -228,7 +229,13 @@ enum ToReviewRules {
             ApproveGuard.isApprovable(mark), mark.headSHA.hex == pr.headSHA,
             !approvedOnHead(pr.viewerReviews, head: pr.headSHA), pr.ci != .failing
         else { return nil }
-        return pr.ci == .running ? .waitsForCI : .ready
+        return switch pr.checks.verdict {
+        case .passed: .ready
+        case .running: .waitsForCI
+        case .failing: nil
+        case .noChecks: .noChecks
+        case .unread: pr.ci == .running ? .waitsForCI : .checksUnread
+        }
     }
 
     // The Review panel: a Draft ready row whose mark is Claude's Comment or Request changes draft.

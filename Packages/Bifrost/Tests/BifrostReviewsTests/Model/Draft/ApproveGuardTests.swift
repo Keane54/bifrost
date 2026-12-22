@@ -11,12 +11,13 @@ struct ApproveGuardTests {
     private let head = String(repeating: "c", count: 40)
 
     private func fresh(
-        author: String = "user-a", ci: CIState? = nil, pending: PendingDraft? = nil,
+        author: String = "user-a", ci: Rollup = .passed, pending: PendingDraft? = nil,
         opinions: [ViewerOpinion] = [], url: String = "https://github.com/Owner-A/Repo-A/pull/7"
     ) throws -> FreshPR {
         FreshPR(
-            id: try ReviewData.node("PR_node7"), url: url, author: author,
-            headSHA: try ReviewData.commit(), ci: ci, pending: pending, opinions: opinions)
+            account: Rows.viewer, id: try ReviewData.node("PR_node7"), url: url, author: author,
+            headSHA: try ReviewData.commit(), checks: HeadChecks(rollup: ci, onHead: true),
+            pending: pending, opinions: opinions)
     }
 
     private func mark(_ value: Recommendation, review: String? = nil, deleted: Bool = false)
@@ -50,7 +51,8 @@ struct ApproveGuardTests {
         let read = try FreshPR.decode(data).get()
         #expect(read.key == pr && read.state == .open && read.author == "user-a")
         let first = try ReviewData.node("PRR_1")
-        #expect(read.ci == .passed && read.pending?.id == first)
+        #expect(read.account == Rows.viewer && read.checks.verdict == .passed)
+        #expect(read.pending?.id == first)
         #expect(read.opinions.map(\.state) == [.approved])
         let other = DraftAnswers.fresh(
             pr, head: try ReviewData.commit(),
@@ -58,6 +60,14 @@ struct ApproveGuardTests {
         #expect(try FreshPR.decode(other).get().pending == nil)
         let errors = DraftAnswers.json(["errors": [["message": "Bad."]], "data": .null])
         #expect(FreshPR.decode(errors) == .failure(.refused("Bad.")))
+        // GitHub can give an error next to a null result, which isn't a commit with no checks.
+        let whole = DraftAnswers.fresh(pr, head: try ReviewData.commit(), ci: nil)
+        #expect(try FreshPR.decode(whole).get().checks.verdict == .noChecks)
+        var part = try #require(try JSONDecoder().decode(JSONValue.self, from: whole).object)
+        part["errors"] = [["message": "Checks timed out."]]
+        #expect(
+            FreshPR.decode(DraftAnswers.json(.object(part)))
+                == .failure(.refused("Checks timed out.")))
         let noHead = DraftAnswers.json([
             "data": ["repository": ["pullRequest": ["id": "PR_1", "state": "OPEN"]]]
         ])
@@ -115,6 +125,14 @@ struct ApproveGuardTests {
         var moved = try fresh()
         moved.headSHA = try ReviewData.commit(ReviewData.oldHex)
         #expect(ApproveGuard.write(moved, pr: pr, mark: try mark(.approve), click: click) == nil)
+        // Without a pass of the head nothing goes, even past the check above.
+        for ci in [Rollup.failing, .running, .absent, .unread] {
+            let read = try fresh(ci: ci)
+            #expect(ApproveGuard.write(read, pr: pr, mark: try mark(.approve), click: click) == nil)
+        }
+        var behind = try fresh()
+        behind.checks.onHead = false
+        #expect(ApproveGuard.write(behind, pr: pr, mark: try mark(.approve), click: click) == nil)
         // A deleted draft approves the head with no text.
         let deleted = try mark(.requestChanges, deleted: true)
         #expect(ApproveGuard.isApprovable(deleted))
@@ -142,7 +160,9 @@ struct ApproveGuardTests {
         #expect(
             ApproveGuard.write(try fresh(), pr: pr, mark: mark, post: empty, click: click) == plain)
         #expect(ApproveGuard.write(try fresh(), pr: pr, mark: mark, click: click) == plain)
-        // A pending review of the user, another PR or a moved head: no review write.
+        // A pending review of the user, no pass, another PR or a moved head: no review write.
+        let running = try fresh(ci: .running)
+        #expect(ApproveGuard.write(running, pr: pr, mark: mark, post: post, click: click) == nil)
         let mine = PendingDraft(
             id: try ReviewData.node("PRR_mine"), body: "", commit: try ReviewData.commit())
         let pending = try fresh(pending: mine)

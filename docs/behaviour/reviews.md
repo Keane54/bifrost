@@ -497,7 +497,7 @@ without dropping the PR.
 | Latest opinion of each reviewer | 20 | `truncatedReviews` |
 | Review threads | The newest 20, with their first 10 comments | `truncatedThreads` |
 | Top-level comments | The newest 30 | `truncatedComments` |
-| Checks of the newest commit | 20 on To review, 50 on My PRs | `truncatedChecks` |
+| Checks of the newest commit | 20 on To review, 50 on My PRs, 100 in the read before an approval | `truncatedChecks` |
 | Review requests and request events | 10 and the newest 10 | Not marked |
 
 A To review PR reads no reviews, threads or comments. It reads the latest opinion of each reviewer,
@@ -2749,7 +2749,18 @@ posted nothing), a Draft ready row with Claude's old Approve draft, or a row whe
 Claude's draft with Approve instead in the Review panel. It doesn't show once your latest opinion
 on GitHub already approves the head commit, and a PR with failing CI gets none. While CI is running
 the button is there but greyed out, with the tip "CI is still running. Approve when it has
-passed.", and it stays out of the row menu.
+passed.", and it stays out of the row menu. The same goes for a commit with no CI results and for a
+result Bifrost can't read, each with its own tip from the table below.
+
+An approval needs a fresh, explicit pass for the exact commit. The row goes by the last poll, which
+may be a few minutes old, so a click reads CI again together with the rest of the PR, and only
+GitHub's own word that the head commit passed counts. It counts as still running while any check in
+the list is, even when GitHub already gives a pass. No results, a result Bifrost can't read and a
+result for an older commit are never taken for a pass, and Approve instead checks all of this before
+it deletes the draft and once more before it approves. That also means Bifrost can't approve a PR in
+a repository without CI for now, so it says so and links to the PR on GitHub, where you can. An
+approval that was stopped isn't kept for later, so it never goes out by itself once CI passes or
+after a restart; it takes another click.
 
 What a click does depends on what Claude found, because Bifrost never posts anything you haven't
 seen first:
@@ -2801,12 +2812,19 @@ panel:
 | It's your own PR | "You can't approve your own pull request." |
 | Claude's suggestion changed, or a round runs or waits | "Claude doesn't suggest Approve for this pull request any more, so Bifrost didn't approve it." |
 | New commits since the review | "This pull request changed after Claude's review, so Bifrost didn't approve it. It needs a new review." |
+| `gh` is signed in to another account than the last poll was for | "The GitHub CLI is signed in to another account now, so Bifrost sent nothing. Click Refresh, then try again." |
 | CI failing, or still running | "CI is failing on this pull request, so Bifrost didn't approve it." or "CI is still running. Approve when it has passed." |
+| The commit has no CI results | "This commit has no CI results, and Bifrost only approves when CI has passed. If the repository has no CI, approve on GitHub." |
+| GitHub's CI result is for another commit | "GitHub has no CI result for the latest commit yet. Approve when it has passed." |
+| Bifrost can't read the CI result | "Bifrost can't read the CI result for this commit, so it can't approve it. Try again, or approve on GitHub." |
 | You've already approved the head | "You already approved this commit on GitHub." |
 | You have a draft review of your own | "You have a draft review on this pull request. Submit or delete it on GitHub first, then try again." |
 | A review you sent from the Review panel may have reached GitHub, and no poll has shown it yet | "Bifrost can't tell whether GitHub saved your review, so click Refresh to check." |
 | GitHub refused it | "GitHub didn't accept the approval. The Event log has the details." |
 | GitHub may have saved it | "Bifrost couldn't tell if GitHub saved your approval. Click Refresh to check." |
+
+The reasons about CI have an **Open on GitHub** link next to them, both here and in the Review
+panel, as the checks and their logs are there.
 
 An approval that GitHub may have saved is never sent again by itself: Bifrost polls, and a second
 click reads the PR again first, so it can't approve twice. The same goes for a review that the
@@ -2930,17 +2948,20 @@ each does:
   needs a summary or at least one comment, and an empty comment isn't allowed.
 - **Discard draft** deletes Claude's draft review.
 - **Approve instead** deletes the draft, then approves the commit with no text, as Approve does. It
-  waits for CI, and stops before the delete if you've already approved that commit. If you click
-  Approve on the row in the meantime, it waits for that approval and tells you how it went.
+  needs the same pass of CI, and stops before the delete without one or if you've already approved
+  that commit. CI can start again between the delete and the approval, and then it says "The draft
+  is deleted, but the approval didn't go through." with the reason, and the row still offers Approve
+  for when CI has passed. If you click Approve on the row in the meantime, it waits for that
+  approval and tells you how it went.
 
-Before any write, Bifrost reads the PR and the draft again and stops if anything changed: the PR
-closed, the draft isn't Claude's pending review any more, or the draft changed on GitHub after the
-panel opened ("The draft changed on GitHub after you opened it, so Bifrost sent nothing. Close this
-panel and open it again."). So it never writes over something you did on GitHub, and a delete never
-takes a comment the panel didn't show you. If the PR has new commits since the review, the panel
-says so and only Discard draft works. Just before each change to the summary or a comment, Bifrost
-also checks that the review is still pending and yours, because GitHub's update would edit a
-submitted review too.
+Before any write, Bifrost reads the PR and the draft again and stops if anything changed: `gh` is
+signed in to another account, the PR closed, the draft isn't Claude's pending review any more, or
+the draft changed on GitHub after the panel opened ("The draft changed on GitHub after you opened
+it, so Bifrost sent nothing. Close this panel and open it again."). So it never writes over
+something you did on GitHub, and a delete never takes a comment the panel didn't show you. If the PR
+has new commits since the review, the panel says so and only Discard draft works. Just before each
+change to the summary or a comment, Bifrost also checks that the review is still pending and yours,
+because GitHub's update would edit a submitted review too.
 
 Send review shows how the send is going, the same way Approve does on a row. As soon as you click,
 the button gives way to a spinning loader with "Commenting…" or "Requesting changes…", so there's
@@ -3028,6 +3049,7 @@ sent, the reason shows in the panel's error line, and your ticks and summary sta
 | The row no longer offers these findings | "You can't send this review right now, its row in the Reviews panel shows why." |
 | A review of the PR is sending | "A review of this pull request is still sending, so try again once it's done." |
 | An approval of the PR is running | "This pull request is still being approved, so try again once it's done." |
+| `gh` is signed in to another account than the last poll was for | "The GitHub CLI is signed in to another account now, so Bifrost sent nothing. Click Refresh, then try again." |
 | The PR closed or merged | "This pull request has been closed or merged, so the review wasn't sent." |
 | It's your own PR | "You can't review your own pull request, so the review wasn't sent." |
 | New commits since the review | "This pull request has changed since Claude reviewed it, so you'll need a new review before sending." |

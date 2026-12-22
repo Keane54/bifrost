@@ -6,7 +6,9 @@
 //   or waits. Approve never submits a draft review: on Claude's old Approve draft, and on a
 //   finding above a nit, the row opens the Review panel first (ReviewsPanelModel.approve).
 // - Just before the write, Bifrost reads the PR again (DraftQueries.fresh) and refuses when the PR
-//   changed (ApproveGuard.refusal). The mark must still be the mark of the click.
+//   changed or that read has no pass of CI on the reviewed commit (ApproveGuard.refusal). The
+//   mark must still be the mark of the click. A refused approval is never kept for later: once CI
+//   passes, it takes another click.
 // - The one write approves the reviewed commit with no text, or posts the findings that the user
 //   ticked in the Review panel with the approval (ApproveGuard.write).
 // - While a review write of the findings form of the PR may have gone and no poll after it has

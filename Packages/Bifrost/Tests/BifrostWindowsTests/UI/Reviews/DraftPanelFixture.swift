@@ -204,10 +204,14 @@ final class DraftPanelFixture {
     }
 
     // The fresh read: Claude's draft is the pending review on the head, unless pending is false.
-    func answerFresh(head: CommitID? = nil, pending: Bool = true) {
+    // ci is GitHub's word for the checks of the head, or nil for no checks.
+    func answerFresh(
+        viewer: String = DraftPanelFixture.viewer, head: CommitID? = nil, ci: String? = "SUCCESS",
+        pending: Bool = true
+    ) {
         github.answers[DraftQueries.freshName] = .success(
             DraftAnswers.fresh(
-                pr, head: head ?? self.head,
+                pr, viewer: viewer, head: head ?? self.head, ci: ci,
                 pending: pending ? DraftAnswers.Pending(id: "PRR_claude", commit: self.head) : nil))
     }
 

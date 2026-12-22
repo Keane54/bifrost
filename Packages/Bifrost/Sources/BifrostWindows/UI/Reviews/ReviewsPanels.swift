@@ -50,6 +50,9 @@ package final class ReviewsPanels: PanelBodiesPart {
         trust = TrustPanels(links: links, look: look, clock: clock)
         draft = ReviewDraftPanels(links: links, look: look)
         proposals = ProposalsPanels(links: links, opener: opener, look: look)
+        links.openOnGitHub = { (pr) async throws(ActionRefusal) in
+            try await opener.openPullRequest(pr)
+        }
         links.openDraft = { [weak draft] in draft?.open($0) }
         links.openFindings = { [weak draft] in draft?.openFindings($0) }
         links.openProposals = { [weak proposals] in proposals?.open($0) }

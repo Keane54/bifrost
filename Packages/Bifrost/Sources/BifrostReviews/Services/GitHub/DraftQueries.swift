@@ -13,15 +13,20 @@ package enum DraftQueries {
     package static let draftName = "draftReview"
     package static let ownReviewsName = "ownReviews"
 
-    // The PR, the CI of its head, the pending reviews (only the viewer sees a pending review),
-    // and the newest opinions of the viewer.
+    // The most checks the fresh read lists, which is all GitHub gives at once. An approval looks
+    // for one that's still running in them.
+    static let checksLimit = 100
+
+    // The account gh is signed in to, the PR, the checks of its head, the pending reviews (only the
+    // viewer sees a pending review), and the newest opinions of the viewer.
     static let freshText = """
         query DraftContext($owner: String!, $repo: String!, $number: Int!, $login: String!) {
+          viewer { login }
           repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-              id url state headRefOid
+              id url state
               author { login }
-              commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+              \(PollQuery.checks(checksLimit))
               pending: reviews(states: PENDING, first: 10) {
                 nodes { id body viewerDidAuthor commit { oid } }
               }

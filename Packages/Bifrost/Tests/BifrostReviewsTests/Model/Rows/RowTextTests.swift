@@ -206,7 +206,8 @@ struct RowTextTests {
                 reviewID: try review.map(R.node), at: R.at(-5))
         }
         for review in [nil, "PRR_d1"] {
-            let pr = try R.pull(key.text, pending: review)
+            let pr = try R.pull(
+                key.text, pending: review, checks: HeadChecks(rollup: .passed, onHead: true))
             let stale = try row(pr) {
                 $0.prs[key, default: PRState()].recommendation = try old(review)
             }

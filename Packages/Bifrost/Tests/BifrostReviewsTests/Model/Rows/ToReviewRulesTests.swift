@@ -36,6 +36,11 @@ private func findingsMark(
         findings: kinds.map { Finding(kind: $0, place: nil, body: "A point.", onDiff: false) })
 }
 
+extension HeadChecks {
+    // CI passed on the head.
+    fileprivate static let passed = HeadChecks(rollup: .passed, onHead: true)
+}
+
 @Suite("the To review rows", .testTimeLimit)
 struct ToReviewRulesTests {
     // A team request shows its text in the light cyan accent.
@@ -374,7 +379,7 @@ struct ToReviewRulesTests {
         var state = seen(key)
         state.prs[key, default: PRState()].recommendation = RecommendationMark(
             value: .approve, why: "", headSHA: try R.commit("a"), reviewID: nil, at: R.at(-5))
-        let pr = try R.pull(key.text)
+        let pr = try R.pull(key.text, checks: .passed)
         func row(_ here: [PRKey: ConfirmedReview]) -> ReviewRow? {
             ReviewRows.toReview(
                 R.answer(toReview: [pr]), state, ReviewsConfig(), reviewedHere: here, now: R.now
@@ -462,9 +467,23 @@ struct ToReviewRulesTests {
         }
         state.prs[key, default: PRState()].recommendation = RecommendationMark(
             value: .approve, why: "", headSHA: try R.commit("a"), reviewID: nil, at: R.at(-5))
-        let plain = try R.pull(key.text)
+        let plain = try R.pull(key.text, checks: .passed)
         #expect(row(plain)?.approve == .ready && row(plain)?.draft == nil)
         #expect(row(try R.pull(key.text, ci: .running))?.approve == .waitsForCI)
+        // Only a pass of the head gives a button that acts, and the others say why it's off.
+        let still = HeadCheck(name: "e2e", outcome: .running, source: .status)
+        let offers: [(HeadChecks, ApproveOffer?)] = [
+            (.passed, .ready),
+            (HeadChecks(rollup: .passed, checks: [still], onHead: true), .waitsForCI),
+            (HeadChecks(rollup: .running, onHead: true), .waitsForCI),
+            (HeadChecks(rollup: .failing, onHead: true), nil),
+            (HeadChecks(rollup: .absent, onHead: true), .noChecks),
+            (HeadChecks(rollup: .unread, onHead: true), .checksUnread),
+            (HeadChecks(rollup: .passed, onHead: false), .checksUnread),
+        ]
+        for (index, (checks, offer)) in offers.enumerated() {
+            #expect(row(try R.pull(key.text, checks: checks))?.approve == offer, "\(index)")
+        }
         #expect(row(try R.pull(key.text, ci: .failing))?.approve == nil)
         let approval = ViewerOpinion(state: .approved, commit: R.head, submittedAt: R.at(-1))
         #expect(row(try R.pull(key.text, viewerReviews: [approval]))?.approve == nil)
@@ -475,7 +494,7 @@ struct ToReviewRulesTests {
         state.prs[key]?.recommendation = RecommendationMark(
             value: .approve, why: "", headSHA: try R.commit("a"), reviewID: try R.node("PRR_c"),
             at: R.at(-5))
-        let pending = try R.pull(key.text, pending: "PRR_c")
+        let pending = try R.pull(key.text, pending: "PRR_c", checks: .passed)
         #expect(row(pending)?.approve == .ready && row(pending)?.draft == nil)
         // Claude's Request changes or Comment draft: the Review panel, and no Approve.
         state.prs[key]?.recommendation?.value = .requestChanges
@@ -516,7 +535,7 @@ struct ToReviewRulesTests {
             R.toReview(R.answer(toReview: [pr]), state).first
         }
         state.prs[key, default: PRState()].recommendation = try findingsMark([.minor])
-        let plain = try R.pull(key.text)
+        let plain = try R.pull(key.text, checks: .passed)
         #expect(row(plain)?.approve == .ready && row(plain)?.approveCheck == .findings)
         #expect(row(try R.pull(key.text, ci: .running))?.approveCheck == .findings)
         let failing = row(try R.pull(key.text, ci: .failing))
@@ -593,7 +612,8 @@ struct ToReviewRulesTests {
                 reviewID: try R.node("PRR_c"), pr: key, path: "", line: 0, body: "Fine.",
                 at: R.at(-5))
         ]
-        let answer = R.answer(toReview: [try R.pull(key.text, pending: "PRR_c")])
+        let answer = R.answer(
+            toReview: [try R.pull(key.text, pending: "PRR_c", checks: .passed)])
         let row = try #require(R.toReview(answer, state).first)
         #expect(row.toReviewState == .draftReady)
         #expect(row.approve == .ready && row.approveCheck == .draft)

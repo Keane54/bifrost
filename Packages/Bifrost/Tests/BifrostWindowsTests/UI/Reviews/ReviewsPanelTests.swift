@@ -1160,6 +1160,14 @@ struct ReviewsPanelTests {
         #expect(model.menuItems(waits) == [.openOnGitHub])
         #expect(!model.isEnabled(.approve, waitsRow))
         #expect(model.tip(.approve, waitsRow) == "CI is still running. Approve when it has passed.")
+        // With no CI result, or one Bifrost can't read, the button is off too and says why.
+        for (offer, refusal) in [
+            (ApproveOffer.noChecks, ApproveRefusal.noChecks), (.checksUnread, .checksUnread),
+        ] {
+            waitsRow.approve = offer
+            #expect(!model.isEnabled(.approve, waitsRow))
+            #expect(model.tip(.approve, waitsRow) == refusal.message)
+        }
         #expect(ReviewsMenu.buttons(draftRow) == [.requestChanges])
         #expect(model.menuItems(draft) == [.openOnGitHub, .requestChanges])
         #expect(
@@ -1279,6 +1287,26 @@ struct ReviewsPanelTests {
         model.approve(f.pr, click: UserClick())
         #expect(drafts.values == [f.pr] && findings.values.isEmpty)
         #expect(model.approval == nil && model.error == nil && f.github.calls.isEmpty)
+        f.panels.releaseBody(for: .reviews)
+        await f.end()
+    }
+
+    // An approval that CI stops shows the reason with a link to the pull request on GitHub. Another
+    // reason has no link, and closing the line ends it.
+    @Test func anApprovalThatCIStopsLinksToGitHub() async throws {
+        let f = try await DraftPanelFixture(.approve, draft: false)
+        await f.setMark(.approve, draft: false)
+        f.answerFresh(ci: nil, pending: false)
+        let model = try #require(f.panels.body(for: .reviews) as? ReviewsHost).rootView.model
+        model.approve(f.pr, click: UserClick())
+        await model.approval?.value
+        #expect(model.error == ApproveRefusal.noChecks.message && model.errorPR == f.pr)
+        model.closeError()
+        #expect(model.errorPR == nil)
+        f.answerFresh(viewer: "user-b", pending: false)
+        model.approve(f.pr, click: UserClick())
+        await model.approval?.value
+        #expect(model.error == ApproveRefusal.otherAccount.message && model.errorPR == nil)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }

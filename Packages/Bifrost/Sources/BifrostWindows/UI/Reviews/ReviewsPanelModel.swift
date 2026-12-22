@@ -155,6 +155,8 @@ package final class ReviewsPanelLinks {
     package var openDraft: @MainActor (PRKey) -> Void = { _ in }
     // Open the Review panel on Claude's findings of the PR.
     package var openFindings: @MainActor (PRKey) -> Void = { _ in }
+    // Open the PR on GitHub in the browser.
+    package var openOnGitHub: @MainActor (PRKey) async throws(ActionRefusal) -> Void = { _ in }
     // The Approve button (ApproveFlow) while Reviews runs, or nil.
     package var approver: @MainActor () -> ApproveFlow? = { nil }
     // The Merge button (MergeFlow) while Reviews runs, or nil.
@@ -197,6 +199,16 @@ package final class ReviewsPanelLinks {
     }
 
     package init() {}
+}
+
+extension AppOpener {
+    // Open the PR on GitHub. An address anywhere else opens nothing.
+    @MainActor
+    func openPullRequest(_ pr: PRKey) async throws(ActionRefusal) {
+        let url = pr.webURL
+        guard url.scheme == "https", url.host() == "github.com" else { return }
+        try await openInBrowser(url)
+    }
 }
 
 @MainActor
@@ -243,7 +255,11 @@ package final class ReviewsPanelModel {
     // The time of the panel. The display clock moves it.
     package private(set) var now: Date
     // The reason of the last failed action of the panel, until the user closes it.
-    package private(set) var error: String?
+    package private(set) var error: String? {
+        didSet { errorPR = nil }
+    }
+    // The PR that the error line links to on GitHub, for an approval that CI stopped.
+    package private(set) var errorPR: PRKey?
     // The folded groups of Reviewed. The model keeps its own copy, seeded from the links, so the
     // list follows each fold, and it writes each change back through them.
     package private(set) var folded: Set<ReviewVerdict>
@@ -559,7 +575,7 @@ package final class ReviewsPanelModel {
         return row.status
     }
 
-    // True when a button of the row acts now: Approve waits while CI runs. Approve, Comment,
+    // True when a button of the row acts now: Approve is off until CI has passed. Approve, Comment,
     // Request changes and See Claude's review wait while a review write of the PR has a progress,
     // and Approve, Comment and Request changes also while it waits for a poll. Each other button
     // acts.
@@ -588,7 +604,7 @@ package final class ReviewsPanelModel {
             if links.writes()?.waitsForPoll(row.id) == true {
                 return ApproveRefusal.waitsForPoll.message
             }
-            if row.approve == .waitsForCI { return ApproveRefusal.ciRunning.message }
+            if let refusal = row.approve?.refusal { return refusal.message }
             switch row.approveCheck {
             case .findings?: return "Check Claude's findings before you approve."
             case .draft?: return "Check Claude's draft before you approve or send it."
@@ -727,6 +743,7 @@ package final class ReviewsPanelModel {
                 try await approver.approve(pr, click: click)
             } catch {
                 self?.error = error.message
+                if error.isAboutChecks { self?.errorPR = pr }
             }
         }
     }
@@ -814,13 +831,11 @@ package final class ReviewsPanelModel {
 
     // Open the PR in the browser: only its https address on github.com. A failure shows in the
     // error line.
-    private func openOnGitHub(_ pr: PRKey) {
-        let url = pr.webURL
-        guard url.scheme == "https", url.host() == "github.com" else { return }
+    func openOnGitHub(_ pr: PRKey) {
         let opener = opener
         opening = Task { [weak self] in
             do throws(ActionRefusal) {
-                try await opener.openInBrowser(url)
+                try await opener.openPullRequest(pr)
             } catch {
                 self?.error = error.message
             }

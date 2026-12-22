@@ -36,15 +36,37 @@ package enum DraftAnswers {
         }
     }
 
-    // The fresh read of the PR: open, by user-a, with no CI, no pending review and no opinion.
+    // A job of GitHub Actions in the list of checks, done with the conclusion, or still running
+    // with none.
+    package static func job(_ name: String, conclusion: String?) -> JSONValue {
+        [
+            "__typename": "CheckRun", "name": .string(name),
+            "status": conclusion == nil ? "IN_PROGRESS" : "COMPLETED",
+            "conclusion": conclusion.map(JSONValue.string) ?? .null, "databaseId": 11,
+            "detailsUrl": .null,
+            "checkSuite": [
+                "app": ["slug": "github-actions"], "workflowRun": ["databaseId": 5],
+            ],
+        ]
+    }
+
+    // The fresh read of the PR: open, by user-a, with CI passed on the head, no pending review and
+    // no opinion. viewer is the account gh is signed in to. ci is GitHub's combined result, nil for
+    // a commit with no checks. checks are the checks it lists, and checked is the commit they're
+    // of, the head unless a test says so.
     package static func fresh(
-        _ pr: PRKey, id: String = "PR_node7", url: String? = nil, state: String = "OPEN",
-        author: String = "user-a", head: CommitID, ci: String? = nil, pending: Pending? = nil,
-        opinions: [Opinion] = []
+        _ pr: PRKey, viewer: String = "viewer-a", id: String = "PR_node7", url: String? = nil,
+        state: String = "OPEN", author: String = "user-a", head: CommitID,
+        ci: String? = "SUCCESS", checks: [JSONValue] = [], checked: CommitID? = nil,
+        pending: Pending? = nil, opinions: [Opinion] = []
     ) -> Data {
-        let commit: JSONValue =
-            ci.map { ["oid": .string(head.hex), "statusCheckRollup": ["state": .string($0)]] }
-            ?? ["oid": .string(head.hex), "statusCheckRollup": .null]
+        let contexts: JSONValue = [
+            "pageInfo": ["hasNextPage": false], "nodes": .array(checks),
+        ]
+        let commit: JSONValue = [
+            "oid": .string((checked ?? head).hex),
+            "statusCheckRollup": ci.map { ["state": .string($0), "contexts": contexts] } ?? .null,
+        ]
         let pendings: [JSONValue] = pending.map {
             [
                 [
@@ -62,6 +84,7 @@ package enum DraftAnswers {
         }
         return json([
             "data": [
+                "viewer": ["login": .string(viewer)],
                 "repository": [
                     "pullRequest": [
                         "id": .string(id), "url": .string(url ?? pr.webURL.absoluteString),

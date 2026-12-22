@@ -81,6 +81,96 @@ struct ApproveFlowTests {
         await f.end()
     }
 
+    // Only a pass of the exact commit lets an approval go, whichever way it starts: Claude's
+    // suggestion, a deleted draft, or the Review panel with a summary.
+    @Test(arguments: CIAnswer.allCases)
+    func anApprovalNeedsAPassOfTheHead(_ ci: CIAnswer) async throws {
+        let f = try await FlowFixture()
+        let suggestion = f.findingsMark()
+        let deleted = RecommendationMark(
+            value: .comment, why: "", headSHA: f.head, reviewID: nil, at: Rows.at(-9),
+            deleted: true)
+        let panel = PanelApproval(
+            mark: suggestion, post: ReviewPost(body: "Looks good.", threads: []))
+        f.github.answers[DraftQueries.freshName] = .success(try ci.fresh(f))
+        for (mark, panel) in [(suggestion, nil), (deleted, nil), (suggestion, panel)] {
+            await f.setMark(mark)
+            #expect(await approve(f, panel: panel) == ci.refusal)
+        }
+        #expect(f.reads.count == 3 && f.written.isEmpty)
+        await f.end()
+    }
+
+    // Each reason is short and says what to do, and links to GitHub, where there's more to see.
+    @Test func eachReasonOfTheChecksSaysWhy() {
+        #expect(
+            ApproveRefusal.noChecks.message
+                == "This commit has no CI results, and Bifrost only approves when CI has passed. "
+                + "If the repository has no CI, approve on GitHub.")
+        #expect(
+            ApproveRefusal.checksBehind.message
+                == "GitHub has no CI result for the latest commit yet. Approve when it has passed.")
+        #expect(
+            ApproveRefusal.checksUnread.message
+                == "Bifrost can't read the CI result for this commit, so it can't approve it. Try "
+                + "again, or approve on GitHub.")
+        for ci in CIAnswer.allCases { #expect(ci.refusal.isAboutChecks) }
+        #expect(!ApproveRefusal.headMoved.isAboutChecks)
+    }
+
+    // With gh signed in to another account than the one of the last poll, the approval would go
+    // out as somebody else, so nothing goes. GitHub ignores the case of a login.
+    @Test func anotherAccountIsRefused() async throws {
+        let f = try await FlowFixture()
+        await f.setMark(try f.mark(.approve, draft: false))
+        f.answerFresh(viewer: "user-b", pending: .some(nil))
+        #expect(await approve(f) == .otherAccount)
+        #expect(f.written.isEmpty)
+        f.answerFresh(
+            viewer: FlowFixture.viewer.uppercased(), ci: "PENDING", pending: .some(nil))
+        #expect(await approve(f) == .ciRunning)
+        #expect(
+            ApproveRefusal.otherAccount.message
+                == "The GitHub CLI is signed in to another account now, so Bifrost sent nothing. "
+                + "Click Refresh, then try again.")
+        await f.end()
+    }
+
+    // CI that starts again between two clicks stops the second one: nothing keeps an earlier pass,
+    // and a refused approval isn't tried again when CI passes. It takes another click.
+    @Test func anApprovalNeverGoesByItselfOnceCIPasses() async throws {
+        let f = try await FlowFixture()
+        await f.setMark(try f.mark(.approve, draft: false))
+        f.answerFresh(ci: "PENDING", pending: .some(nil))
+        #expect(await approve(f) == .ciRunning)
+        f.answerFresh(pending: .some(nil))
+        await f.pollAnswered()
+        #expect(f.written.isEmpty && f.writes.running.isEmpty)
+        let write = GitHubWrite.approveCommit(
+            pr: try ReviewData.node("PR_node7"), commit: f.head, click: UserClick())
+        f.answerWrite(write, state: "APPROVED")
+        #expect(await approve(f) == nil)
+        #expect(f.written == [write])
+        await f.end()
+    }
+
+    // GitHub can give an error next to a PR whose checks read as null. That isn't a commit with
+    // no checks, and the approval stops at the error.
+    @Test func anErrorNextToTheChecksStopsTheApproval() async throws {
+        let f = try await FlowFixture()
+        await f.setMark(try f.mark(.approve, draft: false))
+        for ci in [nil, "SUCCESS"] {
+            let data = DraftAnswers.fresh(f.pr, head: f.head, ci: ci)
+            var answer = try #require(
+                try JSONDecoder().decode(JSONValue.self, from: data).object)
+            answer["errors"] = [["message": "Checks timed out."]]
+            f.github.answers[DraftQueries.freshName] = .success(DraftAnswers.json(.object(answer)))
+            #expect(await approve(f) == .readFailed(.refused("Checks timed out.")))
+        }
+        #expect(f.written.isEmpty)
+        await f.end()
+    }
+
     // A review that GitHub saves in another state is not an approval, and the next poll shows
     // the truth.
     @Test func aReviewInAnotherStateIsNotAnApproval() async throws {

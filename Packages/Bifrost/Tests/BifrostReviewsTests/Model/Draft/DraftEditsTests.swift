@@ -166,7 +166,8 @@ struct DraftEditsTests {
         let commit = try ReviewData.commit()
         let claude = PendingDraft(id: try node("PRR_claude"), body: "", commit: commit)
         var fresh = FreshPR(
-            id: try node("PR_1"), url: "", author: "user-a", headSHA: commit, pending: claude)
+            account: Rows.viewer, id: try node("PR_1"), url: "", author: "user-a",
+            headSHA: commit, pending: claude)
         let mark = try mark()
         func refusal(_ fresh: FreshPR, needsHead: Bool) -> DraftRefusal? {
             DraftEdits.refusal(fresh, viewer: Rows.viewer, mark: mark, needsHead: needsHead)
@@ -194,8 +195,9 @@ struct DraftEditsTests {
         let pr = try ReviewData.pr()
         let review = try node("PRR_claude")
         let fresh = FreshPR(
-            id: try node("PR_1"), url: pr.webURL.absoluteString, author: "user-a",
-            headSHA: commit, pending: PendingDraft(id: review, body: "", commit: commit))
+            account: Rows.viewer, id: try node("PR_1"), url: pr.webURL.absoluteString,
+            author: "user-a", headSHA: commit,
+            pending: PendingDraft(id: review, body: "", commit: commit))
         let read = try draft(comments: [("C1", "One.")])
         let click = UserClick()
         func write(_ step: DraftStep, _ fresh: FreshPR) throws -> GitHubWrite? {

@@ -161,9 +161,20 @@ package struct Reviewer: Sendable, Equatable {
     }
 }
 
-// The Approve button of a To review row: it approves now, or it waits until CI has passed.
+// The Approve button of a To review row: it approves now, or it's off until CI has passed on the
+// head, for the reason.
 package enum ApproveOffer: Sendable, Equatable {
-    case ready, waitsForCI
+    case ready, waitsForCI, noChecks, checksUnread
+
+    // Why the button is off, or nil when it acts.
+    package var refusal: ApproveRefusal? {
+        switch self {
+        case .ready: nil
+        case .waitsForCI: .ciRunning
+        case .noChecks: .noChecks
+        case .checksUnread: .checksUnread
+        }
+    }
 }
 
 // What the Approve button of a To review row opens first (ToReviewRules.approveCheck). nil on

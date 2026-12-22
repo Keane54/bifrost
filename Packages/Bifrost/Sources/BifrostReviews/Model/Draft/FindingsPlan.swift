@@ -40,6 +40,8 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     case notOffered
     // Another action of the form, or another write of the PR, runs now. This one sent nothing.
     case busy
+    // gh is signed in to another account than the one the last poll was for.
+    case otherAccount
     case closed
     case ownPR
     // The head of the PR is not the commit that Claude reviewed.
@@ -73,11 +75,17 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
         }
     }
 
+    // True when it's about the checks, so the error line links to the PR on GitHub.
+    package var isAboutChecks: Bool {
+        if case .approveRefused(let refusal) = self { refusal.isAboutChecks } else { false }
+    }
+
     package var message: String {
         switch self {
         case .notOffered:
             "You can't send this review right now, its row in the Reviews panel shows why."
         case .busy: "A review of this pull request is still sending, so try again once it's done."
+        case .otherAccount: ApproveRefusal.otherAccount.message
         case .closed: "This pull request has been closed or merged, so the review wasn't sent."
         case .ownPR: "You can't review your own pull request, so the review wasn't sent."
         case .headMoved:
@@ -146,6 +154,7 @@ package enum FindingsPlan {
     package static func refusal(
         _ fresh: FreshPR, viewer: String, mark: RecommendationMark
     ) -> FindingsRefusal? {
+        if fresh.account.lowercased() != viewer.lowercased() { return .otherAccount }
         if fresh.state != .open { return .closed }
         if fresh.author.lowercased() == viewer.lowercased() { return .ownPR }
         guard offers(mark) else { return .notOffered }

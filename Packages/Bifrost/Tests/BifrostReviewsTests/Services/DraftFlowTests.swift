@@ -318,6 +318,39 @@ struct DraftFlowTests {
         await f.end()
     }
 
+    // Approve instead without a pass of the head deletes nothing, so the draft is still there. CI
+    // that starts again after the delete stops the approval, and a restart then sends nothing by
+    // itself: the row offers Approve, and it's the next click that reads CI again.
+    @Test(arguments: CIAnswer.allCases)
+    func approveInsteadNeedsAPassOfTheHead(_ ci: CIAnswer) async throws {
+        let (f, flow) = try await opened()
+        let claude = DraftAnswers.Pending(id: FlowFixture.claudeReview, commit: f.head)
+        f.github.answers[DraftQueries.freshName] = .success(try ci.fresh(f, pending: claude))
+        #expect(await refusal { () async throws(DraftRefusal) in
+            try await flow.approveInstead(click: UserClick())
+        } == .approveRefused(ci.refusal))
+        #expect(f.written.isEmpty && f.savedMark?.reviewID != nil)
+        let discard = GitHubWrite.discardDraft(
+            review: try ReviewData.node(FlowFixture.claudeReview), click: UserClick())
+        f.answerWrite(discard)
+        f.github.queued[DraftQueries.freshName] = [
+            .success(DraftAnswers.fresh(f.pr, head: f.head, pending: claude)),
+            .success(try ci.fresh(f)),
+        ]
+        #expect(await refusal { () async throws(DraftRefusal) in
+            try await flow.approveInstead(click: UserClick())
+        } == .insteadFailed(ci.refusal))
+        #expect(f.written == [discard] && f.savedMark?.deleted == true)
+        let next = try await f.restart()
+        #expect(next.savedMark?.deleted == true && next.github.calls.isEmpty)
+        next.github.answers[DraftQueries.freshName] = .success(try ci.fresh(next))
+        await #expect(throws: ci.refusal) {
+            try await next.approver.approve(next.pr, click: UserClick())
+        }
+        #expect(next.written.isEmpty)
+        await next.end()
+    }
+
     // Claude's old Approve draft (from before the findings) opens in the Review panel: Approve
     // never submits it as it is. Approve instead deletes it, then approves the head with no text.
     @Test func anOldApproveDraftOpensInTheReviewPanel() async throws {
