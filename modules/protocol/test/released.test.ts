@@ -23,7 +23,7 @@ import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
 import { readLock } from '../src/lock.ts'
 import { planLock, summaryLines } from '../src/plan.ts'
-import { releasedByTags } from '../src/released.ts'
+import { nothingReleased, releasedByTags } from '../src/released.ts'
 import { ReleaseError, releaseCheck } from '../src/releases.ts'
 import type { RunResult } from '../src/run.ts'
 import { run } from '../src/run.ts'
@@ -263,7 +263,7 @@ test('anUnreleasedCallCanGoAndComesBackNew', () => {
 test('aReleasedCallCantGoWhateverTheBaseSays', () => {
   const at = shippedRepo()
   edit(at.protocol, 'slack', without('slack.user'))
-  const lost = planLock(readCheckout(at.protocol), loadSpecs(at.protocol))
+  const lost = planLock(readCheckout(at.protocol), loadSpecs(at.protocol), nothingReleased)
   assert.deepEqual(lost.breaches, [])
   writeFileSync(join(at.protocol, 'wire.lock.json'), `${JSON.stringify(lost.lock, null, 2)}\n`)
   const base = commit(at.root, 'a base without slack.user')
@@ -295,7 +295,11 @@ describe('eachKindIsHeldToItsRelease', () => {
     notes.limits.noteSpare = { value: 5 }
     return made
   }
-  const base = planLock(readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8')), specs()).lock
+  const base = planLock(
+    readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8')),
+    specs(),
+    nothingReleased,
+  ).lock
   const released = releasedByTags([['2.0.0', base]])
   const noRelease = (name: string, change: (spec: Loose) => void) => {
     const now = specs()
@@ -380,7 +384,7 @@ describe('eachKindIsHeldToItsRelease', () => {
     })`
     assert.ok(planLock(base, now, released).breaches.includes(wanted), `no ${wanted}`)
     // With nothing released it's allowed, and never silent.
-    const open = planLock(base, now)
+    const open = planLock(base, now, nothingReleased)
     assert.deepEqual(open.breaches, [])
     assert.match(open.entries.find(each => each.name === name)?.review.join('\n') ?? '', /./)
     // And a base that lost it already doesn't make it all right.
@@ -394,7 +398,7 @@ describe('eachKindIsHeldToItsRelease', () => {
     assert.deepEqual(planLock(base, now, released).breaches, [
       'core.json: the capability board is gone (2.0.0 shipped board 1)',
     ])
-    const open = planLock(base, now)
+    const open = planLock(base, now, nothingReleased)
     assert.deepEqual(open.breaches, [])
     assert.deepEqual(open.entries[0].review, ['unreleased: the capability board is gone'])
   })
@@ -405,7 +409,7 @@ describe('eachKindIsHeldToItsRelease', () => {
     const { breaches } = planLock(base, now, released)
     assert.ok(breaches.every(line => line.startsWith('core.json: ')) && breaches.length > 0)
     assert.match(breaches[0], / \(2\.0\.0 shipped core 1\)$/)
-    assert.deepEqual(planLock(base, now).breaches, [])
+    assert.deepEqual(planLock(base, now, nothingReleased).breaches, [])
   })
 })
 
@@ -641,7 +645,8 @@ test('aSnapshotThatDoesntMatchItsTagIsRefused', () => {
   const file = snapshot(at.protocol, 'slack/1.json')
   const forged = JSON.parse(readFileSync(file, 'utf8'))
   edit(at.protocol, 'slack', without('slack.user'))
-  const { slack } = planLock(readCheckout(at.protocol), loadSpecs(at.protocol)).lock.capabilities
+  const { slack } = planLock(readCheckout(at.protocol), loadSpecs(at.protocol), nothingReleased)
+    .lock.capabilities
   forged.entry = { ...slack, revision: 1 }
   forged.entry.introduced.calls = Object.fromEntries(
     Object.keys(slack.introduced.calls).map(call => [call, 1]),
@@ -666,7 +671,7 @@ test('aSnapshotThatDoesntMatchItsTagIsRefused', () => {
 test('aStaleSnapshotIsRefused', () => {
   const at = shippedRepo()
   edit(at.protocol, 'slack', history(60))
-  const lock = planLock(readCheckout(at.protocol), loadSpecs(at.protocol)).lock
+  const lock = planLock(readCheckout(at.protocol), loadSpecs(at.protocol), nothingReleased).lock
   lock.capabilities.slack.revision = 1
   writeFileSync(join(at.protocol, 'wire.lock.json'), `${JSON.stringify(lock, null, 2)}\n`)
   commit(at.root, 'another slack 1')
@@ -773,7 +778,7 @@ test('theReleaseCheckHoldsTheCheckoutToEveryTag', () => {
   const at = repo()
   git(at.root, 'tag', 'v1.8.0')
   edit(at.protocol, 'slack', without('slack.user'))
-  const { lock } = planLock(readCheckout(at.protocol), loadSpecs(at.protocol))
+  const { lock } = planLock(readCheckout(at.protocol), loadSpecs(at.protocol), nothingReleased)
   writeFileSync(join(at.protocol, 'wire.lock.json'), `${JSON.stringify(lock, null, 2)}\n`)
   const { refused } = releaseCheck(at.protocol, at.root)
   assert.ok(

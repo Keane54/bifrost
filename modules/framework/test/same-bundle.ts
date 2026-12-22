@@ -25,13 +25,14 @@ import { loadSpecs } from '../../protocol/src/check.ts'
 import { readLock } from '../../protocol/src/lock.ts'
 import type { Baseline } from '../../protocol/src/model.ts'
 import { generatedFolders, outputs } from '../../protocol/src/outputs.ts'
+import { loadReleased } from '../../protocol/src/released.ts'
 import { loadReleases } from '../../protocol/src/releases.ts'
 import { checkSampleData, readManifest, sha256 } from '../src/build/index.ts'
 import { bundleFixture } from '../src/build/module-build.ts'
 import { bundle, fixtureOnly } from './bundle.ts'
 
 export const repo = realpathSync(join(import.meta.dirname, '..', '..', '..'))
-const protocol = join(repo, 'modules', 'protocol')
+export const protocol = join(repo, 'modules', 'protocol')
 const clientFolder = 'modules/framework/src/client/generated'
 
 // The module's own folder, and where the Swift tests keep its build.
@@ -64,15 +65,13 @@ export type BuiltFiles = Record<(typeof builtFiles)[number], string>
 
 // The client's generated files as the generator makes them against the baseline given, by their
 // full path, or against the release table's own baseline when it's left out, which is what's
-// committed.
-export function clientFiles(baseline?: Baseline): Map<string, string> {
-  const specs = loadSpecs(protocol)
-  const lock = readLock(readFileSync(join(protocol, 'wire.lock.json'), 'utf8'))
-  const releases = loadReleases(protocol)
-  const made =
-    baseline === undefined
-      ? outputs(specs, lock, releases)
-      : outputs(specs, lock, releases, undefined, baseline)
+// committed. root is the protocol folder they're made from, the repo's own unless a test has one.
+export function clientFiles(baseline?: Baseline, root = protocol): Map<string, string> {
+  const specs = loadSpecs(root)
+  const lock = readLock(readFileSync(join(root, 'wire.lock.json'), 'utf8'))
+  const releases = loadReleases(root)
+  const released = loadReleased(root, releases)
+  const made = outputs(specs, lock, releases, released, undefined, baseline)
   const client = generatedFolders.find(each => each.folder === clientFolder)
   if (client === undefined) throw new Error(`The generator no longer writes ${clientFolder}`)
   return new Map(

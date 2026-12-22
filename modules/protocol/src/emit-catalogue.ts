@@ -24,7 +24,7 @@ import {
   sdkPath,
 } from './model.ts'
 import type { Released, Shipped } from './released.ts'
-import { nothingReleased, shippedBy } from './released.ts'
+import { shippedBy } from './released.ts'
 import type { Releases } from './releases.ts'
 import type { Json, Specs } from './spec.ts'
 
@@ -39,7 +39,7 @@ export function catalogue(
   specs: Specs,
   lock: Lock,
   releases: Releases,
-  released: Released = nothingReleased,
+  released: Released,
 ): { [key: string]: Json } {
   const capabilities: { [name: string]: Json } = {}
   const calls: { [path: string]: Json } = {}
@@ -121,7 +121,7 @@ export const catalogueText = (
   specs: Specs,
   lock: Lock,
   releases: Releases,
-  released?: Released,
+  released: Released,
 ): string => `${JSON.stringify(catalogue(specs, lock, releases, released), null, 2)}\n`
 
 // A TypeScript literal of a JSON value at indent, after lead and before tail, on one line when it
@@ -154,7 +154,7 @@ export function tsCatalogue(
   specs: Specs,
   lock: Lock,
   releases: Releases,
-  released?: Released,
+  released: Released,
 ): string {
   const {
     capabilities,

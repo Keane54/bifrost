@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, test } from 'vitest'
 import { contractSha, readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import { readReleases } from '../src/releases.ts'
 import type { Specs } from '../src/spec.ts'
 import { laterFixture } from './later.ts'
@@ -23,8 +24,11 @@ const good = join(import.meta.dirname, 'fixtures', 'good')
 const table = readReleases(readFileSync(join(good, 'releases.json'), 'utf8'))
 const atOne = { ...table.baselines[1], slack: 1 }
 const later = laterFixture()
-const files = outputs(later.specs, later.lock, table, undefined, atOne)
-const atTwo = outputs(later.specs, later.lock, table, undefined, { ...atOne, slack: 2 })
+const files = outputs(later.specs, later.lock, table, nothingReleased, undefined, atOne)
+const atTwo = outputs(later.specs, later.lock, table, nothingReleased, undefined, {
+  ...atOne,
+  slack: 2,
+})
 const text = (path: string) => files.get(path) ?? ''
 const client = 'modules/framework/src/client/generated/slack.ts'
 const testing = 'modules/framework/src/testing/generated/slack.ts'
@@ -143,7 +147,7 @@ describe('aLaterFieldHasToGiveASample', () => {
     const specs = without(each => delete slackTypes(each).SlackMessage.sample)
     for (const slack of [1, 2]) {
       assert.throws(
-        () => outputs(specs, later.lock, table, undefined, { ...atOne, slack }),
+        () => outputs(specs, later.lock, table, nothingReleased, undefined, { ...atOne, slack }),
         new Error(
           'capabilities/slack.json: SlackMessage\nGive "reactions" a value in the type\'s ' +
             '"sample". A sample-data.json from before slack 2 leaves it out.',
@@ -157,7 +161,7 @@ describe('aLaterFieldHasToGiveASample', () => {
     const specs = without(each => {
       slackTypes(each).SlackMessage.sample = { reactions: 5 }
     })
-    const { slack } = planLock(later.lock, specs).lock.capabilities
+    const { slack } = planLock(later.lock, specs, nothingReleased).lock.capabilities
     assert.equal(slack.revision, later.lock.capabilities.slack.revision)
     assert.equal(contractSha(slack), later.lock.capabilities.slack.sha256)
   })
@@ -171,8 +175,8 @@ describe('aLaterFieldHasToGiveASample', () => {
       types.SlackMessage.fields.first = { nullable: 'SlackReaction' }
       types.SlackMessage.sample = { reactions: 0, first: null }
     })
-    const { lock } = planLock(base, specs)
-    const made = outputs(specs, lock, table, undefined, atOne).get(client) ?? ''
+    const { lock } = planLock(base, specs, nothingReleased)
+    const made = outputs(specs, lock, table, nothingReleased, undefined, atOne).get(client) ?? ''
     assert.match(made, /interface SlackReaction \{\n {2}readonly name: string\n/)
     assert.match(made, /readonly first\?: SlackReaction \| null\n/)
   })

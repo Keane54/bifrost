@@ -14,7 +14,7 @@ import type { Lock } from '../src/lock.ts'
 import { lockText, readEntry, readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
-import { releasedByTags } from '../src/released.ts'
+import { nothingReleased, releasedByTags } from '../src/released.ts'
 import type { Specs } from '../src/spec.ts'
 import { planShipped } from './shipped.ts'
 
@@ -115,7 +115,7 @@ function refused(change: (ui: Loose) => void, line: string) {
 
 // No release has shipped the blocks yet, so they can still grow.
 const grown = (change: (ui: Loose) => void) => {
-  const plan = planLock(locked, specsWith(change))
+  const plan = planLock(locked, specsWith(change), nothingReleased)
   return { plan, entry: plan.entries.find(each => each.name === 'ui') }
 }
 
@@ -252,7 +252,7 @@ describe('uiCantGrowUntilTheCompilerKnows', () => {
   test('onlyWhatTheNewestReleaseHasntGotIsNew', () => {
     const first = specsWith()
     const second = specsWith(spec => spec.icons.push('plus'))
-    const newer = planLock(locked, second).lock
+    const newer = planLock(locked, second, nothingReleased).lock
     const released = releasedByTags([
       ['2.0.0', locked],
       ['2.1.0', newer],
@@ -558,7 +558,7 @@ test('aHandlerSaysWhatItGivesAndTheLockOnlyThatItsAHandler', () => {
   const change = (form: unknown) => (spec: Loose) => {
     spec.blocks.Badge.props.onPress = form
   }
-  const made = (form: unknown) => planLock(locked, specsWith(change(form))).lock
+  const made = (form: unknown) => planLock(locked, specsWith(change(form)), nothingReleased).lock
   assert.equal(
     made({ handler: 'value', doc: ['Gets the value.'] }).capabilities.ui.sha256,
     made('handler').capabilities.ui.sha256,
@@ -585,7 +585,7 @@ describe('whatTheFrameworkGetsForABlock', () => {
     Source.props.href = { link: true, doc: ['A page.'] }
     spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
   })
-  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] })
+  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] }, nothingReleased)
   const file = (name: string) => made.get(`modules/framework/src/blocks/generated/${name}.ts`) ?? ''
   const holds = (name: string, ...lines: string[]) => {
     const text = file(name)
@@ -666,7 +666,7 @@ describe('whatHeimdallGetsForABlock', () => {
     spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
   })
   const folder = 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities'
-  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] })
+  const made = outputs(specs, locked, { baselines: { 1: {} }, releases: [] }, nothingReleased)
   const text = made.get(`${folder}/Blocks.generated.swift`) ?? ''
   const rows: [string, string[]][] = [
     ['itsKind', ['    case badge = "Badge"']],
@@ -701,7 +701,7 @@ test('eachSignalIsTypedWithItsDoc', () => {
     spec.signalDocs = docs
   })
   const releases = { baselines: { 1: {} }, releases: [] }
-  const text = outputs(specs, plan.lock, releases).get(
+  const text = outputs(specs, plan.lock, releases, nothingReleased).get(
     'modules/framework/src/client/generated/ui.ts',
   )
   assert.ok(
@@ -760,7 +760,7 @@ describe('anOpenEnumGrowsAndAClosedOneDoesnt', () => {
     )
   })
   test('closedThenOpenIsForReview', () => {
-    const plan = planLock(base(false), withEnum(true))
+    const plan = planLock(base(false), withEnum(true), nothingReleased)
     assert.deepEqual(plan.breaches, [])
     const review = plan.entries.find(each => each.name === 'notes')?.review ?? []
     assert.match(review.join('\n'), /is open now, so an answer can give a value/)
@@ -786,7 +786,7 @@ describe('onlyTodaysFormOfTheLockReads', () => {
 
 test('aSpecWithNoServiceHasOnlyItsBlocksAndTheClient', () => {
   const specs = specsWith()
-  const made = outputs(specs, locked, { baselines: {}, releases: [] })
+  const made = outputs(specs, locked, { baselines: {}, releases: [] }, nothingReleased)
   const named = [...made.keys()].filter(path =>
     /\/ui\.ts$|\/U[Ii]\.|\/Blocks\.|\/blocks\//.test(path),
   )

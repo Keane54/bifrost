@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -18,9 +19,14 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 
-import { test } from 'vitest'
+import { onTestFinished, test } from 'vitest'
 
+import { loadSpecs } from '../../protocol/src/check.ts'
+import { lockText, readLock } from '../../protocol/src/lock.ts'
 import type { Baseline } from '../../protocol/src/model.ts'
+import { planLock } from '../../protocol/src/plan.ts'
+import { loadReleased, snapshotsOf } from '../../protocol/src/released.ts'
+import { releasesText } from '../../protocol/src/releases.ts'
 import { bundleFixture } from '../src/build/module-build.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
 import { parser } from '../src/build/vite.ts'
@@ -32,6 +38,7 @@ import {
   bundleTextAgainst,
   clientFiles,
   fixture,
+  protocol,
   repo,
   sameBundle,
   source,
@@ -88,6 +95,60 @@ test('theFixturesClientDiffersOnlyInItsBaseline', () => {
   for (const [path, text] of committed) {
     assert.equal(readFileSync(path, 'utf8'), text, `${relative(repo, path)} isn't generated`)
   }
+})
+
+// The protocol folder as it would be on a branch that raises slackHistory once this tree has been
+// released: today's lock recorded as a release's, with its row and what it shipped, and the lock
+// planned on from there with the limit 50 higher.
+function afterARelease(): { root: string; shipped: number } {
+  const root = mkdtempSync(join(tmpdir(), 'bifrost-after-a-release-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  for (const name of ['core.json', 'capabilities']) {
+    cpSync(join(protocol, name), join(root, name), { recursive: true })
+  }
+  const text = readFileSync(join(protocol, 'wire.lock.json'), 'utf8')
+  const lock = readLock(text)
+  for (const [path, snapshot] of snapshotsOf(text)) {
+    mkdirSync(dirname(join(root, 'released', path)), { recursive: true })
+    writeFileSync(join(root, 'released', path), snapshot)
+  }
+  const capabilities = Object.fromEntries(
+    Object.entries(lock.capabilities).map(([name, { revision }]) => [name, revision]),
+  )
+  const table = {
+    baselines: { 1: capabilities },
+    releases: [{ bifrost: '2.0.0', core: lock.core.revision, capabilities }],
+  }
+  writeFileSync(join(root, 'releases.json'), releasesText(table))
+
+  const file = join(root, 'capabilities', 'slack.json')
+  const spec = readFileSync(file, 'utf8')
+  const limit = /("slackHistory": \{ "range": \[1, )(\d+)/
+  const shipped = Number(limit.exec(spec)?.[2])
+  writeFileSync(
+    file,
+    spec.replace(limit, (_, start: string) => `${start}${shipped + 50}`),
+  )
+  const plan = planLock(lock, loadSpecs(root), loadReleased(root, table))
+  assert.deepEqual(plan.breaches, [])
+  writeFileSync(join(root, 'wire.lock.json'), lockText(plan.lock))
+  return { root, shipped }
+}
+
+// Once a release is out, the client falls back to the limit that release shipped however high it
+// goes afterwards, so the fixture has to be made from what's been released as well as the specs.
+test.each([
+  { which: "the release table's", baseline: undefined },
+  { which: "the test's, which has no Slack,", baseline: testBaseline },
+])('a limit raised after a release keeps what shipped in $which baseline', ({ baseline }) => {
+  const { root, shipped } = afterARelease()
+  const made = [...clientFiles(baseline, root)]
+  const text = (name: string) => made.find(([path]) => basename(path) === name)?.[1] ?? ''
+  const [, first] =
+    /slackHistory: \[\{ since: \d+, value: (\d+) \}, /.exec(text('catalogue.ts')) ?? []
+  assert.equal(first, String(shipped))
+  const fallback = /slackHistory: (\d+),/.exec(text('baseline.ts'))?.[1]
+  assert.equal(fallback, baseline === undefined ? String(shipped) : undefined)
 })
 
 // Against the release table's baseline, the same build is the framework's own bundle of the

@@ -17,6 +17,7 @@ import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
 import { lockText, readLock } from '../src/lock.ts'
 import { planLock } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import { releasesText } from '../src/releases.ts'
 import type { RunOptions, RunResult } from '../src/run.ts'
 import { run } from '../src/run.ts'
@@ -73,7 +74,10 @@ const seedOf = (protocol: string): string =>
 function rewriteLockToMatch(protocol: string, name: string) {
   const lock = readCheckoutLock(protocol)
   delete lock.capabilities[name]
-  writeFileSync(lockPath(protocol), lockText(planLock(lock, loadSpecs(protocol)).lock))
+  writeFileSync(
+    lockPath(protocol),
+    lockText(planLock(lock, loadSpecs(protocol), nothingReleased).lock),
+  )
 }
 
 // Puts the good fixture in the repo as its protocol package, generated, and commits it. Its table

@@ -283,7 +283,7 @@ export function run(
     )
   }
   const docs = options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8')
-  const files = outputs(specs, plan.lock, table, docs, undefined, shipped.released)
+  const files = outputs(specs, plan.lock, table, shipped.released, docs)
   const text = lockText(plan.lock)
   checkOutput(lockFile, text)
   readLock(text, lockFile)

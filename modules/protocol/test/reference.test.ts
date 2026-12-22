@@ -14,6 +14,7 @@ import { protocolReferenceText } from '../src/emit-reference.ts'
 import type { Lock } from '../src/lock.ts'
 import { readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
+import { nothingReleased } from '../src/released.ts'
 import type { Releases } from '../src/releases.ts'
 import { loadReleases } from '../src/releases.ts'
 import type { Json, Specs } from '../src/spec.ts'
@@ -26,7 +27,7 @@ const path = 'modules/framework/src/reference/generated/protocol.json'
 const lockIn = (folder: string) => readLock(readFileSync(join(folder, 'wire.lock.json'), 'utf8'))
 
 function reference(specs: Specs, lock: Lock, releases: Releases) {
-  const text = outputs(specs, lock, releases).get(path)
+  const text = outputs(specs, lock, releases, nothingReleased).get(path)
   assert.ok(text !== undefined, `nothing writes ${path}`)
   return JSON.parse(text)
 }

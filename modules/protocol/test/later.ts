@@ -18,6 +18,7 @@ import { loadSpecs } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
 import { readLock } from '../src/lock.ts'
 import { planLock } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import type { Specs } from '../src/spec.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
@@ -153,7 +154,7 @@ export function laterFixture(): Later {
         writeFileSync(join(folder, 'capabilities', `${file}.json`), ascii(JSON.stringify(spec)))
       }
       specs = loadSpecs(folder)
-      const plan = planLock(lock, specs)
+      const plan = planLock(lock, specs, nothingReleased)
       if (plan.breaches.length > 0) throw new Error(plan.breaches.join('\n'))
       lock = plan.lock
     }

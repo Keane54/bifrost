@@ -43,7 +43,7 @@ import {
 } from './lock.ts'
 import { capabilityModel } from './model.ts'
 import type { Released, Shipped } from './released.ts'
-import { breachKey, nothingReleased, releasedBreaches, shippedBy } from './released.ts'
+import { breachKey, releasedBreaches, shippedBy } from './released.ts'
 import type { Specs } from './spec.ts'
 import { uiCanGrow } from './ui.ts'
 
@@ -132,7 +132,7 @@ function sinceIn(
   }
 }
 
-export function planLock(base: Lock, specs: Specs, released: Released = nothingReleased): Plan {
+export function planLock(base: Lock, specs: Specs, released: Released): Plan {
   const entries: EntryPlan[] = []
 
   const coreNow = coreSurface(specs.core)

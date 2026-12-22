@@ -26,6 +26,7 @@ import { readLock } from '../src/lock.ts'
 import { baselineInventory, camel, clientLimits, models, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import type { Releases } from '../src/releases.ts'
 import { loadReleases } from '../src/releases.ts'
 import type { RunOptions } from '../src/run.ts'
@@ -51,7 +52,7 @@ const noReleases: Releases = { baselines: { 1: {} }, releases: [] }
 // The fixture's release table freezes framework 1 with notes at 1, before notes.list came at 2,
 // while its lock has notes at 2. The golden copies are made from the table's baseline, so they
 // show notes.list above the baseline, which they couldn't if the client went by the lock.
-const files = outputs(loadSpecs(good), goodLock, goodReleases)
+const files = outputs(loadSpecs(good), goodLock, goodReleases, nothingReleased)
 // That frozen baseline, notes at 1 and everything else at the lock's revision.
 const fixtureBaseline = goodReleases.baselines['1']
 
@@ -64,7 +65,10 @@ const fixtureBaseline = goodReleases.baselines['1']
 // frameworks would make them, named later-at2- and later-at3-.
 const later = laterFixture()
 const laterAt = (slack: number) =>
-  outputs(later.specs, later.lock, goodReleases, undefined, { ...fixtureBaseline, slack })
+  outputs(later.specs, later.lock, goodReleases, nothingReleased, undefined, {
+    ...fixtureBaseline,
+    slack,
+  })
 const laterFiles = laterAt(1)
 const laterSets: [string, Map<string, string>, RegExp][] = [
   ['later-', laterFiles, /\/client\/generated\/(slack\.ts|board\.ts|notes\.ts|catalogue\.json)$/],
@@ -145,7 +149,7 @@ test('aFixtureSpecGivesTheCommittedTypeScript', () => {
 })
 
 // A `//` comment never reaches a .d.ts, so whatever a module author reads there has to be written
-// as `/** */`: each call on its factory's object, each answer type and enum, a field that came
+// as `/** */`: each call on its factory's type, each answer type and enum, a field that came
 // later, a limit with a doc and the refusal codes. The testing half never ships a type an author
 // names from it, so its comments stay as they are.
 test('whatAModuleReadsIsDocumentedWhereItsDeclarationsKeepIt', () => {
@@ -204,7 +208,7 @@ test('aTypeOrEnumWithNoDocSaysWhereItComesFrom', () => {
   slack.types.SlackUser.fields.kind = 'Kind'
   const lock = structuredClone(goodLock)
   lock.capabilities.slack.introduced.fields.SlackUser.kind = 1
-  const text = outputs(specs, lock, goodReleases).get(
+  const text = outputs(specs, lock, goodReleases, nothingReleased).get(
     'modules/framework/src/client/generated/slack.ts',
   )
   assert.match(
@@ -437,7 +441,7 @@ test('eachCapabilityGoesByItsSpecsTitleOrItsName', () => {
   assert.match(ts, /\n {4}slack: \{\n {6}title: 'Slack',\n {6}revision: 1,\n/)
   const untitled = loadSpecs(good)
   for (const spec of untitled.specs) delete spec.title
-  const without = outputs(untitled, goodLock, goodReleases)
+  const without = outputs(untitled, goodLock, goodReleases, nothingReleased)
   assert.deepEqual([...without.keys()], [...files.keys()])
   const differ = [...files.keys()].filter(path => files.get(path) !== without.get(path))
   assert.deepEqual(differ.sort(), [
@@ -567,7 +571,6 @@ test('onlyACallAboveTheBaselineWaitsForTheHost', () => {
       [
         "    ...(support.has('notes.list')",
         '      ? {',
-        '          /** The notes, newest first, up to limit of them. */',
         '          list: (options?: { readonly limit?: number }): Promise<Note[]> =>',
         "            call('notes.list', { limit: options?.limit }),",
         '        }',
@@ -630,7 +633,7 @@ test('theBaselineIsTheInventoryAsTheBaselineHadIt', async () => {
 // nothing waits for the host and the baseline is the inventory itself.
 test('withTheLockAsTheBaselineNothingWaits', async () => {
   const noBaseline: Releases = { baselines: {}, releases: [] }
-  const made = outputs(loadSpecs(good), goodLock, noBaseline)
+  const made = outputs(loadSpecs(good), goodLock, noBaseline, nothingReleased)
   for (const [path, text] of made) assert.deepEqual(guarded(text), [], path)
   const { baseline } = await imported(clientFile(made, 'baseline.ts'))
   assert.deepEqual(
@@ -640,7 +643,7 @@ test('withTheLockAsTheBaselineNothingWaits', async () => {
   // A capability the baseline doesn't have yet, as one added since would be, has every call
   // waiting for the host, and isn't in the baseline at all.
   const { board: _board, ...older } = fixtureBaseline
-  const newer = outputs(loadSpecs(good), goodLock, noBaseline, undefined, older)
+  const newer = outputs(loadSpecs(good), goodLock, noBaseline, nothingReleased, undefined, older)
   assert.deepEqual(guarded(clientFile(newer, 'board.ts')), ['board.cards', 'board.size'])
   const assumed = (await imported(clientFile(newer, 'baseline.ts'))).baseline as object
   assert.deepEqual(Object.keys(assumed), ['storage', 'notes', 'slack'])
@@ -810,7 +813,7 @@ test('anOptionTheBaselineHasIsDirectAndStillNamed', () => {
 test('aCallAboveTheBaselineKeepsItsWithOptions', () => {
   const { slack: _slack, ...noSlack } = fixtureBaseline
   const made = clientFile(
-    outputs(later.specs, later.lock, goodReleases, undefined, noSlack),
+    outputs(later.specs, later.lock, goodReleases, nothingReleased, undefined, noSlack),
     'slack.ts',
   )
   assert.deepEqual(guarded(made), ['slack.channels', 'slack.history', 'slack.thread', 'slack.user'])
@@ -846,10 +849,14 @@ test('aLaterArgByPositionIsRefused', () => {
       'capabilities/slack.json: slack.history\n' +
       'Move "since" into the options object. Later arguments must support withOptions().',
   }
-  assert.throws(() => outputs(specs, later.lock, goodReleases), refusal)
-  assert.throws(() => outputs(specs, later.lock, goodReleases), OutputError)
+  assert.throws(() => outputs(specs, later.lock, goodReleases, nothingReleased), refusal)
+  assert.throws(() => outputs(specs, later.lock, goodReleases, nothingReleased), OutputError)
   assert.throws(
-    () => outputs(specs, later.lock, goodReleases, undefined, { ...fixtureBaseline, slack: 3 }),
+    () =>
+      outputs(specs, later.lock, goodReleases, nothingReleased, undefined, {
+        ...fixtureBaseline,
+        slack: 3,
+      }),
     refusal,
   )
 })
@@ -907,8 +914,8 @@ test('aSpecTypeWithALaterTypesNameClashes', () => {
   assert.ok(slack !== undefined)
   slack.types.SlackHistoryOptions = { fields: { reason: 'string' } }
   slack.types.SlackHistoryLater = { fields: { reason: 'string' } }
-  const { lock } = planLock(later.lock, specs)
-  const clashing = clientFile(outputs(specs, lock, goodReleases), 'slack.ts')
+  const { lock } = planLock(later.lock, specs, nothingReleased)
+  const clashing = clientFile(outputs(specs, lock, goodReleases, nothingReleased), 'slack.ts')
   const errors = typeErrors('slack.ts', clashing)
   for (const type of ['SlackHistoryOptions', 'SlackHistoryLater']) {
     const declared = [
@@ -923,8 +930,12 @@ test('aSpecTypeWithALaterTypesNameClashes', () => {
 test('noSpecsListedWritesNothing', () => {
   const specs = loadSpecs(good)
   const core = { ...specs.core, capabilities: [] }
-  const lock = planLock({ ...goodLock, capabilities: {} }, { core, specs: [] }).lock
-  assert.deepEqual([...outputs({ core, specs: [] }, lock, noReleases)], [])
+  const lock = planLock(
+    { ...goodLock, capabilities: {} },
+    { core, specs: [] },
+    nothingReleased,
+  ).lock
+  assert.deepEqual([...outputs({ core, specs: [] }, lock, noReleases, nothingReleased)], [])
 })
 
 // A spec with no calls, as links.json is, gets no call enum, as Swift won't give an enum with no
@@ -961,7 +972,12 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     signalDocs: {},
   }
   const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
-  const made = outputs(specs, planLock({ ...goodLock, capabilities: {} }, specs).lock, noReleases)
+  const made = outputs(
+    specs,
+    planLock({ ...goodLock, capabilities: {} }, specs, nothingReleased).lock,
+    noReleases,
+    nothingReleased,
+  )
   const swift =
     made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' + 'Pins.generated.swift') ?? ''
   assert.doesNotMatch(swift, /enum /)

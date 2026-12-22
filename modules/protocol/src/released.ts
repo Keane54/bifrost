@@ -116,6 +116,14 @@ const isCore = (entry: CoreEntry | LockEntry): entry is CoreEntry => !('policy' 
 const shaOf = (entry: CoreEntry | LockEntry) =>
   isCore(entry) ? coreSha(entry.surface) : contractSha(entry)
 
+// What has shipped, from the files in released/ and the release table given, for something that
+// makes a file from the specs outside a run, which would refuse a problem here.
+export function loadReleased(protocol: string, table: Releases): Released {
+  const { released, problems } = readReleased(loadSnapshots(protocol), table)
+  if (problems.length > 0) throw new Error(problems.join('\n'))
+  return released
+}
+
 // What the release table and the snapshots say has shipped, with each way the two don't agree or a
 // snapshot doesn't agree with itself. It only needs the files, so it holds in any clone. A snapshot
 // that doesn't read at all throws, as a promise that can't be read isn't one that can be skipped.

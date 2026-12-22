@@ -10,6 +10,7 @@ import { loadSpecs } from '../../protocol/src/check.ts'
 import { readLock } from '../../protocol/src/lock.ts'
 import { outputs } from '../../protocol/src/outputs.ts'
 import { planLock } from '../../protocol/src/plan.ts'
+import { loadReleased } from '../../protocol/src/released.ts'
 import { loadReleases } from '../../protocol/src/releases.ts'
 
 const protocol = join(import.meta.dirname, '..', '..', 'protocol')
@@ -31,8 +32,11 @@ const channel = type('slack', 'SlackChannel')
 channel.fields.topic = { kept: 80 }
 channel.sample = { topic: '' }
 
-const { lock } = planLock(readLock(readFileSync(join(protocol, 'wire.lock.json'), 'utf8')), specs)
-const files = outputs(specs, lock, loadReleases(protocol))
+const releases = loadReleases(protocol)
+const released = loadReleased(protocol, releases)
+const base = readLock(readFileSync(join(protocol, 'wire.lock.json'), 'utf8'))
+const { lock } = planLock(base, specs, released)
+const files = outputs(specs, lock, releases, released)
 
 // The revision each capability's new fields came in with.
 export const since = {

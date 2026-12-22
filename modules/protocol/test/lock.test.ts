@@ -29,6 +29,7 @@ import { coreFingerprint, fingerprint, lockText, readLock, surface } from '../sr
 import { OutputError } from '../src/outputs.ts'
 import type { EntryPlan } from '../src/plan.ts'
 import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import type { RunOptions } from '../src/run.ts'
 import { run, seedSha256, writeAll } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
@@ -989,7 +990,7 @@ test('aNewValueInAnEnumAnArgTakesIsRefused', () => {
     })
     const base = planShipped(locked, withMood).lock
     const wider = changed('notes', spec => spec.enums.NoteMood.push('away'), withMood)
-    return { shipped: planShipped(base, wider), unreleased: planLock(base, wider) }
+    return { shipped: planShipped(base, wider), unreleased: planLock(base, wider, nothingReleased) }
   }
   const direct = gains(spec => {
     spec.calls['notes.write'].args.mood = { type: 'NoteMood', optional: true }
@@ -1219,11 +1220,11 @@ describe('aCallAnOlderBifrostTakesLessOfNeedsReview', () => {
 // real specs, as the caps are only worth anything if the ones a manifest is held to are marked.
 describe('aManifestCapThatMovedNeedsReview', () => {
   const real = loadSpecs(join(import.meta.dirname, '..'))
-  const base = planLock(locked, real).lock
+  const base = planLock(locked, real, nothingReleased).lock
   const raise = (change: (specs: Specs) => void) => {
     const specs = structuredClone(real)
     change(specs)
-    const plan = planLock(base, specs)
+    const plan = planLock(base, specs, nothingReleased)
     assert.deepEqual(plan.breaches, [])
     return plan.entries.flatMap(each => each.review.map(line => `${each.name}: ${line}`))
   }

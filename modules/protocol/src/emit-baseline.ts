@@ -10,14 +10,13 @@ import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
 import { baselineInventory, baselineLimits, inventorySchema } from './model.ts'
 import type { Released } from './released.ts'
-import { nothingReleased } from './released.ts'
 import type { Specs } from './spec.ts'
 
 export function tsBaseline(
   specs: Specs,
   lock: Lock,
   baseline: Baseline,
-  released: Released = nothingReleased,
+  released: Released,
 ): string {
   const names = specs.specs.map(spec => tsString(spec.capability))
   const limits = baselineLimits(specs, lock, baseline, released)

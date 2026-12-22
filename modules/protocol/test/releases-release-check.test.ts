@@ -12,6 +12,7 @@ import { loadSpecs, SpecError } from '../src/check.ts'
 import { docsTables } from '../src/emit-docs.ts'
 import { readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
+import { nothingReleased } from '../src/released.ts'
 import type { Releases } from '../src/releases.ts'
 import { loadReleases, ReleaseError, readReleases, releaseCheck } from '../src/releases.ts'
 import { run } from '../src/run.ts'
@@ -245,7 +246,7 @@ test('theTableGoesIntoTheCatalogueAndTheDocsButNotTheSwift', () => {
   const lock = readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8'))
   const table = loadReleases(good)
   assert.equal(table.releases.length, 2)
-  const files = outputs(specs, lock, table)
+  const files = outputs(specs, lock, table, nothingReleased)
   const catalogue = JSON.parse(
     files.get('modules/framework/src/client/generated/catalogue.json') ?? '',
   )
@@ -262,7 +263,7 @@ test('theTableGoesIntoTheCatalogueAndTheDocsButNotTheSwift', () => {
   const swift = files.get(swiftFile) ?? ''
   assert.match(swift, /\n {4}\]\)\n\}\n$/)
   assert.doesNotMatch(swift, /release/i)
-  assert.equal(outputs(specs, lock, tableOf(shipped)).get(swiftFile), swift)
+  assert.equal(outputs(specs, lock, tableOf(shipped), nothingReleased).get(swiftFile), swift)
 })
 
 test('aTableThatIsMissingOrMisshapenIsAnError', () => {

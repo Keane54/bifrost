@@ -25,6 +25,7 @@ import type { Lock } from '../src/lock.ts'
 import { lockText, readLock } from '../src/lock.ts'
 import { OutputError, outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
+import { nothingReleased } from '../src/released.ts'
 import { loadReleases } from '../src/releases.ts'
 import { run } from '../src/run.ts'
 import type { Spec } from '../src/spec.ts'
@@ -218,7 +219,7 @@ test('aRowAddedAfterRevision1SaysSince', () => {
   const notes = specs.specs.find(spec => spec.capability === 'notes') as Spec
   notes.calls['notes.write'].args.pinned = { type: 'bool', default: false }
   notes.caps = [['A notes list', '{noteList} notes, and {noteRows} rows in all']]
-  const changed = docsTables(specs, planLock(goodLock, specs).lock, goodReleases)
+  const changed = docsTables(specs, planLock(goodLock, specs, nothingReleased).lock, goodReleases)
   assert.equal(
     row(changed.calls, '`notes.write`'),
     '| `notes.write` | `notes-read` | `title`, optional `body`, optional `cards`, optional ' +
@@ -303,7 +304,7 @@ test('docsKeysDontTouchTheLock', () => {
       docsTables(specs, goodLock, goodReleases)[name],
     )
   }
-  const plan = planLock(goodLock, changed)
+  const plan = planLock(goodLock, changed, nothingReleased)
   assert.deepEqual(plan.breaches, [])
   assert.equal(lockText(plan.lock), lockText(goodLock))
 })
@@ -313,7 +314,7 @@ const markers = names.map(name => `${openMarker(name)}\n${closeMarker(name)}`).j
 
 test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   const specs = loadSpecs(good)
-  assert.ok(outputs(specs, goodLock, goodReleases, markers).has(docsPath))
+  assert.ok(outputs(specs, goodLock, goodReleases, nothingReleased, markers).has(docsPath))
   const broken: [TableName, string][] = [
     ['refusals', markers.replace(`${openMarker('refusals')}\n`, '')],
     ['calls', `${markers}\n${openMarker('calls')}\n`],
@@ -331,7 +332,7 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
       `${docsPath}: needs one line "${openMarker(name)}" and one ` +
       `"${closeMarker(name)}" after it, for the table the generator writes there`
     assert.throws(
-      () => outputs(specs, goodLock, goodReleases, doc),
+      () => outputs(specs, goodLock, goodReleases, nothingReleased, doc),
       (error: unknown) => error instanceof OutputError && error.message === message,
     )
   }
@@ -369,7 +370,7 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
       `${docsPath}:${line}: "${stray}" is between the ${name} table's markers, ` +
       'so filling that table would take it out: give each table its own pair, outside the others'
     assert.throws(
-      () => outputs(specs, goodLock, goodReleases, doc),
+      () => outputs(specs, goodLock, goodReleases, nothingReleased, doc),
       (error: unknown) => error instanceof OutputError && error.message === message,
     )
   }
@@ -384,7 +385,7 @@ test('aCharacterOutsideASCIIInATableIsAnError', () => {
   assert.equal(line, 4)
   specs.core.refusals['module-off'].message = 'This module has been turned off\u2026'
   assert.throws(
-    () => outputs(specs, goodLock, goodReleases, markers),
+    () => outputs(specs, goodLock, goodReleases, nothingReleased, markers),
     (error: unknown) =>
       error instanceof OutputError &&
       error.message ===

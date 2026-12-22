@@ -16,7 +16,6 @@ import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
 import { aboveBaseline, hasService, laterArgs, laterFields, lockBaseline, models } from './model.ts'
 import type { Released } from './released.ts'
-import { nothingReleased } from './released.ts'
 import type { Releases } from './releases.ts'
 import { framework } from './releases.ts'
 import type { Specs } from './spec.ts'
@@ -52,19 +51,21 @@ export const generatedFolders: readonly GeneratedFolder[] = [
 export class OutputError extends Error {}
 
 // lock is the one the generator writes for the specs, which says when each thing came, and
-// releases the release table, whose baseline and rows go into the catalogue and the docs. docs is
-// the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the specs,
-// and a repo without the file, such as a test's own, gets no docs. baseline is the framework
-// baseline the client is made against: the release table's frozen one, or the lock's own
-// revisions while the table has none. released is what each release shipped, which gives the values
-// its limits had.
+// releases the release table, whose baseline and rows go into the catalogue and the docs. released
+// is what each release shipped, which gives the values its limits had. It has no default, as a
+// caller that left it out would get the right files only until the first limit went up after a
+// release, so one with nothing released says nothingReleased. docs is the text of
+// docs/behaviour/modules.md as it is now, whose tables are filled in from the specs, and a repo
+// without the file, such as a test's own, gets no docs. baseline is the framework baseline the
+// client is made against: the release table's frozen one, or the lock's own revisions while the
+// table has none.
 export function outputs(
   specs: Specs,
   lock: Lock,
   releases: Releases,
+  released: Released,
   docs?: string,
   baseline: Baseline = releases.baselines[framework] ?? lockBaseline(lock),
-  released: Released = nothingReleased,
 ): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
