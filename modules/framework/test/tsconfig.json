@@ -15,7 +15,8 @@
     "../src/cli.ts",
     "../src/commands.ts",
     "../src/format.ts",
-    "../src/renderer/reconciler.d.ts"
+    "../src/renderer/reconciler.d.ts",
+    "../recipes/*/test"
   ],
   "exclude": ["**/*.test-d.ts", "**/*.test-d.tsx", "module-compiler"]
 }

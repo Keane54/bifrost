@@ -51,8 +51,9 @@ test.each([
   }
 })
 
+// Only reads the script, as no test may run it: it rebuilds the lib/ the other tests are using.
 test('packingWaitsForEveryRecipe', () => {
-  const pack = readFileSync(join(workspace, 'scripts', 'pack.ts'), 'utf8')
+  const pack = readFileSync(new URL('../scripts/pack.ts', import.meta.url), 'utf8')
   const [build, recipes, packs] = ["run(['build']", 'await checkRecipes()', "run(['pack'"].map(
     each => pack.indexOf(each),
   )
