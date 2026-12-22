@@ -611,7 +611,8 @@ one. What opens can depend on the default apps of your Mac.
   away while the source line of the HUD names your Anthropic account. Then wait six minutes, so
   another read comes, and note whether macOS asks again. Last, press Always Allow, then take
   `security` off the item's Access Control list in Keychain Access: macOS should ask again at the
-  next read, and a Deny there should bring the line back.
+  next read, and a Deny there should bring the line back, with the HUD showing what your sessions
+  report straight away.
   ([usage US12](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] With VoiceOver on, move through the Usage HUD. Each bar should read as one item, with its
   label, percent and reset text together.

@@ -71,10 +71,11 @@ struct AccessTokenTests {
     }
 
     // security ends with 51 or 128 when the user refuses the read. When nobody answers, the time
-    // limit stops it.
-    @Test(arguments: [ExecEnd.exited(51), .exited(128), .timedOut])
-    func aRefusalAndAQuestionWithNoAnswerAreNotAllowed(end: ExecEnd) async {
-        #expect(await read("", end: end) == .notAllowed)
+    // limit stops it, and that isn't a no.
+    @Test func aRefusalAndAQuestionWithNoAnswerAreNotTheSame() async {
+        #expect(await read("", end: .exited(51)) == .denied)
+        #expect(await read("", end: .exited(128)) == .denied)
+        #expect(await read("", end: .timedOut) == .unanswered)
     }
 
     @Test(arguments: [

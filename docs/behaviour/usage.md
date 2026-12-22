@@ -86,14 +86,16 @@ Each poll reads the token again, then sends one request:
 
 Every poll ends with one of three results, ok, no data or failed, which the poller keeps for health
 reporting. Most problems keep the last good values on screen, because they say nothing about your
-usage, while an expired login or an unusable answer clears them.
+usage. A no to the Keychain question, an expired login or an unusable answer clears them, and what
+your sessions report shows straight away.
 
 | What happens | The values | Result |
 | --- | --- | --- |
 | A good answer | Replaced | ok |
 | No Claude Code login in the Keychain | Kept | no data |
 | A login with no usable token, such as an expired one | Kept | no data |
-| You refuse the Keychain read, or leave the question unanswered | Kept, and the polling stops | no data |
+| You refuse the Keychain read | Cleared, and the polling stops | no data |
+| Nobody answers the Keychain question within 2 minutes | Kept, and the polling stops | no data |
 | 401 or 403: the login has expired | Cleared | no data |
 | 429: rate limited | Kept, and the next poll waits 15 minutes | no data |
 | Another status that isn't 2xx, including a redirect | Kept | failed |
@@ -101,11 +103,13 @@ usage, while an expired login or an unusable answer clears them.
 | A body over 1,000,000 bytes, not JSON, or with no usable window | Cleared | failed |
 | No end within 145 seconds | Kept | failed |
 
-When you say no to the Keychain question, Bifrost doesn't ask again every five minutes. It reads
-nothing more until you turn Account usage off and on again or restart Bifrost, and opening the Usage
-HUD doesn't read either. The values it already has stay until they're 15 minutes old, and then the
-session values take over. `security` ends with 51 or 128 after a refusal (the low byte of
-`errSecAuthFailed` and of `errSecUserCanceled`), and with 44 when there's no Claude Code login.
+When you say no to the Keychain question or leave it unanswered, Bifrost doesn't ask again every
+five minutes. It reads nothing more until you turn Account usage off and on again or restart
+Bifrost, and opening the Usage HUD doesn't read either. After a no, the session values take over at
+once, even when the last account values are only minutes old (user decision, 2026-12-22). No answer
+isn't a no, as you may just be away, so then the account values stay until they're 15 minutes old.
+`security` ends with 51 or 128 after a refusal (the low byte of `errSecAuthFailed` and of
+`errSecUserCanceled`), and with 44 when there's no Claude Code login.
 
 Two of these need something from you, so a line under Account usage says so, in Settings > General
 and in the Setup dialog (`AccountPoller.problem`):

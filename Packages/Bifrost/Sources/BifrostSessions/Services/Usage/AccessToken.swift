@@ -32,8 +32,10 @@ package enum AccessToken {
         case noLogin
         // Another failed command, bad JSON, a missing field, or a token that has expired.
         case noToken
-        // The user refused the read, or nobody answered the question within the time limit.
-        case notAllowed
+        // The user refused the read.
+        case denied
+        // Nobody answered the question of macOS within the time limit.
+        case unanswered
     }
 
     // The read never throws and logs nothing, so no error text can hold the Keychain data.
@@ -47,8 +49,8 @@ package enum AccessToken {
             return answer(in: result.stdout, now: now())
         }
         switch result.end {
-        case .timedOut: return .notAllowed
-        case .exited(let code) where refusedCodes.contains(code): return .notAllowed
+        case .timedOut: return .unanswered
+        case .exited(let code) where refusedCodes.contains(code): return .denied
         case .exited(noItemCode): return .noLogin
         default: return .noToken
         }

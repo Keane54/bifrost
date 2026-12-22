@@ -31,13 +31,18 @@ private func answer(percent: Int) -> Data {
         """.utf8)
 }
 
-private func usage(percent: Int) -> AccountUsage {
+private func usage(percent: Int, after seconds: Int = 0) -> AccountUsage {
     AccountUsage(
-        fetchedAt: nowMs,
+        fetchedAt: nowMs + seconds * 1000,
         limits: RateLimits(
             fiveHour: RateWindow(usedPercent: Double(percent), resetsAt: utcMs(2026, 11, 7, 5))),
         extraUsage: false)
 }
+
+// What a session reported, for the choice between the two sources.
+private let sessionUsage = UsageSnapshot(
+    sessionId: "s", name: "api", updatedAt: nowMs,
+    limits: RateLimits(fiveHour: RateWindow(usedPercent: 12, resetsAt: utcMs(2026, 11, 7, 5))))
 
 private func ok(_ percent: Int) -> UsageResponse? {
     UsageResponse(status: 200, body: answer(percent: percent))
@@ -114,6 +119,12 @@ private final class PollerFixture {
     }
 
     var fetches: Int { fetcher.calls.count }
+
+    // The source that the HUD and the usage notification take now, next to a session's values.
+    var source: UsageSource? {
+        let time = nowMs + Int(clock.now.offset / .milliseconds(1))
+        return UsageSource.pick(sessionUsage, now: time, poller.value)
+    }
 
     // Start and wait for the end of the first poll.
     func start() async {
@@ -272,6 +283,42 @@ struct AccountPollerTests {
                 + "in to Claude Code.")
     }
 
+    // A no after an hour of good polls, for example when the access was taken away in Keychain
+    // Access and macOS asks again. The values of the last poll are 5 minutes old, but the HUD
+    // shows the session values at once.
+    @Test(arguments: [ExecEnd.exited(51), .exited(128)])
+    func aDenialAfterGoodPollsShowsTheSessionValuesAtOnce(end: ExecEnd) async {
+        let fixture = PollerFixture([ok(37)], timeRuns: true)
+        fixture.keychain.set(ExecResult(.exited(0), stdout: keychainText(validFor: 7200)))
+        await fixture.start()
+        for _ in 1...12 { await fixture.nextPoll(after: .seconds(300)) }
+        #expect(fixture.source == .account(usage(percent: 37, after: 3600)))
+        fixture.keychain.set(ExecResult(end))
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.value == nil)
+        #expect(fixture.source == .session(sessionUsage))
+        #expect(fixture.poller.problem == .notAllowed)
+        #expect(fixture.keychain.readCount == 14)
+        await fixture.clock.waitUntilNoSleepers()
+    }
+
+    // Nobody at the Mac isn't a no, so the values stay until they're too old, as after a failed
+    // request. The polls stop all the same.
+    @Test func aQuestionWithNoAnswerKeepsTheValuesUntilTheyAreTooOld() async {
+        let fixture = PollerFixture([ok(37)], timeRuns: true)
+        await fixture.start()
+        fixture.keychain.set(ExecResult(.timedOut))
+        await fixture.nextPoll(after: .seconds(300))
+        #expect(fixture.poller.problem == .notAllowed)
+        #expect(fixture.source == .account(usage(percent: 37)))
+        await fixture.clock.waitUntilNoSleepers()
+        fixture.clock.advance(by: .seconds(600))
+        #expect(fixture.source == .account(usage(percent: 37)))
+        fixture.clock.advance(by: .seconds(1))
+        #expect(fixture.source == .session(sessionUsage))
+        #expect(fixture.keychain.readCount == 2)
+    }
+
     // A refused Keychain read, or a question that nobody answered, ends the polling, so macOS
     // doesn't ask again every 5 minutes or when the HUD opens. A stop and a start read again.
     @Test(arguments: [ExecEnd.exited(51), .exited(128), .timedOut])
@@ -288,9 +335,8 @@ struct AccountPollerTests {
         }
         fixture.keychain.set(ExecResult(end))
         await fixture.nextPoll(after: .seconds(300))
-        #expect(fixture.poller.value == usage(percent: 37))
         #expect(fixture.poller.lastResult == .noData)
-        #expect(fixture.log.values == [.notAllowed])
+        #expect(fixture.log.values == [end == .timedOut ? .unanswered : .denied])
         #expect(fixture.poller.problem == .notAllowed)
         #expect(!changes.values.isEmpty)
         await fixture.clock.waitUntilNoSleepers()

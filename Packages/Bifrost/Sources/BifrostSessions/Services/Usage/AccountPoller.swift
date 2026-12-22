@@ -30,8 +30,8 @@ package final class AccountPoller {
     // Keychain read (AccessToken.timeout) and the request.
     nonisolated package static let deadline = Duration.seconds(145)
 
-    // The values of the last good answer. nil before it, and after a stop, an expired login or a
-    // bad answer.
+    // The values of the last good answer. nil before it, and after a stop, a refused Keychain read,
+    // an expired login or a bad answer.
     package private(set) var value: AccountUsage?
     // The result of the last poll. nil before the first poll and after a stop.
     package private(set) var lastResult: PollResult?
@@ -149,7 +149,7 @@ package final class AccountPoller {
         // A stop cancelled this poll, so it changes nothing.
         guard !Task.isCancelled else { return }
         apply(outcome ?? .problem(.pastDeadline))
-        if case .problem(.notAllowed) = outcome {
+        if problem == .notAllowed {
             phase = .notAllowed
         } else {
             phase = .waiting
@@ -181,7 +181,8 @@ package final class AccountPoller {
         case .token(let read): token = read
         case .noLogin: return .problem(.noLogin)
         case .noToken: return .problem(.noToken)
-        case .notAllowed: return .problem(.notAllowed)
+        case .denied: return .problem(.denied)
+        case .unanswered: return .problem(.unanswered)
         }
         // A stop or the deadline during the Keychain read: drop the token and send nothing.
         guard !Task.isCancelled else { return .problem(.pastDeadline) }

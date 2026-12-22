@@ -9,9 +9,11 @@ package enum AccountUsageEvent: Sendable, Hashable {
     case noLogin
     // The Keychain read gave no token: a failed read, an expired token or another shape.
     case noToken
-    // The user refused the Keychain read, or nobody answered the question of macOS. The poller
-    // reads nothing more until its next start.
-    case notAllowed
+    // The user refused the Keychain read. The poller reads nothing more until its next start.
+    case denied
+    // Nobody answered the question of macOS about the Keychain read. The poller stops as after a
+    // refusal, so the question doesn't keep coming back.
+    case unanswered
     // 401 or 403: the login has expired. Claude Code refreshes the token itself.
     case loginRefused(status: Int)
     // 429: the poller waits 15 minutes.
@@ -30,16 +32,18 @@ package enum AccountUsageEvent: Sendable, Hashable {
     // The result of the poll for the health log.
     package var result: PollResult {
         switch self {
-        case .noLogin, .noToken, .notAllowed, .loginRefused, .rateLimited: .noData
+        case .noLogin, .noToken, .denied, .unanswered, .loginRefused, .rateLimited: .noData
         case .badStatus, .fetchFailed, .readFailed, .badAnswer, .pastDeadline: .failed
         }
     }
 
-    // True when the poll clears the values. The other reasons keep the old values.
+    // True when the poll clears the values, so the session values show at once. The other reasons
+    // keep the old values. After a no to the Keychain question, Bifrost doesn't go on showing what
+    // it read before. No answer isn't a no.
     package var clearsValues: Bool {
         switch self {
-        case .loginRefused, .badAnswer: true
-        case .noLogin, .noToken, .notAllowed, .rateLimited, .badStatus, .fetchFailed,
+        case .denied, .loginRefused, .badAnswer: true
+        case .noLogin, .noToken, .unanswered, .rateLimited, .badStatus, .fetchFailed,
             .readFailed, .pastDeadline:
             false
         }
@@ -49,7 +53,7 @@ package enum AccountUsageEvent: Sendable, Hashable {
     package var problem: AccountUsageProblem? {
         switch self {
         case .noLogin: .noLogin
-        case .notAllowed: .notAllowed
+        case .denied, .unanswered: .notAllowed
         case .noToken, .loginRefused, .rateLimited, .badStatus, .fetchFailed, .readFailed,
             .badAnswer, .pastDeadline:
             nil
@@ -61,8 +65,11 @@ package enum AccountUsageEvent: Sendable, Hashable {
         switch self {
         case .noLogin: "Account usage: no Claude Code login, so no request."
         case .noToken: "Account usage: no token, so no request."
-        case .notAllowed:
-            "Account usage: macOS didn't allow the Keychain read. The next read is after a "
+        case .denied:
+            "Account usage: the Keychain read was refused. The next read is after a restart, or "
+                + "when the setting is turned on again."
+        case .unanswered:
+            "Account usage: nobody answered the Keychain question. The next read is after a "
                 + "restart, or when the setting is turned on again."
         case .loginRefused(let status):
             "Account usage: the login has expired (status \(status)). The next poll tries again."
@@ -94,7 +101,7 @@ package struct SystemAccountUsageLog: AccountUsageLog {
         // No login is a normal state, so it does not show in the default log.
         case .noLogin, .noToken:
             log.info("\(event.message, privacy: .public)")
-        case .notAllowed, .loginRefused, .rateLimited:
+        case .denied, .unanswered, .loginRefused, .rateLimited:
             log.notice("\(event.message, privacy: .public)")
         case .badStatus, .fetchFailed, .readFailed, .badAnswer, .pastDeadline:
             log.error("\(event.message, privacy: .public)")
