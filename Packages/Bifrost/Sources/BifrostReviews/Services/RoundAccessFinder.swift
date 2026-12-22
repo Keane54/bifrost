@@ -23,7 +23,7 @@ package struct RoundAccessFinder: Sendable {
         let (tools, copies) = closedTools(folders)
         return RoundAccess(
             folders: folders, secretVariables: SecretVariables.of(environment).keys.sorted(),
-            closedTools: tools, closedCopies: copies)
+            closedTools: tools, closedCopies: copies, closedFiles: nodeSettings(folders))
     }
 
     private func folders() -> [String] {
@@ -34,27 +34,67 @@ package struct RoundAccessFinder: Sendable {
 
     // mise's shims read its settings to pick a version, and without them they quietly start
     // another npm from the PATH. The settings can also set variables, and those often hold tokens,
-    // so a folder with any of that stays closed.
+    // so a place with any of that stays closed. Only the settings files open, and never the folder
+    // itself, as mise's own key and its GitHub tokens are in it too.
     private func miseSettings() -> [String] {
         misePlaces.filter { place in
-            let files = [place, place + "/conf.d"].flatMap { folder in
-                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-                return names.filter { $0.hasSuffix(".toml") }.map { folder + "/" + $0 }
-            }
-            return (place.hasSuffix(".toml") ? [place] : files).allSatisfy { file in
+            place.files.allSatisfy { file in
                 guard let data = FileManager.default.contents(atPath: file) else { return false }
                 return !MiseSettings.holdVariables(String(decoding: data, as: UTF8.self))
             }
-        }
+        }.flatMap(\.opens)
+    }
+
+    private struct MisePlace {
+        // The folder to name to the user, or the file when it's alone.
+        var path: String
+        var files: [String]
+        // What a round opens: the files, with conf.d as a folder, as mise lists it.
+        var opens: [String]
     }
 
     // Where mise keeps the settings of the user: its folder, and a file in the home, which it finds
-    // on the way up from the worktree.
-    private var misePlaces: [String] {
-        let places =
-            ToolFolder.miseSettings.paths(home: home, environment: environment)
-            + ["mise.toml", ".mise.toml"].map { home + "/" + $0 }
-        return places.filter { FileManager.default.fileExists(atPath: $0) }
+    // on the way up from the worktree. MISE_GLOBAL_CONFIG_FILE replaces the folder with one file.
+    private var misePlaces: [MisePlace] {
+        let alone = ["mise.toml", ".mise.toml"].map { home + "/" + $0 }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .map { MisePlace(path: $0, files: [$0], opens: [$0]) }
+        if let file = environment["MISE_GLOBAL_CONFIG_FILE"].flatMap({
+            FolderRule.path($0, home: home)
+        }) {
+            return [MisePlace(path: file, files: [file], opens: [file])] + alone
+        }
+        let folders = ToolFolder.miseSettings.paths(home: home, environment: environment)
+        let inFolders = folders.compactMap { folder -> MisePlace? in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            let own = names.filter { $0.hasSuffix(".toml") && $0 != "github_tokens.toml" }
+                .map { folder + "/" + $0 }
+            let more = folder + "/conf.d"
+            let below = (try? FileManager.default.subpathsOfDirectory(atPath: more)) ?? []
+            let files = own + below.filter { $0.hasSuffix(".toml") }.map { more + "/" + $0 }
+            guard !files.isEmpty else { return nil }
+            return MisePlace(path: folder, files: files, opens: own + [more])
+        }
+        return inFolders + alone
+    }
+
+    // The settings of npm next to each version of Node in the opened folders, by where the version
+    // managers put them. "npm login" can keep a token there when it's told to.
+    private func nodeSettings(_ folders: [String]) -> [String] {
+        let versions = [
+            "node", "installs/nodejs", "versions/node", "node-versions", "tools/image/node",
+        ]
+        let found = folders.flatMap { folder in
+            versions.map { folder + "/" + $0 }.flatMap { place -> [String] in
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: place)) ?? []
+                return names.flatMap { name in
+                    ["etc/npmrc", "installation/etc/npmrc"].map { place + "/" + name + "/" + $0 }
+                }
+            }
+        }
+        return Set(found.filter { FileManager.default.fileExists(atPath: $0) }.flatMap { file in
+            [file, RealPath.of(file) ?? file]
+        }).sorted()
     }
 
     // The tools whose first copy on the PATH, the one the user's own shell starts, is closed to
@@ -63,7 +103,9 @@ package struct RoundAccessFinder: Sendable {
     private func closedTools(_ folders: [String]) -> ([ClosedTool], [String]) {
         let places = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
             .filter { $0.hasPrefix("/") }
-        let closedMise = misePlaces.first { !folders.contains($0) }
+        let closedMise = misePlaces.first { place in
+            place.files.contains { isClosed($0, folders) }
+        }?.path
         var tools: [ClosedTool] = []
         var copies: Set<String> = []
         for name in ToolNames.all {

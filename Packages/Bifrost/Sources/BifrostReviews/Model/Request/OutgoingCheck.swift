@@ -9,7 +9,7 @@ import Foundation
 
 package struct OutgoingCheck: Sendable {
     // What a text may hold. Its words never repeat the text itself.
-    package enum Hit: Sendable, Equatable {
+    package enum Hit: String, Sendable, Equatable {
         case token
         case variable
         case homePath

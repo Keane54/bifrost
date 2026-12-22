@@ -116,8 +116,8 @@ instead of `input-`. Read this file before you run a check. It has these fields:
 - `network`: always `none`. Do not run a command that needs a host, also not a package registry.
 - `closedTools`: the tools that you cannot run in this round, each with its `name` and its `folder`.
   Do not run one, and do not look for another copy or another version of it.
-- `refusedBefore`: the places that the sandbox refused in the last round. Do not run a check that
-  needs one of them.
+- `refusedBefore`: the places that the sandbox refused in earlier rounds, and that are still closed.
+  Do not run a check that needs one of them. Put the check in `couldNotRun` with that place.
 
 These rules apply to every command:
 
@@ -132,6 +132,9 @@ These rules apply to every command:
   checks as checks that could not run.
 - Give each check that could not run in `couldNotRun` of the result file. Give the full path that
   the error names.
+- Run each check as a command of its own. Put no pipe, no `;` and no `||` after it. Bifrost reads the
+  exit code of each command, and it tells the user that a fix was tested only when that code shows
+  it. A change to a file after the last check makes the checks count as not run.
 - Never write in a reply, a reason or a commit message that a check passed when it could not run.
 - Never ask a person to open a folder or to change a setting of Bifrost, not in a reply, a question
   or a commit message. Bifrost tells the user which folder was closed, and the user decides.

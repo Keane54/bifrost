@@ -125,8 +125,8 @@ package final class PRSessions {
     // The folders that the user added in Settings for rounds to read (ReviewsConfig.folders).
     package var addedFolders: [String] = []
 
-    // The places that the last round of the PR was refused, for the next one.
-    func refusedBefore(_ pr: PRKey) -> [String] {
+    // The places that the earlier rounds of the PR were refused, for the next one.
+    func refusedBefore(_ pr: PRKey) -> [RefusedPlace] {
         store.state.prs[pr]?.checksNote?.refused ?? []
     }
 

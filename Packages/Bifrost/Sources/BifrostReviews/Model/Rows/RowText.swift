@@ -406,8 +406,8 @@ package enum RowText {
         "\(Self.count(count, "unused fix", "unused fixes"))"
     }
 
-    static func checksNote(_ note: ChecksNote) -> RowLabel {
-        RowLabel(text: ChecksTexts.label, tone: .amber, tip: note.tip)
+    static func checksNote(_ note: ChecksNote) -> RowLabel? {
+        note.tip.map { RowLabel(text: ChecksTexts.label, tone: .amber, tip: $0) }
     }
 
     // "1 comment", "2 comments".

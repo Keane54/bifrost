@@ -349,6 +349,7 @@ struct ProposalCardsTests {
         #expect(card.after == "Apply pushes this fix.")
         #expect(card.actions == [.apply, .askForChanges, .handleMyself])
         #expect(card.fold == ProposalTexts.changeFold && card.phase == .ready)
+        #expect(card.notes.isEmpty)
         #expect(
             ProposalCards.showing(card, patch: .missing, shows: true).phase
                 == .outOfDate(ProposalTexts.ciOutOfDate))
@@ -364,6 +365,44 @@ struct ProposalCardsTests {
             try ReviewData.node("PRRT_1"), question, board: Self.board, lacksWorkflowScope: false)
         #expect(comment.after == ProposalTexts.afterChange && !comment.isCI)
         #expect(comment.phase == .outOfDate(ProposalTexts.outOfDate))
+    }
+
+    // The card says whether its change was tested, and why Apply all leaves it out. The line says
+    // what it may hold when that's why it waits, so the note doesn't say it again. Both are stored
+    // with the question.
+    @Test func aCardSaysIfItWasTestedAndLeftOut() throws {
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit", paths: ["src/limit.ts"],
+            stat: DiffStat(files: 1, added: 5, removed: 2))
+        func notes(_ why: CIHoldReason, _ checks: ChecksProof?, _ hit: OutgoingCheck.Hit?) throws
+            -> [String]
+        {
+            var question = CIHold.question(held, why: why, summary: "A test.", at: Rows.at(-5))
+            question.checks = checks
+            question.mayHold = hit
+            var dropped = DroppedFields()
+            let read = try #require(Question(stored: question.stored, dropped: &dropped))
+            #expect(read == question)
+            return ProposalCards.card(
+                CIHold.item, read, board: Self.board, lacksWorkflowScope: false
+            ).notes
+        }
+        let texts: [(ChecksProof, String)] = [
+            (.passed, "Tested - the checks that ran passed."),
+            (.failed, "Tested - a check failed."),
+            (.couldNotRun, "Not fully tested - some checks couldn't run."),
+            (.notTried, "Not tested - no checks ran."),
+            (.unclear, "Bifrost couldn't confirm if this was tested."),
+        ]
+        for (checks, text) in texts {
+            #expect(try notes(.changesBehaviour, checks, nil) == [text])
+        }
+        #expect(try notes(.mayHold(.token), nil, .token) == ["Apply all leaves it out."])
+        #expect(
+            try notes(.changesBehaviour, nil, .token) == [
+                "Check this before it's posted, as it may contain a token. Apply all leaves it out."
+            ])
     }
 
     // The intro counts a held CI fix the way Apply all does, as one more card that needs the

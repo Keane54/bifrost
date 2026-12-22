@@ -8,10 +8,11 @@ import Foundation
 
 // A place in the home that a command couldn't use.
 package struct RefusedPlace: Sendable, Hashable {
-    package enum Kind: Sendable, Hashable {
+    package enum Kind: String, Sendable, Hashable {
         // Closed to reading. The user can open it.
         case closed
-        // A cache, or a folder that's open for reading only: opening it wouldn't help.
+        // A cache, a place where a tool keeps its state, or a folder that's open for reading only:
+        // opening it wouldn't help. mise tries to write its state each time it starts.
         case written
         // It holds logins, so it stays closed whatever the user adds.
         case secret
@@ -50,7 +51,7 @@ package struct RefusedPlace: Sendable, Hashable {
         let steps = parts.indices.map { home + "/" + parts[...$0].joined(separator: "/") }
         let narrow = steps.filter { FolderRule.refusal($0, home: home) == nil }
         guard let first = narrow.first, let last = narrow.last else { return nil }
-        if inside("Library/Caches") || inside(".cache") {
+        if inside("Library/Caches") || inside(".cache") || inside(".local/state") {
             self.init(first, .written)
         } else if parts[0].hasPrefix(".") || inside("Library") {
             self.init(first, .closed)
@@ -58,6 +59,22 @@ package struct RefusedPlace: Sendable, Hashable {
             self.init(narrow.count > 1 ? narrow[narrow.count - 2] : last, .closed)
         }
     }
+}
+
+extension RefusedPlace: StoredValue {
+    // True while a round still can't use the place: the user can have opened a closed one.
+    package func isStillClosed(_ access: RoundAccess) -> Bool {
+        kind != .closed || !access.folders.contains { FolderRule.isInside(path, $0) }
+    }
+
+    package init?(stored value: JSONValue, dropped: inout DroppedFields) {
+        guard let path = value.object?["path"]?.string, path.hasPrefix("/"),
+            let kind = value.object?["kind"]?.string.flatMap(Kind.init(rawValue:))
+        else { return nil }
+        self.init(path, kind)
+    }
+
+    package var stored: JSONValue { ["path": .string(path), "kind": .string(kind.rawValue)] }
 }
 
 package struct RoundRecord: Sendable, Equatable {
@@ -68,13 +85,18 @@ package struct RoundRecord: Sendable, Equatable {
     // The closed tools of which another copy seems to have run: a script runner named one before it
     // started, and nothing refused it.
     package var others: Set<String> = []
+    // How the checks went that ran since the last change of a file: passed, failed, notTried when
+    // none ran, or unclear.
+    package var checks: ChecksProof = .notTried
 
     package init(
-        places: [RefusedPlace] = [], tools: Set<String> = [], others: Set<String> = []
+        places: [RefusedPlace] = [], tools: Set<String> = [], others: Set<String> = [],
+        checks: ChecksProof = .notTried
     ) {
         self.places = places
         self.tools = tools
         self.others = others
+        self.checks = checks
     }
 
     private static let refusals = ["not permitted", "eperm", "authorization denied"]
@@ -98,16 +120,21 @@ package struct RoundRecord: Sendable, Equatable {
         guard let start = lines.firstIndex(where: { $0.contains(marker) }) else { return nil }
         let names = Set(access.closedTools.map(\.name))
         let decoder = JSONDecoder()
-        for line in lines[start...] where line.contains("tool_result") {
-            guard let value = try? decoder.decode(JSONValue.self, from: Data(line.utf8)),
-                value.object?["type"]?.string == "user"
-            else { continue }
+        var runs = CheckRuns(ownFiles: String(marker.dropFirst("input".count)))
+        for line in lines[start...]
+        where line.contains("tool_result") || line.contains("tool_use") {
+            guard let value = try? decoder.decode(JSONValue.self, from: Data(line.utf8)) else {
+                continue
+            }
+            runs.add(value)
+            guard value.object?["type"]?.string == "user" else { continue }
             for output in Self.outputs(value) {
                 for line in output.split(whereSeparator: \.isNewline) {
                     add(line, names: names, access: access, home: home, exists: exists)
                 }
             }
         }
+        checks = runs.proof
     }
 
     // The texts of the results of the tools in one line of the record.
@@ -117,9 +144,13 @@ package struct RoundRecord: Sendable, Equatable {
             guard let block = block.object, block["type"]?.string == "tool_result" else {
                 return []
             }
-            if let text = block["content"]?.string { return [text] }
-            return block["content"]?.array?.compactMap { $0.object?["text"]?.string } ?? []
+            return texts(block)
         }
+    }
+
+    fileprivate static func texts(_ block: [String: JSONValue]) -> [String] {
+        if let text = block["content"]?.string { return [text] }
+        return block["content"]?.array?.compactMap { $0.object?["text"]?.string } ?? []
     }
 
     private mutating func add(
@@ -175,5 +206,77 @@ package struct RoundRecord: Sendable, Equatable {
             rest = tail[end...]
         }
         return found
+    }
+}
+
+// The checks of one turn, from the commands in the record and how each one ended. A change of a
+// file starts it again, as a check from before says nothing of the final files.
+private struct CheckRuns {
+    // The end of the names of the round's own files, whose writes don't count.
+    let ownFiles: String
+    // The Bash commands with no result yet, by their ID.
+    private var waiting: [String: CheckCommand] = [:]
+    private var texts: [String: String] = [:]
+    // How the last run of each command ended.
+    private var ended: [String: ChecksProof] = [:]
+
+    init(ownFiles: String) { self.ownFiles = ownFiles }
+
+    var proof: ChecksProof {
+        let all = Set(ended.values)
+        if all.isEmpty { return .notTried }
+        return all.count == 1 ? all.first ?? .unclear : .unclear
+    }
+
+    mutating func add(_ line: JSONValue) {
+        for block in line.object?["message"]?.object?["content"]?.array ?? [] {
+            guard let block = block.object else { continue }
+            switch block["type"]?.string {
+            case "tool_use": start(block)
+            case "tool_result": end(block)
+            default: break
+            }
+        }
+    }
+
+    private mutating func start(_ block: [String: JSONValue]) {
+        let input = block["input"]?.object ?? [:]
+        switch block["name"]?.string {
+        case "Bash":
+            guard let id = block["id"]?.string, let text = input["command"]?.string else { return }
+            let command = CheckCommand(text)
+            guard command.isCheck else { return }
+            waiting[id] = command
+            texts[id] = text
+            // Until its result comes, such as when it goes on in the background.
+            ended[text] = .unclear
+        case "Edit", "Write", "MultiEdit", "NotebookEdit":
+            let path = (input["file_path"] ?? input["notebook_path"])?.string ?? ""
+            if !path.hasSuffix(ownFiles) { ended = [:] }
+        default: break
+        }
+    }
+
+    private mutating func end(_ block: [String: JSONValue]) {
+        guard let id = block["tool_use_id"]?.string, let command = waiting.removeValue(forKey: id),
+            let text = texts.removeValue(forKey: id), ended[text] != nil
+        else { return }
+        let output = RoundRecord.texts(block).joined(separator: "\n")
+        if block["is_error"] == true {
+            // The result of a command that ran and failed starts with its exit code. Without one it
+            // never started, for example since the settings refuse it.
+            if !output.hasPrefix("Exit code") {
+                ended[text] = nil
+            } else if command.showsFailure, !output.contains("timed out") {
+                ended[text] = .failed
+            }
+        } else if command.showsPass, !Self.isInBackground(output) {
+            ended[text] = .passed
+        }
+    }
+
+    private static func isInBackground(_ output: String) -> Bool {
+        output.contains("running in background with ID")
+            || output.contains("moved to the background")
     }
 }

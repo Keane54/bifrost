@@ -403,9 +403,11 @@ final class RequestRound {
             return (held, await self.repos.putBack(self.pr, paths: putBack, to: input.headSHA))
         }.value
         if !left.isEmpty { parts.writes.event(ProposalTexts.putBackFailedEvent(pr, left)) }
+        let found = await heldHits(held, check)
         // With no fix to commit, the other files of the session go now.
         if outcome.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
-        let saved = try await accept(outcome, full: full, held: held)
+        let saved = try await accept(
+            outcome, full: full, held: held, found: found, checks: ended.checks)
         let final = try await send(saved.outbox)
         await succeed()
         if let failure = saved.unkept { await failHeld(failure) }
@@ -492,6 +494,22 @@ final class RequestRound {
         return check.hit(patch: patch)
     }
 
+    // What the outgoing check finds in each held change, by its owner. The user sees a held change
+    // anyway, so a hit only keeps it out of Apply all. A card whose patch Bifrost can't read has no
+    // Apply, so that isn't a hit.
+    private func heldHits(
+        _ held: [NodeID: Result<HeldChange, HeldFailure>], _ check: OutgoingCheck
+    ) async -> [NodeID: OutgoingCheck.Hit] {
+        var found: [NodeID: OutgoingCheck.Hit] = [:]
+        for (owner, result) in held {
+            guard case .success(let change) = result else { continue }
+            let patch = try? await repos.diff(
+                pr.repo, from: change.base, to: change.commit, paths: change.paths)
+            found[owner] = check.hit(change.message) ?? patch.flatMap { check.hit(patch: $0) }
+        }
+        return found
+    }
+
     // Step 8, first part: a held commit of each change of the outcome on the round's head, by the
     // item that owns it. A change with a file that someone edited after the turn isn't all the
     // session's, so Bifrost doesn't keep it, and when git can't list those edits it keeps none.
@@ -552,7 +570,8 @@ final class RequestRound {
     // round starts on them by itself. A save that fails sends no write: the outbox goes, and its
     // items wait in held.
     private func accept(
-        _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>]
+        _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>],
+        found: [NodeID: OutgoingCheck.Hit], checks: ChecksProof?
     ) async throws(Stop) -> Accepted {
         let (pr, time, signed, order) = (pr, parts.now(), signed, chosen)
         let keys = TicketKeys.of(title: full.title, branch: full.headRef, body: full.body)
@@ -607,6 +626,9 @@ final class RequestRound {
                         plan.summary, ask: ProposalRules.ask(for: plan, held: change, keys: keys),
                         line: plan.line, item: item.id, full: full, at: time, seenUntil: until)
                     prState.questions[item.id]?.sentFrom = sentFrom
+                    prState.questions[item.id]?.mayHold =
+                        plan.mayHold ?? change.flatMap { found[$0.owner] }
+                    if change != nil { prState.questions[item.id]?.checks = checks }
                     added += 1
                 case .fixed, .noFix:
                     break

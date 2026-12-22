@@ -26,15 +26,19 @@ package struct ChecksClaim: Sendable, Equatable {
 
     package var state: ChecksState?
     package var missed: [Missed]
+    // True when the round has a fix to commit.
+    package var hasFix: Bool
 
-    package init(state: ChecksState?, missed: [Missed] = []) {
+    package init(state: ChecksState?, missed: [Missed] = [], hasFix: Bool = false) {
         self.state = state
         self.missed = missed
+        self.hasFix = hasFix
     }
 
     package init(_ data: Data) {
         let fields = (try? JSONDecoder().decode(JSONValue.self, from: data))?.object ?? [:]
         state = fields["checks"]?.string.flatMap(ChecksState.init(rawValue:))
+        hasFix = fields["commit"]?.object != nil
         missed = (fields[Self.field]?.array ?? []).prefix(Self.maxMissed).compactMap { value in
             guard let check = value.object?["check"]?.string?.trimmed(), !check.isEmpty,
                 check.utf16.count <= Self.maxCheck,
@@ -47,34 +51,40 @@ package struct ChecksClaim: Sendable, Equatable {
 }
 
 package struct ChecksNote: Sendable, Equatable, StoredValue {
-    // The tip of the row's note.
-    package var tip: String
-    // The places that were refused, as the user knows them ("~/.foo"). The next round of the PR
-    // hears of them, so it doesn't try again.
-    package var refused: [String]
+    // The tip of the row's note, or nil when the row says nothing and only refused is kept.
+    package var tip: String?
+    // The places that this round or an earlier one was refused and that are still closed. Each
+    // later round of the PR hears of them, so it doesn't try again.
+    package var refused: [RefusedPlace]
 
     // The most lines of the tip before the rest is counted.
     package static let maxLines = 4
     package static let maxTip = 2_000
+    package static let maxRefused = 20
 
-    package init(tip: String, refused: [String]) {
+    package init(tip: String?, refused: [RefusedPlace]) {
         self.tip = tip
         self.refused = refused
     }
 
     // The note of a turn, or nil when every check ran as far as Bifrost can tell. record is nil
-    // when Bifrost couldn't read what happened. Then no folder is named, since only the session
-    // says so.
-    package init?(_ claim: ChecksClaim, record: RoundRecord?, access: RoundAccess, home: String) {
+    // when Bifrost couldn't read what happened. before: the places that earlier rounds were
+    // refused. The session leaves a check alone that needs one of those, so they name the folder of
+    // a check it lists, but they don't make a result doubtful: this time nothing was refused.
+    package init?(
+        _ claim: ChecksClaim, record: RoundRecord?, access: RoundAccess, home: String,
+        before: [RefusedPlace] = []
+    ) {
         let places = record?.places ?? []
+        let still = before.filter { $0.isStillClosed(access) }
+        let known = places + still
         var told: Set<RefusedPlace> = []
         var tools: Set<String> = []
         var lines: [String] = []
         for missed in claim.missed {
             let words = missed.check.split { !($0.isLetter || $0.isNumber || $0 == "-") }
-            let place = missed.path
-                .flatMap { RefusedPlace(refused: $0, access: access, home: home) }
-                .flatMap { places.contains($0) ? $0 : nil }
+            let place = missed.path.flatMap { FolderRule.path($0, home: home) }
+                .flatMap { path in known.first { FolderRule.isInside(path, $0.path) } }
             let tool = access.closedTools.first { words.contains(Substring($0.name)) }
             if let tool, place == nil {
                 tools.insert(tool.name)
@@ -95,13 +105,24 @@ package struct ChecksNote: Sendable, Equatable, StoredValue {
         }
         // A login file or a cache that a tool looks for in passing stops nothing by itself, so
         // only a closed folder makes a result doubtful.
-        let left = places.filter { $0.kind == .closed && !told.contains($0) }
+        let left = claim.unsaid(places, home: home)
         if !left.isEmpty, let line = ChecksTexts.doubt(claim.state, left, home: home) {
             lines.append(line)
             told.formUnion(left)
         }
         if lines.isEmpty, claim.state == .blocked { lines.append(ChecksTexts.some) }
-        guard !lines.isEmpty else { return nil }
+        if lines.isEmpty, claim.hasFix {
+            let proof = ChecksProof(claim, record: record, refused: false)
+            if proof == .notTried { lines.append(ChecksTexts.notTried) }
+            if proof == .failed, claim.state == .passed { lines.append(ChecksTexts.failed) }
+        }
+        let new = told.sorted { $0.path < $1.path }
+        let refused = (new + still.filter { !told.contains($0) }).prefix(Self.maxRefused)
+        guard !lines.isEmpty else {
+            if refused.isEmpty { return nil }
+            self.init(tip: nil, refused: Array(refused))
+            return
+        }
         if lines.count > Self.maxLines {
             let more = lines.count - Self.maxLines
             lines = lines.prefix(Self.maxLines) + [ChecksTexts.more(more)]
@@ -111,24 +132,50 @@ package struct ChecksNote: Sendable, Equatable, StoredValue {
         }
         self.init(
             tip: lines.joined(separator: " ").cut(utf16: Self.maxTip),
-            refused: told.map { FolderRule.shown($0.path, home: home) }.sorted())
+            refused: Array(refused))
     }
 
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
-        guard let fields = value.object, let tip = fields["tip"]?.string, !tip.isEmpty,
-            tip.utf16.count <= Self.maxTip
-        else { return nil }
-        self.init(tip: tip, refused: fields["refused"]?.array?.compactMap(\.string) ?? [])
+        guard let fields = value.object else { return nil }
+        let tip = fields["tip"]?.string
+        let refused = (fields["refused"]?.array ?? []).prefix(Self.maxRefused).compactMap {
+            RefusedPlace(stored: $0, dropped: &dropped)
+        }
+        if let tip, tip.isEmpty || tip.utf16.count > Self.maxTip { return nil }
+        if tip == nil, refused.isEmpty { return nil }
+        self.init(tip: tip, refused: refused)
     }
 
     package var stored: JSONValue {
-        ["tip": .string(tip), "refused": .array(refused.map(JSONValue.string))]
+        var fields: [String: JSONValue] = ["refused": .array(refused.map(\.stored))]
+        if let tip { fields["tip"] = .string(tip) }
+        return .object(fields)
+    }
+}
+
+extension ChecksClaim {
+    // The closed folders that the record shows and that no check in the list names.
+    func unsaid(_ places: [RefusedPlace], home: String) -> [RefusedPlace] {
+        let said = missed.compactMap { $0.path.flatMap { FolderRule.path($0, home: home) } }
+        return places.filter { place in
+            place.kind == .closed && !said.contains { FolderRule.isInside($0, place.path) }
+        }
+    }
+
+    // Whether the fix was tested, by the record first.
+    package func proof(_ record: RoundRecord?, access: RoundAccess, home: String) -> ChecksProof {
+        let closed = Set(access.closedTools.map(\.name))
+        let tools = record.map { !$0.tools.union($0.others).isDisjoint(with: closed) } ?? false
+        let refused = tools || !unsaid(record?.places ?? [], home: home).isEmpty
+        return ChecksProof(self, record: record, refused: refused)
     }
 }
 
 package enum ChecksTexts {
     package static let label = "Checks incomplete"
     static let some = "Some checks couldn't run."
+    static let notTried = "No checks ran on this fix."
+    static let failed = "A check failed on this fix, although the round said that they passed."
     static let settings = "You can open a folder in Settings > Reviews."
 
     static func missed(_ check: String, place: RefusedPlace?, home: String) -> String {

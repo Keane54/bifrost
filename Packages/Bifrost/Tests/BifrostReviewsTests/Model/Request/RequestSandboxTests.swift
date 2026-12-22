@@ -111,11 +111,12 @@ struct RequestSandboxTests {
     @Test func theOtherCopiesOfAClosedToolAreClosed() throws {
         let access = RoundAccess(
             closedTools: [ClosedTool(name: "npm", folder: "/Users/me/tools")],
-            closedCopies: ["/opt/homebrew/bin/npm"])
+            closedCopies: ["/opt/homebrew/bin/npm"], closedFiles: ["/Users/me/.nvm/a/etc/npmrc"])
         let text = try #require(RequestSandbox.settings(Self.paths, access: access))
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
         let files = value.object?["sandbox"]?.object?["filesystem"]?.object
         #expect(files?["denyRead"]?.array?.contains("/opt/homebrew/bin/npm") == true)
+        #expect(files?["denyRead"]?.array?.contains("/Users/me/.nvm/a/etc/npmrc") == true)
         let deny = value.object?["permissions"]?.object?["deny"]?.array
         #expect(deny?.contains("Bash(npm:*)") == true)
     }
@@ -169,6 +170,13 @@ struct RequestSandboxTests {
                     ".cargo/credentials.toml", ".cargo/credentials", ".m2/settings.xml",
                     ".gradle/gradle.properties", ".composer/auth.json", ".bundle/config",
                     ".pypirc", ".yarnrc.yml", ".pub-cache/credentials.json",
+                    "Library/Application Support/gh",
+                    "Library/Application Support/dart/pub-credentials.json",
+                    ".local/share/uv/credentials", ".local/share/gem/credentials",
+                    ".config/mise/age.txt", ".config/mise/github_tokens.toml",
+                    ".m2/settings-security.xml", ".config/composer/auth.json",
+                    ".nuget/NuGet/NuGet.Config", "miniconda3/.condarc", "miniforge3/.condarc",
+                    "anaconda3/.condarc",
                 ])
     }
 }

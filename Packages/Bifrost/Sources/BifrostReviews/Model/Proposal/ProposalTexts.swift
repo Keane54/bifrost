@@ -343,6 +343,24 @@ package enum ProposalTexts {
         "Check this before it's posted, as it may contain \(hit.words)."
     }
 
+    // Why Apply all leaves a card out. The card's line says already what it may hold when that's
+    // the reason it waits.
+    static func leftOut(_ hit: OutgoingCheck.Hit, line: String?) -> String {
+        let said = line?.contains("may contain \(hit.words)") == true
+        return (said ? "" : checkFirst(hit) + " ") + "Apply all leaves it out."
+    }
+
+    // Whether the change of a card was tested in its round.
+    static func tested(_ checks: ChecksProof) -> String {
+        switch checks {
+        case .passed: "Tested - the checks that ran passed."
+        case .failed: "Tested - a check failed."
+        case .couldNotRun: "Not fully tested - some checks couldn't run."
+        case .notTried: "Not tested - no checks ran."
+        case .unclear: "Bifrost couldn't confirm if this was tested."
+        }
+    }
+
     private static func ciWhy(_ why: CIHoldReason) -> String {
         switch why {
         case .notTestsOnly(let first, let others):

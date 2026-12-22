@@ -67,6 +67,9 @@ struct RoundRecordTests {
     @Test func aPlaceThatCannotBeOpened() {
         let cache = "open /Users/me/Library/Caches/go-build/1e/a-d: operation not permitted"
         #expect(Self.read(cache)?.places.first?.kind == .written)
+        // mise says this at each start.
+        let state = "failed to ln -sf /Users/me/.local/state/mise/a: Operation not permitted"
+        #expect(Self.read(state)?.places == [RefusedPlace("/Users/me/.local/state", .written)])
         #expect(
             Self.read("touch: /Users/me/.nvm/x: Operation not permitted")?.places
                 == [RefusedPlace("/Users/me/.nvm", .written)])

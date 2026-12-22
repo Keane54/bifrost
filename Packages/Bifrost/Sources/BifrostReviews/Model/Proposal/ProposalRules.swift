@@ -71,13 +71,15 @@ package enum ProposalRules {
     // unanswered proposal that isn't out of date and is ready as it is. That's a held change, once
     // for each commit since one Apply covers every item that shares it and never one the user sent
     // back (sentBack), a held reply, and a ticket edit whose texts Bifrost has and whose field the
-    // board can edit now. Choices and plain questions wait for the user.
+    // board can edit now. Choices and plain questions wait for the user, and so does a proposal
+    // that may hold something private (Question.mayHold), which needs its own Apply.
     package static func applicable(_ prState: PRState, canEdit: (TicketField) -> Bool)
         -> [NodeID]
     {
         var commits: Set<CommitID> = []
         return open(prState).compactMap { id, question -> NodeID? in
-            switch question.ask {
+            guard question.mayHold == nil else { return nil }
+            return switch question.ask {
             case .change(let change):
                 !sentBack(change.commit, in: prState) && commits.insert(change.commit).inserted
                     ? id : nil

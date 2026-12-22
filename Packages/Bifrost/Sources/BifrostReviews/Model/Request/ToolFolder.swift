@@ -31,9 +31,11 @@ package struct ToolFolder: Sendable, Equatable {
     }
 
     // mise's own settings. Its shims pick a version from them, so they're opened only when they
-    // hold no variables (RoundAccessFinder).
+    // hold no variables, and never the whole folder, as mise keeps a key and tokens in it too
+    // (RoundAccessFinder).
     package static let miseSettings = ToolFolder(".config/mise", "MISE_CONFIG_DIR")
-    package static let miseData = ToolFolder(".local/share/mise", "MISE_DATA_DIR")
+    package static let miseData = ToolFolder(
+        ".local/share/mise", "MISE_DATA_DIR", parts: ["installs", "shims", "plugins"])
 
     package static let all: [ToolFolder] = [
         // Version managers.
@@ -67,15 +69,22 @@ package struct ToolFolder: Sendable, Equatable {
         ToolFolder(".m2", parts: ["repository", "wrapper"]),
         // Python, Ruby, PHP, .NET and Dart.
         ToolFolder(".local/bin"),
-        ToolFolder(".local/share/uv"), ToolFolder(".local/share/pipx"), ToolFolder(".local/pipx"),
+        ToolFolder(".local/share/uv", parts: ["python", "tools"]),
+        ToolFolder(".local/share/pipx", parts: ["venvs", "shared", "py"]),
+        ToolFolder(".local/pipx", parts: ["venvs", "shared", "py"]),
         ToolFolder("Library/Python"),
         ToolFolder("Library/Caches/pypoetry", parts: ["virtualenvs"]),
         ToolFolder("miniconda3"), ToolFolder("miniforge3"), ToolFolder("anaconda3"),
-        ToolFolder(".gem"), ToolFolder(".local/share/gem"),
+        ToolFolder(".gem", parts: ["ruby"]), ToolFolder(".local/share/gem", parts: ["ruby"]),
         ToolFolder(".cocoapods", parts: ["repos"]), ToolFolder("Library/Caches/CocoaPods"),
         ToolFolder(".composer", "COMPOSER_HOME", parts: ["vendor"]),
         ToolFolder("Library/Caches/composer"),
-        ToolFolder(".dotnet"), ToolFolder(".nuget", parts: ["packages"]),
+        ToolFolder(
+            ".dotnet",
+            parts: [
+                "dotnet", "host", "packs", "sdk", "sdk-manifests", "shared", "templates", "tools",
+            ]),
+        ToolFolder(".nuget", parts: ["packages"]),
         ToolFolder(".pub-cache", "PUB_CACHE", parts: ["bin", "hosted"]),
     ]
 }

@@ -35,21 +35,25 @@ package struct RoundAccess: Sendable, Equatable {
     package var closedTools: [ClosedTool]
     // The other copies of the closed tools, for the sandbox to close.
     package var closedCopies: [String]
+    // Files with logins inside the opened folders, for the sandbox to close: npm's settings that go
+    // with one version of Node.
+    package var closedFiles: [String]
 
     package init(
         folders: [String] = [], secretVariables: [String] = [], closedTools: [ClosedTool] = [],
-        closedCopies: [String] = []
+        closedCopies: [String] = [], closedFiles: [String] = []
     ) {
         self.folders = folders
         self.secretVariables = secretVariables
         self.closedTools = closedTools
         self.closedCopies = closedCopies
+        self.closedFiles = closedFiles
     }
 
     // The file that tells the session what it can't use, so it doesn't try (docs/behaviour/
-    // reviews.md, "Checks that couldn't run"). refusedBefore: the places of the last round's note.
-    package func file(refusedBefore: [String], home: String) -> Data? {
-        let open = Set(folders.map { FolderRule.shown($0, home: home) })
+    // reviews.md, "Checks that couldn't run"). refusedBefore: the places that earlier rounds of the
+    // PR were refused.
+    package func file(refusedBefore: [RefusedPlace], home: String) -> Data? {
         let value: JSONValue = [
             "network": "none",
             "closedTools": .array(
@@ -60,7 +64,8 @@ package struct RoundAccess: Sendable, Equatable {
                     ]
                 }),
             "refusedBefore": .array(
-                refusedBefore.filter { !open.contains($0) }.map(JSONValue.string)),
+                refusedBefore.filter { $0.isStillClosed(self) }
+                    .map { .string(FolderRule.shown($0.path, home: home)) }),
         ]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

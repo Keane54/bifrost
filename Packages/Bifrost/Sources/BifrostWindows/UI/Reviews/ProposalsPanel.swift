@@ -518,6 +518,9 @@ private struct ProposalCardView: View {
             if let line = card.line {
                 Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
             }
+            ForEach(card.notes, id: \.self) { note in
+                Text(verbatim: note).fixedSize(horizontal: false, vertical: true)
+            }
             if case .choices(let choices)? = card.ask {
                 ChoicesView(panels: panels, card: card, choices: choices, style: style)
             }

@@ -42,6 +42,7 @@ package enum SecretPath: String, CaseIterable, Sendable {
     case gnupg = ".gnupg"
     case aws = ".aws"
     case gh = ".config/gh"
+    case ghData = "Library/Application Support/gh"
     case netrc = ".netrc"
     case gitCredentials = ".git-credentials"
     // The whole folder, so also its config.json with the logins of the registries.
@@ -63,12 +64,25 @@ package enum SecretPath: String, CaseIterable, Sendable {
     case pypi = ".pypirc"
     case yarn = ".yarnrc.yml"
     case dart = ".pub-cache/credentials.json"
+    case newDart = "Library/Application Support/dart/pub-credentials.json"
+    case uv = ".local/share/uv/credentials"
+    case newGem = ".local/share/gem/credentials"
+    case miseKey = ".config/mise/age.txt"
+    case miseTokens = ".config/mise/github_tokens.toml"
+    case mavenKey = ".m2/settings-security.xml"
+    case newComposer = ".config/composer/auth.json"
+    case nuget = ".nuget/NuGet/NuGet.Config"
+    // The address of a private channel has its token in it.
+    case miniconda = "miniconda3/.condarc"
+    case miniforge = "miniforge3/.condarc"
+    case anaconda = "anaconda3/.condarc"
 
     // True for a file. Each other secret path is a folder.
     package var isFile: Bool {
         switch self {
         case .netrc, .gitCredentials, .npm, .gem, .vault, .cargo, .oldCargo, .maven, .gradle,
-            .composer, .bundler, .pypi, .yarn, .dart:
+            .composer, .bundler, .pypi, .yarn, .dart, .newDart, .newGem, .miseKey, .miseTokens,
+            .mavenKey, .newComposer, .nuget, .miniconda, .miniforge, .anaconda:
             true
         default: false
         }
@@ -145,6 +159,7 @@ package enum RequestSandbox {
                 paths.reviews, paths.clone + "/" + ReviewsLayout.ioFolder,
                 paths.clone + "/" + ReviewsLayout.worktreesFolder,
             ] + SecretPath.allCases.map { paths.home + "/" + $0.rawValue } + access.closedCopies
+            + access.closedFiles
         let allowRead = [paths.worktree, paths.inputFolder, gitFolder] + access.folders
         return [
             "statusLine": ["type": "command", "command": "true"],

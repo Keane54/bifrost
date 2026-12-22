@@ -1780,7 +1780,8 @@ compares:
 
 Comment, CI and conflict rounds share the session, so all of this goes for each of them. Your home
 folder is closed to the round's commands, and so are other people's home folders and other disks.
-Inside them a command can still read:
+The setting needs Claude Code 2.1.257 or later, and an older one ignores it without a word, but
+Bifrost asks for a later one anyway. Inside them a command can still read:
 
 - the PR's worktree, the round's input folder and the clone's `.git` folder, which holds every
   branch of the repository that Bifrost fetched;
@@ -1793,26 +1794,37 @@ Inside them a command can still read:
 - your global git settings and the files they name, and the parts of `~/.claude` that commands
   need, such as skills. Claude Code opens those itself.
 
-mise's own settings are opened only when they set no variables and have no word such as "token" in
-them, since its shims need them to pick a version. Xcode's DerivedData stays closed, as it holds
-pieces of your other projects, and so do the files in which build tools keep logins, such as
-`~/.cargo/credentials.toml` and `~/.m2/settings.xml`, whatever else is opened.
+A tool that also keeps a login in its folder is opened in parts: Cargo's registry but not
+`~/.cargo`, and uv's `python` and `tools` but not its `credentials`. The files in which tools are
+known to keep logins stay closed by name as well, such as `~/.m2/settings.xml` and the `etc/npmrc`
+of each Node version, whatever else is opened. mise's settings files are opened only when they set
+no variables and have no word such as "token" in them, since its shims need them to pick a version,
+and its key and its GitHub tokens in the same folder stay closed. Xcode's DerivedData stays closed
+too, as it holds pieces of your other projects.
 
-Only you can add a folder, and only there: nothing in a repository, a comment or a result opens one.
-The setting takes up to 20 folders that exist, and it refuses your home itself, folders as wide as
-`~/Library` or `~/.config`, the places that hold logins and paths with a pattern character
-(`AddedFolder`). Each round checks the list again by the real path, so a link that leads to a closed
-place opens nothing (`RoundAccessFinder`).
+That's a list of known places, so it can't cover a login that's somewhere unusual: a script of
+yours in `~/.local/bin`, the address of a private repository that a package cache was cloned from,
+or your global git settings, which can hold a token in `http.extraHeader`. A round can read those.
+
+Only you can add a folder, and only there: nothing in a repository, a comment or a result opens
+one. The setting takes up to 20 folders that exist, and it refuses your home itself, folders as
+wide as `~/Library` or `~/.config`, the places that hold logins and paths with a pattern character
+(`AddedFolder`). Each round checks the list again by the real path, so a link that leads to a
+closed place opens nothing (`RoundAccessFinder`). The list shows what you typed, so when that's a
+link, a round opens wherever it leads at the time. A variable such as `NVM_DIR` can open an
+ordinary folder as well, and Settings doesn't show that.
 
 All of this is worked out again before each turn. When it has changed, say because you added a
 folder or installed another tool, the PR gets a new session, as a session keeps the settings it
 started with.
 
-A command doesn't get a variable when its name has a part such as `TOKEN`, `SECRET`, `PASSWORD`,
-`KEY` or `AUTH`, or when its value has the form of a known token or of a URL with a password in it
-(`SecretVariables`). A secret with an ordinary name and an ordinary value stays, since nothing
-gives it away. With no registry to reach, a check that fetches packages while it runs can't run in
-a round, and CI has to do it.
+A command doesn't get a variable of Bifrost's own environment, which comes from your login shell,
+when its name has a part such as `TOKEN`, `SECRET`, `PASSWORD`, `KEY` or `AUTH`, or when its value
+has the form of a known token or of a URL with a password in it (`SecretVariables`). Claude Code's
+background service can have been started from a terminal with other variables, and Bifrost doesn't
+know those. A secret with an ordinary name and an ordinary value stays, since nothing gives it
+away. With no registry to reach, a check that fetches packages while it runs can't run in a round,
+and CI has to do it.
 
 A round doesn't start when the path of Bifrost's copy holds `*`, `?`, `[`, `]`, `{` or `}`. Claude
 Code reads the first three as a pattern and then leaves the home folder open, and Bifrost takes no
@@ -1839,7 +1851,9 @@ A closed folder can stop a check, and that must never look like a check that fai
   are. Bifrost runs no tool to find this out, since a tool started in the folder of a PR can run
   the PR's code.
 - **The round hears it first.** `access-<round ID>.json`, next to the input file, lists the closed
-  tools and the places the last round of the PR was refused, so the session doesn't try them again.
+  tools and the places that earlier rounds of the PR were refused, so the session doesn't try them
+  again. A place stays on that list until you open it or the PR's copy goes, and the note goes on
+  naming it.
   The mode file tells it to run a refused command once only, and to put each check that couldn't
   run in `couldNotRun` of the result, `{check, path}`, 10 at most. An entry Bifrost can't use is
   left out, and never costs the fix.
@@ -1856,16 +1870,44 @@ its tip (`ChecksNote`), such as:
 > Reviews.
 
 A round that says its checks passed or failed while a folder was refused gets a note too, since
-neither answer can be relied on. The note goes with the next round that has nothing to say, and the
-row doesn't show it once CI has passed. It never holds back a fix: the fix goes as before, and CI
-still runs the checks.
+neither answer can be relied on. That goes for any command that touches a closed folder, also one
+that wasn't a check. The note goes with the next round that has nothing to say, and the row doesn't
+show it once CI has passed. It never holds back a fix: the fix goes as before, and CI still runs
+the checks.
 
 It has limits. A program of the project can print a line that looks like a refusal, so the note is
 evidence and not proof, which is why it never opens a folder. A tool that swallows the error leaves
-nothing to find, and then only the session's own word is left. A tool that your shell only adds
-through a function, as nvm can, isn't on the `PATH` that Bifrost walks. And a round still can't
-write outside its own folders, so a tool that needs its cache there, such as Go, SwiftPM or Xcode,
-can't finish its check in a round.
+nothing to find, and then only the session's own word is left. A check that needed the network gets
+no reason in the note. A tool that your shell only adds through a function, as nvm can, isn't on
+the `PATH` that Bifrost walks. And a round still can't write outside its own folders, so a tool
+that needs its cache there, such as Go, SwiftPM or Xcode, can't finish its check in a round.
+
+#### Was the fix tested
+
+A fix can be tested and pass, be tested and fail, have checks that couldn't run, or have none that
+ran, and those are four different things. The session says which in `checks`, and Bifrost compares
+that with Claude Code's record of the turn (`ChecksProof`). The record counts for more:
+
+| The record shows | The session says it passed | The session says it failed |
+| --- | --- | --- |
+| A check ran and ended with exit code 0 | Tested - the checks that ran passed. | Tested - a check failed. |
+| A check ran and ended with another code | Tested - a check failed. | Tested - a check failed. |
+| No check since the last change of a file | Not tested - no checks ran. | Not tested - no checks ran. |
+| A folder or a tool was refused, and the result doesn't say so | Not fully tested - some checks couldn't run. | Not fully tested - some checks couldn't run. |
+| Nothing that tells | Bifrost couldn't confirm if this was tested. | Tested - a check failed. |
+
+When the session says itself that a check couldn't run, that's "Not fully tested", whatever else
+passed, and when it says that it ran none, that's "Not tested". The line is on the card of each
+held change, for comments and for CI. A fix that goes without a card gets the row's amber note
+instead when no check ran on it, or when one failed and the session said otherwise. None of this
+holds back a fix.
+
+A command counts as a check when it's more than looking at files, git or a version
+(`CheckCommand`). Its exit code counts only when nothing can hide it: after `npm test; echo $?` or
+`npm test | tail` the code says nothing about the test, so Bifrost says that it couldn't confirm.
+It can't tell whether the right checks ran, or whether a script of the project gives exit code 0
+for a failed test, and it doesn't see a file that a command changed after the check. So "Tested"
+says what ran here, and CI still has the last word.
 
 #### The check on what goes out
 
@@ -1883,7 +1925,9 @@ for a path in your home folder (`OutgoingCheck`). A hit makes it wait for you:
 The card says why, such as "Check this before it's posted, as it may contain a token." Lines that
 Bifrost can't read count as a hit. A comment fix that's too large to read can't be held either, so
 nothing is sent, its files go back to how they were, and the row says that Bifrost was unable to
-save it. Apply sends the text as it is, since you've seen it by then, and Apply all does too.
+save it. The card needs its own Apply: Apply all leaves it out and doesn't count it, and the card
+says so. The same goes for a held change that waits for another reason and has a hit. Apply sends
+the text as it is.
 
 It's one more layer and not a guarantee. Text that's reworded, encoded or split up gets past it, and
 so does anything private that isn't a token, such as a name or a sentence from a file. It doesn't
@@ -2215,8 +2259,9 @@ questions of the proposals that went leave the state, and so do the held refs no
 more.
 
 Apply all applies every card that holds a change, a held reply or a ticket edit with its texts, in
-card order, one outbox at a time. Choice and question cards wait for you. A later change meets the
-branch that an earlier one moved, so it's rebuilt as above.
+card order, one outbox at a time. Choice and question cards wait for you, and so does a card that
+may hold a token or something else private (see "The check on what goes out"). A later change meets
+the branch that an earlier one moved, so it's rebuilt as above.
 
 `RoundWrites` (`BifrostReviews/Services`) runs the writes, `FixCommit`, `Pusher` and `SignedPusher`
 do the git and the signed commit, `ProposalApply` runs an Apply, and `OutboxRules`, `PushPlan` and

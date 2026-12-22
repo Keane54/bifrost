@@ -817,7 +817,7 @@ extension RequestRoundTests.Rounds {
 
     // A check that a closed folder stopped never stops a good fix, but the row says so, with the
     // folder that Claude Code's own record of the session shows. The next round of the PR hears of
-    // that folder before it runs anything, and a round with nothing to say clears the note.
+    // that folder before it runs anything, and a round with nothing to say clears the row.
     @Test func aCheckThatCouldNotRunGoesOnTheRow() async throws {
         let f = try await RequestFixture()
         let round = try await f.poll()
@@ -855,7 +855,7 @@ extension RequestRoundTests.Rounds {
         #expect(try await f.branch() != f.head)
         #expect(f.store.state.prs[f.pr]?.lastError == nil)
         let note = try #require(f.store.state.prs[f.pr]?.checksNote)
-        #expect(note.refused == ["~/.foo"])
+        #expect(note.refused == [RefusedPlace(f.home.plainPath + "/.foo", .closed)])
         #expect(
             note.tip == "\"make test\" couldn't run, as ~/.foo is closed to rounds. You can open a "
                 + "folder in Settings > Reviews.")
@@ -869,7 +869,10 @@ extension RequestRoundTests.Rounds {
             result: f.result(
                 [["id": "PRRT_2", "outcome": "no-action"]], head: try await f.branch()))
         await ended(second)
-        #expect(f.store.state.prs[f.pr]?.checksNote == nil)
+        // The row says nothing now, and the round after this one still hears of the folder.
+        #expect(
+            f.store.state.prs[f.pr]?.checksNote == ChecksNote(tip: nil, refused: note.refused))
+        #expect(try #require(Rows.mine(f.answer, f.store.state).first).checks == nil)
         // A folder that the user adds counts from the next turn on.
         f.rounds.apply(ReviewsConfig(folders: ["~/.foo"]))
         #expect(f.rounds.sessions.addedFolders == ["~/.foo"])
@@ -889,6 +892,9 @@ extension RequestRoundTests.Rounds {
         let question = try #require(f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")])
         #expect(question.ask == .reply(reply))
         #expect(question.line == "Check this before it's posted, as it may contain a token.")
+        #expect(question.mayHold == .token && question.checks == nil)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(ProposalRules.applicable(state) { _ in true }.isEmpty)
         await f.end()
     }
 
@@ -920,6 +926,12 @@ extension RequestRoundTests.Rounds {
             return await f.end()
         }
         #expect(change.commit == shared.commit && change.paths == ["src/a.swift"])
+        // The fixture has no record of the session, so its word that they passed isn't enough.
+        for item in ["PRRT_1", "PRRT_2"] {
+            let question = state.questions[try f.node(item)]
+            #expect(question?.mayHold == .token && question?.checks == .unclear)
+        }
+        #expect(ProposalRules.applicable(state) { _ in true }.isEmpty)
         #expect(state.heldCommits == [change.commit])
         let reply = GitHubWrite.replyToThread(
             thread: try f.node("PRRT_3"), body: "It's fine as it is.")

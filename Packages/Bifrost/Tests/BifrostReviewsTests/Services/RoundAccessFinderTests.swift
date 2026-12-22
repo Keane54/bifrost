@@ -84,13 +84,52 @@ struct RoundAccessFinderTests {
     @Test func miseSettingsOpenWithoutVariables() throws {
         let home = try AccessHome()
         try home.write(".config/mise/config.toml", "[tools]\nnode = \"26\"\n# [env]\n")
-        #expect(home.opened() == ["~/.config/mise"])
+        #expect(home.opened() == ["~/.config/mise/config.toml"])
         for text in [
             "[env]\nA = \"b\"\n", "env.A = \"b\"\n", "[tasks.a.env]\nA = \"b\"\n",
             "[ \"env\" ]\n", "[tasks.a]\nenv = { A = \"b\" }\n", "[settings]\ngithub_token = 1\n",
         ] {
             try home.write(".config/mise/conf.d/more.toml", text)
             #expect(home.opened().isEmpty, "\(text)")
+        }
+    }
+
+    // mise reads one file instead of its folder when this variable names it, so that file opens.
+    @Test func miseSettingsInAFileOfTheirOwn() throws {
+        let home = try AccessHome()
+        try home.write(".config/mise/config.toml", "[tools]\n")
+        try home.write("dots/mise.toml", "[tools]\n")
+        let environment = ["MISE_GLOBAL_CONFIG_FILE": home.path + "/dots/mise.toml"]
+        #expect(home.opened(environment) == ["~/dots/mise.toml"])
+    }
+
+    // mise keeps a key and its GitHub tokens next to its settings, uv and gem keep their logins
+    // next to what they install, and npm can keep a token next to a version of Node. None of those
+    // opens with the rest.
+    @Test func aLoginNextToAToolStaysClosed() throws {
+        let home = try AccessHome()
+        try home.write(".config/mise/config.toml", "[tools]\nnode = \"26\"\n")
+        try home.write(".config/mise/age.txt", "made up")
+        try home.write(".config/mise/github_tokens.toml", "[tokens]\n")
+        try home.write(".config/mise/conf.d/more.toml", "[tools]\n")
+        try home.write(".local/share/uv/credentials/credentials.toml", "made up")
+        try home.write(".local/share/gem/credentials", "made up")
+        try home.make(".local/share/uv/tools", ".local/share/gem/ruby")
+        try home.write(".nvm/versions/node/v26/etc/npmrc", "made up")
+        let access = home.access()
+        #expect(
+            home.opened() == [
+                "~/.config/mise/conf.d", "~/.config/mise/config.toml", "~/.local/share/gem/ruby",
+                "~/.local/share/uv/tools", "~/.nvm",
+            ])
+        #expect(access.closedFiles == [home.path + "/.nvm/versions/node/v26/etc/npmrc"])
+        #expect(access.closedTools.isEmpty)
+        // A wider folder that the user adds doesn't open them either.
+        for path in [
+            ".config/mise/age.txt", ".config/mise/github_tokens.toml",
+            ".local/share/uv/credentials/credentials.toml", ".local/share/gem/credentials",
+        ] {
+            #expect(FolderRule.isSecret(home.path + "/" + path, home: home.path), "\(path)")
         }
     }
 
@@ -180,7 +219,11 @@ struct RoundAccessFinderTests {
             folders: ["/Users/me/.foo"],
             closedTools: [ClosedTool(name: "npm", folder: "/Users/me/tools")])
         let data = try #require(
-            access.file(refusedBefore: ["~/.foo", "~/.bar"], home: "/Users/me"))
+            access.file(
+                refusedBefore: [
+                    RefusedPlace("/Users/me/.foo", .closed),
+                    RefusedPlace("/Users/me/.bar", .closed),
+                ], home: "/Users/me"))
         #expect(
             try JSONDecoder().decode(JSONValue.self, from: data)
                 == [

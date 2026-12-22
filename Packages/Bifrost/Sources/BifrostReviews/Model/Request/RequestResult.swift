@@ -41,11 +41,16 @@ package struct ProposalPlan: Sendable, Equatable {
     package var summary: String
     package var line: String
     package var kind: ProposalKind
+    // What the outgoing check found in it, which keeps it out of Apply all.
+    package var mayHold: OutgoingCheck.Hit?
 
-    package init(summary: String, line: String, kind: ProposalKind) {
+    package init(
+        summary: String, line: String, kind: ProposalKind, mayHold: OutgoingCheck.Hit? = nil
+    ) {
         self.summary = summary
         self.line = line
         self.kind = kind
+        self.mayHold = mayHold
     }
 }
 
@@ -149,19 +154,24 @@ package struct RequestOutcome: Sendable, Equatable {
                 guard let hit = check.hit(reply) else { return item }
                 plan = ProposalPlan(
                     summary: ProposalTexts.checkedReply, line: ProposalTexts.checkFirst(hit),
-                    kind: .reply(reply))
+                    kind: .reply(reply), mayHold: hit)
             case .fixed(nil):
                 guard let commitHit, let commit else { return item }
                 plan = ProposalPlan(
                     summary: ProposalTexts.checkedFix, line: ProposalTexts.checkFirst(commitHit),
-                    kind: owner.map { .sameChange(as: $0) } ?? .change(commit))
+                    kind: owner.map { .sameChange(as: $0) } ?? .change(commit), mayHold: commitHit)
                 owner = owner ?? item.id
             case .proposal(var held):
-                guard case .reply(let reply) = held.kind, let hit = check.hit(reply) else {
-                    return item
+                switch held.kind {
+                case .reply(let reply):
+                    guard let hit = check.hit(reply) else { return item }
+                    held.line = (ProposalTexts.checkFirst(hit) + " " + held.line)
+                        .cut(utf16: RequestResult.maxLine)
+                    held.mayHold = hit
+                case .ticket(let ticket):
+                    held.mayHold = check.hit(ticket.reply) ?? check.hit(ticket.change)
+                case .change, .sameChange, .choices: return item
                 }
-                held.line = (ProposalTexts.checkFirst(hit) + " " + held.line)
-                    .cut(utf16: RequestResult.maxLine)
                 plan = held
             case .fixed, .noAction, .needsYou:
                 return item
