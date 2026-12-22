@@ -162,12 +162,13 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
 
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
 diff. Each finding reads `<file>:<line>:<column> - <code>: <message>`, with what to do about it
-indented underneath, and Bifrost's own checks have stable codes, such as BF-CAP-001 for a call the
-manifest doesn't guarantee or BF-INP-002 for a package the module doesn't declare. `guides/build.md`
-lists them, and `inspect` explains each one. The command exits 0 when it built, released, analysed,
-planned or applied a fix, found nothing to fix, looked something up or gave its help, or when Ctrl-C
-stops dev, 1 when it refused or inspect's answer is no, 2 for a usage it doesn't take and 3 when the
-tools themselves went wrong rather than the module, such as TypeScript or Vitest missing, apart from
+indented underneath, and Bifrost's own checks have stable codes, such as BF-CAP-001 for a call or a
+block the manifest doesn't guarantee or BF-INP-002 for a package the module doesn't declare.
+`guides/build.md` lists them, and `inspect` explains each one. The command exits 0 when it built,
+released, analysed, planned or applied a fix, found nothing to fix, looked something up or gave its
+help, or when Ctrl-C stops dev, 1 when it refused or inspect's answer is no, 2 for a usage it doesn't
+take and 3 when the tools themselves went wrong rather than the module, such as TypeScript or Vitest
+missing, apart from
 test, which exits with Vitest's own status once Vitest is running. With `--json`, stdout holds one
 JSON document whatever happens, a usage it doesn't take included, apart from dev, which gives a line
 of it for each build.
