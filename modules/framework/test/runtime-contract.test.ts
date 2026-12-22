@@ -88,7 +88,8 @@ test('nothingTheContractSaysAModuleHasIsInTheTable', () => {
 // The host's rows are each global the framework declares for a module's code, however it's
 // declared, and each method of one, console's among them, which TypeScript's checker finds in
 // globals.ts, and the host's own three that the framework's code uses. A global with methods of
-// its own, as console has, is covered by their rows.
+// its own, as console has, is covered by their rows. process is declared for the type of
+// process.env.NODE_ENV alone, which the build replaces, so the host has none and gets no row.
 test('theHostRowsAreTheGlobalsTheFrameworkDeclaresAndTheHostsOwn', () => {
   const file = join(import.meta.dirname, '..', 'src', 'globals.ts')
   const { globals, members } = declaredIn([file])
@@ -103,8 +104,10 @@ test('theHostRowsAreTheGlobalsTheFrameworkDeclaresAndTheHostsOwn', () => {
     ...methods,
   ]
   assert.ok(declared.includes('setTimeout') && declared.includes('console.log'), `${declared}`)
+  assert.ok(declared.includes('process') && hostExcluded.includes('process'), `${declared}`)
+  const there = declared.filter(name => name !== 'process')
   const own = ['__bifrostSend', '__bifrostCall', '__bifrostEnvironment']
-  assert.deepEqual(hostGlobals.map(({ name }) => name).sort(), [...declared, ...own].sort())
+  assert.deepEqual(hostGlobals.map(({ name }) => name).sort(), [...there, ...own].sort())
 })
 
 // Node parses the probe as a script, which catches a mistake in the generator before a Swift run

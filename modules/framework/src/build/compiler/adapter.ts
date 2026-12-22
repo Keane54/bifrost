@@ -152,6 +152,8 @@ export interface FoundDiagnostic {
   // Set on a use in the module's own files of an API only extra declarations have, which
   // TypeScript took, so it has no code or message of TypeScript's.
   readonly leak?: Leak
+  // Where TypeScript puts its own error for the same use, as line:column, when it has one.
+  readonly covers?: readonly string[]
   // Set on a lower-case JSX tag in the module's own code, to the tag as it's written.
   readonly tag?: string
 }
@@ -215,8 +217,10 @@ const possiblyUndefinedCall = 2722
 const possiblyUndefinedName = 18048
 const possiblyUndefinedObject = 2532
 
-// TypeScript's errors for a property a type hasn't got, the second when another name is close.
+// TypeScript's errors for a property a type hasn't got, the second when another name is close, and
+// with the one for a property read by a string too.
 const noSuchProperty = new Set([2339, 2551])
+const missingProperty = new Set([...noSuchProperty, 7053])
 
 // TypeScript's errors that tell an author to widen lib or add Node's types, which for a module is
 // the wrong advice: "Property 'x' does not exist on type 'y'. Do you need to change your target
@@ -323,6 +327,9 @@ interface Scan {
   // Whether a declaration, by its file's canonical path, is one the module config allows: an
   // allowed lib file, the SDK, or the module's own.
   readonly allowed: (path: string) => boolean
+  // Whether a declaration is the SDK's stand-in for process, which is only there so that
+  // process.env.NODE_ENV has a type, and gives a module nothing else.
+  readonly standsIn: (handle: NodeHandle) => boolean
   // The API each extra declaration is of, by handleKey, as JavaScript names it.
   readonly apis: ReadonlyMap<string, string>
   // What brought in the declaration a handle points at.
@@ -829,10 +836,17 @@ export class CompilerSession {
     const scan = this.#scan(program)
     const diagnostics = this.#collect(program, scan)
     const hidden = this.#hidden(snapshot, program, declarations, diagnostics, scan)
-    // A program with no declarations beyond the config has nothing a use could leak through.
-    const leaks = scan === undefined || scan.extras.length === 0 ? [] : this.#leaks(program, scan)
+    const leaks = scan === undefined ? [] : this.#leaks(program, scan)
     const asserted = this.#asserted(program)
-    const all = merged(merged(merged(diagnostics, hidden), leaks), asserted)
+    // TypeScript's error for what process hasn't got is about the use the leak names already.
+    const covered = new Set(
+      leaks.flatMap(({ file, covers = [] }) => covers.map(at => `${file}\0${at}`)),
+    )
+    const typed = diagnostics.filter(
+      ({ code, file, line, column }) =>
+        !missingProperty.has(code) || !covered.has(`${file}\0${line}:${column}`),
+    )
+    const all = merged(merged(merged(typed, hidden), leaks), asserted)
     return {
       diagnostics: this.#tagged(program, all),
       unchecked: uncheckedFiles(program, loaded),
@@ -1040,6 +1054,12 @@ export class CompilerSession {
       { document: first.name, position: 0 },
       SymbolFlags.Value | SymbolFlags.Type,
     )
+    const standIns = new Set(
+      (scope.find(({ name }) => name === 'process')?.declarations ?? [])
+        .filter(({ path }) => sdk !== undefined && packageOf(byPath.get(path) ?? path) === sdk)
+        .map(handleKey),
+    )
+    const standsIn = (handle: NodeHandle) => standIns.has(handleKey(handle))
     const globals: Globals = {
       all: new Set(scope.map(symbol => symbol.name)),
       values: new Set(
@@ -1062,9 +1082,10 @@ export class CompilerSession {
     for (const symbol of scope) {
       // An ambient module such as "fs" isn't a global a module's code can name.
       if (symbol.name.startsWith('"')) continue
-      const extraHandles = symbol.declarations.filter(handle => !allowed(handle.path))
+      const made = symbol.declarations.filter(handle => !standsIn(handle))
+      const extraHandles = made.filter(handle => !allowed(handle.path))
       if (extraHandles.length === 0) continue
-      if (extraHandles.length === symbol.declarations.length) {
+      if (extraHandles.length === made.length) {
         if ((symbol.flags & SymbolFlags.Value) !== 0) add(symbol.name, extraHandles)
         continue
       }
@@ -1084,7 +1105,7 @@ export class CompilerSession {
         member(symbol.name, each)
       }
     }
-    const scan: Scan = { extras: [], globals, allowed, apis, causeOf: () => [] }
+    const scan: Scan = { extras: [], globals, allowed, standsIn, apis, causeOf: () => [] }
     if (outside.size === 0) return scan
 
     // Only now are the references read, from the top of each file on disk, which is where
@@ -1305,9 +1326,13 @@ export class CompilerSession {
   // resolved as what they read. Types, imports and exports aren't uses, as they're gone once the
   // module's built, a name the module binds itself, such as its own fetch, is its own declaration,
   // so it's allowed, and process.env.NODE_ENV is left to the bundle, which defines it. A name
-  // worked out while the module runs, such as globalThis[name], can't be seen.
+  // worked out while the module runs, such as globalThis[name], can't be seen. A program with no
+  // declarations beyond the config has nothing a use could reach but process, which the SDK gives a
+  // type for NODE_ENV's sake, so a file that never says process is never walked then.
   #leaks(program: Program, scan: Scan): FoundDiagnostic[] {
     const { files } = this.#require()
+    const only = scan.extras.length === 0 ? 'process' : undefined
+    const wanted = (name: string) => only === undefined || name === only
     const places: { file: SourceFile; node: Node }[] = []
     const bindings: { file: SourceFile; node: Node; pattern: Node; property: string }[] = []
     const shorthands: { file: SourceFile; node: Node; property: Node }[] = []
@@ -1315,7 +1340,7 @@ export class CompilerSession {
       if (!isModuleCode(files.root, name)) continue
       if (isDeclaration(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
       const file = program.getSourceFile(name)
-      if (file === undefined) continue
+      if (file === undefined || (only !== undefined && !file.text.includes(only))) continue
       const visit = (node: Node): void => {
         if (
           isTypeNode(node) ||
@@ -1326,7 +1351,7 @@ export class CompilerSession {
           isTypeAliasDeclaration(node)
         )
           return
-        if (isIdentifier(node)) {
+        if (isIdentifier(node) && wanted(node.text)) {
           const { parent } = node
           const destructured =
             parent !== undefined &&
@@ -1347,9 +1372,8 @@ export class CompilerSession {
         }
         if (isElementAccessExpression(node)) {
           const argument = node.argumentExpression
-          if (isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)) {
-            places.push({ file, node: argument })
-          }
+          const written = isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)
+          if (written && wanted(argument.text)) places.push({ file, node: argument })
         }
         node.forEachChild(visit)
       }
@@ -1376,25 +1400,28 @@ export class CompilerSession {
     }
     const found: FoundDiagnostic[] = []
     resolved.forEach(place => {
-      const { symbol } = place
-      if (symbol === undefined) return
-      const handles = symbol.declarations
-      if (handles.length === 0 || handles.some(handle => scan.allowed(handle.path))) return
-      const api = apiFor(symbol, scan)
-      if (api === undefined) return
+      const { symbol, file, node } = place
+      if (symbol === undefined || symbol.declarations.length === 0) return
+      const handles = symbol.declarations.filter(each => !scan.standsIn(each))
+      if (handles.some(handle => scan.allowed(handle.path))) return
       const [handle] = handles
+      const api = handle === undefined ? symbol.name : apiFor(symbol, scan)
+      if (api === undefined) return
       const [source] = handle === undefined ? [] : scan.causeOf(handle)
-      if (handle === undefined || source === undefined) return
-      const line = lineOf(handle)
-      const { file, node } = place
-      const declaration = line === undefined ? undefined : { file: byName(program, handle), line }
+      if (handle !== undefined && source === undefined) return
+      const line = handle === undefined ? undefined : lineOf(handle)
+      const declaration =
+        handle === undefined || source === undefined || line === undefined
+          ? undefined
+          : { file: byName(program, handle), line, cause: source.cause }
       found.push({
         code: 0,
         category: 'error',
         file: file.fileName,
         ...position(file, node.getStart(file)),
         message: '',
-        leak: { api, cause: source.cause, declaration },
+        leak: { api, declaration },
+        ...(api === 'process' ? { covers: readsOf(file, node) } : {}),
       })
     })
     return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
@@ -2161,19 +2188,43 @@ function sameNode(a: Node | undefined, b: Node): boolean {
 }
 
 // Whether a name is the process in process.env.NODE_ENV, which the bundle step defines for Vite
-// to replace, so that exact chain runs in Bifrost whatever process is.
+// to replace, so that chain runs in Bifrost whatever process is. Vite reads it through parentheses,
+// types, a ?. and a string in brackets, and leaves one that's being set.
 function isNodeEnv(name: Node): boolean {
   if (!isIdentifier(name) || name.text !== 'process') return false
-  const env = name.parent
-  if (env === undefined || !isPropertyAccessExpression(env) || env.name.text !== 'env') return false
-  if (!sameNode(env.expression, name)) return false
-  const nodeEnv = env.parent
-  return (
-    nodeEnv !== undefined &&
-    isPropertyAccessExpression(nodeEnv) &&
-    nodeEnv.name.text === 'NODE_ENV' &&
-    sameNode(nodeEnv.expression, env)
-  )
+  const env = readOf(name)
+  const nodeEnv = env?.name === 'env' ? readOf(env.access) : undefined
+  return nodeEnv?.name === 'NODE_ENV' && !isAssigned(nodeEnv.access)
+}
+
+// The property read straight from an expression, with its name as it's written.
+function readOf(object: Node): { access: Node; at: Node; name: string } | undefined {
+  let access = outside(object)
+  while (isAssertion(access)) access = outside(access as Node)
+  if (access === undefined) return undefined
+  const at = isPropertyAccessExpression(access)
+    ? access.name
+    : isElementAccessExpression(access)
+      ? writtenName(access)
+      : undefined
+  if (at === undefined || !('expression' in access)) return undefined
+  if (!sameNode(unasserted(access.expression as Node), unasserted(object))) return undefined
+  return { access, at, name: (at as Node & { readonly text: string }).text }
+}
+
+// Where TypeScript puts its error for what's read from process, or from its env, when it hasn't
+// got it: at the property's name, or at the whole of a read by a string.
+function readsOf(file: SourceFile, process: Node): string[] {
+  const found: string[] = []
+  let read = readOf(process)
+  for (let depth = 0; read !== undefined && depth < 2; depth += 1) {
+    for (const node of [read.at, read.access]) {
+      const { line, column } = position(file, node.getStart(file))
+      found.push(`${line}:${column}`)
+    }
+    read = read.name === 'env' ? readOf(read.access) : undefined
+  }
+  return found
 }
 
 // A function of one argument that works out each answer once.

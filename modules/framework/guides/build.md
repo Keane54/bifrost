@@ -89,6 +89,8 @@ The type check covers your own code, and any other source the module imports fro
 The tests run in Node, which has things JavaScriptCore on the user's Mac may not. The type check
 keeps those out, so run it before you trust a test. `inspect` with a name, such as `fetch` or
 `Math.sumPrecise`, says whether a module has it, and `inspect list runtime` lists what it hasn't.
+`process.env.NODE_ENV` is the one part of `process` that works, as the build puts `'production'` in
+its place.
 
 ## When module.js gets big
 

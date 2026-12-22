@@ -957,7 +957,7 @@ function unavailable(
       : {
           file: fromRoot(root, leak.declaration.file),
           line: leak.declaration.line,
-          ...named(root, leak.cause),
+          ...named(root, leak.declaration.cause),
         }
   return {
     code: 'BF-CAP-006',

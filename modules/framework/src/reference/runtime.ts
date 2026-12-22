@@ -20,6 +20,9 @@ const instead: Readonly<Record<string, string>> = {
   localStorage: "Use useStorage, which keeps a module's own values with no permission.",
   sessionStorage: 'Keep it in React state, which lasts until the last panel closes.',
   document: 'Draw with the building blocks, such as Stack, Text and Button.',
+  process:
+    'process.env.NODE_ENV on its own is fine, as the build puts "production" in its place. ' +
+    'Nothing else on process is there, so keep a setting in useStorage.',
   window: 'Draw with the building blocks, such as Stack, Text and Button.',
 }
 const ownCode =
