@@ -127,9 +127,10 @@ the commands, and `bifrost-module help <command>` says what one of them takes:
   analysed, and exits 0.
 - `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
   `bifrost-module.json` and `module.js` to the tag's GitHub release with `gh`, then checks GitHub's
-  checksums match. It won't add files to a release that already has them, as Bifrost won't use
-  files that change on a tag it's seen. The scaffold's release workflow runs it when you push a
-  tag. It takes `--allow-unchecked` too.
+  checksums match. Run it again and it leaves a file that already matches as it is and adds one
+  that's missing, but it refuses a release with a different one, as Bifrost won't use files that
+  change on a tag it's seen. The scaffold's release workflow runs it when you push a tag. It takes
+  `--allow-unchecked` too.
 - `bifrost-module fix --require <capability>@<revision>` raises the module's minimum of a
   capability, such as `slack@3`, in `bifrost-module.json`. With `--dry-run` it shows the change as a
   diff and what the type check would find afterwards, and writes nothing. With `--apply` it makes

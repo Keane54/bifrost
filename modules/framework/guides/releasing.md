@@ -24,7 +24,8 @@ People install it in Settings > Modules with Install from GitHub, and Bifrost lo
 every day and asks before it updates.
 
 **A tag's files never change.** Bifrost refuses a release whose files changed after it installed
-them, or a tag that moved, so a fix always goes out as a new version.
+them, or a tag that moved, so a fix always goes out as a new version. If the workflow stopped part
+of the way, run it again: it keeps the files that are already right and adds what's missing.
 
 A version such as `1.0.0-beta.1` goes up as a prerelease, which nobody gets from Install from GitHub
 or as an update. To try one, download its two files into a folder and load that.

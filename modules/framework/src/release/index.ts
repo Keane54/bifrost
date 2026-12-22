@@ -1,9 +1,10 @@
 // Attaches a module's build to its GitHub release, which the module's release workflow runs on a
 // pushed tag. Bifrost installs a release from exactly two files, bifrost-module.json and
-// module.js, and won't take files that change on a tag it's seen, so this only ever adds them to
-// a release that hasn't got them, and then checks GitHub's checksum of each against the file it
-// built. gh runs with its arguments as a list and no shell, in the module's folder, so it finds
-// the repo there.
+// module.js, and won't take files that change on a tag it's seen, so this only ever adds what a
+// release hasn't got, and then checks GitHub's checksum of each against the file it built. A file
+// that's there already stays as it is when its checksum says it's the one this build made, so a run
+// that stopped part of the way, or the same tag run again, can finish. gh runs with its arguments
+// as a list and no shell, in the module's folder, so it finds the repo there.
 //
 // What goes up is the bytes the build published, kept in memory, never the files in dist, as
 // another build can replace those while this one waits on GitHub. They go up as copies in a
@@ -57,12 +58,12 @@ interface Release {
 /**
  * Builds a module and adds its files to the tag's GitHub release, as `bifrost-module release` does.
  * It publishes, so it's for the module's release workflow. It throws a `ReleaseError` when the tag
- * isn't the manifest's version or the release has files already.
+ * isn't the manifest's version or the release already has a different file.
  */
 // It checks the manifest and that the tag is its version before anything else, so a wrong tag
 // builds nothing, then builds the module into dist and checks the tag again against the manifest
 // that build published, as the file can change while it builds. Then it creates the release with
-// the two files the build published or uploads them to one that's there but hasn't got them, and
+// the two files the build published, or uploads whichever of them one that's there hasn't got, and
 // reads it back to check each checksum. Gives the build it released.
 export async function attachRelease(tag: string, options: ReleaseOptions): Promise<Built> {
   const root = resolve(options.root)
@@ -80,18 +81,28 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
   const content = { 'bifrost-module.json': published.manifest, 'module.js': published.code }
   const { version } = JSON.parse(published.manifest.toString('utf8')) as { version: string }
   matchTag(tag, version)
-  const hashes = FILES.map(file => sha256(content[file]))
-
-  const existing = await readRelease(gh, root, tag, limits.read)
-  if (existing !== null) {
-    const there = FILES.find(file => existing.assets.some(asset => asset.name === file))
-    if (there !== undefined) {
+  const matches = (file: (typeof FILES)[number], { digest }: Asset): boolean => {
+    if (typeof digest !== 'string' || !digest.startsWith('sha256:')) {
       throw new ReleaseError(
-        `The release ${tag} already has ${there}. Bifrost won't use files that change on a tag ` +
-          "it's seen, so make a new version instead.",
+        `GitHub hasn't given ${file} a checksum, and Bifrost won't install a release without one.`,
       )
     }
+    return digest === `sha256:${sha256(content[file])}`
   }
+  const { out, codeSha256, bytes, validation, diagnostics, findings } = built
+  const released = { out, codeSha256, bytes, validation, diagnostics, findings }
+
+  const existing = await readRelease(gh, root, tag, limits.read)
+  const lacking = FILES.filter(file => {
+    const there = existing?.assets.find(asset => asset.name === file)
+    if (there === undefined) return true
+    if (matches(file, there)) return false
+    throw new ReleaseError(
+      `The release ${tag} already has a different ${file}. Bifrost won't use files that change ` +
+        "on a tag it's seen, so make a new version instead.",
+    )
+  })
+  if (lacking.length === 0) return released
   const copies = mkdtempSync(join(tmpdir(), 'bifrost-release-'))
   // A signal that ends the release while gh runs, a Ctrl-C or a cancelled CI job, skips the
   // finally, so a handler takes the copies away too. It's only there while they are, and once
@@ -109,7 +120,7 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
   try {
-    const paths = FILES.map(file => {
+    const paths = lacking.map(file => {
       const path = join(copies, file)
       writeFileSync(path, content[file], { flag: 'wx', mode: 0o600 })
       return path
@@ -129,22 +140,15 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
   }
 
   const after = await readRelease(gh, root, tag, limits.read)
-  FILES.forEach((file, index) => {
-    const digest = after?.assets.find(asset => asset.name === file)?.digest
-    if (typeof digest !== 'string' || !digest.startsWith('sha256:')) {
-      throw new ReleaseError(
-        `GitHub hasn't given ${file} a checksum, and Bifrost won't install a release without one.`,
-      )
-    }
-    if (digest !== `sha256:${hashes[index]}`) {
-      throw new ReleaseError(
-        `GitHub's checksum for ${file} doesn't match the file that was built, so check the ` +
-          'release before anyone installs it.',
-      )
-    }
-  })
-  const { out, codeSha256, bytes, validation, diagnostics, findings } = built
-  return { out, codeSha256, bytes, validation, diagnostics, findings }
+  for (const file of FILES) {
+    const there = after?.assets.find(asset => asset.name === file)
+    if (matches(file, there ?? { name: file })) continue
+    throw new ReleaseError(
+      `GitHub's checksum for ${file} doesn't match the file that was built, so check the ` +
+        'release before anyone installs it.',
+    )
+  }
+  return released
 }
 
 // Refuses a tag that isn't the manifest's version, before anything goes up.
