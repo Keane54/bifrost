@@ -135,7 +135,17 @@ both sides hold them to it.
 
 | Key | What it holds |
 | --- | --- |
-| `blocks` | Each building block's `props`, the ones that are `required`, the two or more it needs `exactlyOne` of, and the `children` it takes: `none`, `text` or `blocks`. A prop is `"bool"`, `"icon"`, `"handler"`, `"cards"`, `"link"` or `"slackRef"`, or one of `{"text": "<limit>"}`, with `"lines": true` to let new lines in, `{"line": [a, b]}`, `{"int": [a, b]}`, `{"choice": [...]}` and `{"options": [a, b]}` |
+| `blocks` | Each building block's `doc`, its `props`, the ones that are `required`, the two or more it needs `exactlyOne` of, and the `children` it takes: `none`, `text` or `blocks`. A prop is `"bool"`, `"icon"`, `"handler"`, `"cards"`, `"link"` or `"slackRef"`, or one of `{"text": "<limit>"}`, with `"lines": true` to let new lines in, `{"line": [a, "<limit>"]}`, `{"int": [a, b]}`, where the highest can be a limit's name too, `{"choice": [...]}` and `{"options": [a, b]}` |
+
+Any prop can have a `doc`, and a bare name turns into an object to hold it, as in
+`{"bool": true, "doc": [...]}`. A text or a line that's only there for the user to read says
+`"cut": true`, so the renderer cuts it to its limit rather than have the module paused. A handler
+that's given the text or the value names it, as in `{"handler": "value"}`. An empty line in a `doc`
+starts a new paragraph. None of these is in the lock, and an end that's a limit's name is there as
+its number, so changing one is no change to the wire.
+
+| Key | What it holds |
+| --- | --- |
 | `icons` | The icons a block or a panel can name |
 | `signals` | What each signal hands a module: `"null"`, `"string"`, `{"list": "string"}` or an object of keys, where one that isn't always there says `"optional": true` and one that's only ever true is `{"only": true}` |
 | `signalDocs` | What each of those says, as a `doc` by the signal's name, which goes on the `Signals` type in the client. It's apart from `signals` because the lock keeps those whole, and rewording a doc is no change to the wire |

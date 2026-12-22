@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { camel, parseClient, sdkRoot } from './model.ts'
 import type { PatternAtom } from './pattern.ts'
 import { parsePattern } from './pattern.ts'
-import type { Core, Field, Spec, Specs, ValueForm } from './spec.ts'
+import type { Block, Core, Field, Prop, PropForm, Spec, Specs, ValueForm } from './spec.ts'
 import { childRules, plainProps, primitives } from './spec.ts'
 import { heldTarget } from './targets.ts'
 import type { Forms, Way } from './values.ts'
@@ -388,6 +388,8 @@ export function loadSpecs(root: string): Specs {
   }
 
   checkOneFormat(loaded)
+  const limits = valueLimits([coreRaw, ...loaded.map(({ raw }) => raw)])
+  checkEnds(loaded, limits)
   checkDefinitions(definitions, problems)
   checkRefusalOrder(coreCheck, coreRaw.refusalOrder, definitions, core.hostRefusals)
   const calls = new Set(definitions.filter(d => d.space === 'call').map(d => d.name))
@@ -396,11 +398,11 @@ export function loadSpecs(root: string): Specs {
   }
 
   if (problems.length > 0) throw new SpecError(problems)
-  return { core: coreRaw as unknown as Core, specs: loaded.map(({ raw }) => fillSpec(raw)) }
+  return { core: coreRaw as unknown as Core, specs: loaded.map(({ raw }) => fillSpec(raw, limits)) }
 }
 
 // A section a spec leaves out loads as an empty one.
-function fillSpec(raw: Obj): Spec {
+function fillSpec(raw: Obj, limits: ReadonlyMap<string, number>): Spec {
   return {
     capability: raw.capability,
     ...(raw.title === undefined ? {} : { title: raw.title }),
@@ -424,7 +426,12 @@ function fillSpec(raw: Obj): Spec {
     calls: raw.calls ?? {},
     samples: raw.samples ?? {},
     examples: raw.examples ?? [],
-    blocks: raw.blocks ?? {},
+    blocks: Object.fromEntries(
+      Object.entries((raw.blocks ?? {}) as Record<string, Obj>).map(([name, block]) => [
+        name,
+        fillBlock(block, limits),
+      ]),
+    ),
     icons: raw.icons ?? [],
     signals: raw.signals ?? {},
     signalDocs: raw.signalDocs ?? {},
@@ -1187,16 +1194,16 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
   }
 }
 
-// The building blocks, icons and signals of ui.json, which the handwritten Swift and TypeScript are
-// tested against.
+// The building blocks, icons and signals of ui.json.
 function checkUI(scope: Scope, spec: Obj): void {
   const { check } = scope
   if (has(spec, 'icons')) nameList(check, ['icons'], spec.icons, 1)
   for (const [name, raw] of check.entries(['blocks'], spec.blocks, 'block', names.upper)) {
     const path = ['blocks', name]
-    const keys = ['props', 'required', 'exactlyOne', 'children']
-    const block = check.object(path, raw, 'a block', keys, ['props', 'required', 'children'])
+    const needed = ['doc', 'props', 'required', 'children']
+    const block = check.object(path, raw, 'a block', [...needed, 'exactlyOne'], needed)
     if (block === undefined) continue
+    if (has(block, 'doc')) check.doc([...path, 'doc'], block.doc)
     const props = check.entries([...path, 'props'], block.props, 'prop', names.lower)
     for (const [prop, form] of props) checkProp(scope, [...path, 'props', prop], form)
     const known = new Set(props.map(([prop]) => prop))
@@ -1246,35 +1253,117 @@ function nameList(check: FileCheck, path: Path, value: unknown, least: number): 
 
 const propKinds = ['text', 'line', 'int', 'choice', 'options']
 
+// A prop is the bare name of a kind that has nothing to say, or an object with the kind as one key
+// and what else there is beside it: its doc, whether a text is cut, and lines.
 function checkProp(scope: Scope, path: Path, form: unknown): void {
   const { check } = scope
   if ((plainProps as readonly unknown[]).includes(form)) return
-  const kinds = isObject(form) ? propKinds.filter(kind => has(form, kind)) : []
-  if (!isObject(form) || kinds.length !== 1) {
-    const plain = plainProps.map(kind => `"${kind}"`).join(', ')
-    const listed = propKinds.map(kind => `"${kind}"`).join(', ')
+  const kind = isObject(form) ? kindOf(form) : undefined
+  if (!isObject(form) || kind === undefined) {
+    const plain = plainProps.map(each => `"${each}"`).join(', ')
+    const listed = [...propKinds, ...plainProps].map(each => `"${each}"`).join(', ')
     check.fail(path, `needs to be one of ${plain}, or an object with one of ${listed}`)
     return
   }
-  const kind = kinds[0]
   const at = [...path, kind]
-  check.object(path, form, `a ${kind} prop`, kind === 'text' ? ['text', 'lines'] : [kind])
+  const isText = kind === 'text' || kind === 'line'
+  const own = kind === 'text' ? ['lines', 'cut'] : isText ? ['cut'] : []
+  check.object(path, form, `a ${kind} prop`, [kind, ...own, 'doc'])
+  if (has(form, 'doc')) check.doc([...path, 'doc'], form.doc)
+  for (const key of own) {
+    if (has(form, key) && form[key] !== true) {
+      check.fail([...path, key], 'can only be true, or left out')
+    }
+  }
   if (kind === 'text') {
     limitNamed(scope, at, form.text, 'value')
-    if (has(form, 'lines') && form.lines !== true) {
-      check.fail([...path, 'lines'], 'can only be true, or left out')
-    }
   } else if (kind === 'choice') {
     nameList(check, at, form.choice, 1)
-  } else {
+  } else if (kind === 'handler') {
+    if (form.handler !== true) check.name(at, form.handler, names.lower, 'handler argument')
+  } else if (propKinds.includes(kind)) {
     const ends = form[kind]
+    const isEnd = (end: unknown) => Number.isSafeInteger(end) && (end as number) >= 0
+    // A line's limit needs a name, as the renderer cuts to the one the Bifrost it runs on has.
+    const last = Array.isArray(ends) ? ends[1] : undefined
     const good =
       Array.isArray(ends) &&
       ends.length === 2 &&
-      ends.every(end => Number.isSafeInteger(end) && end >= 0) &&
-      ends[0] <= ends[1]
-    if (!good) check.fail(at, 'needs to be [lowest, highest], whole numbers from 0')
+      isEnd(ends[0]) &&
+      ((kind !== 'options' && typeof last === 'string') || (kind !== 'line' && isEnd(last))) &&
+      !(ends[0] > ends[1])
+    if (!good) check.fail(at, `needs to be ${rangeText[kind]}`)
+  } else if (form[kind] !== true) {
+    check.fail(at, 'can only be true')
   }
+}
+
+const rangeText: Record<string, string> = {
+  line: '[lowest, the name of a limit], where the lowest is a whole number from 0',
+  int: "[lowest, highest], whole numbers from 0, or a limit's name for the highest",
+  options: '[lowest, highest], whole numbers from 0',
+}
+
+// The one kind an object says a prop is.
+function kindOf(form: Obj): string | undefined {
+  const kinds = [...propKinds, ...plainProps].filter(kind => has(form, kind))
+  return kinds.length === 1 ? kinds[0] : undefined
+}
+
+// A range can end at another spec's limit, as a DiscussButton's title does at discuss.json's, so
+// the names are looked up once every spec is read.
+function checkEnds(specs: LoadedSpec[], limits: ReadonlyMap<string, number>): void {
+  for (const { check, raw } of specs) {
+    if (!isObject(raw.blocks)) continue
+    for (const [name, block] of Object.entries(raw.blocks)) {
+      if (!isObject(block) || !isObject(block.props)) continue
+      for (const [prop, form] of Object.entries(block.props)) {
+        const kind = isObject(form) ? kindOf(form) : undefined
+        if (!isObject(form) || (kind !== 'line' && kind !== 'int') || !Array.isArray(form[kind])) {
+          continue
+        }
+        const [low, end] = form[kind] as unknown[]
+        if (typeof end !== 'string') continue
+        const path = ['blocks', name, 'props', prop, kind]
+        const most = limits.get(end)
+        if (most === undefined) check.fail([...path, 1], `"${end}" isn't a value limit of any spec`)
+        else if ((low as number) > most) check.fail(path, `starts above "${end}", which is ${most}`)
+      }
+    }
+  }
+}
+
+// Every value limit of core.json and the specs by its name, which no two of them share.
+function valueLimits(files: Obj[]): Map<string, number> {
+  return new Map(
+    files.flatMap(file =>
+      Object.entries(isObject(file.limits) ? file.limits : {}).flatMap(([name, limit]) =>
+        isObject(limit) && typeof limit.value === 'number' ? [[name, limit.value] as const] : [],
+      ),
+    ),
+  )
+}
+
+// A block as the rest of the generator reads it.
+function fillBlock(raw: Obj, limits: ReadonlyMap<string, number>): Block {
+  const props = Object.entries(raw.props as Obj).map(([name, form]) => [name, propOf(form, limits)])
+  return { ...raw, props: Object.fromEntries(props) } as unknown as Block
+}
+
+function propOf(raw: unknown, limits: ReadonlyMap<string, number>): Prop {
+  if (!isObject(raw)) return { form: raw as PropForm }
+  const { doc, cut, ...form } = raw
+  const kind = kindOf(raw) as string
+  const beside = {
+    ...(doc === undefined ? {} : { doc }),
+    ...(cut === undefined ? {} : { cut }),
+    ...(typeof form.handler === 'string' ? { gives: form.handler } : {}),
+  }
+  if (!propKinds.includes(kind)) return { form: kind as PropForm, ...beside } as Prop
+  if (kind !== 'line' && kind !== 'int') return { form, ...beside } as unknown as Prop
+  const [low, end] = form[kind] as unknown[]
+  const range = typeof end === 'string' ? { [kind]: [low, limits.get(end)], end } : form
+  return { form: range, ...beside } as unknown as Prop
 }
 
 const isStringList = (form: unknown) => isObject(form) && form.list === 'string'

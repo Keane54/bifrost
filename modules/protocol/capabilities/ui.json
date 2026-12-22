@@ -24,73 +24,272 @@
       "doc": ["The most module.js can be, in bytes."] }
   },
   "blocks": {
-    "Panel": { "props": { "id": { "text": "shortText" } }, "required": ["id"],
-      "children": "blocks" },
+    "Panel": {
+      "doc": ["One of the module's panels, by its id in bifrost-module.json. `Panels` makes",
+              "these for you and only draws the open ones, so you rarely need it. It can only",
+              "go at the root, and an id the manifest hasn't got pauses the module."],
+      "props": {
+        "id": { "text": "shortText",
+          "doc": ["The panel's id in bifrost-module.json."] }
+      },
+      "required": ["id"], "children": "blocks"
+    },
     "Stack": {
-      "props": { "gap": { "int": [0, 32] },
-        "align": { "choice": ["leading", "center", "trailing"] } },
+      "doc": ["Puts blocks one under another: `<Stack gap={12}>...</Stack>`. The space between",
+              "them is 8 when you leave `gap` out. For a list that can get long, `List` only",
+              "draws the rows in view."],
+      "props": {
+        "gap": { "int": [0, 32],
+          "doc": ["The space between the blocks, 8 when you leave it out."] },
+        "align": { "choice": ["leading", "center", "trailing"] }
+      },
       "required": [], "children": "blocks"
     },
     "Row": {
-      "props": { "gap": { "int": [0, 32] }, "align": { "choice": ["top", "center", "bottom"] } },
+      "doc": ["Puts blocks side by side: `<Row><Text>Status</Text><Badge>Idle</Badge></Row>`.",
+              "They're centred up and down unless you give `align`, and it doesn't wrap onto a",
+              "second line."],
+      "props": {
+        "gap": { "int": [0, 32],
+          "doc": ["The space between the blocks, 8 when you leave it out."] },
+        "align": { "choice": ["top", "center", "bottom"] }
+      },
       "required": [], "children": "blocks"
     },
-    "Card": { "props": { "title": { "text": "shortText" } }, "required": [],
-      "children": "blocks" },
-    "Toolbar": { "props": {}, "required": [], "children": "blocks" },
+    "Card": {
+      "doc": ["Draws a box round its blocks, with an optional title on top, to group things",
+              "that belong together."],
+      "props": {
+        "title": { "text": "shortText", "cut": true }
+      },
+      "required": [], "children": "blocks"
+    },
+    "Toolbar": {
+      "doc": ["A row of buttons and other controls with a line under it, for the top of a",
+              "panel. The panel's title bar has its own Refresh button already, so there's no",
+              "need for one here."],
+      "props": {},
+      "required": [], "children": "blocks"
+    },
     "Text": {
-      "props": { "tone": { "choice": ["normal", "dim", "strong"] }, "lines": { "int": [1, 20] } },
+      "doc": ["Shows text, which wraps: `<Text tone=\"dim\">{name}</Text>`. It holds only text",
+              "and numbers, so another block inside it pauses the module.",
+              "",
+              "Text over 8,000 units is cut with \"...\", and a row under it is a `Text` of",
+              "its own. It isn't Markdown or HTML, and the user can't press it: use `Button`",
+              "or `SourceLink` for that."],
+      "props": {
+        "tone": { "choice": ["normal", "dim", "strong"] },
+        "lines": { "int": [1, 20],
+          "doc": ["The most lines to show, with the rest cut short. Leave it out to show them",
+                  "all."] }
+      },
       "required": [], "children": "text"
     },
-    "Heading": { "props": { "level": { "int": [1, 3] } }, "required": [], "children": "text" },
+    "Heading": {
+      "doc": ["A heading inside a panel, for a section. The panel has its title in its title",
+              "bar already. `level` is 1 to 3, where 1 is the biggest, and 2 when you leave it",
+              "out."],
+      "props": {
+        "level": { "int": [1, 3],
+          "doc": ["1 is the biggest, and it's 2 when you leave it out."] }
+      },
+      "required": [], "children": "text"
+    },
     "Badge": {
-      "props": { "tone": { "choice": ["neutral", "accent", "success", "warning", "danger"] } },
+      "doc": ["A small label in one of Bifrost's colours, for a status or a count: `<Badge",
+              "tone=\"success\">Passed</Badge>`. It's on one line. `tone` says what it means,",
+              "and you can't pick a colour of your own."],
+      "props": {
+        "tone": { "choice": ["neutral", "accent", "success", "warning", "danger"],
+          "doc": ["What it means, neutral when you leave it out."] }
+      },
       "required": [], "children": "text"
     },
     "Stat": {
-      "props": { "label": { "text": "shortText" }, "value": { "text": "shortText" } },
+      "doc": ["Shows one figure with its label above it: `<Stat label=\"Used today\"",
+              "value={String(used)} />`. Each is on one line, and `value` has to be a string,",
+              "so format a number first."],
+      "props": {
+        "label": { "text": "shortText", "cut": true },
+        "value": { "text": "shortText", "cut": true }
+      },
       "required": ["label", "value"], "children": "none"
     },
     "Button": {
-      "props": { "label": { "text": "shortText" }, "icon": "icon",
-        "style": { "choice": ["primary", "plain"] }, "disabled": "bool", "onPress": "handler" },
+      "doc": ["A button the user presses to do something: `<Button",
+              "onPress={save}>Save</Button>`.",
+              "",
+              "The words go inside it. `label` is what VoiceOver reads out, and what shows if",
+              "there's nothing else, though an older Bifrost shows a blank button then. Give",
+              "an icon on its own a `label`.",
+              "",
+              "`onPress` gets no event. To open a link use `SourceLink`, as a module can't",
+              "open one itself, and to suggest a session use `DiscussButton`."],
+      "props": {
+        "label": { "text": "shortText", "cut": true,
+          "doc": ["What's read out, and what shows if there's nothing else. The words go",
+                  "inside the button."] },
+        "icon": "icon",
+        "style": { "choice": ["primary", "plain"],
+          "doc": ["primary for the main thing to do, plain for no border."] },
+        "disabled": "bool",
+        "onPress": "handler"
+      },
       "required": [], "children": "text"
     },
     "Segmented": {
-      "props": { "options": { "options": [2, 8] }, "value": { "text": "shortText" },
-        "label": { "text": "shortText" }, "onChange": "handler" },
+      "doc": ["Lets the user pick one of 2 to 8 options shown side by side, like tabs or a",
+              "filter: `<Segmented options={[{ value: 'all', label: 'All' }, ...]}",
+              "value={view} onChange={setView} />`. For more options use `Select`.",
+              "",
+              "It shows the `value` you give it, so nothing moves until `onChange` sets a new",
+              "one. No two options can have the same value."],
+      "props": {
+        "options": { "options": [2, 8],
+          "doc": ["2 to 8 of them."] },
+        "value": { "text": "shortText",
+          "doc": ["The value of the option that's picked."] },
+        "label": { "text": "shortText", "cut": true,
+          "doc": ["Only read out, never shown."] },
+        "onChange": { "handler": "value",
+          "doc": ["Gets the value of the option the user picks."] }
+      },
       "required": ["options"], "children": "none"
     },
     "Select": {
-      "props": { "options": { "options": [1, 50] }, "value": { "text": "shortText" },
-        "label": { "text": "shortText" }, "onChange": "handler" },
+      "doc": ["A pop-up menu to pick one of 1 to 50 options, such as a channel picker:",
+              "`<Select options={channels.map(({ id, name }) => ({ value: id, label: name }))}",
+              "value={channel} onChange={setChannel} />`.",
+              "",
+              "It shows the `value` you give it, so nothing moves until `onChange` sets a new",
+              "one, and nothing is picked when no option has it. An empty list pauses the",
+              "module, so draw something else until there's an option. No two options can have",
+              "the same value."],
+      "props": {
+        "options": { "options": [1, 50],
+          "doc": ["1 to 50 of them."] },
+        "value": { "text": "shortText",
+          "doc": ["The value of the option that's picked."] },
+        "label": { "text": "shortText", "cut": true,
+          "doc": ["Only read out, never shown."] },
+        "onChange": { "handler": "value",
+          "doc": ["Gets the value of the option the user picks."] }
+      },
       "required": ["options"], "children": "none"
     },
     "TextField": {
-      "props": { "label": { "text": "shortText" }, "placeholder": { "text": "shortText" },
-        "defaultValue": { "text": "fieldMax", "lines": true },
-        "value": { "text": "fieldMax", "lines": true }, "valueSeq": { "int": [0, 2147483647] },
-        "maxLength": { "int": [1, 10000] }, "disabled": "bool", "onChange": "handler",
-        "onSubmit": "handler" },
+      "doc": ["A one-line box for the user to type in: `<TextField value={text}",
+              "onChange={setText} onSubmit={save} placeholder=\"Add a note\" />`.",
+              "",
+              "`onChange` and `onSubmit` get the text itself, not an event. `onSubmit` comes",
+              "when the user presses Return, and the box keeps its text until you change",
+              "`value`. Typing never waits for your module. Leave `value` out and it looks",
+              "after its own text, starting from `defaultValue`.",
+              "",
+              "`label` is only read out, by VoiceOver, so put a `Text` beside it for a label",
+              "people can see. There's no field with many lines."],
+      "props": {
+        "label": { "text": "shortText", "cut": true,
+          "doc": ["Only read out, never shown."] },
+        "placeholder": { "text": "shortText", "cut": true,
+          "doc": ["Shows in the box while it's empty."] },
+        "defaultValue": { "text": "fieldMax", "lines": true,
+          "doc": ["What it starts with when there's no `value`."] },
+        "value": { "text": "fieldMax", "lines": true },
+        "valueSeq": { "int": [0, 2147483647],
+          "doc": ["Leave it out, as the framework sends it with each `value`."] },
+        "maxLength": { "int": [1, "fieldMax"],
+          "doc": ["The most the user can type, 2,000 when you leave it out."] },
+        "disabled": "bool",
+        "onChange": { "handler": "text",
+          "doc": ["Gets the text after each edit."] },
+        "onSubmit": { "handler": "text",
+          "doc": ["Gets the text when the user presses Return."] }
+      },
       "required": [], "children": "none"
     },
-    "List": { "props": { "gap": { "int": [0, 32] } }, "required": [], "children": "blocks" },
-    "Loading": { "props": { "label": { "text": "shortText" } }, "required": [],
-      "children": "none" },
+    "List": {
+      "doc": ["Puts blocks one under another like a `Stack`, but only draws the ones in view,",
+              "so it suits a long list of rows. Give each row a `key`. It's for blocks only,",
+              "so there are no bullets. The whole module can have 5,000 blocks and texts, so",
+              "show the newest and a \"Show more\" button for more than that."],
+      "props": {
+        "gap": { "int": [0, 32],
+          "doc": ["The space between the rows, 4 when you leave it out."] }
+      },
+      "required": [], "children": "blocks"
+    },
+    "Loading": {
+      "doc": ["A spinner with a label, for the first time something loads: `<Loading",
+              "label=\"Reading Slack\" />`. Once there's something to show, keep showing it",
+              "while it loads again."],
+      "props": {
+        "label": { "text": "shortText", "cut": true }
+      },
+      "required": [], "children": "none"
+    },
     "EmptyState": {
-      "props": { "title": { "text": "shortText" },
-        "detail": { "text": "longText", "lines": true }, "icon": "icon" },
+      "doc": ["Says there's nothing to show and why, in the middle of the panel: `<EmptyState",
+              "title=\"No messages yet\" detail=\"Pick a channel to start.\" />`. It has no",
+              "button, so put one under it. It's also right for something the user has to do",
+              "first, such as connect Slack."],
+      "props": {
+        "title": { "text": "shortText", "cut": true },
+        "detail": { "text": "longText", "lines": true, "cut": true,
+          "doc": ["Smaller text under the title, which can have line breaks."] },
+        "icon": "icon"
+      },
       "required": ["title"], "children": "none"
     },
-    "ErrorLine": { "props": {}, "required": [], "children": "text" },
+    "ErrorLine": {
+      "doc": ["Shows an error message in the error colour: `<ErrorLine>Couldn't read the",
+              "sessions.</ErrorLine>`. Write it for the user, from the error's `code`. It has",
+              "no close button, so stop drawing it when it's over."],
+      "props": {},
+      "required": [], "children": "text"
+    },
     "DiscussButton": {
-      "props": { "label": { "text": "shortText" }, "title": { "line": [1, 80] },
-        "cards": "cards", "disabled": "bool" },
+      "doc": ["A button that suggests a session for the user to start, with cards they can",
+              "copy from: `<DiscussButton title=\"Fix the build\" cards={[{ label: 'Log',",
+              "text: log }]} />`. Needs `discuss`, and it's off without it.",
+              "",
+              "It has no `onPress`, as a press goes to Bifrost and your module never hears of",
+              "it. The user writes the prompt themselves, and the cards aren't sent with it.",
+              "The cards aren't cut, so one that's too long pauses the module: up to 8, each",
+              "with a label of up to 40 units and a text of 1 to 4,000."],
+      "props": {
+        "label": { "text": "shortText", "cut": true,
+          "doc": ["The words on the button, Discuss when you leave it out."] },
+        "title": { "line": [1, "discussTitle"], "cut": true,
+          "doc": ["What the session would be about, which the user sees first."] },
+        "cards": { "cards": true,
+          "doc": ["Up to 8 texts the user can copy into their prompt."] },
+        "disabled": "bool"
+      },
       "required": ["title"], "children": "none"
     },
     "SourceLink": {
-      "props": { "label": { "line": [1, 200] }, "href": "link", "slack": "slackRef",
-        "disabled": "bool" },
+      "doc": ["A link the user can press, to a web page or a Slack message, and the only way a",
+              "module can open one: `<SourceLink label=\"Open in Slack\" slack={{ channel, ts:",
+              "message.ts }} />` or `<SourceLink label=\"Release notes\"",
+              "href=\"https://example.com/notes\" />`. Give it one of the two, never both.",
+              "",
+              "`slack` needs `slack-read` and the channel chosen. `href` needs `open-links`: a",
+              "host the manifest names opens straight away and any other asks the user first.",
+              "Without what it needs it's drawn off, so there's no need to hide it.",
+              "",
+              "An `href` that isn't `https`, or has a login, a port or a private host, pauses",
+              "the module, so check a URL you got from a message before you draw it. It has no",
+              "`onPress`, as your module never hears of the press."],
+      "props": {
+        "label": { "line": [1, "shortText"], "cut": true },
+        "href": { "link": true,
+          "doc": ["An https URL to a public host, up to 2,048 units."] },
+        "slack": { "slackRef": true,
+          "doc": ["The message to open."] },
+        "disabled": "bool"
+      },
       "required": ["label"], "exactlyOne": ["href", "slack"], "children": "none"
     }
   },

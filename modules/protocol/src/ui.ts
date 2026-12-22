@@ -26,10 +26,13 @@ export interface UISurface {
 }
 
 // A form with its kind's name as its one key, so two forms are the same kind when their first keys
-// are.
+// are. A range has its numbers and not the name of the limit it ends at, so naming one changes
+// nothing.
 function propJson(form: PropForm): Json {
   if (typeof form === 'string') return form
-  return 'text' in form ? { text: form.text, lines: form.lines === true } : { ...form }
+  if ('text' in form) return { text: form.text, lines: form.lines === true }
+  if ('line' in form) return { line: form.line }
+  return 'int' in form ? { int: form.int } : { ...form }
 }
 
 const signalJson = (form: SignalForm): Json => form as Json
@@ -44,7 +47,7 @@ export function uiSurface(spec: Spec): UISurface {
         name,
         {
           props: Object.fromEntries(
-            Object.entries(block.props).map(([prop, form]) => [prop, propJson(form)]),
+            Object.entries(block.props).map(([prop, { form }]) => [prop, propJson(form)]),
           ),
           required: [...block.required],
           exactlyOne: [...(block.exactlyOne ?? [])],
@@ -65,7 +68,7 @@ export function uiSurface(spec: Spec): UISurface {
 // The value limits the blocks' text props name.
 export const uiLimits = (spec: Spec): string[] =>
   Object.values(spec.blocks).flatMap(block =>
-    Object.values(block.props).flatMap(form =>
+    Object.values(block.props).flatMap(({ form }) =>
       typeof form === 'object' && 'text' in form ? [form.text] : [],
     ),
   )

@@ -1788,7 +1788,7 @@ export function swiftUI(spec: Spec): string {
     )
   const strings = (list: string[]) => `[${list.map(swiftString).join(', ')}]`
   const blocks = Object.entries(spec.blocks).flatMap(([name, block]) => {
-    const props = Object.entries(block.props).flatMap(([key, form]) =>
+    const props = Object.entries(block.props).flatMap(([key, { form }]) =>
       fit(`${swiftString(key)}: ${prop(form)},`, '                ', 'swift'),
     )
     return [

@@ -264,8 +264,13 @@ describe('eachKindIsHeldToItsRelease', () => {
     const made = structuredClone(loadSpecs(good))
     const notes = made.specs.find(each => each.capability === 'notes') as Loose
     notes.blocks = {
-      Badge: { props: { tone: { choice: ['plain', 'loud'] } }, required: [], children: 'text' },
-      Rule: { props: {}, required: [], children: 'none' },
+      Badge: {
+        doc: ['A label.'],
+        props: { tone: { form: { choice: ['plain', 'loud'] } } },
+        required: [],
+        children: 'text',
+      },
+      Rule: { doc: ['A line.'], props: {}, required: [], children: 'none' },
     }
     notes.icons = ['check', 'x']
     notes.signals = { refresh: 'null', update: { note: 'string', other: 'string' } }
@@ -338,7 +343,7 @@ describe('eachKindIsHeldToItsRelease', () => {
     [
       'choice',
       'notes',
-      s => s.blocks.Badge.props.tone.choice.pop(),
+      s => s.blocks.Badge.props.tone.form.choice.pop(),
       "Badge's prop tone lost the choice loud",
     ],
     ['icon', 'notes', s => s.icons.pop(), 'the icon x is gone'],
@@ -414,7 +419,9 @@ describe('whatOnlyAReleaseRefusesWaitsForItsRecordToo', () => {
       title: 'Blocks',
       doc: ['The blocks a module draws with.'],
       icons: ['check'],
-      blocks: { Badge: { props: { icon: 'icon' }, required: [], children: 'text' } },
+      blocks: {
+        Badge: { doc: ['A label.'], props: { icon: 'icon' }, required: [], children: 'text' },
+      },
     }
     writeFileSync(join(at.protocol, 'capabilities', 'ui.json'), JSON.stringify(spec, null, 2))
     edit(at.protocol, 'notes', notes => {

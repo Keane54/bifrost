@@ -122,7 +122,7 @@ test('swiftAndTypeScriptMatchTheUISpec', () => {
     name,
     plain(
       block,
-      Object.fromEntries(Object.entries(block.props).map(([prop, form]) => [prop, rule(form)])),
+      Object.fromEntries(Object.entries(block.props).map(([prop, { form }]) => [prop, rule(form)])),
     ),
   ])
   const written = Object.entries<BlockRule>(blocks).map(([name, each]) => [

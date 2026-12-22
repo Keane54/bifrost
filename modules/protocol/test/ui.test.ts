@@ -36,25 +36,30 @@ const ui = () => ({
     nodes: { value: 50, client: true, doc: ['The nodes in a tree.'] },
     shortText: { value: 200, client: true, doc: ['The most a label takes.'] },
     longText: { value: 8000, client: true, doc: ['The most a detail takes.'] },
+    widthMost: { value: 10, client: true, doc: ['The most a width can be.'] },
+    titleText: { value: 80, client: true, doc: ['The most a title takes.'] },
   },
   blocks: {
     Badge: {
+      doc: ['A small label.'],
       props: { tone: { choice: ['neutral', 'accent', 'danger'] }, icon: 'icon' },
       required: [],
       children: 'text',
     },
     Field: {
+      doc: ['A field.'],
       props: {
         label: { text: 'shortText' },
         detail: { text: 'longText', lines: true },
         width: { int: [1, 10] },
-        title: { line: [1, 80] },
+        title: { line: [1, 'titleText'] },
         choices: { options: [2, 8] },
       },
       required: ['label'],
       children: 'none',
     },
     Source: {
+      doc: ['A link.'],
       props: { href: 'link', slack: 'slackRef' },
       required: [],
       exactlyOne: ['href', 'slack'],
@@ -119,7 +124,7 @@ test('aNewBlockPropChoiceIconOrSignalKeyTakesTheNextRevision', () => {
     spec.icons.push('plus')
     spec.blocks.Badge.props.tone.choice.push('success')
     spec.blocks.Field.props.hint = { text: 'shortText' }
-    spec.blocks.Rule = { props: {}, required: [], children: 'none' }
+    spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
     spec.signals.update.connection = { only: true, optional: true }
     spec.signals.theme = 'string'
   })
@@ -162,7 +167,7 @@ describe('uiCantGrowUntilTheCompilerKnows', () => {
     [
       'a block',
       spec => {
-        spec.blocks.Rule = { props: {}, required: [], children: 'none' }
+        spec.blocks.Rule = { doc: ['A line.'], props: {}, required: [], children: 'none' }
       },
       ['the block Rule is new'],
     ],
@@ -309,7 +314,7 @@ describe('aBlockAnIconOrASignalThatGivesLessIsRefused', () => {
     [
       'a line',
       spec => {
-        spec.blocks.Field.props.title.line = [1, 79]
+        spec.limits.titleText.value = 79
       },
       "Field's prop title takes less than it did",
     ],
@@ -447,6 +452,42 @@ describe('aBadUISpecIsRefused', () => {
       },
       'ui.json: blocks.Badge.children',
     ],
+    ['a block with no doc', spec => delete spec.blocks.Badge.doc, 'ui.json: blocks.Badge: '],
+    [
+      'a doc that would end its comment',
+      spec => {
+        spec.blocks.Badge.props.icon = { icon: true, doc: ['An icon */ or not.'] }
+      },
+      'ui.json: blocks.Badge.props.icon.doc',
+    ],
+    [
+      'a cut on what is not for reading',
+      spec => {
+        spec.blocks.Field.props.width.cut = true
+      },
+      'ui.json: blocks.Field.props.width.cut',
+    ],
+    [
+      'an end no spec has a limit for',
+      spec => {
+        spec.blocks.Field.props.width.int = [1, 'tinyWidth']
+      },
+      'ui.json: blocks.Field.props.width.int[1]',
+    ],
+    [
+      'a line whose end is a number',
+      spec => {
+        spec.blocks.Field.props.title.line = [1, 80]
+      },
+      'ui.json: blocks.Field.props.title.line',
+    ],
+    [
+      'a named end below the lowest',
+      spec => {
+        spec.blocks.Field.props.width.int = [11, 'widthMost']
+      },
+      'ui.json: blocks.Field.props.width.int',
+    ],
     [
       'a doc for a signal there is none of',
       spec => {
@@ -489,6 +530,47 @@ describe('aBadUISpecIsRefused', () => {
       },
     )
   })
+})
+
+// What a block or a prop says, which text the renderer cuts and what a handler is given are for the
+// module's side alone, and a cap is the same cap by its name or by its number, so none of them is a
+// change to the wire.
+test('docsCutsAndNamedEndsStayOutOfTheLock', () => {
+  const { plan, entry } = planned(spec => {
+    const { Badge, Field, Source } = spec.blocks
+    Badge.doc = ['Another label.', '', 'On one line.']
+    Badge.props.icon = { icon: true, doc: ['Before the text.'] }
+    Badge.props.tone.doc = ['What it means.']
+    Field.props.label.cut = true
+    Field.props.title.cut = true
+    Field.props.width = { int: [1, 'widthMost'], doc: ['How wide.'] }
+    Source.props.href = { link: true, doc: ['A page.'] }
+  })
+  assert.deepEqual([entry.from, entry.to, entry.changes, entry.review], [1, 1, [], []])
+  assert.equal(lockText(plan.lock), lockText(locked))
+  assert.deepEqual(plan.lock.capabilities.ui.surface.blocks?.Field.props.width, { int: [1, 10] })
+})
+
+test('aHandlerSaysWhatItGivesAndTheLockOnlyThatItsAHandler', () => {
+  const change = (form: unknown) => (spec: Loose) => {
+    spec.blocks.Badge.props.onPress = form
+  }
+  const made = (form: unknown) => planLock(locked, specsWith(change(form))).lock
+  assert.equal(
+    made({ handler: 'value', doc: ['Gets the value.'] }).capabilities.ui.sha256,
+    made('handler').capabilities.ui.sha256,
+  )
+  assert.throws(() => specsWith(change({ handler: 'a value' })), SpecError)
+})
+
+// A cap another spec has can be an end too, as a DiscussButton's title has discuss.json's.
+test('anEndCanBeAnotherSpecsLimit', () => {
+  const specs = specsWith((spec, slack) => {
+    slack.limits.reach = { value: 12, client: true }
+    spec.blocks.Field.props.width.int = [1, 'reach']
+  })
+  const width = specs.specs.find(each => each.capability === 'ui')?.blocks.Field.props.width
+  assert.deepEqual(width?.form, { int: [1, 12], end: 'reach' })
 })
 
 // The client has a type of what each signal hands a module, with its doc, and rewording one is no

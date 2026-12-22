@@ -230,16 +230,29 @@ export const plainProps = ['bool', 'icon', 'handler', 'cards', 'link', 'slackRef
 export type PropForm =
   | (typeof plainProps)[number]
   | { text: string; lines?: true }
-  | { line: [number, number] }
-  | { int: [number, number] }
+  | { line: [number, number]; end: string }
+  | { int: [number, number]; end?: string }
   | { choice: string[] }
   | { options: [number, number] }
 
-// A building block: its props, the ones it can't do without, and what it can hold, nothing, only
-// text, or any block but a Panel. It needs one of the props exactlyOne names and never two.
+// A prop as the loader gives it. form is all the wire has of it, with each range's ends as numbers
+// and end the name of the limit the upper one is, when the spec names one. The rest is for the
+// module's side alone: what the prop is for, whether the renderer cuts the text to its limit, and
+// what a handler is given, under the name its argument has.
+export interface Prop {
+  form: PropForm
+  doc?: string[]
+  cut?: true
+  gives?: string
+}
+
+// A building block: what it's for, its props, the ones it can't do without, and what it can hold,
+// nothing, only text, or any block but a Panel. It needs one of the props exactlyOne names and
+// never two.
 export const childRules = ['none', 'text', 'blocks'] as const
 export interface Block {
-  props: Record<string, PropForm>
+  doc: string[]
+  props: Record<string, Prop>
   required: string[]
   exactlyOne?: string[]
   children: (typeof childRules)[number]
