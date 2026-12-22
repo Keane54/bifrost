@@ -60,17 +60,26 @@ function Thread({ channel, ts }: { channel: string; ts: string }) {
 The timer stops once the thread's there or a read is refused. An `every` would go on asking after
 that, for a page Bifrost already has.
 
+A thread that's there asks for nothing more, so it doesn't notice when the module can't read the
+channel any longer. `useSlack` does and drops its page, so draw the thread only while that page is
+there: `{page && <Thread channel={channel} ts={ts} />}`.
+
 ## What to say when it can't read
 
 | Code | What to do |
 | --- | --- |
 | `slack-not-connected` | Point the user to Settings > Modules, where they connect it |
 | `channel-not-chosen` | Offer the channels from `useSlackChannels` instead |
+| `channel-not-readable` | It's no longer accessible, so offer the others and no retry |
 | `not-allowed` | Say the module isn't allowed to read Slack |
 | `call-failed` | Keep what's on screen and offer a retry with `reload()` |
 
 After `call-failed` the hook waits for Refresh, `reload()` or another channel, as asking again by
 itself would keep a failing Slack busy.
+
+When Slack connects or goes, or the user changes the module's channels, the Slack hooks let go of
+their pages, channels and names and ask again. They only let go of their own, so if you've put any
+of it in state or a variable, drop it when the hook does.
 
 ## Showing a message
 

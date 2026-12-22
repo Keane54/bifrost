@@ -14,10 +14,12 @@ import Testing
 // Every setting a record can hold, as Bifrost writes them.
 private let jobs = #""llm-jobs":{"dailyCap":5,"model":"opus","suggests":{"dailyCap":20}}"#
 private let links = #""open-links":{"hosts":["example.com","b.example"]}"#
-private let slack = #""slack-read":{"channels":["C0123ABCD","C0456EFGH"]}"#
+private let slack = #""slack-read":{"workspaces":{"T0EXAMPLE1":["C0123ABCD","C0456EFGH"]}}"#
+private let noSlack = #""slack-read":{"workspaces":{}}"#
 private let later = #""\#(laterPermission)":{"channels":["C0123ABCD"],"deep":[1,{"a":null}]}"#
 
-// The same three as Bifrost Dev builds wrote them before settings had a place of their own.
+// The same three as Bifrost Dev builds wrote them before settings had a place of their own. The
+// channels don't say which workspace they're from, so none of them count.
 private let loose = #""channels":["C0123ABCD","C0456EFGH"],"dailyCap":5,"#
     + #""hosts":["example.com","b.example"],"model":"opus","suggests":{"dailyCap":20}"#
 
@@ -93,11 +95,10 @@ struct PermissionSettingsTests {
         var store = await open(folder.url)
         await ended(store.addDiscussSession("session"))
         let cap = #""llm-jobs":{"dailyCap":5,"model":null,"suggests":null}"#
-        let emptied = #""slack-read":{"channels":[]}"#
         #expect(
             try written(folder.url)
                 == StoreText.json(
-                    record([], removed: ["slack-read"], settings(cap, emptied))))
+                    record([], removed: ["slack-read"], settings(cap, noSlack))))
         for _ in 0..<2 {
             let read = store.record("demo")
             #expect(read.grants.allowed.isEmpty && read.channels.isEmpty && read.hosts == nil)
@@ -113,7 +114,8 @@ struct PermissionSettingsTests {
     func anAnsweredPermissionKeepsItsSettings(on: Bool) async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
-        let slack = #""slack-read":{"channels":["C0123ABCD"],"threads":false}"#
+        let slack =
+            #""slack-read":{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]},"threads":false}"#
         let answered = everything + [laterPermission]
         let text = record(
             on ? answered : ["read-usage"], removed: on ? ["read-usage"] : answered,
@@ -202,12 +204,11 @@ struct PermissionSettingsTests {
         #expect(approval.new.contains(.slackRead) && approval.slackConnected == false)
         up.desk.answer(true, item: item.id)
         #expect(await ended(asking))
-        #expect(up.channels(of: "demo").isEmpty)
-        guard case .channels(let pick)? = up.desk.current?.kind else {
+        #expect(up.kept("demo").isEmpty)
+        guard case .channels? = up.desk.current?.kind else {
             Issue.record("No picker followed the Allow.")
             return
         }
-        #expect(pick.chosen.isEmpty)
     }
 
     // A cap the user picked never raises what the ask shows, and one below it still holds after an
@@ -231,8 +232,9 @@ struct PermissionSettingsTests {
 
     // MARK: Files from Bifrost Dev and from a text editor
 
-    // Bifrost Dev builds wrote each setting loose on the record. They're read as they were, a
-    // record nothing changes goes back as it came, and the first change writes only the new shape.
+    // Bifrost Dev builds wrote each setting loose on the record. They're read as they were, apart
+    // from the channels, a record nothing changes goes back as it came, and the first change writes
+    // only the new shape.
     @Test func aRecordWithLooseSettingsIsReadAndWrittenInTheNewShape() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -240,7 +242,7 @@ struct PermissionSettingsTests {
         try StoreText.writeGrants(["demo": text], in: folder.url)
         let store = await open(folder.url)
         let read = store.record("demo")
-        #expect(read.channels == ["C0123ABCD", "C0456EFGH"])
+        #expect(!read.keepsChannels)
         #expect(read.hosts == ["example.com", "b.example"])
         #expect(read.dailyCap == 5 && read.model == .opus)
         #expect(read.suggests == JobSuggestion(dailyCap: 20))
@@ -249,14 +251,15 @@ struct PermissionSettingsTests {
         await ended(store.update("demo") { $0.jobsToday = 1 })
         #expect(
             try written(folder.url)
-                == StoreText.json(record(everything, settings(jobs, links, slack)))
+                == StoreText.json(record(everything, settings(jobs, links, noSlack)))
                 .setting(["jobsToday"], to: 1))
         #expect(await open(folder.url).record("demo") == store.record("demo"))
     }
 
     // An older Bifrost Dev build that opens the new shape can't see the settings, so it keeps them
-    // and writes its own beside them. Each is then the narrower of the two, so a channel or a host
-    // the user left out there doesn't come back, and nor does a higher cap from either side.
+    // and writes its own beside them. Each is then the narrower of the two, so a host the user left
+    // out there doesn't come back, and nor does a higher cap from either side. The channels go, as
+    // the ones that build wrote have no workspace.
     @Test(arguments: [
         (#""channels":["C0123ABCD","C0789IJKL"],"hosts":["example.com"],"dailyCap":3"#, 3),
         (#""channels":["C0123ABCD"],"hosts":["example.com","c.example"],"dailyCap":400"#, 5),
@@ -270,7 +273,7 @@ struct PermissionSettingsTests {
         try StoreText.writeGrants(["demo": record(everything, both)], in: folder.url)
         let store = await open(folder.url)
         let read = store.record("demo")
-        #expect(read.channels == ["C0123ABCD"] && read.hosts == ["example.com"])
+        #expect(!read.keepsChannels && read.hosts == ["example.com"])
         #expect(read.dailyCap == cap && read.model == .opus)
         await ended(store.update("demo") { $0.jobsToday = 1 })
         let saved = try #require(written(folder.url)?.object)
@@ -278,9 +281,10 @@ struct PermissionSettingsTests {
         #expect(await open(folder.url).record("demo") == store.record("demo"))
     }
 
-    // What the last build with loose settings really left after the user unticked a channel and
-    // set a lower cap in it, on a file in the new shape. Both changes hold, and it never saw the
-    // hosts, so opening links straight away is asked about again.
+    // What the last build with loose settings really left after the user unticked a channel and set
+    // a lower cap in it, on a file in the new shape. The cap holds, no channel counts until the
+    // user chooses again, and it never saw the hosts, so opening links straight away is asked about
+    // again.
     @Test func aFileAnOlderDevBuildWroteOverKeepsWhatItTook() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -289,7 +293,7 @@ struct PermissionSettingsTests {
         try StoreText.writeGrants(["demo": record(everything, written)], in: folder.url)
         let read = await open(folder.url).record("demo")
         #expect(read.grants.allowed == [.notify, .jobs, .slackRead, .openLinks])
-        #expect(read.channels == ["C0123ABCD"] && read.dailyCap == 3 && read.hosts == nil)
+        #expect(!read.keepsChannels && read.dailyCap == 3 && read.hosts == nil)
         let links = PermissionCase.entry("open-links", #","hosts":["example.com"]"#)
         let demo = try ModuleManifest.parse(moduleBytes(entries: [links]).manifest).get()
         #expect(read.allowedHosts(in: demo) == [])
@@ -310,7 +314,8 @@ struct PermissionSettingsTests {
         let store = await open(folder.url)
         #expect(store.record("demo").channels.isEmpty && store.record("demo").hosts == nil)
         #expect(store.record("demo").model == nil && store.record("demo").suggests == nil)
-        #expect(store.record("both").channels == ["C0123ABCD", "C0456EFGH"])
+        #expect(
+            store.record("both").channels == (fields == loose ? [] : ["C0123ABCD", "C0456EFGH"]))
         #expect(!store.record("both").grants.allowed.contains(.slackRead))
         await ended(store.update("demo") { $0.jobsToday = 1 })
         let saved = try #require(written(folder.url)?.object?["settings"]?.object)
@@ -325,7 +330,10 @@ struct PermissionSettingsTests {
         settings(#""llm-jobs":null,"open-links":null,"slack-read":null"#),
         settings(
             #""llm-jobs":{"dailyCap":"no"},"open-links":{"hosts":"any"},"#
-                + #""slack-read":{"channels":{"a":1}}"#),
+                + #""slack-read":{"workspaces":{"T0EXAMPLE1":{"a":1}}}"#),
+        settings(
+            #""llm-jobs":{"dailyCap":0},"open-links":{"hosts":7},"#
+                + #""slack-read":{"channels":["C0123ABCD"],"workspaces":["C0123ABCD"]}"#),
     ])
     func settingsThatCantBeReadTakeTheStrictEnd(fields: String) async throws {
         let folder = try TemporaryFolder()
@@ -333,7 +341,7 @@ struct PermissionSettingsTests {
         try StoreText.writeGrants(["demo": record(everything, fields)], in: folder.url)
         let read = await open(folder.url).record("demo")
         #expect(read.grants.allowed == [.notify, .jobs, .slackRead, .openLinks])
-        #expect(read.channels.isEmpty && read.hosts == [] && read.dailyCap == 1)
+        #expect(!read.keepsChannels && read.hosts == [] && read.dailyCap == 1)
         #expect(read.reach.settings[.jobs]?.cap == 1)
     }
 
@@ -371,9 +379,25 @@ struct PermissionSettingsTests {
             ]
         case .slackRead:
             [
-                "channels": [
-                    (#"{"channels":["C0123ABCD","C0456EFGH"]}"#, #"{"channels":["C0123ABCD"]}"#)
-                ]
+                // An untick, a whole workspace gone, and the same id moved to another workspace or
+                // taken from one of two that have it.
+                "workspaces": [
+                    (
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD","C0456EFGH"]}}"#,
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}"#
+                    ),
+                    (#"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}"#, #"{"workspaces":{}}"#),
+                    (
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}"#,
+                        #"{"workspaces":{"T0EXAMPLE2":["C0123ABCD"]}}"#
+                    ),
+                    (
+                        #"{"workspaces":{"T0EXAMPLE1":["C0123ABCD"],"T0EXAMPLE2":["C0123ABCD"]}}"#,
+                        #"{"workspaces":{"T0EXAMPLE2":["C0123ABCD"]}}"#
+                    ),
+                ],
+                // What Bifrost Dev wrote before workspaces, which gives a module nothing.
+                "channels": [],
             ]
         case .openLinks:
             [
@@ -410,14 +434,14 @@ struct PermissionSettingsTests {
     // Narrowing any permission's setting takes the stamp at once, so when the disk refuses the
     // write a restart gives nothing back, neither the grant nor what the setting held. The file
     // still has the older shape here half the time, as a save that fails is also one that never
-    // moved it.
+    // moved it. That shape has no channels to narrow, as they had no workspace.
     @Test(arguments: ModulePermission.allCases, [settings(jobs, links, slack), loose])
     func aNarrowedSettingStaysNarrowOnAFullDisk(permission: ModulePermission, fields: String)
         async throws
     {
         let edit = Self.narrowing(permission)
         #expect((edit == nil) == (permission.setting == nil))
-        guard let edit else { return }
+        guard let edit, permission != .slackRead || fields != loose else { return }
         let folder = try TemporaryFolder()
         defer { folder.remove() }
         let text = record(everything, fields)
@@ -430,7 +454,7 @@ struct PermissionSettingsTests {
         #expect(try written(folder.url) == StoreText.json(text))
 
         let next = await open(folder.url).record("demo")
-        #expect(next.grants.allowed.isEmpty && next.channels.isEmpty && next.hosts == nil)
+        #expect(next.grants.allowed.isEmpty && !next.keepsChannels && next.hosts == nil)
         #expect(next.model == nil && next.suggests == nil && next.dailyCap == 5)
 
         saves.letThrough()

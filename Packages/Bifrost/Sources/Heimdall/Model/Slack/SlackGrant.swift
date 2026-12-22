@@ -69,6 +69,15 @@ package enum SlackCodes {
         "invalid_cursor",
     ]
 
+    // What a read of a channel that a lookup didn't show is public gets, in the form of Slack's
+    // own.
+    static let notPublic = SlackProblem.slack("not_public")
+
+    // True when the read failed as the channel's gone or isn't known to be public.
+    static func isGone(_ problem: SlackProblem) -> Bool {
+        problem == notPublic || problem == .slack("channel_not_found")
+    }
+
     // True when a failed read of a channel means Slack won't give it to Bifrost, so what was read
     // before has to go. A code that isn't known counts, as keeping the messages of a channel that
     // has turned private is worse than reading one again.

@@ -3,7 +3,7 @@ import BifrostSessions
 import Foundation
 
 // Reads the MCP servers of the Claude Code of the user and their tools: the probe of RunArgs, with
-// the env of the claude runs, stopped at its first system/init event (ProcessLines). The probe
+// the env of a print run, stopped at its first system/init event (ProcessLines). The probe
 // gets SIGTERM, so claude can end its MCP servers, and SIGKILL 2 s later if it still runs. The run
 // of the drafts reads the servers before its claude run, and Settings reads them for the ticket
 // source picker.
@@ -19,9 +19,10 @@ package struct InventoryReader: Sendable {
 
     // The probe in the folder. The folder must exist.
     package func command(in folder: URL) -> Command {
-        Command(
-            claude.path, RunArgs.inventory(), directory: folder.path(percentEncoded: false),
-            environment: claude.environment, timeout: RunArgs.inventoryLimit,
+        let arguments = RunArgs.inventory()
+        return Command(
+            claude.path, arguments, directory: folder.path(percentEncoded: false),
+            environment: claude.environment(for: arguments), timeout: RunArgs.inventoryLimit,
             killSignal: .terminate, terminateGrace: Self.grace)
     }
 

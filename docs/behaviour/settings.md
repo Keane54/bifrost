@@ -83,7 +83,7 @@ it appears.
 | 5 | macOS notification | A check box |
 | 6 | Sound for a red box | A check box |
 | 7 | Start at login | A check box |
-| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." |
+| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
 | 9 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
 | 10 | Snap distance | Pixels from 0 to 32 |
 | 11 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |
@@ -117,8 +117,8 @@ A few rows need more than their control to explain them:
   also has an "Open System Settings" button, which opens Login Items & Extensions.
 
 Below the last row, General shows the version of the app, such as "Bifrost 0.0.1"
-(`SettingsModel.appVersion`, from the app's bundle). Above the first row, a notice shows when
-Claude Code is older than the version Bifrost needs, or when Bifrost can't find it
+(`SettingsModel.appVersion`, from the app's bundle). Above the first row, a notice shows when Claude
+Code is older than the version Bifrost needs, or when Bifrost can't find it or read its version
 (`SettingsModel.versionNotice`, which the shell takes from the version check of the live model).
 Neither shows while a search is on.
 

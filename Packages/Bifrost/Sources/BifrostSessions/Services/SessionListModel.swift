@@ -4,8 +4,8 @@ import Observation
 package enum SessionListStatus: Sendable, Equatable {
     // The app starts, and no list came yet.
     case starting
-    // The app cannot find claude. The registry does not start (docs/behaviour/shell.md, The
-    // start order).
+    // The app cannot find claude. The registry does not start until it does
+    // (docs/behaviour/shell.md, The start order).
     case claudeNotFound
     // The last update had no error.
     case ready
@@ -49,7 +49,7 @@ public final class SessionListModel {
     }
 
     // The status of the list. The rows of a poll with an error stay on screen. The status
-    // "claude not found" never changes: with no claude, nothing more starts.
+    // "claude not found" stays until a later search finds claude.
     package var status: SessionListStatus {
         if claudeNotFound { return .claudeNotFound }
         guard let source, source.loaded else { return .starting }
@@ -65,14 +65,14 @@ public final class SessionListModel {
         }
     }
 
-    // Read the rows and the error from the source from now on. After "claude not found" the list
-    // reads nothing.
+    // Read the rows and the error from the source from now on. The start gives it when it has
+    // claude, also when an earlier search found none.
     package func read(from source: any SessionRowSource) {
-        guard !claudeNotFound else { return }
+        claudeNotFound = false
         self.source = source
     }
 
-    // The app cannot find claude. This status stays until the app quits.
+    // The app cannot find claude. This status stays until read(from:).
     package func claudeMissing() {
         source = nil
         claudeNotFound = true

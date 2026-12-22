@@ -723,10 +723,12 @@ struct RequestRoundTests {
     struct Drops: DropTests {}
     @MainActor @Suite("the details of a drop", .serialized)
     struct DropDetails: DropTests {}
+    @MainActor @Suite("a PR that closed, merged or can't be found", .serialized)
+    struct Gone: DropTests {}
     @MainActor @Suite("edits of a person and the fix commit", .serialized)
     struct Edits {}
     @MainActor @Suite("proposals from a round", .serialized)
-    struct Proposals {}
+    struct Proposals: DropTests {}
     @MainActor @Suite("the AI credit in commits and replies", .serialized)
     struct Credit {}
 }
@@ -2269,7 +2271,8 @@ extension RequestRoundTests.Drops {
         await f.end()
     }
 
-    // A merged, a closed and a not found PR lose their session and their copy.
+    // A merged PR loses its session and its copy at once. A closed or a not found one can come
+    // back, so its clean copy goes a day later.
     @Test(arguments: ["MERGED", "CLOSED", "NOT_FOUND", "NO_REPOSITORY"])
     func aPRThatReallyClosedIsDropped(_ kind: String) async throws {
         let f = try await fixtureWithSession()
@@ -2289,12 +2292,26 @@ extension RequestRoundTests.Drops {
         default:
             f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(kind))
         }
-        f.rounds.afterPoll(Rows.answer(mine: []))
-        await waitUntil { f.rounds.drops[f.pr] == nil }
+        await leaveOut(f)
+        if kind != "MERGED" {
+            #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
+            #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+            #expect(f.store.state.prs[f.pr]?.questions.isEmpty == false)
+            #expect(FileManager.default.fileExists(atPath: f.worktree))
+            #expect(f.events.values.isEmpty)
+            try await f.pass(.seconds(24 * 3600))
+            await leaveOut(f)
+        }
         #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]))
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
         #expect(!FileManager.default.fileExists(atPath: f.worktree))
-        #expect(f.events.values.isEmpty)
+        let why =
+            switch kind {
+            case "MERGED": "\(f.pr.text) was merged"
+            case "CLOSED": "\(f.pr.text) has been closed for a day"
+            default: "GitHub hasn't found \(f.pr.text) for a day"
+            }
+        #expect(f.events.values == ["Reviews: \(why), so Bifrost deleted its copy."])
         await f.end()
     }
 
@@ -2307,7 +2324,7 @@ extension RequestRoundTests.Drops {
         #expect(stateReads(f) == 1)
         #expect(f.store.state.prs[f.pr]?.requestSession != nil)
         #expect(FileManager.default.fileExists(atPath: f.worktree))
-        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("CLOSED"))
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
         f.rounds.afterPoll(Rows.answer(mine: []))
         await waitUntil { f.rounds.drops[f.pr] == nil }
         #expect(stateReads(f) == 2)
@@ -2546,8 +2563,8 @@ extension RequestRoundTests.Drops {
 }
 
 extension RequestRoundTests.DropDetails {
-    // A PR with no worktree (only its held items, questions or marks are left) loses them after a
-    // day with no line about a copy.
+    // A PR with no worktree leaves no line about a copy after a day. Its questions, held items and
+    // marks stay for their 30 days (RequestRoundTests.Gone).
     @Test func aPRWithNoWorktreeIsDroppedWithNoLine() async throws {
         let f = try await fixtureWithSession()
         await leaveOut(f)
@@ -2689,7 +2706,7 @@ extension RequestRoundTests.DropDetails {
                 headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: [:],
                 posts: [Posts.commit(["own.txt"]), Posts.push()], own: true)
         }
-        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("CLOSED"))
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("MERGED"))
         f.rounds.afterPoll(Rows.answer(mine: []))
         await waitUntil { f.rounds.drops[f.pr] == nil }
         #expect(f.events.values.first?.contains("with 3 changes") == true)
@@ -2718,6 +2735,288 @@ extension RequestRoundTests.DropDetails {
         #expect(await f.rounds.removeAll { nil } == nil)
         #expect(f.deps.calls.claudeRuns.contains(["rm", "abcdef12"]))
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
+        await f.end()
+    }
+}
+
+extension RequestRoundTests.Gone {
+    private func goes(_ f: RequestFixture, _ state: String) {
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle(state))
+    }
+
+    private static let notFound = ReviewData.json([
+        "data": ["repository": ["pullRequest": .null]],
+        "errors": [["type": "NOT_FOUND", "message": "Could not resolve to a PR."]],
+    ])
+
+    // A PR that closes and opens again a few days later has the same card with the same held
+    // change, although its copy went in between. No round starts for it, and Apply still pushes
+    // the change.
+    @Test func aCardSurvivesACloseAndReopen() async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        let item = try f.node("PRRT_1")
+        let question = try #require(f.store.state.prs[f.pr]?.questions[item])
+        goes(f, "CLOSED")
+        await leaveOut(f)
+        try await f.pass(.seconds(3 * 24 * 3600))
+        await leaveOut(f)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        goes(f, "OPEN")
+        f.rounds.afterPoll(f.answer)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.questions == [item: question])
+        #expect(state.stored.object?["keptSince"] == nil)
+        #expect(f.store.state.queue.isEmpty && f.rounds.queue.runningJob(of: f.pr) == nil)
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: held.commit).name])
+        let ends = await f.rounds.applyProposals(f.pr, items: [item])
+        #expect(ends == [item: .done(pushed: held.commit)])
+        #expect(try await f.branch() == held.commit)
+        await f.end()
+    }
+
+    // Bifrost asks GitHub about a card that outlived its copy once a day, also over a restart,
+    // and a merge ends it as soon as Bifrost sees it.
+    @Test func aMergeEndsAKeptCard() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        goes(f, "CLOSED")
+        await leaveOut(f)
+        try await f.pass(.seconds(24 * 3600))
+        await leaveOut(f)
+        let reads = stateReads(f)
+        try await f.pass(.seconds(12 * 3600))
+        await leaveOut(f)
+        #expect(stateReads(f) == reads)
+        let stored = try #require(f.store.state.prs[f.pr]).stored
+        var lost = DroppedFields()
+        #expect(PRState(stored: stored, dropped: &lost).stored == stored && lost.names.isEmpty)
+        #expect(stored.object?["keptSince"] != nil && stored.object?["leftOutSince"] == nil)
+        goes(f, "MERGED")
+        try await f.pass(.seconds(12 * 3600))
+        await leaveOut(f)
+        #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
+        #expect(await f.heldRefs().isEmpty)
+        #expect(
+            f.events.values.last
+                == "Reviews: \(f.pr.text) was merged, so Bifrost deleted 1 proposal.")
+        await f.end()
+    }
+
+    // A merge ends the cards and their held changes at once, and the line says how many.
+    @Test func aMergedPRLosesItsCardsAtOnce() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        _ = try await f.sharedRound()
+        goes(f, "MERGED")
+        await leaveOut(f)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.questions.isEmpty && state.requestSession == nil)
+        #expect(await f.heldRefs().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        #expect(
+            f.events.values == [
+                "Reviews: \(f.pr.text) was merged, so Bifrost deleted its copy and 2 proposals."
+            ])
+        await f.end()
+    }
+
+    // A copy with a commit that GitHub lacks, or one that git can't read, stays after a merge.
+    // The cards still go, and the Event log says once that the copy stayed.
+    @Test(arguments: ["commit", "git"])
+    func aMergedPRKeepsACopyThatMayHoldWork(_ kind: String) async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        if kind == "commit" {
+            try f.write("local.txt", "local\n")
+            try await f.repos.setup(["add", "local.txt"], in: f.worktree)
+            try await f.repos.setup(["commit", "-q", "-m", "local"], in: f.worktree)
+        } else {
+            let link = try String(contentsOfFile: f.worktree + "/.git", encoding: .utf8)
+            let admin = link.replacingOccurrences(of: "gitdir:", with: "").trimmed()
+            try "broken".write(toFile: admin + "/index", atomically: false, encoding: .utf8)
+        }
+        goes(f, "MERGED")
+        for _ in 0..<2 {
+            await leaveOut(f)
+            try await f.pass(WorkRule.readRetry)
+        }
+        #expect(FileManager.default.fileExists(atPath: f.worktree))
+        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
+        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+        #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
+        #expect(await f.heldRefs().isEmpty)
+        #expect(
+            f.events.values == [
+                "Reviews: \(f.pr.text) was merged, so Bifrost deleted 1 proposal.",
+                "Reviews: \(f.pr.text) was merged. Bifrost kept its copy, because it has changes "
+                    + "that aren't on GitHub. Remove all clones deletes it.",
+            ])
+        await f.end()
+    }
+
+    // A session that a person uses puts off every drop, whatever GitHub says about the PR.
+    @Test(arguments: ["CLOSED", "MERGED", "NOT_FOUND"])
+    func aSessionInUseLosesNothing(_ kind: String) async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        if kind == "NOT_FOUND" {
+            f.github.answers[RequestQueries.stateName] = .success(Self.notFound)
+        } else {
+            goes(f, kind)
+        }
+        await f.show(.busy)
+        await leaveOut(f)
+        try await f.pass(.seconds(24 * 3600))
+        await leaveOut(f)
+        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
+        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+        #expect(try f.held("PRRT_1") == held)
+        #expect(await f.heldRefs().count == 1)
+        #expect(FileManager.default.fileExists(atPath: f.worktree))
+        #expect(f.events.values.isEmpty)
+        await f.end()
+    }
+
+    // A copy with a change of a person stays for as long as the PR is closed. After 30 days only
+    // the cards and the held changes go.
+    @Test func aClosedPRWithChangesKeepsItsCopy() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        try f.write("mine.txt", "mine\n")
+        goes(f, "CLOSED")
+        await leaveOut(f)
+        for _ in 0..<2 {
+            try await f.pass(.seconds(24 * 3600))
+            await leaveOut(f)
+        }
+        let kept =
+            "Reviews: \(f.pr.text) has been closed for a day. Bifrost kept its copy, because it "
+            + "has changes that aren't on GitHub. Remove all clones deletes it."
+        #expect(f.events.values == [kept])
+        #expect(await f.heldRefs().count == 1)
+        try await f.pass(.seconds(28 * 24 * 3600))
+        await leaveOut(f)
+        #expect(
+            f.events.values == [
+                kept,
+                "Reviews: \(f.pr.text) has been closed for 30 days, so Bifrost deleted 1 proposal.",
+            ])
+        #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
+        #expect(await f.heldRefs().isEmpty)
+        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+        #expect(FileManager.default.fileExists(atPath: f.worktree + "/mine.txt"))
+        await f.end()
+    }
+
+    // The cards of an open PR that the search leaves out outlive its copy too.
+    @Test func anOpenPRThatTheSearchLeavesOutKeepsItsCards() async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        await leaveOut(f)
+        for days in [1, 28] {
+            try await f.pass(.seconds(days * 24 * 3600))
+            await leaveOut(f)
+            #expect(!FileManager.default.fileExists(atPath: f.worktree))
+            #expect(try f.held("PRRT_1") == held)
+            #expect(await f.heldRefs().count == 1)
+        }
+        try await f.pass(.seconds(24 * 3600))
+        await leaveOut(f)
+        #expect(await f.heldRefs().isEmpty)
+        #expect(
+            f.events.values == [
+                Self.droppedLine(f.pr),
+                "Reviews: GitHub's search hasn't listed \(f.pr.text) for 30 days, so Bifrost "
+                    + "deleted 1 proposal.",
+            ])
+        await f.end()
+    }
+
+    // A close stops the round that runs, and nothing else goes: the card of an earlier round, the
+    // session and the copy stay, and what the round wrote in the copy goes. After a reopen the
+    // round's comment is work again.
+    @Test func aCloseStopsTheRoundAndKeepsTheCards() async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        let round = try await f.newThreads(["PRRT_1", "PRRT_2"])
+        await f.typedTurnWorks(sends: 1)
+        try f.write("half.txt", "half\n")
+        goes(f, "CLOSED")
+        await leaveOut(f)
+        await f.parkWaitStarted()
+        f.deps.clock.advance(by: SessionActions.parkWait)
+        await ended(round)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.lastError == nil && state.held.isEmpty)
+        #expect(state.requestSession != nil)
+        #expect(try f.held("PRRT_1") == held)
+        #expect(await f.heldRefs().count == 1)
+        #expect(FileManager.default.fileExists(atPath: f.worktree))
+        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/half.txt"))
+        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
+        #expect(f.writes.isEmpty && f.store.state.queue.isEmpty)
+        goes(f, "OPEN")
+        f.rounds.afterPoll(try f.answer(threads: ["PRRT_1", "PRRT_2"]))
+        #expect(f.store.state.queue.map(\.kind) == [.request])
+        await f.end()
+    }
+
+    // A commit that a person made in the copy while a round ran stays when the close or the merge
+    // stops that round, and the round doesn't stay in the state.
+    @Test(arguments: ["CLOSED", "MERGED"])
+    func aStoppedRoundKeepsAHandMadeCommit(_ kind: String) async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("local.txt", "local\n")
+        try await f.repos.setup(["add", "local.txt"], in: f.worktree)
+        try await f.repos.setup(["commit", "-q", "-m", "local"], in: f.worktree)
+        let local = await f.worktreeHead()
+        #expect(local != f.head)
+        goes(f, kind)
+        await leaveOut(f)
+        await f.parkWaitStarted()
+        f.deps.clock.advance(by: SessionActions.parkWait)
+        await ended(round)
+        #expect(await f.worktreeHead() == local)
+        #expect(f.store.state.prs[f.pr]?.round == nil && f.store.state.queue.isEmpty)
+        #expect(f.store.state.prs[f.pr]?.requestSession != nil)
+        #expect(!f.deps.calls.claudeRuns.contains { $0.first == "rm" })
+        await f.end()
+    }
+
+    // A poll that lists the PR again wins over a state read that began before it, so an old
+    // "closed" doesn't stop the round of a PR that's open again.
+    @Test func anOldStateReadStopsNothing() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        goes(f, "CLOSED")
+        f.rounds.afterPoll(Rows.answer(mine: []))
+        f.rounds.afterPoll(f.answer)
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        #expect(stateReads(f) == 1)
+        #expect(f.rounds.queue.halt(of: f.pr) == nil)
+        #expect(f.store.state.prs[f.pr]?.leftOutSince == nil)
+        await f.end()
+        await ended(round)
+    }
+
+    // GitHub not finding the PR proves nothing, so the round that runs goes on.
+    @Test func aMissingPRDoesNotStopTheRound() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        f.github.answers[RequestQueries.stateName] = .success(Self.notFound)
+        for _ in 0..<2 {
+            await leaveOut(f)
+            try await f.pass(.seconds(24 * 3600))
+        }
+        #expect(f.rounds.queue.halt(of: f.pr) == nil)
+        #expect(f.store.state.prs[f.pr]?.round?.phase == .running)
+        try await f.endTurn(result: f.result([["id": "PRRT_1", "outcome": "no-action"]]))
+        await ended(round)
+        #expect(f.store.state.prs[f.pr]?.handled[try f.node("PRRT_1")] != nil)
         await f.end()
     }
 }
@@ -3266,24 +3565,30 @@ extension RequestRoundTests.Proposals {
         await f.end()
     }
 
-    // A PR that closes takes its held changes with it: the drop deletes every held ref.
+    // A PR that stays closed keeps its held changes for 30 days, long after its copy went. Then
+    // the cards and every held ref go, and the Event log says how many proposals that was.
     @Test func aClosedPRDropsItsHeldRefs() async throws {
         let f = try await RequestFixture()
-        let round = try await f.poll()
-        await f.sessionWorks()
-        try f.write(RequestFixture.workflow, "permissions: read-all\n")
-        try await f.endTurn(
-            result: f.result([
-                RequestFixture.proposal(
-                    "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow]))
-            ]))
-        await ended(round)
-        #expect(await f.heldRefs().count == 1)
+        let held = try await f.heldRound()
+        let ref = HeldRef(number: 7, commit: held.commit).name
         f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("CLOSED"))
-        f.rounds.afterPoll(Rows.answer(mine: []))
-        await waitUntil { f.rounds.drops[f.pr] == nil }
+        await leaveOut(f)
+        for days in [1, 28] {
+            try await f.pass(.seconds(days * 24 * 3600))
+            await leaveOut(f)
+            #expect(try f.held("PRRT_1") == held)
+            #expect(await f.heldRefs() == [ref])
+            #expect(!FileManager.default.fileExists(atPath: f.worktree))
+        }
+        try await f.pass(.seconds(24 * 3600))
+        await leaveOut(f)
         #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
         #expect(await f.heldRefs().isEmpty)
+        #expect(
+            f.events.values == [
+                "Reviews: \(f.pr.text) has been closed for a day, so Bifrost deleted its copy.",
+                "Reviews: \(f.pr.text) has been closed for 30 days, so Bifrost deleted 1 proposal.",
+            ])
         await f.end()
     }
 

@@ -20,9 +20,13 @@ struct DraftQueriesTests {
         ])
         let fresh = try await DraftQueries.fresh(
             pr, viewer: Rows.viewer, on: GitHubClient(access: github))
-        #expect(fresh.key == pr && fresh.ci == .running && fresh.pending == nil)
+        #expect(fresh.key == pr && fresh.checks.verdict == .running && fresh.pending == nil)
         #expect(github.calls == [.read(DraftQueries.freshName)])
-        for text in [DraftQueries.freshText, DraftQueries.draftText] {
+        // It asks for the list too, as GitHub can give a pass while a check still runs.
+        #expect(DraftQueries.freshText.contains("contexts(first: 100)"))
+        for text in [
+            DraftQueries.freshText, DraftQueries.approvalText, DraftQueries.draftText,
+        ] {
             #expect(GitHubQuery(name: "q", text: text, variables: [:]).isRead)
             #expect(!text.contains(pr.repo.owner) && !text.contains(Rows.viewer))
         }

@@ -93,14 +93,18 @@ package enum CardAction: Sendable, Equatable {
     case apply, askForChanges, redo, pick, somethingElse, send, handleMyself
 }
 
-// What the cards need of the ticket board: its name, or nil with none, and whether a proposal may
-// edit a field now (TicketBoard.canEdit).
+// What the cards need of the ticket board: its name, or nil with none, why it can't read a ticket
+// for now, if it can't, and whether a proposal may edit a field now (TicketBoard.canEdit).
 package struct BoardFacts {
     package var name: String?
+    package var wait: TicketWait?
     package var canEdit: (TicketField) -> Bool
 
-    package init(name: String?, canEdit: @escaping (TicketField) -> Bool) {
+    package init(
+        name: String?, wait: TicketWait? = nil, canEdit: @escaping (TicketField) -> Bool
+    ) {
         self.name = name
+        self.wait = wait
         self.canEdit = canEdit
     }
 
@@ -279,7 +283,8 @@ package enum ProposalCards {
 
     // A ticket edit goes from here only while the board can edit its field, its read didn't fail
     // and the card has both texts to show. Without the board or the field it points at Settings,
-    // and after a failed read it's the user's, so either way it only offers I'll handle it.
+    // and after a failed read it's the user's, so either way it only offers I'll handle it. While
+    // the board can't read any ticket, a card with no texts yet says why.
     private static func ticket(
         _ card: inout ProposalCard, _ edit: TicketEdit, _ question: Question, author: String?,
         board: BoardFacts
@@ -303,6 +308,8 @@ package enum ProposalCards {
         } else if let name = board.name, editable {
             if edit.prepareFailed {
                 card.phase = .blocked(ProposalTexts.couldntRead(key: edit.key, board: name))
+            } else if edit.texts == nil, let wait = board.wait {
+                card.phase = .blocked(ProposalTexts.waiting(wait, key: edit.key))
             } else {
                 card.canApply = edit.texts != nil
             }

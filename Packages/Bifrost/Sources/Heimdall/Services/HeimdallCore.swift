@@ -191,27 +191,17 @@ package final class HeimdallCore {
                 core.lastSave = store.addDiscussSession(id)
             })
         discussService = discuss
-        // Slack reads the channels each record chose, and tells the core when a Disconnect or a
-        // sign-out has taken away what every module with slack-read could read. Every channel
-        // any record has chosen hears of a change of connection, whether its slack-read is on or
-        // not, as the hub only tells a module that holds it.
+        // Slack reads the channels each record chose in the connected workspace, and tells the core
+        // when a Disconnect or a sign-out has taken away what every module with slack-read could
+        // read.
         let slackService = SlackService(
             parts: slack, channels: { me.core?.channels(of: $0) ?? [] },
+            access: { me.core?.access(to: $0, of: $1) ?? .notChosen },
             readers: {
                 guard let store = me.core?.store else { return [] }
                 return store.records.keys.sorted().filter {
                     store.record($0).grants.allowed.contains(.slackRead)
                 }
-            },
-            everyChannel: {
-                guard let store = me.core?.store else { return [] }
-                var all: [String] = []
-                for id in store.records.keys.sorted() {
-                    for channel in store.record(id).channels where !all.contains(channel) {
-                        all.append(channel)
-                    }
-                }
-                return all
             },
             picking: { me.core.map { Array($0.choosing.keys) } ?? [] },
             permissive: { me.core?.notePermissive($0, module: $1, target: $2) })
@@ -395,16 +385,17 @@ package final class HeimdallCore {
     // starts from nothing. One that gives llm-jobs to a module that didn't have it gives the terms
     // it showed, so a higher cap or another model picked before goes.
     //
-    // An Allow that gives slack-read to a module that didn't have it, with no channels chosen,
-    // puts the channel picker on the desk after the approval. It's only for that move, as every
-    // Load, Reload, install and update comes through here, and a module whose user cancelled the
-    // picker shouldn't see it again at each Reload. A module that no longer has slack-read loses
-    // a picker that's still on the desk, and one that no longer has open-links its link confirm.
-    // A manifest that drops a permission, or a switch the user turned off in the approval, takes
-    // it from a module that held it just as the switch in Settings does (lost), so each service
-    // hears so, which for slack-read stops the reader for it and offers to clear what it stored,
-    // and a later one that asks for that again takes the offer away, as the switch turned back on
-    // does. The question the module's start still has waiting goes, as this has answered it.
+    // An Allow that gives slack-read to a module that didn't have it, with nothing to read yet
+    // (needsChannels), puts the channel picker on the desk after the approval. It's only for that
+    // move, as every Load, Reload, install and update comes through here, and a module whose user
+    // cancelled the picker shouldn't see it again at each Reload. A module that no longer has
+    // slack-read loses a picker that's still on the desk, and one that no longer has open-links its
+    // link confirm. A manifest that drops a permission, or a switch the user turned off in the
+    // approval, takes it from a module that held it just as the switch in Settings does (lost), so
+    // each service hears so, which for slack-read stops the reader for it and offers to clear what
+    // it stored, and a later one that asks for that again takes the offer away, as the switch
+    // turned back on does. The question the module's start still has waiting goes, as this has
+    // answered it.
     func allow(_ module: ModuleEntry, choice: PermissionChoice = PermissionChoice()) {
         let manifest = module.manifest
         let id = manifest.id
@@ -427,7 +418,7 @@ package final class HeimdallCore {
             if now.grants.allowed.contains(.slackRead), !had.contains(.slackRead) {
                 desk.drop(module: id, only: .clearData)
                 storageService.dropOffer(module: id)
-                if now.channels.isEmpty { startPicking(module) }
+                if needsChannels(id) { startPicking(module) }
             }
         }
     }
@@ -586,35 +577,49 @@ package final class HeimdallCore {
         change(id) { $0.dailyCap = cap }
     }
 
-    // The Slack channels the user chose for the module in Heimdall's picker, kept as Heimdall
-    // keeps them (ModuleRecord.chosen), so heimdall.json never holds a name, a direct message or
-    // more than 20. Only a module that's listed or running and asks for slack-read gets any, so
-    // a Save that lands after a Remove, or between an install's forget and its Allow, can't leave
-    // channels behind for a module that's gone or hand them to the next one with its id.
-    // A change tells the module (onChannelsChanged), a channel it loses is let go of in the
-    // reader, so it can't look up who wrote there any more, and a Save of the same channels
-    // changes nothing.
-    package func setChannels(_ ids: [String], module id: String) {
+    // The Slack channels the user chose for the module in Heimdall's picker, kept as Heimdall keeps
+    // them (ModuleRecord.chosen), so heimdall.json never holds a name, a direct message or more
+    // than 20. Only a module that's listed or running and asks for slack-read gets any, so a Save
+    // that lands after a Remove, or between an install's forget and its Allow, can't leave channels
+    // behind for a module that's gone or hand them to the next one with its id. They're kept under
+    // the workspace whose list the user ticked them in, whichever is connected by now, so a Save
+    // can't give one workspace's channels to another. In the connected one a change tells the
+    // module (onChannelsChanged) and a channel it loses is let go of in the reader, so it can't
+    // look up who wrote there any more, and a Save of the same channels changes nothing.
+    package func setChannels(_ ids: [String], in workspace: String, module id: String) {
         guard !stopped, forgetting[id] == nil, let module = listed(id) ?? modules[id],
             module.manifest.permissions.contains(where: { $0.permission == .slackRead })
         else { return }
         let chosen = ModuleRecord.chosen(ids)
         whenOpen { [weak self] store in
             guard let self else { return }
-            let before = store.record(id).channels
+            let before = store.record(id).channels(in: workspace)
             guard before != chosen else { return }
             let lost = before.filter { !chosen.contains($0) }
             let told = {
+                guard workspace == self.slackService.workspace else { return }
                 self.slackService.moduleLeft(id, channels: lost)
                 self.tell(id, chosen + lost)
             }
-            update(id, told: told) { $0.channels = chosen }
+            update(id, told: told) { $0.choose(chosen, in: workspace) }
         }
     }
 
-    // The channels the user chose for the module, which slack-read reads, as ids.
+    // The channels slack-read reads for the module now, as ids: the ones the user chose in the
+    // workspace Bifrost is connected to, and none while it isn't connected to one. Everything that
+    // reads, lists or links to a channel goes by this, so another workspace's are never in force.
     package func channels(of id: String) -> [String] {
-        record(id).channels
+        record(id).channels(in: slackService.workspace)
+    }
+
+    // Whether the module may read the channel now, and why not. While Slack isn't connected a
+    // channel chosen in any workspace says so, rather than that it was never chosen, as a module
+    // would take that as an untick.
+    func access(to channel: String, of id: String) -> ChannelAccess {
+        guard slackService.workspace != nil else {
+            return record(id).keeps(channel) ? .notConnected : .notChosen
+        }
+        return channels(of: id).contains(channel) ? .inForce : .notChosen
     }
 
     // Puts the module's channel picker on the desk, from Choose channels… on its slack-read row
@@ -629,10 +634,11 @@ package final class HeimdallCore {
         return startPicking(module)
     }
 
-    // Every public channel in the workspace for Heimdall's picker, from the slack service, which
-    // keeps the list while a picker's on the desk.
-    package func publicChannels() async -> Result<[SlackChannel], SlackProblem> {
-        await slackService.publicChannels()
+    // Every public channel in the connected workspace for the module's picker, with the ones the
+    // module reads there, from the slack service, which keeps the list while a picker's on the
+    // desk.
+    package func channelChoices(for id: String) async -> Result<ChannelChoices, SlackProblem> {
+        await slackService.channelChoices(for: id)
     }
 
     // The channel's name for Settings while Slack's connected, from the slack service.
@@ -690,19 +696,14 @@ package final class HeimdallCore {
         store?.record(module.id).grants.has(permission, in: module.manifest) ?? false
     }
 
-    // True when the user chose the Slack channel for the module, once heimdall.json is open.
-    func hasChannel(_ channel: String, in module: ModuleEntry) async -> Bool {
-        await openedStore().record(module.id).channels.contains(channel)
-    }
-
-    // True when the user chose the target for the module. Only slack-read has targets the user
-    // chooses, its channels, so a target of any other permission is never chosen and its call is
-    // refused.
+    // True when the user chose the target for the module, once heimdall.json is open. Only
+    // slack-read has targets the user chooses, its channels, so a target of any other permission is
+    // never chosen and its call is refused. A channel that only waits for Slack to be connected
+    // counts, as the slack service refuses that call and says why.
     func hasTarget(_ target: CallTarget, in module: ModuleEntry) async -> Bool {
-        switch target.permission {
-        case .slackRead: await hasChannel(target.value, in: module)
-        default: false
-        }
+        guard target.permission == .slackRead else { return false }
+        _ = await openedStore()
+        return access(to: target.value, of: module.id) != .notChosen
     }
 
     // Writes the Event log line of a Permissive read, unless the same module, part and target
@@ -768,17 +769,16 @@ package final class HeimdallCore {
     // MARK: Private
 
     // The approval for the module's manifest, with the terms of its jobs when it asks for them,
-    // whether Slack's connected when the Allow would give slack-read to a module with no
-    // channels chosen, so the approval says what comes after the Allow only when the picker
-    // follows it, and for an install or an update the version going in.
+    // whether Slack's connected when the Allow would give slack-read to a module with nothing to
+    // read yet, so the approval says what comes after the Allow only when the picker follows it,
+    // and for an install or an update the version going in.
     private func approval(
         _ module: ModuleEntry, new: Set<ModulePermission>, kind: ApprovalRequest.Kind,
         update: UpdateInfo? = nil
     ) -> ApprovalRequest {
         let manifest = module.manifest
         let jobs = manifest.permissions.contains { $0.permission == .jobs }
-        let reads =
-            new.contains(.slackRead) && (store?.record(manifest.id).channels.isEmpty ?? true)
+        let reads = new.contains(.slackRead) && needsChannels(manifest.id)
         let versioned = kind == .install || kind == .update
         return ApprovalRequest(
             module: manifest.id, name: manifest.name, source: module.source, tier: manifest.tier,
@@ -791,13 +791,20 @@ package final class HeimdallCore {
                 .intersection(store?.record(manifest.id).grants.removed ?? []))
     }
 
-    // Puts the module's channel picker on the desk, ticked with the channels it reads now, unless
-    // one's already there for it, and saves what the user ticks. The picker goes up in this same
-    // turn, so a switch turned off or a forget straight after takes it off again. Nothing opens
-    // for a module that's being forgotten, doesn't hold slack-read or may not ask now, and a
-    // Save is checked again in the same turn as it's written, as the module may have been
-    // removed, lost slack-read or gone with Developer mode while the user chose. The names of the
-    // channels saved stay in memory for Settings, unless Slack has started going meanwhile.
+    // True when slack-read has nothing to read for the module until the user chooses: no channels
+    // in the connected workspace, or, while Slack isn't connected, none in any. Channels kept in
+    // another workspace don't count, as what the ask and the picker say is about this one.
+    private func needsChannels(_ id: String) -> Bool {
+        isSlackConnected ? channels(of: id).isEmpty : !record(id).keepsChannels
+    }
+
+    // Puts the module's channel picker on the desk, unless one's already there for it, and saves
+    // what the user ticks under the workspace whose list they ticked it in. The picker goes up in
+    // this same turn, so a switch turned off or a forget straight after takes it off again. Nothing
+    // opens for a module that's being forgotten, doesn't hold slack-read or may not ask now, and a
+    // Save is checked again in the same turn as it's written, as the module may have been removed,
+    // lost slack-read or gone with Developer mode while the user chose. The names of the channels
+    // saved stay in memory for Settings, unless Slack has started going meanwhile.
     @discardableResult
     private func startPicking(_ module: ModuleEntry) -> Task<Void, Never> {
         let id = module.id
@@ -807,7 +814,7 @@ package final class HeimdallCore {
         else { return Task {} }
         let pick = ChannelPick(
             module: id, moduleName: module.manifest.name, source: module.source,
-            chosen: channels(of: id), ownApp: slackService.parts?.account.app.isOwn ?? false)
+            ownApp: slackService.parts?.account.app.isOwn ?? false)
         // As with an offer to clear, the desk can answer in this very turn, so the task is only
         // kept while the picker's still waiting.
         let taken = EntryTaken()
@@ -819,7 +826,7 @@ package final class HeimdallCore {
             guard let picked, !stopped, forgetting[id] == nil, canAsk(module.origin),
                 let now = listed(id) ?? modules[id], granted(.slackRead, to: now)
             else { return }
-            setChannels(picked, module: id)
+            setChannels(picked.channels, in: picked.workspace, module: id)
             let saved = Set(channels(of: id))
             slackService.noteChannelNames(list.filter { saved.contains($0.id) })
         }
@@ -828,13 +835,14 @@ package final class HeimdallCore {
     }
 
     // The link to a Slack message, while the module may open it: it holds slack-read, the user
-    // chose the channel for it, Slack's connected and the workspace's address is Slack's.
-    private func slackLink(channel: String, ts: String, thread: String?, module: ModuleEntry)
+    // chose the channel for it in the workspace that's connected, and that workspace's address,
+    // which the link goes to, is Slack's.
+    func slackLink(channel: String, ts: String, thread: String?, module: ModuleEntry)
         -> URL?
     {
-        let kept = record(module.id)
-        guard kept.grants.has(.slackRead, in: module.manifest), kept.channels.contains(channel),
-            isSlackConnected, case .connected(let connection)? = slackService.parts?.account.state
+        guard record(module.id).grants.has(.slackRead, in: module.manifest),
+            access(to: channel, of: module.id) == .inForce,
+            case .connected(let connection)? = slackService.parts?.account.state
         else { return nil }
         return LinkRule.slackURL(
             teamURL: connection.teamURL, channel: channel, ts: ts, thread: thread)
@@ -864,9 +872,10 @@ package final class HeimdallCore {
         }
     }
 
-    // Tells the module its channels changed, when there's anything to tell.
+    // Tells the module its channels changed, when there's anything to tell. While its channels all
+    // wait for another workspace it hears of the change with none named.
     private func tell(_ id: String, _ channels: [String]) {
-        guard !channels.isEmpty else { return }
+        guard !channels.isEmpty || record(id).keepsChannels else { return }
         onChannelsChanged(id, channels)
     }
 
@@ -998,10 +1007,15 @@ package final class HeimdallCore {
         if permission == .slackRead {
             desk.drop(module: id, only: .clearData)
             storageService.dropOffer(module: id)
-            let chosen = store.record(id).channels
-            if chosen.isEmpty { startPicking(now) } else { tell(id, chosen) }
+            if needsChannels(id) { startPicking(now) } else { tell(id, channels(of: id)) }
         }
     }
+}
+
+// Whether a module may read a channel: the user chose it in the connected workspace, or chose it
+// and Slack isn't connected, or never chose it there.
+enum ChannelAccess: Sendable, Equatable {
+    case inForce, notConnected, notChosen
 }
 
 // The Event log's lines about something taken from a module: a permission, or, while the

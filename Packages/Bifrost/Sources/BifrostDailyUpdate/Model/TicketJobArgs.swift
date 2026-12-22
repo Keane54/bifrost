@@ -68,7 +68,7 @@ package enum TicketJobArgs {
     }
 
     // The prompt of the apply job. The JSON line carries the key, the field, the text the field
-    // should hold now and the text the user saw, and never anything from a review comment.
+    // should hold now and the new text the user saw, which a review comment's change went into.
     package static func applyPrompt(
         key: String, field: BoardField, expected: String, new: String
     ) -> String {
@@ -112,6 +112,13 @@ package enum TicketJobArgs {
         return String(decoding: data, as: UTF8.self)
     }
 
+    // No hooks, and no read of any file. The change, and the ticket's own text, are somebody
+    // else's words, and an @path in them would have Claude Code read that file into the job.
+    // ClaudeRunner.printEnvironment is what turns that off, and the deny rule is only a second
+    // layer behind it. It names no MCP tool, so the board's tools aren't touched.
+    private static let settingsJSON =
+        #"{"disableAllHooks":true,"permissions":{"deny":["Read(//**)"]}}"#
+
     // The flags of both jobs. The order matters: each flag with a list ends at the next flag, and
     // the prompt comes last, after a flag with one value. With no allowed tool, the job has no
     // allow list and the permission mode refuses every call.
@@ -125,7 +132,7 @@ package enum TicketJobArgs {
         ]
         if !allowed.isEmpty { args += ["--allowedTools"] + allowed }
         if !deny.isEmpty { args += ["--disallowedTools"] + deny }
-        args += ["--settings", #"{"disableAllHooks":true}"#]
+        args += ["--settings", settingsJSON]
         if settings.model != .standard { args += ["--model", settings.model.rawValue] }
         args.append(prompt)
         return args

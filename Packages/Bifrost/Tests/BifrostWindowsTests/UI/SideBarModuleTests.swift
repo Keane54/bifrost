@@ -194,10 +194,9 @@ struct SideBarModuleTests {
     }
 
     // M8: every label the bar draws is in BuiltInNames.sideBar, in the bar's order, so no module
-    // can take a built-in button's name and a new button can't be left off the list. After them
-    // the list holds only the two names no button has. The tips are read from the drawn bar, so a
-    // button added to the view shows up here even when nothing else names it, and an off button's
-    // reason on a tip's second line isn't part of its name.
+    // can take a built-in button's name and a new button can't be left off the list. The tips
+    // are read from the drawn bar, so a button added to the view shows up here even when nothing
+    // else names it, and an off button's reason on a tip's second line isn't part of its name.
     @Test func theSideBarUsesTheList() async throws {
         let shown = try await Shown()
         defer { shown.close() }
@@ -209,8 +208,7 @@ struct SideBarModuleTests {
             + [view.layoutsButton, view.settingsButton]
         #expect(tips.count == 14)
         #expect(tips == buttons.map(\.label))
-        #expect(
-            BuiltInNames.sideBar == tips + [BuiltInNames.launch, BuiltInNames.reactivateAll])
+        #expect(BuiltInNames.sideBar == tips)
     }
 
     // The small gap sits only between an installed module's buttons and a dev module's, as the

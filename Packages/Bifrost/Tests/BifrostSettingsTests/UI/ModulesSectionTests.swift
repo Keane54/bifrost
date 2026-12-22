@@ -534,6 +534,13 @@ struct ModulesSectionTests {
         #expect(ModulesRows.channels([]) == "No channels chosen yet.")
         #expect(ModulesRows.channels(["general", "team-chat"]) == "Channels: #general, #team-chat")
         #expect(ModulesRows.chooseChannels == "Choose channels\u{2026}")
+        #expect(
+            ModulesRows.channelsWaiting
+                == "The channels you chose come back when you reconnect to their workspace.")
+        #expect(
+            ModulesRows.channelsElsewhere
+                == "No channels chosen in this workspace yet. The ones you chose in another "
+                + "workspace come back when you reconnect to it.")
         let p = try await SettingsParts()
         let fake = FakeModules()
         let slack = ModulePermissionRow(

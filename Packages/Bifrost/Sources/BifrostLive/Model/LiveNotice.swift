@@ -54,6 +54,10 @@ package enum LiveNotice: Sendable, Equatable {
 
 // The texts of Live details. The Setup dialog and the Live details section share them.
 package enum LiveTexts {
+    // In place of "claude was not found." when Try again looked for claude and didn't find it, so
+    // the press shows.
+    package static let claudeStillNotFound =
+        "Bifrost looked again, but claude still wasn't found."
     // The note after a good Install or Turn on of Live details or of the skills.
     package static let reloadNote =
         "Sessions that run now get the change after /reload-plugins or a restart."
@@ -61,14 +65,6 @@ package enum LiveTexts {
         "Without Live details, Bifrost still lists your sessions and shows their boxes from the "
         + "session list, a little later, but with no model, context % or cost. You can turn it on "
         + "later in Settings > Live details."
-    // What Live details does. The Setup dialog shows it, also when it opens again.
-    package static let about =
-        "Live details lets Bifrost see each session as it happens: a box the moment Claude "
-        + "finishes or needs you, plus the model, context % and cost. It's a small Claude Code "
-        + "plugin that sends events to Bifrost on this Mac."
-    package static let setupIntro = about + " Bifrost makes these changes only if you turn it on:"
-    // The note of the Setup dialog when it opens again and Live details is installed.
-    package static let introChangeNote = "You can change this in Settings > Live details."
     package static let removeConfirm = ConfirmText(
         title: "Remove Live details",
         body: "Bifrost turns off Live details, removes the plugin and the folder ~/.bifrost/mod, "
@@ -78,6 +74,8 @@ package enum LiveTexts {
     package static let liveVersionNote =
         "Live details needs Claude Code \(ClaudeVersionCheck.liveMinimum) or later."
     package static let versionCheckFailed = "Bifrost couldn't check the Claude Code version."
+    // For a claude that runs but gives no version that Bifrost can read.
+    package static let versionNotRead = "Bifrost couldn't read the version of Claude Code."
     // The line above the steps of Install. The Skills section uses it too.
     package static let installLead = "Install makes these changes:"
 
@@ -126,22 +124,6 @@ package enum LiveActionID: String, Sendable, CaseIterable {
     }
 }
 
-// first: the Setup dialog at the first start. again: the dialog from the Introduction row of
-// Settings > General.
-package enum SetupMode: Sendable {
-    case first, again
-}
-
-// The phase of the Setup dialog: the choice, the skills step, or the end after an install.
-package enum SetupPhase: Sendable {
-    case ask, skills, done
-}
-
-// The view of the Setup dialog. installed: the state of an installed plugin, with Done.
-package enum SetupView: Sendable {
-    case ask, installed, skills, done
-}
-
 package enum LiveRules {
     // The status when the status read fails. The notice then shows the reason, with Try again.
     package static func unknownStatus(_ message: String) -> LiveStatus {
@@ -155,9 +137,10 @@ package enum LiveRules {
         status?.oldInstall == true ? LiveTexts.oldInstall : nil
     }
 
-    // The changes of Install, in the order that Install makes them.
-    package static func steps(_ status: LiveStatus) -> [String] {
-        (status.oldInstall ? [LiveTexts.stepOldHooks] : []) + [
+    // The changes of Install, in the order that Install makes them. A status that Bifrost has not
+    // read yet counts as no old install.
+    package static func steps(_ status: LiveStatus?) -> [String] {
+        (status?.oldInstall == true ? [LiveTexts.stepOldHooks] : []) + [
             LiveTexts.stepCopy, LiveTexts.stepPlugin,
         ]
     }
@@ -166,7 +149,10 @@ package enum LiveRules {
     // read yet gives nil.
     package static func versionNotice(_ version: ClaudeVersionCheck?) -> String? {
         guard let version, !version.ok else { return nil }
-        guard let found = version.version else { return ActionRefusal.claudeNotFound.message }
+        guard let found = version.version else {
+            return version.missing
+                ? ActionRefusal.claudeNotFound.message : LiveTexts.versionNotRead
+        }
         return "Claude Code \(found) is older than \(version.minimum), which Bifrost needs. "
             + "Please update Claude Code."
     }
@@ -187,7 +173,7 @@ package enum LiveRules {
     }
 
     // The note for a Claude Code that is too old for Live details, or nil. With no version, the
-    // version notice already says that Bifrost can't find Claude Code.
+    // version notice already says why there's none.
     package static func liveVersionNote(_ status: LiveStatus?) -> String? {
         guard let status, !status.versionOk, status.claudeVersion != nil else { return nil }
         return LiveTexts.liveVersionNote
@@ -196,7 +182,7 @@ package enum LiveRules {
     // True when Bifrost has a warning about Live details or Claude Code: the side bar Settings
     // button and the Live details tab then show a dot. A failed version check is a warning too. A
     // version that is too old for Live details counts only while the plugin is installed, because
-    // after Skip, Live details off is the choice of the user.
+    // a plugin that is not installed is the choice of the user.
     package static func hasWarning(
         _ status: LiveStatus?, _ version: ClaudeVersionCheck?, versionFailed: Bool
     ) -> Bool {
@@ -229,30 +215,5 @@ package enum LiveRules {
     // An installed plugin, on or off, is already a choice. Then the setup is done with no dialog.
     package static func setupChosen(_ status: LiveStatus?) -> Bool {
         status?.plugin == .enabled || status?.plugin == .disabled
-    }
-
-    // The view of the Setup dialog. At the first start, the dialog keeps its choice until Skip or
-    // Done, also when the status changes. When it opens again, it does not offer an install that
-    // already happened: an installed plugin, on or off, gives its state and Done.
-    package static func setupView(_ mode: SetupMode, _ phase: SetupPhase, _ status: LiveStatus?)
-        -> SetupView
-    {
-        switch phase {
-        case .skills: return .skills
-        case .done: return .done
-        case .ask: return mode == .again && setupChosen(status) ? .installed : .ask
-        }
-    }
-
-    // Skip saves the choice only at the first start. When the dialog opens again, Skip only
-    // closes it, so the open never changes the saved choice by itself.
-    package static func skipSavesChoice(_ mode: SetupMode) -> Bool {
-        mode == .first
-    }
-
-    // The state line of the Setup dialog for an installed plugin. A problem text names Live
-    // details itself.
-    package static func introStateLine(_ notice: LiveNotice) -> String {
-        notice.isProblem ? notice.stateLine : "Live details: \(notice.stateLine)"
     }
 }

@@ -41,7 +41,8 @@ import Observation
 //    follows the session usage and the account values. The poller polls while Account usage is
 //    on in Settings, and the check of the status pages starts.
 // 2. Find claude and the base env of each claude run (see ClaudeLookup).
-// 3. With no claude, the model shows "claude not found", and nothing more starts.
+// 3. With no claude, the model shows "claude not found", and nothing more starts until
+//    findClaudeAgain() finds one. The start then goes on from step 4.
 // 4. Make the PTY manager of the chats with the claude runner, so it exists before the first rows
 //    come.
 // 5. Make the registry with the escalation time and the poll interval of the settings. The model
@@ -177,6 +178,16 @@ public final class AppServices {
     @ObservationIgnored private var loginItem: (any LoginItemService)?
     // The claude runner, after start() found claude. The version check of liveSources uses it.
     @ObservationIgnored private var claude: ClaudeRunner?
+
+    // What step 4 needs, kept while the start waits for a claude (findClaudeAgain()).
+    private struct Opened {
+        let settings: SettingsStore
+        let store: RegistryStore
+        let saver: StoreSaver
+    }
+    @ObservationIgnored private var waitingForClaude: Opened?
+    // The search of findClaudeAgain() that runs, or nil.
+    @ObservationIgnored private var search: Task<Void, Never>?
 
     // gh with the env of the claude runs and the runner of the services, with the folder as its
     // current folder, after start() found claude. Else nil.
@@ -350,20 +361,48 @@ public final class AppServices {
         guard phase == .starting else { return }
         guard let claude else {
             Self.logger.error("Bifrost cannot find claude, so it does not read the session list.")
+            waitingForClaude = Opened(
+                settings: settings, store: store.store, saver: store.saver)
             sessions.claudeMissing()
             return
         }
+        startSessions(claude, Opened(settings: settings, store: store.store, saver: store.saver))
+    }
 
+    // Try again in Settings and in the Setup dialog: when the start found no claude, look for it
+    // again, and with one do the rest of the start, so the user needs no restart. A call during a
+    // search waits for that search. The result is what the live model reads, or nil with no
+    // claude.
+    package func findClaudeAgain() async -> LiveModel.Sources? {
+        guard waitingForClaude != nil else { return liveSources }
+        let task =
+            search
+            ?? Task {
+                let claude = await findClaude()
+                self.search = nil
+                // A stop during the search starts nothing.
+                guard phase == .starting, let claude, let opened = waitingForClaude else { return }
+                waitingForClaude = nil
+                startSessions(claude, opened)
+            }
+        search = task
+        await task.value
+        return liveSources
+    }
+
+    // Steps 4 to 7: everything that runs claude.
+    private func startSessions(_ claude: ClaudeRunner, _ opened: Opened) {
+        let settings = opened.settings
         self.claude = claude
         ptys = PTYManager(claude: claude, spawner: ptySpawner)
 
         // The values of the settings after the waits.
         let values = registryValues(settings.settings)
         let deps = RegistrySystemDeps(
-            claude: claude, runner: runner, skipRoots: plan.branchSkipRoots, saver: store.saver,
+            claude: claude, runner: runner, skipRoots: plan.branchSkipRoots, saver: opened.saver,
             processes: processes)
         let registry = RegistryService(
-            registry: SessionRegistry(store: store.store, escalation: values.escalation),
+            registry: SessionRegistry(store: opened.store, escalation: values.escalation),
             deps: deps, clock: clock, now: now, timing: values.timing, health: health)
         registry.setWindowVisible(windowVisible)
         sessions.read(from: registry)
@@ -413,6 +452,7 @@ public final class AppServices {
     // each job and refuses each later command, and sends nothing to a claude rm that runs.
     public func stop() {
         phase = .stopped
+        search?.cancel()
         if settings == nil { settingsWontOpen = true }
         // The microphone closes at a quit.
         dictation.stopAll()

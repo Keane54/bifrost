@@ -75,6 +75,35 @@ package enum DiffLines {
         }
     }
 
+    // The text of the lines of the place on its side of the diff, or nil when no one hunk shows
+    // them all. Bifrost keeps it with a finding, so it still says what it was about later.
+    package static func text(_ diff: String, at place: FindingPlace) -> String? {
+        let first = place.startLine ?? place.line
+        guard first <= place.line else { return nil }
+        let other: Character = place.side == .left ? "+" : "-"
+        var file: String?
+        var next: Int?
+        var found: [String] = []
+        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("diff --git ") {
+                (file, next, found) = (headerPath(line.dropFirst(11)), nil, [])
+            } else if let hunk = hunk(line) {
+                (next, found) = (hunk.lines(place.side)?.lowerBound, [])
+            } else if let number = next {
+                guard let mark = line.first, mark != other, mark != "\\" else { continue }
+                next = number + 1
+                guard file == place.path, (first...place.line).contains(number) else { continue }
+                found.append(String(line.dropFirst()))
+                if number == place.line, found.count == place.line - first + 1 {
+                    return found.joined(separator: "\n")
+                }
+            } else if line.hasPrefix("+++ "), let path = markerPath(line.dropFirst(4)) {
+                file = path
+            }
+        }
+        return nil
+    }
+
     // MARK: - The parts of a line
 
     // "@@ -<left>[,<count>] +<right>[,<count>] @@". A count of 0 gives no lines on that side.

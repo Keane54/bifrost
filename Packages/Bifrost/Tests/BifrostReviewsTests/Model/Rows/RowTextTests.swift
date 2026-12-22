@@ -119,6 +119,7 @@ struct RowTextTests {
     }
 
     @Test func claudesResultGivesTheTextTheLineTheDotAndTheTip() throws {
+        let onGitHub = "Pending review on GitHub"
         let key = try R.key("owner-a/repo-a#1")
         let looksGood = try row(R.pull(key.text)) {
             $0.prs[key, default: PRState()].recommendation = try mark(
@@ -145,14 +146,14 @@ struct RowTextTests {
                 == RowLabel(
                     text: "Draft ready", tone: .amber,
                     tip: "Claude suggests: Comment. Click Comment to check the draft and send it."))
-        #expect(comment.notes == ["Claude drafted a summary and 2 comments."])
+        #expect(comment.notes == ["Claude drafted a summary and 2 comments.", onGitHub])
 
         let changes = try row(R.pull(key.text, pending: "PRR_d2")) {
             $0.prs[key, default: PRState()].recommendation = try mark(
                 .requestChanges, why: "It drops data.", review: "PRR_d2")
             $0.drafts = [try draft("PRR_d2", path: "src/a.swift")]
         }
-        #expect(changes.dot == .red && changes.notes == ["Claude drafted 1 comment."])
+        #expect(changes.dot == .red && changes.notes == ["Claude drafted 1 comment.", onGitHub])
         #expect(
             changes.status
                 == RowLabel(
@@ -164,7 +165,7 @@ struct RowTextTests {
             $0.prs[key, default: PRState()].recommendation = try mark(.approve, review: "PRR_d3")
             $0.drafts = [try draft("PRR_d3", path: "")]
         }
-        #expect(approve.notes == ["Claude drafted a summary."])
+        #expect(approve.notes == ["Claude drafted a summary.", onGitHub])
         #expect(
             approve.status.tip
                 == "Claude suggests: Approve. Click Approve to check Claude's draft.")
@@ -173,14 +174,14 @@ struct RowTextTests {
         let unknown = try row(R.pull(key.text, pending: "PRR_d4")) {
             $0.prs[key, default: PRState()].recommendation = try mark(.comment, review: "PRR_d4")
         }
-        #expect(unknown.notes == ["Claude drafted a review."])
+        #expect(unknown.notes == ["Claude drafted a review.", onGitHub])
 
         // A pending review of the user has no mark of Claude.
         let own = try row(R.pull(key.text, pending: "PRR_u1")) {
             $0.prs[key, default: PRState()].recommendation = try mark(.comment, review: "PRR_d1")
         }
         #expect(own.status == RowLabel(text: "Draft ready", tone: .plain, tip: nil))
-        #expect(own.dot == nil && own.notes.count == 3)
+        #expect(own.dot == nil && own.notes.count == 4 && own.notes.last == onGitHub)
 
         let deleted = try row(R.pull(key.text)) {
             $0.prs[key, default: PRState()].recommendation = try mark(.comment, deleted: true)
@@ -206,14 +207,15 @@ struct RowTextTests {
                 reviewID: try review.map(R.node), at: R.at(-5))
         }
         for review in [nil, "PRR_d1"] {
-            let pr = try R.pull(key.text, pending: review)
+            let pr = try R.pull(
+                key.text, pending: review, checks: HeadChecks(rollup: .passed, onHead: true))
             let stale = try row(pr) {
                 $0.prs[key, default: PRState()].recommendation = try old(review)
             }
             #expect(stale.toReviewState == .newCommits)
             #expect(stale.status == label("New commits", .amber, tip))
             #expect(stale.approve == nil && stale.dot == nil && stale.reviewable)
-            #expect(stale.notes.count == 3)
+            #expect(stale.notes.count == (review == nil ? 3 : 4))
             let current = try row(pr) {
                 $0.prs[key, default: PRState()].recommendation = try mark(.approve, review: review)
             }

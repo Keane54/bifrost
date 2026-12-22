@@ -23,8 +23,8 @@ private func keychainText(
     return String(decoding: try JSONEncoder().encode(json), as: UTF8.self) + "\n"
 }
 
-private func read(_ text: String, end: ExecEnd = .exited(0)) async -> String? {
-    await AccessToken.read(FakeRunner(ExecResult(end, stdout: text)), now: now)
+private func read(_ text: String, end: ExecEnd = .exited(0)) async -> AccessToken.Answer {
+    await AccessToken.read(FakeRunner(ExecResult(end, stdout: text)), now: { now })
 }
 
 private let later: JSONValue = .int(nowMs + 3_600_000)
@@ -43,13 +43,13 @@ private let badLogins: [(JSONValue, JSONValue?)] = [
 struct AccessTokenTests {
     @Test func theReadRunsSecurityWithFixedArguments() async throws {
         let runner = FakeRunner(ExecResult(.exited(0), stdout: try keychainText()))
-        _ = await AccessToken.read(runner, now: now)
+        _ = await AccessToken.read(runner, now: { now })
         #expect(
             runner.calls == [
                 FakeRunner.Call(
                     file: "/usr/bin/security",
                     args: ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
-                    timeout: .seconds(10))
+                    timeout: .seconds(120))
             ])
         #expect(runner.commands.first?.input == nil)
         #expect(runner.commands.first?.environment == nil)
@@ -57,40 +57,58 @@ struct AccessTokenTests {
     }
 
     @Test func aGoodLoginGivesTheAccessToken() async throws {
-        #expect(await read(try keychainText()) == fakeToken)
+        #expect(await read(try keychainText()) == .token(fakeToken))
         // An expiry time with a fraction is still a number.
-        #expect(await read(try keychainText(expiresAt: .double(1_794_020_400_000.5))) == fakeToken)
+        let fraction = try keychainText(expiresAt: .double(1_794_020_400_000.5))
+        #expect(await read(fraction) == .token(fakeToken))
     }
 
     @Test(arguments: [
-        ExecEnd.exited(1), .exited(44), .timedOut, .overflow, .cancelled, .notStarted, .signal(9),
+        ExecEnd.exited(1), .exited(36), .overflow, .cancelled, .notStarted, .signal(9),
     ])
     func aFailedReadGivesNoToken(end: ExecEnd) async throws {
-        #expect(await read(try keychainText(), end: end) == nil)
+        #expect(await read(try keychainText(), end: end) == .noToken)
+    }
+
+    // security ends with 51 or 128 when the user refuses the read. When nobody answers, the time
+    // limit stops it, and that isn't a no.
+    @Test func aRefusalAndAQuestionWithNoAnswerAreNotTheSame() async {
+        #expect(await read("", end: .exited(51)) == .denied)
+        #expect(await read("", end: .exited(128)) == .denied)
+        #expect(await read("", end: .timedOut) == .unanswered)
     }
 
     @Test(arguments: [
-        "", "\n", "not json", "null", "[]", "\"text\"", "{}", "{\"claudeAiOauth\":null}",
-        "{\"claudeAiOauth\":[]}", "{\"claudeAiOauth\":\"x\"}", "{\"claudeAiOauth\":{}}",
+        "", "\n", "not json", "null", "[]", "\"text\"", "{\"claudeAiOauth\":[]}",
+        "{\"claudeAiOauth\":\"x\"}", "{\"claudeAiOauth\":{}}",
         // A number that a Double cannot hold makes the whole text bad JSON.
         "{\"claudeAiOauth\":{\"accessToken\":\"t\",\"expiresAt\":1e400}}",
     ])
     func textThatIsNotALoginGivesNoToken(text: String) async {
-        #expect(await read(text) == nil)
+        #expect(await read(text) == .noToken)
+    }
+
+    // security ends with 44 when the Keychain has no item of Claude Code. The item can also be
+    // there with no login in it.
+    @Test func aMissingLoginIsNoLogin() async {
+        #expect(await read("", end: .exited(44)) == .noLogin)
+        for text in ["{}", "{\"claudeAiOauth\":null}", "{\"other\":{\"accessToken\":\"t\"}}"] {
+            #expect(await read(text) == .noLogin)
+        }
     }
 
     @Test(arguments: badLogins)
     func aLoginOfAnotherShapeGivesNoToken(token: JSONValue, expiresAt: JSONValue?) async throws {
-        #expect(await read(try keychainText(token: token, expiresAt: expiresAt)) == nil)
+        #expect(await read(try keychainText(token: token, expiresAt: expiresAt)) == .noToken)
     }
 
     // A token that ends within the margin could expire during the request.
     @Test func aTokenThatEndsWithinAMinuteHasExpired() async throws {
-        #expect(await read(try keychainText(expiresAt: .int(nowMs + 60_001))) == fakeToken)
-        #expect(await read(try keychainText(expiresAt: .int(nowMs + 60_000))) == nil)
-        #expect(await read(try keychainText(expiresAt: .int(nowMs))) == nil)
-        #expect(await read(try keychainText(expiresAt: .int(nowMs - 1))) == nil)
-        #expect(await read(try keychainText(expiresAt: .double(-1e300))) == nil)
-        #expect(await read(try keychainText(expiresAt: .double(1e300))) == fakeToken)
+        #expect(await read(try keychainText(expiresAt: .int(nowMs + 60_001))) == .token(fakeToken))
+        #expect(await read(try keychainText(expiresAt: .int(nowMs + 60_000))) == .noToken)
+        #expect(await read(try keychainText(expiresAt: .int(nowMs))) == .noToken)
+        #expect(await read(try keychainText(expiresAt: .int(nowMs - 1))) == .noToken)
+        #expect(await read(try keychainText(expiresAt: .double(-1e300))) == .noToken)
+        #expect(await read(try keychainText(expiresAt: .double(1e300))) == .token(fakeToken))
     }
 }

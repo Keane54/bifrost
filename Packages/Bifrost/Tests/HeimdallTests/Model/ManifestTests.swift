@@ -234,15 +234,14 @@ struct ManifestTests {
         #expect((try? parse(near).get())?.name == "Bifrost notes")
     }
 
-    // M8: a module's name can't be one of the side bar's own names, matched as Bifrost and
-    // Heimdall are, in any case and with what draws as nothing taken out, so a module's panel
-    // button can't have exactly a built-in button's tooltip. The refusal names the side bar's
-    // own spelling, and Launch and Reactivate all are on the list as well. A name that goes on from
-    // a side bar name with a space and then a dash reads as that button's dot tooltip, so it's
-    // refused too, with the dashes that look like a hyphen and a blank letter for the space, but
-    // a dash straight after the name, as in "Settings-sync", is fine. A hidden character is a bad
-    // name first, as it is with Bifrost and Heimdall, which keep the bad name text, and a name
-    // that only starts with a side bar name is fine.
+    // M8: a module's name can't be one of the side bar's own names, matched as Bifrost and Heimdall
+    // are, in any case and with what draws as nothing taken out, so a module's panel button can't
+    // have exactly a built-in button's tooltip. The refusal names the side bar's own spelling. A
+    // name that goes on from a side bar name with a space and then a dash reads as that button's
+    // dot tooltip, so it's refused too, with the dashes that look like a hyphen and a blank letter
+    // for the space, but a dash straight after the name, as in "Settings-sync", is fine. A hidden
+    // character is a bad name first, as it is with Bifrost and Heimdall, which keep the bad name
+    // text, and a name that only starts with a side bar name is fine.
     @Test func aBuiltInPanelNameIsRefused() {
         let rows: [(String, ManifestRefusal)] = [
             ("Settings", .reservedName("Settings")),
@@ -251,7 +250,7 @@ struct ManifestTests {
             ("Re\u{200C}views", .reservedName("Reviews")),
             (" usage\u{2800}hud ", .reservedName("Usage HUD")),
             ("NewSession", .reservedName("New session")),
-            ("reactivate ALL", .reservedName("Reactivate all")),
+            ("resume ALL", .reservedName("Resume all")),
             ("Heimdall", .badName),
             ("Daily update - Not sent yet", .reservedName("Daily update")),
             ("reviews \u{2013} a pull request waits", .reservedName("Reviews")),
@@ -259,20 +258,20 @@ struct ManifestTests {
             ("Settings\u{200C} \u{2212} sync", .reservedName("Settings")),
             ("Reviews \u{200C}- mine", .reservedName("Reviews")),
             ("Settings\u{2800}- sync", .reservedName("Settings")),
-            ("Launch - pad", .reservedName("Launch")),
+            ("Layouts - pad", .reservedName("Layouts")),
             ("Event log \u{FF0D} x", .reservedName("Event log")),
         ]
         for (name, refusal) in rows {
             #expect(parse(manifest(["name": quoted(name)])) == .failure(refusal), "\(name)")
         }
-        #expect(BuiltInNames.sideBar.count == 16)
+        #expect(BuiltInNames.sideBar.count == 14)
         for name in BuiltInNames.sideBar {
             let json = manifest(["name": quoted(name)])
             #expect(parse(json) == .failure(.reservedName(name)), "\(name)")
         }
         let fine = [
             "Settings sync", "Overviews - mine", "Reviews 2 - mine", "Settings: sync",
-            "Settings-sync", "Launch-pad", "PERFORMANCE\u{2014}Warning", "Settings\u{200C}-sync",
+            "Settings-sync", "Launch - pad", "PERFORMANCE\u{2014}Warning", "Settings\u{200C}-sync",
             "Daily update\u{2013} notes",
         ]
         for name in fine {

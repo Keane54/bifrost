@@ -165,7 +165,7 @@ back, saves the store and publishes the rows, using four loops.
   each kind of failure, so a stderr that changes on every run can't crowd out later loop errors.
   A failed or partial `--all` list changes nothing and never counts towards forgetting a session.
 - When Bifrost can't find claude, the registry doesn't start and the session list shows the status
-  `claude not found`.
+  `claude not found`, until Try again finds it ([shell.md](shell.md)).
 - A save runs only when the store differs from the last saved store, and only one runs at a time,
   so a change during a save saves again when that save ends. A failed save is logged once for a
   series of failures, and the tick tries again each second until a save works. Each loop error is

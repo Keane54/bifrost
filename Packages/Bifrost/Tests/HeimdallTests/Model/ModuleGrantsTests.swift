@@ -129,9 +129,9 @@ struct ModuleGrantsTests {
         let never = ModuleRecord(grants: both)
         let none = ModuleRecord(grants: both, hosts: [])
         let named = ModuleRecord(
-            grants: both, channels: ["C0123ABCD"], hosts: ["example.com"])
+            grants: both, channels: ["T0EXAMPLE1": ["C0123ABCD"]], hosts: ["example.com"])
         let text = String(decoding: try encoder.encode(never), as: UTF8.self)
-        #expect(text.contains(#""channels":[]"#) && text.contains(#""hosts":null"#))
+        #expect(text.contains(#""workspaces":{}"#) && text.contains(#""hosts":null"#))
         let noneText = String(decoding: try encoder.encode(none), as: UTF8.self)
         #expect(noneText.contains(#""hosts":[]"#))
         for record in [never, none, named] {
@@ -144,7 +144,8 @@ struct ModuleGrantsTests {
     }
 
     // R10: a hand-edited heimdall.json can't widen what a module reaches. A channel that isn't a
-    // channel id, a repeat and any past 20 are dropped, and so are a host Load wouldn't take, a
+    // channel id, a repeat and any past 20 in a workspace are dropped, and so are a workspace that
+    // isn't a team's id, one that's left with no channels, a host Load wouldn't take, a
     // repeat and any past 10. A list of the wrong type reads as none, and never as hosts the user
     // hasn't been asked about, while what they allowed and turned off stays.
     @Test func aHandEditedRecordCantWidenItsTargets() throws {
@@ -155,20 +156,33 @@ struct ModuleGrantsTests {
         let hosts = ["localhost", "*.com", "Example.com", "10.0.0.1", goodHosts[0]] + goodHosts
         let fields: [String: Any] = [
             "grants": ["allowed": ["open-links", "slack-read"], "removed": [String]()],
-            "channels": channels, "hosts": hosts,
+            "settings": [
+                "open-links": ["hosts": hosts],
+                "slack-read": [
+                    "workspaces": [
+                        "T0EXAMPLE1": channels, "T0EXAMPLE2": ["D0123ABCD"], "t0example3": valid,
+                        "E0EXAMPLE4": valid, "": valid, "T0EXAMPLE5": "C0123ABCD",
+                    ]
+                ],
+            ],
         ]
         let json = try JSONSerialization.data(withJSONObject: fields)
         let record = try JSONDecoder().decode(ModuleRecord.self, from: json)
-        #expect(record.channels == Array(valid.prefix(20)))
+        let kept = ModuleRecord(channels: ["T0EXAMPLE1": Array(valid.prefix(20))])
+        #expect(record.settings.slack == kept.settings.slack)
+        #expect(record.channels.count == 20)
         #expect(record.hosts == Array(goodHosts.prefix(10)))
         let grants = #""grants":{"allowed":["open-links","slack-read"],"removed":["notify"]}"#
         let lists = [
-            #""channels":"C0123ABCD","hosts":"example.com""#, #""channels":[1],"hosts":[1]"#,
+            (#""C0123ABCD""#, #""example.com""#), (#"{"T0EXAMPLE1":[1]}"#, "[1]"),
+            (#"["C0123ABCD"]"#, "7"),
         ]
         for bad in lists {
+            let settings = #""settings":{"open-links":{"hosts":\#(bad.1)},"#
+                + #""slack-read":{"workspaces":\#(bad.0)}}"#
             let read = try JSONDecoder().decode(
-                ModuleRecord.self, from: Data("{\(grants),\(bad)}".utf8))
-            #expect(read.channels == [] && read.hosts == [], "\(bad)")
+                ModuleRecord.self, from: Data("{\(grants),\(settings)}".utf8))
+            #expect(!read.keepsChannels && read.hosts == [], "\(bad)")
             #expect(read.grants.allowed == [.openLinks, .slackRead], "\(bad)")
             #expect(read.grants.removed == [.notify], "\(bad)")
         }

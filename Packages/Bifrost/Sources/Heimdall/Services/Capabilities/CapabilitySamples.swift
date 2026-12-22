@@ -20,7 +20,7 @@ extension CapabilityServices {
             jobs: JobsSamples(text: data.jobText, json: data.jobJSON),
             discuss: DiscussSamples(clock: clock, wait: limits.discussCooldown, log: log),
             slack: SlackSamples(
-                channels: data.slackChannels, history: data.slackHistory,
+                channels: data.chosenChannels, history: data.slackHistory,
                 threads: data.slackThreads, users: data.slackUsers),
             links: LinksSamples())
     }

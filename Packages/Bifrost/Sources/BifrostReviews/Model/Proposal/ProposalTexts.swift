@@ -1,7 +1,9 @@
 // Every text of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"), each as
 // one constant or function so a reword is one line. None of them names the provider, since other
-// providers may come. The row's texts live in RowText.
+// providers may come, apart from waiting(_:key:), which says what to update. The row's texts live
+// in RowText.
 import BifrostFoundation
+import BifrostSessions
 import Foundation
 
 package enum ProposalTexts {
@@ -202,6 +204,17 @@ package enum ProposalTexts {
 
     package static func couldntRead(key: String, board: String) -> String {
         "Bifrost couldn't read \(key) from \(board), so you'll need to handle this one yourself."
+    }
+
+    // A ticket card's line while the board can't read any ticket. Each poll tries again.
+    package static func waiting(_ wait: TicketWait, key: String) -> String {
+        switch wait {
+        case .oldVersion:
+            "Update Claude Code to \(ClaudeVersionCheck.mentionsMinimum) or later. Bifrost then "
+                + "reads \(key) by itself."
+        case .unknownVersion:
+            "Bifrost couldn't check your Claude Code version. It'll try again by itself."
+        }
     }
 
     package static func couldntUpdate(_ key: String) -> String {

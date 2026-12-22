@@ -364,10 +364,10 @@ your recent ones, just as for any other send.
 The confirmations, the Rename dialog, the New session dialog and the Setup dialog ("The Setup
 dialog" in `live.md`) are Bifrost boxes inside the window, never a sheet, an alert or a separate
 window. They show in one layer over the canvas (`DialogHost`), which dims the canvas with the
-background colour at 40 % and puts the box in its middle: 420 units wide, or 440 for New session
-and the Setup dialog, and never closer than 16 units to the edges of a narrow canvas. The box has
-the title colour, a border of the panel edge colour and the UI font at 13, with the title in the
-strong text colour.
+background colour at 40 % and puts the box in its middle: 420 units wide, 440 for New session or
+640 for the Setup dialog, and never closer than 16 units to the edges of a narrow canvas. The box
+has the title colour, a border of the panel edge colour and the UI font at 13, with the title in
+the strong text colour.
 
 - Only one dialog shows at a time. A confirmation that's asked for while another dialog is open
   doesn't show, so its action doesn't run, and the notice line says "Another dialog is open.
@@ -384,8 +384,7 @@ strong text colour.
 - Esc cancels a dialog. Clicking the dimmed canvas closes Rename and New session, but does nothing
   for a confirmation. While a save runs, Rename stays open, and New session stays open while it
   makes its last checks before a start.
-- The Setup dialog ignores both Esc and a click on the dimmed canvas: only its own Skip and Done
-  close it.
+- The Setup dialog ignores both Esc and a click on the dimmed canvas: only its own Done closes it.
 
 ## Confirmations
 
@@ -850,9 +849,17 @@ starts:
    token from the mask.
 6. It saves the note to a new file in `~/.bifrost/handovers` before it starts anything, so a start
    that fails still leaves the note on disk, and the error says where.
-7. It starts the new session with the New session command, in the old session's folder and with
-   no worktree. The session gets the next free name, the model and the permission mode of the
-   reply, and a first prompt that points to the note file and then gives the note in full.
+7. It starts the new session with the New session command, in the old session's folder and with no
+   worktree. The session gets the next free name, the model and the permission mode of the reply,
+   and a first prompt that names the note file and asks Claude to read it. The note itself stays out
+   of the prompt, because it can quote somebody else, and Claude Code opens any file that a prompt
+   names with an `@` without asking. In a file that Claude reads, those words are only text. The
+   handovers folder is outside the session's folder, so the session starts with a rule that lets it
+   read that one file (`--allowedTools "Read(//<path of the note>)"`), and it has nothing to ask
+   first. The path is a pattern in that rule, so `*`, `[` and `]` in it get a backslash, and a path
+   with anything else than letters (with their accents), digits, spaces, `/`, `.`, `_` and `-` gets
+   no rule at all, so Claude asks before it reads the note. Bifrost never removes a note, so it's
+   still there if the session gets to it late.
 8. The new session takes the old one's priority and its place and colour in the watchlist, and
    the old one keeps neither.
 

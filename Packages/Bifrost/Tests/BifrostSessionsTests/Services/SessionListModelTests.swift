@@ -58,7 +58,7 @@ struct SessionListModelTests {
         #expect(model.rows.map(\.sessionId) == ["a", "b"])
     }
 
-    // Nothing replaces "claude not found".
+    // "claude not found" stays until the start finds claude after all and gives the source.
     @Test func aMissingClaudeShowsClaudeNotFound() {
         let (model, source) = model()
         model.claudeMissing()
@@ -66,9 +66,11 @@ struct SessionListModelTests {
         source.apply(rows: [row("a")], error: nil)
         #expect(model.status == .claudeNotFound)
         #expect(model.rows.isEmpty)
-        model.read(from: source)
-        #expect(model.status == .claudeNotFound)
         #expect(!model.loaded)
+        model.read(from: source)
+        #expect(model.status == .ready)
+        #expect(model.rows.map(\.sessionId) == ["a"])
+        #expect(model.loaded)
     }
 
     // A chat shows "Waiting for the session list." until the list is loaded: from the first

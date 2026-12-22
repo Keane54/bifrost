@@ -41,8 +41,8 @@ package enum PluginFailure: MessageError, Sendable, Equatable {
     // The app found no claude.
     case claudeNotFound
     // Live details needs ClaudeVersionCheck.liveMinimum or a later version. found is the version
-    // of claude, or nil when the check got none.
-    case liveVersionTooOld(found: ClaudeCodeVersion?)
+    // of claude, or nil when the check got none, and missing says that there's no claude at all.
+    case liveVersionTooOld(found: ClaudeCodeVersion?, missing: Bool)
     // Turn on found no plugin with these IDs.
     case notInstalled(PluginIDs)
     // A marketplace of another program has the name of the marketplace of Bifrost. place is its
@@ -72,9 +72,10 @@ package enum PluginFailure: MessageError, Sendable, Equatable {
         case .busy: "Another change is still running. Try again in a moment."
         case .cancelled: "Bifrost stopped the Claude Code command."
         case .claudeNotFound: "claude was not found."
-        case .liveVersionTooOld(let found):
+        case .liveVersionTooOld(let found, let missing):
             "Live details needs Claude Code \(ClaudeVersionCheck.liveMinimum) or later. "
-                + (found.map { "This Mac has \($0)." } ?? Self.claudeNotFound.message)
+                + (found.map { "This Mac has \($0)." }
+                    ?? (missing ? Self.claudeNotFound.message : LiveTexts.versionNotRead))
         case .notInstalled(let ids):
             ids == .skills ? "Bifrost skills are not installed." : "Live details is not installed."
         case .foreignMarketplace(let name, let place):

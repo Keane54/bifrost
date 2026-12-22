@@ -15,10 +15,13 @@ package struct NewSessionSpec: Sendable, Equatable {
     // Empty: the session starts with no prompt.
     package private(set) var prompt: String
     package private(set) var worktree: Bool
+    // The real path of one file outside the folder that the session may read without asking, or
+    // nil. Only Hand over gives one, its note.
+    package private(set) var readFile: String?
 
     private init(
         cwd: String, name: String, model: ModelChoice, permissionMode: PermissionMode?,
-        prompt: String, worktree: Bool
+        prompt: String, worktree: Bool, readFile: String?
     ) {
         self.cwd = cwd
         self.name = name
@@ -26,6 +29,7 @@ package struct NewSessionSpec: Sendable, Equatable {
         self.permissionMode = permissionMode
         self.prompt = prompt
         self.worktree = worktree
+        self.readFile = readFile
     }
 
     // Check the values. The first failure gives the reason. The cwd loses its white space and
@@ -37,7 +41,7 @@ package struct NewSessionSpec: Sendable, Equatable {
     // because claude reads bytes.
     package static func check(
         cwd: String, name: String, model: ModelChoice, permissionMode: PermissionMode?,
-        prompt: String, worktree: Bool
+        prompt: String, worktree: Bool, readFile: String? = nil
     ) -> Result<NewSessionSpec, ActionRefusal> {
         let cwd = trimmingLastSlashes(cwd.trimmed())
         guard cwd.unicodeScalars.first == "/", !cwd.unicodeScalars.contains("\0") else {
@@ -56,7 +60,7 @@ package struct NewSessionSpec: Sendable, Equatable {
         return .success(
             NewSessionSpec(
                 cwd: cwd, name: name, model: model, permissionMode: permissionMode,
-                prompt: prompt, worktree: worktree))
+                prompt: prompt, worktree: worktree, readFile: readFile))
     }
 
     // A tab, a line feed, or the line and paragraph separators. The clean of the session input

@@ -458,10 +458,26 @@ struct LiveControlTests {
         try h.write("fake-version", "2.1.289 (Claude Code)\n")
         for action in [LiveAction.install, .enable] {
             let result = await h.run(action)
-            #expect(result == .failure(.liveVersionTooOld(found: "2.1.289")))
+            #expect(result == .failure(.liveVersionTooOld(found: "2.1.289", missing: false)))
             #expect(result.failure?.message == tooOld)
         }
         #expect(h.calls == ["--version", "--version"])
+    }
+
+    // A claude that's there but prints no version Bifrost can read isn't "not found".
+    @Test func aVersionThatCantBeReadSaysSo() async throws {
+        let h = try Harness()
+        defer { h.finish() }
+        try h.write("fake-version", "hello\n")
+        let result = await h.run(.install)
+        #expect(
+            result.failure?.message
+                == "Live details needs Claude Code 2.1.290 or later. Bifrost couldn't read the "
+                + "version of Claude Code.")
+        #expect(
+            PluginFailure.liveVersionTooOld(found: nil, missing: true).message
+                == "Live details needs Claude Code 2.1.290 or later. claude was not found.")
+        #expect(h.calls == ["--version"])
     }
 
     @Test func turnOnRefusesAPluginThatIsNotInstalled() async throws {

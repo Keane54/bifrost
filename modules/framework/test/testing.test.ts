@@ -1226,6 +1226,46 @@ test('aRunsSlackChannelsAreTheChosenOnes', async () => {
   assert.deepEqual(heard, [{ channel }])
 })
 
+// A direct or a group message's id has a channel's form, but no user could have chosen one, so a
+// test hears what the real run would say of it: it isn't in the list and isn't read, whether the
+// sample lists it, the run names it or the test answers for itself (SlackSamplesTests).
+test.for(['D0123ABCD', 'G0123ABCD'])('aDirectMessageIsNeverChosen %s', async direct => {
+  const both = [
+    { id: channel, name: 'team-chat' },
+    { id: direct, name: 'direct' },
+  ]
+  const parent = message(old, { threadTs: old, replies: 1 })
+  const sample = sampleAnswers({
+    version: 1,
+    calls: {
+      'slack.channels': both,
+      'slack.history': { [direct]: [parent] },
+      'slack.thread': { [`${direct}/${old}`]: [parent] },
+    },
+  })
+  assert.deepEqual(await sample('slack.channels', {}), [both[0]])
+  for (const context of [undefined, { log: () => {}, slackChannels: [channel, direct] }]) {
+    for (const [name, args] of [
+      ['slack.history', { channel: direct }],
+      ['slack.thread', { channel: direct, ts: old }],
+    ] as const) {
+      await assert.rejects(async () => sample(name, args, context), refusal('channel-not-chosen'))
+    }
+  }
+
+  const permissions = [{ id: 'slack-read', reason: 'Shows the newest messages.' }]
+  const code = `__bifrostCall('slack.history', { channel: '${direct}' }).then(
+    () => console.log('answered'),
+    error => console.log(error.code),
+  )`
+  for (const chosen of [{}, { slackChannels: [direct] }]) {
+    const answer = () => ({ fetchedAt: null, messages: [], pending: true })
+    const run = runModule(code, { manifest: { ...manifest, permissions }, answer, ...chosen })
+    await run.settle()
+    assert.deepEqual(run.logs, ['channel-not-chosen'])
+  }
+})
+
 // The module runs in a context of its own with only JavaScript's built-ins and the host's few
 // globals, so nothing of Node's is there for it to lean on, and nor are the V8 globals the host
 // hasn't got. Every global the check app proves missing in the real host is in the list.

@@ -133,24 +133,23 @@ struct KeptSettingsTests {
         await launches.quit(first)
 
         let second = await launches.launch(FailingSaves())
-        #expect(second.channels(of: "demo") == both)
+        #expect(second.kept("demo") == both)
         _ = try await launches.turnOn(.slackRead, on: second)
         second.setChannels(generalOnly, module: "demo")
         #expect(await waitUntil { second.taken("demo")?.state == .unsaved })
         #expect(second.taken("demo")?.permissions == [.slackRead])
-        #expect(second.channels(of: "demo") == generalOnly)
+        #expect(second.kept("demo") == generalOnly)
         await launches.quit(second)
 
         let third = await launches.launch()
         #expect(third.record("demo").grants.removed == [.slackRead])
         let approval = try await launches.turnOn(.slackRead, on: third)
         #expect(approval.slackConnected == false)
-        #expect(third.channels(of: "demo").isEmpty)
-        guard case .channels(let pick)? = third.desk.current?.kind else {
+        #expect(third.kept("demo").isEmpty)
+        guard case .channels? = third.desk.current?.kind else {
             Issue.record("No picker followed the Allow.")
             return
         }
-        #expect(pick.chosen.isEmpty)
     }
 
     // The same for the settings of every permission that has some, held to the record as Bifrost
@@ -164,7 +163,8 @@ struct KeptSettingsTests {
             + #""\#(laterPermission)"]},"jobDay":null,"jobsToday":0,"settings":{"#
             + #""\#(laterPermission)":{"calendars":["home"]},"#
             + #""llm-jobs":{"dailyCap":5,"model":"opus","suggests":{"dailyCap":20}},"#
-            + #""open-links":{"hosts":["example.com"]},"slack-read":{"channels":["C0123ABCD"]}}}"#
+            + #""open-links":{"hosts":["example.com"]},"#
+            + #""slack-read":{"workspaces":{"T0EXAMPLE1":["C0123ABCD"]}}}}"#
         try StoreText.writeGrants(["demo": text], in: folder.url, stamped: stamped ? nil : [])
         let store = await reopened(folder.url)
         let read = store.record("demo")
@@ -304,7 +304,8 @@ struct KeptSettingsTests {
             asks: all.map { PermissionCase.entry($0.rawValue, PermissionCase.optional) })
         defer { launches.remove() }
         let entries = all.map { id in
-            let channels = id == .slackRead ? #""channels":["C0123ABCD"],"# : ""
+            let channels = id == .slackRead
+                ? #""workspaces":{"T0EXAMPLE1":["C0123ABCD"]},"# : ""
             return #""\#(id.rawValue)":{\#(channels)"later":{"more":true}}"#
         }
         let allowed = all.filter { $0 != permission }.map { "\"\($0.rawValue)\"" }
@@ -324,7 +325,7 @@ struct KeptSettingsTests {
             StoreText.record("demo", in: launches.support)?.object?["settings"]?.object)
         let later = settings.filter { $0.value.object?["later"] != nil }.keys
         #expect(Set(later) == Set(all.map(\.rawValue)).subtracting([permission.rawValue]))
-        #expect(core.channels(of: "demo") == (permission == .slackRead ? [] : generalOnly))
+        #expect(core.kept("demo") == (permission == .slackRead ? [] : generalOnly))
         #expect(core.desk.held == (permission == .slackRead ? 1 : 0))
     }
 
@@ -352,13 +353,13 @@ struct KeptSettingsTests {
         #expect(second.record("demo") == ModuleRecord())
         second.allow(launches.demo)
         second.setChannels(generalOnly, module: "demo")
-        #expect(second.channels(of: "demo") == generalOnly)
+        #expect(second.kept("demo") == generalOnly)
         await launches.quit(second)
 
         try setMode(0o600)
         let third = await launches.launch()
         #expect(third.record("demo").grants.allowed.isEmpty)
-        #expect(third.channels(of: "demo").isEmpty)
+        #expect(third.kept("demo").isEmpty)
     }
 
     // The same with a stamp that can't be deleted either. This launch can't tell what the file has,
@@ -405,7 +406,7 @@ struct KeptSettingsTests {
         try setMode(0o600, file)
         let third = await launches.launch()
         #expect(third.record("demo").grants.allowed.isEmpty)
-        #expect(third.channels(of: "demo").isEmpty)
+        #expect(third.kept("demo").isEmpty)
     }
 
     // Nothing is saved over a file that can't be read. A change holds while Bifrost runs, the
@@ -436,7 +437,7 @@ struct KeptSettingsTests {
             await waitUntil {
                 second.taken("demo") == .init(state: .untilQuit, permissions: [.slackRead])
             })
-        #expect(second.channels(of: "demo") == generalOnly)
+        #expect(second.kept("demo") == generalOnly)
         await launches.quit(second)
         #expect(
             launches.log.values.filter { $0.contains(" save ") || $0.contains(" saved ") } == [
@@ -448,7 +449,7 @@ struct KeptSettingsTests {
         try setMode(0o600)
         let third = await launches.launch()
         #expect(third.record("demo").grants.allowed.isEmpty)
-        #expect(third.channels(of: "demo").isEmpty)
+        #expect(third.kept("demo").isEmpty)
     }
 
     // MARK: A power cut
@@ -490,7 +491,8 @@ struct KeptSettingsTests {
                     let name = URL(filePath: path).lastPathComponent
                     let stamped = try GrantStamps(support: support).read().contains("demo")
                     let file = try StoreText.record("demo", in: support)?.object?["settings"]
-                    let kept = file?.object?["slack-read"]?.object?["channels"]?.array?.count
+                    let kept = file?.object?["slack-read"]?.object?["workspaces"]?
+                        .object?["T0EXAMPLE1"]?.array?.count
                     steps.record(
                         "sync \(name): \(stamped ? "stamp" : "no stamp"), \(kept ?? 0) in the file")
                 }))

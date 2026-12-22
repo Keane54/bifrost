@@ -1,3 +1,4 @@
+import BifrostSessions
 import BifrostTestSupport
 import Testing
 

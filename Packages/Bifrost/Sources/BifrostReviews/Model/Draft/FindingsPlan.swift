@@ -1,8 +1,8 @@
 // The findings form of the Review panel (docs/behaviour/reviews.md, "The Review panel"): what a
-// review of Claude's findings posts, its checks, the fresh check of the PR and the guard of its
-// one write. The post holds only the summary that the user typed and the findings that the user
-// ticked. The guard refuses a line comment that is not the comment of a finding of the mark. The
-// private note of the mark is never a part of a post.
+// review of an agent's result sends, its checks, the fresh check of the PR and the guard of its one
+// write. The review holds only the summary and the findings you ticked, as they are in the form.
+// It's always made from the run on this Mac, so nothing else can get into it, and the private note
+// is never a part of it.
 import BifrostFoundation
 import Foundation
 
@@ -21,14 +21,15 @@ package struct ReviewPost: Sendable, Equatable {
     package var isEmpty: Bool { body.trimmed().isEmpty && threads.isEmpty }
 }
 
-// An approval from the Review panel: the mark that the panel showed, and its post.
+// An approval from the Review panel: the mark that the panel showed, and its run as the form has
+// it.
 package struct PanelApproval: Sendable, Equatable {
     package var mark: RecommendationMark
-    package var post: ReviewPost
+    package var run: ReviewRun
 
-    package init(mark: RecommendationMark, post: ReviewPost) {
+    package init(mark: RecommendationMark, run: ReviewRun) {
         self.mark = mark
-        self.post = post
+        self.run = run
     }
 }
 
@@ -40,6 +41,8 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     case notOffered
     // Another action of the form, or another write of the PR, runs now. This one sent nothing.
     case busy
+    // gh is signed in to another account than the one the last poll was for.
+    case otherAccount
     case closed
     case ownPR
     // The head of the PR is not the commit that Claude reviewed.
@@ -48,17 +51,31 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     case pendingReview
     case needsSummary
     case empty
+    // A ticked finding has no text any more.
+    case blankFinding
     case tooLong
     // The guard refused the write: it didn't match Claude's findings. Nothing was sent.
     case guardRefused
     // The fresh read failed. Nothing was sent.
     case readFailed(GitHubError)
+    // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
+    // sent.
+    case notSaved
+    // Bifrost leaves the saved file of the PR alone, and it may hold a review that's on its way.
+    // Nothing was sent.
+    case shut(SavedReview.Shut)
+    // That file has a result Bifrost can't read, which may be the one of the row (SavedReview.run).
+    // The rest of the file still works, so a new review can go. Nothing was sent.
+    case resultUnread
     // GitHub refused the write; the Event log has its line.
     case refusedByGitHub
     // GitHub can have saved the review. Bifrost never sends it again by itself.
     case unknown
-    // GitHub saved a review, but not in the state of the event.
-    case notAsSent
+    // No answer came for a review, and GitHub has a new one of the user's that isn't what was sent.
+    // It can be the same one, changed since, so only the user can end the wait. Nothing was sent.
+    case unclear
+    // GitHub saved the review, but a read after it found something else than what was sent.
+    case differs
     // The write didn't go, for a reason of gh (not installed, not logged in, ...).
     case notSent(GitHubError)
     // The approval of Approve didn't go through, for this reason.
@@ -67,8 +84,17 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     // True when GitHub can have saved the review, so a poll shows the true state.
     package var mayHaveChanged: Bool {
         switch self {
-        case .unknown, .notAsSent: true
+        case .unknown, .differs: true
         case .approveRefused(let refusal): refusal.mayHaveApproved
+        default: false
+        }
+    }
+
+    // True when the answer is on GitHub, so the error line links to the PR there.
+    package var linksToGitHub: Bool {
+        switch self {
+        case .pendingReview, .unclear, .differs, .shut, .resultUnread: true
+        case .approveRefused(let refusal): refusal.linksToGitHub
         default: false
         }
     }
@@ -78,27 +104,38 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
         case .notOffered:
             "You can't send this review right now, its row in the Reviews panel shows why."
         case .busy: "A review of this pull request is still sending, so try again once it's done."
+        case .otherAccount: ApproveRefusal.otherAccount.message
         case .closed: "This pull request has been closed or merged, so the review wasn't sent."
         case .ownPR: "You can't review your own pull request, so the review wasn't sent."
         case .headMoved:
-            "This pull request has changed since Claude reviewed it, so you'll need a new review "
-                + "before sending."
+            "This pull request has changed since this review, so you'll need a new review before "
+                + "sending."
         case .pendingReview: ApproveRefusal.pendingReview.message
-        case .needsSummary: DraftRefusal.needsSummary.message
+        case .needsSummary: "Add a summary to request changes."
         case .empty: "Add a summary or tick a finding before you comment."
+        case .blankFinding: "A finding you ticked has no text. Add some, or untick it."
         case .tooLong:
             "This review is too long for GitHub, so untick some findings or shorten the summary."
         case .guardRefused:
-            "This review didn't match Claude's findings, so Bifrost stopped it and nothing was "
-                + "posted."
+            "This review didn't match the findings, so Bifrost stopped it and nothing was posted."
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub, so the review wasn't sent. "
                 + error.message
+        case .notSaved:
+            "Bifrost couldn't save a record of this review, so it wasn't sent. Check that your "
+                + "Mac has free space, then try again."
+        case .shut(let shut): shut.message
+        case .resultUnread:
+            "Bifrost can't read this review, so it can't show or send it. Nothing you typed on it "
+                + "is deleted. Start a new review, or review on GitHub."
         case .refusedByGitHub: "GitHub rejected the review, check the Event log for details."
         case .unknown:
             "Bifrost can't tell whether GitHub saved your review, so click Refresh to check."
-        case .notAsSent:
-            "GitHub saved the review, but it doesn't match what you sent, so check it on GitHub."
+        case .unclear:
+            "GitHub has a new review of yours that isn't the same as the one you sent, so Bifrost "
+                + "can't tell whether yours went. Look on GitHub, then say whether it's there."
+        case .differs:
+            "Your review was submitted, but it differs from your draft. Check it on GitHub."
         case .notSent(let error): "Bifrost couldn't send this review. \(error.message)"
         case .approveRefused(let refusal): refusal.message
         }
@@ -124,6 +161,28 @@ package enum FindingsPlan {
             threads: chosen.compactMap(\.comment))
     }
 
+    // What a review of the run sends with the verdict: the summary and the ticked findings, with
+    // your edits.
+    package static func review(_ run: ReviewRun, _ verdict: ReviewEvent) -> SentReview {
+        let findings = run.included
+        let post = post(
+            findings.map(\.current), ticked: Set(findings.indices), summary: run.currentSummary)
+        return SentReview(
+            verdict, run: run.id, findings: findings.map(\.id), body: post.body,
+            comments: post.threads)
+    }
+
+    // The reason not to send the run with the verdict, before the fresh read, or nil.
+    package static func problem(_ run: ReviewRun, _ verdict: ReviewEvent) -> FindingsRefusal? {
+        if run.included.contains(where: { $0.current.body.trimmed().isEmpty }) {
+            return .blankFinding
+        }
+        let review = review(run, verdict)
+        return problem(
+            ReviewPost(body: review.body, threads: review.comments), summary: run.currentSummary,
+            event: verdict)
+    }
+
     // The checks of a post and of the summary that the user typed before the fresh read: the
     // reason not to send it with the event, or nil. GitHub refuses a text over its limit. Request
     // changes needs a summary that the user typed: the paragraphs of the findings do not count. A
@@ -141,11 +200,14 @@ package enum FindingsPlan {
     }
 
     // The fresh check of a review of the findings: the reason not to write, or nil. The first rule
-    // that holds wins. Only Claude's Approve mark with no draft offers the findings, and GitHub
-    // keeps one pending review for each user, so a review can't go next to one.
+    // that holds wins. The head must still be the commit the agent reviewed, for each verdict: a
+    // finding's lines are lines of that commit, and on another one they can hold another text.
+    // GitHub keeps one pending review for each user, so a review can't go next to one, whoever
+    // made it.
     package static func refusal(
         _ fresh: FreshPR, viewer: String, mark: RecommendationMark
     ) -> FindingsRefusal? {
+        if fresh.account.lowercased() != viewer.lowercased() { return .otherAccount }
         if fresh.state != .open { return .closed }
         if fresh.author.lowercased() == viewer.lowercased() { return .ownPR }
         guard offers(mark) else { return .notOffered }
@@ -160,98 +222,45 @@ package enum FindingsPlan {
         return finding
     }
 
-    // True when the mark offers its findings in the form: Claude's Approve mark with no draft,
-    // and not a mark whose draft the user deleted.
+    // True when the mark offers its findings in the form: any result Bifrost keeps on this Mac.
+    // Not one with a draft on GitHub, which only an older Bifrost left, nor one whose draft the
+    // user deleted.
     package static func offers(_ mark: RecommendationMark) -> Bool {
-        mark.value == .approve && mark.reviewID == nil && !mark.deleted
+        mark.reviewID == nil && !mark.deleted
     }
 
-    // True when each line comment of the post is the comment of one finding of the mark, and no
-    // finding gives two line comments. The findings lose their AI credit as in post.
-    package static func threadsAreFindings(_ post: ReviewPost, of mark: RecommendationMark) -> Bool
-    {
-        var comments = mark.findings.map(withoutCredit).compactMap(\.comment)
-        for thread in post.threads {
-            guard let index = comments.firstIndex(of: thread) else { return false }
-            comments.remove(at: index)
-        }
-        return true
-    }
-
-    // The one write of Comment or Request changes, or nil when the guard refuses it.
-    package static func write(
-        _ fresh: FreshPR, pr: PRKey, mark: RecommendationMark, post: ReviewPost,
-        event: DraftEvent, click: UserClick
-    ) -> GitHubWrite? {
-        review(fresh, pr: pr, mark: mark, post: post, event: ReviewEvent(event), click: click)
-    }
-
-    // The one review write of a post with the event, or nil when the guard refuses it. The write
+    // The one review write of the run with the verdict, or nil when the guard refuses it. The write
     // goes only to the PR of the row (the key of the address that GitHub gave), only for a mark
-    // that offers its findings in the form, only on the reviewed commit, only with no pending
-    // review of the user, and only with line comments of the findings of the mark. ApproveGuard
-    // uses it for an approval with a post.
-    static func review(
-        _ fresh: FreshPR, pr: PRKey, mark: RecommendationMark, post: ReviewPost,
+    // that offers its findings and the run that left it, only while the head is the commit of the
+    // run, pinned to that commit, and only with no pending review of the user. ApproveGuard uses
+    // it for an approval with a text or a finding.
+    package static func write(
+        _ fresh: FreshPR, pr: PRKey, mark: RecommendationMark, run: ReviewRun,
         event: ReviewEvent, click: UserClick
     ) -> GitHubWrite? {
-        guard fresh.key == pr, offers(mark), fresh.headSHA == mark.headSHA,
-            fresh.pending == nil, threadsAreFindings(post, of: mark)
+        guard fresh.key == pr, offers(mark), run.matches(mark), fresh.headSHA == run.commit,
+            fresh.pending == nil
         else { return nil }
+        let review = review(run, event)
         return .reviewCommit(
-            pr: fresh.id, commit: fresh.headSHA, event: event, body: post.body,
-            threads: post.threads, click: click)
+            pr: fresh.id, commit: run.commit, event: event, body: review.body,
+            threads: review.comments, click: click)
     }
 
-    // The result of a write of Comment or Request changes from the answer of GitHub: nil when
-    // GitHub saved the review in the state of the event. An answer with no review is unknown.
-    package static func outcome(_ answer: Data, of write: GitHubWrite, event: DraftEvent)
-        -> FindingsRefusal?
-    {
-        guard let node = write.answerNode(answer), node["id"]?.string?.isEmpty == false else {
-            return .unknown
-        }
-        let state: ReviewState =
-            switch event {
-            case .comment: .commented
-            case .requestChanges: .changesRequested
-            }
-        return node["state"] == .string(state.rawValue) ? nil : .notAsSent
-    }
-
-    // How far before the unsure result a saved review may be and still count as the one we
-    // sent: gh gives up on a write after 30 seconds, GitHub's times have whole seconds and the
-    // Mac's clock can be a little off. Taking an older review of yours on the same head for this
-    // one only locks a review you'd already given, so erring early is the safe side.
-    package static let savedSlack = Duration.seconds(120)
-
-    // The review of yours on the head that GitHub saved at or after the time, as what it did with
-    // GitHub's time for it, or nil. Comments, approvals and requests for changes count, the newest
-    // first; a pending or dismissed review doesn't. The check of an unsure Comment uses it.
-    package static func savedReview(_ reviews: [ViewerOpinion], head: String, since: Date)
-        -> ConfirmedReview?
-    {
-        func verdict(_ state: ReviewState) -> ReviewVerdict? {
-            switch state {
-            case .commented: .comment
-            case .approved: .approve
-            case .changesRequested: .requestChanges
-            case .dismissed, .pending: nil
-            }
-        }
-        let saved = reviews.compactMap { review -> (Date, ReviewVerdict)? in
-            guard review.commit == head, let at = review.submittedAt, at >= since,
-                let done = verdict(review.state)
-            else { return nil }
-            return (at, done)
-        }
-        return saved.max { $0.0 < $1.0 }.map { ConfirmedReview($0.1, head: head, at: $0.0) }
+    // The ID that GitHub gave the review of the write, or nil: without one, Bifrost can't tell
+    // whether it's there. The read that follows tells whether it's the review that was sent.
+    package static func reviewID(_ answer: Data, of write: GitHubWrite) -> String? {
+        write.answerNode(answer)?["id"]?.string.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     // The answer of the read of your own reviews on a PR (DraftQueries.ownReviews). An answer
     // with errors fails, so a part of it never looks like the whole list.
-    package static func ownReviews(_ data: Data) -> Result<[ViewerOpinion], GitHubError> {
-        ReviewAnswer.pullRequest(data).map { ViewerOpinion.list($0["reviews"].nodes) }
+    package static func ownReviews(_ data: Data) -> Result<[OwnReview], GitHubError> {
+        ReviewAnswer.pullRequest(data).flatMap { node in
+            let nodes = node["reviews"].nodes
+            let reviews = nodes.compactMap(OwnReview.init)
+            return reviews.count == nodes.count ? .success(reviews) : .failure(.badAnswer)
+        }
     }
 
     // The refusal of a write that failed. A write that GitHub can have made is unknown, and

@@ -103,12 +103,12 @@ struct HandOverTextTests {
         #expect(HandOverText.prompt(rules: "R", requestID: "x").contains("\n\nR\n\n"))
     }
 
-    @Test func theContinuePromptGivesThePathAndEndsWithTheNote() {
-        let prompt = HandOverText.continuePrompt(note: "# Note\nNext.", notePath: "/h/n.md")
+    @Test func theContinuePromptOnlyNamesTheFileOfTheNote() {
+        let prompt = HandOverText.continuePrompt(notePath: "/h/n.md")
         #expect(
             prompt
-                == "Continue the work of an earlier session. Its hand-over note follows. The note "
-                + "is also saved at /h/n.md. Read the note first, then continue with its next "
-                + "steps. Ask the user when something is not clear.\n\n# Note\nNext.")
+                == "Continue the work of an earlier session. Its hand-over note is saved at "
+                + "/h/n.md. Read that file first, then continue with its next steps. Ask the user "
+                + "when something is not clear.")
     }
 }

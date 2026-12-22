@@ -42,7 +42,7 @@ function entry(name: string, why: Missing, macOS?: string): readonly [string, En
       kind: 'runtime',
       name,
       why,
-      summary: `${name} ${says}${online ? " A module can't use the network." : ''}`,
+      summary: `${name} ${says}${online ? " A module can't access the network directly." : ''}`,
       instead: online
         ? 'Use a capability that reads what you need, such as slack, or a SourceLink for the ' +
           'user to open the page.'

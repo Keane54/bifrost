@@ -45,7 +45,9 @@ private func samples() throws -> [GitCommand] {
         .mergeBase(try commit(), try commit(other)), .unpublished(number: 7),
         .addHeld([".github/workflows/ci.yml"]), .heldRefs(number: 7),
         .updateRef(HeldRef(number: 7, commit: try commit())),
-        .deleteRef(HeldRef(number: 7, commit: try commit())),
+        .deleteRef(HeldRef(number: 7, commit: try commit())), .seenRefs(number: 7),
+        .keepSeen(SeenRef(number: 7, commit: try commit())),
+        .dropSeen(SeenRef(number: 7, commit: try commit())),
     ]
 }
 
@@ -92,13 +94,16 @@ private func caseName(_ command: GitCommand) -> String {
     case .updateRef: "updateRef"
     case .deleteRef: "deleteRef"
     case .heldRefs: "heldRefs"
+    case .keepSeen: "keepSeen"
+    case .dropSeen: "dropSeen"
+    case .seenRefs: "seenRefs"
     }
 }
 
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 39)
+        #expect(Set(try samples().map(caseName)).count == 42)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -112,8 +117,9 @@ struct GitCommandTests {
             #expect(!args.contains { $0.lowercased().contains("force") }, "\(caseName(command))")
             #expect(!args.contains { $0.hasPrefix("--mirror") || $0.hasPrefix("--delete") })
             #expect(!args.contains("-f"), "\(caseName(command))")
-            // Only the drop of a held ref deletes, and its form is pinned below.
-            #expect(!args.contains("-d") || caseName(command) == "deleteRef")
+            // Only the drops of a held and of a seen ref delete, and their form is pinned below.
+            #expect(
+                !args.contains("-d") || ["deleteRef", "dropSeen"].contains(caseName(command)))
             // Only the push command pushes.
             let pushes = args.contains("push") || args.contains("send-pack")
             #expect(pushes == (caseName(command) == "push"), "\(caseName(command))")
@@ -306,6 +312,30 @@ struct GitCommandTests {
         }
     }
 
+    // The commits you reviewed have the same three commands under refs/bifrost/seen.
+    @Test func theSeenRefCommandsHaveTheFormsOfTheHeldOnes() throws {
+        let (seen, held) = (
+            SeenRef(number: 7, commit: try commit()), HeldRef(number: 7, commit: try commit())
+        )
+        #expect(seen.name == "refs/bifrost/seen/7/\(head)")
+        let pairs: [(GitCommand, GitCommand)] = [
+            (.keepSeen(seen), .updateRef(held)), (.dropSeen(seen), .deleteRef(held)),
+            (.seenRefs(number: 7), .heldRefs(number: 7)),
+        ]
+        for (command, same) in pairs {
+            #expect(
+                command.arguments
+                    == same.arguments.map { $0.replacing("bifrost/held/", with: "bifrost/seen/") })
+            #expect(!command.needsWorkTree && !command.isRefused)
+        }
+        #expect(GitCommand.seenRefs(number: nil).arguments.last == "refs/bifrost/seen/")
+        // Only a name that Bifrost makes reads back as a ref.
+        #expect(SeenRef(name: seen.name) == seen)
+        for name in [held.name, seen.name + "/x", "refs/bifrost/seen/07/\(head)", "7/\(head)"] {
+            #expect(SeenRef(name: name) == nil)
+        }
+    }
+
     @Test func theAncestorAndRevListFormsAreExact() throws {
         #expect(
             GitCommand.isAncestor(try commit(), of: try commit(other)).arguments == [
@@ -313,7 +343,7 @@ struct GitCommandTests {
             ])
         #expect(
             GitCommand.mergeBase(try commit(), try commit(other)).arguments == [
-                "merge-base", head, other,
+                "merge-base", "--all", head, other,
             ])
         #expect(
             GitCommand.commitsBetween(try commit(), try commit(other)).arguments == [
