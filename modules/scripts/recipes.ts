@@ -80,11 +80,16 @@ async function run(name: string, args: string[], folder: string): Promise<void> 
   }
 }
 
-export async function checkRecipes(names = readdirSync(shipped)): Promise<void> {
-  await Promise.all(names.map(name => checkRecipe(join(shipped, name))))
+const everyRecipe = () => readdirSync(shipped).map(name => join(shipped, name))
+
+export async function checkRecipes(recipes = everyRecipe()): Promise<void> {
+  // Every one finishes first, so none is cut off with its folder left behind.
+  const done = await Promise.allSettled(recipes.map(checkRecipe))
+  const failed = done.flatMap(each => (each.status === 'rejected' ? [each.reason.message] : []))
+  if (failed.length > 0) throw new Error(failed.join('\n'))
 }
 
 if (import.meta.main) {
   const names = process.argv.slice(2)
-  await checkRecipes(names.length > 0 ? names : undefined)
+  await checkRecipes(names.length > 0 ? names.map(name => join(shipped, name)) : undefined)
 }

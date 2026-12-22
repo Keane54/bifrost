@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import { test } from 'vitest'
 
-import { checkRecipe } from '../scripts/recipes.ts'
+import { checkRecipe, checkRecipes } from '../scripts/recipes.ts'
 
 const workspace = join(import.meta.dirname, '..')
 const minimal = join(workspace, 'framework', 'recipes', 'minimal')
@@ -46,6 +46,28 @@ test.each([
     cpSync(minimal, recipe, { recursive: true })
     writeFileSync(join(recipe, file), text)
     await assert.rejects(checkRecipe(recipe), (error: Error) => says.test(error.message))
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+// pack.ts ends as soon as this does, so one failure mustn't cut the others off: they'd leave their
+// folders behind, and their own failures unsaid.
+test('everyRecipeFinishesAndEveryFailureIsNamed', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'broken-recipe-'))
+  try {
+    const [early, late] = [join(temp, 'early'), join(temp, 'late')]
+    for (const recipe of [early, late]) cpSync(minimal, recipe, { recursive: true })
+    writeFileSync(join(early, 'bifrost-module.json'), '{}')
+    writeFileSync(
+      join(late, 'test/module.test.ts'),
+      `${vitest}test('one', () => expect(1).toBe(2))\n`,
+    )
+    await assert.rejects(checkRecipes([early, late]), (error: Error) => {
+      assert.match(error.message, /The recipe early can't ship: its build failed\./)
+      assert.match(error.message, /The recipe late can't ship: its test failed\./)
+      return true
+    })
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }
