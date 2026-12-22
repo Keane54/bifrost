@@ -39,6 +39,13 @@ test.each([
     text: 'export const count: number = "two"\n',
     says: /^The recipe minimal can't ship: its build failed\.[\s\S]*TS2322/,
   },
+  // The scaffold's settings check this, and an author copies a recipe into a scaffold.
+  {
+    wrong: 'the first of a list that might be empty',
+    file: 'src/module.tsx',
+    text: 'const all: { id: string }[] = []\nexport const first = all[0].id\n',
+    says: /^The recipe minimal can't ship: its build failed\.[\s\S]*TS2532/,
+  },
 ])('aRecipeWith $wrong cantShip', async ({ file, text, says }) => {
   const temp = mkdtempSync(join(tmpdir(), 'broken-recipe-'))
   try {
