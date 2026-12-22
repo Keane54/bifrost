@@ -416,12 +416,11 @@ package final class HeimdallCore {
             update(id, told: told) { record in
                 record.grants.allow(manifest, choice: choice)
                 if !record.grants.removed.contains(.jobs) { record.suggests = manifest.suggests }
-                if record.grants.allowed.contains(.jobs), !had.contains(.jobs) {
-                    record.allowJobs(on: self.jobTerms(manifest))
-                }
                 if !record.grants.removed.contains(.openLinks) {
                     record.hosts = manifest.linkHosts
                 }
+                record.allowAfresh(
+                    record.grants.allowed.subtracting(had), on: self.jobTerms(manifest))
                 record.dropUnansweredSettings()
             }
             let now = store.record(id)
@@ -960,11 +959,9 @@ package final class HeimdallCore {
         else { return }
         update(id) { record in
             record.grants.set(permission, on: true)
-            if permission == .jobs {
-                record.suggests = manifest.suggests
-                record.allowJobs(on: jobTerms(manifest))
-            }
+            if permission == .jobs { record.suggests = manifest.suggests }
             if permission == .openLinks { record.hosts = manifest.linkHosts }
+            record.allowAfresh([permission], on: jobTerms(manifest))
         }
         if permission == .jobsAuto { jobsService.refresh(id) }
         if permission == .slackRead {

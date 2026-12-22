@@ -257,6 +257,46 @@ struct KeptSettingsTests {
         #expect(policy.allowed && policy.model == .haiku && policy.cap == caps.gives)
     }
 
+    // MARK: What a later Bifrost added
+
+    // A later Bifrost can keep more for a permission than this one knows of, and this one's ask
+    // can't show it. So an Allow that turns the permission back on, by its switch or in an update's
+    // approval, leaves that out, whichever permission it is and whether or not it has settings
+    // here. Every permission that still stands keeps it, as it could be what narrows it. Slack's
+    // channels aren't in the ask either, so there the user chooses again.
+    @Test(arguments: ModulePermission.allCases, [true, false])
+    func aFreshAllowLeavesOutWhatALaterBifrostAdded(permission: ModulePermission, bySwitch: Bool)
+        async throws
+    {
+        let all = ModulePermission.allCases
+        let launches = try Launches(
+            asks: all.map { PermissionCase.entry($0.rawValue, PermissionCase.optional) })
+        defer { launches.remove() }
+        let entries = all.map { id in
+            let channels = id == .slackRead ? #""channels":["C0123ABCD"],"# : ""
+            return #""\#(id.rawValue)":{\#(channels)"later":{"more":true}}"#
+        }
+        let allowed = all.filter { $0 != permission }.map { "\"\($0.rawValue)\"" }
+        let text = #"{"grants":{"allowed":[\#(allowed.joined(separator: ","))],"#
+            + #""removed":["\#(permission.rawValue)"]},"jobDay":null,"jobsToday":0,"#
+            + #""settings":{\#(entries.joined(separator: ","))}}"#
+        try StoreText.writeGrants(["demo": text], in: launches.support)
+        let core = await launches.launch()
+        if bySwitch {
+            _ = try await launches.turnOn(permission, on: core)
+        } else {
+            core.allow(launches.demo, choice: PermissionChoice(restored: [permission]))
+        }
+        #expect(core.record("demo").grants.allowed == Set(all))
+        await core.waitForWrites()
+        let settings = try #require(
+            StoreText.record("demo", in: launches.support)?.object?["settings"]?.object)
+        let later = settings.filter { $0.value.object?["later"] != nil }.keys
+        #expect(Set(later) == Set(all.map(\.rawValue)).subtracting([permission.rawValue]))
+        #expect(core.channels(of: "demo") == (permission == .slackRead ? [] : generalOnly))
+        #expect(core.desk.held == (permission == .slackRead ? 1 : 0))
+    }
+
     // MARK: A file nobody could read
 
     // heimdall.json can't be read at one launch, so the module asks afresh and the user picks one

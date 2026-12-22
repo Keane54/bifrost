@@ -159,10 +159,13 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         settings.keep(only: grants.answered)
     }
 
-    // What an Allow that gives llm-jobs afresh, or turns it back on, leaves of the picks made in
-    // Settings, as it only gives the terms it showed: a cap above theirs goes, one at or below it
-    // stays, and so does the model only when it's theirs.
-    mutating func allowJobs(on terms: JobTerms) {
+    // What an Allow leaves of the settings of the permissions it gives afresh, or turns back on, as
+    // it only gives what its ask showed. For llm-jobs that's the terms: a cap picked in Settings
+    // that's above theirs goes, one at or below it stays, and so does the model only when it's
+    // theirs.
+    mutating func allowAfresh(_ permissions: Set<ModulePermission>, on terms: JobTerms) {
+        settings.allowAfresh(permissions)
+        guard permissions.contains(.jobs) else { return }
         if let dailyCap, dailyCap > terms.cap { self.dailyCap = nil }
         if model != terms.model { model = nil }
     }

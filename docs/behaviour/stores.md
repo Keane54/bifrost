@@ -385,6 +385,13 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   when it does, so they can't come back with an Allow that never showed them. The one thing that can
   outlive its permission is a daily cap you picked, when the record had no stamp (below), as it only
   ever makes the next Allow give less.
+- An Allow that gives a permission afresh, or turns it back on, only gives what its ask showed. So
+  it leaves out whatever a later Bifrost keeps for that permission that this one can't show, a field
+  inside its settings or the whole entry of a permission that has none here
+  (`PermissionSettings.allowAfresh`). A permission that still stands keeps those, as one of them
+  could be what narrows it. The Slack channels you'd picked do come back with the switch, on
+  purpose, and Settings lists them under it, but if a later Bifrost had something of its own beside
+  them they go too and you choose again, as this one can't tell what it said about them.
 - `ModulePermission.setting`, in `ModuleRecord.swift`, says which permission has which settings, and
   it's the only place that does. Reading, writing, dropping, taking back and seeing that a module
   may do less than before all go through it, so a new permission doesn't compile until somebody has
@@ -425,7 +432,11 @@ module host opens it (`HeimdallStore`), and it follows the rules of `dev-modules
   `jobDay` that can't be read counts as a cap that's reached today, as `jobsInAll` does, and
   `channels` or `hosts` that can't be read are none. An entry in `settings` that isn't an object is
   read as the strictest there is for its permission, no channels, no hosts or a cap of 1, and when
-  `settings` itself isn't one, so is every permission you've answered about. The file keeps the
+  `settings` itself isn't one, so is every permission you've answered about. `null` isn't an object
+  either, so only a missing entry reads as nothing picked. Damage to the whole of `settings` takes
+  the entries of permissions this version doesn't know with it. Their grants stay, and the first
+  save here writes no entry for them, so a later Bifrost finds missing settings there rather than
+  bad ones. That's left as it is, as Bifrost never writes a file like that. The file keeps the
   record as it was until something in it changes, so a later Bifrost with a wider range finds its
   own number again. Only the count is put right straight away: the open saves it as the cap reached
   that day, as with no job able to start nothing else might, and every launch would hold the
