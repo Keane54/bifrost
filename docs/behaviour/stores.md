@@ -28,10 +28,14 @@ behind.
 - The UI state store and the window state store each have one save task (`SaveQueue`), which
   writes the newest state off the main actor, one write at a time. A state that's waiting while a
   write runs gives its place to any newer state, so the file always ends up with the newest one.
+  A store can ask its save task to try a failed write again on its own, after 5 seconds, then 30,
+  then every minute until it saves or a newer state takes its place, and only the first failure in
+  a row is logged. `heimdall.json` is the only one that does.
 - Opening a store decodes the file once, and a save encodes the value once.
 - The stores log to the macOS unified log under the category `stores`: a read error, a kept copy,
   a failed copy, a refused value, a failed write of the UI or window state, and the settings keys
-  that fell back to their defaults. Paths and error texts are kept private in the log.
+  that fell back to their defaults. Paths and error texts are kept private in the log. Health
+  hears of a failed save as well, from each of the modules' stores too.
 
 ## Loading a file
 
@@ -205,16 +209,38 @@ one loads.
   the module's manifest as Load read it, the folder it came from, the SHA-256 of the `module.js`
   that Load or Reload read, and `sampleData`, whether the module uses sample data, which reads as
   false when it's missing.
-- Each entry is read on its own, so one that doesn't decode, has a manifest that Load would refuse
-  now or repeats an id goes alone, and the log names it as `modules[<index>]`, with the id when the
-  entry decoded. An entry saved before manifests had a version reads as version `0.0.0`, and the
-  next Reload reads the real one. A file of another version opens with no modules, and one of a
-  later version is copied to `dev-modules.v<version>.backup.json` once, before the first save over
-  it.
+- Each entry is read on its own, so one that doesn't decode or has a manifest that Load would
+  refuse now doesn't cost you the others, and the log names it as `modules[<index>]`, with the id
+  when the entry decoded. Bifrost holds an entry like that rather than dropping it (see "Entries
+  Bifrost can't use" below). An entry saved before manifests had a version reads as version
+  `0.0.0`, and the next Reload reads the real one. A file of another version opens with no modules,
+  and one of a later version is copied to `dev-modules.v<version>.backup.json` once, before the
+  first save over it.
 - The `Modules` folder is made with the mode 0700, or set back to it, as the store opens. If that
   fails, the list still opens but is never saved, so the file can't land in a folder that others
   can list.
 - The list saves through one save task, as the UI state does, and a quit waits for its last save.
+
+### Entries Bifrost can't use
+
+These rules hold for `dev-modules.json` and `installed.json` alike (`KeptEntries`), so going back to
+an older Bifrost for a while loses nothing of what a later one wrote.
+
+- An entry nothing has changed goes back exactly as it was read, down to the fields this Bifrost
+  doesn't know. One that has changed, as an update or a Reload changes it, is written fresh with its
+  own unknown fields still in it.
+- An entry that doesn't decode, or that Bifrost couldn't have written, is held. It's never one of
+  the modules, so nothing can start it, and every save writes it back as it was, in its place. The
+  manifest is checked as the file has it, so a key this Bifrost doesn't know is always noticed.
+- A held entry keeps its id, so nothing else can be loaded or installed under it, and its whole
+  folder under `installed` stays, along with what you allowed it and what it stored. It has a row in
+  Settings > Modules with Remove, which needs only the id and takes the entry, the folder and the
+  rest with it.
+- When an id is there more than once, the first entry Bifrost can trust wins, and if it can't trust
+  any the first is held. The others go at the next save, as does an entry with no id Load would
+  take, and the log names each of them.
+- An entry whose permission this Bifrost doesn't know is an ordinary one, as it can be read, and
+  it's the start that refuses it.
 
 ## Modules/installed.json
 
@@ -239,9 +265,10 @@ module host opens it, and it follows the rules of `dev-modules.json` above.
 - Each entry is read on its own and checked as one Bifrost could have written, so one that doesn't
   decode, has an id that isn't its manifest's or one Load wouldn't take, has a manifest Load would
   refuse now, gives hashes or a folder name of the wrong shape, has a tag that doesn't name its
-  version or a commit that isn't 40 lower-case hex, has a `repoID` that doesn't fit its source, or
-  repeats an id goes alone, and the log names it as `modules[<index>]`. A `previous` that fails the
-  same checks only costs the module its way back, and the log names it as
+  version or a commit that isn't 40 lower-case hex, or has a `repoID` that doesn't fit its source is
+  held, as "Entries Bifrost can't use" says, and the log names it as `modules[<index>]`. A
+  `previous` that fails the same checks only costs the module its way back while this Bifrost runs:
+  it stays in the file until an update or a going back replaces it, and the log names it as
   `modules[<index>].previous`. The repo goes through the install dialog's checks as it's read, and a
   folder path has to be absolute, so a hand-edited file can't point an update anywhere else.
 - A file of another version, or with no version, opens with no modules and is never saved over,
@@ -278,9 +305,8 @@ drops it has saved.
   saved, the version a crash left behind after it, and a stray file or folder. This only runs when
   the record can be trusted to be complete, which means the file is missing or is a version 1 file
   whose list decoded, so a file that doesn't parse or one a later Bifrost wrote leaves every folder
-  where it is. An entry the store drops keeps its whole folder, and a `previous` it drops keeps its
-  own, until a later open after a save has left it out, so a later Bifrost's module isn't lost to
-  an older one.
+  where it is. A held entry keeps its whole folder for as long as the file has it, and a `previous`
+  Bifrost can't read keeps its own, so a later Bifrost's module isn't lost to an older one.
 - Remove deletes the module's folder once the record without it has saved.
 
 ## Modules/heimdall.json
@@ -315,11 +341,15 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   channel's name. `hosts` is `null` until you allow `open-links`, and then the hosts you allowed
   with it, up to 10, or `[]` for one whose every link asks. A host only counts while the manifest
   still names it.
-- Each record and each session id is read on its own, so one that doesn't decode, or a record under
-  an id Load wouldn't take, goes alone and the log names it as `modules.<id>` or
-  `discussSessions[<index>]`. A permission id this version doesn't know is dropped from a grant
-  rather than losing the module's others, so at worst the module asks for it again. One that a
-  hand-edited file puts in both lists counts as removed. A model this version doesn't know reads as
+- Each record and each session id is read on its own, and the log names one that can't be used as
+  `modules.<id>` or `discussSessions[<index>]`. A record nothing has changed goes back exactly as it
+  was read, and one that has changed keeps the fields this version doesn't know. A record that
+  doesn't decode allows the module nothing and stays in the file until the module gets a new one or
+  is removed, while a record under an id Load wouldn't take goes.
+- A permission id this version doesn't know gives the module nothing here and stays in its list,
+  after the known ones, so what you answered on a later Bifrost still stands once you're back on
+  it. An Allow keeps only the ones the manifest still asks for. An id in both lists counts as
+  removed. A model this version doesn't know reads as
   not picked, or in `suggests` as the default model, so at worst the next Reload asks again. A
   channel that isn't a `C` id, a host Heimdall wouldn't take from a manifest, a repeat and anything
   past the caps are dropped, so a hand-edited file can't widen what a module reaches.
@@ -328,9 +358,37 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   another version opens empty, one of a later version is copied to `heimdall.v<version>.backup.json`
   once before the first save over it, and a file that doesn't parse is copied to
   `heimdall.json.unreadable` first.
+- A write that fails is tried again until it saves, and once more at a quit.
 - Remove deletes the module's record, and everything Bifrost kept for it, so loading or installing
   it again asks again. The records are kept by module id, so an update or a going back keeps what
   you allowed, and an install first forgets anything a Remove that didn't finish left under its id.
+
+## module-grants/\<id\>
+
+A full disk refuses to save `heimdall.json`, and the old file would then still allow something
+you'd just turned off. Deleting a file usually still works on a full disk, so each module with
+anything allowed has a stamp, an empty file at `module-grants/<id>` in the support folder, and a
+record only counts for what it allows while its stamp is there (`GrantStamps`).
+
+- When the store opens, a record with no stamp keeps what you turned off, the channels and the
+  hosts, but allows nothing until you allow it again. Only a plain file counts as a stamp, and
+  stamps that can't be read count as none.
+- Taking anything away deletes the stamp first and saves the record after, in that order. That
+  covers a permission's switch, a Slack channel you untick, a host, a Remove and a permission an
+  update or a Reload no longer asks for, as `HeimdallStore` works out for itself that the module
+  may do less than before. The stamp only comes back once a write that has the change in it has
+  landed, and an older write that lands meanwhile doesn't count.
+- An Allow saves the record first and makes the stamp after, so a stamp never stands for something
+  the file doesn't say.
+- So a write that fails, a crash or a quit between the two leaves the module with nothing allowed
+  after a restart, and the most it costs you is allowing the rest of it again.
+- While a change like that isn't saved, the permission's row in Settings > Modules says so, the
+  Event log has a line, and Health shows the failed save.
+- One case is left. If the support folder refuses the delete as well as the write, and goes on
+  refusing until Bifrost quits, the old file and its stamp are both still there, so what you turned
+  off can be on again after a restart. The row says so from the moment it happens. A power cut can
+  also land between the two changes in whatever order the disk kept them, as neither the delete nor
+  the folder is synced.
 
 ## Modules/data/\<id\>/storage.json
 
