@@ -437,6 +437,10 @@ Keep that shape, with the call in a constant and the constant checked, as it's t
 check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it
 again in a closure, or going by `bifrost.host.revision('slack')`, `'search' in bifrost.slack` or a
 helper of your own, may be just as safe, but the check can't tell and stops with BF-CAP-001.
+A few forms with no check at all stop the build with TypeScript's own error instead, which doesn't
+say what to do: calling it after a nested destructure (`const { slack: { search } } = bifrost`),
+off a spread copy of `bifrost.slack` or from a `let` gives TS2722, and passing it on as a value
+gives TS2345. The shape above puts each of them right.
 
 If you'd rather not keep a fallback, require the revision that brings the call instead.
 `bifrost-module fix --require slack@3 --dry-run` shows the change it would make to
