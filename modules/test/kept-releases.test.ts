@@ -92,15 +92,70 @@ test('theModuleToKeepStillWorks', async () => {
   assert.equal(links.length, 2)
 })
 
+// The module once it's gone quiet, with some of the sample's answers given another way.
+async function opened(built: string, others: Record<string, harness.Answer> = {}) {
+  const sample = harness.sampleAnswers(readJSON(built, 'sample-data.json'))
+  const run = harness.runModule(readFileSync(join(built, 'module.js'), 'utf8'), {
+    manifest: readJSON(built, 'bifrost-module.json'),
+    answer: (name, args, context) => (others[name] ?? sample)(name, args, context),
+  })
+  await run.settle()
+  return run
+}
+
+// What it reported by step, once it's had the time it gives a name to come.
+async function reported(run: Awaited<ReturnType<typeof opened>>) {
+  await run.advance(3_000)
+  await run.settle()
+  const lines = run.logs.filter(line => line.startsWith('old-client '))
+  return new Map(
+    lines.map(line => {
+      const { step, ...fields } = JSON.parse(line.slice('old-client '.length))
+      return [step as string, fields]
+    }),
+  )
+}
+
+const lost = (): never => {
+  throw { code: 'unknown-call', message: harness.refusalTexts['unknown-call'] }
+}
+
+// It can't be put right once it's kept, so whatever a later Bifrost doesn't answer costs it that
+// step and no more. A name nobody has and an empty channel are no refusal, so the hooks give no
+// error for them, and nor does useSlackUser for a refusal.
+test('theModuleToKeepGetsToItsEndWithNoNameOrMessage', async () => {
+  const built = await builtToday(releasedClient)
+  const heard = { channels: ['team-chat'], codes: [null, null] }
+  const unnamed = { ...heard, text: 'The build is green.', name: null }
+  const empty = () => ({ fetchedAt: null, messages: [], pending: false })
+  const cases: [Record<string, harness.Answer>, object][] = [
+    [{ 'slack.user': () => null }, unnamed],
+    [{ 'slack.user': lost }, unnamed],
+    [{ 'slack.history': empty }, { ...heard, text: null, name: null }],
+  ]
+  for (const [others, slack] of cases) {
+    const reports = await reported(await opened(built, others))
+    assert.deepEqual(reports.get('hook-slack'), slack)
+    assert.ok(reports.has('done'))
+  }
+})
+
+test('theModuleToKeepGetsToItsEndWithoutAnyOneCall', async () => {
+  const built = await builtToday(releasedClient)
+  const whole = await opened(built)
+  const steps = [...(await reported(whole)).keys()].sort()
+  const names = [...new Set(whole.calls.map(({ name }) => name))]
+  assert.equal(names.length, 12)
+  for (const name of names) {
+    const reports = await reported(await opened(built, { [name]: lost }))
+    assert.deepEqual([name, ...[...reports.keys()].sort()], [name, ...steps])
+  }
+})
+
 // It reports what its Slack hooks hold each time they've finished reading, so a later Bifrost can
 // be shown what a released module does with an update.
 test('theModuleToKeepReadsSlackAgainOnAnUpdate', async () => {
-  const built = await builtToday(releasedClient)
-  const run = harness.runModule(readFileSync(join(built, 'module.js'), 'utf8'), {
-    manifest: readJSON(built, 'bifrost-module.json'),
-    answer: harness.sampleAnswers(readJSON(built, 'sample-data.json')),
-  })
-  await run.settle()
+  const run = await opened(await builtToday(releasedClient))
   const lines = () => run.logs.filter(line => line.includes('"step":"hook-slack"'))
   assert.equal(lines().length, 1)
   run.signal('update', { slack: ['C0123ABCD'], chosen: true })
