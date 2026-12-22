@@ -12,10 +12,14 @@ import {
   render,
   SourceLink,
   Stack,
+  slackText,
   Text,
   useCall,
   useDiscuss,
   useModuleJob,
+  useSlack,
+  useSlackChannels,
+  useSlackUser,
   useStorage,
 } from '@bifrost-modules/module-framework'
 import { useEffect, useRef, useState } from 'react'
@@ -92,11 +96,37 @@ async function slack(): Promise<SlackRef | null> {
   return newest
 }
 
+// The newest message of the first channel through the Slack hooks, as a panel would draw it, or
+// null while they're reading. It logs what they hold each time they've finished, so an update that
+// has them read again gives another line.
+function useNewest(): string | null {
+  const { channels, loading, error } = useSlackChannels()
+  const [channel] = channels
+  const read = useSlack(channel?.id ?? null, { limit: 1 })
+  const [message] = read.page?.messages ?? []
+  const name = useSlackUser(message?.user ?? null)
+  const names = channels.map(each => each.name).join(' ')
+  const text = message === undefined ? null : slackText(message.text)
+  const listCode = error?.code ?? null
+  const readCode = read.error?.code ?? null
+  const nothing = channel === undefined || listCode !== null || readCode !== null
+  const settled = !loading && !read.loading && (name !== null || nothing)
+
+  useEffect(() => {
+    if (!settled) return
+    const codes = [listCode, readCode]
+    report('hook-slack', { channels: names === '' ? [] : names.split(' '), text, name, codes })
+  }, [settled, names, text, name, listCode, readCode])
+  if (!settled) return null
+  return nothing ? 'nothing' : `${name} in #${channel.name}: ${text}`
+}
+
 function Checks() {
   const [kept, keep, { loading }] = useStorage('kept', 'nothing yet')
   const sessions = useCall(bifrost.sessions)
   const job = useModuleJob()
   const discuss = useDiscuss()
+  const newestText = useNewest()
   const [newest, setNewest] = useState<SlackRef | null>(null)
   const [called, setCalled] = useState(false)
   const began = useRef(false)
@@ -121,19 +151,20 @@ function Checks() {
 
   // The last line goes once everything has been drawn, so its batch is already with Bifrost.
   useEffect(() => {
-    if (!called || job.loading || finished.current) return
+    if (!called || newestText === null || job.loading || finished.current) return
     if (job.result === null && job.error === null) return
     finished.current = true
     report('hook-job', { answer: job.result !== null && 'text' in job.result })
     report('hook-discuss', { code: discuss.error?.code ?? null })
     report('done')
-  }, [called, job, discuss])
+  }, [called, newestText, job, discuss])
 
   return (
     <Stack gap={8}>
       <Text>{`Storage: ${kept}`}</Text>
       <Text>{`Sessions: ${sessions.value?.length ?? 'none'}`}</Text>
       {job.result !== null && 'text' in job.result && <Text>{`Job: ${job.result.text}`}</Text>}
+      {newestText !== null && <Text>{`Slack: ${newestText}`}</Text>}
       {newest !== null && <SourceLink label="The newest message" slack={newest} />}
       <SourceLink label="A web page" href="https://example.com/" />
     </Stack>

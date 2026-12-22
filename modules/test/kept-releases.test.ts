@@ -77,8 +77,36 @@ test('theModuleToKeepStillWorks', async () => {
   assert.deepEqual(refused, ['bad-key bad-input', 'slack-not-chosen channel-not-chosen'])
   assert.deepEqual(reports['hook-storage'], { read: 'from the sample', took: true })
   assert.deepEqual(reports['hook-job'], { answer: true })
-  assert.deepEqual(texts, ['Job: Blue, most days.', 'Sessions: 2', 'Storage: from the hook'])
+  assert.deepEqual(reports['hook-slack'], {
+    channels: ['team-chat'],
+    text: 'The build is green.',
+    name: 'user-a',
+    codes: [null, null],
+  })
+  assert.deepEqual(texts, [
+    'Job: Blue, most days.',
+    'Sessions: 2',
+    'Slack: user-a in #team-chat: The build is green.',
+    'Storage: from the hook',
+  ])
   assert.equal(links.length, 2)
+})
+
+// It reports what its Slack hooks hold each time they've finished reading, so a later Bifrost can
+// be shown what a released module does with an update.
+test('theModuleToKeepReadsSlackAgainOnAnUpdate', async () => {
+  const built = await builtToday(releasedClient)
+  const run = harness.runModule(readFileSync(join(built, 'module.js'), 'utf8'), {
+    manifest: readJSON(built, 'bifrost-module.json'),
+    answer: harness.sampleAnswers(readJSON(built, 'sample-data.json')),
+  })
+  await run.settle()
+  const lines = () => run.logs.filter(line => line.includes('"step":"hook-slack"'))
+  assert.equal(lines().length, 1)
+  run.signal('update', { slack: ['C0123ABCD'], chosen: true })
+  await run.settle()
+  assert.equal(lines().length, 2)
+  assert.equal(lines()[1], lines()[0])
 })
 
 // The rest is for each one that's kept.
