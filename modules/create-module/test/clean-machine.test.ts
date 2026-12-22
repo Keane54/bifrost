@@ -21,7 +21,6 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -33,7 +32,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { afterAll, beforeAll, describe, inject, onTestFinished, test } from 'vitest'
@@ -434,13 +433,14 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
 test('aModuleWithItsLockfileInstallsFromASeededStoreAlone', { timeout: 120_000 }, async t => {
   const root = tempRoot(t)
   const env = environment(root)
-  const first = join(root, 'first')
-  await scaffoldFrom(packedPackages(), root, first, env)
-  await run('pnpm', ['install', '--offline'], first, env)
-  const lockfile = join(realpathSync(first), 'pnpm-lock.yaml')
+  const folder = join(root, 'hello-module')
+  await scaffoldFrom(packedPackages(), root, folder, env)
+  // Only the lockfile, from the real cache, so everything that's installed comes from the scratch.
+  await run('pnpm', ['install', '--offline', '--lockfile-only'], folder, env)
+  assert.equal(existsSync(join(folder, 'node_modules')), false)
+  const lockfile = join(realpathSync(folder), 'pnpm-lock.yaml')
+  const locked = readFileSync(lockfile, 'utf8')
 
-  const folder = join(root, 'again')
-  cpSync(first, folder, { recursive: true, filter: path => basename(path) !== 'node_modules' })
   const [store, cache] = [join(root, 'store'), join(root, 'cache')]
   const scratch = { ...env, pnpm_config_store_dir: store, pnpm_config_cache_dir: cache }
   const install = ['install', '--offline', '--frozen-lockfile']
@@ -460,7 +460,7 @@ test('aModuleWithItsLockfileInstallsFromASeededStoreAlone', { timeout: 120_000 }
   assert.match(unstocked.output, /ERR_PNPM_NO_OFFLINE_TARBALL/)
 
   await run('pnpm', install, folder, scratch)
-  assert.equal(readFileSync(join(folder, 'pnpm-lock.yaml'), 'utf8'), readFileSync(lockfile, 'utf8'))
+  assert.equal(readFileSync(lockfile, 'utf8'), locked)
   assert.match(await run('pnpm', ['test'], folder, scratch), /Test Files {2}1 passed \(1\)/)
   await run('pnpm', ['build'], folder, scratch)
   assert.ok(existsSync(join(folder, 'dist', 'module.js')))
