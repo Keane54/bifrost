@@ -1,23 +1,44 @@
 import Foundation
 
 // The parts of a safe write that a test can replace: the sync of the temporary file, the rename,
-// and the path of the temporary file. The system sync is a full sync (see fullSync). The system
-// rename calls rename. The system temporary path has a new UUID, so two writes never use the same
-// temporary file.
+// the path of the temporary file, and the sync of a folder, which only a store that asks for it
+// uses (syncingFolder). The system sync is a full sync (see fullSync). The system rename calls
+// rename. The system temporary path has a new UUID, so two writes never use the same temporary
+// file.
 package struct WriteSteps: Sendable {
     package var sync: @Sendable (FileHandle) throws -> Void
     package var rename: @Sendable (String, String) throws -> Void
     // The path of the temporary file for the path of the file.
     package var temporaryPath: @Sendable (String) -> String
+    // Syncs the folder at the path, so that a power cut can't undo a rename or a delete in it.
+    package var syncFolder: @Sendable (String) throws -> Void
 
     package init(
         sync: @escaping @Sendable (FileHandle) throws -> Void,
         rename: @escaping @Sendable (String, String) throws -> Void,
-        temporaryPath: @escaping @Sendable (String) -> String = WriteSteps.uniqueTemporaryPath
+        temporaryPath: @escaping @Sendable (String) -> String = WriteSteps.uniqueTemporaryPath,
+        syncFolder: @escaping @Sendable (String) throws -> Void = {
+            try WriteSteps.fullSync(folder: $0, control: { fcntl($0, $1) }, flush: { fsync($0) })
+        }
     ) {
         self.sync = sync
         self.rename = rename
         self.temporaryPath = temporaryPath
+        self.syncFolder = syncFolder
+    }
+
+    // These steps with the folder synced after the rename, for a file whose save has to survive a
+    // power cut once it counts, as a rename on its own can still be undone by one. When the folder
+    // can't be synced the write fails although the new file is already in place, so the store tries
+    // again.
+    package func syncingFolder() -> WriteSteps {
+        var steps = self
+        steps.rename = { [rename, syncFolder] from, to in
+            try rename(from, to)
+            let folder = URL(fileURLWithPath: to).deletingLastPathComponent()
+            try syncFolder(folder.path(percentEncoded: false))
+        }
+        return steps
     }
 
     // The path of the file with a new UUID and ".tmp" at the end.
@@ -38,7 +59,8 @@ package struct WriteSteps: Sendable {
             },
             rename: { from, to in
                 if Darwin.rename(from, to) != 0 { throw POSIXError.fromErrno() }
-            })
+            },
+            syncFolder: { try fullSync(folder: $0, control: control, flush: flush) })
     }
 
     // A full sync of the file. On macOS, fsync does not flush the write cache of the drive, so a
@@ -52,6 +74,19 @@ package struct WriteSteps: Sendable {
         if control(descriptor, F_BARRIERFSYNC) == 0 { return }
         if flush(descriptor) == 0 { return }
         throw POSIXError.fromErrno()
+    }
+
+    // The same for a folder. A volume that can't sync one at all has nothing better to give, so
+    // that isn't an error, as every save there would fail.
+    static func fullSync(
+        folder path: String, control: (Int32, Int32) -> Int32, flush: (Int32) -> Int32
+    ) throws {
+        let folder = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard folder >= 0 else { throw POSIXError.fromErrno() }
+        defer { close(folder) }
+        do {
+            try fullSync(folder, control: control, flush: flush)
+        } catch let error as POSIXError where error.code == .EINVAL || error.code == .ENOTSUP {}
     }
 }
 

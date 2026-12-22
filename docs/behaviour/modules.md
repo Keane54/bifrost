@@ -948,9 +948,9 @@ so a full disk that refuses the save doesn't bring the permission back. The row 
 Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
 module's next start asks you for its other permissions again. If not even the stamp could be
 deleted, it says "Off for now, but Bifrost couldn't save it, so it may be on again after a restart.
-Bifrost is still trying." A Slack channel you untick, or a daily cap you lower, says the same of the
-change, as `slack-read` or `llm-jobs` itself can still be on. The Event log says when it couldn't be
-saved, and again once it has been.
+Bifrost is still trying." A Slack channel you untick, a daily cap you lower or a model you change
+says the same of the change, as `slack-read` or `llm-jobs` itself can still be on. The Event log
+says when it couldn't be saved, and again once it has been.
 
 ### What a module's start asks
 
@@ -958,8 +958,9 @@ A module can want something you've never answered without a Load, an install or 
 about it. You might have updated Bifrost, which now knows an optional permission it didn't when you
 installed the module, or Bifrost might hold no answer it can trust. It keeps a stamp for each module
 beside `heimdall.json` that says its answers are the last ones you gave (`module-grants` in
-`docs/behaviour/stores.md`), and a module with no stamp has nothing allowed. That's every module the
-first time you open a Bifrost that keeps stamps after one that didn't.
+`docs/behaviour/stores.md`), and a module with no stamp has nothing allowed and none of the channels
+or hosts you'd picked. That's every module the first time you open a Bifrost that keeps stamps after
+one that didn't.
 
 So when a module starts, Bifrost asks once for whatever you've neither allowed nor turned off. The
 module doesn't wait for you. It runs straight away, and its calls for those permissions are refused
@@ -1739,11 +1740,13 @@ These are known and left as they are for now.
   `heimdall.json`. If that file can't be read, Bifrost starts it afresh, and a module with
   `read-sessions` sees the sessions Discuss started before that again.
 - If the support folder refuses both a write and a delete until Bifrost quits, something you turned
-  off can be on again after a restart, and a power cut can land between the two in either order. The
-  permission's row says so while it's the case, but Bifrost can't do more from here.
+  off can be on again after a restart. The permission's row says so while it's the case, but Bifrost
+  can't do more from here. The same goes for a power cut in the few milliseconds before the disk has
+  the change. `docs/behaviour/stores.md` lists what's left under `module-grants`.
 - An install, an update or a Go back saves the module's record first and the permissions you
   allowed after it, and a quit waits for both, but a crash between the two leaves the new
-  permissions unanswered, so the module's next start asks you for them. One
+  permissions unanswered, so the module's next start asks you for them. A permission the module has
+  that you switch off in that approval goes before either, so it's never left on. One
   that hasn't started saving when you quit isn't saved at all, so after the restart an update or a
   Go back leaves the module on the version it was on, and an install leaves it uninstalled.
 - A module job's CLI is a child of Bifrost, and Bifrost ends it when the job ends, but if Bifrost

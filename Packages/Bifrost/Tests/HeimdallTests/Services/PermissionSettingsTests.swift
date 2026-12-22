@@ -306,8 +306,9 @@ struct PermissionSettingsTests {
     // An entry that can't be read takes the strict end and never the generous one, whether it's
     // the whole of the settings, one permission's or a value inside one.
     @Test(arguments: [
-        #""settings":[]"#, #""settings":"none""#,
+        #""settings":[]"#, #""settings":"none""#, #""settings":null"#,
         settings(#""llm-jobs":7,"open-links":"any","slack-read":["C0123ABCD"]"#),
+        settings(#""llm-jobs":null,"open-links":null,"slack-read":null"#),
         settings(
             #""llm-jobs":{"dailyCap":"no"},"open-links":{"hosts":"any"},"#
                 + #""slack-read":{"channels":{"a":1}}"#),
