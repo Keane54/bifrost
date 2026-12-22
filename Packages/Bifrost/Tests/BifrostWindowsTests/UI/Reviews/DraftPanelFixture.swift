@@ -26,10 +26,16 @@ final class FakeWatcherPolls {
     }
 }
 
+// The wall time of the review writes, which a test moves with pollAnswered(after:).
+@MainActor
+final class PanelWallTime {
+    var now = DraftPanelFixture.wall
+}
+
 @MainActor
 final class DraftPanelFixture {
     static let viewer = "viewer-a"
-    // The wall time of the tests.
+    // The wall time that a test starts at.
     static let wall = Date(timeIntervalSince1970: 1_794_312_000)
     // The private note of the findings mark. No write may hold it.
     static let note = "PRIVATE-NOTE-4c1e\nLine two of the note."
@@ -61,6 +67,7 @@ final class DraftPanelFixture {
     let writes: ReviewWrites
     let clock = ManualClock()
     let watcherPolls = FakeWatcherPolls()
+    let wallTime = PanelWallTime()
     let links = ReviewsPanelLinks()
     let panels: ReviewsPanels
     let opened = Recorder<PanelID>()
@@ -90,12 +97,12 @@ final class DraftPanelFixture {
         claudeComment = try #require(NodeID("PRRC_claude"))
         userComment = try #require(NodeID("PRRC_user"))
         let (store, client) = (store, client)
-        let watcherPolls = watcherPolls
+        let (watcherPolls, wallTime) = (watcherPolls, wallTime)
         let writes = ReviewWrites(
-            clock: clock, polls: { watcherPolls.count },
-            ownReviews: { pr in
-                try? await DraftQueries.ownReviews(pr, viewer: Self.viewer, on: client)
-            }, now: { Self.wall })
+            files: store.files, clock: clock, polls: { watcherPolls.count },
+            ownReviews: { pr, login in
+                try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
+            }, now: { wallTime.now })
         self.writes = writes
         let approver = ApproveFlow(
             store: store, github: client, writes: writes, viewer: { Self.viewer })
@@ -166,8 +173,10 @@ final class DraftPanelFixture {
     }
 
     // The next poll of the watcher gives a good answer, and then, as in the shell, any unsure
-    // Comment is checked against your own reviews. This waits for that check.
-    func pollAnswered() async {
+    // Comment is checked against your own reviews. This waits for that check. after: the
+    // seconds since the last one.
+    func pollAnswered(after seconds: TimeInterval = 0) async {
+        wallTime.now += seconds
         watcherPolls.answered()
         writes.checkComments()
         await writes.checkTask(pr)?.value

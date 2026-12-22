@@ -13,7 +13,9 @@
 //   the bug and minor findings start ticked, the nits start unticked under the closed Nits row.
 // - While the panel is open for that PR and shows what the row offers, or an action runs, a
 //   second open of the same form only brings it forward, and the edits (or the ticks and the
-//   summary), the action and its result stay. A close drops them.
+//   summary), the action and its result stay. A close keeps what you typed too, on disk with the
+//   draft it was typed on (ReviewFiles), and the next open brings it back, also after a restart.
+//   Text whose draft has gone shows above the form until you delete it (EarlierText).
 // - When Reviews stops (Watch GitHub off), the panel closes.
 // - The draft form shows Claude's suggestion and its reason, Claude's private note, the summary,
 //   and each comment with its place, the last lines of its diff hunk and "Added by you" for a
@@ -85,11 +87,14 @@ package final class ReviewDraftPanels: PanelBodiesPart {
     package private(set) var error: String? {
         didSet {
             errorLinks = false
+            errorReloads = false
             if error == nil { errorMayHaveChanged = false }
         }
     }
     // True when the error line links to the PR on GitHub, for an approval that CI stopped.
     package private(set) var errorLinks = false
+    // True when the error line can load the draft again, because it changed on GitHub.
+    package private(set) var errorReloads = false
     // True when the error line is about a write that GitHub may have acted on, so it already says
     // as much as the wait strip would, in its own words.
     private var errorMayHaveChanged = false
@@ -133,9 +138,24 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             error = DraftRefusal.notOffered.message
             return
         }
+        read(flow) { () async throws(DraftRefusal) in try await flow.open(pr) }
+    }
+
+    // Load the draft again after it changed on GitHub. What you typed on the old one stays above
+    // the form.
+    package func startAgain() {
+        guard let flow, !flow.busy else { return }
+        confirm = nil
+        error = nil
+        read(flow) { () async throws(DraftRefusal) in try await flow.startAgain() }
+    }
+
+    private func read(
+        _ flow: DraftFlow, _ open: @escaping @MainActor () async throws(DraftRefusal) -> Void
+    ) {
         task = Task { [weak self] in
             do throws(DraftRefusal) {
-                try await flow.open(pr)
+                try await open()
                 guard let self, self.flow === flow, let shown = flow.shown else { return }
                 event = shown.recommendation == .requestChanges ? .requestChanges : .comment
             } catch {
@@ -230,6 +250,26 @@ package final class ReviewDraftPanels: PanelBodiesPart {
             review != .approve
         else { return nil }
         return review
+    }
+
+    // The files of what you typed, while Reviews runs.
+    private var files: ReviewFiles? { links.writes()?.files }
+
+    // The texts you typed on a draft of this PR that has gone since.
+    package var earlier: [String] { pr.flatMap { files?[$0].earlier } ?? [] }
+
+    // Delete those texts.
+    package func deleteEarlier() {
+        guard let pr else { return }
+        files?.type(pr) { $0.earlier = [] }
+    }
+
+    // What the panel says when it couldn't read the text it had saved for this PR, or nil.
+    package var unreadableText: String? {
+        guard let pr, let name = files?.unreadable(pr) else { return nil }
+        return "Bifrost couldn't read the text it had saved for this pull request, so it kept the "
+            + "file as \(name). If you sent a review from here, check GitHub before you send it "
+            + "again."
     }
 
     // MARK: - What the findings form shows
@@ -436,6 +476,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
                 error = refusal.message
                 errorMayHaveChanged = refusal.mayHaveChanged
                 errorLinks = refusal.isAboutChecks
+                errorReloads = refusal == .edited
             } else {
                 links.closePanel(.reviewDraft)
             }
@@ -469,9 +510,9 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         }
     }
 
-    // Reviews stopped: the panel closes, and the flows with the edits and the ticks go, because a
-    // flow holds the closed store. An action that runs goes on to its end, and its result does
-    // not show.
+    // Reviews stopped: the panel closes, and the flows go, because a flow holds the closed store.
+    // The store saves what you typed as it closes. An action that runs goes on to its end, and its
+    // result does not show.
     package func reviewsStopped() {
         let open = pr != nil || host != nil
         pr = nil
@@ -500,7 +541,7 @@ package final class ReviewDraftPanels: PanelBodiesPart {
         return "\(pr.repo) #\(pr.number)"
     }
 
-    // The panel closed: the flows with the edits and the ticks go.
+    // The panel closed: the flows go. What you typed is on disk for the next open.
     package func releaseBody(for panel: PanelID) {
         guard panel == .reviewDraft else { return }
         host = nil
@@ -533,16 +574,20 @@ struct ReviewDraftPanel: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if let error = panels.error {
-                ErrorLineView(
-                    text: error, metrics: style.metrics,
-                    link: panels.errorLinks
-                        ? ErrorLink("Open on GitHub") { panels.openOnGitHub() } : nil
-                ) { panels.closeError() }
+                ErrorLineView(text: error, metrics: style.metrics, link: errorLink) {
+                    panels.closeError()
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .font(style.font)
         .foregroundStyle(ThemeTokens.text.color)
+    }
+
+    private var errorLink: ErrorLink? {
+        if panels.errorReloads { return ErrorLink("Load new draft") { panels.startAgain() } }
+        return panels.errorLinks
+            ? ErrorLink("Open on GitHub") { panels.openOnGitHub() } : nil
     }
 
     // The open of the findings form reads nothing, so it never loads: with no findings shown,
@@ -563,6 +608,7 @@ struct ReviewDraftPanel: View {
     {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: style.points(4)) {
+                EarlierText(panels: panels, style: style)
                 SuggestionLine(recommendation: shown.recommendation, why: shown.why)
                 NoteBox(note: shown.note, style: style)
                 if shown.headMoved {
@@ -650,6 +696,49 @@ struct ReviewDraftPanel: View {
 
     static func tone(_ event: DraftEvent) -> RowTone {
         event == .comment ? .amber : .red
+    }
+}
+
+// Above both forms: the texts you typed on a draft that has gone since, as text to copy with a
+// button that deletes them, and the line about a file of typed text that Bifrost couldn't read.
+// None of it goes into a review.
+struct EarlierText: View {
+    let panels: ReviewDraftPanels
+    let style: PanelStyle
+
+    static let label = "Earlier text"
+    static let hint = "You typed this on a draft that has changed or gone. It isn't in this review."
+    static let delete = "Delete earlier text"
+
+    var body: some View {
+        if let text = panels.unreadableText {
+            Text(text).foregroundStyle(style.dim).fixedSize(horizontal: false, vertical: true)
+        }
+        if !panels.earlier.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
+                ReviewDraftPanel.label(Self.label, style)
+                Spacer(minLength: 0)
+                Button(Self.delete) { panels.deleteEarlier() }
+                    .buttonStyle(.plain)
+                    .underline()
+                    .foregroundStyle(style.dim)
+                    .focusable(false)
+            }
+            Text(Self.hint)
+                .font(style.font(11))
+                .foregroundStyle(style.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(panels.earlier.enumerated()), id: \.offset) { _, text in
+                Text(verbatim: text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, style.points(8))
+                    .padding(.vertical, style.points(6))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.35))
+                    .overlay { Rectangle().strokeBorder(style.edge, lineWidth: style.points(1)) }
+            }
+        }
     }
 }
 

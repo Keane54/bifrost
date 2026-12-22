@@ -481,7 +481,7 @@ extension ReviewRoundTests.Rounds {
     // the round, not You commented.
     @Test func aNewRoundEndsAKeptReviewResult() async throws {
         let f = try await RoundFixture()
-        let writes = ReviewWrites(clock: ManualClock())
+        let writes = ReviewWrites(files: f.store.files, clock: ManualClock())
         f.rounds.reviewStarted = { writes.forget($0) }
         let head = f.head.hex
         try await writes.send(f.pr, .comment, busy: .busy) {

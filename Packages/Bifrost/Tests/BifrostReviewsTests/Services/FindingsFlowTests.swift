@@ -53,7 +53,7 @@ struct FindingsFlowTests {
 
     // The open shows Claude's reason, the note and every finding from the mark, and reads and
     // writes nothing. The bug and the minor findings start ticked, the nit does not. A new open
-    // starts again with no summary.
+    // brings back what you typed and ticked.
     @Test func openTicksTheBugAndMinorFindingsAndNoNit() async throws {
         let (f, flow) = try await opened()
         #expect(flow.pr == f.pr)
@@ -70,7 +70,7 @@ struct FindingsFlowTests {
         flow.ticked = [3]
         flow.summary = "Typed."
         try flow.open(f.pr)
-        #expect(flow.ticked == [0, 1, 2] && flow.summary.isEmpty)
+        #expect(flow.ticked == [3] && flow.summary == "Typed." && !flow.summaryIsOlder)
         // A mark with a draft, a Comment mark, a deleted draft or a round that waits: the form has
         // nothing to show.
         let marks = [
@@ -329,12 +329,12 @@ struct FindingsFlowTests {
                 + GitHubError.unknownOutcome("HTTP 502").message)
         #expect(f.writes.progress(f.pr) == nil)
         // An answer with no review, or a review in another state, asks for one poll each.
-        await f.pollAnswered()
+        await f.notFound()
         f.github.answers[key] = .success(Data("{}".utf8))
         #expect(await refusal { () async throws(FindingsRefusal) in
             try await flow.send(.comment, click: UserClick())
         } == .unknown)
-        await f.pollAnswered()
+        await f.notFound()
         f.answerWrite(comment, state: "APPROVED")
         #expect(await refusal { () async throws(FindingsRefusal) in
             try await flow.send(.comment, click: UserClick())
@@ -401,9 +401,9 @@ struct FindingsFlowTests {
     }
 
     // A Comment or Request changes that GitHub may have saved is never sent again by itself.
-    // Until a poll that started after the result gives a good answer, each button of the form for
-    // the PR sends nothing and says so, also after a new open. A poll that ran during the send is
-    // behind GitHub, so it does not end the wait. Then the form sends again.
+    // Until a poll settles it, each button of the form for the PR sends nothing and says so, also
+    // after a new open. A poll that ran during the send is behind GitHub, so it doesn't end the
+    // wait, and an unsure Comment needs two checks that don't find it. Then the form sends again.
     @Test func aSendThatMayHaveGoneWaitsForTheNextPoll() async throws {
         let (f, flow) = try await opened()
         let comment = try review(f, .comment, flow.post)
@@ -437,7 +437,7 @@ struct FindingsFlowTests {
             FindingsRefusal.unknown.message
                 == "Bifrost can't tell whether GitHub saved your review, so click Refresh to "
                 + "check.")
-        await f.pollAnswered()
+        await f.notFound()
         #expect(!flow.waitsForPoll && !again.waitsForPoll)
         let resend = try review(f, .comment, flow.post)
         try await flow.send(.comment, click: UserClick())
@@ -506,8 +506,10 @@ struct FindingsFlowTests {
         await f.end()
     }
 
-    // An unsure Comment that GitHub didn't save unlocks once a good read of your own reviews
-    // shows nothing new on the head: an older comment, or one on another commit, doesn't count.
+    // An unsure Comment that GitHub didn't save unlocks once two good reads of your own reviews,
+    // half a minute apart, show nothing new on the head: an older comment, or one on another
+    // commit, doesn't count. GitHub can be slow to list a review, so a read in the first half
+    // minute and a first empty one prove nothing.
     @Test func anUnsureCommentThatGitHubDidNotSaveUnlocksAfterTheRead() async throws {
         let (f, flow) = try await opened()
         let comment = try review(f, .comment, flow.post)
@@ -522,11 +524,16 @@ struct FindingsFlowTests {
                     state: "COMMENTED", commit: f.head, at: Rows.now.addingTimeInterval(-3_600)),
                 DraftAnswers.Opinion(state: "COMMENTED", commit: other, at: Rows.now),
             ]))
-        await f.pollAnswered()
+        for wait in [1, 29, 29] {
+            await f.pollAnswered(after: TimeInterval(wait))
+            #expect(flow.waitsForPoll)
+        }
+        await f.pollAnswered(after: 1)
         #expect(!flow.waitsForPoll && !flow.commentFound)
         f.answerWrite(comment, state: "COMMENTED")
         try await flow.send(.comment, click: UserClick())
         #expect(f.written == [comment, comment])
+        #expect(f.store.files[f.pr].submission == nil && f.store.files[f.pr].typed == nil)
         await f.end()
     }
 
@@ -549,9 +556,10 @@ struct FindingsFlowTests {
             DraftAnswers.ownReviews([
                 DraftAnswers.Opinion(state: "COMMENTED", commit: f.head, at: saved)
             ]))
-        await f.pollAnswered()
-        #expect(!flow.waitsForPoll)
-        #expect(flow.commentFound == found)
+        await f.pollAnswered(after: ReviewWrites.settleTime)
+        #expect(flow.waitsForPoll == !found && flow.commentFound == found)
+        await f.pollAnswered(after: ReviewWrites.settleTime)
+        #expect(!flow.waitsForPoll && flow.commentFound == found)
         await f.end()
     }
 
@@ -572,7 +580,7 @@ struct FindingsFlowTests {
         } == .unknown)
         #expect(f.written == [comment])
         f.github.answers[DraftQueries.ownReviewsName] = .success(DraftAnswers.ownReviews([]))
-        await f.pollAnswered()
+        for _ in 0..<2 { await f.pollAnswered(after: ReviewWrites.settleTime) }
         #expect(!flow.waitsForPoll && !flow.commentFound)
         await f.end()
     }

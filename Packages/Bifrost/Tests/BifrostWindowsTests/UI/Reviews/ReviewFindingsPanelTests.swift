@@ -257,7 +257,7 @@ struct ReviewFindingsPanelTests {
     // While the panel shows the findings of the PR, a second open (Approve on the row, See
     // Claude's review) only brings it forward: the ticks, the summary and the Nits row stay.
     // After a refusal the ticks and the summary stay, and a second open keeps them and the
-    // reason. A close drops them, so the next open starts again.
+    // reason. A close keeps them too, and only closes the Nits row.
     @Test func aSecondOpenBringsThePanelForwardAndKeepsTheTicks() async throws {
         let f = try await opened()
         let findings = try #require(f.draft.findings)
@@ -283,8 +283,9 @@ struct ReviewFindingsPanelTests {
         #expect(f.written.isEmpty)
         f.links.closePanel(.reviewDraft)
         f.draft.openFindings(f.pr)
-        #expect(f.draft.findings !== findings && f.draft.findings?.ticked == [0, 1, 3])
-        #expect(f.draft.findings?.summary == "" && !f.draft.nitsOpen && f.draft.error == nil)
+        #expect(f.draft.findings !== findings && f.draft.findings?.ticked == [1, 2, 3])
+        #expect(f.draft.findings?.summary == "My own summary.")
+        #expect(!f.draft.nitsOpen && f.draft.error == nil)
         f.panels.releaseBody(for: .reviews)
         await f.end()
     }
@@ -346,8 +347,8 @@ struct ReviewFindingsPanelTests {
     }
 
     // After an unsure Comment the error line already gives the reason, so the strip stays quiet.
-    // Once the panel is closed and opened again during the wait, the strip says it instead, and
-    // the buttons stay off until the poll's check of your own reviews ends the wait.
+    // Once the panel is closed and opened again during the wait, the strip says it instead, and the
+    // buttons stay off until two checks of your own reviews, half a minute apart, didn't find it.
     @Test func aNewOpenDuringTheWaitSaysWhy() async throws {
         let f = try await opened()
         let comment = try review(f, .comment, body: Self.minorText, threads: [Self.bugComment])
@@ -360,7 +361,9 @@ struct ReviewFindingsPanelTests {
         f.draft.openFindings(f.pr)
         #expect(f.draft.error == nil && f.draft.waitText == Self.waitText)
         #expect(!f.draft.canPost && !f.draft.findingsLocked)
-        await f.pollAnswered()
+        await f.pollAnswered(after: ReviewWrites.settleTime)
+        #expect(!f.draft.canPost && f.draft.waitText == Self.waitText)
+        await f.pollAnswered(after: ReviewWrites.settleTime)
         #expect(f.draft.canPost && f.draft.waitText == nil)
         #expect(f.written == [comment])
         await f.end()

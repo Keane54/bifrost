@@ -543,12 +543,12 @@ package final class ReviewsParts {
         opens += 1
         let number = opens
         phase = .opening(number)
-        let (layout, storeLog, steps, time) = (layout, storeLog, steps, now())
+        let (layout, storeLog, steps, time, clock) = (layout, storeLog, steps, now(), clock)
         lifecycle.add { [weak self] in
             let result: Result<ReviewsStore, ReviewsStoreError>
             do throws(ReviewsStoreError) {
                 let store = try await ReviewsStore.open(
-                    layout: layout, log: storeLog, now: time, steps: steps)
+                    layout: layout, log: storeLog, now: time, steps: steps, clock: clock)
                 result = .success(store)
             } catch {
                 result = .failure(error)
@@ -580,11 +580,11 @@ package final class ReviewsParts {
             let setup = makeSetup(store, watcher: watcher)
             let client = client
             let writes = ReviewWrites(
-                clock: clock, polls: { [weak watcher] in watcher?.polls ?? PollCount() },
+                files: store.files, clock: clock,
+                polls: { [weak watcher] in watcher?.polls ?? PollCount() },
                 progressEnded: { [weak watcher] in watcher?.refreshTimes() },
-                ownReviews: { [weak watcher] pr in
-                    guard let viewer = watcher?.answer?.viewer else { return nil }
-                    return try? await DraftQueries.ownReviews(pr, viewer: viewer, on: client)
+                ownReviews: { pr, login in
+                    try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
                 }, now: now)
             let approver = ApproveFlow(
                 store: store, github: client, writes: writes,

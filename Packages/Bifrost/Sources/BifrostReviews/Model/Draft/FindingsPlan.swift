@@ -55,6 +55,9 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
     case guardRefused
     // The fresh read failed. Nothing was sent.
     case readFailed(GitHubError)
+    // The record of the review isn't on disk, so a crash would forget that it went. Nothing was
+    // sent.
+    case notSaved
     // GitHub refused the write; the Event log has its line.
     case refusedByGitHub
     // GitHub can have saved the review. Bifrost never sends it again by itself.
@@ -102,6 +105,9 @@ package enum FindingsRefusal: Error, Sendable, Equatable {
         case .readFailed(let error):
             "Bifrost couldn't load this pull request from GitHub, so the review wasn't sent. "
                 + error.message
+        case .notSaved:
+            "Bifrost couldn't save a record of this review, so it wasn't sent. Check that your "
+                + "Mac has free space, then try again."
         case .refusedByGitHub: "GitHub rejected the review, check the Event log for details."
         case .unknown:
             "Bifrost can't tell whether GitHub saved your review, so click Refresh to check."

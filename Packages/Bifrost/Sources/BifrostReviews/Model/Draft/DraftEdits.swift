@@ -91,6 +91,12 @@ package struct OpenedDraft: Sendable, Equatable {
     package var body: String
     package var comments: [NodeID: String]
 
+    package init(review: NodeID, body: String, comments: [NodeID: String]) {
+        self.review = review
+        self.body = body
+        self.comments = comments
+    }
+
     package init(_ draft: DraftRead) {
         review = draft.id
         body = draft.body
@@ -234,8 +240,8 @@ package enum DraftRefusal: Error, Sendable, Equatable {
         case .tooMany:
             "This draft has more comments than Bifrost can show. Please finish it on GitHub."
         case .edited:
-            "The draft changed on GitHub after you opened it, so Bifrost sent nothing. Close this "
-                + "panel and open it again."
+            "The draft changed on GitHub after you opened it, so Bifrost sent nothing. Load the "
+                + "new draft to go on. What you typed stays here to copy."
         case .empty: "Add a summary or keep a comment, then send the review."
         case .needsSummary: "Add a summary to request changes."
         case .blankComment: "One comment has no text. Write something, or remove the comment."
@@ -319,6 +325,23 @@ package enum DraftEdits {
                 startLine: comment.startLine, hunk: lastLines(comment.hunk), yours: index == nil,
                 text: comment.body)
         }
+    }
+
+    // The comments of the panel with what you typed on them before a close or a quit. Each one
+    // keeps your text, also when the draft changed on GitHub meanwhile: a send then says so rather
+    // than going over it. A comment that has gone from GitHub stays too, unless you'd removed it.
+    package static func comments(
+        _ read: [DraftCommentEdit], typed: [DraftCommentEdit]
+    ) -> [DraftCommentEdit] {
+        let saved = Dictionary(typed.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ids = Set(read.map(\.id))
+        return read.map { comment in
+            guard let mine = saved[comment.id] else { return comment }
+            var comment = comment
+            comment.text = mine.text
+            comment.removed = mine.removed
+            return comment
+        } + typed.filter { !ids.contains($0.id) && !$0.removed }
     }
 
     // The last hunkLines lines of a diff hunk, each one cut to hunkWidth characters.

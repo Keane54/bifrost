@@ -28,6 +28,8 @@ enum FindingsText {
     static let summaryPlaceholder =
         "Add a summary if you want, you'll need one if requesting changes."
 
+    static let olderSummary = "You typed this summary for an earlier suggestion."
+
     static func findings(_ count: Int) -> String { "Findings (\(count))" }
     static func nits(_ count: Int) -> String { "Nits (\(count))" }
 
@@ -248,6 +250,7 @@ struct ReviewFindingsBody: View {
     private func form(rows: [Int], nits: [Int]) -> some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: style.points(4)) {
+                EarlierText(panels: panels, style: style)
                 SuggestionLine(recommendation: .approve, why: shown.why)
                 NoteBox(note: shown.note, style: style)
                 ReviewDraftPanel.label(FindingsText.findings(rows.count), style)
@@ -270,6 +273,11 @@ struct ReviewFindingsBody: View {
                     lines: 3, style: style
                 )
                 .disabled(findings.busy)
+                if findings.summaryIsOlder {
+                    Text(FindingsText.olderSummary)
+                        .font(style.font(11))
+                        .foregroundStyle(style.dim)
+                }
             }
             .padding(.horizontal, style.points(12))
             .padding(.vertical, style.points(8))

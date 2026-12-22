@@ -52,7 +52,7 @@ struct ReviewDraftPanelTests {
         #expect(f.draft.flow?.shown?.headMoved == true)
         #expect(!f.draft.canSend && f.draft.canDiscard)
         #expect(f.written.isEmpty)
-        // A close drops the flow and its edits.
+        // A close drops the flow.
         f.panels.releaseBody(for: .reviewDraft)
         #expect(f.draft.flow == nil && f.draft.pr == nil)
         await f.end()
@@ -78,6 +78,33 @@ struct ReviewDraftPanelTests {
         await f.draft.task?.value
         #expect(f.draft.error == "Add a summary to request changes.")
         #expect(f.closed.values.isEmpty && flow.summary.isEmpty && f.written.isEmpty)
+        await f.end()
+    }
+
+    // A draft that changed on GitHub while the panel was closed: your text is there again, a send
+    // is refused, and Load new draft shows the new one with your text above it, until you delete
+    // it.
+    @Test func aChangedDraftKeepsWhatYouTyped() async throws {
+        let f = try await DraftPanelFixture(.comment)
+        await f.open()
+        f.draft.text(of: f.claudeComment).wrappedValue = "Use <= here."
+        f.panels.releaseBody(for: .reviewDraft)
+        #expect(f.draft.flow == nil)
+        f.github.answers[DraftQueries.draftName] = .success(
+            DraftAnswers.draft("PRR_claude", body: "New.", commit: f.head, comments: []))
+        await f.open()
+        #expect(f.draft.text(of: f.claudeComment).wrappedValue == "Use <= here.")
+        f.draft.send(click: UserClick())
+        await f.draft.task?.value
+        #expect(f.draft.error == DraftRefusal.edited.message && f.draft.errorReloads)
+        #expect(f.draft.earlier.isEmpty && f.written.isEmpty)
+        f.draft.startAgain()
+        await f.draft.task?.value
+        #expect(f.draft.flow?.summary == "New." && f.draft.flow?.comments.isEmpty == true)
+        #expect(f.draft.earlier == ["src/a.swift line 11\nUse <= here."])
+        #expect(f.draft.error == nil && !f.draft.errorReloads && f.draft.unreadableText == nil)
+        f.draft.deleteEarlier()
+        #expect(f.draft.earlier.isEmpty)
         await f.end()
     }
 
@@ -348,7 +375,7 @@ struct ReviewDraftPanelTests {
     // While the panel is open for the PR, a second open (the row's button again) only brings it
     // forward: the summary, the comment edits, the "Send as" switch and the confirm stay, and
     // nothing reads GitHub again. A newer draft of Claude for the PR, or a close, makes the next
-    // open read the draft again, with no edits.
+    // open read the draft again. What was typed on that same draft is there again.
     @Test func aSecondOpenKeepsTheEdits() async throws {
         let f = try await DraftPanelFixture()
         await f.open()
@@ -379,7 +406,7 @@ struct ReviewDraftPanelTests {
         newer.summary = "Again."
         f.draft.links.closePanel(.reviewDraft)
         await f.open()
-        #expect(f.draft.flow !== newer && f.draft.flow?.summary == "Summary.")
+        #expect(f.draft.flow !== newer && f.draft.flow?.summary == "Again.")
         #expect(f.written.isEmpty)
         await f.end()
     }

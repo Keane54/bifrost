@@ -137,7 +137,7 @@ struct DraftFlowTests {
         #expect(
             DraftRefusal.edited.message
                 == "The draft changed on GitHub after you opened it, so Bifrost sent nothing. "
-                + "Close this panel and open it again.")
+                + "Load the new draft to go on. What you typed stays here to copy.")
         await f.end()
     }
 

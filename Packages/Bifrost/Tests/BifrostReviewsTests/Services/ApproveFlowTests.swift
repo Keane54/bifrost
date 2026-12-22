@@ -359,7 +359,8 @@ struct ApproveFlowTests {
     // from the start of its write, even when a poll drops the request while the write runs. A
     // write of a PR that the last answer didn't list makes no mark.
     @Test func aConfirmedReviewGoesOutWithThePRFromTheStartOfItsWrite() async throws {
-        let writes = ReviewWrites(clock: ManualClock())
+        let f = try await FlowFixture()
+        let writes = f.writes
         let request = try Rows.pull("owner-a/repo-a#7")
         var listed: PullRequest? = request
         writes.requested = { pr in listed?.key == pr ? listed : nil }
@@ -382,18 +383,19 @@ struct ApproveFlowTests {
             () async throws(DraftRefusal) -> SubmittedReview in SubmittedReview(head: "aaaa")
         }
         #expect(sent == [request] && reviews.count == 1)
+        await f.end()
     }
 
     // A write that fails keeps nothing of its PR, whether it's an approval or a send. So a later
     // unsure Comment with no send of its own takes the PR from the last good answer, which has
     // dropped the request here, and its mark doesn't go out with the failed write's PR.
     @Test func aWriteThatFailsKeepsNoPR() async throws {
-        let head = "aaaa"
-        let writes = ReviewWrites(
-            clock: ManualClock(),
-            ownReviews: { _ in
-                [ViewerOpinion(state: .commented, commit: head, submittedAt: Rows.now)]
-            }, now: { Rows.now })
+        let f = try await FlowFixture()
+        let (head, writes) = (f.head, f.writes)
+        f.github.answers[DraftQueries.ownReviewsName] = .success(
+            DraftAnswers.ownReviews([
+                DraftAnswers.Opinion(state: "COMMENTED", commit: head, at: Rows.now)
+            ]))
         let request = try Rows.pull("owner-a/repo-a#7")
         let pr = request.key
         var listed: PullRequest?
@@ -403,7 +405,8 @@ struct ApproveFlowTests {
         // A poll drops the request, then the check of a Comment that may have gone finds it.
         func commentFound() async {
             listed = nil
-            writes.commentMayHaveGone(pr, head: head)
+            #expect(await writes.willSend(pr, account: Rows.viewer, commit: head))
+            writes.commentMayHaveGone(pr)
             writes.checkComments()
             await writes.checkTask(pr)?.value
         }
@@ -417,7 +420,7 @@ struct ApproveFlowTests {
             return
         }
         await commentFound()
-        #expect(writes.commented(pr, on: head) && sent.isEmpty)
+        #expect(writes.commented(pr, on: head.hex) && sent.isEmpty)
         listed = request
         await #expect(throws: DraftRefusal.gone) {
             try await writes.send(pr, .requestChanges, busy: DraftRefusal.busy) {
@@ -426,6 +429,7 @@ struct ApproveFlowTests {
         }
         await commentFound()
         #expect(sent.isEmpty)
+        await f.end()
     }
 
     @Test func theProgressGoesFromApprovingToApprovedAndEndsAfterTheHold() async throws {

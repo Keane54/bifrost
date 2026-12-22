@@ -44,6 +44,12 @@ final class FakePolls {
     }
 }
 
+// A wall time that a test moves.
+@MainActor
+final class DraftWallTime {
+    var now = Rows.now
+}
+
 @MainActor
 final class FlowFixture {
     static let viewer = Rows.viewer
@@ -67,12 +73,17 @@ final class FlowFixture {
     ]
 
     let folder: TemporaryFolder
+    let layout: ReviewsLayout
     let store: ReviewsStore
     let github = FakeGitHub()
     let client: GitHubClient
     let approver: ApproveFlow
     let writes: ReviewWrites
     let clock = ManualClock()
+    // The clock that a typed text waits on for its save.
+    let typingClock = ManualClock()
+    // The wall time of the review writes. pollAnswered(after:) moves it on.
+    let wall = DraftWallTime()
     let polls = Recorder<Bool>()
     let progressEnds = Recorder<Bool>()
     let lines = Recorder<String>()
@@ -85,20 +96,21 @@ final class FlowFixture {
     // mark: the mark of the PR in the state. earlier: the folder of a Bifrost that ran before.
     init(mark: RecommendationMark? = nil, earlier: TemporaryFolder? = nil) async throws {
         folder = try earlier ?? TemporaryFolder()
-        let layout = ReviewsLayout(
+        layout = ReviewsLayout(
             folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
-        store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
+        store = try await ReviewsStore.open(
+            layout: layout, log: Recorder<StoreEvent>(), clock: typingClock)
         client = GitHubClient(access: github)
         pr = try ReviewData.pr()
         head = try ReviewData.commit()
         let (polls, progressEnds, lines, watcherPolls) = (polls, progressEnds, lines, watcherPolls)
-        let client = client
+        let (client, wall) = (client, wall)
         let writes = ReviewWrites(
-            clock: clock, polls: { watcherPolls.count },
+            files: store.files, clock: clock, polls: { watcherPolls.count },
             progressEnded: { progressEnds.record(true) },
-            ownReviews: { pr in
-                try? await DraftQueries.ownReviews(pr, viewer: Self.viewer, on: client)
-            }, now: { Rows.now })
+            ownReviews: { pr, login in
+                try? await DraftQueries.ownReviews(pr, viewer: login, on: client)
+            }, now: { wall.now })
         self.writes = writes
         approver = ApproveFlow(
             store: store, github: client, writes: writes, viewer: { Self.viewer },
@@ -138,12 +150,20 @@ final class FlowFixture {
 
     // The next poll of the watcher gives a good answer: the poll that runs, or a new one. As in
     // the shell, any unsure Comment is then checked against your own reviews, and this waits for
-    // that check.
-    func pollAnswered() async {
+    // that check. after: the seconds since the last one.
+    func pollAnswered(after seconds: TimeInterval = 0) async {
+        wall.now += seconds
         if !watcherPolls.running { watcherPolls.start() }
         watcherPolls.answer()
         writes.checkComments()
         await ended(writes.checkTask(pr))
+    }
+
+    // Two good polls, half a minute apart, whose checks don't find the unsure Comment, so its wait
+    // ends.
+    func notFound() async {
+        await pollAnswered(after: ReviewWrites.settleTime)
+        await pollAnswered(after: ReviewWrites.settleTime)
     }
 
     func setMark(_ mark: RecommendationMark?) async {

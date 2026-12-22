@@ -43,13 +43,21 @@ package final class FindingsFlow {
     // The mark that the open showed, or nil before a good open.
     package private(set) var shown: Shown?
     // The indexes in shown.findings of the findings that the user ticks.
-    package var ticked: Set<Int> = []
+    package var ticked: Set<Int> = [] {
+        didSet { keep() }
+    }
     // The summary that the user types.
-    package var summary = ""
+    package var summary = "" {
+        didSet { keep() }
+    }
+    // True when the open brought back a summary that was typed for another suggestion.
+    package private(set) var summaryIsOlder = false
     // True while an action runs.
     package private(set) var busy = false
 
     @ObservationIgnored private var mark: RecommendationMark?
+    // True while the open fills the form, which isn't typing.
+    @ObservationIgnored private var filling = false
     @ObservationIgnored private let store: ReviewsStore
     @ObservationIgnored private let github: GitHubClient
     @ObservationIgnored private let approver: ApproveFlow
@@ -101,18 +109,56 @@ package final class FindingsFlow {
         return writes.commented(pr, on: mark.headSHA.hex)
     }
 
-    // Show the note and the findings of the mark of the PR, with the bug and minor findings
-    // ticked and no summary. The mark is in the state, so the open reads nothing from GitHub.
+    // Show the note and the findings of the mark of the PR, with the summary and the ticks you left
+    // for this suggestion. With none, the bug and minor findings are ticked and there's no summary.
+    // The ticks of another suggestion mean nothing here, so only its summary comes back. The mark
+    // is in the state, so the open reads nothing from GitHub.
     package func open(_ pr: PRKey) throws(FindingsRefusal) {
+        filling = true
+        defer { filling = false }
         self.pr = pr
         shown = nil
         mark = nil
         ticked = []
         summary = ""
+        summaryIsOlder = false
         guard store.isOpen, let mark = offeredMark(pr) else { throw .notOffered }
         self.mark = mark
         shown = Shown(why: mark.why, note: mark.note, findings: mark.findings)
-        ticked = Set(mark.findings.indices.filter { mark.findings[$0].kind != .nit })
+        ticked = Self.firstTicks(mark)
+        guard let typed = store.files[pr].typed else { return }
+        switch typed.form {
+        case .draft:
+            // The draft it was typed on isn't what the row offers any more.
+            store.files.type(pr) { $0.setAside() }
+        case .findings(let ticks):
+            summary = typed.summary
+            if typed.suggestion == TypedReview.Suggestion(mark) {
+                ticked = ticks.filter(mark.findings.indices.contains)
+            } else {
+                summaryIsOlder = !summary.trimmed().isEmpty
+            }
+        }
+    }
+
+    // The ticks of a suggestion nobody has touched: every finding above a nit.
+    private static func firstTicks(_ mark: RecommendationMark) -> Set<Int> {
+        Set(mark.findings.indices.filter { mark.findings[$0].kind != .nit })
+    }
+
+    // Keep what the form holds now, so a close, a quit or a crash doesn't lose it. A form as the
+    // open first shows it has nothing to keep.
+    private func keep() {
+        guard !filling, let pr, let mark else { return }
+        let touched = !summary.isEmpty || ticked != Self.firstTicks(mark)
+        let typed = TypedReview(mark, summary: summary, form: .findings(ticked))
+        store.files.type(pr) { $0.typed = touched ? typed : nil }
+    }
+
+    // The review with this text went, so nothing of it is left to keep. Text typed since stays.
+    private func sent(_ pr: PRKey, _ post: ReviewPost) {
+        guard post == self.post else { return }
+        store.files.type(pr) { $0.typed = nil }
     }
 
     // Approve with the post: the ticked findings and the summary go with the approval, and an
@@ -135,6 +181,7 @@ package final class FindingsFlow {
             } catch {
                 throw .approveRefused(error)
             }
+            sent(pr, post)
         }
     }
 
@@ -148,6 +195,7 @@ package final class FindingsFlow {
             let problem = FindingsPlan.problem(post, summary: summary, event: ReviewEvent(event))
             if let problem { throw problem }
             try await sendReview(pr, event, mark: mark, viewer: viewer, post: post, click: click)
+            sent(pr, post)
         }
     }
 
@@ -157,17 +205,20 @@ package final class FindingsFlow {
     // (ReviewWrites.send): the fresh read, the checks, the guard and the write. A write that may
     // have gone makes the PR wait, and the poll that act asks for starts after this, so its
     // answer ends the wait. A poll can't see a comment, so an unsure Comment waits for the check
-    // instead, and takes the To review PR of the send along for its mark.
+    // instead, and takes the To review PR of the send along for its mark. Its record is on disk
+    // before it goes, so the check still runs after a crash.
     private func sendReview(
         _ pr: PRKey, _ event: DraftEvent, mark: RecommendationMark, viewer: String,
         post: ReviewPost, click: UserClick
     ) async throws(FindingsRefusal) {
+        var recorded = false
         let failed = { (error: FindingsRefusal) in
-            if error == .unknown, event == .comment {
-                self.writes.commentMayHaveGone(pr, head: mark.headSHA.hex)
-            } else if error.mayHaveChanged {
-                self.writes.mayHaveGone(pr)
+            if error == .unknown, recorded {
+                self.writes.commentMayHaveGone(pr)
+                return
             }
+            if recorded { self.writes.settled(pr) }
+            if error.mayHaveChanged { self.writes.mayHaveGone(pr) }
         }
         try await writes.send(pr, event, busy: .busy, failed: failed) {
             () async throws(FindingsRefusal) -> SubmittedReview in
@@ -181,6 +232,13 @@ package final class FindingsFlow {
                 let write = FindingsPlan.write(
                     fresh, pr: pr, mark: mark, post: post, event: event, click: click)
             else { throw .guardRefused }
+            if event == .comment {
+                guard await writes.willSend(pr, account: fresh.account, commit: mark.headSHA)
+                else { throw .notSaved }
+                recorded = true
+                // A round can change the mark during the save too.
+                guard offeredMark(pr) == mark else { throw .notOffered }
+            }
             guard store.isOpen else { throw .notOffered }
             let answer: Data
             do throws(GitHubError) {
@@ -192,6 +250,7 @@ package final class FindingsFlow {
             if let refusal = FindingsPlan.outcome(answer, of: write, event: event) {
                 throw refusal
             }
+            if recorded { writes.settled(pr) }
             ended()
             // The review is on the reviewed commit, which is the head of the PR
             // (FindingsPlan.refusal).

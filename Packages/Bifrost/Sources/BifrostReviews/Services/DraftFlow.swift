@@ -1,7 +1,8 @@
 // The Review panel of the To review tab (docs/behaviour/reviews.md, "The Review panel"): the user
 // checks Claude's draft review (a Comment or a Request changes draft), edits it in Bifrost, and
 // sends it, discards it or approves instead. Only a click of the user starts a write: each button
-// makes the UserClick in its action. The edits stay in the panel until Send review.
+// makes the UserClick in its action. The edits stay in the panel until Send review, and on disk
+// with the draft they were typed on (ReviewFiles), so a close, a quit or a crash keeps them.
 // - The panel offers a draft while the PR has Claude's mark with a draft review, and no round
 //   runs or waits (offeredMark): a Comment or Request changes draft, or Claude's old Approve draft
 //   from before the findings, which the Approve button of the row opens here and never submits.
@@ -47,13 +48,19 @@ package final class DraftFlow {
     // that ended the draft.
     package private(set) var shown: Shown?
     // The summary and the comments in the panel, with the edits of the user.
-    package var summary = ""
-    package var comments: [DraftCommentEdit] = []
+    package var summary = "" {
+        didSet { keep() }
+    }
+    package var comments: [DraftCommentEdit] = [] {
+        didSet { keep() }
+    }
     // True while the open or an action runs.
     package private(set) var busy = false
 
     @ObservationIgnored private var mark: RecommendationMark?
     @ObservationIgnored private var opened: OpenedDraft?
+    // True while the open fills the panel, which isn't typing.
+    @ObservationIgnored private var filling = false
     // The number of the last open. An open that ends after a newer one changes nothing.
     @ObservationIgnored private var opens = 0
     @ObservationIgnored private let store: ReviewsStore
@@ -88,7 +95,9 @@ package final class DraftFlow {
         return offeredMark(pr) == mark
     }
 
-    // Read Claude's draft of the PR from GitHub for the panel, with no edits.
+    // Read Claude's draft of the PR from GitHub for the panel, with the edits you left on that
+    // draft. They're compared with the draft you typed them on, never with this read, so a change
+    // on GitHub in between still stops a send. Edits of another draft are set aside.
     package func open(_ pr: PRKey) async throws(DraftRefusal) {
         opens += 1
         let number = opens
@@ -96,8 +105,7 @@ package final class DraftFlow {
         shown = nil
         mark = nil
         opened = nil
-        summary = ""
-        comments = []
+        fill("", [])
         guard store.isOpen, let viewer = viewer(), let mark = offeredMark(pr) else {
             throw .notOffered
         }
@@ -107,12 +115,47 @@ package final class DraftFlow {
         let draft = try await readDraft(pr, mark: mark)
         guard number == opens else { return }
         self.mark = mark
-        opened = OpenedDraft(draft)
         shown = Shown(
             recommendation: mark.value, why: mark.why, note: mark.note,
             headMoved: fresh.headSHA != mark.headSHA)
-        summary = draft.body
-        comments = DraftEdits.comments(draft, drafts: store.state.drafts)
+        let read = DraftEdits.comments(draft, drafts: store.state.drafts)
+        if let typed = store.files[pr].typed, case .draft(let base, let edits) = typed.form,
+            typed.suggestion == TypedReview.Suggestion(mark), base.review == draft.id
+        {
+            opened = base
+            fill(typed.summary, DraftEdits.comments(read, typed: edits))
+        } else {
+            store.files.type(pr) { $0.setAside() }
+            opened = OpenedDraft(draft)
+            fill(draft.body, read)
+        }
+    }
+
+    // Read the draft again after it changed on GitHub. What you typed is set aside, so you can
+    // still copy it.
+    package func startAgain() async throws(DraftRefusal) {
+        guard !busy, let pr else { throw .busy }
+        store.files.type(pr) { $0.setAside() }
+        try await open(pr)
+    }
+
+    // Put texts in the panel that nobody typed just now.
+    private func fill(_ summary: String, _ comments: [DraftCommentEdit]) {
+        filling = true
+        defer { filling = false }
+        self.summary = summary
+        self.comments = comments
+    }
+
+    // Keep your edits and the draft you typed them on, so a close, a quit or a crash doesn't lose
+    // them. A panel that says what the draft said has nothing to keep.
+    private func keep() {
+        guard !filling, let pr, let mark, let opened else { return }
+        let touched =
+            summary != opened.body
+            || comments.contains { $0.removed || $0.text != opened.comments[$0.id] }
+        let typed = TypedReview(mark, summary: summary, form: .draft(opened, comments))
+        store.files.type(pr) { $0.typed = touched ? typed : nil }
     }
 
     // Send review: write the edits to the draft, then submit it with the event. The edits stay
@@ -141,7 +184,9 @@ package final class DraftFlow {
                     if case .submit = step { submittedAt = at }
                     remember(step)
                 }
-                // The review isn't a draft any more, so the mark goes.
+                // The review isn't a draft any more, so the mark goes, and so do your edits, as
+                // they're in it.
+                store.files.type(pr) { $0.typed = nil }
                 await setMark(pr, from: mark, to: nil)
                 ended()
                 // The submitted review is on the reviewed commit, which is the head of the PR
@@ -222,6 +267,8 @@ package final class DraftFlow {
         try await write(.discard, pr: pr, mark: mark, fresh: fresh, draft: draft, click: click)
         self.opened = nil
         shown = nil
+        // Discard draft is for your edits too. Approve instead only approves, so they stay to read.
+        store.files.type(pr) { if approve { $0.setAside() } else { $0.typed = nil } }
         let deleted = RecommendationMark(
             value: mark.value, why: mark.why, headSHA: mark.headSHA, reviewID: nil, at: mark.at,
             deleted: true)
@@ -329,8 +376,9 @@ package final class DraftFlow {
         switch step {
         case .body(let text): opened?.body = text
         case .comment(let comment, let text): opened?.comments[comment] = text
-        case .remove, .submit, .discard: break
+        case .remove, .submit, .discard: return
         }
+        keep()
     }
 
     // Set the mark of the PR, while it is still the mark of the action. A failed save leaves the

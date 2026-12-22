@@ -22,8 +22,12 @@
 //   and the form sends nothing for it in that time.
 // - A poll can't see a plain comment, so an unsure Comment waits for a check of the user's own
 //   reviews on the PR instead, which runs after each good poll. If GitHub has it, the row says
-//   You commented and nothing goes again for that head; if a good read doesn't find it, the wait
-//   ends; if the read fails, the next poll tries again.
+//   You commented and nothing goes again for that head. GitHub can take a moment to list a new
+//   review, so one read without it proves nothing: the wait ends after two good ones, half a
+//   minute apart. If a read fails, the next poll tries again.
+// - The record of a Comment is on disk before it goes (willSend), so a quit or a crash in the
+//   middle leaves it unsure, and the next start waits and checks as above. It never goes again by
+//   itself.
 import BifrostFoundation
 import Foundation
 import Observation
@@ -83,39 +87,44 @@ package final class ReviewWrites {
     // the last poll that started before its result. Only in memory.
     private var unsure: [PRKey: Int] = [:]
 
-    // An unsure Comment of the findings form: the head it went on, when we heard back and the
-    // To review PR it went on.
-    private struct UnsureComment: Equatable {
-        let head: String
-        let at: Date
-        let request: PullRequest?
-    }
+    // How long GitHub gets to list a Comment before a read without it counts, and how far apart
+    // the two reads that end the wait are.
+    nonisolated package static let settleTime: TimeInterval = 30
 
-    // The unsure Comments that no check has settled yet, by PR. Only in memory.
-    private var unsureComments: [PRKey: UnsureComment] = [:]
-    // The heads that a check found an unsure Comment of the user on, by PR. Nothing of the
-    // findings form goes again for that head.
-    private var foundComments: [PRKey: String] = [:]
+    // The record of each Comment that may have reached GitHub, or that a check found there
+    // (SavedReview.submission).
+    @ObservationIgnored package let files: ReviewFiles
+    // The To review PR of each unsure Comment. Only in memory: after a start, the last good answer
+    // gives it.
+    @ObservationIgnored private var unsureRequests: [PRKey: PullRequest] = [:]
+    // When a good read first didn't find the unsure Comment of the PR. Only in memory, so a start
+    // counts again.
+    @ObservationIgnored private var emptyReads: [PRKey: Date] = [:]
     // The check of each PR while it runs. A test waits for it.
     @ObservationIgnored private var checks: [PRKey: Task<Void, Never>] = [:]
 
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let polls: @MainActor () -> PollCount
     @ObservationIgnored private let progressEnded: @MainActor () -> Void
-    @ObservationIgnored private let ownReviews: @MainActor (PRKey) async -> [ViewerOpinion]?
+    @ObservationIgnored private let ownReviews:
+        @MainActor (PRKey, String) async -> [ViewerOpinion]?
     @ObservationIgnored private let now: () -> Date
 
-    // The clock runs the time of hold. polls gives the polls of the watcher (ReviewsWatcher.polls).
-    // With the default, no poll starts, so a wait for a poll never ends. progressEnded builds the
-    // rows again, with no poll. ownReviews reads the user's own reviews on a PR for the check of an
-    // unsure Comment, and gives nil when the read fails; with the default every check fails, so
-    // such a wait never ends. now gives the wall time.
+    // files keeps the record of a Comment. The clock runs the time of hold. polls gives the polls
+    // of the watcher (ReviewsWatcher.polls). With the default, no poll starts, so a wait for a poll
+    // never ends. progressEnded builds the rows again, with no poll. ownReviews reads the reviews
+    // of a login on a PR for the check of an unsure Comment, and gives nil when the read fails;
+    // with the default every check fails, so such a wait never ends. now gives the wall time.
     package init(
-        clock: any Clock<Duration>, polls: @escaping @MainActor () -> PollCount = { PollCount() },
+        files: ReviewFiles, clock: any Clock<Duration>,
+        polls: @escaping @MainActor () -> PollCount = { PollCount() },
         progressEnded: @escaping @MainActor () -> Void = {},
-        ownReviews: @escaping @MainActor (PRKey) async -> [ViewerOpinion]? = { _ in nil },
+        ownReviews: @escaping @MainActor (PRKey, String) async -> [ViewerOpinion]? = { _, _ in
+            nil
+        },
         now: @escaping () -> Date = Date.init
     ) {
+        self.files = files
         self.clock = clock
         self.polls = polls
         self.progressEnded = progressEnded
@@ -168,14 +177,15 @@ package final class ReviewWrites {
     // the head moves.
     package func forget(_ pr: PRKey) {
         reviewedHeads[pr] = nil
-        foundComments[pr] = nil
+        if files[pr].submission?.isConfirmed == true { files.type(pr) { $0.submission = nil } }
     }
 
     // True while a review write of the findings form of the PR may have gone and we don't know
     // yet: until a poll that started after the result gave a good answer, or for an unsure
-    // Comment until a check settles it.
+    // Comment until a check settles it, also after a restart. The write that runs now has its
+    // record too, and its own progress says so.
     package func waitsForPoll(_ pr: PRKey) -> Bool {
-        if unsureComments[pr] != nil { return true }
+        if files[pr].submission?.isOpen == true, !isRunning(pr) { return true }
         guard let started = unsure[pr] else { return false }
         return polls().answered <= started
     }
@@ -183,26 +193,46 @@ package final class ReviewWrites {
     // True when a check found the unsure Comment of the findings form on this head of the PR, so
     // nothing of the form may go again for it.
     package func commented(_ pr: PRKey, on head: String) -> Bool {
-        foundComments[pr] == head
+        guard let submission = files[pr].submission else { return false }
+        return submission.isConfirmed && submission.commit.hex == head
     }
 
-    // A Comment of the findings form on the head of the PR may have reached GitHub. A poll can't
-    // show it, so the PR waits until a check of your own reviews settles it (checkComments). It
-    // keeps the To review PR from the start of the send, or from the last good answer when no
-    // send of the PR started here.
-    package func commentMayHaveGone(_ pr: PRKey, head: String) {
-        let request = requests.removeValue(forKey: pr) ?? requested(pr)
-        unsureComments[pr] = UnsureComment(head: head, at: now(), request: request)
+    // A Comment of the findings form is about to go to GitHub as the account, on the commit. False
+    // when its record isn't on disk, and then nothing may go: a crash would forget it.
+    package func willSend(_ pr: PRKey, account: String, commit: CommitID) async -> Bool {
+        emptyReads[pr] = nil
+        let submission = Submission(.comment, account: account, commit: commit, at: now())
+        if await files.save(pr, { $0.submission = submission }) { return true }
+        settled(pr)
+        return false
+    }
+
+    // GitHub answered for the Comment of the PR, or it never went, so its record goes.
+    package func settled(_ pr: PRKey) {
+        emptyReads[pr] = nil
+        unsureRequests[pr] = nil
+        files.type(pr) { $0.submission = nil }
+    }
+
+    // The Comment that willSend recorded may have reached GitHub. A poll can't show it, so the PR
+    // waits until a check of your own reviews settles it (checkComments). It keeps the To review PR
+    // from the start of the send, or from the last good answer when no send of the PR started here.
+    package func commentMayHaveGone(_ pr: PRKey) {
+        unsureRequests[pr] = requests.removeValue(forKey: pr) ?? requested(pr)
+        files.type(pr) { $0.submission?.operations[0].state = .unsure }
     }
 
     // Check each unsure Comment against your own reviews on GitHub. The shell calls this after
     // each good poll, so the poll that a send asks for and a click on Refresh both check. A check
     // that still runs isn't started twice.
     package func checkComments() {
-        for (pr, comment) in unsureComments where checks[pr] == nil {
+        for pr in files.prs where checks[pr] == nil && !isRunning(pr) {
+            guard let comment = files[pr].submission, let sent = comment.unsettled?.sentAt else {
+                continue
+            }
             checks[pr] = Task { [weak self, ownReviews] in
-                let reviews = await ownReviews(pr)
-                self?.checked(pr, comment, reviews)
+                let reviews = await ownReviews(pr, comment.account)
+                self?.checked(pr, comment, sent: sent, reviews)
             }
         }
     }
@@ -212,20 +242,39 @@ package final class ReviewWrites {
 
     // A review of yours on that head from the time of the send on is the comment (or what GitHub
     // made of it): the row shows it with the usual You commented, and nothing goes again for that
-    // head. Its mark takes GitHub's time for it. A good read without one means it didn't go, so
-    // the wait ends. A failed read keeps the wait for the next poll.
-    private func checked(_ pr: PRKey, _ comment: UnsureComment, _ reviews: [ViewerOpinion]?) {
+    // head. Its mark takes GitHub's time for it. A second good read without one, settleTime after
+    // the first, means it didn't go, so the wait ends. A failed read keeps the wait for the next
+    // poll.
+    private func checked(
+        _ pr: PRKey, _ comment: Submission, sent: Date, _ reviews: [ViewerOpinion]?
+    ) {
         checks[pr] = nil
-        guard unsureComments[pr] == comment, let reviews else { return }
-        unsureComments[pr] = nil
+        guard files[pr].submission == comment, let reviews else { return }
         let slack = Double(FindingsPlan.savedSlack.components.seconds)
-        let since = comment.at.addingTimeInterval(-slack)
-        guard let review = FindingsPlan.savedReview(reviews, head: comment.head, since: since)
-        else { return }
+        let since = sent.addingTimeInterval(-slack)
+        guard
+            let review = FindingsPlan.savedReview(reviews, head: comment.commit.hex, since: since)
+        else {
+            notFound(pr, sent: sent)
+            return
+        }
+        emptyReads[pr] = nil
         reviewedHeads[pr] = review
-        foundComments[pr] = comment.head
-        if let request = comment.request { confirmedReview(request, review) }
+        files.type(pr) { $0.submission?.operations[0].state = .confirmed }
+        let request = unsureRequests.removeValue(forKey: pr) ?? requested(pr)
+        if let request { confirmedReview(request, review) }
         progressEnded()
+    }
+
+    // A good read didn't find the Comment. GitHub may only not list it yet.
+    private func notFound(_ pr: PRKey, sent: Date) {
+        let now = now()
+        guard now.timeIntervalSince(sent) >= Self.settleTime else { return }
+        guard let first = emptyReads[pr] else {
+            emptyReads[pr] = now
+            return
+        }
+        if now.timeIntervalSince(first) >= Self.settleTime { settled(pr) }
     }
 
     // A review write of the findings form of the PR may have gone: the PR waits for a good answer

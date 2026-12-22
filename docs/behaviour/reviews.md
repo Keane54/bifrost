@@ -732,6 +732,39 @@ that carried its change. A failed write, a write that the store had to skip (bec
 keep a copy of an unreadable file first) and an update after the store closed all count as not
 saved. A failed save is logged, and the next update tries again, even one that changes nothing.
 
+### What's saved of your review
+
+What you type in the Review panel is yours until you send it, so it's on disk too, in a file for
+each PR: `~/.bifrost/reviews/prs/<owner>/<repo>/<number>.json`, in lower case and with the mode
+0600. It isn't in `state.json`, because an older Bifrost drops a field of a PR it doesn't know. An
+older Bifrost never looks in this folder, so the files wait there for the next newer one. The store
+reads them when it opens and only writes them while it holds its lock, and Remove all clones leaves
+them alone.
+
+| Field | What it holds |
+| --- | --- |
+| `version`, `pr` | 1, and the PR as `Owner/Repo#12` |
+| `typed` | The text you haven't sent: the suggestion it was typed for, your summary, and your ticks (`ticked`) or the draft it was typed on (`draft`), with the text of each comment on GitHub (`was`) next to yours |
+| `earlier` | Texts you typed on a draft that has gone since, until you delete them |
+| `submission` | A Comment that may have reached GitHub, or that Bifrost found there: when you clicked, the account, the commit, and a list of `operations`, which holds one review for now, with its `state` |
+
+Your text is saved within a second of typing, and at once when Reviews closes or Bifrost quits. Each
+save is a whole new file that takes the old one's place, so a crash in the middle leaves the text
+from before. A save that fails is tried again by itself. Nothing in these files is ever sent by
+itself: it only fills the panel, and a click sends what the panel shows.
+
+A file that Bifrost can't make sense of is never written over. It moves aside as
+`12.json.unreadable-` and a few letters, the Reviews log says so, and the panel does too: "Bifrost
+couldn't read the text it had saved for this pull request, so it kept the file as *name*. If you
+sent a review from here, check GitHub before you send it again." A file that can't be read or moved,
+or one of a newer Bifrost, stays as it is. Nothing is saved for that PR then, so a Comment, which
+needs its record first, isn't sent either. A field this Bifrost doesn't know survives a save, in the
+submission and its operations too, and an operation of an unknown kind or state keeps the buttons of
+that PR off. A file with nothing left in it goes at the next start.
+
+`SavedReview` is the form of the file, `ReviewFiles` reads and writes them for the store, and
+`ReviewFilesTests` and `KeptReviewTextTests` cover them.
+
 ### One copy at a time
 
 Only one copy of Bifrost runs Reviews at a time, because two would post the same replies twice and
@@ -2912,8 +2945,9 @@ The Review panel is where you see what Claude found before anything of it reache
 two forms, one for each kind of result: the draft form, for a Comment or Request changes draft that
 Claude left on GitHub, and the findings form, for an approval, where Claude's findings stay in
 Bifrost until you choose what to post. The panel shows one form at a time, and its title has the
-PR after it, such as "Review Owner/Repo #7". Closing the panel drops whatever you'd done in it,
-and turning Watch GitHub off closes it. A review you send from either form gives the PR its place
+PR after it, such as "Review Owner/Repo #7". Closing the panel keeps what you typed and ticked, and
+the next open brings it back, also after a restart (see "What's saved of your review"). Turning
+Watch GitHub off closes the panel. A review you send from either form gives the PR its place
 in Reviewed as soon as GitHub confirms it, so it's there when the To review row goes (see "The
 watcher").
 
@@ -2922,11 +2956,16 @@ watcher").
 When Claude leaves a Comment or Request changes draft, the row offers a button with that name. It
 opens the draft form, where you check Claude's draft review, edit it, and then send it, throw it
 away or approve instead. Approve on a row with Claude's old Approve draft opens the same form on
-that draft (see "Approve"). The form reads the draft from GitHub when it opens and starts with no
-edits. While it's open for a PR, clicking that PR's button again just brings the panel forward, so
-your edits stay, and an action that's running carries on and shows its result. The click only
-reads the draft again when there's nothing to keep: the first read failed, or Claude has left a
-newer draft since.
+that draft (see "Approve"). The form reads the draft from GitHub when it opens, with the edits you
+left on that draft the last time. The "Send as" switch isn't kept and starts again. While it's open
+for a PR, clicking that PR's button again just brings the panel forward, so your edits stay, and an
+action that's running carries on and shows its result. The click only reads the draft again when the
+first read failed, or when Claude has left a newer draft since.
+
+Your edits belong to the draft you typed them on, and Bifrost compares them with that one, never
+with what it read last. When Claude has left another draft since, or the row no longer offers one,
+your text doesn't go into the new form. It shows above it instead, under "Earlier text", where you
+can copy it, until you click Delete earlier text.
 
 At the top, the form shows Claude's suggestion and reason ("Claude suggests: Request changes - two
 small bugs."), with Claude's private note under it when the result has one (see "The findings
@@ -2946,18 +2985,21 @@ each does:
 - **Send review** writes your changes to the draft (the summary, each changed comment, each removed
   comment), then submits it with the event of the switch. Request changes needs a summary, a send
   needs a summary or at least one comment, and an empty comment isn't allowed.
-- **Discard draft** deletes Claude's draft review.
+- **Discard draft** deletes Claude's draft review, and your edits with it.
 - **Approve instead** deletes the draft, then approves the commit with no text, as Approve does. It
   needs the same pass of CI, and stops before the delete without one or if you've already approved
   that commit. CI can start again between the delete and the approval, and then it says "The draft
   is deleted, but the approval didn't go through." with the reason, and the row still offers Approve
-  for when CI has passed. If you click Approve on the row in the meantime, it waits for that
-  approval and tells you how it went.
+  for when CI has passed. Your edits of the draft aren't in the approval, so they stay under
+  "Earlier text". If you click Approve on the row in the meantime, it waits for that approval and
+  tells you how it went.
 
 Before any write, Bifrost reads the PR and the draft again and stops if anything changed: `gh` is
 signed in to another account, the PR closed, the draft isn't Claude's pending review any more, or
-the draft changed on GitHub after the panel opened ("The draft changed on GitHub after you opened
-it, so Bifrost sent nothing. Close this panel and open it again."). So it never writes over
+the draft changed on GitHub after you first typed on it ("The draft changed on GitHub after you
+opened it, so Bifrost sent nothing. Load the new draft to go on. What you typed stays here to
+copy."). **Load new draft** next to that line reads the draft again and puts your text under
+"Earlier text". So it never writes over
 something you did on GitHub, and a delete never takes a comment the panel didn't show you. If the PR
 has new commits since the review, the panel says so and only Discard draft works. Just before each
 change to the summary or a comment, Bifrost also checks that the review is still pending and yours,
@@ -3054,6 +3096,7 @@ sent, the reason shows in the panel's error line, and your ticks and summary sta
 | It's your own PR | "You can't review your own pull request, so the review wasn't sent." |
 | New commits since the review | "This pull request has changed since Claude reviewed it, so you'll need a new review before sending." |
 | You have a draft review of your own | "You have a draft review on this pull request. Submit or delete it on GitHub first, then try again." |
+| Bifrost can't save a record of a Comment first | "Bifrost couldn't save a record of this review, so it wasn't sent. Check that your Mac has free space, then try again." |
 | The review is over GitHub's limit | "This review is too long for GitHub, so untick some findings or shorten the summary." |
 | The write didn't match Claude's findings | "This review didn't match Claude's findings, so Bifrost stopped it and nothing was posted." |
 | The read of the PR failed | "Bifrost couldn't load this pull request from GitHub, so the review wasn't sent." and gh's reason |
@@ -3089,16 +3132,23 @@ You requested changes or You approved and the panel locks. A poll never lists a 
 an unsure Comment waits for a check instead. After each good poll (the one Bifrost asks for straight
 away, and each Refresh), Bifrost reads your own latest reviews on that PR. A review of yours on that
 commit from about the time of the send on counts as the comment: the row says You commented, the
-panel locks, and nothing can go again for that commit. A good read without one means GitHub didn't
-save it, so the wait ends and the buttons come back. If the read fails, the wait stays and the next
-poll tries again.
+panel locks, and nothing can go again for that commit. GitHub can be slow to list a new review, so
+one read without it doesn't prove that it's not there. Only a second good read without it, at least
+30 seconds after the first, which itself comes at least 30 seconds after the send, ends the wait and
+brings the buttons back. If a read fails, the wait stays and the next poll tries again.
+
+The record of a Comment is on disk before the Comment goes, so none of this depends on Bifrost still
+running. If it quits or crashes in the middle, the buttons are off at the next start too, and the
+same check settles it, for the account that sent it. Bifrost never sends it again by itself.
 
 While the panel shows the findings of a PR, Approve on its row or See Claude's review just brings
-the panel forward, with your ticks, your summary, the Nits row and any running action and its
-result as they were. A close drops them, and the next open starts again with the bugs and minor
-findings ticked and the nits closed. When the row no longer offers those findings (a new review
-round started, Claude left a newer result, or the row changed), the form keeps showing them but
-locks with "You can't send this review right now, its row in the Reviews panel shows why.", and
+the panel forward, with your ticks, your summary, the Nits row and any running action and its result
+as they were. A close keeps your ticks and your summary for the next open, and only closes the nits.
+The ticks come back only for the same suggestion, as a later one has findings of its own: then the
+bugs and minor findings are ticked again, and just your summary comes back, with "You typed this
+summary for an earlier suggestion." under it. When the row no longer offers those findings (a new
+review round started, Claude left a newer result, or the row changed), the form keeps showing them
+but locks with "You can't send this review right now, its row in the Reviews panel shows why.", and
 opening it again shows Claude's newer findings.
 
 `DraftFlow` runs the draft form, and `DraftEdits` holds its checks, the plan of a send and the
