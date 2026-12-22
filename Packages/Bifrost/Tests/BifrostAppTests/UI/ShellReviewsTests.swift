@@ -797,8 +797,8 @@ struct ShellReviewsTests {
     }
 
     // The close of the quit ends only when the last save of the store is on the disk and the lock
-    // is free: a consent that saves just before the quit is not lost. A stop after it does
-    // nothing more.
+    // is free: a consent that saves just before the quit is not lost, and nor is what you typed in
+    // the last second. A stop after it does nothing more.
     @Test func theCloseOfTheQuitEndsAfterTheLastSave() async throws {
         let writes = ArmedGate()
         let h = try await Harness(steps: writes.steps)
@@ -806,6 +806,8 @@ struct ShellReviewsTests {
         writes.arm()
         #expect(await h.section.change(.autoFix, to: true))
         #expect(await writes.gate.waitUntilHolding())
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        try #require(h.parts.store).files.type(pr) { $0.draft.summary = "Two points." }
         let quit = h.parts.closeForQuit()
         // The save waits at the gate, so the store keeps its lock.
         await #expect(throws: ReviewsStoreError.otherCopy) {
@@ -818,8 +820,44 @@ struct ShellReviewsTests {
         #expect((saved as? [String: Any])?["autoFixConsent"] as? Bool == true)
         let again = try await ReviewsStore.open(layout: h.layout, log: Recorder<StoreEvent>())
         #expect(again.state.autoFixConsent == true)
+        #expect(again.files[pr].draft.summary == "Two points.")
         await again.close().value
         h.parts.stop()
+        await h.end()
+    }
+
+    // A quit gives up after a while (QuitWait), and work that's still ending can take all of it. So
+    // what you typed is on the disk before that ends. The work here reads a PR that left the list.
+    @Test func aQuitSavesWhatYouTypedBeforeItWaitsForTheRounds() async throws {
+        let head = String(repeating: "a", count: 40)
+        let state = """
+            {"version": 1, "prs": {"owner-a/repo-a#55": {"ci": {
+            "chain": ["\(head)"], "fixes": 0, "retries": 0, "handled": [],
+            "question": {"text": "CI still fails. What next?", "head": "\(head)",
+            "jobs": ["test"], "at": 1794300000000, "byClaude": true}}}}}
+            """
+        let h = try await Harness([], state: state, sessions: true)
+        let release = TestSignal()
+        h.github.onRead = { name in
+            if name != "poll" { await release.wait(for: "end of the read") }
+        }
+        try await h.watch()
+        try #require(await waitUntil { h.github.calls.count > 1 })
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        try #require(h.parts.store).files.type(pr) { $0.draft.summary = "Two points." }
+        let file = h.layout.reviewFile(pr)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let quit = h.parts.closeForQuit()
+        #expect(
+            await waitUntil {
+                (try? String(contentsOf: file, encoding: .utf8))?.contains("Two points.") == true
+            })
+        // The read hasn't ended, so the store is still open.
+        await #expect(throws: ReviewsStoreError.otherCopy) {
+            try await ReviewsStore.open(layout: h.layout, log: Recorder<StoreEvent>())
+        }
+        release.send()
+        await quit.value
         await h.end()
     }
 
