@@ -43,7 +43,8 @@ package enum LoadRefusal: Error, Sendable, Equatable {
     case later(LaterFiles)
     // A Load, a Reload or a start found a dev module's folder part way through a publication, or
     // with a publication record this Bifrost can't use, so there's no whole build to take from it.
-    // The watch after a change never shows it, as a build that's still running puts it right.
+    // The watch after a change never shows a publication part way, as the build that's still
+    // writing it puts it right, but it does show a record Bifrost can't use, as nothing will.
     case publication(PublicationState)
 
     // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07, and
@@ -71,10 +72,20 @@ package enum LoadRefusal: Error, Sendable, Equatable {
         case .sampleData(let refusal): refusal.text
         case .needsNewerBifrost(let incompatibility): incompatibility.text
         case .later(let files): files.manifest.first.text
-        // Until the user approves words of its own, it says what an unreadable folder does,
-        // which it is as far as a whole build goes.
+        case .publication(.unsupported): "This build needs a newer Bifrost."
+        case .publication(.malformed):
+            "Bifrost can't read this build's record. Build the module again."
+        // One part way says what an unreadable folder does, which it is as far as a whole build
+        // goes.
         case .publication: LoadRefusal.unreadable.text
         case .cancelled: ""
         }
+    }
+
+    // The text on the module's row, which for a build only a newer Bifrost can read also says
+    // what's running in its place, while something is.
+    func rowText(running: Bool) -> String {
+        guard case .publication(.unsupported) = self, running else { return text }
+        return "This build needs a newer Bifrost, so the last one is still running."
     }
 }

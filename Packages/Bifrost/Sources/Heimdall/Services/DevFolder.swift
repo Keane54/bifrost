@@ -397,7 +397,11 @@ package enum DevFolder {
             guard look.state == .complete, let kept else { return .refused(refusal) }
             return run(kept, nil, refusal)
         case nil:
-            return kept.map { run($0, nil, nil) } ?? .refused(.publication(look.state))
+            // A publication part way puts itself right, so it leaves nothing on the row, and a
+            // record Bifrost can't use stays there while the kept build runs.
+            let refusal = LoadRefusal.publication(look.state)
+            return kept.map { run($0, nil, look.state == .incomplete ? nil : refusal) }
+                ?? .refused(refusal)
         }
     }
 

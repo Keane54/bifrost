@@ -237,6 +237,14 @@ package final class ModuleHub {
         problems[id]
     }
 
+    // The same as the module's row says it, which depends on whether a build is still running.
+    package func problemText(of id: String) -> String? {
+        let session = sessions[id]
+        // The run isn't observed, but its notice is, and that changes as a run ends.
+        _ = session?.notice
+        return problems[id]?.rowText(running: session?.run != nil)
+    }
+
     // Looks for each listed dev module's folder off the main actor, so a row says its folder has
     // gone without a start trying, and stops saying it once the folder's back. The hub runs it
     // when the list opens and when Developer mode comes on, and Settings runs it when Modules
@@ -355,14 +363,15 @@ package final class ModuleHub {
         case reloaded
         // The folder holds the build the module runs, so nothing restarted.
         case unchanged
-        // The folder holds no whole build yet, which only the watch's reload waits for.
+        // The folder's publication is part way, which only the watch's reload waits for.
         case waiting
         case refused(LoadRefusal)
     }
 
     // The Reload, for a press of Reload or for the watch (watched). The watch waits quietly while
-    // the folder holds no whole build, with nothing on the row and the module running on, as the
-    // build that's still running puts it right, and the log says so (notePublication). The watch
+    // a publication is part way, with nothing on the row and the module running on, as the build
+    // that's still running puts it right, and the log says so (notePublication). A publication
+    // record Bifrost can't use goes on the row, and the module runs on as well. The watch
     // also leaves a module alone when the folder holds the build it already runs, so a build that
     // changes nothing it uses restarts nothing, while a press of Reload always starts it afresh,
     // as that's what it's pressed for.
@@ -390,7 +399,7 @@ package final class ModuleHub {
         case .success(let snapshot):
             notePublication(id, snapshot.state)
             guard let read = snapshot.build else {
-                if watched { return .waiting }
+                if watched, snapshot.state == .incomplete { return .waiting }
                 refused(id, .publication(snapshot.state))
                 return .refused(.publication(snapshot.state))
             }

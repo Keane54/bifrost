@@ -444,7 +444,7 @@ extension Shell {
             return InstalledModuleRow(
                 id: module.id, name: module.manifest.name, version: current,
                 source: source(module.source, home: home), tier: module.manifest.tier.badge,
-                problem: hub.problem(of: module.id)?.text,
+                problem: hub.problemText(of: module.id),
                 update: installed.updates[module.id].flatMap { updateRow($0, current: current) },
                 goBack: module.olderVersion?.version.text,
                 permissions: permissionRows(entry, core: core), jobs: jobsRow(entry, core: core))

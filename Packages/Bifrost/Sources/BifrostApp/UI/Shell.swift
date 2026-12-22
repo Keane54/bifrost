@@ -1317,7 +1317,7 @@ public final class Shell {
                         id: id, name: module.manifest.name,
                         folder: ModulesRows.shortFolder(
                             withoutHiddenCharacters(module.folder), home: home),
-                        problem: modules.problem(of: id)?.text, tier: module.manifest.tier.badge,
+                        problem: modules.problemText(of: id), tier: module.manifest.tier.badge,
                         permissions: Self.permissionRows(module, core: core),
                         jobs: Self.jobsRow(module, core: core), sampleData: module.sampleData)
                 }

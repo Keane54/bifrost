@@ -34,15 +34,18 @@ package enum PublicationState: Error, Sendable, Equatable {
 
 // bifrost-publication.json: the SHA-256 of each file of one build, nil for a sample file the build
 // hasn't got. Format 1 is {"format":1,"files":{"module.js":"<sha256>",
-// "bifrost-module.json":"<sha256>","sample-data.json":"<sha256>" or null}}, with nothing else in
-// it.
+// "bifrost-module.json":"<sha256>","sample-data.json":"<sha256>" or null}}. A later SDK may add
+// a key to either object within format 1, which this ignores, and it only raises the format when
+// an older Bifrost mustn't trust the files.
 package struct PublicationRecord: Sendable, Equatable {
     package static let fileName = "bifrost-publication.json"
     // The writer's in-progress marker.
     package static let markerName = ".bifrost-publishing"
     package static let format = 1
-    // A record is a few hundred bytes, so this only stops a huge file being read in.
-    package static let maxBytes = 4096
+    // A record is a few hundred bytes today. These leave a later SDK room to add to it, and stop a
+    // huge or a deep file being read in.
+    package static let maxBytes = 16_384
+    package static let nesting = 8
 
     package let codeSha256: String
     package let manifestSha256: String
@@ -55,20 +58,17 @@ package struct PublicationRecord: Sendable, Equatable {
     }
 
     // Reads a record, or says why it can't be used: unsupported for a whole-number format other
-    // than 1, whatever else the file holds, and malformed for anything else that isn't exactly the
-    // record's shape.
+    // than 1, whatever else the file holds, and malformed for one without a hash for each of the
+    // two files, and for the sample data or null.
     package static func parse(_ data: Data) -> Result<PublicationRecord, PublicationState> {
-        guard data.count <= maxBytes, JSONNesting.isWithin(data, depth: 4),
+        guard data.count <= maxBytes, JSONNesting.isWithin(data, depth: nesting),
             let value = try? JSONDecoder().decode(WireValue.self, from: data),
             case .object(let fields) = value, case .number(let number)? = fields["format"],
             let format = Int(exactly: number)
         else { return .failure(.malformed) }
         guard format == Self.format else { return .failure(.unsupported(format)) }
-        let names: Set<String> = [
-            ModuleFolder.codeName, ModuleFolder.manifestName, SampleData.fileName,
-        ]
-        guard Set(fields.keys) == ["format", "files"], case .object(let files)? = fields["files"],
-            Set(files.keys) == names, let code = hash(files[ModuleFolder.codeName]),
+        guard case .object(let files)? = fields["files"],
+            let code = hash(files[ModuleFolder.codeName]),
             let manifest = hash(files[ModuleFolder.manifestName])
         else { return .failure(.malformed) }
         let sample: String?
