@@ -19,6 +19,12 @@ import Testing
 // front, and the tests read it through its accessibility elements, which SwiftUI only builds while
 // accessibility is on in the environment.
 
+// Every row's label in the section's order, as they show with no search and as the search reads
+// them.
+private let everyRow = [
+    "Slack", "Installed modules", "Daily jobs for all modules", "Developer mode",
+]
+
 // A change the section asked the module system for: the module's id and the value it set.
 private struct Change<Value: Equatable>: Equatable {
     let module: String
@@ -49,6 +55,12 @@ private final class FakeModules {
     var switched: [Switched] = []
     var models: [Change<ModelChoice>] = []
     var caps: [Change<Int>] = []
+    // How many jobs every module has started today and the cap on them, and each cap for all
+    // modules the section set.
+    var jobsInAll = (used: 0, cap: 200)
+    var capsInAll: [Int?] = []
+    var capInAllUnsaved = false
+    var canSave = true
     var installed: [InstalledModuleRow] = []
     // How the next Install from folder… and Install from GitHub… end.
     var folderAnswer = ModuleLoad.loaded
@@ -82,6 +94,8 @@ private final class FakeModules {
             setPermission: { self.switched.append(Switched(module: $0, permission: $1, on: $2)) },
             setModel: { self.models.append(Change(module: $0, value: $1)) },
             setDailyCap: { self.caps.append(Change(module: $0, value: $1)) },
+            setDailyCapInAll: { self.capsInAll.append($0) }, jobsInAll: { self.jobsInAll },
+            capInAllUnsaved: { self.capInAllUnsaved }, canSave: { self.canSave },
             installed: { self.installed },
             installFromFolder: {
                 self.folderInstalls += 1
@@ -296,7 +310,7 @@ struct ModulesSectionTests {
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
         #expect(section.moduleRows.isEmpty)
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.developerModeHint) }
@@ -320,7 +334,7 @@ struct ModulesSectionTests {
         p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.emptyList) }
@@ -412,9 +426,7 @@ struct ModulesSectionTests {
         #expect(p.model.content == .noMatch("No settings match \"developer\"."))
         let fake = FakeModules()
         p.model.links = SettingsLinks(modules: fake.links)
-        #expect(
-            p.model.index.first { $0.id == .modules }?.rows.map(\.id)
-                == ["Slack", "Installed modules", "Developer mode"])
+        #expect(p.model.index.first { $0.id == .modules }?.rows.map(\.id) == everyRow)
         let hit = SearchHit(id: .modules, title: "Modules", whole: false, rows: ["Developer mode"])
         #expect(p.model.hits?.first { $0.id == .modules } == hit)
         #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
@@ -522,6 +534,13 @@ struct ModulesSectionTests {
         #expect(ModulesRows.channels([]) == "No channels chosen yet.")
         #expect(ModulesRows.channels(["general", "team-chat"]) == "Channels: #general, #team-chat")
         #expect(ModulesRows.chooseChannels == "Choose channels\u{2026}")
+        #expect(
+            ModulesRows.channelsWaiting
+                == "The channels you chose come back when you reconnect to their workspace.")
+        #expect(
+            ModulesRows.channelsElsewhere
+                == "No channels chosen in this workspace yet. The ones you chose in another "
+                + "workspace come back when you reconnect to it.")
         let p = try await SettingsParts()
         let fake = FakeModules()
         let slack = ModulePermissionRow(
@@ -689,6 +708,98 @@ struct ModulesSectionTests {
         await shown.wait { shown.field(ModulesRows.dailyCapLabel)?.stringValue == "80" }
     }
 
+    // The daily cap for all modules shows under the installed modules whether Developer mode is
+    // on or off, with how many jobs every module has started today under it, and follows the
+    // module system as both change. Its field sets a whole number from 1 to 1000 when its edit
+    // ends, ignores anything else or the cap it already has, then shows the saved cap again. The
+    // search finds it by its label, and a search for another row's label leaves it out.
+    @Test func theSettingsRowShowsUsedOfCap() async throws {
+        #expect(ModulesRows.jobsInAll(used: 3, cap: 200) == "3 of 200 used today")
+        // A count past the cap, from a heimdall.json Heimdall couldn't read or a cap lowered after
+        // jobs ran, shows as the cap reached rather than a number bigger than the cap.
+        #expect(ModulesRows.jobsInAll(used: 1_000_000, cap: 200) == "200 of 200 used today")
+        #expect(ModulesRows.jobsInAll(used: 150, cap: 100) == "100 of 100 used today")
+        #expect(ModulesRows.dailyCapsInAll == 1...1000)
+        #expect(ModulesSection.dailyCapInAll(" 12 ") == 12)
+        #expect(ModulesSection.dailyCapInAll("1000") == 1000)
+        for text in ["0", "1001", "-1", "2.5", "ten", ""] {
+            #expect(ModulesSection.dailyCapInAll(text) == nil, "\(text)")
+        }
+
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.jobsInAll = (used: 3, cap: 200)
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let section = ModulesSection(model: p.model)
+        #expect(section.jobsInAll == (used: 3, cap: 200))
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows("3 of 200 used today") }
+        #expect(shown.shows(ModulesRow.jobsInAll.rawValue))
+        let field = try #require(shown.field(ModulesRow.jobsInAll.rawValue))
+        #expect(field.stringValue == "200")
+        for text in ["0", "1001", "-3", "2.5", "ten", "", "200"] {
+            shown.type(text, into: field)
+        }
+        #expect(fake.capsInAll.isEmpty)
+        await shown.wait { field.stringValue == "200" }
+        for text in ["300", " 7 ", "1", "1000"] {
+            shown.type(text, into: field)
+        }
+        #expect(fake.capsInAll == [300, 7, 1, 1000])
+        fake.jobsInAll = (used: 4, cap: 300)
+        await shown.wait { shown.shows("4 of 300 used today") }
+        await shown.wait { field.stringValue == "300" }
+        #expect(!shown.shows("3 of 200 used today"))
+
+        try await p.store.edit { $0.developerMode = true }
+        await shown.wait { shown.shows(ModulesRows.loadButton) }
+        #expect(shown.shows("4 of 300 used today"))
+        #expect(await shownLabels(section) == everyRow)
+        p.model.query = "developer"
+        await shown.wait { !shown.shows(ModulesRow.jobsInAll.rawValue) }
+        #expect(!shown.shows("4 of 300 used today"))
+        p.model.query = "modules"
+        await shown.wait { shown.shows("4 of 300 used today") }
+        p.model.query = "daily jobs"
+        let hit = SearchHit(
+            id: .modules, title: "Modules", whole: false, rows: ["Daily jobs for all modules"])
+        #expect(p.model.hits?.first { $0.id == .modules } == hit)
+        await shown.wait { !shown.shows(ModulesRows.loadButton) }
+        #expect(shown.shows("4 of 300 used today"))
+        #expect(await shownLabels(section) == ["Daily jobs for all modules"])
+    }
+
+    // While the cap for all modules can't be saved, its row says so under the count, in the words
+    // a module's own row uses, and stops once it has saved. When nothing can be saved for as long
+    // as Bifrost runs, it doesn't say that Bifrost is still trying.
+    @Test func theCapForAllModulesSaysWhenItIsntSaved() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.jobsInAll = (used: 3, cap: 20)
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        let warning = "Bifrost couldn't save this change, so it may be undone after a restart. "
+            + "Bifrost is still trying."
+        await shown.wait { shown.shows("3 of 20 used today") }
+        #expect(!shown.shows(warning))
+        fake.capInAllUnsaved = true
+        await shown.wait { shown.shows(warning) }
+        #expect(shown.shows("3 of 20 used today"))
+        fake.capInAllUnsaved = false
+        await shown.wait { !shown.shows(warning) }
+        #expect(shown.shows("3 of 20 used today"))
+        fake.capInAllUnsaved = true
+        fake.canSave = false
+        let section = ModulesSection(model: p.model)
+        #expect(
+            section.capInAllWarning
+                == "Bifrost couldn't save this change, so it may be undone after a restart.")
+    }
+
     // A build with no host it can run shows why in place of the later text: a Bifrost Dev build
     // made without the host says how to build it, and a Release app missing its bundled one says
     // to download Bifrost again. The search still doesn't look at the section, and links that
@@ -807,7 +918,7 @@ struct ModulesSectionTests {
         p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.installedEmpty) }
@@ -826,7 +937,7 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("Notes") && shown.shows(ModulesRows.emptyList))
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
     }
 
     // A build with no module host keeps the later text alone: no installed modules, no buttons,
@@ -891,6 +1002,63 @@ struct ModulesSectionTests {
         for button in opens + removes { #expect(button.press()) }
         await shown.wait { fake.opened.count == 2 && fake.removed.count == 2 }
         #expect(Set(fake.opened) == ["notes", "tasks"] && Set(fake.removed) == ["notes", "tasks"])
+    }
+
+    // An entry this Bifrost can't use shows what it can be named by and why, in either list, with
+    // only Remove to press.
+    @Test func aHeldRowOnlyHasRemove() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.installed = [
+            InstalledModuleRow(
+                id: "notes", name: "Notes", version: "3.0.0", source: "", tier: "",
+                problem: ModulesRows.held, held: true),
+            InstalledModuleRow(
+                id: "maps", name: "maps", version: "", source: "", tier: "",
+                problem: ModulesRows.held, held: true),
+        ]
+        fake.rows = [
+            DevModuleRow(
+                id: "ideas", name: "Ideas", folder: "~/code/ideas", problem: ModulesRows.held,
+                tier: "", held: true)
+        ]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        try await p.store.edit { $0.developerMode = true }
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.count("Remove") == 3 }
+        #expect(shown.shows("Notes") && shown.shows("3.0.0") && shown.shows("~/code/ideas"))
+        #expect(shown.count(ModulesRows.held) == 3)
+        for text in ["Open", "Reload", "Standard", "Notes"] {
+            #expect(shown.button(text) == nil, "\(text)")
+        }
+        for button in shown.elements where button.role == .button && button.label == "Remove" {
+            #expect(button.press())
+        }
+        await shown.wait { fake.removed.count == 3 }
+        #expect(Set(fake.removed) == ["notes", "maps", "ideas"])
+    }
+
+    // A permission the module works without says so beside its name, and no other does.
+    @Test func anOptionalPermissionSaysSo() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var optional = notifyPermission
+        optional.optional = true
+        fake.installed = [
+            InstalledModuleRow(
+                id: "notes", name: "Notes", version: "1.2.0", source: "owner-a/notes-module",
+                permissions: [optional, sessionsPermission])
+        ]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.button("Notes") != nil }
+        #expect(shown.button("Notes")?.press() == true)
+        await shown.wait { shown.shows(sessionsPermission.title) }
+        #expect(shown.count("Optional") == 1)
     }
 
     // A newer version on offer shows Update to… with its version, which runs the update. The

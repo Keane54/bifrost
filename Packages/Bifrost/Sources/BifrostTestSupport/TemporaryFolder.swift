@@ -1,13 +1,16 @@
 import Dispatch
 import Foundation
+import Testing
 
 // A new empty folder for one test, with mode 0700. The test removes it with remove(), for
 // example in a defer: the path is free at once, and the content goes in the background. Outside
 // the test sandbox, the init records an issue and throws (TestSandbox), so no test writes a
 // real file outside the sandbox.
 //
-// The default folder is in the temp folder of the user. A short folder is /tmp/bk-<8 hex
-// characters>: a socket path in it stays below the limit of 103 bytes.
+// The default folder goes in TMPDIR whenever that's an absolute path to a folder, so a run can be
+// given a temp folder of its own, wherever it is, and in the user's temp folder otherwise, as
+// Foundation's temporaryDirectory always gives that one whatever TMPDIR says. A short folder is
+// /tmp/bk-<8 hex characters>: a socket path in it stays below the limit of 103 bytes.
 package struct TemporaryFolder: Sendable {
     package struct Failure: Error {
         package var code: Int32
@@ -16,9 +19,12 @@ package struct TemporaryFolder: Sendable {
     package let path: String
 
     package init(short: Bool = false) throws {
+        try self.init(in: short ? "/tmp" : Self.parent, short: short)
+    }
+
+    // A new folder in parent, which the tests of where a folder goes give themselves.
+    package init(in parent: String, short: Bool = false) throws {
         try TestSandbox.require()
-        let parent =
-            short ? "/tmp" : FileManager.default.temporaryDirectory.path(percentEncoded: false)
         let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
         while true {
             let name =
@@ -32,6 +38,32 @@ package struct TemporaryFolder: Sendable {
             let code = errno
             if code != EEXIST { throw Failure(code: code) }
         }
+    }
+
+    // Where a folder that isn't short goes: TMPDIR, and the user's temp folder otherwise.
+    // SharedScript puts its one copy here too, as a hard link to it has to be on the same disk as
+    // the test's folder.
+    package static var parent: String {
+        parent(for: ProcessInfo.processInfo.environment["TMPDIR"])
+    }
+
+    // Where a folder that isn't short goes for a TMPDIR of given, nil for none: given itself when
+    // it's an absolute path to a folder, and the user's temp folder otherwise. It's spelt as
+    // Bifrost standardises a path, /tmp/... for /private/tmp/..., which is the same folder, as
+    // tests compare a path Bifrost has standardised with the folder's own. TMPDIR can have no
+    // link in it at all, so a test that needs its folder reached through a link, as the user's
+    // temp folder is (/var/folders/... behind /private/var), makes the link itself.
+    package static func parent(for given: String?) -> String {
+        if let given, given.hasPrefix("/") {
+            let standard = (given as NSString).standardizingPath
+            var isFolder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: standard, isDirectory: &isFolder),
+                isFolder.boolValue
+            {
+                return standard
+            }
+        }
+        return FileManager.default.temporaryDirectory.path(percentEncoded: false)
     }
 
     // The file URL of the folder.
@@ -63,6 +95,21 @@ package struct TemporaryFolder: Sendable {
             return
         }
         Self.removals.async { Self.removeContent(gone) }
+    }
+
+    // Removes the folder as remove() does, but only once the test's body has ended and wait has
+    // too, for a folder whose stores may still be saving into it, such as a rig's. A save that
+    // lands after the rename makes the folder's whole path again, which nothing would remove, so
+    // the rig waits for its stores' last saves as a quit does. It needs the waitsForCleanup trait
+    // on the test's suite (TestCleanup).
+    package func remove(
+        sourceLocation: SourceLocation = #_sourceLocation,
+        after wait: @escaping @Sendable () async -> Void
+    ) {
+        TestCleanup.afterTest(sourceLocation: sourceLocation) {
+            await wait()
+            remove()
+        }
     }
 
     // The queue of the removals of the renamed folders.

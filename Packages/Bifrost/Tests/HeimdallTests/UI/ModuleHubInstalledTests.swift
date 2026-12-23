@@ -78,7 +78,7 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("Module hub, installed modules", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub, installed modules", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubInstalledTests {
     init() throws { try TestSandbox.require() }
 
@@ -96,6 +96,83 @@ struct ModuleHubInstalledTests {
         #expect(rig.hub.notice(of: "demo") == nil)
         let session = try #require(rig.hub.sessions["demo"])
         #expect(session.runtime != nil)
+    }
+
+    // A module a later Bifrost installed, whose requires this build can't meet, keeps its record
+    // once Bifrost goes back to this one, but its start is refused before any host spawns, with
+    // the reason in its panel and on its row and what it needs in the Event log. The next
+    // launch of a Bifrost that has what it needs runs it again.
+    @Test func aStartThisBuildCantRunSpawnsNothing() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid, installs: true, inventory: laterInventory)
+        defer { rig.remove() }
+        let later = try prepared(requires: laterRequires, inventory: laterInventory)
+        #expect(try await rig.install(later) == nil)
+        rig.hub.stopAll()
+
+        let older = rig.anotherHub(installs: true, inventory: .current)
+        defer { older.stopAll() }
+        await older.waitForOpen()
+        #expect(older.modules.map(\.id) == ["demo"])
+        older.panelOpened(demoPanel)
+        let notice = older.notice(of: "demo")
+        guard case .needsNewerBifrost(let incompatibility)? = notice else {
+            Issue.record("Not refused for its requires: \(String(describing: notice))")
+            return
+        }
+        #expect(notice?.text == "Incompatible with this version of Bifrost.")
+        #expect(notice?.action == nil)
+        #expect(older.problem(of: "demo") == .needsNewerBifrost(incompatibility))
+        #expect(rig.log.values.last == "demo 1.2.0 incompatible. \(needsLaterSlack)")
+        #expect(older.sessions["demo"]?.runtime == nil && !rig.fake.started)
+        older.stopAll()
+
+        let updated = rig.anotherHub(installs: true, inventory: laterInventory)
+        defer { updated.stopAll() }
+        await updated.waitForOpen()
+        updated.panelOpened(demoPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(updated.notice(of: "demo") == nil)
+    }
+
+    // M3: the start holds the module's requires to the inventory before it reads module.js, so a
+    // start this build can't run never reads the code at all, rather than reading it and then
+    // stopping short of the spawn. A Bifrost that can run the module reads it once to start it.
+    @Test func aStartThisBuildCantRunNeverReadsItsCode() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid, installs: true, inventory: laterInventory)
+        defer { rig.remove() }
+        let later = try prepared(requires: laterRequires, inventory: laterInventory)
+        #expect(try await rig.install(later) == nil)
+        rig.hub.stopAll()
+
+        let older = rig.anotherHub(installs: true, inventory: .current)
+        defer { older.stopAll() }
+        let olderReads = Recorder<String>()
+        older.codeRead = { entry, limits in
+            olderReads.record(entry.id)
+            return await ModuleFolder.code(of: entry, limits: limits)
+        }
+        await older.waitForOpen()
+        older.panelOpened(demoPanel)
+        #expect(await waitUntil { older.notice(of: "demo") != nil })
+        let notice = older.notice(of: "demo")
+        guard case .needsNewerBifrost? = notice else {
+            Issue.record("Not refused for its requires: \(String(describing: notice))")
+            return
+        }
+        #expect(olderReads.values.isEmpty && !rig.fake.started)
+        older.stopAll()
+
+        let updated = rig.anotherHub(installs: true, inventory: laterInventory)
+        defer { updated.stopAll() }
+        let updatedReads = Recorder<String>()
+        updated.codeRead = { entry, limits in
+            updatedReads.record(entry.id)
+            return await ModuleFolder.code(of: entry, limits: limits)
+        }
+        await updated.waitForOpen()
+        updated.panelOpened(demoPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(updatedReads.values == ["demo"])
     }
 
     // Developer mode going off ends only the dev module's run and closes only its panel. The
@@ -215,7 +292,7 @@ struct ModuleHubInstalledTests {
         #expect(hub.notice(of: "demo") == nil)
         #expect(hub.entry("demo")?.manifest.version.text == "1.1.0")
         // The second host got the new version's code.
-        let codeLines = try rig.fake.received().filter { $0.hasPrefix(#"{"locale":"#) }
+        let codeLines = try rig.fake.received().filter(FakeModuleHost.isCodeLine)
         #expect(codeLines.count == 2)
         #expect(codeLines.last?.contains("1.1.0") == true)
     }
@@ -441,5 +518,55 @@ struct ModuleHubInstalledTests {
         #expect(await ended(install) == nil)
         #expect(hub.modules.map(\.id) == ["demo", "plans", "ideas"])
         #expect(core.record("plans").grants.allowed == [.notify])
+    }
+
+    // While installed.json can't be saved, here as a later version's, the hub can't tell which
+    // ids it holds. So a Load is refused before anything's forgotten, and so is a Reload whose
+    // folder now holds another id, and the installed module keeps its answers and what it stored
+    // for when its Bifrost is back. A Reload of the module that's listed goes on as before.
+    @Test func aLoadIsRefusedWhileTheInstalledListCantBeRead() async throws {
+        let rig = try HubRig(installs: true)
+        defer { rig.remove() }
+        #expect(try await rig.install(prepared(asks: [.notify])) == nil)
+        let router = try rig.core.router(
+            for: try #require(rig.hub.entry("demo")), isOn: { true })
+        let set = await router.answer(
+            name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
+        #expect(set == .value(.null))
+        let ideas = try rig.moduleFolder("ideas", code: "b()")
+        #expect(await rig.hub.load(folder: ideas) == nil)
+        rig.hub.stopAll()
+        await rig.hub.waitForWrites()
+        let support = HubRig.support(of: rig.folder)
+        let later = try StoreText.read(StoreText.installed, in: support)
+            .setting(["version"], to: 2)
+        try StoreText.write(later, as: StoreText.installed, in: support)
+        let storage = try #require(ModuleStorage.folder(for: "demo", in: support))
+            .path(percentEncoded: false)
+
+        let hub = rig.anotherHub(installs: true)
+        await hub.waitForOpen()
+        let core = try #require(hub.core)
+        #expect(hub.modules.map(\.id) == ["ideas"])
+        let refused = { (operation: @escaping @MainActor @Sendable () async -> LoadRefusal?) in
+            let task = Task { await operation() }
+            let end = TaskEnd(task)
+            #expect(await waitUntil { end.ended || core.desk.current != nil })
+            if let item = core.desk.current { core.desk.answer(false, item: item.id) }
+            return await task.value == .installedListUnreadable
+        }
+        let copy = try rig.moduleFolder("demo-copy", id: "demo", asks: [.notify], code: "a()")
+        #expect(await refused { await hub.load(folder: copy) })
+        try rig.writeManifest(id: "demo", asks: [.notify], in: ideas)
+        #expect(await refused { await hub.reload("ideas") })
+        #expect(hub.problem(of: "ideas") == .installedListUnreadable)
+        await hub.waitForWrites()
+        #expect(core.record("demo").grants.allowed == [.notify])
+        #expect(fileExists(storage))
+        #expect(try StoreText.read(StoreText.installed, in: support) == later)
+
+        try rig.writeManifest(id: "ideas", in: ideas)
+        #expect(await hub.reload("ideas") == nil)
+        #expect(hub.problem(of: "ideas") == nil)
     }
 }

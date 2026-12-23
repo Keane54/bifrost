@@ -357,7 +357,13 @@ package final class ProcessChannel: Sendable {
     // The child's physical footprint in bytes, or nil once it's been reaped or when the read
     // fails.
     package func footprint() -> UInt64? {
-        life.withLock { s -> UInt64? in
+        usage()?.footprint
+    }
+
+    // The child's footprint and CPU time from one read, or nil once it's been reaped, as the
+    // system may have given the pid to another process by then, or when the read fails.
+    package func usage() -> HostUsage? {
+        life.withLock { s -> HostUsage? in
             guard s.end == nil else { return nil }
             var info = rusage_info_v4()
             let code = withUnsafeMutablePointer(to: &info) { pointer in
@@ -365,7 +371,10 @@ package final class ProcessChannel: Sendable {
                     proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
                 }
             }
-            return code == 0 ? info.ri_phys_footprint : nil
+            guard code == 0 else { return nil }
+            return HostUsage(
+                footprint: info.ri_phys_footprint,
+                cpuTime: MachTime.duration(ticks: info.ri_user_time &+ info.ri_system_time))
         }
     }
 

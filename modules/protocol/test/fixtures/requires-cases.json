@@ -1,0 +1,93 @@
+{
+  "inventory": {
+    "capabilities": {
+      "jobs": {
+        "calls": { "llm.job": ["input", "json", "prompt"] },
+        "limits": { "jobInput": 24000, "jobPrompt": 8000 },
+        "revision": 2
+      },
+      "links": { "calls": {}, "limits": {}, "revision": 1 },
+      "slack": {
+        "calls": {
+          "slack.channels": [],
+          "slack.history": ["channel", "limit"],
+          "slack.thread": ["channel", "ts"],
+          "slack.user": ["id"]
+        },
+        "limits": { "slackHistory": 50 },
+        "revision": 2
+      },
+      "storage": {
+        "calls": { "storage.get": ["key"], "storage.set": ["key", "value"] },
+        "limits": { "storageBytes": 1048576, "storageKey": 64 },
+        "revision": 1
+      }
+    },
+    "schema": 1
+  },
+  "module": { "id": "finder", "version": "1.5.0" },
+  "cases": [
+    {
+      "name": "nothing required",
+      "requires": {},
+      "unmet": [],
+      "logLine": null
+    },
+    {
+      "name": "met",
+      "requires": { "slack": 2, "storage": 1 },
+      "unmet": [],
+      "logLine": null
+    },
+    {
+      "name": "met by a later revision",
+      "requires": { "jobs": 1 },
+      "unmet": [],
+      "logLine": null
+    },
+    {
+      "name": "a capability with no calls",
+      "requires": { "links": 1 },
+      "unmet": [],
+      "logLine": null
+    },
+    {
+      "name": "below",
+      "requires": { "slack": 3 },
+      "unmet": [{ "capability": "slack", "needs": 3, "has": 2 }],
+      "logLine": ["finder 1.5.0 incompatible. Requires slack@3 (available: 2)."]
+    },
+    {
+      "name": "below, beside one that's met",
+      "requires": { "slack": 3, "storage": 1 },
+      "unmet": [{ "capability": "slack", "needs": 3, "has": 2 }],
+      "logLine": ["finder 1.5.0 incompatible. Requires slack@3 (available: 2)."]
+    },
+    {
+      "name": "a missing capability",
+      "requires": { "github": 1 },
+      "unmet": [{ "capability": "github", "needs": 1, "has": null }],
+      "logLine": ["finder 1.5.0 incompatible. Requires github@1 (unavailable)."]
+    },
+    {
+      "name": "several, sorted by name",
+      "requires": { "zeta": 1, "slack": 4, "storage": 1, "jobs": 3, "discuss": 2 },
+      "unmet": [
+        { "capability": "discuss", "needs": 2, "has": null },
+        { "capability": "jobs", "needs": 3, "has": 2 },
+        { "capability": "slack", "needs": 4, "has": 2 },
+        { "capability": "zeta", "needs": 1, "has": null }
+      ],
+      "logLine": [
+        "finder 1.5.0 incompatible. Requires discuss@2 (unavailable), jobs@3 (available: 2), ",
+        "slack@4 (available: 2), zeta@1 (unavailable)."
+      ]
+    },
+    {
+      "name": "an odd name, made printable",
+      "requires": { "Sl\u202eack": 1 },
+      "unmet": [{ "capability": "?l?ack", "needs": 1, "has": null }],
+      "logLine": ["finder 1.5.0 incompatible. Requires ?l?ack@1 (unavailable)."]
+    }
+  ]
+}

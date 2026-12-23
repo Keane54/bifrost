@@ -64,7 +64,8 @@ extension StartFailure {
         case .protocolMismatch(let version): "protocol \(version)"
         case .selfTest(let probes):
             "self-test fds=\(probes.fds.rawValue) read=\(probes.read.rawValue) "
-                + "socket=\(probes.socket.rawValue) spawn=\(probes.spawn.rawValue)"
+                + "socket=\(probes.socket.rawValue) spawn=\(probes.spawn.rawValue) "
+                + "write=\(probes.write.rawValue) lookup=\(probes.lookup.rawValue)"
         case .sandbox: "sandbox"
         case .engine: "engine"
         case .codeChanged: "code-changed"

@@ -62,6 +62,30 @@ package enum SlackCodes {
     package static let refreshAfter: Set<String> = [
         "token_expired", "invalid_auth", "token_revoked",
     ]
+    // What Slack answers when it's down, slow or busy, or a page's cursor has run out, which says
+    // nothing about whether Bifrost may still read the channel.
+    private static let passing: Set<String> = [
+        "internal_error", "fatal_error", "service_unavailable", "request_timeout", "ratelimited",
+        "invalid_cursor",
+    ]
+
+    // What a read of a channel that a lookup didn't show is public gets, in the form of Slack's
+    // own.
+    static let notPublic = SlackProblem.slack("not_public")
+
+    // True when the read failed as the channel's gone or isn't known to be public.
+    static func isGone(_ problem: SlackProblem) -> Bool {
+        problem == notPublic || problem == .slack("channel_not_found")
+    }
+
+    // True when a failed read of a channel means Slack won't give it to Bifrost, so what was read
+    // before has to go. A code that isn't known counts, as keeping the messages of a channel that
+    // has turned private is worse than reading one again.
+    static func refuses(_ problem: SlackProblem) -> Bool {
+        guard case .slack(let code) = problem else { return false }
+        return !passing.contains(code) && !refreshAfter.contains(code)
+            && !refusedRefresh.contains(code) && !code.hasPrefix("http_")
+    }
 }
 
 // The pair of tokens and when the access token runs out. In the keychain and in Codable the time

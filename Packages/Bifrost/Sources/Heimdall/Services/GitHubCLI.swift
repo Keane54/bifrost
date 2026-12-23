@@ -76,10 +76,12 @@ private struct GHTransport: GitHubTransport {
     func read(_ path: GitHubPath, as kind: GitHubReadKind, limit: Int) async -> GitHubRead {
         // gh went away after the login check, which nothing here can read as an answer.
         guard let command = await gh() else { return .badAnswer }
+        // A file download gets the longer limit, as it does over HTTPS.
         let headers = kind == .file ? Self.fileAccept : []
+        let timeout = kind == .file ? limits.fileTimeout : limits.requestTimeout
         let result = await command.run(
-            Self.api + headers + [path.encoded], timeout: limits.requestTimeout,
-            outputLimit: limit, keepsBytes: true)
+            Self.api + headers + [path.encoded], timeout: timeout, outputLimit: limit,
+            keepsBytes: true)
         switch result.end {
         case .exited(0): return .body(result.stdoutBytes ?? Data(result.stdout.utf8))
         case .exited where result.stderr.contains("HTTP 404"): return .notFound

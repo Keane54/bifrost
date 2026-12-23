@@ -1,4 +1,5 @@
 import AppKit
+import BifrostFoundation
 import BifrostLook
 import BifrostModuleHostCore
 import SwiftUI
@@ -9,7 +10,8 @@ import SwiftUI
 
 // A button with its text children and an optional icon, in the look of a dialog button: a border
 // of the edge colour by default, the strong text colour as primary, and no border as plain. Its
-// label prop is the label for accessibility.
+// label prop is the label for accessibility, and it's also what a button shows when it would
+// otherwise be blank, with no words inside and no icon this build can draw.
 @MainActor
 struct ButtonBlock: View {
     let node: MirrorNode
@@ -19,19 +21,30 @@ struct ButtonBlock: View {
 
     var body: some View {
         let style = look.style
-        let shown = node.shownText(max: limits.longText)
+        let icon = node.string("icon").flatMap(BlockIcons.icon)
+        let shown = shownText(besides: icon)
         let plain = node.string("style") == "plain"
-        styled(button(shown, style: style, plain: plain), style: style)
+        styled(button(shown, icon: icon, style: style, plain: plain), style: style)
             .disabled(node.bool("disabled") == true)
             .focusable(false)
             .modifier(BlockAccessibility(label: node.string("label"), shown: shown))
     }
 
+    private func shownText(besides icon: IconName?) -> String {
+        let inside = node.shownText(max: limits.longText)
+        guard icon == nil, ModuleManifest.isBlank(inside), let label = node.string("label") else {
+            return inside
+        }
+        return FieldText.cut(label[...], to: limits.longText)
+    }
+
     // A plain button has no border, so it keeps a little space round its label itself.
-    private func button(_ shown: String, style: PanelStyle, plain: Bool) -> some View {
+    private func button(_ shown: String, icon: IconName?, style: PanelStyle, plain: Bool)
+        -> some View
+    {
         Button(action: press) {
             HStack(spacing: style.points(4)) {
-                if let icon = node.string("icon").flatMap(BlockIcons.icon) {
+                if let icon {
                     ButtonIcon(icon: icon, size: style.points(BlockSize.icon))
                 }
                 if !shown.isEmpty {

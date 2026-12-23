@@ -21,12 +21,14 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { test } from 'node:test'
-import type { TestContext } from 'node:test'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
+
 import {
   checkedUnpacks,
-  job as jobOf,
   jobKeys,
+  job as jobOf,
   namesSecrets,
   readJobs,
   runStep,
@@ -44,7 +46,7 @@ const job = (name: string) => jobOf(workflow, name)
 
 function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), 'bifrost-release-workflow-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   return folder
 }
 
@@ -53,15 +55,10 @@ const numbers = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'e
 test('theHeaderListsEveryJob', () => {
   const header = workflow.slice(0, workflow.indexOf('\non:')).replace(/\n# ?/g, ' ')
   assert.match(header, new RegExp(`has ${numbers[jobs.size]} jobs`))
-  assert.deepEqual([...jobs.keys()], [
-    'check',
-    'build',
-    'sign',
-    'check-app',
-    'publish',
-    'npm-pack',
-    'npm-publish',
-  ])
+  assert.deepEqual(
+    [...jobs.keys()],
+    ['check', 'build', 'sign', 'check-app', 'publish', 'npm-pack', 'npm-publish'],
+  )
   for (const name of jobs.keys()) assert.match(header, new RegExp(`\\b${name}\\b`), name)
 })
 
@@ -86,10 +83,10 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
 
   // Only GitHub's own actions, and the repo's scripts from the commit the app was built from.
   const found = steps(checkApp)
-  assert.deepEqual(found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])), [
-    'actions/checkout',
-    'actions/download-artifact',
-  ])
+  assert.deepEqual(
+    found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])),
+    ['actions/checkout', 'actions/download-artifact'],
+  )
   assert.deepEqual(step(checkApp, 'Checkout code').with, [
     'ref: ${{ needs.check.outputs.sha }}',
     'persist-credentials: false',
@@ -98,14 +95,17 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
     'name: bifrost-files',
     'path: ${{ runner.temp }}/files',
   ])
-  assert.deepEqual(found.map(each => each.name), [
-    'Checkout code',
-    'Download the release files',
-    'Unpack the update ZIP',
-    'Check the signature and the stapled ticket',
-    'Check the module host',
-    'Check the keychain round trip',
-  ])
+  assert.deepEqual(
+    found.map(each => each.name),
+    [
+      'Checkout code',
+      'Download the release files',
+      'Unpack the update ZIP',
+      'Check the signature and the stapled ticket',
+      'Check the module host',
+      'Check the keychain round trip',
+    ],
+  )
   // check-zip.sh before ditto unpacks anything, and check-unpack.sh right after it.
   const unpack = (step(checkApp, 'Unpack the update ZIP').run ?? '').split('\n')
   const zipCheck = unpack.indexOf('scripts/release/check-zip.sh "$zip" Bifrost.app')
@@ -278,7 +278,9 @@ function runProfileStep(t: TestContext, secret: string) {
   return {
     status: done.status,
     output: done.stdout + done.stderr,
-    calls: readFileSync(log, 'utf8').split('\n').filter(line => line !== ''),
+    calls: readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(line => line !== ''),
     env: readFileSync(env, 'utf8'),
     profile: readFileSync(profile),
     written: existsSync(written) ? readFileSync(written) : undefined,
@@ -311,7 +313,8 @@ test('theProfileStepTakesBase64AndNeverPrintsIt', t => {
   // The file itself, as a secret set straight from it would hold it, or anything else, stops the
   // step with what to do and leaves no file behind. A real profile holds NUL bytes, which a
   // secret can't carry, so only base64 can work.
-  const stored = "::error::The BIFROST_PROFILE secret isn't a provisioning profile in base64. " +
+  const stored =
+    "::error::The BIFROST_PROFILE secret isn't a provisioning profile in base64. " +
     'Download the profile again from Apple and store it with: base64 -i <file> | gh secret set ' +
     'BIFROST_PROFILE --env release -R <owner>/<repo>\n'
   const raw = runProfileStep(t, made)
@@ -379,7 +382,11 @@ test('theReleaseJobsKeepTheirRoles', () => {
     'persist-credentials: false',
   ])
   const node = step(pack, 'Setup Node.js')
-  assert.deepEqual(node.with, ['node-version: "24"', 'package-manager-cache: false'])
+  assert.deepEqual(node.with, [
+    'node-version-file: .node-version',
+    'check-latest: true',
+    'package-manager-cache: false',
+  ])
   assert.equal(
     step(pack, 'Install the module workspace').run,
     'pnpm --dir modules install --frozen-lockfile --ignore-scripts',
@@ -395,7 +402,9 @@ test('theReleaseJobsKeepTheirRoles', () => {
   ])
   assert.match(pack, /^ {8}id: checksums$/m)
   assert.deepEqual(
-    steps(pack).map(each => each.name).slice(-3),
+    steps(pack)
+      .map(each => each.name)
+      .slice(-3),
     ['Build and pack the packages', "Record the packages' checksums", 'Upload the packages'],
   )
   const upload = step(pack, 'Upload the packages')
@@ -410,7 +419,7 @@ test('theReleaseJobsKeepTheirRoles', () => {
   const publish = job('npm-publish')
   const publishKeys = jobKeys(publish)
   assert.equal(publishKeys.get('needs'), '[check, publish, npm-pack]')
-  assert.equal(publishKeys.get('if'), "inputs.mode == 'release'")
+  assert.equal(publishKeys.get('if'), "inputs.mode == 'release' && inputs.publish_npm == true")
   assert.equal(publishKeys.get('environment'), 'npm')
   assert.deepEqual(under(publish, 'permissions', 4), ['contents: read', 'id-token: write'])
   assert.equal(namesSecrets(publish), false)
@@ -418,7 +427,8 @@ test('theReleaseJobsKeepTheirRoles', () => {
   const actions = steps(publish).flatMap(each => (each.uses ? [each.uses.split('@')[0]] : []))
   assert.deepEqual(actions, ['actions/setup-node', 'actions/download-artifact'])
   assert.deepEqual(step(publish, 'Setup Node.js').with, [
-    'node-version: "24"',
+    'node-version: "26"',
+    'check-latest: true',
     'registry-url: https://registry.npmjs.org',
     'package-manager-cache: false',
   ])
@@ -428,20 +438,26 @@ test('theReleaseJobsKeepTheirRoles', () => {
   ])
   // The tarballs are checked against npm-pack's job outputs, which no other job can change,
   // before anything's published.
-  assert.deepEqual(steps(publish).map(each => each.name), [
-    'Setup Node.js',
-    'Check npm can use trusted publishing',
-    'Download the packages',
-    'Check the packages are the ones npm-pack made',
-    'Publish the packages',
-  ])
+  assert.deepEqual(
+    steps(publish).map(each => each.name),
+    [
+      'Setup Node.js',
+      'Check npm can use trusted publishing',
+      'Download the packages',
+      'Check the packages are the ones npm-pack made',
+      "Check npm's latest is no newer than this release",
+      'Publish the packages',
+    ],
+  )
   assert.deepEqual(step(publish, 'Check the packages are the ones npm-pack made').env, [
     'MODULE_FRAMEWORK_SHA256: ${{ needs.npm-pack.outputs.module_framework_sha256 }}',
     'CREATE_MODULE_SHA256: ${{ needs.npm-pack.outputs.create_module_sha256 }}',
   ])
   // Nothing but npm --version, npm view and npm publish: no pnpm, no node, no install. A command
   // is npm when it starts a line, a $( or a pipe, rather than sitting in a message.
-  const shell = steps(publish).flatMap(each => (each.run ? [each.run] : [])).join('\n')
+  const shell = steps(publish)
+    .flatMap(each => (each.run ? [each.run] : []))
+    .join('\n')
   assert.doesNotMatch(shell, /\b(pnpm|node|npx|yarn|corepack)\b/)
   const npm = [...shell.matchAll(/(?:^|\$\(|[;&|])\s*npm +([^\s)]+)/gm)].map(match => match[1])
   assert.deepEqual([...new Set(npm)].sort(), ['--version', 'publish', 'view'])
@@ -449,6 +465,33 @@ test('theReleaseJobsKeepTheirRoles', () => {
 
   // Only npm-publish can ask GitHub for an OIDC token.
   assert.equal(workflow.match(/id-token: write/g)?.length, 1)
+})
+
+// No release job restores a cache, the build of the app that gets signed included. CI's checks
+// job writes its Swift package cache after running npm code it resolved that minute, so the build
+// fetches its packages afresh at the revisions Package.resolved pins, and only CI keeps a cache.
+// The build and sign jobs keep their roles: the build has no secret and a token that can only
+// read, and the sign job alone has the release environment's secrets, also with a read-only token.
+test('noReleaseJobRestoresACache', () => {
+  for (const name of jobs.keys()) {
+    const uses = steps(job(name)).flatMap(each => (each.uses ? [each.uses.split('@')[0]] : []))
+    assert.deepEqual(
+      uses.filter(each => each?.startsWith('actions/cache')),
+      [],
+      name,
+    )
+  }
+  assert.doesNotMatch(workflow, /restore-keys:|spm-\$\{\{/)
+  const ci = readFileSync(join(dirname(workflowPath), 'ci.yml'), 'utf8')
+  assert.match(ci, /uses: actions\/cache@[0-9a-f]{40} /)
+
+  const build = job('build')
+  assert.equal(jobKeys(build).has('environment'), false)
+  assert.deepEqual(under(build, 'permissions', 4), ['contents: read'])
+  assert.equal(namesSecrets(build), false)
+  const sign = job('sign')
+  assert.equal(jobKeys(sign).get('environment'), 'release')
+  assert.deepEqual(under(sign, 'permissions', 4), ['contents: read'])
 })
 
 test('everyActionIsPinnedToACommit', () => {
@@ -467,10 +510,7 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
   const root = tempFolder(t)
   for (const name of ['framework', 'create-module']) {
     mkdirSync(join(root, 'modules', name), { recursive: true })
-    copyFileSync(
-      join(workspace, name, 'package.json'),
-      join(root, 'modules', name, 'package.json'),
-    )
+    copyFileSync(join(workspace, name, 'package.json'), join(root, 'modules', name, 'package.json'))
   }
   // The real npm, with a cache and a user config of its own, so its logs and settings stay in
   // the temp folder.
@@ -498,19 +538,33 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
       name,
     )
     // Nothing else changes.
-    assert.deepEqual({ ...written, version: '0.0.0', repository: undefined }, {
-      ...original,
-      repository: undefined,
-    })
+    assert.deepEqual(
+      { ...written, version: '0.0.0', repository: undefined },
+      {
+        ...original,
+        repository: undefined,
+      },
+    )
   }
 })
 
-// Runs one of npm-publish's steps with a fake npm, which logs what it's asked, answers --version
-// with the version given and view with the version only for the packages listed.
+// Runs one of npm-publish's steps with a fake npm, which logs what it's asked and answers
+// --version with the version given. view answers with the version for a package listed before the
+// step, or one the step published once npm has been asked about it lag more times (none when it's
+// left out, and never for a lag of -1), as the registry can take a moment to list what it's just
+// taken. Asked for a package's dist-tags.latest, it gives what latest says for it: a version or any
+// other text, or E404 or an ECONN code, which it gives as npm's error and fails with. sleep is a
+// stand-in that logs and returns at once.
 function runPublishStep(
   t: TestContext,
   name: string,
-  options: { npmVersion?: string; listed?: string[]; tarballs?: string[] },
+  options: {
+    npmVersion?: string
+    listed?: string[]
+    tarballs?: string[]
+    lag?: number
+    latest?: Readonly<Record<string, string>>
+  },
 ) {
   const root = tempFolder(t)
   const bin = join(root, 'bin')
@@ -524,15 +578,35 @@ function runPublishStep(
       'case "$1" in',
       '  --version) echo "$FAKE_NPM_VERSION" ;;',
       '  view)',
-      '    case " $LISTED " in',
-      '      *" $2 "*) echo "${2##*@}" ;;',
-      '      *) echo "npm error code E404" >&2; exit 1 ;;',
-      '    esac ;;',
+      '    if [ "$3" = dist-tags.latest ]; then',
+      '      answer=$(printf "%s\\n" $FAKE_NPM_LATEST | sed -n "s|^$2=||p")',
+      '      case "$answer" in',
+      '        E404 | ECONN*) echo "npm error code $answer" >&2; exit 1 ;;',
+      '      esac',
+      '      echo "$answer"; exit 0',
+      '    fi',
+      '    count="$NPM_STATE/$(echo "$2" | tr / _)"',
+      '    version=$(echo "$2" | sed "s/.*@//")',
+      '    case " $LISTED " in *" $2 "*) echo "$version"; exit 0 ;; esac',
+      '    if [ -f "$count" ] && [ "$FAKE_NPM_LAG" -ge 0 ]; then',
+      '      seen=$(cat "$count")',
+      '      if [ "$seen" -ge "$FAKE_NPM_LAG" ]; then echo "$version"; exit 0; fi',
+      '      echo $((seen + 1)) > "$count"',
+      '    fi',
+      '    echo "npm error code E404" >&2; exit 1 ;;',
+      '  publish)',
+      '    spec=$(basename "$2" .tgz | sed "s/^bifrost-modules-\\(.*\\)-\\([^-]*\\)$/\\1@\\2/")',
+      '    echo 0 > "$NPM_STATE/@bifrost-modules_$spec" ;;',
       'esac',
       '',
     ].join('\n'),
   )
   chmodSync(npm, 0o755)
+  const sleep = join(bin, 'sleep')
+  writeFileSync(sleep, '#!/bin/sh\necho "sleep $*" >> "$NPM_LOG"\n')
+  chmodSync(sleep, 0o755)
+  const state = join(root, 'npm-state')
+  mkdirSync(state)
   const packages = join(root, 'temp', 'npm')
   mkdirSync(packages, { recursive: true })
   const tarballs = options.tarballs ?? [
@@ -552,9 +626,16 @@ function runPublishStep(
       NPM_LOG: log,
       FAKE_NPM_VERSION: options.npmVersion ?? '11.6.2',
       LISTED: (options.listed ?? []).join(' '),
+      NPM_STATE: state,
+      FAKE_NPM_LAG: String(options.lag ?? 0),
+      FAKE_NPM_LATEST: Object.entries(options.latest ?? {})
+        .map(([name, answer]) => `${name}=${answer}`)
+        .join(' '),
     },
   })
-  const calls = readFileSync(log, 'utf8').split('\n').filter(line => line !== '')
+  const calls = readFileSync(log, 'utf8')
+    .split('\n')
+    .filter(line => line !== '')
   return { status: done.status, stdout: done.stdout, calls, packages }
 }
 
@@ -568,8 +649,8 @@ test('anOldNpmStopsThePublishWithAClearLine', t => {
     assert.equal(done.status, 1, version)
     assert.equal(
       done.stdout,
-      `::error::Trusted publishing needs npm 11.5.1 or later, and this runner's Node 24 has npm ` +
-        `${version}. Pin a newer Node 24 in this job.\n`,
+      `::error::Trusted publishing needs npm 11.5.1 or later, and this runner's Node 26 has npm ` +
+        `${version}. Pin a newer Node 26 in this job.\n`,
     )
   }
 })
@@ -582,13 +663,14 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
   const publishOf = (packages: string, file: string) =>
     `publish ${join(packages, file)} --access public --provenance --ignore-scripts`
 
-  // The first run publishes the framework, then the scaffold.
+  // The first run publishes the framework, then, once npm lists it, the scaffold.
   const first = runPublishStep(t, step, {})
   assert.equal(first.status, 0)
   assert.deepEqual(first.calls, [
     view(framework),
     publishOf(first.packages, 'bifrost-modules-module-framework-1.4.0.tgz'),
     view(create),
+    view(framework),
     publishOf(first.packages, 'bifrost-modules-create-module-1.4.0.tgz'),
   ])
 
@@ -598,6 +680,7 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
   assert.deepEqual(rerun.calls, [
     view(framework),
     view(create),
+    view(framework),
     publishOf(rerun.packages, 'bifrost-modules-create-module-1.4.0.tgz'),
   ])
   assert.match(rerun.stdout, /@bifrost-modules\/module-framework 1\.4\.0 is on npm already/)
@@ -614,6 +697,145 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
     /The npm-packages artifact has no bifrost-modules-create-module-1\.4\.0\.tgz\./,
   )
 })
+
+// npm moves latest to whatever it publishes without a tag, so before anything goes up each
+// package's latest has to be the release's version or older, compared as versions, or npm has to
+// say it hasn't got the package, for a first publish. A newer latest stops the job with nothing
+// published, and so does anything npm says that isn't a version or "not found", an npm that can't
+// be reached and a prerelease included.
+test('aLatestNewerThanTheReleaseStopsThePublish', t => {
+  const step = "Check npm's latest is no newer than this release"
+  const framework = '@bifrost-modules/module-framework'
+  const create = '@bifrost-modules/create-module'
+  const asked = (name: string) => `view ${name} dist-tags.latest --userconfig /dev/null`
+  const run = (frameworkLatest: string, createLatest: string) =>
+    runPublishStep(t, step, { latest: { [framework]: frameworkLatest, [create]: createLatest } })
+
+  for (const [older, other] of [
+    ['1.3.0', '1.3.0'],
+    ['1.3.10', '0.0.1'],
+    ['1.4.0', '1.3.0'],
+  ] as const) {
+    const done = run(older, other)
+    assert.equal(done.status, 0, done.stdout)
+    assert.deepEqual(done.calls, [asked(framework), asked(create)])
+    assert.equal(
+      done.stdout,
+      `npm's latest ${framework} is ${older}, so 1.4.0 can go up.\n` +
+        `npm's latest ${create} is ${other}, so 1.4.0 can go up.\n`,
+    )
+  }
+
+  const first = run('E404', 'E404')
+  assert.equal(first.status, 0, first.stdout)
+  assert.equal(
+    first.stdout,
+    `${framework} isn't on npm yet, so 1.4.0 is its first version.\n` +
+      `${create} isn't on npm yet, so 1.4.0 is its first version.\n`,
+  )
+
+  const stopped = (done: ReturnType<typeof run>, line: string) => {
+    assert.equal(done.status, 1, done.stdout)
+    assert.equal(done.stdout.split('\n').at(-2), `::error::${line}`)
+    assert.ok(!done.calls.some(call => call.startsWith('publish')), `${done.calls}`)
+  }
+  const newer = (name: string, latest: string) =>
+    `npm's latest ${name} is ${latest}, which is newer than 1.4.0, so nothing was published.`
+  stopped(run('1.10.0', '1.3.0'), newer(framework, '1.10.0'))
+  assert.deepEqual(run('1.10.0', '1.3.0').calls, [asked(framework)])
+  stopped(run('1.3.0', '1.4.1'), newer(create, '1.4.1'))
+  stopped(run('E404', '2.0.0'), newer(create, '2.0.0'))
+
+  const unknown = (name: string) =>
+    `npm couldn't say which ${name} is latest, so nothing was published.`
+  const unreachable = run('ECONNREFUSED', '1.3.0')
+  stopped(unreachable, unknown(framework))
+  assert.match(unreachable.stdout, /^npm error code ECONNREFUSED$/m)
+  const notVersion = (name: string) =>
+    `npm didn't give a version as ${name}'s latest, so nothing was published.`
+  for (const answer of ['', '1.5.0-beta.1', 'latest']) {
+    stopped(run(answer, '1.3.0'), notVersion(framework))
+  }
+})
+
+// The scaffold pins the framework at its own version, the release's, so it only goes to npm once
+// npm lists that framework. npm can take a moment to list a version it's just taken, so the step
+// asks again every 10 seconds, and after two minutes it stops with the scaffold unpublished, which
+// a re-run finishes. An npm that can't be reached counts as not listing it.
+test('theScaffoldWaitsUntilNpmListsItsFramework', t => {
+  const step = 'Publish the packages'
+  const view = (spec: string) =>
+    `view @bifrost-modules/${spec}@1.4.0 version --userconfig /dev/null`
+  const framework = view('module-framework')
+  const scaffold = /^publish .*bifrost-modules-create-module-1\.4\.0\.tgz /
+
+  const late = runPublishStep(t, step, { lag: 3 })
+  assert.equal(late.status, 0, late.stdout)
+  const afterView = late.calls.slice(late.calls.indexOf(view('create-module')) + 1)
+  assert.deepEqual(afterView.slice(0, -1), [
+    framework,
+    'sleep 10',
+    framework,
+    'sleep 10',
+    framework,
+    'sleep 10',
+    framework,
+  ])
+  assert.match(afterView.at(-1) ?? '', scaffold)
+
+  const never = runPublishStep(t, step, { lag: -1 })
+  assert.equal(never.status, 1)
+  assert.ok(!never.calls.some(call => scaffold.test(call)), `${never.calls}`)
+  // The skip check, the first look and one after each of the 12 waits.
+  assert.equal(never.calls.filter(call => call === framework).length, 14)
+  assert.equal(never.calls.filter(call => call === 'sleep 10').length, 12)
+  assert.equal(
+    never.stdout.split('\n').at(-2),
+    "::error::npm doesn't list @bifrost-modules/module-framework 1.4.0, which the scaffold pins, " +
+      "so the scaffold wasn't published. Re-run this job once npm lists it.",
+  )
+})
+
+// The npm-publish job only runs for a release with publish_npm ticked, so a release leaves npm
+// alone unless it's asked, and a dry run never publishes whatever the box says. npm-pack still
+// builds and packs both packages either way.
+function runsFor(condition: string, inputs: Readonly<Record<string, string | boolean>>): boolean {
+  return condition.split(' || ').some(either =>
+    either.split(' && ').every(term => {
+      const found = /^inputs\.([a-z_]+)(?: == (?:'([^']*)'|(true|false)))?$/.exec(term.trim())
+      if (found === null) throw new Error(`The test can't read the condition ${term}`)
+      const [, name = '', text, flag] = found
+      const value = inputs[name]
+      if (text !== undefined) return value === text
+      if (flag !== undefined) return value === (flag === 'true')
+      return value === true
+    }),
+  )
+}
+
+test('thePublishNpmBoxIsOffUnlessTicked', () => {
+  const dispatch = under(under(workflow.split('\n'), 'on', 0), 'workflow_dispatch', 0)
+  assert.deepEqual(under(under(dispatch, 'inputs', 0), 'publish_npm', 0), [
+    'description: Publish module packages to npm',
+    'type: boolean',
+    'default: false',
+  ])
+  const pack = jobKeys(job('npm-pack')).get('if') ?? ''
+  assert.equal(pack, "needs.check.outputs.version != '' || inputs.mode == 'dry-run'")
+})
+
+test.for([
+  { mode: 'release', publish_npm: true, publishes: true },
+  { mode: 'release', publish_npm: false, publishes: false },
+  { mode: 'dry-run', publish_npm: true, publishes: false },
+  { mode: 'dry-run', publish_npm: false, publishes: false },
+])(
+  'npmPublishRunsOnlyForAReleaseWithTheBoxTicked (a $mode, publish_npm $publish_npm)',
+  ({ mode, publish_npm, publishes }) => {
+    const condition = jobKeys(job('npm-publish')).get('if') ?? ''
+    assert.equal(runsFor(condition, { mode, publish_npm }), publishes)
+  },
+)
 
 // Runs npm-pack's checksum step on two tarballs, then npm-publish's check with the job outputs it
 // wrote, as GitHub hands them over, after the test has had a chance to swap a tarball.

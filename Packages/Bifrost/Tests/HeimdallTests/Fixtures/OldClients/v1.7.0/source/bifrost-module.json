@@ -1,0 +1,21 @@
+{
+  "framework": 1,
+  "id": "old-client-check",
+  "name": "Old client check",
+  "panels": [{ "id": "main", "title": "Old client check", "icon": "check" }],
+  "permissions": [
+    {
+      "id": "notify",
+      "reason": "Sends one notification about the sessions that need you."
+    },
+    {
+      "id": "read-sessions",
+      "reason": "Reads the session list to find the ones that need you."
+    },
+    {
+      "id": "llm-jobs",
+      "reason": "Runs two short jobs, one for text and one for JSON."
+    }
+  ],
+  "version": "1.0.0"
+}

@@ -17,8 +17,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
-import type { TestContext } from 'node:test'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import {
   checkManifest,
@@ -33,8 +34,9 @@ import {
   moduleManifest,
   nameRules,
   reservedNameText,
-  scaffold,
   ScaffoldError,
+  scaffold,
+  starters,
 } from '../src/scaffold.ts'
 import { FRAMEWORK, isTooOld, packageManager, versions } from '../src/versions.ts'
 
@@ -42,11 +44,14 @@ const createModule = join(import.meta.dirname, '..')
 const workspace = join(createModule, '..')
 const main = join(createModule, 'src', 'main.ts')
 
+const recipes = join(workspace, 'framework', 'recipes')
+
 const readJSON = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
+const minimal = readJSON(join(recipes, 'minimal', 'bifrost-module.json'))
 
 function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), 'create-module-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   return folder
 }
 
@@ -75,11 +80,16 @@ test('theIdComesFromTheFolderName', async t => {
     id: 'hello-module',
     name: 'Hello module',
   })
+  // Every file a module gets, with no config for Vite or Vitest among them, as bifrost-module build
+  // and bifrost-module test bring the framework's own.
   assert.deepEqual(filesIn(made.folder), [
     '.github/workflows/release.yml',
     '.gitignore',
+    'AGENTS.md',
+    'CLAUDE.md',
     'README.md',
     'bifrost-module.json',
+    'biome.json',
     'package.json',
     'pnpm-workspace.yaml',
     'sample-data.json',
@@ -93,11 +103,8 @@ test('theIdComesFromTheFolderName', async t => {
     name: 'Hello module',
     version: '0.1.0',
     framework: 1,
-    panels: [{ id: 'main', title: 'Hello module', icon: 'list' }],
-    permissions: [{ id: 'llm-jobs', reason: 'Summarises your note when you press Summarise.' }],
-    suggests: { model: 'haiku', dailyCap: 20 },
+    panels: [{ id: 'main', title: 'Hello module', icon: 'puzzle' }],
   })
-  checkManifest(manifest)
   assert.equal(readJSON(join(made.folder, 'package.json')).name, 'bifrost-module-hello-module')
   const readme = readFileSync(join(made.folder, 'README.md'), 'utf8')
   assert.equal(readme.split('\n')[0], '# Hello module')
@@ -108,13 +115,49 @@ test('theIdComesFromTheFolderName', async t => {
   for (const [from, to] of [
     ['gitignore', '.gitignore'],
     ['github/workflows/release.yml', '.github/workflows/release.yml'],
-    ['src/module.tsx', 'src/module.tsx'],
-    ['test/module.test.ts', 'test/module.test.ts'],
-    ['sample-data.json', 'sample-data.json'],
+    ['pnpm-workspace.yaml', 'pnpm-workspace.yaml'],
+    ['tsconfig.json', 'tsconfig.json'],
   ] as const) {
     const copied = readFileSync(join(made.folder, to), 'utf8')
     assert.equal(copied, readFileSync(join(template, from), 'utf8'), to)
   }
+})
+
+// Each starter is a recipe, so a module made from one has that recipe's code, test and sample data
+// as they are, its manifest under the module's own id and name, and what it does in the README,
+// without the front matter only inspect reads. Everything else is the same whichever it is.
+test('aStarterIsItsRecipeUnderTheModulesOwnName', async t => {
+  assert.deepEqual(starters, ['minimal', 'notes'])
+  const root = tempFolder(t)
+  const files: string[][] = []
+  for (const starter of starters) {
+    const folder = join(root, starter)
+    await scaffold({ folder, id: 'my-module', name: 'My module', framework: '1.4.0', starter })
+    files.push(filesIn(folder))
+    const recipe = join(recipes, starter)
+    for (const file of ['src/module.tsx', 'test/module.test.ts', 'sample-data.json']) {
+      const copied = readFileSync(join(folder, file), 'utf8')
+      assert.equal(copied, readFileSync(join(recipe, file), 'utf8'), `${starter}: ${file}`)
+    }
+    const theirs = readJSON(join(recipe, 'bifrost-module.json'))
+    const manifest = readJSON(join(folder, 'bifrost-module.json'))
+    const panels = [{ ...theirs.panels[0], title: 'My module' }]
+    assert.deepEqual(manifest, { ...theirs, id: 'my-module', name: 'My module', panels })
+    checkManifest(manifest)
+
+    const readme = readFileSync(join(folder, 'README.md'), 'utf8')
+    const [, about = ''] = readFileSync(join(recipe, 'README.md'), 'utf8').split(/^# .+\n\n/m)
+    assert.ok(about !== '' && readme.startsWith(`# My module\n\n${about}`), readme)
+    assert.doesNotMatch(readme, /\{\{|^summary:/m)
+  }
+  assert.deepEqual(files[0], files[1])
+
+  const folder = join(root, 'other')
+  await assert.rejects(
+    scaffold({ folder, framework: '1.4.0', starter: 'slack-reader' }),
+    refusal('There\'s no starter called "slack-reader", so pick minimal or notes.'),
+  )
+  assert.equal(existsSync(folder), false)
 })
 
 test('aFolderThatCantBeAnIdAsksForOne', async t => {
@@ -161,7 +204,7 @@ test('aFolderThatCantBeAnIdAsksForOne', async t => {
 
 test('aModuleNamedLikeADependencyHasAPackageNameOfItsOwn', async t => {
   const root = tempFolder(t)
-  for (const id of ['react', 'esbuild', 'typescript']) {
+  for (const id of ['react', 'vite', 'typescript']) {
     const made = await scaffold({ folder: join(root, id), framework: '1.4.0' })
     const written = readJSON(join(made.folder, 'package.json'))
     assert.equal(written.name, `bifrost-module-${id}`)
@@ -241,7 +284,7 @@ test('aWriteThatFailsPartWayTakesOutOnlyTheFolderItMade', async t => {
   // their own modes don't stop that.
   const template = join(root, 'template')
   cpSync(join(createModule, 'template'), template, { recursive: true })
-  const locked = join(template, 'src', 'module.tsx')
+  const locked = join(template, 'starters', 'minimal', 'src', 'module.tsx')
   chmodSync(locked, 0o000)
   const folder = join(root, 'new', 'hello-module')
   await assert.rejects(
@@ -353,12 +396,15 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
       if (error instanceof ScaffoldError) return false
       throw error
     }
-    assert.deepEqual(readJSON(join(folder, 'bifrost-module.json')), moduleManifest(id, name))
+    assert.deepEqual(
+      readJSON(join(folder, 'bifrost-module.json')),
+      moduleManifest(minimal, id, name),
+    )
     return true
   }
   const frameworkTakes = (id: string, name: string) => {
     try {
-      checkManifest(moduleManifest(id, name))
+      checkManifest(moduleManifest(minimal, id, name))
       return true
     } catch (error) {
       if (error instanceof ManifestError) return false
@@ -369,20 +415,74 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
   const mark = '\u{301}'
   const memo = '\u{1F4DD}'
   const ids = [
-    'hello-module', 'ab', 'a', 'a'.repeat(40), 'a'.repeat(41), 'a1-', 'x-1-2', '1abc', '-abc',
-    'Hello', 'hello_module', 'hello.module', 'hello module', 'h\u{E9}llo', 'bifrost',
-    'heimdall', 'bifrost-tools', 'heimdall2', 'my\u{200B}module', '',
+    'hello-module',
+    'ab',
+    'a',
+    'a'.repeat(40),
+    'a'.repeat(41),
+    'a1-',
+    'x-1-2',
+    '1abc',
+    '-abc',
+    'Hello',
+    'hello_module',
+    'hello.module',
+    'hello module',
+    'h\u{E9}llo',
+    'bifrost',
+    'heimdall',
+    'bifrost-tools',
+    'heimdall2',
+    'my\u{200B}module',
+    '',
   ]
   const names = [
-    'Hello module', 'H', 'x'.repeat(40), 'x'.repeat(41), '', ' ', '\u{2800}', 'A\u{2800}',
-    '\u{3164}', 'Heimdall', 'heimdall', 'HEIMDALL', 'Bifrost', 'Bif rost', 'Heim\u{200D}dall',
-    'Bifrost tools', 'Notes\u{200B}', 'Notes\n', 'Notes\t', 'Note\u{202E}s', 'A\u{AD}B',
-    'Caf\u{E9}', `e${mark}`, `e${mark.repeat(4)}`, `e${mark.repeat(5)}`, '\u{65E5}\u{672C}',
-    `${memo} Notes`, memo.repeat(20), memo.repeat(21), 'Notes\u{FE0F}', '\u{200D}',
-    'Settings', 'event LOG', 'Re\u{200C}views', 'New\u{2800}session', 'Settings sync',
-    'Daily update - Not sent yet', 'Reviews \u{2013} mine', 'Launch\u{2212}pad', 'Reviews 2 - mine',
-    'Settings-sync', 'Launch -pad', 'Reviews \u{200C}- mine', 'Settings\u{2800}- sync',
-    'Settings\u{200C}-sync', 'PERFORMANCE\u{2014}Warning',
+    'Hello module',
+    'H',
+    'x'.repeat(40),
+    'x'.repeat(41),
+    '',
+    ' ',
+    '\u{2800}',
+    'A\u{2800}',
+    '\u{3164}',
+    'Heimdall',
+    'heimdall',
+    'HEIMDALL',
+    'Bifrost',
+    'Bif rost',
+    'Heim\u{200D}dall',
+    'Bifrost tools',
+    'Notes\u{200B}',
+    'Notes\n',
+    'Notes\t',
+    'Note\u{202E}s',
+    'A\u{AD}B',
+    'Caf\u{E9}',
+    `e${mark}`,
+    `e${mark.repeat(4)}`,
+    `e${mark.repeat(5)}`,
+    '\u{65E5}\u{672C}',
+    `${memo} Notes`,
+    memo.repeat(20),
+    memo.repeat(21),
+    'Notes\u{FE0F}',
+    '\u{200D}',
+    'Settings',
+    'event LOG',
+    'Re\u{200C}views',
+    'New\u{2800}session',
+    'Settings sync',
+    'Daily update - Not sent yet',
+    'Reviews \u{2013} mine',
+    'Launch\u{2212}pad',
+    'Reviews 2 - mine',
+    'Settings-sync',
+    'Launch -pad',
+    'Reviews \u{200C}- mine',
+    'Settings\u{2800}- sync',
+    'Settings\u{200C}-sync',
+    'PERFORMANCE\u{2014}Warning',
   ]
   const cases = [
     ...ids.map(id => [id, 'Demo module'] as const),
@@ -409,11 +509,16 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   const framework = readJSON(join(workspace, 'framework', 'package.json'))
   assert.deepEqual(versions, {
     react: framework.peerDependencies.react,
-    esbuild: framework.peerDependencies.esbuild,
+    vite: framework.peerDependencies.vite,
+    vitest: root.devDependencies.vitest,
     typescript: root.devDependencies.typescript,
     '@types/react': root.devDependencies['@types/react'],
+    '@biomejs/biome': root.devDependencies['@biomejs/biome'],
     pnpm: '12.3.4',
   })
+  // The framework's command takes the module's own TypeScript as a peer, so the two can't differ.
+  assert.equal(framework.peerDependencies.typescript, versions.typescript)
+  assert.equal(framework.devDependencies.typescript, versions.typescript)
   // pnpm with its hash, the same in a new module, the workspace and the repo, so none can drift.
   const repoRoot = readJSON(join(workspace, '..', 'package.json'))
   assert.match(packageManager, /^pnpm@(\d+\.\d+\.\d+)\+sha512\.[0-9a-f]{128}$/)
@@ -438,20 +543,46 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.equal(made.packageManager, packageManager)
   assert.deepEqual(made.dependencies, { [FRAMEWORK]: '1.4.0', react: versions.react })
   assert.deepEqual(made.devDependencies, {
+    '@biomejs/biome': versions['@biomejs/biome'],
     '@types/react': versions['@types/react'],
-    esbuild: versions.esbuild,
     typescript: versions.typescript,
+    vite: versions.vite,
+    vitest: versions.vitest,
   })
   const pinned = [made.dependencies.react, ...Object.values(made.devDependencies)]
-  for (const version of pinned) assert.match(String(version), /^\d+\.\d+\.\d+$/)
+  // An exact version, which can be a prerelease such as a compiler's release candidate, but never a
+  // range or a tag.
+  for (const version of pinned) assert.match(String(version), /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/)
   assert.equal(made.private, true)
   assert.equal(made.type, 'module')
-  assert.deepEqual(made.engines, { node: '>=24.2' })
+  assert.deepEqual(made.engines, { node: '>=26.13' })
   assert.deepEqual(made.scripts, {
     build: 'bifrost-module build',
-    test: "bifrost-module build && node --test 'test/*.test.ts'",
+    test: 'bifrost-module build && bifrost-module test',
     typecheck: 'tsc --noEmit',
+    lint: 'biome check',
+    format: 'biome format --write',
   })
+})
+
+// A new module lints with the workspace's own rules, so a non-null assertion or an explicit any is
+// an error there too, and its config names the schema of the Biome it pins. It formats the way the
+// workspace does, and the rest of the workspace's config is about its own files.
+test('aNewModuleLintsAsTheWorkspaceDoes', async t => {
+  const own = readJSON(join(workspace, 'biome.json'))
+  assert.deepEqual(own.linter.rules.style, { noNonNullAssertion: 'error' })
+  assert.deepEqual(own.linter.rules.suspicious, { noExplicitAny: 'error' })
+  const made = await scaffold({ folder: join(tempFolder(t), 'hello-module'), framework: '1.4.0' })
+  assert.deepEqual(readJSON(join(made.folder, 'biome.json')), {
+    $schema: `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`,
+    files: { includes: ['**/*.ts', '**/*.tsx'] },
+    formatter: own.formatter,
+    javascript: own.javascript,
+    json: { formatter: { enabled: false } },
+    assist: { enabled: false },
+    linter: own.linter,
+  })
+  assert.equal(own.$schema, `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`)
 })
 
 test('anUnreleasedCopyNeedsAFramework', t => {
@@ -488,6 +619,9 @@ test('theCommandMakesTheModuleAndSaysWhatsNext', t => {
     [readJSON(join(out, 'other', 'bifrost-module.json')).id, named.stdout.split('.')[0]],
     ['notes', 'Made My notes in other'],
   )
+  const notes = runMain(['jotter', '--starter', 'notes', '--framework', 'x'], out)
+  assert.equal(notes.status, 0, notes.stderr)
+  assert.equal(readJSON(join(out, 'jotter', 'bifrost-module.json')).permissions[0].id, 'llm-jobs')
   const refused = runMain(['hello-module', '--framework', 'x'], out)
   assert.equal(refused.status, 1)
   assert.equal(
@@ -498,7 +632,9 @@ test('theCommandMakesTheModuleAndSaysWhatsNext', t => {
 
 test('theCommandPrintsItsUsageForAnythingElse', t => {
   const out = tempFolder(t)
-  const usage = 'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]\n'
+  const usage =
+    'Usage: pnpm create @bifrost-modules/module <folder> [--starter minimal|notes] ' +
+    '[--id <id>] [--name <name>]\n'
   for (const args of [[], ['one', 'two'], ['hello-module', '--force'], ['hello-module', '--id']]) {
     const done = runMain(args, out)
     assert.deepEqual([done.status, done.stderr, done.stdout], [2, usage, ''], args.join(' '))
@@ -508,8 +644,10 @@ test('theCommandPrintsItsUsageForAnythingElse', t => {
 })
 
 test('anOldNodeIsTurnedAway', () => {
-  for (const version of ['22.12.0', '23.9.0', '24.0.0', '24.1.9']) assert.ok(isTooOld(version))
-  for (const version of ['24.2.0', '24.10.1', '25.0.0', '26.13.1']) {
+  for (const version of ['22.12.0', '24.2.0', '24.21.0', '25.0.0', '26.0.0', '26.9.0', '26.12.1']) {
+    assert.ok(isTooOld(version), version)
+  }
+  for (const version of ['26.13.0', '26.13.1', '26.15.1', '27.0.0']) {
     assert.ok(!isTooOld(version), version)
   }
 })

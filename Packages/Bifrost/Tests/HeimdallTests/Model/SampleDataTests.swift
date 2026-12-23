@@ -56,14 +56,12 @@ struct SampleDataTests {
             ])
         #expect(
             sample.sessions == [
-                SessionSummary(
-                    id: "sample-0", shortId: nil, name: "Fix the page", state: .working,
-                    folder: "/tmp/site", branch: "main", lastActivity: 2),
-                SessionSummary(
-                    id: "sample-1", shortId: nil, name: "Notes", state: .needsYou,
-                    folder: "/tmp/notes", branch: nil, lastActivity: 1),
+                Session(
+                    name: "Fix the page", state: "working", folder: "/tmp/site", branch: "main"),
+                Session(name: "Notes", state: "needs-you", folder: "/tmp/notes", branch: nil),
             ])
-        let rows = SessionSummary.list(try #require(sample.sessions))
+        // The rows go out in the file's order, through the cut every session list takes.
+        let rows = SessionSummary.fitted(try #require(sample.sessions))
         #expect(rows == .array(try #require(sample.sessions).map(\.wire)))
         #expect(
             sample.usage
@@ -106,8 +104,6 @@ struct SampleDataTests {
                 #"{"version":1,"colour":"red","zebra":1}"#, .unknownKey("colour"),
                 "sample-data.json has a key Bifrost doesn't know: colour"
             ),
-            (calls(#""session.list":[]"#), .unknownKey("calls.session.list"), ""),
-            (calls(#""séssions":[]"#), .unknownKey("calls.s?ssions"), ""),
             (
                 #"{"version":1,"":1}"#, .unknownKey("\"\""),
                 "sample-data.json has a key Bifrost doesn't know: \"\""
@@ -116,9 +112,10 @@ struct SampleDataTests {
             (#"{"version":1,"calls":[]}"#, .badAnswer("calls"), ""),
             (#"{"version":1,"storage":[]}"#, .badAnswer("storage"), ""),
             (#"{"version":1,"storage":{"Count":1}}"#, .badAnswer("storage.Count"), ""),
+            // A state can be one this build doesn't know, but never empty.
             (
                 calls(
-                    #""sessions.list":[{"branch":null,"folder":"/","name":"n","state":"busy"}]"#
+                    #""sessions.list":[{"branch":null,"folder":"/","name":"n","state":""}]"#
                 ),
                 .badAnswer("sessions.list"),
                 "sample-data.json has an answer that isn't the shape the real call gives: "
@@ -139,7 +136,6 @@ struct SampleDataTests {
                 ""
             ),
             (calls(#""llm.job":{}"#), .badAnswer("llm.job"), ""),
-            (calls(#""llm.job":{"answer":"hi"}"#), .badAnswer("llm.job"), ""),
             (calls(#""llm.job":{"text":3}"#), .badAnswer("llm.job"), ""),
         ]
         for (text, refusal, shown) in rows {
@@ -155,6 +151,73 @@ struct SampleDataTests {
         #expect(
             parse(#"{"version":1,"storage":{"k":"0123456789abcd"}}"#, limits: limits)
                 == .failure(.badAnswer("storage")))
+    }
+
+    // A file written for a later Bifrost, with calls and fields this one hasn't got, still loads.
+    // They make no difference to what it does have, and each is named for the Event log. The SDK's
+    // build refuses them, so a typo is caught there.
+    @Test func aNewerSampleLoadsOnAnOlderHost() throws {
+        let row = #"{"branch":null,"folder":"/","name":"n","state":"idle"}"#
+        let message = #"{"edited":false,"replies":0,"text":"Hi","threadTs":null,"#
+            + #""ts":"1733740000.000100","user":null}"#
+        func with(_ extra: String, _ object: String) -> String { "{\(extra),\(object.dropFirst())" }
+        let older = try parse(
+            calls(
+                #""sessions.list":[\#(row),\#(row)],"usage.get":\#(Self.usage),"#
+                    + #""serviceStatus.get":[\#(Self.service("{}"))],"llm.job":{"text":"hi"},"#
+                    + #""slack.channels":[{"id":"C0123ABCD","name":"general"}],"#
+                    + #""slack.history":{"C0123ABCD":[\#(message)]},"#
+                    + #""slack.thread":{"C0123ABCD/1733740000.000100":[\#(message)]}"#)
+        ).get()
+        var newer = try parse(
+            calls(
+                #""calendar.upcoming":[],"notify":{},"séssions":[],"#
+                    + #""sessions.list":[\#(row),\#(with(#""pins":2,"icon":{}"#, row))],"#
+                    + #""usage.get":\#(with(#""weeks":null"#, Self.usage)),"#
+                    + #""serviceStatus.get":[\#(Self.service(#"{"url":"x"}"#))],"#
+                    + #""llm.job":{"text":"hi","picture":1},"#
+                    + #""slack.channels":[{"id":"C0123ABCD","name":"general","topic":""}],"#
+                    + #""slack.history":{"C0123ABCD":[\#(with(#""reactions":3"#, message))]},"#
+                    + #""slack.thread":{"C0123ABCD/1733740000.000100":["#
+                    + #"\#(with(#""reactions":3"#, message))]}"#)
+        ).get()
+        #expect(older.unused.isEmpty)
+        #expect(
+            newer.unused == [
+                "calendar.upcoming", "icon in sessions.list", "notify", "picture in llm.job",
+                "pins in sessions.list", "reactions in slack.history",
+                "reactions in slack.thread", "s?ssions", "topic in slack.channels",
+                "url in serviceStatus.get", "weeks in usage.get",
+            ])
+        newer.unused = []
+        #expect(newer == older)
+
+        // A job with only an answer of a later kind has none this Bifrost can give.
+        let picture = try parse(calls(#""llm.job":{"picture":1}"#)).get()
+        #expect(picture.jobText == nil && picture.jobJSON == nil)
+        #expect(picture.unused == ["picture in llm.job"])
+
+        // The note names the first eight, so a file full of them can't fill the Event log.
+        #expect(older.unusedNote == nil)
+        #expect(
+            picture.unusedNote
+                == "sample-data.json has answers this version doesn't use: picture in llm.job.")
+        let many = (1...10).map { #""later.\#($0 + 10)":1"# }.joined(separator: ",")
+        #expect(
+            try parse(calls(many)).get().unusedNote
+                == "sample-data.json has answers this version doesn't use: later.11, later.12, "
+                + "later.13, later.14, later.15, later.16, later.17, later.18 and 2 more.")
+    }
+
+    private static let usage = #"{"fiveHour":{"resetsAt":null,"usedPercent":1},"#
+        + #""sevenDay":null,"source":"account","updatedAt":1}"#
+
+    // A service with one incident, with the incident's extra keys given.
+    private static func service(_ extra: String) -> String {
+        let more = extra.dropFirst().dropLast()
+        return #"{"checkedAt":1,"id":"api","level":"none","name":"API","since":null,"incidents":["#
+            + #"{"impact":"minor","name":"Slow","startedAt":null,"status":"s""#
+            + (more.isEmpty ? "" : ",\(more)") + "}]}"
     }
 
     // Slack's answers: the channels, each channel's messages, each thread's, and each user's
@@ -189,18 +252,14 @@ struct SampleDataTests {
             + #""ts":"1733740000.000100","user":null}"#
         let noTs = #"{"edited":false,"replies":0,"text":"Hi","threadTs":null,"user":null}"#
         let rows: [(String, String)] = [
-            (#""slack.channels":[{"id":"D0123ABCD","name":"dm"}]"#, "slack.channels"),
+            (#""slack.channels":[{"id":"general","name":"general"}]"#, "slack.channels"),
             (#""slack.channels":[{"id":"C0123ABCD"}]"#, "slack.channels"),
             (#""slack.channels":[{"id":"C0123ABCD","name":" "}]"#, "slack.channels"),
             (#""slack.channels":{"C0123ABCD":"general"}"#, "slack.channels"),
-            (#""slack.history":{"D0123ABCD":[\#(message)]}"#, "slack.history"),
+            (#""slack.history":{"C0123":[\#(message)]}"#, "slack.history"),
             (#""slack.history":{"general":[\#(message)]}"#, "slack.history"),
             (#""slack.history":{"C0123ABCD":[\#(noTs)]}"#, "slack.history"),
             (#""slack.history":{"C0123ABCD":\#(message)}"#, "slack.history"),
-            (
-                #""slack.history":{"C0123ABCD":[\#(message.dropLast()),"x":1}]}"#,
-                "slack.history"
-            ),
             (
                 #""slack.history":{"C0123ABCD":["#
                     + #"{"edited":false,"replies":1.5,"text":"Hi","threadTs":null,"#

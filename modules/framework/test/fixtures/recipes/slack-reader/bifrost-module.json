@@ -1,0 +1,8 @@
+{
+  "framework": 1,
+  "id": "slack-reader",
+  "name": "Slack reader",
+  "version": "1.0.0",
+  "panels": [{ "id": "main", "title": "Messages" }],
+  "permissions": [{ "id": "slack-read", "reason": "To show the channels you pick." }]
+}

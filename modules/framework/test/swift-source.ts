@@ -1,10 +1,9 @@
 // Reads values out of Bifrost's Swift source as text, so a test can hold the framework's copy of a
 // Heimdall rule to the Swift without the value typed in twice. It knows only the Swift those files
-// use for their values: let lines, numbers, strings with Unicode escapes, arrays and sets,
-// dictionaries, closed ranges, products, calls with labels, enum cases and the fields of a few
-// known values. Anything else throws with
-// the file and the line it couldn't read, so a reformat of the Swift fails the test loudly rather
-// than leaving it checking nothing.
+// use for their values: let lines, numbers, strings with Unicode escapes, arrays and sets, closed
+// ranges, products, calls with labels, enum cases and the fields of a few known values. Anything
+// else throws with the file and the line it couldn't read, so a reformat of the Swift fails the
+// test loudly rather than leaving it checking nothing.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -17,7 +16,7 @@ export interface SwiftFile {
   readonly text: string
 }
 
-// A file below Packages/Bifrost/Sources, such as 'Heimdall/Model/Blocks.swift'.
+// A file below Packages/Bifrost/Sources, such as 'Heimdall/Model/Wire.swift'.
 export function readSwift(path: string): SwiftFile {
   const name = `${SOURCES}/${path}`
   return { name, text: readFileSync(join(REPO, name), 'utf8') }
@@ -51,7 +50,7 @@ export interface SwiftArgument {
   readonly value: SwiftValue
 }
 
-// An enum case such as .icon, or one with arguments such as .text(max: 200, lines: false).
+// An enum case such as .standard, or one with arguments such as .seconds(5).
 export class SwiftCase {
   readonly name: string
   // null when the case is named with no arguments.
@@ -64,7 +63,7 @@ export class SwiftCase {
   }
 }
 
-// A type's initialiser, such as BlockSchema(...) or ModuleLimits(...).
+// A type's initialiser, such as ModuleLimits(...).
 export class SwiftCall {
   readonly name: string
   readonly args: readonly SwiftArgument[]
@@ -76,14 +75,7 @@ export class SwiftCall {
   }
 }
 
-export class SwiftDictionary {
-  readonly entries: ReadonlyMap<string, SwiftValue>
-  constructor(entries: ReadonlyMap<string, SwiftValue>) {
-    this.entries = entries
-  }
-}
-
-// A value whose fields an expression can read, such as limits.shortText, once readFields has made
+// A value whose fields an expression can read, such as UILimits.shortText, once readFields has made
 // it from a call.
 export class SwiftFields {
   readonly fields: ReadonlyMap<string, SwiftValue>
@@ -100,15 +92,11 @@ export type SwiftValue =
   | SwiftRange
   | SwiftCase
   | SwiftCall
-  | SwiftDictionary
   | SwiftFields
 
 type SwiftFunction = (args: readonly SwiftArgument[], line: number) => SwiftValue
 
-// Stands for a type whose members are enum cases, so PropType.text(...) reads as .text(...).
-export const enumType = Symbol('enumType')
-
-type Named = SwiftValue | SwiftFunction | typeof enumType
+type Named = SwiftValue | SwiftFunction
 
 // The names an expression can use besides true, false, Int(...) and Int32.max, which it always can.
 export type Environment = Readonly<Record<string, Named>>
@@ -221,7 +209,7 @@ class Tokens {
   }
 }
 
-// One expression, such as 4 * 1_048_576, .int(1...limits.fieldMax) or a dictionary of them.
+// One expression, such as 4 * 1_048_576, .seconds(5) or an array of them.
 function expression(tokens: Tokens, environment: Environment): SwiftValue {
   const start = product(tokens, environment)
   if (!tokens.isNext('...')) return start
@@ -260,7 +248,7 @@ function postfix(tokens: Tokens, environment: Environment): SwiftValue {
       break
     }
   }
-  if (typeof value === 'function' || value === enumType) {
+  if (typeof value === 'function') {
     return fail(tokens.file, tokens.last, 'a type where a value goes')
   }
   return value
@@ -268,7 +256,6 @@ function postfix(tokens: Tokens, environment: Environment): SwiftValue {
 
 function member(file: SwiftFile, base: Named, name: Token): Named {
   if (name.kind !== 'name') return fail(file, name.line, `the member ".${name.text}"`)
-  if (base === enumType) return new SwiftCase(name.text, null, name.line)
   if (base instanceof SwiftFields) {
     const field = base.fields.get(name.text)
     if (field !== undefined) return field
@@ -331,33 +318,16 @@ function intOf(file: SwiftFile): SwiftFunction {
   }
 }
 
-// An array such as ["a", "b"], a dictionary such as ["gap": gap], or [:] for an empty one.
+// An array or a set, such as ["a", "b"].
 function collection(tokens: Tokens, environment: Environment): SwiftValue {
-  if (tokens.isNext(':')) {
-    tokens.next('an empty dictionary')
-    tokens.expect(']')
-    return new SwiftDictionary(new Map())
-  }
   const items: SwiftValue[] = []
-  const entries = new Map<string, SwiftValue>()
   while (!tokens.isNext(']')) {
-    const line = tokens.peek()?.line ?? tokens.last
-    const value = expression(tokens, environment)
-    if (tokens.isNext(':')) {
-      tokens.next('a key')
-      if (typeof value !== 'string' || entries.has(value) || items.length > 0) {
-        fail(tokens.file, line, 'a dictionary key')
-      }
-      entries.set(value, expression(tokens, environment))
-    } else {
-      if (entries.size > 0) fail(tokens.file, line, 'a dictionary entry with no key')
-      items.push(value)
-    }
+    items.push(expression(tokens, environment))
     if (!tokens.isNext(',')) break
     tokens.next('a comma')
   }
   tokens.expect(']')
-  return entries.size > 0 ? new SwiftDictionary(entries) : items
+  return items
 }
 
 // An expression with nothing else after it on its last line, so a value the reader only half
@@ -411,16 +381,23 @@ export function matchesBetween(
 
 // The text each case gives in a switch of strings, such as ManifestRefusal.text, between where
 // start first appears and where end next appears after it. A text can go over more than one line
-// joined with +, and an interpolation such as \(id) comes back as {id}. A case with a text this
-// can't read, such as one with an escape, is left out, so the test that compares the texts fails.
+// joined with +, an interpolation such as \(id) comes back as {id}, an escaped quote as a quote,
+// and a Unicode escape such as \u{2013} as its character. A case with a text this can't read, such
+// as one with any other escape, is left out, so the test that compares the texts fails.
 export function readCaseTexts(file: SwiftFile, start: string, end: string): Map<string, string> {
-  const piece = String.raw`"((?:[^"\\\n]|\\\(\w+\))*)"`
+  const piece = String.raw`"((?:[^"\\\n]|\\"|\\\(\w+\)|\\u\{[0-9A-Fa-f]{1,6}\})*)"`
   const joined = String.raw`((?:${piece}\s*\+?\s*)+)`
   const pattern = new RegExp(String.raw`case \.(\w+)(?:\(let \w+\))?:\s*${joined}`, 'g')
   const texts = new Map<string, string>()
   for (const found of matchesBetween(file, start, end, pattern, 'any case with a text')) {
     const pieces = [...(found[2] ?? '').matchAll(new RegExp(piece, 'g'))].map(each => each[1])
-    texts.set(found[1] ?? '', pieces.join('').replace(/\\\((\w+)\)/g, '{$1}'))
+    const character = (_: string, hex: string) => String.fromCodePoint(parseInt(hex, 16))
+    const text = pieces
+      .join('')
+      .replace(/\\\((\w+)\)/g, '{$1}')
+      .replace(/\\u\{([0-9A-Fa-f]+)\}/g, character)
+      .replace(/\\"/g, '"')
+    texts.set(found[1] ?? '', text)
   }
   return texts
 }
@@ -453,6 +430,22 @@ export function readFields(
     fields.set(label, field)
   }
   return new SwiftFields(fields)
+}
+
+// ModuleLimits.standard, with the caps it takes from UILimits read from ui.json's generated Swift.
+export function readModuleLimits(): SwiftFields {
+  const generated = readSwift('Heimdall/Model/Capabilities/Blocks.generated.swift')
+  const names = matchesBetween(
+    generated,
+    'enum UILimits {',
+    '\n}',
+    /static let (\w+) =/g,
+    'any cap',
+  )
+  const caps = names.map(([, name = '']) => [name, findLet(generated, name)] as const)
+  return readFields(readSwift('Heimdall/Model/ModuleLimits.swift'), 'standard', {
+    UILimits: new SwiftFields(new Map(caps)),
+  })
 }
 
 // The cases of an enum, with the raw value when there is one and the name when there isn't, as
@@ -504,105 +497,4 @@ export function readTrueCases(file: SwiftFile, functionName: string): [number, n
   }
   for (const text of [':', 'true', 'default', ':', 'false', '}']) tokens.expect(text)
   return ranges
-}
-
-// The rule of one prop, in the shape PropRule in src/blocks/schema.ts has.
-export type SwiftPropRule =
-  | { kind: 'text'; max: number; lines: boolean }
-  | { kind: 'line' | 'int' | 'options'; min: number; max: number }
-  | { kind: 'choice'; values: string[] }
-  | { kind: 'icon' | 'bool' | 'handler' | 'cards' | 'link' | 'slackRef' }
-
-export interface SwiftBlockRule {
-  readonly props: Record<string, SwiftPropRule>
-  // Both sorted, as the Swift keeps them in a Set, and exactlyOne empty when it's left out.
-  readonly required: string[]
-  readonly exactlyOne: string[]
-  readonly children: string
-}
-
-const RANGED = ['line', 'int', 'options'] as const
-const PLAIN = ['icon', 'bool', 'handler', 'cards', 'link', 'slackRef'] as const
-
-function propRule(file: SwiftFile, value: SwiftValue, line: number): SwiftPropRule {
-  if (!(value instanceof SwiftCase)) return fail(file, line, "a prop type that isn't a case")
-  const list = value.args ?? []
-  const only = list.length === 1 && list[0]?.label === null ? list[0].value : undefined
-  const ranged = RANGED.find(kind => kind === value.name)
-  const plain = PLAIN.find(kind => kind === value.name)
-  if (value.name === 'text' && list.length === 2) {
-    const max = list.find(item => item.label === 'max')?.value
-    const lines = list.find(item => item.label === 'lines')?.value
-    if (typeof max === 'number' && typeof lines === 'boolean') return { kind: 'text', max, lines }
-  } else if (ranged !== undefined && only instanceof SwiftRange) {
-    return { kind: ranged, min: only.lowerBound, max: only.upperBound }
-  } else if (value.name === 'choice' && Array.isArray(only)) {
-    const values = only.filter(item => typeof item === 'string')
-    if (values.length === only.length) return { kind: 'choice', values }
-  } else if (plain !== undefined && value.args === null) {
-    return { kind: plain }
-  }
-  return fail(file, value.line, `the prop type .${value.name}`)
-}
-
-function blockRule(file: SwiftFile, value: SwiftValue, line: number): SwiftBlockRule {
-  if (!(value instanceof SwiftCall) || value.name !== 'BlockSchema') {
-    return fail(file, line, "a case that isn't one BlockSchema(...)")
-  }
-  const [props, ...rest] = value.args
-  if (props === undefined || props.label !== null || !(props.value instanceof SwiftDictionary)) {
-    return fail(file, value.line, 'the props of a BlockSchema')
-  }
-  const rules: Record<string, SwiftPropRule> = {}
-  for (const [key, type] of props.value.entries) rules[key] = propRule(file, type, value.line)
-  let required: string[] = []
-  let exactlyOne: string[] = []
-  let children: string | null = null
-  for (const { label, value: field } of rest) {
-    if (label === 'required' && Array.isArray(field)) {
-      required = field.map(item => String(item)).sort()
-    } else if (label === 'exactlyOne' && Array.isArray(field)) {
-      exactlyOne = field.map(item => String(item)).sort()
-    } else if (label === 'children' && field instanceof SwiftCase && field.args === null) {
-      children = field.name
-    } else {
-      fail(file, value.line, `the ${label ?? 'unlabelled'} argument of a BlockSchema`)
-    }
-  }
-  if (children === null) return fail(file, value.line, 'a BlockSchema with no children rule')
-  return { props: rules, required, exactlyOne, children }
-}
-
-// What BlockSchema.of gives for each BlockKind case, by the case's name. It reads the lets at the
-// top of of(_:limits:) first, such as short and gap, and then each case of its switch, with
-// limits, wireIDs and CallLimits from the environment.
-export function readBlockSchemas(
-  file: SwiftFile,
-  environment: Environment,
-): Map<string, SwiftBlockRule> {
-  const start = file.text.search(/\bstatic func of\(/)
-  if (start < 0) throw new Error(`${file.name}: couldn't find BlockSchema.of`)
-  const tokens = new Tokens(file, start)
-  while (!tokens.isNext('{')) tokens.next('the body of BlockSchema.of')
-  tokens.expect('{')
-  const names: Record<string, Named> = { ...environment }
-  while (tokens.isNext('let')) {
-    tokens.expect('let')
-    const name = tokens.next('a name')
-    tokens.expect('=')
-    names[name.text] = wholeExpression(tokens, names)
-  }
-  for (const text of ['return', 'switch', 'kind', '{']) tokens.expect(text)
-  const schemas = new Map<string, SwiftBlockRule>()
-  while (tokens.isNext('case')) {
-    tokens.expect('case')
-    tokens.expect('.')
-    const kind = tokens.next('a block kind')
-    tokens.expect(':')
-    if (schemas.has(kind.text)) fail(file, kind.line, `.${kind.text} a second time`)
-    const line = tokens.peek()?.line ?? kind.line
-    schemas.set(kind.text, blockRule(file, wholeExpression(tokens, names), line))
-  }
-  tokens.expect('}')
-  return schemas
 }

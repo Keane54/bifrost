@@ -30,6 +30,40 @@ private func start(_ command: Command, on clock: ManualClock) -> Task<ExecResult
     return Task { await runner.run(command) }
 }
 
+// The start of a script that leaves a child behind: a sleep in the background, in the script's
+// process group, which writes its pid to the file child in the folder the script gets as $1.
+private let leaveChild = "/bin/sleep 60 & echo $! > \"$1/child\"; "
+
+// A script in the folder, as a command that owns its process group.
+private func ownGroup(
+    _ script: String, in temp: TemporaryFolder, timeout: Duration = .seconds(10),
+    killSignal: KillSignal = .kill, outputLimit: Int = 1_048_576, waitsForEnd: Bool = false
+) -> Command {
+    Command(
+        "/bin/sh", ["-c", script, "sh", temp.path], timeout: timeout, killSignal: killSignal,
+        outputLimit: outputLimit, waitsForEnd: waitsForEnd, ownsGroup: true)
+}
+
+// True once the process has ended and been reaped, as a zombie still answers kill(pid, 0).
+private func isGone(_ pid: pid_t) -> Bool {
+    kill(pid, 0) == -1 && errno == ESRCH
+}
+
+// How long a test waits for a killed child to go: well short of the child's 60 s sleep, so a
+// child nothing killed is still there when the wait ends.
+private let childGoes = Duration.seconds(30)
+
+// The test of a program that leaves its group needs perl, as sh can't move itself into another
+// group, so it skips on a Mac without it.
+private let hasPerl = FileManager.default.isExecutableFile(atPath: "/usr/bin/perl")
+
+// A runner that only has run(_:), as the tests' fakes do, so it gets run(_:started:)'s default.
+private struct OnlyRun: CommandRunner {
+    func run(_ command: Command) async -> ExecResult {
+        ExecResult(.exited(0), stdout: "ran")
+    }
+}
+
 @Suite("process runner", .testTimeLimit, .tags(.realProcess))
 struct ProcessRunnerTests {
     // The tests start real programs.
@@ -497,5 +531,276 @@ struct ProcessRunnerTests {
         let result = await task.value
         #expect(result.end == .cancelled)
         #expect(result.stderr == stoppedText)
+    }
+
+    // MARK: A command that owns its process group
+
+    // Foundation's Process starts the script in a process group of its own, which a command
+    // that owns its group relies on, and the child the script leaves is in that group too.
+    @MainActor
+    @Test func aCommandThatOwnsItsGroupLeadsIt() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let script = leaveChild + "echo $$ > \"$1/pid\"; exec /bin/sleep 60"
+        let task = start(ownGroup(script, in: temp), on: ManualClock())
+        defer { task.cancel() }
+        try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
+        let pid = try #require(pidIn(temp.appending("pid")))
+        let child = try #require(pidIn(temp.appending("child")))
+        #expect(getpgid(pid) == pid)
+        #expect(getpgid(child) == pid)
+        task.cancel()
+        #expect(await ended(task).end == .cancelled)
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    // A cancel of a command that waits for its end takes the whole group, and the result comes
+    // once the script has gone.
+    @MainActor
+    @Test func aCancelKillsTheGroup() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let script = leaveChild + "echo $$ > \"$1/pid\"; exec /bin/sleep 60"
+        let task = start(ownGroup(script, in: temp, waitsForEnd: true), on: ManualClock())
+        defer { task.cancel() }
+        try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
+        let pid = try #require(pidIn(temp.appending("pid")))
+        let child = try #require(pidIn(temp.appending("child")))
+        task.cancel()
+        #expect(await ended(task).end == .cancelled)
+        #expect(isGone(pid))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    @MainActor
+    @Test func aTimeoutKillsTheGroup() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let task = start(ownGroup(leaveChild + "exec /bin/sleep 60", in: temp), on: clock)
+        defer { task.cancel() }
+        try #require(await waitUntil { pidIn(temp.appending("child")) != nil })
+        let child = try #require(pidIn(temp.appending("child")))
+        try #require(await clock.waitForSleepers(1))
+        clock.advance(by: .seconds(10))
+        #expect(await ended(task).end == .timedOut)
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    @MainActor
+    @Test func anOverflowKillsTheGroup() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let script = leaveChild + "printf \"%064d\" 0; exec /bin/sleep 60"
+        let task = start(ownGroup(script, in: temp, outputLimit: 16), on: ManualClock())
+        defer { task.cancel() }
+        #expect(await ended(task).end == .overflow)
+        let child = try #require(pidIn(temp.appending("child")))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    // The script ends by itself and leaves its child running, with its output somewhere else so
+    // the result doesn't wait for it. The SIGKILL to the group after the end still takes it.
+    @MainActor
+    @Test func aChildLeftAtTheEndIsKilled() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let script = "/bin/sleep 60 > /dev/null 2>&1 & echo $! > \"$1/child\"; exit 0"
+        let task = start(ownGroup(script, in: temp), on: ManualClock())
+        defer { task.cancel() }
+        #expect(await ended(task) == ExecResult(.exited(0)))
+        let child = try #require(pidIn(temp.appending("child")))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    // The child keeps the script's stdout open, which held a result until the timeout before
+    // (aTimeoutStopsTheReadsOfAProgramThatLeftAChild). The clock never moves, so the result can
+    // only come from the group's SIGKILL at the script's end, and it comes well before the
+    // child's own sleep would have ended.
+    @MainActor
+    @Test func aChildHoldingStdoutDoesntHoldTheAnswer() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let task = start(ownGroup(leaveChild + "echo done", in: temp), on: ManualClock())
+        defer { task.cancel() }
+        let end = TaskEnd(task)
+        try #require(await waitUntil(within: childGoes) { end.ended })
+        #expect(await ended(task) == ExecResult(.exited(0), stdout: "done\n"))
+        let child = try #require(pidIn(temp.appending("child")))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    // The script ignores SIGTERM and waits for its child, which it started before the trap, so
+    // only a SIGTERM to the whole group can end the child while the script still runs. The
+    // group's SIGKILL after the end can't stand in for it, as the script only ends at the
+    // grace's SIGKILL, and the clock gets there after the child has been checked.
+    @MainActor
+    @Test func aSIGTERMGoesToTheWholeGroup() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let script = leaveChild + "trap '' TERM; echo $$ > \"$1/pid\"; wait; exec /bin/sleep 60"
+        let task = start(ownGroup(script, in: temp, killSignal: .terminate), on: clock)
+        defer { task.cancel() }
+        try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
+        let pid = try #require(pidIn(temp.appending("pid")))
+        let child = try #require(pidIn(temp.appending("child")))
+        try #require(await clock.waitForSleepers(1))
+        clock.advance(by: .seconds(10))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+        #expect(kill(pid, 0) == 0)
+        try #require(await clock.waitForSleepers(1))
+        clock.advance(by: Command.defaultTerminateGrace)
+        #expect(await ended(task).end == .timedOut)
+    }
+
+    // A program that moves itself into another group of its session, here the test's own,
+    // leaves nothing in the group the runner signals, so only the signal to its own pid can
+    // stop it. It moves once the timeout's sleeper shows the run has checked its group.
+    @MainActor
+    @Test(.enabled(if: hasPerl, "Needs /usr/bin/perl"))
+    func aProgramThatLeavesItsGroupStillStops() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let script = [
+            #"my ($d, $g) = @ARGV;"#,
+            #"for (1 .. 3000) { last if -e "$d/go"; select(undef, undef, undef, 0.02) }"#,
+            #"-e "$d/go" or exit 1; setpgrp(0, $g) or exit 1;"#,
+            #"open(my $f, '>', "$d/pid") or exit 1; print $f "$$\n"; close($f); sleep 60;"#,
+        ].joined(separator: " ")
+        let command = Command(
+            "/usr/bin/perl", ["-e", script, temp.path, String(getpgrp())], waitsForEnd: true,
+            ownsGroup: true)
+        let task = start(command, on: clock)
+        defer { task.cancel() }
+        try #require(await clock.waitForSleepers(1))
+        try Data().write(to: temp.url.appending(path: "go"))
+        try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
+        let pid = try #require(pidIn(temp.appending("pid")))
+        #expect(getpgid(pid) == getpgrp())
+        let end = TaskEnd(task)
+        task.cancel()
+        // The wait records the issue itself, and a program nothing stopped is stopped here so
+        // it doesn't sit in the test's group.
+        let stopped = await waitUntil(within: childGoes) { end.ended }
+        if !stopped { kill(pid, SIGKILL) }
+        #expect(await ended(task).end == .cancelled)
+        #expect(isGone(pid))
+    }
+
+    // R17: a program can end, and even be reaped, before the runner checks its group, and its
+    // result stands, as the check takes ESRCH as a program that has already gone.
+    @Test func aCommandThatExitsAtOnceKeepsItsResult() async {
+        for _ in 0..<5 {
+            let result = await run(Command("/bin/echo", ["hi"], timeout: ends, ownsGroup: true))
+            #expect(result == ExecResult(.exited(0), stdout: "hi\n"))
+        }
+    }
+
+    // started hears the pid the program itself prints, once, and a program that can't start
+    // gives it nothing.
+    @Test func startedGivesThePidOnce() async {
+        let pids = Recorder<pid_t>()
+        let result = await ProcessRunner().run(
+            Command("/bin/sh", ["-c", "echo $$"], timeout: ends), started: { pids.record($0) })
+        #expect(result.end == .exited(0))
+        #expect(pids.values.map { "\($0)\n" } == [result.stdout])
+        let none = Recorder<pid_t>()
+        let missing = await ProcessRunner().run(
+            Command("/bin/no-such-program", [], timeout: ends), started: { none.record($0) })
+        #expect(missing.end == .notStarted)
+        #expect(none.values.isEmpty)
+    }
+
+    // R17: ClaudeRunner holds its runner as any CommandRunner, so the real runner's own form has
+    // to be the one a call through the existential reaches. A runner with only run(_:) still runs
+    // the command and has no pid to give.
+    @Test func startedComesThroughAnyCommandRunner() async {
+        let runner: any CommandRunner = ProcessRunner()
+        let pids = Recorder<pid_t>()
+        let result = await runner.run(
+            Command("/bin/sh", ["-c", "echo $$"], timeout: ends), started: { pids.record($0) })
+        #expect(result.end == .exited(0))
+        #expect(pids.values.map { "\($0)\n" } == [result.stdout])
+        let plain: any CommandRunner = OnlyRun()
+        let none = Recorder<pid_t>()
+        let answer = await plain.run(
+            Command("/bin/sh", ["-c", "exit 0"], timeout: ends), started: { none.record($0) })
+        #expect(answer.stdout == "ran")
+        #expect(none.values.isEmpty)
+    }
+
+    // A run the runner refuses for not leading its group ends notStarted, so started hears
+    // nothing. Foundation always starts the program in a group of its own, so the group check
+    // here says no to reach the refusal, and the runner kills the program as it would then.
+    @Test func startedHearsNothingWhenTheGroupIsRefused() async {
+        let pids = Recorder<pid_t>()
+        let execution = Execution(
+            Command("/bin/sleep", ["60"], timeout: ends, waitsForEnd: true, ownsGroup: true),
+            clock: ManualClock(), started: { pids.record($0) }, groupCheck: { _ in false })
+        let result = await execution.run()
+        #expect(result == ExecResult(.notStarted, stderr: Command.groupRefusedText))
+        #expect(pids.values.isEmpty)
+    }
+
+    // The group gets one SIGKILL at most. A stop's SIGKILL reaches every member while the program
+    // still runs, so none goes after its end, when the pid may already be free, while a program
+    // that ends by itself, or on a SIGTERM, still leaves its group the one after the end (final
+    // review M4).
+    @Test func theGroupGetsOneSIGKILLAtMost() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let stopped = Recorder<Int32>()
+        let pids = Recorder<pid_t>()
+        let execution = Execution(
+            Command("/bin/sleep", ["60"], timeout: ends, waitsForEnd: true, ownsGroup: true),
+            clock: ManualClock(), started: { pids.record($0) },
+            groupSignal: { stopped.record($0) })
+        let run = Task { await execution.run() }
+        #expect(await waitUntil { !pids.values.isEmpty })
+        execution.stop(.cancelled)
+        #expect(await ended(run).end == .cancelled)
+        #expect(stopped.values == [SIGKILL])
+
+        let exited = Recorder<Int32>()
+        let done = await Execution(
+            Command("/bin/sh", ["-c", "exit 0"], timeout: ends, ownsGroup: true),
+            clock: ManualClock(), groupSignal: { exited.record($0) }
+        ).run()
+        #expect(done.end == .exited(0))
+        #expect(exited.values == [SIGKILL])
+
+        let terminated = Recorder<Int32>()
+        let marked = Recorder<pid_t>()
+        let gentle = Execution(
+            ownGroup("exec /bin/sleep 60", in: temp, timeout: ends, killSignal: .terminate),
+            clock: ManualClock(), started: { marked.record($0) },
+            groupSignal: { terminated.record($0) })
+        let ending = Task { await gentle.run() }
+        #expect(await waitUntil { !marked.values.isEmpty })
+        gentle.stop(.timedOut)
+        #expect(await ended(ending).end == .timedOut)
+        #expect(terminated.values == [SIGTERM, SIGKILL])
+    }
+
+    // The task's cancel handler calls stop whenever the cancel comes, so a cancel can reach the
+    // run after it has begun but before the spawn. The run then starts no program and started
+    // hears nothing.
+    @Test func startedHearsNothingForACancelBeforeTheSpawn() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let mark = temp.appending("ran")
+        let pids = Recorder<pid_t>()
+        let execution = Execution(
+            Command(
+                "/bin/sh", ["-c", ": > '\(mark)'"], timeout: ends, waitsForEnd: true,
+                ownsGroup: true),
+            clock: ManualClock(), started: { pids.record($0) })
+        execution.stop(.cancelled)
+        let result = await execution.run()
+        #expect(result == ExecResult(.cancelled, stderr: stoppedText))
+        #expect(pids.values.isEmpty)
+        #expect(!fileExists(mark))
     }
 }

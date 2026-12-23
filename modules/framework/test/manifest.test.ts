@@ -1,13 +1,17 @@
-// Tests checkManifest, parseVersion and checkTag against Bifrost's own rules: every key set,
-// length, permission id and refusal text is read from the Swift, and each rule is tried with a
-// manifest Bifrost takes and ones it refuses. Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// Tests checkManifest, parseVersion and checkTag against Bifrost's own rules: every key set, length
+// and refusal text is read from the Swift, the permission ids and the daily caps a manifest can
+// suggest come from the capability specs, and each rule is tried with a manifest Bifrost takes and
+// ones it refuses. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/manifest.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+
+import { describe, test } from 'vitest'
 
 import { icons } from '../src/blocks/schema.ts'
+import type { ManifestRefusal } from '../src/build/manifest.ts'
 import {
   checkManifest,
+  checkRequires,
   hostRules,
   isHostName,
   ManifestError,
@@ -17,20 +21,19 @@ import {
   parseHost,
   permissionIds,
 } from '../src/build/manifest.ts'
-import type { ManifestRefusal } from '../src/build/manifest.ts'
 import { checkTag, parseVersion, versionRules } from '../src/build/version.ts'
+import { callLimits } from '../src/testing/generated/index.ts'
+import { manifestCases, permissionCases, readingBase, readingCases } from './manifest-cases.ts'
+import type { Environment } from './swift-source.ts'
 import {
   findLet,
   matchesBetween,
   readCases,
   readCaseTexts,
-  readFields,
   readStrings,
   readSwift,
-  SwiftFields,
   SwiftRange,
 } from './swift-source.ts'
-import type { Environment } from './swift-source.ts'
 import { manifest } from './temp-module.ts'
 
 const manifestSwift = readSwift('Heimdall/Model/ModuleManifest.swift')
@@ -52,29 +55,15 @@ test('theManifestRulesMatchHeimdall', () => {
   for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
-  const permissions = readCases(readSwift('Heimdall/Model/Permissions.swift'), 'ModulePermission')
-  assert.deepEqual(
-    [...permissionIds],
-    permissions.map(each => each.value),
-  )
-  const choices = readCases(readSwift('BifrostSessions/Model/ModelChoice.swift'), 'ModelChoice')
-  // The empty choice is the default, which gives no --model, so a manifest can't suggest it.
+  // Heimdall reads a model as jobs.json's JobModel, which is what models comes from too.
+  const named = readCases(readSwift('Heimdall/Model/Capabilities/Jobs.generated.swift'), 'JobModel')
   assert.deepEqual(
     [...models],
-    choices.map(each => each.value).filter(value => value !== ''),
+    named.map(each => each.value),
   )
+  assert.ok(manifestSwift.text.includes('model = JobModel(rawValue: name)'))
 
-  const callLimits = readFields(readSwift('Heimdall/Model/CallLimits.swift'), 'standard')
-  const CallLimits = new SwiftFields(new Map([['standard', callLimits]]))
-  assert.deepEqual(manifestRules.dailyCaps, range('dailyCaps', { CallLimits }))
-  for (const name of [
-    'frameworks',
-    'idLength',
-    'nameLength',
-    'panelCount',
-    'panelIDLength',
-    'reasonLength',
-  ] as const) {
+  for (const name of ['frameworks', 'requiresRevisions'] as const) {
     assert.deepEqual(manifestRules[name], range(name), name)
   }
   assert.equal(manifestRules.hashLength, findLet(manifestSwift, 'hashLength'))
@@ -87,15 +76,25 @@ test('theManifestRulesMatchHeimdall', () => {
     'how much of an id printableID shows',
   )
   assert.equal(manifestRules.idShown, Number(shown?.[1]))
-  const [hosts] = matchesBetween(
-    manifestSwift,
-    'private static func hosts',
-    '\n    }',
-    /\((\d+)\.\.\.LinkHost\.most\)/g,
-    'how many hosts open-links can name',
-  )
-  const most = findLet(linkHostSwift, 'most')
-  assert.deepEqual(manifestRules.hostCount, { min: Number(hosts?.[1]), max: most })
+  // Heimdall takes the counts and lengths from CallLimits.standard, which comes from the same
+  // specs.
+  for (const [name, limit] of [
+    ['idLength', 'manifestID'],
+    ['nameLength', 'manifestName'],
+    ['panelIDLength', 'manifestPanelID'],
+    ['reasonLength', 'manifestReason'],
+    ['panelCount', 'manifestPanels'],
+    ['permissionsMost', 'manifestPermissions'],
+    ['dailyCaps', 'dailyCapRange'],
+    ['requiresMost', 'manifestRequires'],
+  ] as const) {
+    assert.ok(
+      manifestSwift.text.includes(`private static let ${name} = CallLimits.standard.${limit}\n`),
+      name,
+    )
+    assert.deepEqual(manifestRules[name], callLimits[limit], name)
+  }
+  assert.deepEqual(manifestRules.hostCount, { min: 1, max: findLet(linkHostSwift, 'most') })
 
   const version = readSwift('Heimdall/Model/ModuleVersion.swift')
   assert.equal(versionRules.maxLength, findLet(version, 'maxLength'))
@@ -313,7 +312,7 @@ test('theReservedNamesMatchHeimdall', () => {
   const sorted = (list: readonly string[]) => [...list].sort()
   assert.deepEqual(sorted(manifestRules.reserved), sorted(readStrings(manifestSwift, 'reserved')))
   assert.deepEqual(manifestRules.builtInNames, sideBarNames())
-  assert.equal(manifestRules.builtInNames.length, 16)
+  assert.equal(manifestRules.builtInNames.length, 14)
 
   for (const name of manifestRules.builtInNames) withField('name', name, 'reservedName', name)
   withField('name', 'Settings', 'reservedName', 'Settings')
@@ -322,7 +321,7 @@ test('theReservedNamesMatchHeimdall', () => {
   withField('name', 'Re\u{200C}views', 'reservedName', 'Reviews')
   withField('name', ' usage\u{2800}hud ', 'reservedName', 'Usage HUD')
   withField('name', 'NewSession', 'reservedName', 'New session')
-  withField('name', 'reactivate ALL', 'reservedName', 'Reactivate all')
+  withField('name', 'resume ALL', 'reservedName', 'Resume all')
   // A side bar name with a space and then a dash after it reads as that button's dot tooltip, and
   // a blank letter counts as the space, but a dash straight after the name doesn't.
   withField('name', 'Daily update - Not sent yet', 'reservedName', 'Daily update')
@@ -331,11 +330,17 @@ test('theReservedNamesMatchHeimdall', () => {
   withField('name', 'Settings\u{200C} \u{2212} sync', 'reservedName', 'Settings')
   withField('name', 'Reviews \u{200C}- mine', 'reservedName', 'Reviews')
   withField('name', 'Settings\u{2800}- sync', 'reservedName', 'Settings')
-  withField('name', 'Launch - pad', 'reservedName', 'Launch')
+  withField('name', 'Layouts - pad', 'reservedName', 'Layouts')
   withField('name', 'Event log \u{FF0D} x', 'reservedName', 'Event log')
   const fine = [
-    'Overviews - mine', 'Reviews 2 - mine', 'Settings: sync', 'Settings-sync', 'Launch-pad',
-    'PERFORMANCE\u{2014}Warning', 'Settings\u{200C}-sync', 'Daily update\u{2013} notes',
+    'Overviews - mine',
+    'Reviews 2 - mine',
+    'Settings: sync',
+    'Settings-sync',
+    'Launch - pad',
+    'PERFORMANCE\u{2014}Warning',
+    'Settings\u{200C}-sync',
+    'Daily update\u{2013} notes',
   ]
   for (const name of fine) withField('name', name, null)
   withField('name', 'Heimdall', 'badName')
@@ -366,11 +371,11 @@ test('aNinePanelManifestIsRefused', () => {
 
 test('anIconBifrostDoesntHaveIsRefused', () => {
   for (const icon of icons) withField('panels', [panel({ icon })], null)
-  for (const icon of ['rocket', 'List', '', null, 1]) {
+  for (const icon of ['unicorn', 'List', '', null, 1]) {
     withField('panels', [panel({ icon })], 'badIcon')
   }
   // Each panel is checked in turn, so the first panel's icon comes before a later panel's id.
-  withField('panels', [panel({ icon: 'rocket' }), panel({ id: 'Bad' })], 'badIcon')
+  withField('panels', [panel({ icon: 'unicorn' }), panel({ id: 'Bad' })], 'badIcon')
 })
 
 test('anUnknownPermissionIsRefused', () => {
@@ -379,9 +384,10 @@ test('anUnknownPermissionIsRefused', () => {
   withField('permissions', odd, 'unknownPermission', '?ead??iles?')
   const long = [permission('x'.repeat(50))]
   withField('permissions', long, 'unknownPermission', 'x'.repeat(40))
-  // A list longer than every permission is refused before any entry is read.
-  const tooMany = [permission('read-files'), ...permissionIds.map(id => permission(id))]
-  withField('permissions', tooMany, 'badPermissions')
+  // A list of more than 32 is refused before any entry is read.
+  const files = Array.from({ length: 33 }, (_, index) => permission(`read-files-${index}`))
+  withField('permissions', files, 'badPermissions')
+  withField('permissions', files.slice(1), 'unknownPermission', 'read-files-1')
   for (const entry of [{ reason: 'Shows it.' }, { id: 7, reason: 'Shows it.' }, 'notify', null]) {
     withField('permissions', [entry], 'badPermissions')
   }
@@ -482,30 +488,120 @@ test('aVersionAndCodeHashBifrostWouldRefuseAreRefused', () => {
 
 // Each value is checked in the order Bifrost checks it, so a manifest with two things wrong hears
 // about the same one from both.
-test('theChecksGoInBifrostsOrder', () => {
+describe('theChecksGoInBifrostsOrder', () => {
   const bad = {
     id: 'X',
     name: '',
     panels: [],
     permissions: [permission('read-files')],
     suggests: { model: 'gpt' },
+    requires: {},
     version: '1',
     codeSha256: 'x',
   }
-  const order: [keyof typeof bad, ManifestRefusal][] = [
-    ['id', 'badID'],
-    ['name', 'badName'],
-    ['panels', 'badPanels'],
-    ['permissions', 'unknownPermission'],
-    ['suggests', 'badSuggests'],
-    ['version', 'badVersion'],
-    ['codeSha256', 'badCodeHash'],
+  const order: { key: keyof typeof bad; refusal: ManifestRefusal }[] = [
+    { key: 'id', refusal: 'badID' },
+    { key: 'name', refusal: 'badName' },
+    { key: 'panels', refusal: 'badPanels' },
+    { key: 'permissions', refusal: 'unknownPermission' },
+    { key: 'suggests', refusal: 'badSuggests' },
+    { key: 'requires', refusal: 'badRequires' },
+    { key: 'version', refusal: 'badVersion' },
+    { key: 'codeSha256', refusal: 'badCodeHash' },
   ]
-  order.forEach(([key, refusal], index) => {
-    const fields = Object.fromEntries(order.slice(index).map(([each]) => [each, bad[each]]))
-    const shown = refusal === 'unknownPermission' ? 'read-files' : ''
-    refused(manifest(fields), refusal, shown, key)
+  // Each key wrong along with every key after it, so it's the one refused.
+  test.each(order.map((each, index) => ({ ...each, index })))(
+    '$key comes before everything after it, as $refusal',
+    ({ refusal, index }) => {
+      const fields = Object.fromEntries(order.slice(index).map(({ key }) => [key, bad[key]]))
+      const shown = refusal === 'unknownPermission' ? 'read-files' : ''
+      refused(manifest(fields), refusal, shown)
+    },
+  )
+})
+
+const requiresFile = manifestCases
+const requiresCases = requiresFile.cases
+
+// Permissions a module needs and ones it can do without, known and unknown. An unknown optional
+// one is the only place the two sides differ: a host takes it, as a later Bifrost may have it,
+// and this SDK refuses it by name, as it knows every one it can ship.
+describe('permissionsTakesWhatBifrostTakes', () => {
+  test('theOnlyDifferenceIsAnUnknownOptionalOne', () => {
+    for (const each of permissionCases) {
+      const later = each.permissions.some(entry => {
+        const { id, optional } = entry as { id: string; optional?: unknown }
+        return /^(calendar|later)-/.test(id) && optional === true
+      })
+      if (each.sdk !== undefined) assert.ok(later, each.name)
+      if ((each.unknown ?? []).length > 0) assert.ok(each.sdk !== undefined, each.name)
+    }
   })
+
+  test.each(permissionCases)('$name', each => {
+    const { refusal, shown = '' } = each.sdk ?? each
+    withField('permissions', each.permissions, refusal, shown)
+  })
+})
+
+// What a manifest from a later SDK reads as. A host says incompatible where something it needs is
+// missing, and this SDK only ever refuses it for the first thing it doesn't know, or takes it and
+// leaves what it requires to the compiler.
+describe('aLaterSDKsManifestReadsAsBifrostReadsIt', () => {
+  test('incompatibleAlwaysSaysWhatIsMissing', () => {
+    for (const { name, reads, refusal, logLine } of readingCases) {
+      assert.equal(logLine !== undefined, reads === 'incompatible', name)
+      if (reads !== 'incompatible') assert.equal(refusal !== null, reads === 'refused', name)
+    }
+  })
+
+  test.each(readingCases)('$name', ({ fields, refusal, shown = '', name }) => {
+    const value = { ...readingBase, ...fields }
+    if (refusal === null) assert.equal(checkManifest(value), value)
+    else refused(value, refusal, shown, name)
+  })
+})
+
+describe('requiresTakesWhatBifrostTakes', () => {
+  test('theTextsAreTheOnesBothValidatorsGive', () => {
+    assert.ok(requiresCases.length >= 20)
+    // The texts both validators give, word for word, each in pieces so no line of the file gets
+    // too long, with the path in place of {path}.
+    const codes = ['badRequires', 'tooManyRequires', 'badRequiresName', 'badRequiresRevision']
+    assert.deepEqual(Object.keys(requiresFile.texts).sort(), [...codes].sort())
+    for (const code of codes as ManifestRefusal[]) {
+      assert.equal(manifestRefusals[code], requiresFile.texts[code]?.join(''), code)
+    }
+  })
+
+  test.each(requiresCases)('$name', each => {
+    const given = Object.hasOwn(each, 'requires')
+    const value = given ? manifest({ requires: each.requires }) : manifest()
+    if (each.refusal === null) {
+      assert.equal(checkManifest(value).requires, each.requires)
+      if (given) assert.equal(checkRequires(each.requires), each.requires)
+    } else {
+      refused(value, each.refusal, each.shown ?? '', each.name)
+      const message = manifestRefusals[each.refusal].replace(/\{\w+\}/, each.shown ?? '')
+      assert.throws(() => checkRequires(each.requires), { refusal: each.refusal, message })
+    }
+  })
+})
+
+// requires comes after suggests and before the version, so a manifest refused for anything checked
+// before it keeps the answer it had, and one with requires wrong as well as a later key hears about
+// requires.
+test('requiresIsCheckedAfterSuggests', () => {
+  refused(manifest({ id: 'X', requires: {} }), 'badID')
+  refused(manifest({ suggests: { model: 'gpt' }, requires: { Slack: 1 } }), 'badSuggests')
+  const unknown = manifest({ permissions: [permission('read-files')], requires: [] })
+  refused(unknown, 'unknownPermission', 'read-files')
+  const revision = manifest({ requires: { slack: 0 }, version: '1' })
+  refused(revision, 'badRequiresRevision', 'requires.slack')
+  refused(manifest({ requires: {}, codeSha256: 'x' }), 'badRequires')
+  // A key inside requires is a capability's name, never one Bifrost has to know.
+  const known = manifest({ requires: { 'some-later-capability': 2 } })
+  assert.equal(checkManifest(known), known)
 })
 
 test('parseVersionTakesWhatBifrostTakes', () => {

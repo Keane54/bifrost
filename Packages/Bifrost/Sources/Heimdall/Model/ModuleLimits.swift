@@ -1,7 +1,7 @@
 // The caps Heimdall keeps on every module. Every running module gets `standard`, and the fields
 // are vars so a test can lower one. A text cap counts UTF-16 units rather than characters, as
 // that's what bounds the bytes once the text is JSON on a line, and a character can hold any
-// number of combining marks.
+// number of combining marks. The caps on what a module draws are ui.json's, through UILimits.
 package struct ModuleLimits: Sendable, Equatable {
     // The nodes in a module's tree, text nodes included, and how deep it can go (the root is 0).
     package var nodes: Int
@@ -58,11 +58,12 @@ package struct ModuleLimits: Sendable, Equatable {
     package var reloadDebounce: Duration
 
     package static let standard = ModuleLimits(
-        nodes: 5_000, depth: 24, opsPerBatch: 20_000, rateBurst: 20_000, ratePerSecond: 5_000,
-        longText: 8_000, shortText: 200, fieldDefaultMax: 2_000, fieldMax: 10_000,
+        nodes: UILimits.nodes, depth: UILimits.depth, opsPerBatch: UILimits.opsPerBatch,
+        rateBurst: 20_000, ratePerSecond: 5_000, longText: UILimits.longText,
+        shortText: UILimits.shortText, fieldDefaultMax: 2_000, fieldMax: UILimits.fieldMax,
         outboxLines: 64, footprintBytes: 256 * 1_048_576, footprintPoll: .milliseconds(250),
         pingEvery: .seconds(1), missedPongs: 5, helloWait: .seconds(5), againSoon: .seconds(120),
-        codeBytes: 4 * 1_048_576, stderrTail: 8 * 1_024, logBurst: 100, logPerSecond: 20,
-        screenBacklog: 2 * 1_048_576, overflowAgain: .seconds(5), textBudget: 400_000,
+        codeBytes: UILimits.codeBytes, stderrTail: 8 * 1_024, logBurst: 100, logPerSecond: 20,
+        screenBacklog: 2 * 1_048_576, overflowAgain: .seconds(5), textBudget: UILimits.textBudget,
         reloadDebounce: .milliseconds(300))
 }

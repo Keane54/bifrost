@@ -209,13 +209,13 @@ signals.</p>
   <rect class="nt" x="600" y="80" width="360" height="104" rx="4"/>
   <text x="614" y="102">1. turn the JIT and WebAssembly off</text>
   <text x="614" y="124">2. sandbox_init with Bifrost's own profile</text>
-  <text x="614" y="146">3. self-test: other fds, a file read,</text>
-  <text x="634" y="166">a TCP connect and a process start</text>
+  <text x="614" y="146">3. self-test: other fds, a file read and write,</text>
+  <text x="634" y="166">a TCP connect, a process start, a Mach lookup</text>
   <line class="ln" x1="780" y1="208" x2="204" y2="208"/>
-  <text x="300" y="200" class="m">{"protocol":2,"selfTest":{...},"type":"hello"}</text>
-  <text x="214" y="228" class="d">within 5 s, protocol 2, every probe refused, or the module never runs</text>
+  <text x="300" y="200" class="m">{"protocol":3,"selfTest":{...},"type":"hello"}</text>
+  <text x="214" y="228" class="d">within 5 s, protocol 3, every probe refused, or the module never runs</text>
   <line class="ln" x1="200" y1="256" x2="776" y2="256"/>
-  <text x="250" y="248" class="m">{"locale":"en-GB","source":"...","timeZone":"...","type":"code"}</text>
+  <text x="230" y="248" class="m">{"inventory":{...},"locale":"...","source":"...","timeZone":"...",...}</text>
   <rect class="nt" x="600" y="270" width="360" height="62" rx="4"/>
   <text x="614" y="292">set TZ, start the context, add the globals,</text>
   <text x="614" y="312">then run module.js</text>
@@ -233,9 +233,10 @@ still says hello with the real outcomes, so Bifrost knows which probe got throug
 <div class="grid2">
   <div class="card go"><h3>The code line</h3><p>The code goes to the host once, as one line of up to 8 MiB that
   also carries your locale and time zone, because the host has an empty environment and its sandbox keeps
-  preferences out. The host sets <code>TZ</code> before its context starts, so dates come out in your time,
-  and gives the module both on a frozen <code>__bifrostEnvironment</code>. After that, a line to the host can
-  be at most 64 KiB and a line from it at most 1 MiB.</p></div>
+  preferences out, and the host inventory, what this build implements. The host sets <code>TZ</code> before its
+  context starts and gives the built-ins that take a locale yours by default, so dates come out in your time
+  and your format, and it gives the module all three on a frozen <code>__bifrostEnvironment</code>, the
+  inventory frozen all the way down. After that, a line to the host can be at most 64 KiB and a line from it at most 1 MiB.</p></div>
   <div class="card go"><h3>The globals</h3><p>The module gets <code>setTimeout</code>,
   <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,
   <code>__bifrostSend</code> for its screen changes and <code>__bifrostCall</code> for calls to Bifrost, which
@@ -283,7 +284,8 @@ cancelled and waited for before the host is reaped.</p>
   for a process. Every second it sends a ping, and five missed pongs in a row kill a host that stopped
   responding. A tick that comes more than two pings late means the Mac slept or
   <a class="g" href="#g-appnap">App Nap</a> held Bifrost's timers, so the count starts again rather than blame
-  the module.</p></div>
+  the module. Each kill also goes to Bifrost's <code>health.log</code> with the CPU time the host used, but it
+  never becomes one of the Performance panel's reasons, and the panel shows the hosts in a row of their own.</p></div>
   <div class="card go"><h3>The first end wins</h3><p>How the run ended is kept under one lock with the
   channel, so a stop, the watchdog, a refused batch or a quit can each end it, and only the first counts.
   <code>kill()</code> and <code>send(_:)</code> work from any thread without waiting for the actor, and a kill
@@ -358,7 +360,8 @@ the screen.</p>
   hold, text caps and hidden characters, the cap of 5,000 nodes and a depth of 24. The root only takes
   <code>Panel</code> nodes, each drawing one of the manifest's panels once, and a batch that leaves a node made
   but never placed is refused. Each change logs its undo as it goes, so a refused batch rolls back to exactly
-  the tree before it, and a batch costs what its ops cost rather than the size of the tree.</p></div>
+  the tree before it, and a batch costs what its ops cost rather than the size of the tree. The framework cuts
+  long display text to its cap with "…" before it sends it, so a long message can't get a module paused.</p></div>
   <div class="card hit"><h3>Why a pause means a restart</h3><p>A refused batch leaves the module's own tree and
   the shadow tree out of step, so every later batch would be refused too. Instead Heimdall kills the host,
   leaves the last good tree on screen, dimmed and with its events off, and shows Resume, which starts a fresh
@@ -435,6 +438,11 @@ off.</p>
   allows.</td><td>Resume</td></tr>
   <tr><td>A second pause within 2 minutes of a Resume</td><td>This module was stopped because it kept sending
   more changes than Bifrost allows. Close its panel and open it again to restart it.</td><td>None</td></tr>
+  <tr><td>A batch had a block, a prop, a choice or an icon Heimdall doesn't know</td><td>This module was
+  paused because it uses something this version of Bifrost doesn't have.</td><td>Resume</td></tr>
+  <tr><td>The same again within 2 minutes of a Resume</td><td>This module was stopped because it kept using
+  something this version of Bifrost doesn't have. Close its panel and open it again to restart
+  it.</td><td>None</td></tr>
   <tr><td>The host crashed, exited by itself or broke the protocol</td><td>This module stopped
   unexpectedly.</td><td>Reload</td></tr>
   <tr><td>The footprint went over 256 MB</td><td>This module was stopped because it used too much
@@ -498,10 +506,35 @@ args.</p>
   never do. "Don't allow" at a Load means the module doesn't load, and at a Reload it keeps the old version. A
   module that asks for nothing doesn't need one at a Load, but an install and an update always ask, so you see
   what's coming before any of it runs.</p></div>
+  <div class="card win"><h3>Permissions a module can do without</h3><p>A permission marked
+  <code>optional</code> in the manifest gets a switch in the approval, so you can allow the module without it, and
+  a call that needs it is then refused with <code>not-allowed</code>. A Bifrost that doesn't know an optional permission runs the module
+  anyway, and asks you about it at a start once an update brings it.</p></div>
   <div class="card hit"><h3>Refusals are codes</h3><p>A refused call rejects with a stable code, such as
   <code>not-allowed</code>, <code>too-fast</code> or <code>storage-full</code>, and a message for whoever reads the
   console. The host's own refusals, such as <code>too-many-calls</code>, come before Heimdall hears of the call.
   The full list is in <code>docs/behaviour/modules.md</code>.</p></div>
+  <div class="card go"><h3>One spec for each capability</h3><p>Each capability, from storage to Slack, is written
+  down once as a <a class="g" href="#g-spec">capability spec</a> in <code>modules/protocol</code>: its calls with
+  their args, caps and answers, its permissions and refusal codes, and examples of each call.
+  <code>node modules/protocol/generate.ts</code> writes Heimdall's side in Swift from the specs, from each call's
+  parse and answer types to the caps, the refusal codes and the permissions, and the framework's calls, types and
+  harness checks in TypeScript. Every example runs on both sides, so an author's tests answer a call as Bifrost
+  does, and a lock refuses any spec change that would break a module that's already installed.</p></div>
+  <div class="card go"><h3>Revisions, and what a release promised</h3><p>The core and each capability have a
+  revision of their own, which the generator raises when a spec gains something and which never follows Bifrost's
+  version. What each release shipped is kept in <code>modules/protocol/released</code>, and a later spec is held to
+  all of it. The building blocks have a revision too, from their one spec, <code>ui.json</code>. A module says the
+  least it needs in <code>requires</code>, and a Bifrost without that says so rather than start it.</p></div>
+  <div class="card win"><h3>A service for each</h3><p>Each capability's work sits in a
+  <a class="g" href="#g-service">service</a> of its own, from <code>StorageService</code> to
+  <code>SlackService</code>, while the core keeps the grants, the records and the desk. The router knows no call
+  by name: it asks the run's <a class="g" href="#g-policy">call policy</a> whether the module's on and whether you
+  allowed the call's permission and chose its target, such as a Slack channel, and the generated code hands the
+  call to its capability's service. A service is handed the module a call came from and reads its grants in the
+  same step as it acts, and the core tells every service when a run ends, a permission goes off, a module's
+  removed and Bifrost quits. A run in sample mode gets a policy and samples of its own, so nothing it calls can
+  reach a real service.</p></div>
 </div>
 
 <h3 style="margin-top:22px">Signals</h3>
@@ -509,7 +542,8 @@ args.</p>
 <code>__bifrostOnSignal</code>. The title bar's Refresh sends <code>{"name":"refresh","type":"signal","value":null}</code>,
 so a module reads its data again, and it also lets the module's waiting jobs start. <code>panels</code> carries the
 ids of the module's open panels, such as <code>["main","detail"]</code>, straight after the code line and whenever the
-set changes, counting minimised panels and back tabs, so a module can skip work nobody would see.
+set changes, counting minimised panels and back tabs, so a module can skip work nobody would see. The framework
+draws nothing until the first one, so a panel that isn't open never runs.
 <code>focus</code> carries the id of its panel that has the keyboard focus, such as <code>"main"</code>, when a frame
 or a tab of it comes to the front while the window is key. <code>update</code> names the Slack channels a module
 reads whose messages have changed, or whose pending read has ended, with <code>chosen</code> or
@@ -526,17 +560,18 @@ built so that the text is all it can use.</p>
   memory or skill commands, every file read denied and a permission mode that turns down anything it would ask
   about. <code>@path</code> mentions are switched off too, so the prompt can't make it read a file. The prompt and
   the input are masked first and the answer is masked on the way back.</p></div>
-  <div class="card go"><h3>When it runs</h3><p>It needs <code>llm-jobs</code> and room under the day's cap, then
-  waits for Refresh unless the module has <code>llm-jobs-auto</code>, then for a place: one job for each module
-  and two in all. A free place goes to the module that started a job longest ago. A job waits at most 10 minutes
-  and runs at most 2.</p></div>
+  <div class="card go"><h3>When it runs</h3><p>It needs <code>llm-jobs</code>, room under the module's daily cap
+  and room under the cap for all modules together, 200 a day unless you change it, then waits for Refresh unless
+  the module has <code>llm-jobs-auto</code>, then for a place: one job for each module and two in all. A free
+  place goes to the module that started a job longest ago. A job waits at most 10 minutes and runs at most
+  2.</p></div>
   <div class="card win"><h3>Where it runs</h3><p>In an empty folder of its own under the temporary folder, outside
   any git work tree, which is emptied before and after the run, when Bifrost starts and when the module's removed.
   Nothing it writes outlives it, and no transcript or memory lands in the CLI's own folder.</p></div>
   <div class="card hit"><h3>When it ends</h3><p>When its module's last panel closes, when you turn off
   <code>llm-jobs</code>, when the module's removed, when Developer mode goes off for a dev module and when Bifrost
-  quits. The CLI
-  process goes with it. The Event log says "A module job failed" with the first line of what went wrong, and the
+  quits. The CLI leads a process group of its own, and the whole group goes with it, so nothing a hook starts in
+  it is left running. The Event log says "A module job failed" with the first line of what went wrong, and the
   module only gets <code>job-failed</code>.</p></div>
 </div>
 
@@ -668,6 +703,9 @@ it leaves the new one, and the next start clears whatever was left over under <c
   <div class="card win"><h3>Going back</h3><p>The version before stays on disk, so the row offers Go back while
   it's older than the installed one. Bifrost checks its files against the record first, asks only for what you
   haven't allowed before, and swaps the two versions, so Update can go forward again.</p></div>
+  <div class="card hit"><h3>Going back to an older Bifrost</h3><p>A module that needs more than the older Bifrost
+  has says it's incompatible, and one saved in a form it can't read at all is kept as it was, with its files, its
+  storage and your answers. Neither runs, and both work again on the later Bifrost.</p></div>
 </div>
 
 <h2 id="developer">Developer mode and the author's tools</h2>
@@ -685,8 +723,10 @@ and can answer its calls from sample data, so an author never has to install the
   panels, but keeps the list, so the modules come back when it's turned on again. Installed modules run on, and
   an install's or an update's approval stays. A module runs while any of its panels is open and stops when the
   last one closes, and Bifrost kills every host as it quits, once its last saves are done.</p></div>
-  <div class="card win"><h3>Reloading as you build</h3><p>FSEvents watches each dev module's folder for its two
-  files, and for <code>sample-data.json</code> in sample mode. 300 ms after the last change the module reloads
+  <div class="card win"><h3>Reloading as you build</h3><p>kqueue watches each dev module's folder for its two
+  files and its publication record, and for <code>sample-data.json</code> in sample mode, with FSEvents as a hint
+  and a one-second poll while a dev module is loaded to catch anything both miss. 300 ms after the last change
+  the module reloads
   exactly as Reload would, approvals included, so a rebuild shows up on its own and a new permission still
   asks.</p></div>
   <div class="card win"><h3>Use sample data</h3><p>A dev module's switch that answers its data calls from
@@ -699,11 +739,27 @@ and can answer its calls from sample data, so an author never has to install the
   before it leaves the module, the hooks over the calls and signals, a test harness that runs a bundle the way
   the host does and checks each <a class="g" href="#g-batch">batch</a> against Heimdall's rules, and the
   <code>bifrost-module</code> command that builds <code>dist</code> and releases it.</p></div>
+  <div class="card go"><h3>Checking a module as it's built</h3><p>Every build goes through
+  <a class="g" href="#g-compiler">ModuleCompiler</a>, which type checks the module against the revisions its
+  manifest guarantees. A call from a later revision that the module makes without testing for it stops the
+  build, and so does an API that JavaScriptCore on the oldest macOS Bifrost runs on hasn't got, so the author
+  hears about it rather than someone with an older Bifrost. Something that needs a permission the manifest doesn't
+  ask for gets a warning, which never stops the build or adds the permission.</p></div>
+  <div class="card go"><h3>Looking things up</h3><p><code>bifrost-module inspect</code> answers from the installed
+  framework, with no network and no copy of this repo: what a call, a hook or a block takes and which permission it
+  needs, the guides, the recipes, and with <code>inspect project</code> what the module itself declares and uses.
+  It's there for coding agents first, and its data is generated from the specs and the source as the framework's
+  built, so it can't describe another version.</p></div>
+  <div class="card win"><h3>Fixing what it finds</h3><p><a class="g" href="#g-eir">Eir</a> works out the change
+  that would put a finding right, such as raising the manifest's minimum of Slack, and shows it with what the
+  check would say afterwards. It only writes when it's told to with <code>bifrost-module fix --apply</code>,
+  and refuses if a file it rests on has changed since.</p></div>
   <div class="card win"><h3>The scaffold and a release</h3><p><code>pnpm create @bifrost-modules/module</code>
-  makes a working module with one panel, a storage call, a module job, sample data, a test and a release
-  workflow. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
+  makes a working module that asks for no permissions: one panel with a count it keeps, sample data, a test and
+  a release workflow. <code>--starter notes</code> gives one with a module job instead. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
   attaches the manifest and <code>module.js</code> to that tag's GitHub release, checking GitHub's checksums.
-  Both packages go to npm with every Bifrost release, at its version.</p></div>
+  Both packages go to npm at Bifrost's version with a release that's set to publish them, once the maintainer
+  approves that.</p></div>
 </div>
 <p>The host for Bifrost Dev comes from <code>scripts/build-module-host.sh</code>, which builds it into
 <code>.build/module-host</code> and signs it ad hoc with the hardened runtime. Bifrost Dev finds it through the
@@ -733,9 +789,15 @@ authors.</p>
   <tr><td>The runtime</td><td><code>Heimdall/Services/ModuleRuntime.swift</code>, <code>Watchdog.swift</code>,
   <code>ScreenRelay.swift</code>, <code>CallRouter.swift</code>, <code>ModuleCode.swift</code></td></tr>
   <tr><td>Calls, grants and storage</td><td><code>Heimdall/Services/HeimdallRouter.swift</code>,
-  <code>HeimdallCore.swift</code>, <code>ModuleStorage.swift</code>, <code>HeimdallStore.swift</code> and
-  <code>Heimdall/Model/ModuleCall.swift</code>, <code>CallRefusal.swift</code>, <code>CallLimits.swift</code>,
-  <code>Permissions.swift</code>, <code>ModuleGrants.swift</code></td></tr>
+  <code>CallPolicy.swift</code>, <code>HeimdallCore.swift</code>, <code>ModuleStorage.swift</code>,
+  <code>HeimdallStore.swift</code> and <code>Heimdall/Model/CallRequests.swift</code>, <code>Permissions.swift</code>,
+  <code>ModuleGrants.swift</code></td></tr>
+  <tr><td>Capability specs and services</td><td><code>modules/protocol</code> (the specs, <code>core.json</code>,
+  <code>wire.lock.json</code> and the generator), <code>Heimdall/Model/Capabilities</code> (the generated Swift,
+  <code>ModuleCall</code>, <code>CallLimits</code>, <code>CallRefusal</code> and <code>ModulePermission</code>
+  among it, with <code>CapabilitySeam.swift</code> and <code>CapabilityFit.swift</code> by hand),
+  <code>Heimdall/Model/CallArgs.swift</code>, <code>Heimdall/Services/Capabilities</code> (each service and its
+  samples) and the framework's <code>src/client/generated</code> and <code>src/testing/generated</code></td></tr>
   <tr><td>Module jobs</td><td><code>Heimdall/Services/ModuleJobs.swift</code>, <code>JobRun.swift</code> and
   <code>Heimdall/Model/JobArgs.swift</code></td></tr>
   <tr><td>Heimdall's panel</td><td><code>Heimdall/Services/HeimdallDesk.swift</code>,
@@ -770,7 +832,9 @@ authors.</p>
   <code>GitHubWeb.swift</code>, <code>GitHubCLI.swift</code> and <code>Heimdall/Model/GitHubRepo.swift</code>,
   <code>Release.swift</code>, <code>ReleaseRefusal.swift</code></td></tr>
   <tr><td>The author's tools</td><td><code>BifrostFoundation/Services/FolderWatcher.swift</code>,
-  <code>Heimdall/Model/SampleData.swift</code>, <code>Heimdall/Services/SampleServices.swift</code></td></tr>
+  <code>FolderReconciler.swift</code>, <code>FolderPoll.swift</code>,
+  <code>Heimdall/Model/SampleData.swift</code>,
+  <code>Heimdall/Services/Capabilities/CapabilitySamples.swift</code></td></tr>
   <tr><td>The wiring</td><td><code>BifrostApp/UI/Shell.swift</code>,
   <code>BifrostApp/UI/ShellHeimdall.swift</code>, <code>BifrostApp/Services/ModuleHostPath.swift</code>,
   <code>BifrostSettings/UI/ModulesSection.swift</code>, <code>InstalledModulesSection.swift</code>,
@@ -778,8 +842,9 @@ authors.</p>
   module parts</td></tr>
   <tr><td>The module framework and the scaffold</td><td><code>modules/framework</code> (the building blocks,
   the renderer, the hooks, Slack's in <code>src/client/slack.ts</code>, the harness in <code>src/testing</code> and
-  the command in <code>src/cli.ts</code>,
-  <code>src/build</code> and <code>src/release</code>), <code>modules/create-module</code> and its
+  the command in <code>src/cli.ts</code>, <code>src/build</code>, <code>src/dev</code> and
+  <code>src/release</code>, with ModuleCompiler in <code>src/build/compiler</code> and Eir in
+  <code>src/eir</code>), <code>modules/create-module</code> and its
   <code>template</code>,
   <code>modules/scripts/pack.ts</code>, the npm jobs of <code>.github/workflows/release.yml</code></td></tr>
   <tr><td>The Release app's host</td><td><code>scripts/release/build-app.sh</code>, <code>add-host.sh</code>,
@@ -811,6 +876,15 @@ authors.</p>
   <dt id="g-block">Building block</dt><dd>One of the kinds of node Bifrost can draw for a module, such as
   <code>Card</code>, <code>Button</code> or <code>TextField</code>, each with its own props and its own
   view.</dd>
+  <dt id="g-policy">Call policy</dt><dd><code>CallPolicy</code>, what a run's router asks as each call comes in:
+  whether the module's on, whether you allowed a permission and chose a target, and which of Bifrost's secrets to
+  mask in the answer. The core makes one for each real run and the hub one for a sample run.</dd>
+  <dt id="g-service">Capability service</dt><dd>The Swift object that does one capability's work for every
+  module, such as <code>SlackService</code>, behind the protocol generated from its spec.
+  <code>HeimdallCore</code> makes one of each.</dd>
+  <dt id="g-spec">Capability spec</dt><dd>One JSON file in <code>modules/protocol/capabilities</code> that
+  describes everything a module can ask of one capability, such as Slack. Heimdall's Swift and the framework's
+  TypeScript for its calls are generated from it, and Bifrost never reads it while it runs.</dd>
   <dt id="g-desk">Desk</dt><dd><code>HeimdallDesk</code>, the queue behind Heimdall's panel. It holds the approvals
   and the Discuss request that wait for you and shows one at a time.</dd>
   <dt id="g-dev">Dev module</dt><dd>A module loaded from a folder in Developer mode, which runs straight from that
@@ -818,6 +892,9 @@ authors.</p>
   <dt id="g-devmode">Developer mode</dt><dd>The switch in Settings &gt; Modules, off by default, that lets Bifrost
   load a module from a folder, reload it as it's rebuilt and give it sample data. Installed modules don't need
   it.</dd>
+  <dt id="g-eir">Eir</dt><dd>The part of the module framework behind <code>bifrost-module fix</code>. It previews
+  a change to a module's manifest or settings through ModuleCompiler and applies it only if nothing it rests on
+  has changed.</dd>
   <dt id="g-frameclock">Frame clock</dt><dd><code>FrameClock</code>, which applies the batches waiting in every
   module's relay to its mirror tree at most once a frame, and only runs while a batch waits.</dd>
   <dt id="g-generation">Generation</dt><dd>The number of an attach. A mirror tree only takes batches sent under
@@ -832,6 +909,9 @@ authors.</p>
   from Bifrost's own copy of its two files whenever there's a host, and gets updates.</dd>
   <dt id="g-ime">Input method composing</dt><dd>When an input method, such as the one for Japanese, shows text
   you're still building with an underline. It isn't your text until you confirm it.</dd>
+  <dt id="g-compiler">ModuleCompiler</dt><dd>The framework's type check, which knows which revision brought each
+  call and what the manifest guarantees. Building, <code>bifrost-module dev</code> and Eir all go through
+  it.</dd>
   <dt id="g-job">Module job</dt><dd>A short text sent to the Claude Code CLI for a module, with no tools, files or
   web, started by <code>llm.job</code>.</dd>
   <dt id="g-jsc">JavaScriptCore</dt><dd>The JavaScript engine that comes with macOS. The host runs it with the
@@ -858,9 +938,9 @@ authors.</p>
   <dt id="g-sandbox">Sandbox</dt><dd>The deny-by-default profile the host gives <code>sandbox_init</code> before it
   reads anything. It lets the host read the system's frameworks and time zone data, and nothing else of
   yours.</dd>
-  <dt id="g-selftest">Self-test</dt><dd>The four probes the host runs once its sandbox is on: any descriptor
-  past the three pipes, a read of <code>/etc/passwd</code>, a TCP connect and a process start. Only a clear
-  refusal of each counts as a pass.</dd>
+  <dt id="g-selftest">Self-test</dt><dd>The six probes the host runs once its sandbox is on: any descriptor
+  past the three pipes, a read of <code>/etc/passwd</code>, a TCP connect, a process start, a new file in
+  <code>/private/tmp</code> and a lookup of a Mach service. Only a clear refusal of each counts as a pass.</dd>
   <dt id="g-seq">Seq and valueSeq</dt><dd>The number of a text field's last edit, sent with each change, and the
   number the module echoes back with a value, which tells Bifrost whether the value has caught up with your
   typing.</dd>

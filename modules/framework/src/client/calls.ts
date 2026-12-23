@@ -2,45 +2,83 @@
 // its wire name, with only the args keys Bifrost takes, and rejects with a BifrostCallError when
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
+import { bifrostDataCalls } from './generated/bifrost-data.ts'
+import { discussCalls } from './generated/discuss.ts'
+import { refusalCodes } from './generated/index.ts'
+import type { JobAnswer } from './generated/jobs.ts'
+import { jobsCalls } from './generated/jobs.ts'
+import { notifyCalls } from './generated/notify.ts'
+import { slackCalls } from './generated/slack.ts'
+import { storageCalls } from './generated/storage.ts'
+import type { ModuleClient } from './module-client.ts'
+import type { Host, Support } from './support.ts'
+import { hostFrom, support, limits as told } from './support.ts'
 
-// Any value a call can carry, as JSON.
+// The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
+export type {
+  Incident,
+  ServiceLevel,
+  ServiceStatus,
+  Session,
+  SessionState,
+  Usage,
+  UsageSource,
+  UsageWindow,
+} from './generated/bifrost-data.ts'
+// A card the user can copy from when Bifrost shows a Discuss request, which discuss.json
+// describes. It never goes with their prompt.
+export type { DiscussCard } from './generated/discuss.ts'
+// A job's answer, which jobs.json describes: a text job's or a JSON job's.
+export type { JobAnswer, JobJSON, JobText } from './generated/jobs.ts'
+// What the Slack calls give, which slack.json describes: a public channel the user chose, one
+// message, whose text is in Slack's own markup for slackText to read, and a page of them. A page
+// can hold fewer messages than were asked for, as Bifrost keeps each answer under the host's size
+// cap, and pending can last a minute or more, as every Bifrost in a workspace shares Slack's
+// budget. A user is who wrote a message, by name.
+export type { SlackChannel, SlackMessage, SlackPage, SlackUser } from './generated/slack.ts'
+
+/** Any value a call can carry, as JSON: no undefined, no Date and no functions. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-// The codes a call can be refused with, which stay the same so a module can branch on them. The
-// first four come from the host, the rest from Bifrost (CallRefusal). no-sample-data only comes
-// while Use sample data is on and sample-data.json has no answer for the call. slack-not-connected
-// comes while Slack isn't connected, and channel-not-chosen for a channel the user hasn't chosen
-// for the module.
-export const refusalCodes = [
-  'too-many-calls',
-  'call-too-large',
-  'bad-call',
-  'bad-answer',
-  'module-off',
-  'not-allowed',
-  'unknown-call',
-  'bad-input',
-  'too-fast',
-  'storage-full',
-  'call-failed',
-  'job-cap-reached',
-  'job-cancelled',
-  'job-timed-out',
-  'job-failed',
-  'job-not-json',
-  'discuss-open',
-  'discuss-too-soon',
-  'not-available-yet',
-  'no-sample-data',
-  'slack-not-connected',
-  'channel-not-chosen',
-] as const
+// The codes a call can be refused with, which stay the same so a module can branch on them, and the
+// caps on what a call sends and a module draws, as the Bifrost the module runs on gives them
+// (readLimits), so a cap that's raised later is there for a module that's already built. The first
+// four codes come from the host, the rest from Bifrost. no-sample-data only comes while Use sample
+// data is on and sample-data.json has no answer for the call. slack-not-connected comes while Slack
+// isn't connected, and channel-not-chosen for a channel the user hasn't chosen for the module.
+// job-cap-reached means the module has used its own jobs for the day, and bifrost-job-cap-reached
+// that every module together has used the day's cap for all of them. The caps are there for a
+// module to size what it sends; a call past one is refused with bad-input, or storage-full for
+// storage, rather than cut. Text counts UTF-16 units, as a string's length does.
+export { refusalCodes }
 
+/**
+ * The caps on what a call sends and a module draws, as the Bifrost the module runs on has them.
+ *
+ * `callArgsBytes` is the most one call's args take as JSON, in UTF-8 bytes, whatever the call. It's
+ * well under `storageBytes`, so one stored value stops at about 32 KiB, and a longer one is refused
+ * with `call-too-large`. Keep a list that grows under a key for each day or item.
+ */
+// callArgsBytes is the module host's own cap (HostLimits), which no inventory gives yet, so it's
+// written here and client.test.ts holds it to the harness's, which a test holds to the Swift. It
+// stays at 32 KiB until the inventory carries the cap, as a module can't tell what an older Bifrost
+// takes. So a host that's to take more needs the cap in its inventory first, with 32 KiB for a
+// Bifrost that doesn't give one, and only then can this go up.
+export const limits: typeof told & { readonly callArgsBytes: number } = Object.freeze({
+  callArgsBytes: 32_768,
+  ...told,
+})
+
+/** The codes Bifrost refuses a call with. They stay the same, so a module can branch on them. */
 export type RefusalCode = (typeof refusalCodes)[number]
 
-// A refused call. The message is for the author reading the console, not for the panel's user.
+/**
+ * Why Bifrost refused a call. Every call rejects with one, and it's what a hook's `error` holds.
+ * Branch on `code`, which stays the same, as in `error.code === 'slack-not-connected'`, and write
+ * the panel's words yourself, as `message` is for you to read in a log.
+ */
 export class BifrostCallError extends Error {
-  // A code from a newer Bifrost still comes through as it is.
+  /** What went wrong. A later Bifrost can add one, so have an answer for a code you don't know. */
   readonly code: RefusalCode | (string & {})
 
   constructor(code: string, message: string) {
@@ -50,124 +88,26 @@ export class BifrostCallError extends Error {
   }
 }
 
-// The caps Bifrost keeps on what a call sends (CallLimits.standard). Text counts UTF-16 units, as
-// a string's length does. They're here for a module to size what it sends; a call past one is
-// refused with bad-input, or storage-full for storage, rather than cut.
-export const limits = Object.freeze({
-  // A key is 1 to 64 of a-z, 0-9, ".", "_" and "-", and all the values together take up to 1 MiB
-  // as JSON.
-  storageKey: 64,
-  storageBytes: 1_048_576,
-  // A notification's title is on one line, and its body can have line breaks.
-  notifyTitle: 80,
-  notifyBody: 300,
-  // A job's prompt can't be blank. Both are measured once Bifrost has taken out any hidden
-  // characters, and the host's 32 KiB cap on a call's args still comes first.
-  jobPrompt: 8_000,
-  jobInput: 24_000,
-  // A Discuss request's title and each card's label are on one line, and a card's text can have
-  // line breaks and tabs.
-  discussTitle: 80,
-  discussCards: 8,
-  discussLabel: 40,
-  discussText: 4_000,
-  // slack.history asks for 1 to slackHistory messages, and gets slackHistoryDefault when it leaves
-  // limit out.
-  slackHistory: 50,
-  slackHistoryDefault: 30,
-})
-
-// One row of the session list, newest activity first, up to 200 of them.
-export type SessionState = 'working' | 'needs-you' | 'error' | 'idle' | 'parked'
-export interface Session {
-  readonly branch: string | null
-  readonly folder: string
-  readonly name: string
-  readonly state: SessionState
-}
-
-// Times are whole milliseconds since 1970.
-export interface UsageWindow {
-  readonly usedPercent: number
-  readonly resetsAt: number | null
-}
-export interface Usage {
-  readonly fiveHour: UsageWindow | null
-  readonly sevenDay: UsageWindow | null
-  // Where Bifrost read the usage: the account, or the sessions it runs.
-  readonly source: 'account' | 'session'
-  readonly updatedAt: number
-}
-
-export type ServiceLevel = 'none' | 'minor' | 'major' | 'critical' | 'maintenance' | 'unknown'
-export interface Incident {
-  readonly impact: ServiceLevel
-  readonly name: string
-  readonly startedAt: number | null
-  readonly status: string
-}
-// One service Bifrost checks. since is when its level last changed and checkedAt when Bifrost
-// last looked.
-export interface ServiceStatus {
-  readonly checkedAt: number | null
-  readonly id: string
-  readonly incidents: Incident[]
-  readonly level: ServiceLevel
-  readonly name: string
-  readonly since: number | null
-}
-
-// A module job: a prompt, any input it works on, and json to ask for one JSON value back rather
-// than text.
+/** A module job, for `useModuleJob`'s `run` or `bifrost.job`. */
 export interface JobRequest {
+  /** What to do, in 1 to 8,000 units (`limits.jobPrompt`). */
   readonly prompt: string
+  /** The text to do it to, up to 24,000 units (`limits.jobInput`). */
   readonly input?: string
+  /** True for one JSON value back rather than text. Say in the prompt what shape you want. */
   readonly json?: boolean
 }
-export type JobAnswer = { readonly text: string } | { readonly json: Json }
 
-// A card the user can copy from when Bifrost shows a Discuss request. It never goes with their
-// prompt.
-export interface DiscussCard {
-  readonly label: string
-  readonly text: string
-}
-
-// A public Slack channel the user chose for the module, by its id and its name without the #.
-export interface SlackChannel {
-  readonly id: string
-  readonly name: string
-}
-
-// One message. ts is its id in the channel, such as 1765101600.000100, user is its author's id or
-// null for a message with no user, and threadTs is the ts of the thread it's in, which a thread's
-// parent has too, or null outside a thread. text is in Slack's own markup, which slackText reads,
-// with hidden characters taken out and cut at 4,000 UTF-16 units.
-export interface SlackMessage {
-  readonly ts: string
-  readonly user: string | null
-  readonly text: string
-  readonly threadTs: string | null
-  readonly replies: number
-  readonly edited: boolean
-}
-
-// What slack.history and slack.thread give: the messages, fetchedAt for when Bifrost last read them
-// from Slack (null before the first read and in sample mode), and pending while a read for them
-// waits or runs. A page can hold fewer messages than were asked for, as Bifrost keeps each answer
-// under the host's size cap, and pending can last a minute or more, as every Bifrost in a
-// workspace shares Slack's budget.
-export interface SlackPage {
-  readonly messages: SlackMessage[]
-  readonly fetchedAt: number | null
-  readonly pending: boolean
-}
-
-// A Slack message for a SourceLink to open: its channel, its ts and, for a reply, the ts of the
-// thread it's in. A null thread counts as none, so a message's threadTs can go in as it is.
+/**
+ * A Slack message for a `SourceLink` to open:
+ * `{ channel, ts: message.ts, thread: message.threadTs }`.
+ */
 export interface SlackRef {
+  /** The channel's id, which has to be one the user chose. */
   readonly channel: string
+  /** The message's `ts`. */
   readonly ts: string
+  /** The `ts` of the thread a reply is in. null counts as none. */
   readonly thread?: string | null
 }
 
@@ -187,65 +127,117 @@ function args(given: Record<string, Json | undefined>): Record<string, Json> {
 
 // Makes one call. The host is looked up each time, and anything that goes wrong, a missing host
 // included, comes back as a rejection. An error with no code of its own counts as call-failed.
-async function call<T>(name: string, given: Record<string, Json | undefined> = {}): Promise<T> {
+// index.ts doesn't hand it to authors, who get bifrost instead, but the tests build a fixture's
+// calls on it.
+export async function call<T>(
+  name: string,
+  given: Record<string, Json | undefined> = {},
+): Promise<T> {
   try {
-    return (await host.__bifrostCall!(name, args(given))) as T
+    if (host.__bifrostCall === undefined) {
+      throw new Error(`Can't send ${name}. The module host is unavailable.`)
+    }
+    return (await host.__bifrostCall(name, args(given))) as T
   } catch (error) {
     const code = (error as { code?: unknown } | null | undefined)?.code
-    const message = error instanceof Error ? error.message : String(error)
-    throw new BifrostCallError(typeof code === 'string' ? code : 'call-failed', message)
+    throw new BifrostCallError(typeof code === 'string' ? code : 'call-failed', messageOf(error))
   }
 }
 
-const done = () => undefined
+// What went wrong, in words, whatever was thrown.
+export const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
 
-function job(request: JobRequest & { readonly json: true }): Promise<{ readonly json: Json }>
-function job(request: JobRequest & { readonly json?: false }): Promise<{ readonly text: string }>
-function job(request: JobRequest): Promise<JobAnswer>
-function job(request: JobRequest): Promise<JobAnswer> {
-  const { prompt, input, json } = request
-  return call('llm.job', { prompt, input, json })
+// The member key of a generated factory's calls, made into the one bifrost hands out by wrap when
+// it's given, and spread onto bifrost only when the factory has it. So a member bifrost puts
+// together by hand is there exactly when its generated call is, and optional in its type when that
+// is, as the generated members are, and none can hand out a call the host lacks. index.ts doesn't
+// hand it to authors, but the tests try it on a fixture's calls.
+export function member<T extends object, K extends keyof T, V = T[K]>(
+  calls: T,
+  key: K,
+  wrap?: (made: Exclude<T[K], undefined>) => V,
+): { readonly [P in keyof Pick<T, K>]: V } {
+  const made = calls[key]
+  if (made === undefined) return {} as { readonly [P in keyof Pick<T, K>]: V }
+  const value = wrap === undefined ? made : wrap(made as Exclude<T[K], undefined>)
+  return { [key]: value } as { readonly [P in keyof Pick<T, K>]: V }
 }
 
-// Every call a module can make. Storage needs no permission; each of the others needs the one the
-// manifest asks for and the user allowed, or it's refused with not-allowed.
-export const bifrost = Object.freeze({
-  storage: Object.freeze({
-    // The stored value, or null when the key holds nothing.
-    get: (key: string): Promise<Json> => call('storage.get', { key }),
-    // A null value removes the key.
-    set: (key: string, value: Json): Promise<void> =>
-      call('storage.set', { key, value }).then(done),
-  }),
-  // Needs notify. It resolves when Notifications are off in Settings too.
-  notify: (title: string, body?: string): Promise<void> =>
-    call('notify', { title, body }).then(done),
-  // Needs read-sessions.
-  sessions: (): Promise<Session[]> => call('sessions.list'),
-  // Needs read-usage. null until Bifrost has read any usage.
-  usage: (): Promise<Usage | null> => call('usage.get'),
-  // Needs read-service-status.
-  serviceStatus: (): Promise<ServiceStatus[]> => call('serviceStatus.get'),
-  // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
-  job,
-  // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
-  discuss: (title: string, cards?: DiscussCard[]): Promise<void> =>
-    call('discuss.request', { title, cards: cards as Json | undefined }).then(done),
-  // Each needs slack-read and reads only the channels the user chose for the module, so any other
-  // channel is refused with channel-not-chosen.
-  slack: Object.freeze({
-    // The chosen channels Slack still has, in the order the user chose them.
-    channels: (): Promise<SlackChannel[]> => call('slack.channels'),
-    // The channel's newest messages, newest first, up to limit of them.
-    history: (channel: string, options?: { limit?: number }): Promise<SlackPage> =>
-      call('slack.history', { channel, limit: options?.limit }),
-    // A thread by its parent's ts: the parent, then its replies oldest first. Bifrost only reads a
-    // thread whose parent it has seen in the channel's history, and refuses any other with
-    // bad-input.
-    thread: (channel: string, ts: string): Promise<SlackPage> =>
-      call('slack.thread', { channel, ts }),
-    // The name of someone who wrote or was mentioned in a chosen channel, or null.
-    user: (id: string): Promise<{ readonly id: string; readonly name: string } | null> =>
-      call('slack.user', { id }),
-  }),
-})
+// The generated job, with overloads that say which answer a text job and a JSON job get.
+function typedJob(made: (request: JobRequest) => Promise<JobAnswer>) {
+  function job(request: JobRequest & { readonly json: true }): Promise<{ readonly json: Json }>
+  function job(request: JobRequest & { readonly json?: false }): Promise<{ readonly text: string }>
+  function job(request: JobRequest): Promise<JobAnswer>
+  function job(request: JobRequest): Promise<JobAnswer> {
+    return made(request)
+  }
+  return job
+}
+
+// What each generated factory hands out.
+type BifrostData = ReturnType<typeof bifrostDataCalls>
+type Discuss = ReturnType<typeof discussCalls>
+type Jobs = ReturnType<typeof jobsCalls>
+type Notify = ReturnType<typeof notifyCalls>
+
+// bifrost's type, which module-client.ts hands authors as ModuleClient, and which the module
+// compiler's declarations take every member they don't declare from. Each member's type is named
+// here rather than left to be worked out from bifrostFor, as TypeScript drops the docs of one it
+// works out, and an author's editor would show none. Each keeps the factory's own word on whether
+// the call is always there.
+export interface BifrostClient
+  extends Readonly<Pick<Notify, 'notify'>>,
+    Readonly<Pick<BifrostData, 'sessions' | 'usage' | 'serviceStatus'>>,
+    Readonly<{ [member in keyof Pick<Jobs, 'job'>]: ReturnType<typeof typedJob> }>,
+    Readonly<Pick<Discuss, 'discuss'>> {
+  readonly storage: ReturnType<typeof storageCalls>
+  readonly slack: ReturnType<typeof slackCalls>
+  readonly host: Host
+}
+
+// Every call a module can make, as a host with the support given has it. Storage needs no
+// permission; each of the others needs the one the manifest asks for and the user allowed, or
+// it's refused with not-allowed. Each is in the framework baseline today, so each is always there.
+// A call that comes after it will only be there when the host has it, whatever the user allowed, so
+// a module tests for it before calling, and a member put together here is spread on in the same
+// way, through member. index.ts hands authors bifrost, made from the host they run on, and the
+// tests make it for any inventory.
+export function bifrostFor(read: Support): BifrostClient {
+  const bifrostData = bifrostDataCalls(call, read)
+  return Object.freeze({
+    // get gives the value stored under a key, or null, and set stores one, where null removes it.
+    storage: storageCalls(call, read),
+    // Needs notify. It resolves when Notifications are off in Settings too.
+    ...member(notifyCalls(call, read), 'notify'),
+    // Needs read-sessions.
+    ...member(bifrostData, 'sessions'),
+    // Needs read-usage. null until Bifrost has read any usage.
+    ...member(bifrostData, 'usage'),
+    // Needs read-service-status.
+    ...member(bifrostData, 'serviceStatus'),
+    // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
+    ...member(jobsCalls(call, read), 'job', typedJob),
+    // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
+    ...member(discussCalls(call, read), 'discuss'),
+    // Each needs slack-read and reads only the channels the user chose for the module, so any other
+    // channel is refused with channel-not-chosen.
+    slack: slackCalls(call, read),
+    // What the Bifrost the module runs on has: revision(capability) gives its revision of one, such
+    // as revision('slack'), or undefined when it doesn't have it.
+    host: hostFrom(read),
+  })
+}
+
+/**
+ * Every call a module can make to Bifrost, such as `bifrost.sessions()`. A hook is usually easier
+ * in a component, as it keeps the answer, the loading and the error: `useCall` for sessions, usage
+ * and service status, `useSlack` for messages, `useStorage` for what the module saves,
+ * `useModuleJob` for a job, `useDiscuss` and `useNotify`.
+ *
+ * Each call rejects with a `BifrostCallError` when Bifrost refuses it, so catch it. All but
+ * `bifrost.storage` need a permission in bifrost-module.json that the user allowed, or it's
+ * `not-allowed`. Any of them can be `too-fast`. A call from a later Bifrost is undefined on one
+ * that hasn't got it, so test for it first.
+ */
+export const bifrost: ModuleClient = bifrostFor(support)

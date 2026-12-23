@@ -3,8 +3,7 @@ name: Release
 # A person starts a release by hand (user decision, 2026-11-10): Actions > Release > Run workflow
 # on main, or "gh workflow run release.yml -f summary='<text>'". So one release can hold many
 # commits, and the slow signed build runs only when a new version is wanted. CI still runs on each
-# push. docs/release.md tells how a release runs and how the first native release takes over from
-# the Electron app.
+# push. docs/release.md tells how a release runs.
 #
 # The workflow has seven jobs (user decisions, 2026-11-19, 2026-12-08 and 2026-12-09). The check
 # job finds the next version and the release notes. The build job builds the app with no secrets,
@@ -17,7 +16,9 @@ name: Release
 # framework and the scaffold with no secrets either, and npm-publish holds only the short-lived
 # token npm's trusted publishing swaps for GitHub's OIDC token, and runs just GitHub's own actions
 # and npm on the packed files. So no third-party code runs next to the signing keys or the npm
-# token.
+# token. npm-publish only runs for a release with publish_npm ticked, and then waits for the npm
+# environment's approval (user decisions, 2026-12-21), so a release leaves npm alone unless both
+# say otherwise.
 #
 # Each action is pinned by the SHA of its commit, because a tag can move. The comment gives the
 # tag of that commit.
@@ -34,14 +35,21 @@ on:
       mode:
         description: >-
           release: publish the next version with a signed DMG, the update ZIP, latest-mac.yml and
-          appcast.xml, and the module packages on npm. dry-run: build, sign and notarise the same
-          files and pack the module packages, and keep them as downloads, with no tag, no release
-          and nothing on npm.
+          appcast.xml, and the module packages on npm when publish_npm is ticked. dry-run: build,
+          sign and notarise the same files and pack the module packages, and keep them as
+          downloads, with no tag, no release and nothing on npm, whatever publish_npm says.
         type: choice
         options:
           - release
           - dry-run
         default: release
+      # The module packages only go to npm when this is ticked for a release, and the npm
+      # environment's approval comes after it (user decisions, 2026-12-21). Both packages are
+      # built and packed either way.
+      publish_npm:
+        description: Publish module packages to npm
+        type: boolean
+        default: false
 
 concurrency:
   group: release
@@ -114,8 +122,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
+
+      # Each release that bundles the module host needs its row in modules/protocol/releases.json
+      # before the next release starts, and the first such release has to ship exactly the
+      # framework 1 baseline (modules/protocol/README.md, "The release table"). The check reads
+      # every tag, so it needs the full history the checkout fetched, and only Node, as the
+      # generator installs nothing. On a failure it gives the command that adds each missing row.
+      # A dry run only warns and carries on, as it rehearses the build rather than releasing, and
+      # a release stops on the same lines.
+      - name: Check the module release table
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = dry-run ]; then
+            node modules/protocol/generate.ts --check-release --dry-run
+          else
+            node modules/protocol/generate.ts --check-release
+          fi
 
       # The release tooling has no install scripts that this job needs.
       - name: Install dependencies
@@ -166,7 +192,7 @@ jobs:
     needs: check
     # A release needs a next version. A dry run always builds.
     if: needs.check.outputs.version != '' || inputs.mode == 'dry-run'
-    runs-on: macos-26
+    runs-on: xcode-27
     # The build runs the code of the Swift packages, also their build plug-ins. So this job has no
     # environment and no secret, and its token can only read. It gives the sign job only files.
     permissions:
@@ -174,7 +200,7 @@ jobs:
 
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -204,20 +230,12 @@ jobs:
           xcodebuild -version
           echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
 
-      # Only this job and CI use this cache. The sign job and the publish job restore no cache,
-      # because a job that runs the code of the packages can change a cache.
-      - name: Cache the Swift packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .build/spm
-          key: >-
-            spm-${{ runner.os }}-${{ hashFiles(
-            'Bifrost.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-            'Packages/Bifrost/Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
-
-      # GitHub sets CI=true, so the build skips the trust prompt of the package build plug-ins
-      # (build-app.sh).
+      # No cache, like every other job here: CI's checks job writes its Swift package cache after
+      # running npm code it resolved that minute, so a restored checkout could hold anything. The
+      # build fetches each package afresh at the revision Package.resolved pins (build-app.sh), as
+      # long as the project and Package.resolved are in step: xcodebuild would still resolve again
+      # if they disagreed. GitHub sets CI=true, so the build skips the trust prompt of the package
+      # build plug-ins.
       - name: Build the Release app
         env:
           APP_VERSION: ${{ needs.check.outputs.app_version }}
@@ -251,7 +269,7 @@ jobs:
   sign:
     name: Sign and notarise
     needs: [check, build]
-    runs-on: macos-26
+    runs-on: xcode-27
     # The signing secrets live only in this environment. It allows only main. This job builds
     # nothing and restores no cache. It runs no package plug-in, no npm code and no third-party
     # action: only the actions of GitHub, and the scripts and the tools of Apple.
@@ -263,7 +281,7 @@ jobs:
 
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       # The last Electron release. The bridge check reads the designated requirement of its app
       # (docs/release.md). Change it only if a new Electron release comes before the cutover.
       BRIDGE_FROM_TAG: v0.9.0
@@ -588,7 +606,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       - name: Install dependencies
@@ -650,7 +669,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       - name: Install the module workspace
@@ -658,8 +678,8 @@ jobs:
 
       # Every copy in the repo is 0.0.0, so the packages get the release's version here, and the
       # scaffold pins the framework at it. npm's provenance check wants each package's repository
-      # to be the repo that publishes it, and the repo's files never name its owner, so it comes
-      # from GITHUB_REPOSITORY.
+      # to be the repo that publishes it, so it comes from GITHUB_REPOSITORY, which always names
+      # the repo this run belongs to, rather than from a name written into the packages.
       - name: Set the version and the repository
         run: |
           for package in modules/framework modules/create-module; do
@@ -696,7 +716,10 @@ jobs:
   npm-publish:
     name: Publish the npm packages
     needs: [check, publish, npm-pack]
-    if: inputs.mode == 'release'
+    # Only a release with publish_npm ticked, so a release leaves npm alone unless it's asked to
+    # and a dry run never publishes, whatever the box says. The npm environment then waits for the
+    # maintainer's approval, which its required reviewer setting enforces (docs/release.md).
+    if: inputs.mode == 'release' && inputs.publish_npm == true
     runs-on: ubuntu-latest
     # npm's trusted publisher for each package names this workflow and the npm environment, which
     # allows only main, and npm swaps the job's OIDC token for a short-lived publish token, so no
@@ -712,11 +735,13 @@ jobs:
       APP_VERSION: ${{ needs.check.outputs.app_version }}
 
     steps:
-      # No cache, as this job holds a publish token.
+      # No cache, as this job holds a publish token. There's no checkout to read .node-version
+      # from, so it names the same major.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
+          check-latest: true
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
@@ -725,8 +750,8 @@ jobs:
           lowest=11.5.1
           found=$(npm --version)
           if [ "$(printf '%s\n' "$lowest" "$found" | sort -V | head -n 1)" != "$lowest" ]; then
-            message="Trusted publishing needs npm $lowest or later, and this runner's Node 24 has"
-            echo "::error::$message npm $found. Pin a newer Node 24 in this job."
+            message="Trusted publishing needs npm $lowest or later, and this runner's Node 26 has"
+            echo "::error::$message npm $found. Pin a newer Node 26 in this job."
             exit 1
           fi
           echo "npm $found can use trusted publishing."
@@ -763,13 +788,56 @@ jobs:
             fi
           done
 
+      # npm moves latest to whatever it publishes without a tag. It refuses a version below the
+      # highest it has, but only when it can read the package's versions, and it looks past
+      # deprecated and prerelease ones, so an old run re-run after a newer release is out stops
+      # here instead. Each package's latest has to be this release's version or older, or npm has
+      # to say it has no such package yet, for a first publish. Anything else, an npm that can't
+      # be reached included, stops the job with nothing published.
+      - name: Check npm's latest is no newer than this release
+        run: |
+          for package in module-framework create-module; do
+            name="@bifrost-modules/$package"
+            errors="$RUNNER_TEMP/npm-latest-$package.log"
+            if latest=$(npm view "$name" dist-tags.latest --userconfig /dev/null 2> "$errors"); then
+              case "$latest" in
+                "" | *[!0-9.]*)
+                  message="npm didn't give a version as $name's latest, so nothing was"
+                  echo "::error::$message published."
+                  exit 1
+                  ;;
+              esac
+              newest=$(printf '%s\n' "$latest" "$APP_VERSION" | sort -V | tail -n 1)
+              if [ "$newest" != "$APP_VERSION" ]; then
+                message="npm's latest $name is $latest, which is newer than $APP_VERSION, so"
+                echo "::error::$message nothing was published."
+                exit 1
+              fi
+              echo "npm's latest $name is $latest, so $APP_VERSION can go up."
+            elif grep -q 'code E404' "$errors"; then
+              echo "$name isn't on npm yet, so $APP_VERSION is its first version."
+            else
+              cat "$errors"
+              echo "::error::npm couldn't say which $name is latest, so nothing was published."
+              exit 1
+            fi
+          done
+
       # The framework goes first, as the scaffold's modules depend on it. A version npm already
       # lists is skipped, so "Re-run failed jobs" after a publish that stopped halfway finishes
       # the job. The check reads npm with no config, so setup-node's placeholder token can't get
-      # in its way. npm runs no lifecycle script for a tarball today, and --ignore-scripts keeps
-      # it that way.
+      # in its way, and an npm it can't reach counts as not listing the version. The scaffold
+      # pins the framework at its own version, the release's, so it only goes once npm lists that
+      # framework: npm can take a moment to list a version it's just taken, so the step asks again
+      # every 10 seconds for two minutes, and then stops with the scaffold unpublished, which a
+      # re-run finishes. npm runs no lifecycle script for a tarball today, and --ignore-scripts
+      # keeps it that way.
       - name: Publish the packages
         run: |
+          listed() {
+            npm view "$1@$APP_VERSION" version --userconfig /dev/null 2> /dev/null || true
+          }
+          framework=@bifrost-modules/module-framework
           for package in module-framework create-module; do
             name="@bifrost-modules/$package"
             tarball="$RUNNER_TEMP/npm/bifrost-modules-$package-$APP_VERSION.tgz"
@@ -777,11 +845,22 @@ jobs:
               echo "::error::The npm-packages artifact has no $(basename "$tarball")."
               exit 1
             fi
-            listed=$(npm view "$name@$APP_VERSION" version --userconfig /dev/null \
-              2> /dev/null || true)
-            if [ "$listed" = "$APP_VERSION" ]; then
+            if [ "$(listed "$name")" = "$APP_VERSION" ]; then
               echo "$name $APP_VERSION is on npm already, so it's skipped."
               continue
+            fi
+            if [ "$package" = create-module ]; then
+              waited=0
+              until [ "$(listed "$framework")" = "$APP_VERSION" ]; do
+                if [ "$waited" -ge 12 ]; then
+                  message="npm doesn't list $framework $APP_VERSION, which the scaffold pins,"
+                  message="$message so the scaffold wasn't published."
+                  echo "::error::$message Re-run this job once npm lists it."
+                  exit 1
+                fi
+                sleep 10
+                waited=$((waited + 1))
+              done
             fi
             npm publish "$tarball" --access public --provenance --ignore-scripts
           done

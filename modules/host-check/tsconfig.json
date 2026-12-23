@@ -1,8 +1,8 @@
+// The test modules run in the real module host, so they're checked with the module config every
+// module's tsconfig extends, through the framework's package as a module's is.
 {
-  "extends": "../tsconfig.base.json",
+  "extends": ["../tsconfig.base.json", "@bifrost-modules/module-framework/tsconfig.module.json"],
   "compilerOptions": {
-    "lib": ["es2022"],
-    "types": [],
     "noEmit": true
   },
   "include": ["src"]

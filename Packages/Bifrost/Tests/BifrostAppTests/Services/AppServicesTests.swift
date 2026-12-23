@@ -472,9 +472,9 @@ struct AppServicesTests {
                 }
             // A change of another setting moves neither value. An observer of the settings that
             // the test makes is the marker: it sees the change after the services do.
-            let labels = scope.observe(Observations { settings.settings.labels })
-            try await settings.edit { $0.labels = .space }
-            await waitUntil { labels.values.last == .space }
+            let app = scope.observe(Observations { settings.settings.terminalApp })
+            try await settings.edit { $0.terminalApp = .warp }
+            await waitUntil { app.values.last == .warp }
             #expect(registry.escalation == .seconds(180))
             #expect(registry.activeInterval == .seconds(5))
             services.stop()
@@ -708,7 +708,7 @@ struct AppServicesTests {
             let loginItem = FakeLoginItem(calls: calls)
             await services.start(loginItem: loginItem, effects: { calls.record(.app($0)) })
             let settings = try #require(services.settings)
-            try await settings.edit { $0.labels = .space }
+            try await settings.edit { $0.terminalApp = .warp }
             try await settings.edit { $0.interfaceScale = 120 }
             await waitUntil { !calls.values.isEmpty }
             #expect(calls.values == [.app(.zoom(scale: 120))])

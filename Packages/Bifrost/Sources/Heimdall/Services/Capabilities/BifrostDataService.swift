@@ -1,0 +1,47 @@
+import BifrostModuleHostCore
+
+// Bifrost's own data behind bifrost-data.json's calls: the session list without the sessions
+// Discuss started, the plan usage and the service status. ModuleCall.serve checks the module's
+// grant before each and again once it's answered, so nothing here has to. The session list waits
+// for a Discuss start that's under way first, so the session it launched is hidden before the
+// rows are read and never shows.
+@MainActor
+package final class BifrostDataService: BifrostDataCalls {
+    private let links: HeimdallLinks
+    private let hidden: @MainActor () -> Set<String>
+    private let waitForStart: @MainActor () async -> Void
+
+    // hidden gives the row ids and short ids of the sessions Discuss started.
+    package init(
+        links: HeimdallLinks, hidden: @escaping @MainActor () -> Set<String>,
+        waitForStart: @escaping @MainActor () async -> Void
+    ) {
+        self.links = links
+        self.hidden = hidden
+        self.waitForStart = waitForStart
+    }
+
+    package func sessions(for module: CallingModule) async -> Result<[Session], CallRefusal> {
+        await waitForStart()
+        return .success(SessionSummary.newestFirst(listed()).map(\.answer))
+    }
+
+    package func usage(for module: CallingModule) async -> Result<UsageSummary?, CallRefusal> {
+        .success(links.usage())
+    }
+
+    package func serviceStatus(for module: CallingModule) async
+        -> Result<[ServiceSummary], CallRefusal>
+    {
+        .success(links.serviceStatus())
+    }
+
+    // Bifrost's sessions apart from the ones Discuss started, matched by row id and by short id,
+    // as a session's recorded by its short id the moment it launches, before it has a row.
+    func listed() -> [SessionSummary] {
+        let hidden = hidden()
+        return links.sessions().filter { row in
+            !hidden.contains(row.id) && !(row.shortId.map { hidden.contains($0) } ?? false)
+        }
+    }
+}

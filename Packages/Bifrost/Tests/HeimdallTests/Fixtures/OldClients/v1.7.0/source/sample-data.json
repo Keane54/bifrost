@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "calls": {
+    "sessions.list": [
+      { "branch": "main", "folder": "/work/alpha", "name": "alpha", "state": "needs-you" },
+      { "branch": null, "folder": "/work/beta", "name": "beta", "state": "working" },
+      { "branch": "fix-tests", "folder": "/work/gamma", "name": "gamma", "state": "needs-you" }
+    ],
+    "llm.job": {
+      "json": { "clear": true, "colour": "blue" },
+      "text": "The sky is blue."
+    }
+  }
+}

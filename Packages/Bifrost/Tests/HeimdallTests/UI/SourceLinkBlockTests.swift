@@ -103,7 +103,9 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("SourceLink block", .serialized, .testTimeLimit, .tags(.window, .realProcess))
+@Suite(
+    "SourceLink block", .serialized, .testTimeLimit, .waitsForCleanup,
+    .tags(.window, .realProcess))
 struct SourceLinkBlockTests {
     init() throws { try TestSandbox.require() }
 
@@ -222,14 +224,47 @@ struct SourceLinkBlockTests {
         #expect(!rig.log.values.contains { $0.contains("asked to open a link") })
     }
 
+    // A link to a direct or a group message is drawn off, as a channel the user didn't choose is,
+    // and a press of one opens nothing. The module keeps running.
+    @Test func aLinkToADirectMessageIsOff() async throws {
+        let ref = { (id: String) in #"{"channel":"\#(id)","ts":"1733740000.000100"}"# }
+        let line =
+            #"{"ops":[["create",1,"Panel",{"id":"main"}],["create",2,"SourceLink",{"slack":"#
+            + #"\#(ref("D0123ABCD")),"label":"Direct"}],["create",3,"SourceLink",{"slack":"#
+            + #"\#(ref("G0123ABCD")),"label":"Group"}],["append",1,2],["append",1,3],"#
+            + #"["append",0,1]],"type":"batch"}"#
+        let rig = try HubRig(afterCode: FakeModuleHost.lines([line]))
+        defer { rig.remove() }
+        let core = try rig.core
+        try await rig.startLinks(try rig.linksModule(hosts: ["example.com"]))
+        #expect(rig.hub.notice(of: "ideas") == nil)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(WiredPanel(hub: rig.hub))
+        await shown.render { shown.enabled("Direct") == false }
+        #expect(shown.enabled("Group") == false)
+        for (label, id) in [("Direct", "D0123ABCD"), ("Group", "G0123ABCD")] {
+            _ = shown.element(label)?.press()
+            let target = SourceLinkTarget.slack(
+                channel: id, ts: "1733740000.000100", thread: nil)
+            #expect(!rig.hub.canOpenLink(target, from: "ideas"))
+            rig.hub.openLink(target, from: "ideas")
+        }
+        await core.waitForWrites()
+        #expect(rig.links.opened.values.isEmpty)
+        #expect(core.desk.current == nil)
+    }
+
     // In sample mode a press opens nothing and asks nothing: it only writes its line in the
-    // Event log, naming the host. A Slack message needs a channel the sample file lists.
+    // Event log, naming the host. A Slack message needs a channel the sample file lists, and one
+    // that could be chosen, so a direct message in the file has its link off.
     @Test func aSampleModePressOnlyLogs() async throws {
         let rig = try HubRig(afterCode: FakeModuleHost.lines([linksLine]))
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
         let sample =
-            #"{"version":1,"calls":{"slack.channels":[{"id":"C0123ABCD","name":"general"}]}}"#
+            #"{"version":1,"calls":{"slack.channels":[{"id":"C0123ABCD","name":"general"},"#
+            + #"{"id":"D0123ABCD","name":"direct"}]}}"#
         let folder = try rig.linksModule(hosts: ["example.com"], slackRead: true, sample: sample)
         #expect(try await rig.loadAllowing(folder) == nil)
         // The Allow of slack-read with no channels chosen puts the picker up, which the user
@@ -251,8 +286,13 @@ struct SourceLinkBlockTests {
             channel: "C0123ABCD", ts: "1733740000.000100", thread: nil)
         let elsewhere = SourceLinkTarget.slack(
             channel: "C0FFFFFFF", ts: "1733740000.000100", thread: nil)
-        #expect(!hub.canOpenLink(elsewhere, from: "ideas"))
-        hub.openLink(elsewhere, from: "ideas")
+        let direct = SourceLinkTarget.slack(
+            channel: "D0123ABCD", ts: "1733740000.000100", thread: nil)
+        #expect(hub.canOpenLink(message, from: "ideas"))
+        for target in [elsewhere, direct] {
+            #expect(!hub.canOpenLink(target, from: "ideas"))
+            hub.openLink(target, from: "ideas")
+        }
         hub.openLink(message, from: "ideas")
         #expect(
             await waitUntil {

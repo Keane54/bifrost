@@ -25,10 +25,10 @@ private func row(
     return row
 }
 
-private func context(chatOpen: Bool = false, labels: LabelSet = .plain) -> ActionContext {
+private func context(chatOpen: Bool = false) -> ActionContext {
     ActionContext(
         chatOpen: chatOpen, folderShared: false, apps: [ProjectApp(id: .finder, label: "Finder")],
-        labels: labels, running: false, slashFavourites: [], slashRecent: [])
+        running: false, slashFavourites: [], slashRecent: [])
 }
 
 private func details(
@@ -178,7 +178,7 @@ struct SelectedItemTests {
     }
 
     // A button for each action of selectedItemActions(chatOpen:), then the watch button. Each
-    // action has its own icon, and the space labels give the labels and the tooltips.
+    // action has its own icon.
     @Test func eachSelectedItemActionHasAButton() throws {
         let closed = details(row())
         #expect(
@@ -205,8 +205,6 @@ struct SelectedItemTests {
         #expect(stop.hint == "Waiting for the session ID.")
         #expect(closed.buttons.first { $0.action == .open }?.hint == nil)
         #expect(stop.label == "Stop session...")
-        let space = ActionButtonItem.of(.open, row(), context(labels: .space))
-        #expect(space?.label == "Warp to")
     }
 
     // Hand over shows the warning colour from 80 % context, after a round to a whole percent.

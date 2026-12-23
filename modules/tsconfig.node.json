@@ -1,0 +1,20 @@
+// What code that runs under Node is checked with, on top of the base: the generator, the build and
+// release tools, create-module, the lab and the tests. Node 26 has every ES2026 API without a flag
+// except Math.sumPrecise, so es2026.math is the one part left out. Module code has its own config,
+// the framework's tsconfig.module.json, and test/tsconfigs.test.ts holds every program to one of
+// the two.
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "es2025",
+      "es2026.array",
+      "es2026.collection",
+      "es2026.error",
+      "es2026.iterator",
+      "es2026.json",
+      "es2026.typedarrays"
+    ],
+    "types": ["node"]
+  }
+}

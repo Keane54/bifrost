@@ -6,5 +6,15 @@
     "outDir": "lib"
   },
   "include": ["src"],
-  "exclude": ["src/testing", "src/build", "src/release", "src/cli.ts"]
+  "exclude": [
+    "src/testing",
+    "src/build",
+    "src/reference",
+    "src/release",
+    "src/eir",
+    "src/dev",
+    "src/cli.ts",
+    "src/commands.ts",
+    "src/format.ts"
+  ]
 }

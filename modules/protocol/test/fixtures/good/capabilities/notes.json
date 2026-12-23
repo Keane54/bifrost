@@ -1,0 +1,111 @@
+{
+  "capability": "notes",
+  "sdk": "bifrost.notes",
+  "doc": ["Notes a module keeps, and the jobs it runs over them. It's a test spec that uses",
+          "every form the checker takes that storage and slack don't."],
+  "permissions": {
+    "notes-read": { "tier": "standard", "approved": "2026-12-16", "title": "Read your notes" },
+    "notes-tidy": { "tier": "standard", "approved": "2026-12-16",
+      "title": "Tidy your notes without asking" }
+  },
+  "formats": { "noteId": "N[0-9]{6}" },
+  "enums": { "NoteState": ["draft", "needs-you", "done"] },
+  "limits": {
+    "noteTitle": { "value": 80, "client": true },
+    "noteBody": { "value": 300, "client": true },
+    "notePrompt": { "value": 8000, "client": true },
+    "noteCards": { "value": 8 },
+    "noteLabel": { "value": 40, "client": true, "doc": ["A card's label, in UTF-16 units."] },
+    "noteTopic": { "value": 40 },
+    "noteBurst": { "value": 10 },
+    "noteRefill": { "seconds": 6, "time": "wait" },
+    "noteList": { "range": [1, 50], "client": true },
+    "noteListDefault": { "value": 30, "client": true },
+    "noteRows": { "value": 200, "doc": ["The most rows notes.list gives."] },
+    "noteViews": { "range": [0, 1000000] }
+  },
+  "buckets": { "noteWrites": { "burst": "noteBurst", "refillEvery": "noteRefill" } },
+  "caps": [
+    ["Note writes per module", "A bucket of {noteBurst}, with one back every {noteRefill}"],
+    ["A notes list", "{noteList} notes, and {noteListDefault} when limit is left out"]
+  ],
+  "refusals": {
+    "note-locked": { "approved": "2026-12-16",
+      "message": "This note is locked, so it can't change." }
+  },
+  "types": {
+    "Note": {
+      "doc": ["One note, with its body cut at 4,000 units."],
+      "swift": "NoteSummary",
+      "fields": {
+        "id": "noteId", "state": "NoteState", "title": { "kept": 80, "trim": true },
+        "body": { "kept": 4000, "lines": true, "ellipsis": true }, "savedAt": "time",
+        "pinned": "bool", "views": { "int": "noteViews" }, "parent": { "nullable": "noteId" },
+        "tags": { "type": "json" }
+      },
+      "sample": { "tags": [] }
+    },
+    "NoteCard": { "fields": { "label": { "text": "noteLabel" }, "text": "string" } },
+    "NoteText": { "fields": { "text": "string" } },
+    "NoteJSON": { "fields": { "json": "json" } }
+  },
+  "calls": {
+    "notes.list": {
+      "client": "list({ limit })", "permission": "notes-read", "fit": "notes",
+      "args": { "limit": { "int": "noteList", "default": "noteListDefault" } },
+      "answer": { "list": "Note", "most": "noteRows", "unique": "id" },
+      "doc": ["The notes, newest first, up to limit of them."],
+      "table": { "answer": "The notes, newest first" },
+      "sample": { "shape": { "list": "Note" } }
+    },
+    "notes.write": {
+      "client": "write(title, body, { cards, parent, topic })", "permission": "notes-read",
+      "bucket": "noteWrites",
+      "args": {
+        "title": { "text": "noteTitle" },
+        "body": { "text": "noteBody", "min": 0, "lines": "\n\t", "default": "" },
+        "cards": { "list": "NoteCard", "most": "noteCards", "default": [] },
+        "parent": { "format": "noteId", "optional": true },
+        "topic": { "clean": "noteTopic", "optional": true }
+      },
+      "answer": "null",
+      "doc": ["Writes a note with a title on one line, a body and up to eight cards."],
+      "table": { "answer": "`null`" },
+      "sample": { "custom": true }
+    },
+    "notes.tidy": {
+      "client": "tidy({ prompt, json, state, topic })", "permission": "notes-tidy",
+      "args": {
+        "prompt": { "clean": "notePrompt", "lines": true, "notBlank": true },
+        "json": { "type": "bool", "default": false },
+        "state": { "type": "NoteState", "default": "draft" },
+        "topic": { "clean": "noteTopic", "optional": true }
+      },
+      "answer": { "oneOf": ["NoteText", "NoteJSON"] },
+      "doc": ["Tidies the notes in a state, and answers in text or, with json, one JSON value."],
+      "table": { "answer": "`{text}`, or `{json}` with `json`" },
+      "sample": { "shape": { "nullable": "string" }, "custom": true }
+    }
+  },
+  "samples": {
+    "demo": {
+      "notes.list": [{ "id": "N000001", "state": "draft", "title": "Plans", "body": "Plans",
+        "savedAt": 1765101600000, "pinned": false, "views": 3, "parent": null, "tags": [] }]
+    }
+  },
+  "examples": [
+    { "call": "notes.list", "args": {}, "sample": "demo",
+      "answer": [{ "id": "N000001", "state": "draft", "title": "Plans", "body": "Plans",
+        "savedAt": 1765101600000, "pinned": false, "views": 3, "parent": null, "tags": [] }] },
+    { "call": "notes.list", "args": { "limit": 51 }, "refused": "bad-input" },
+    { "call": "notes.list", "args": {}, "grants": ["notes-tidy"], "refused": "not-allowed" },
+    { "call": "notes.write", "args": { "title": "Plans" }, "answer": null },
+    { "call": "notes.write", "args": { "title": { "$repeat": "a", "times": 81 } },
+      "refused": "bad-input" },
+    { "call": "notes.tidy", "args": { "prompt": "Tidy" },
+      "answer": { "text": { "$repeat": "ab", "times": 3 } } },
+    { "call": "notes.tidy", "args": { "prompt": "\u200D" }, "refused": "bad-input" },
+    { "name": "aTopicLosesItsLineBreaksBeforeItsCap", "call": "notes.write",
+      "args": { "title": "Plans", "topic": { "$repeat": "ab\n", "times": 20 } }, "answer": null }
+  ]
+}

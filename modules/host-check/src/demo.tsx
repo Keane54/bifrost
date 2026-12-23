@@ -1,30 +1,7 @@
 // The demo module: one panel that makes every call a module has, through the client library, so a
 // hands-on run can try each permission and see its refusal once it's removed. Every text the user
 // sees here, and the reasons in demo-module.json, is demo text that only this module shows.
-import {
-  Badge,
-  Button,
-  Card,
-  DiscussButton,
-  EmptyState,
-  ErrorLine,
-  Loading,
-  Panel,
-  Row,
-  Segmented,
-  Stack,
-  Stat,
-  Text,
-  TextField,
-  bifrost,
-  limits,
-  render,
-  useDiscuss,
-  useModuleJob,
-  useNotify,
-  useRefresh,
-  useStorage,
-} from '@bifrost-modules/module-framework'
+
 import type {
   BadgeProps,
   BifrostCallError,
@@ -34,6 +11,31 @@ import type {
   SessionState,
   UsageWindow,
 } from '@bifrost-modules/module-framework'
+import {
+  Badge,
+  Button,
+  bifrost,
+  Card,
+  DiscussButton,
+  EmptyState,
+  ErrorLine,
+  Loading,
+  limits,
+  Panel,
+  Row,
+  render,
+  Segmented,
+  Stack,
+  Stat,
+  Text,
+  TextField,
+  useDiscuss,
+  useModuleJob,
+  useNotify,
+  useRefresh,
+  useStorage,
+} from '@bifrost-modules/module-framework'
+import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 
 // The package doesn't export its text helpers, so the demo takes cleanText from the source.
@@ -64,6 +66,7 @@ function useRead<T>(read: () => Promise<T>, round: number) {
     loading: boolean
     error: BifrostCallError | null
   }>({ value: null, loading: true, error: null })
+  // biome-ignore lint/correctness/useExhaustiveDependencies(round): a new round is what reads again
   useEffect(() => {
     let live = true
     setState(now => ({ ...now, loading: true }))
@@ -138,7 +141,7 @@ const ROWS = 10
 
 function Sessions({ round }: { round: number }) {
   const { value, error } = useRead(bifrost.sessions, round)
-  let body
+  let body: ReactNode
   if (error !== null) body = <Refusal error={error} />
   else if (value === null) body = <Loading label="Loading your sessions" />
   else if (value.length === 0) body = <EmptyState title="No sessions yet" icon="list" />
@@ -148,6 +151,7 @@ function Sessions({ round }: { round: number }) {
         {value.slice(0, ROWS).map((session, index) => {
           const [label, tone] = STATES[session.state] ?? ['Unknown', 'neutral']
           return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: no session id and no state to keep
             <Row key={index} gap={8}>
               <Badge tone={tone}>{label}</Badge>
               <Text>{shown(session.name, 200)}</Text>
@@ -169,7 +173,7 @@ const percent = (window: UsageWindow | null) =>
 
 function PlanUsage({ round }: { round: number }) {
   const { value, loading, error } = useRead(bifrost.usage, round)
-  let body
+  let body: ReactNode
   if (error !== null) body = <Refusal error={error} />
   else if (value === null && loading) body = <Loading label="Loading your usage" />
   else if (value === null) body = <EmptyState title="No usage yet" icon="gauge" />
@@ -196,7 +200,7 @@ const LEVELS: Record<ServiceLevel, [string, Tone]> = {
 
 function Status({ round }: { round: number }) {
   const { value, error } = useRead(bifrost.serviceStatus, round)
-  let body
+  let body: ReactNode
   if (error !== null) body = <Refusal error={error} />
   else if (value === null) body = <Loading label="Loading the status" />
   else if (value.length === 0) body = <EmptyState title="Nothing checked yet" icon="activity" />
@@ -212,6 +216,7 @@ function Status({ round }: { round: number }) {
                 <Text>{shown(service.name, 200)}</Text>
               </Row>
               {service.incidents.map((incident, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: no incident id and no state to keep
                 <Text key={index} tone="dim">
                   {shown(incident.name, 200)}
                 </Text>
@@ -269,8 +274,8 @@ function Job() {
           </Button>
         </Row>
         <Text tone="dim">
-          A job waits for Refresh in the title bar, unless you've let this module run jobs
-          without it. Refresh also reads the sessions, usage and status again.
+          A job waits for Refresh in the title bar, unless you've let this module run jobs without
+          it. Refresh also reads the sessions, usage and status again.
         </Text>
         {loading ? <Loading label="Waiting for the answer" /> : null}
         <Refusal error={error} />

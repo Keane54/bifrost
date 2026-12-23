@@ -92,7 +92,7 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("Module hub, sample data", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub, sample data", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubSampleTests {
     init() throws { try TestSandbox.require() }
 
@@ -196,6 +196,30 @@ struct ModuleHubSampleTests {
         #expect(rig.runs == 1)
         #expect(rig.links.seen.values == before)
         #expect(hub.notice(of: "ideas") == nil)
+    }
+
+    // A file from a later Bifrost runs the module on what this one knows, and the Event log says
+    // what it left out, once for each start.
+    @Test func aNewerSampleFileIsNamedInTheEventLogAtEachStart() async throws {
+        let rig = try HubRig(
+            afterCode: callsEachRun([("usage.get", "{}"), ("usage.get", "{}")]))
+        defer { rig.remove() }
+        let hub = rig.hub
+        let folder = try rig.moduleFolder("ideas", asks: [.readUsage], code: "draw()")
+        let later = #"{"calendar.upcoming":[],"usage.get":{"weeks":1,\#(usageA.dropFirst())}"#
+        try rig.writeSample(#"{"version":1,"calls":\#(later)}"#, in: folder)
+        #expect(try await rig.loadAllowing(folder) == nil)
+        hub.setSampleData(true, for: "ideas")
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.received(result(12, usageA)) })
+        let line = "ideas: sample-data.json has answers this version doesn't use: "
+            + "calendar.upcoming, weeks in usage.get."
+        #expect(rig.log.values.filter { $0 == line }.count == 1)
+
+        #expect(await hub.reload("ideas") == nil)
+        #expect(await waitUntil { rig.received(result(22, usageA)) })
+        #expect(rig.log.values.filter { $0 == line }.count == 2)
+        await hub.waitForWrites()
     }
 
     // A set lasts only for its run: the next run's storage starts from the file again.

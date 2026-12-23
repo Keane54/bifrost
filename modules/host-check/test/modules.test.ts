@@ -5,12 +5,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import vm from 'node:vm'
 
 import { bundle } from '@bifrost-modules/module-framework/build'
-import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
 import type { Shown, ShownNode } from '@bifrost-modules/module-framework/testing'
+import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
+import { test } from 'vitest'
 
 import { slackDemo, testModule } from '../build.ts'
 
@@ -193,4 +193,42 @@ test('theSlackDemoShowsSampleMessagesWithLinks', async () => {
     icon: 'message-square',
   })
   assert.equal(every(empty.tree(), 'Card').length, 0)
+})
+
+// The Slack demo keeps the channel it shows in its storage, so Bifrost has something to offer to
+// clear once it loses Slack. A fresh start keeps the first channel and a pick keeps the picked one,
+// which the next run over the same storage opens on, reading no other channel first. A kept
+// channel the user no longer has chosen gives way to the first, which it keeps then.
+test('theSlackDemoKeepsTheChannelItLastShowed', async () => {
+  const code = await bundle({ root: join(import.meta.dirname, '..'), entry: slackDemo.entry })
+  const manifest = readJSON(slackDemo.manifest)
+  const sample = readJSON(slackDemo.sampleData)
+  const [first, second] = (sample.calls['slack.channels'] as { id: string }[]).map(each => each.id)
+  assert.ok(first !== undefined && second !== undefined)
+  const answer = sampleAnswers(sample)
+  // The key slack-demo.tsx keeps it under.
+  const kept = () => answer('storage.get', { key: 'last-channel' })
+  const read = (run: { calls: readonly { name: string; args: unknown }[] }) =>
+    run.calls
+      .filter(call => call.name === 'slack.history')
+      .map(call => (call.args as { channel: string }).channel)
+
+  const run = runModule(code, { manifest, answer })
+  await run.settle()
+  assert.equal(run.find('Select').props.value, first)
+  assert.equal(await kept(), first)
+  run.press(run.find('Select'), 'onChange', second)
+  await run.settle()
+  assert.equal(await kept(), second)
+
+  const again = runModule(code, { manifest, answer })
+  await again.settle()
+  assert.deepEqual(again.refusals, [])
+  assert.equal(again.find('Select').props.value, second)
+  assert.deepEqual(read(again), [second])
+
+  const unchosen = runModule(code, { manifest, answer, slackChannels: [first] })
+  await unchosen.settle()
+  assert.equal(unchosen.find('Select').props.value, first)
+  assert.equal(await kept(), first)
 })

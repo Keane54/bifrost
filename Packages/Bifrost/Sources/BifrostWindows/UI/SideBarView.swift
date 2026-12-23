@@ -114,7 +114,6 @@ public struct SideBarView: View {
     // state of the action model. The tooltip gives the title, and the reason of an off button on
     // a second line. An off button takes no click.
     var globalButtons: [SideBarButton] {
-        let labels = model.labels
         let buttons: [(GlobalActionID, IconName)] = [
             (.newSession, .squarePlus), (.resumeAll, .rotateCcw),
         ]
@@ -122,8 +121,8 @@ public struct SideBarView: View {
             let action = id.action
             let state = model.globalState(id)
             return SideBarButton(
-                id: id.rawValue, icon: icon, label: action.label(labels),
-                tip: ActionModel.buttonTip(action, state, labels), disabled: !state.enabled,
+                id: id.rawValue, icon: icon, label: action.label,
+                tip: ActionModel.buttonTip(action, state), disabled: !state.enabled,
                 iconSize: 15
             ) { [model] in model.runGlobal(id) }
         }

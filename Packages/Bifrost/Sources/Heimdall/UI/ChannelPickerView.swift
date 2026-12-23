@@ -1,12 +1,14 @@
+import BifrostFoundation
 import BifrostLook
+import BifrostSessions
 import SwiftUI
 
 // Heimdall's channel picker for a module's slack-read: the heading with the module's id and where
 // it came from, what the module can read, a word on how slowly Slack lets Bifrost's own app read,
-// then the search, the count and Slack's public channels, each on one line with # in front, and
-// Cancel and Save at the bottom. The list loads as the picker shows, and again once Slack
-// connects, so a user who went to Settings to connect comes back to a list. Only Heimdall puts it
-// up, never a module.
+// then the name of the workspace, the search, the count and its public channels, each on one line
+// with # in front, and Cancel and Save at the bottom. The list loads as the picker shows, and again
+// once Slack connects, so a user who went to Settings to connect comes back to a list. Only
+// Heimdall puts it up, never a module.
 @MainActor
 struct ChannelPickerView: View {
     // The texts the user approved with the plan on 2026-12-09.
@@ -27,6 +29,13 @@ struct ChannelPickerView: View {
 
     static func intro(_ name: String) -> String {
         "\(name) can read messages in the public channels you tick, and nothing else in Slack."
+    }
+
+    // The workspace the list is from, by its name on one line, or by its id when Slack gave no name
+    // that shows, as a channel with no name goes by its own.
+    static func workspace(_ workspace: SlackWorkspace) -> String {
+        let name = withoutHiddenCharacters(cleanText(workspace.name)).trimmed()
+        return "Workspace: \(name.isEmpty ? workspace.id : name)"
     }
 
     static func count(_ chosen: Int) -> String {
@@ -93,8 +102,10 @@ struct ChannelPickerDetails: View {
                     text: ChannelPickerView.notConnected, button: ChannelPickerView.openSettings,
                     style: style
                 ) { panels.openSettings() }
-            case .loaded:
-                ChannelList(panels: panels, item: item, form: form, style: style)
+            case .loaded(let choices):
+                ChannelList(
+                    panels: panels, item: item, form: form, workspace: choices.workspace,
+                    style: style)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,13 +128,14 @@ private struct PickerProblem: View {
     }
 }
 
-// The search, how many channels are ticked out of 20, and the channels the search finds. Once 20
-// are ticked, the rest are off until one's unticked. Each name is Slack's, so it's clipped to its
-// line and can't paint over the next one.
+// The workspace, the search, how many channels are ticked out of 20, and the channels the search
+// finds. Once 20 are ticked, the rest are off until one's unticked. Each name is Slack's, so it's
+// clipped to its line and can't paint over the next one.
 private struct ChannelList: View {
     let panels: HeimdallPanels
     let item: DeskItem.ID
     let form: ChannelForm
+    let workspace: SlackWorkspace
     let style: PanelStyle
 
     var body: some View {
@@ -131,6 +143,10 @@ private struct ChannelList: View {
         let item = self.item
         let roomForMore = panels.canTickMore(item: item)
         VStack(alignment: .leading, spacing: style.points(6)) {
+            Text(verbatim: ChannelPickerView.workspace(workspace))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .clipped()
             SearchBox(text: form.search, style: style) { panels.setSearch($0, item: item) }
             Text(verbatim: ChannelPickerView.count(form.ticked.count))
                 .foregroundStyle(style.dim)

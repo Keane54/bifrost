@@ -10,6 +10,10 @@ private func decode(_ text: String) throws -> HostMessage {
     try JSONDecoder().decode(HostMessage.self, from: Data(text.utf8))
 }
 
+private func reply(_ text: String) throws -> HostReply {
+    try JSONDecoder().decode(HostReply.self, from: Data(text.utf8))
+}
+
 private func line(_ reply: HostReply) throws -> String {
     String(decoding: try reply.encoded(), as: UTF8.self)
 }
@@ -19,7 +23,7 @@ private func line(_ message: HostMessage) throws -> String {
 }
 
 private let passingSelfTest = SelfTestResult(
-    fds: .closed, read: .denied, socket: .denied, spawn: .denied)
+    fds: .closed, read: .denied, socket: .denied, spawn: .denied, write: .denied, lookup: .denied)
 
 @Suite("Host protocol")
 struct HostProtocolTests {
@@ -29,6 +33,33 @@ struct HostProtocolTests {
             #"{"locale":"en-GB","source":"x","timeZone":"Europe/London","type":"code"}"#
         #expect(try line(.code(load)) == expected)
         #expect(try decode(expected) == .code(load))
+    }
+
+    // Protocol 3's code line carries what the build implements, in its sorted place, and a line
+    // without it, or with it null, reads as one that has none, as Bifrost from before it sent.
+    @Test func aCodeLineCanCarryTheInventory() throws {
+        let inventory: JSONValue = .object([
+            "schema": .number(1),
+            "capabilities": .object([
+                "storage": .object([
+                    "revision": .number(1),
+                    "calls": .object(["storage.get": .array([.string("key")])]),
+                ])
+            ]),
+        ])
+        let load = CodeLoad(
+            source: "x", locale: "en-GB", timeZone: "Europe/London", inventory: inventory)
+        let expected =
+            #"{"inventory":{"capabilities":{"storage":{"calls":{"storage.get":["key"]},"#
+            + #""revision":1}},"schema":1},"locale":"en-GB","source":"x","#
+            + #""timeZone":"Europe/London","type":"code"}"#
+        #expect(try line(.code(load)) == expected)
+        #expect(try decode(expected) == .code(load))
+        let none = CodeLoad(source: "x", locale: "en-GB", timeZone: "Europe/London")
+        let null = #"{"inventory":null,"locale":"en-GB","source":"x","#
+            + #""timeZone":"Europe/London","type":"code"}"#
+        #expect(try decode(null) == .code(none))
+        #expect(!(try line(.code(none))).contains("inventory"))
     }
 
     // A code line without the locale or the time zone is a protocol 0 line, so it's refused.
@@ -154,19 +185,39 @@ struct HostProtocolTests {
         }
     }
 
-    // Protocol 2 adds the signal line, so a host from before it fails at its hello rather than
-    // ending on the first signal.
-    @Test func theHelloSaysProtocolTwo() {
-        #expect(HostReply.protocolVersion == 2)
+    // Protocol 3 adds the inventory to the code line, so a host from before it fails at its
+    // hello rather than quietly dropping it, as one from before protocol 2's signal line does.
+    @Test func theHelloSaysProtocolThree() {
+        #expect(HostReply.protocolVersion == 3)
     }
 
     @Test func theHelloLineIsExact() throws {
         let expected =
-            #"{"protocol":2,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
-            + #""spawn":"denied"},"type":"hello"}"#
+            #"{"protocol":3,"selfTest":{"fds":"closed","lookup":"denied","read":"denied","#
+            + #""socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}"#
         #expect(
             try line(.hello(protocol: HostReply.protocolVersion, selfTest: passingSelfTest))
                 == expected)
+    }
+
+    // The write and the lookup go out under their own keys like the other probes. A hello
+    // without either, as a host from before them sends, fails to decode, so Bifrost treats it as a
+    // bad hello and never runs a module behind it, even though the protocol is the right one.
+    @Test func theHelloCarriesBothProbes() throws {
+        let probes = SelfTestResult(
+            fds: .closed, read: .denied, socket: .denied, spawn: .denied, write: .allowed,
+            lookup: .denied)
+        let text = try line(.hello(protocol: HostReply.protocolVersion, selfTest: probes))
+        #expect(text.contains(#""write":"allowed""#) && text.contains(#""lookup":"denied""#))
+        #expect(try reply(text) == .hello(protocol: 3, selfTest: probes))
+        let start = #"{"protocol":3,"selfTest":{"fds":"closed","read":"denied","#
+        let end = #""socket":"denied","spawn":"denied"},"type":"hello"}"#
+        for probe in ["", #""lookup":"denied","#, #""write":"denied","#] {
+            let old = start + probe + end
+            #expect(throws: DecodingError.self, "\(old)") { try reply(old) }
+        }
+        let both = start + #""lookup":"denied","write":"denied","# + end
+        #expect(try reply(both) == .hello(protocol: 3, selfTest: passingSelfTest))
     }
 
     // A whole number goes out without a fraction, and a newline in a log stays escaped, so every

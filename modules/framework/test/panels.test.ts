@@ -1,20 +1,20 @@
-// Tests the panels and focus signals as a module's components see them: the last panels list that
-// a component mounting later still gets, usePanels, useFocus and Panels. Each test sends the list
-// it needs first, and the ones that need no list yet are in panels-initial.test.ts, as the client
-// keeps the last list for the whole run. Node runs this file as it is: node --test 'test/*.test.ts'
+// Tests the panels and focus signals as a module's components see them: the last panels list that a
+// component mounting later still gets, usePanels, useFocus and Panels. Each test sends the list it
+// needs first, and the ones that need no list yet are in panels-initial.test.ts, as the client
+// keeps the last list for the whole run. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/panels.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import type { TestContext } from 'node:test'
-
 import type { ReactNode } from 'react'
 import React from 'react'
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
-import { Text } from '../src/blocks/blocks.ts'
+import { Text } from '../src/blocks/generated/blocks.ts'
 import { onSignal, useFocus, usePanels } from '../src/client/index.ts'
 import { Panels } from '../src/client/panels.ts'
-import { createRoot } from '../src/renderer/renderer.ts'
 import type { Op } from '../src/renderer/renderer.ts'
-import { idOf, record, settle } from './harness.ts'
+import { createRoot } from '../src/renderer/renderer.ts'
+import { idOf, record, settle, waitFor } from './harness.ts'
 
 const h = React.createElement
 
@@ -24,8 +24,8 @@ const host = globalThis as typeof globalThis & {
 
 // Sends a signal the way the host does.
 function signal(name: string, value: unknown) {
-  assert.equal(typeof host.__bifrostOnSignal, 'function', 'the client sets __bifrostOnSignal')
-  host.__bifrostOnSignal!(name, value)
+  assert.ok(typeof host.__bifrostOnSignal === 'function', 'the client sets __bifrostOnSignal')
+  host.__bifrostOnSignal(name, value)
 }
 
 // Draws an element into a root of its own and records its batches. The root is emptied after the
@@ -34,13 +34,14 @@ function mount(t: TestContext, element: ReactNode): Op[][] {
   const batches = record()
   const root = createRoot()
   root.render(element)
-  t.after(() => root.render(null))
+  t.onTestFinished(() => root.render(null))
   return batches
 }
 
 // Draws a component that only runs usePanels and gives back what it returned in each render.
 function watchPanels(t: TestContext): (readonly string[] | null)[] {
   const seen: (readonly string[] | null)[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Watcher() {
     seen.push(usePanels())
     return null
@@ -88,7 +89,7 @@ test('aPanelsValueThatIsntAListOfIdsIsIgnored', async t => {
   signal('panels', ['main'])
   const seen = watchPanels(t)
   const heard: unknown[] = []
-  t.after(onSignal('panels', value => heard.push(value)))
+  t.onTestFinished(onSignal('panels', value => heard.push(value)))
 
   for (const value of ['main', [1], null]) signal('panels', value)
   await settle()
@@ -159,12 +160,27 @@ test('aHookInAPanelKeepsItsStateWhileAnotherOpensAndCloses', async t => {
 
 test('useFocusHearsEachFocus', async t => {
   const heard: string[] = []
+  let current = ''
+  let gone = false
   let setLabel = (_label: string) => {}
   let setShown = (_shown: boolean) => {}
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener({ label }: { label: string }) {
     useFocus(panel => heard.push(`${label} ${panel}`))
+    // React runs a component's effects and their clean-ups in order, so each of these says
+    // useFocus's own has run.
+    React.useLayoutEffect(() => {
+      current = label
+    })
+    React.useEffect(
+      () => () => {
+        gone = true
+      },
+      [],
+    )
     return null
   }
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Shelf() {
     const [label, changeLabel] = React.useState('first')
     const [shown, changeShown] = React.useState(true)
@@ -182,19 +198,20 @@ test('useFocusHearsEachFocus', async t => {
 
   // The listener from the latest render is the one that runs.
   setLabel('second')
-  await settle()
+  await waitFor(() => current === 'second', 'the second render')
   signal('focus', 'main')
   assert.deepEqual(heard.slice(3), ['second main'])
 
   // Once the component has gone it hears nothing.
   setShown(false)
-  await settle()
+  await waitFor(() => gone, 'the listener to go')
   signal('focus', 'main')
   assert.equal(heard.length, 4)
 })
 
 test('useFocusIgnoresAValueThatIsntAString', t => {
   const heard: string[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener() {
     useFocus(panel => heard.push(panel))
     return null
@@ -212,6 +229,7 @@ test('useFocusIgnoresAValueThatIsntAString', t => {
 // through a root of its own as the other tests do.
 test('theStartOfRunFocusReachesTheFirstRender', t => {
   const heard: string[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener() {
     useFocus(panel => heard.push(panel))
     return null

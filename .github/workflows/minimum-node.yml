@@ -1,0 +1,137 @@
+name: Minimum Node
+
+# Every other job in CI runs on the newest patch of the major in .node-version, so this one runs on
+# the oldest Node the packages accept, 26.13.0, where an author's machine may well be. It runs
+# create-module's whole suite through Vitest's create-module project, whatever that suite runs,
+# which scaffolds a module, installs it offline, type-checks it, runs its tests with Vitest, builds
+# it, analyses it and runs dev on it, and then checks the framework's bifrost-module command gives
+# its usage and builds a small module. A change that needs a newer Node fails here rather than on
+# the author's machine. Nothing else is run twice: the full workspace suite stays in CI on the
+# newest 26.x, on macOS, so this job on Linux is also the only place dev runs on Linux, where
+# fs.watch is inotify rather than kqueue and FSEvents. modules/test/minimum-node-workflow.test.ts
+# holds the version to every package's engines and create-module's oldestNode, and the paths to
+# what the module tools and create-module's tests run on and read, from the Vitest config to
+# pack.ts, the global set-up that runs it and the framework's recording hook.
+#
+# Each action is pinned by the SHA of its commit, as in ci.yml, because a tag can move. The comment
+# gives the tag of that commit.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .node-version
+      - "**/package.json"
+      - modules/pnpm-lock.yaml
+      - modules/pnpm-workspace.yaml
+      - modules/**/tsconfig*.json
+      - modules/biome.json
+      - modules/create-module/**
+      - modules/framework/recipes/**
+      - modules/framework/src/**
+      - modules/framework/test/fixtures/recording-hook.ts
+      - modules/scripts/pack.ts
+      - modules/scripts/recipes.ts
+      - modules/scripts/seed-offline.ts
+      - modules/test/pack-first.ts
+      - modules/test/workflow.ts
+      - modules/vitest.config.ts
+      - modules/vitest.setup.ts
+      - .github/workflows/ci.yml
+      - .github/workflows/minimum-node.yml
+  push:
+    branches: [main]
+    paths:
+      - .node-version
+      - "**/package.json"
+      - modules/pnpm-lock.yaml
+      - modules/pnpm-workspace.yaml
+      - modules/**/tsconfig*.json
+      - modules/biome.json
+      - modules/create-module/**
+      - modules/framework/recipes/**
+      - modules/framework/src/**
+      - modules/framework/test/fixtures/recording-hook.ts
+      - modules/scripts/pack.ts
+      - modules/scripts/recipes.ts
+      - modules/scripts/seed-offline.ts
+      - modules/test/pack-first.ts
+      - modules/test/workflow.ts
+      - modules/vitest.config.ts
+      - modules/vitest.setup.ts
+      - .github/workflows/ci.yml
+      - .github/workflows/minimum-node.yml
+
+# A new push to a pull request stops that PR's old run, and a run on main always completes.
+concurrency:
+  group: minimum-node-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  create-module:
+    name: create-module on the oldest Node
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # Exactly the oldest release the packages accept, with no check-latest, as a newer patch
+      # would prove nothing about it. No cache, so each run installs from the lockfile.
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.0"
+          package-manager-cache: false
+
+      - name: Install the module workspace
+        run: pnpm --dir modules install --frozen-lockfile --ignore-scripts
+
+      # The clean-machine test installs a new module offline, which pnpm resolves from its
+      # metadata cache and fetches from its store, so both need every package a scaffold installs
+      # first.
+      - name: Fill pnpm's cache for the offline test
+        run: pnpm --dir modules seed-offline
+
+      - name: Build the packages
+        run: pnpm --dir modules build
+
+      - name: Run create-module's tests
+        run: pnpm --dir modules exec vitest run --project create-module
+
+      # The command gives its usage with nothing to do, exiting 2 with a usage line that names all
+      # six commands, whatever else its words say, as the framework's own tests hold them exactly.
+      # Then it type checks and builds a module of one panel, whose tsconfig extends
+      # the framework's module config and which declares the one host global its code uses.
+      - name: Check the framework's command
+        run: |
+          cli="$GITHUB_WORKSPACE/modules/framework/lib/cli.js"
+          if said=$(node "$cli" 2>&1); then status=0; else status=$?; fi
+          case "$said" in "Usage: bifrost-module "*) usage=true ;; *) usage=false ;; esac
+          for command in build dev test analyze fix release; do
+            case " $said " in *[!a-z-]"$command"[!a-z-]*) ;; *) usage=false ;; esac
+          done
+          if [ "$status" != 2 ] || [ "$usage" != true ]; then
+            echo "::error::bifrost-module said \"$said\" with status $status, not its usage."
+            exit 1
+          fi
+          module="$RUNNER_TEMP/smoke-module"
+          mkdir -p "$module/src"
+          panel='{"id": "main", "title": "Smoke module", "icon": "list"}'
+          manifest='"id": "smoke-module", "name": "Smoke module", "version": "0.1.0"'
+          echo "{\"framework\": 1, $manifest, \"panels\": [$panel]}" > "$module/bifrost-module.json"
+          echo "__bifrostSend([['create', 1, 'Panel', { id: 'main' }], ['append', 0, 1]])" \
+            > "$module/src/module.tsx"
+          echo "declare function __bifrostSend(batch: unknown[]): void" > "$module/src/host.d.ts"
+          config="$GITHUB_WORKSPACE/modules/framework/tsconfig.module.json"
+          echo "{\"extends\": \"$config\", \"include\": [\"src\"]}" > "$module/tsconfig.json"
+          cd "$module"
+          node "$cli" build

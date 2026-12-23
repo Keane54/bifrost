@@ -1,14 +1,15 @@
 // Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the Slack group
-// (SlackGroup), then the installed modules (InstalledModulesSection), which both show whatever
-// the Developer mode setting is, then the Developer mode check box, and while it's on, Load from
-// folder… and the list of modules loaded from a folder, each with its tier, Open, Reload and
-// Remove. Each dev row has an arrow that opens it, with its Use sample data switch and, for a
-// module that asks for them, a switch for each permission and the model, daily cap and day's
-// count of its module jobs. Only a build with the module host has any of this, so a Bifrost Dev
-// build made without the host shows how to build it, a Release app whose bundled host is missing
-// says so, links that give no reason keep the later text, and the search doesn't look at the
-// section. The module system and Slack's account live in Heimdall, and the shell maps them to the
-// links below, so Settings knows nothing of either.
+// (SlackGroup), then the installed modules (InstalledModulesSection) and the daily cap on every
+// module's jobs together, which all show whatever the Developer mode setting is, then the
+// Developer mode check box, and while it's on, Load from folder… and the list of modules loaded
+// from a folder, each with its tier, Open, Reload and Remove. Each dev row has an arrow that
+// opens it, with its Use sample data switch and, for a module that asks for them, a switch for
+// each permission and the model, daily cap and day's count of its module jobs. Only a build with
+// the module host has any of this, so a Bifrost Dev build made without the host shows how to
+// build it, a Release app whose bundled host is missing says so, links that give no reason keep
+// the later text, and the search doesn't look at the section. The module system and Slack's
+// account live in Heimdall, and the shell maps them to the links below, so Settings knows nothing
+// of either.
 import BifrostFoundation
 import BifrostLook
 import BifrostSessions
@@ -30,10 +31,15 @@ package struct ModulePermissionRow: Equatable, Sendable {
     // The label of the button under it, whose press calls chooseChannels, as Choose channels… is
     // the only one so far, or nil for no button.
     package var action: String?
+    // True for one the module says it works without.
+    package var optional: Bool
+    // Why what the user took away here isn't saved yet, or nil when it is.
+    package var warning: String?
 
     package init(
         id: String, title: String, reason: String, on: Bool, enabled: Bool = true,
-        detail: String? = nil, action: String? = nil
+        detail: String? = nil, action: String? = nil, optional: Bool = false,
+        warning: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -42,6 +48,8 @@ package struct ModulePermissionRow: Equatable, Sendable {
         self.enabled = enabled
         self.detail = detail
         self.action = action
+        self.optional = optional
+        self.warning = warning
     }
 }
 
@@ -75,11 +83,13 @@ package struct DevModuleRow: Equatable, Sendable {
     package var jobs: ModuleJobsRow?
     // True while its calls are answered from sample-data.json in its folder.
     package var sampleData: Bool
+    // True for an entry this version of Bifrost can't use, whose row only has Remove.
+    package var held: Bool
 
     package init(
         id: String, name: String, folder: String, problem: String? = nil,
         tier: String = "Standard", permissions: [ModulePermissionRow] = [],
-        jobs: ModuleJobsRow? = nil, sampleData: Bool = false
+        jobs: ModuleJobsRow? = nil, sampleData: Bool = false, held: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -89,6 +99,7 @@ package struct DevModuleRow: Equatable, Sendable {
         self.permissions = permissions
         self.jobs = jobs
         self.sampleData = sampleData
+        self.held = held
     }
 }
 
@@ -131,6 +142,16 @@ package struct ModulesLinks {
     package var setModel: @MainActor (String, ModelChoice) -> Void
     // The module's daily cap, always within ModulesRows.dailyCaps.
     package var setDailyCap: @MainActor (String, Int) -> Void
+    // The daily cap on every module's jobs together, within ModulesRows.dailyCapsInAll, or nil
+    // for the standard.
+    package var setDailyCapInAll: @MainActor (Int?) -> Void
+    // How many jobs every module together has started today, and that cap. It reads observed
+    // values.
+    package var jobsInAll: @MainActor () -> (used: Int, cap: Int)
+    // True while the last change to that cap can't be saved. It reads observed values.
+    package var capInAllUnsaved: @MainActor () -> Bool
+    // False when nothing can be saved for as long as Bifrost runs, so it isn't trying again.
+    package var canSave: @MainActor () -> Bool
     // The installed modules, in the order they were installed. It reads observed values.
     package var installed: @MainActor () -> [InstalledModuleRow]
     // Asks for a folder and installs the module in it, once the user allows it in Heimdall's
@@ -168,6 +189,10 @@ package struct ModulesLinks {
         setPermission: @escaping @MainActor (String, String, Bool) -> Void = { _, _, _ in },
         setModel: @escaping @MainActor (String, ModelChoice) -> Void = { _, _ in },
         setDailyCap: @escaping @MainActor (String, Int) -> Void = { _, _ in },
+        setDailyCapInAll: @escaping @MainActor (Int?) -> Void = { _ in },
+        jobsInAll: @escaping @MainActor () -> (used: Int, cap: Int) = { (used: 0, cap: 0) },
+        capInAllUnsaved: @escaping @MainActor () -> Bool = { false },
+        canSave: @escaping @MainActor () -> Bool = { true },
         installed: @escaping @MainActor () -> [InstalledModuleRow] = { [] },
         installFromFolder: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
         installFromGitHub: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
@@ -189,6 +214,10 @@ package struct ModulesLinks {
         self.setPermission = setPermission
         self.setModel = setModel
         self.setDailyCap = setDailyCap
+        self.setDailyCapInAll = setDailyCapInAll
+        self.jobsInAll = jobsInAll
+        self.capInAllUnsaved = capInAllUnsaved
+        self.canSave = canSave
         self.installed = installed
         self.installFromFolder = installFromFolder
         self.installFromGitHub = installFromGitHub
@@ -280,6 +309,22 @@ package struct ModulesSection: View {
         return ModulesRows.dailyCaps.contains(cap) ? cap : nil
     }
 
+    // The same for the cap on every module's jobs together, in ModulesRows.dailyCapsInAll.
+    package static func dailyCapInAll(_ text: String) -> Int? {
+        guard let cap = NumberRow.wholeNumber(text.trimmed()) else { return nil }
+        return ModulesRows.dailyCapsInAll.contains(cap) ? cap : nil
+    }
+
+    // How many jobs every module together has started today, and the cap on them.
+    package var jobsInAll: (used: Int, cap: Int) { links.jobsInAll() }
+
+    // What's under the cap for all modules while it can't be saved, in the words a module's own
+    // row uses. Nothing but the file holds this cap, so a restart may always undo the change.
+    package var capInAllWarning: String? {
+        links.capInAllUnsaved()
+            ? ModulesRows.unsaved(on: true, afterRestart: true, trying: links.canSave()) : nil
+    }
+
     // MARK: - The actions
 
     // Load from folder…: one load at a time, and only while Developer mode is on. A cancelled
@@ -357,6 +402,11 @@ package struct ModulesSection: View {
         links.setDailyCap(module, cap)
     }
 
+    package func setDailyCapInAll(text: String) {
+        guard let cap = Self.dailyCapInAll(text) else { return }
+        links.setDailyCapInAll(cap)
+    }
+
     package func setSampleData(_ module: String, _ on: Bool) {
         links.setSampleData(module, on)
     }
@@ -371,6 +421,7 @@ package struct ModulesSection: View {
         if available {
             SlackGroup(section: self, style: PanelStyle(model))
             InstalledModulesSection(section: self, style: PanelStyle(model))
+            JobsInAllRow(section: self, style: PanelStyle(model))
             CheckRow(
                 model: model, row: .modules(.developerMode),
                 label: ModulesRow.developerMode.rawValue, hint: ModulesRows.developerModeHint,
@@ -440,13 +491,17 @@ private struct ModuleRowView: View {
 
     var body: some View {
         let (section, id) = (section, row.id)
+        let open = open && !row.held
         let underSwitch = open && row.sampleData
         ModuleRowFrame(
-            name: row.name, openable: true, open: open, info: ModuleInfo(row: row, style: style),
+            name: row.name, openable: !row.held, open: open,
+            info: ModuleInfo(row: row, style: style),
             style: style, toggle: { section.toggle(id) }
         ) {
-            Button(ModulesRows.openButton) { section.open(id) }
-            Button(ModulesRows.reloadButton) { Task { await section.reload(id) } }
+            if !row.held {
+                Button(ModulesRows.openButton) { section.open(id) }
+                Button(ModulesRows.reloadButton) { Task { await section.reload(id) } }
+            }
             Button(ModulesRows.removeButton) { section.remove(id) }
         } below: {
             if let problem = row.problem, !underSwitch {
@@ -576,7 +631,9 @@ struct ModuleInfo: View {
         name = row.name
         id = row.id
         tier = row.tier
-        detail = ModulesRows.detail(version: row.version, source: row.source)
+        detail =
+            row.source.isEmpty
+            ? row.version : ModulesRows.detail(version: row.version, source: row.source)
         status = row.status
         self.style = style
     }
@@ -588,7 +645,9 @@ struct ModuleInfo: View {
                 Text(id).foregroundStyle(style.dim).lineLimit(1).clipped()
                 if !tier.isEmpty { TierBadge(text: tier, style: style) }
             }
-            Text(detail).foregroundStyle(style.dim).lineLimit(1).clipped()
+            if !detail.isEmpty {
+                Text(detail).foregroundStyle(style.dim).lineLimit(1).clipped()
+            }
             if let status {
                 Text(status.text)
                     .foregroundStyle(status.warn ? ThemeTokens.boxYellow.color : style.dim)
@@ -644,8 +703,8 @@ struct ModuleDetails<Top: View>: View {
                     .fixedSize()
                 }
                 DetailLine(label: ModulesRows.dailyCapLabel, style: style) {
-                    CapField(cap: jobs.cap, style: style) { text in
-                        section.setDailyCap(id, text: text)
+                    CapField(cap: jobs.cap, label: ModulesRows.dailyCapLabel, style: style) {
+                        section.setDailyCap(id, text: $0)
                     }
                 }
             }
@@ -721,6 +780,7 @@ private struct GroupHeading: View {
 // control at the right.
 private struct DetailLine<Control: View>: View {
     let label: String
+    var badge: String? = nil
     let style: PanelStyle
     @ViewBuilder let control: Control
 
@@ -730,6 +790,7 @@ private struct DetailLine<Control: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, style.points(6))
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let badge { TierBadge(text: badge, style: style) }
             control
         }
         .padding(.horizontal, style.points(12))
@@ -738,7 +799,8 @@ private struct DetailLine<Control: View>: View {
 }
 
 // A permission's switch, with the author's reason under it in quotes, dim, as that part is the
-// module's own words, then the row's detail and its button. The box shows what's granted now and
+// module's own words, then a warning while what was taken away isn't saved, the row's detail
+// and its button. The box shows what's granted now and
 // a change saves at once, like every other check box in Settings, unless the row says it can't
 // change. The reason and the detail are clipped to their frames, so combining marks can't paint
 // over the next permission.
@@ -751,7 +813,10 @@ struct PermissionSwitch: View {
     var body: some View {
         let (on, enabled) = (permission.on, permission.enabled)
         VStack(alignment: .leading, spacing: 0) {
-            DetailLine(label: permission.title, style: style) {
+            DetailLine(
+                label: permission.title, badge: permission.optional ? ModulesRows.optional : nil,
+                style: style
+            ) {
                 Toggle(
                     isOn: Binding(get: { on }, set: { value in if enabled { set(value) } })
                 ) {
@@ -768,6 +833,13 @@ struct PermissionSwitch: View {
                 .clipped()
                 .padding(.horizontal, style.points(12))
                 .padding(.bottom, style.points(4))
+            if let warning = permission.warning {
+                Text(verbatim: warning)
+                    .foregroundStyle(ThemeTokens.boxYellow.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(4))
+            }
             if let detail = permission.detail {
                 Text(verbatim: detail)
                     .fixedSize(horizontal: false, vertical: true)
@@ -785,11 +857,12 @@ struct PermissionSwitch: View {
     }
 }
 
-// The daily cap's field. Its text sets the cap when the edit ends, a text that isn't a whole
-// number from 1 to 500 changes nothing, and either way the field then shows the saved cap. Esc
-// puts the saved cap back too.
+// A daily cap's field. Its text sets the cap when the edit ends, a text that isn't a whole number
+// the cap takes, 1 to 500 for a module's and 1 to 1000 for all modules', changes nothing, and
+// either way the field then shows the saved cap. Esc puts the saved cap back too.
 private struct CapField: View {
     let cap: Int
+    let label: String
     let style: PanelStyle
     let save: @MainActor (String) -> Void
     // The text the user typed, or nil while the field shows the saved cap.
@@ -798,7 +871,7 @@ private struct CapField: View {
     var body: some View {
         let (draft, saved) = (draft, String(cap))
         SettingsTextField(
-            text: { draft.text ?? saved }, label: ModulesRows.dailyCapLabel, font: style.nsFont,
+            text: { draft.text ?? saved }, label: label, font: style.nsFont,
             onChange: { draft.text = $0 }, onEnd: commit,
             onEscape: { composing in
                 if composing { return false }
@@ -812,6 +885,53 @@ private struct CapField: View {
     private func commit(_ text: String) {
         if DraftRule.toSave(text, saved: String(cap)) != nil { save(text) }
         draft.text = nil
+    }
+}
+
+// The daily cap on every module's jobs together, in the look of a Settings row: its label in the
+// strong text colour with the cap's field at the right, and how many jobs every module has
+// started today under it. The search finds it by its label.
+private struct JobsInAllRow: View {
+    let section: ModulesSection
+    let style: PanelStyle
+
+    var body: some View {
+        if section.model.isShown(.modules(.jobsInAll)) {
+            let (section, inAll) = (section, section.jobsInAll)
+            let label = ModulesRow.jobsInAll.rawValue
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: style.points(12)) {
+                    Text(label)
+                        .foregroundStyle(ThemeTokens.textStrong.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    CapField(cap: inAll.cap, label: label, style: style) { text in
+                        section.setDailyCapInAll(text: text)
+                    }
+                }
+                .padding(.horizontal, style.points(12))
+                .frame(minHeight: style.points(28))
+                Text(ModulesRows.jobsInAll(used: inAll.used, cap: inAll.cap))
+                    .foregroundStyle(style.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(section.capInAllWarning == nil ? 8 : 4))
+                if let warning = section.capInAllWarning {
+                    Text(verbatim: warning)
+                        .foregroundStyle(ThemeTokens.boxYellow.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, style.points(12))
+                        .padding(.bottom, style.points(8))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(style.edge).frame(height: style.points(1))
+                    .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .contain)
+            .preference(key: SettingRowLabels.self, value: [label])
+        }
     }
 }
 

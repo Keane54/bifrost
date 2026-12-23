@@ -4,10 +4,10 @@ import BifrostSessions
 import Foundation
 
 // One module job: the CLI runs once in the module's own folder under the job root, with JobArgs'
-// pinned arguments, the masked text on stdin, the run and stdout caps, SIGKILL and utility
-// priority. The folder is emptied before and after, so nothing a job leaves behind outlives it or
-// reaches the next one. The module only ever gets a fixed refusal, as stderr can hold anything,
-// and the detail goes to the Event log masked and cut to detailLength units.
+// pinned arguments, the masked text on stdin, the run and stdout caps, SIGKILL, utility priority
+// and a process group of its own. The folder is emptied before and after, so nothing a job leaves
+// behind outlives it or reaches the next one. The module only ever gets a fixed refusal, as stderr
+// can hold anything, and the detail goes to the Event log masked and cut to detailLength units.
 package struct JobRun: Sendable {
     static let detailLength = 200
 
@@ -26,10 +26,12 @@ package struct JobRun: Sendable {
         self.log = log
     }
 
-    // A cancel ends the run with SIGKILL, and the answer waits until the CLI has gone, so a
-    // module whose last panel closed never leaves one behind.
+    // A cancel ends the run with SIGKILL to the CLI's whole process group, and the answer waits
+    // until the CLI has gone, so a module whose last panel closed never leaves one behind.
+    // started hears the CLI's pid once it runs, which the Performance panel lists.
     @concurrent package func run(
-        _ request: JobRequest, module: String, model: ModelChoice, secrets: [String]
+        _ request: JobRequest, module: String, model: ModelChoice, secrets: [String],
+        started: @escaping @Sendable (pid_t) -> Void = { _ in }
     ) async -> Result<WireValue, CallRefusal> {
         guard Self.isFolderName(module) else { return .failure(.jobFailed) }
         let folder = root.appending(path: module, directoryHint: .notDirectory)
@@ -39,14 +41,18 @@ package struct JobRun: Sendable {
             fail(error.message, secrets: secrets)
             return .failure(.jobFailed)
         }
-        // The kill only reaches the CLI's own pid, not its group, which is fine here as safe mode
-        // with no tools, MCP servers, hooks or plugins leaves it nothing to start.
+        // An administrator's managed hooks and plugins still run under safe mode and can start
+        // programs of their own, so the CLI leads its own process group, and every kill goes to
+        // the whole group, with one more once the CLI has ended unless a kill already reached
+        // it. A child that leaves the group with setsid or setpgid can still outlive the job, and
+        // so can anything a hook starts through launchd, with open, launchctl or an XPC service,
+        // as that was never in the group.
         let result = await claude.run(
             JobArgs.arguments(model: model), directory: folder.path(percentEncoded: false),
             timeout: limits.jobRun, killSignal: .kill, waitsForEnd: true,
             outputLimit: limits.jobOutputBytes,
             input: Data(JobArgs.text(request, secrets: secrets).utf8), priority: .utility,
-            extraEnvironment: JobArgs.environment)
+            extraEnvironment: JobArgs.environment, ownsGroup: true, started: started)
         // The answer still counts if the folder won't empty now, and the next job empties it
         // again before it starts.
         do throws(FileError) {
@@ -64,6 +70,10 @@ package struct JobRun: Sendable {
                 stdout: result.stdout, json: request.json, secrets: secrets)
             if answer == .failure(.jobFailed) { fail(Self.detail(of: result), secrets: secrets) }
             return answer
+        case .notStarted where result.stderr == Command.groupRefusedText:
+            // The text says it all, so it's the whole line rather than a job failure's detail.
+            log(Command.groupRefusedText)
+            return .failure(.jobFailed)
         default:
             fail(Self.detail(of: result), secrets: secrets)
             return .failure(.jobFailed)

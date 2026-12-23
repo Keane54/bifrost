@@ -48,11 +48,12 @@ package func waitUntil(
 
 // A signal that a fake sends one time, for example "a caller waits at the gate" or "the clock
 // has two sleepers". The first send sets the value. A wait gives the value at once when the
-// signal came, else it waits with no thread until the signal or the limit.
+// signal came, else it waits with no thread until the signal or the limit. Any number of waits
+// can go on at once and the one value ends them all, so the shortest limit counts for each.
 package final class TestSignal: Sendable {
     private struct State {
         var value: Bool?
-        var wake: CheckedContinuation<Bool, Never>?
+        var wakes: [CheckedContinuation<Bool, Never>] = []
     }
 
     private let state = Mutex(State())
@@ -64,13 +65,13 @@ package final class TestSignal: Sendable {
 
     // Send the value. Only the first send counts.
     package func send(_ value: Bool = true) {
-        let wake = state.withLock { s -> CheckedContinuation<Bool, Never>? in
-            guard s.value == nil else { return nil }
+        let wakes = state.withLock { s -> [CheckedContinuation<Bool, Never>] in
+            guard s.value == nil else { return [] }
             s.value = value
-            defer { s.wake = nil }
-            return s.wake
+            defer { s.wakes = [] }
+            return s.wakes
         }
-        wake?.resume(returning: value)
+        for wake in wakes { wake.resume(returning: value) }
     }
 
     // Wait for the signal, for at most the limit. At the limit the result is false and the
@@ -86,7 +87,7 @@ package final class TestSignal: Sendable {
         return await withCheckedContinuation { (wake: CheckedContinuation<Bool, Never>) in
             let now = state.withLock { s -> Bool? in
                 if let value = s.value { return value }
-                s.wake = wake
+                s.wakes.append(wake)
                 return nil
             }
             if let now { wake.resume(returning: now) }

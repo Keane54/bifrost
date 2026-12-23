@@ -457,10 +457,8 @@ one. What opens can depend on the default apps of your Mac.
   menu by itself. Choose it, and the Delete should work with no error. Then do the same with a
   second `bifrost-test-` session, using the Stop and Delete buttons of the Selected Item panel
   instead of the row menu. ([actions X33](ports/actions/DELIBERATE-DIFFERENCES.md))
-- [ ] Set Labels to Space in Settings > General. The side bar's New session and Resume all
-  tooltips, the Selected Item buttons and the row menu should switch to the space titles straight
-  away, with no restart, and back again when you set Plain. Change the terminal app in Settings:
-  Open project in the row menu should list the new terminal app.
+- [ ] Change the terminal app in Settings > General. Open project in the row menu should list the
+  new terminal app straight away, with no restart.
 - [ ] Use Open in terminal on a `bifrost-test-` session with Warp or Terminal as the terminal app,
   and quit Bifrost Dev within 30 seconds. Start it again: `~/.bifrost-native-dev/run` should hold
   no `attach-*.command` file once the Overview lists the sessions.
@@ -605,6 +603,17 @@ one. What opens can depend on the default apps of your Mac.
   With account usage on, minimise the HUD, wait over a minute and bring it back from the side bar:
   the source line should soon say "updated 0 s ago". Then close the window and reopen it a minute
   later: the source line should again soon say "updated 0 s ago".
+- [ ] This one needs your own login, and only works if macOS asks about the Keychain. Turn on
+  Account usage from Anthropic. If macOS asks to let `security` use "Claude Code-credentials", press
+  Deny: a line under the row should say that updates have stopped, both there and in Show
+  introduction, and it shouldn't ask again in the next ten minutes, or when you open the Usage HUD.
+  Turn the setting off and on, wait half a minute before you press Allow, and the line should stay
+  away while the source line of the HUD names your Anthropic account. Then wait six minutes, so
+  another read comes, and note whether macOS asks again. Last, press Always Allow, then take
+  `security` off the item's Access Control list in Keychain Access: macOS should ask again at the
+  next read, and a Deny there should bring the line back, with the HUD showing what your sessions
+  report straight away.
+  ([usage US12](ports/usage/DELIBERATE-DIFFERENCES.md))
 - [ ] With VoiceOver on, move through the Usage HUD. Each bar should read as one item, with its
   label, percent and reset text together.
   ([usage US10](ports/usage/DELIBERATE-DIFFERENCES.md))
@@ -1123,28 +1132,30 @@ tests can't: how the tabs look, and what real GitHub does.
   can't be written, and press Install in Settings > Skills. The error line should show the native
   text of the failed copy, such as `Cannot create the folder <path>: Permission denied.`, with a
   close button. ([skills K4](ports/skills/DELIBERATE-DIFFERENCES.md))
-- [ ] Start Bifrost Dev with a new test home (the fake
-  plugins not installed) and `BIFROST_TEST_SETUP=1`. "Set up Bifrost" should open over the
-  canvas, with the side bar not dimmed, listing the two Live details changes with Skip and Turn on
-  Live details. Esc, Enter and a click on the dimmed canvas should do nothing. Turn on should move
-  to the skills step, Install skills should end with "Live details: On. ...", "Skills: On." and
-  the reload note, and Done should close it. Start again with the same test home: no dialog. With
-  another new test home, Skip and Skip should close it, and the next start shouldn't show it
-  either. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
-- [ ] Scroll to the end of Settings > General and press
-  "Show introduction". With Live details installed, the dialog should show its state, such as
-  "Live details: Off.", with "You can change this in Settings > Live details." and Done. A search
-  for "introduction" should find the row. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Start Bifrost Dev with a new test home (the fake plugins not installed) and
+  `BIFROST_TEST_SETUP=1`. "Welcome to Bifrost" should open over the canvas, with the side bar not
+  dimmed, Install on Live details and the skills, and Account usage switched off. Esc, Enter and a
+  click on the dimmed canvas should do nothing. Open each "What this changes" and "How this works",
+  then press Install on Live details: a small spinner should show in its place while the skills'
+  Install is greyed out, and then a switch that's on, with nothing above it moving. The reload note
+  should show beside Done. Turn it off and on with the switch, then press Done. Start again with the
+  same test home: no dialog. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Start Bifrost Dev with a test home whose `settings.json` has `"setupDone": true` and that has
+  no `setup-panel-seen`, with `BIFROST_TEST_SETUP=1`. "Get started with Bifrost" should open once,
+  with everything as it is. Quit without pressing Done and start again: no dialog.
+  ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
+- [ ] Scroll to the end of Settings > General and press "Show introduction". The same panel should
+  open as "Get started with Bifrost", with the switches as things are now. A search for
+  "introduction" should find the row. ([live U4](ports/live/DELIBERATE-DIFFERENCES.md))
 - [ ] Open Settings with the gear at the bottom of the side bar, then with Cmd+, and with Esc, and
   close it with Esc. Compare the panel with the Electron app: the search field, the tabs, the rows
   with their check boxes, menus and fields, the error line under a refused value and the Save button
   should all feel at home next to the other panels.
   ([settings S3](ports/settings/DELIBERATE-DIFFERENCES.md))
 - [ ] Go through the rows of Settings > General. A new scale, transparency, snap distance,
-  background or terminal font should show at once, Row flash should stop and start the flashing
-  boxes of the Overview, and Space labels should rename the rows of Settings > Keys, so New session
-  shows as Launch. Pick Menlo from the menu beside the font family, then type 30 as the size and
-  leave the field: the row should say "Enter a whole number from 9 to 24." and show the old size
+  background or terminal font should show at once, and Row flash should stop and start the flashing
+  boxes of the Overview. Pick Menlo from the menu beside the font family, then type 30 as the size
+  and leave the field: the row should say "Enter a whole number from 9 to 24." and show the old size
   again. The terminal menu should list only your installed terminals after Automatic, and "Default
   app for "Open project"" should never offer Finder. Switch Display mode to Borderless and back,
   then use View > Fullscreen: the row should follow the window.
@@ -1420,11 +1431,6 @@ Open Settings and choose the Updates tab. You need a network connection for the 
 - [ ] When Sparkle's window shows an update, it should show that release's notes too: the summary,
   then the sections with their headings, with bold and code shown as bold and code.
   ([updates RN3](ports/updates/DELIBERATE-DIFFERENCES.md))
-- [ ] At the first native release, update your own Mac before any other (step 3 of the bridge check
-  in [`docs/release.md`](release.md#the-bridge-check)). In Electron Bifrost, check for updates: it
-  should download the new version and, after the restart, open the native app in its place, with
-  your sessions, layout and settings imported. If it fails, Electron Bifrost keeps running, and that
-  page says how to stop the other Macs.
 
 ## Daily update
 
@@ -1474,10 +1480,12 @@ home, not a test home.
   update run folder (`...-daily-update-runs-<time>`), and Find servers in Settings should add none
   for the Daily update folder either.
   ([daily-update DU13](ports/daily-update/DELIBERATE-DIFFERENCES.md))
-- [ ] With Bifrost Dev running, start a second copy of the same app (`open -n` on it). Its Daily
-  update panel and Settings > Daily update should both say "Daily update is running in another
-  copy of Bifrost.", and it should send no reminder. Quit the second copy as soon as you've
-  checked, because both copies share the other stores.
+- [ ] With Bifrost Dev running, start a second copy of the same app (`open -n` on it). Its window
+  should take about 4 s to show. Its Daily update panel and Settings > Daily update should both say
+  "Daily update is running in another copy of Bifrost.", it should send no reminder, and Settings >
+  Modules should say "Modules were running in another copy of Bifrost when this one opened. Quit
+  that one if it's still open, then open this one again to use them here." Quit the second copy as
+  soon as you've checked, because both copies share the settings and the layout.
   ([daily-update DU2](ports/daily-update/DELIBERATE-DIFFERENCES.md))
 
 ## Performance
@@ -1734,10 +1742,49 @@ Channel digest, into `modules/host-check/dist-slack`.
 - [ ] Click Disconnect. Channel digest should say it couldn't list the channels, with
   `slack-not-connected`, and the Event log should say "Slack: disconnected." with no line about a
   revoke that failed. Slack keeps Bifrost in the workspace's installed apps, as other people there
-  may use it too, and only your own sign-in ends.
+  may use it too, and only your own sign-in ends. Heimdall's panel also offers to clear what
+  Channel digest stored, which the checks further down try, so click Keep for now.
 - [ ] Once a release with Slack is out, try the released Bifrost: Connect Slack should come back
   through `bifrost://`, the Event log should have no line about the login keychain, and Install from
   folder… in Settings > Modules should install a module.
+
+These checks try the cap on every module's jobs together, the offer to clear what a module stored,
+the module row in the Performance panel and an update that renames a module. Channel digest,
+installed above, keeps the channel it last showed in its storage, so it's the module that gets the
+offer. Connect Slack again if it isn't connected. Remove the Heimdall demo if it's loaded or
+installed, then Install from folder… `dist-demo` and click Install.
+
+- [ ] Open Settings > Modules. "Daily jobs for all modules" should sit between the installed
+  modules and Developer mode and look like the rows around it, with its cap field on the right and
+  "0 of 200 used today", or however many jobs modules have started today, under it in dim text.
+  Run a job in the demo: once it starts, the line should go up by one.
+- [ ] With Choose channels… on Channel digest's row, add a second channel, such as `#general`. Open
+  Channel digest, pick the channel it isn't showing in its menu, then turn off its "Read messages
+  in the public Slack channels you choose" switch. Heimdall's panel should offer "Clear Channel
+  digest's stored data?" with "slack-demo · " and the folder under the heading, then "Channel
+  digest may have saved messages from Slack. Clearing deletes everything it stored, settings
+  included." and the buttons Keep and Clear data. Click Clear data: Channel digest should start
+  again and say "Couldn't list the channels (not-allowed).", and the Event log should say
+  "slack-demo: stored data cleared." Turn the switch back on and click Allow: it should show its
+  first channel again, not the one you picked.
+- [ ] Pick the other channel again, then click Disconnect: the same offer should show for Channel
+  digest. Connect Slack again and the offer should still be there. Click Keep, then close Channel
+  digest and open it from its row: it should open on the channel you picked.
+- [ ] Open the Host check from its row as well, with Developer mode on, and run a job in the demo
+  that takes a while, such as "Write 500 words about the sea". While it runs, the Bifrost section
+  of Performance > Details should show "Modules (2)" with its memory and CPU, a dim "Largest:" line
+  with one of the two modules' names, and "Module jobs (1)". In Activity Monitor, the two
+  `bifrost-module-host` processes and the `claude` that showed up when the job started should add
+  up to the row's memory within a few MB, and the size after "Largest:" should be about the bigger
+  host's.
+- [ ] Note the `claude` processes Activity Monitor lists, as your chat terminals have some, then
+  run another long job in the demo and close the demo's panel while it runs. Within a few seconds
+  only the `claude` processes you noted should be left.
+- [ ] In `demo-module.json`, change `"name"` to "Heimdall test" and the version to one above the
+  installed demo's, such as 0.2.0, run the build, click Check for updates and then "Update to
+  0.2.0…" on the demo's row. Heimdall's panel should ask "Update Heimdall demo to 0.2.0?" with
+  "This version renames it to Heimdall test." under the heading. Click Not now, then remove the
+  demo, put `demo-module.json` back as it was and build again.
 
 ## Fixed layout
 

@@ -25,6 +25,8 @@ private enum StubAnswer: Sendable {
 private struct SeenRequest: Sendable {
     var url: String
     var headers: [String: String]
+    // The request's time limit in seconds, which GuardedGet gives the session too.
+    var timeout: TimeInterval
 }
 
 // The stub of the URL loading system, answering by URL. A URL with no answer gets a 418, so a
@@ -48,7 +50,9 @@ private final class StubProtocol: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url, let client else { return }
-        let seen = SeenRequest(url: url.absoluteString, headers: request.allHTTPHeaderFields ?? [:])
+        let seen = SeenRequest(
+            url: url.absoluteString, headers: request.allHTTPHeaderFields ?? [:],
+            timeout: request.timeoutInterval)
         let answer = Self.state.withLock { s in
             s.seen.append(seen)
             return s.answers[url.absoluteString]
@@ -286,6 +290,31 @@ struct GitHubWebTests {
         let host = web(["\(api)/releases/assets/12": .answer(status: 200, body: codeBytes)])
         let result = await host.download(claimed, in: repo, limit: codeBytes.count - 1)
         #expect(result == .failure(.tooLarge))
+    }
+
+    // 1C M6: a download gets fileTimeout, two minutes, as a big module.js on a slow link can
+    // take longer than the 30 s a JSON answer gets.
+    @Test func aFileReadGetsTheLongerLimit() async throws {
+        let repo = try #require(demoRepo)
+        #expect(InstallLimits.standard.fileTimeout == .seconds(120))
+        let host = web(["\(api)/releases/assets/12": .answer(status: 200, body: codeBytes)])
+        #expect(await host.download(codeAsset, in: repo, limit: 100) == .success(codeBytes))
+        #expect(StubProtocol.seen.map(\.timeout) == [120])
+    }
+
+    // The latest release, a tag's ref and the repo's id are JSON, so each keeps requestTimeout.
+    @Test func aJSONReadKeepsTheShortOne() async throws {
+        let repo = try #require(demoRepo)
+        #expect(InstallLimits.standard.requestTimeout == .seconds(30))
+        let host = web([
+            "\(api)/releases/latest": json(releaseJSON),
+            "\(api)/git/ref/tags/v1.2.0": target("commit", commitSha),
+            api: json(#"{"id":1296269}"#),
+        ])
+        #expect(try await host.latestRelease(repo).get().tag == "v1.2.0")
+        #expect(await host.commit(of: "v1.2.0", in: repo) == .success(commitSha))
+        #expect(await host.repoID(repo) == .success(1_296_269))
+        #expect(StubProtocol.seen.map(\.timeout) == [30, 30, 30])
     }
 
     // Bytes that don't hash to the release's digest never leave the code host.

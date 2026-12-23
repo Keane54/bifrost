@@ -67,7 +67,7 @@ private final class Rig {
 
     // Puts a channel picker up in a task of its own, as the core does, and comes back once it's
     // on the desk.
-    func pick(_ pick: ChannelPick) async -> Task<[String]?, Never> {
+    func pick(_ pick: ChannelPick) async -> Task<PickedChannels?, Never> {
         let desk = desk!
         let held = desk.held
         let task = Task { await desk.pick(pick) }
@@ -82,7 +82,8 @@ private final class Rig {
 
     // Saves, or with nil cancels, the picker that shows.
     func save(_ channels: [String]?) {
-        if let id = desk.current?.id { desk.answerPick(channels, item: id) }
+        guard let id = desk.current?.id else { return }
+        desk.answerPick(channels.map { PickedChannels($0) }, item: id)
     }
 
     // Clicks Cancel on the request that shows.
@@ -113,10 +114,10 @@ private func approval(
         new: new, kind: kind)
 }
 
-private func channels(_ module: String, chosen: [String] = []) -> ChannelPick {
+private func channels(_ module: String) -> ChannelPick {
     ChannelPick(
         module: module, moduleName: module.capitalized, source: "/Users/test/\(module)",
-        chosen: chosen, ownApp: false)
+        ownApp: false)
 }
 
 private func linkAsk(_ module: String = "finder") throws -> LinkAsk {
@@ -348,7 +349,7 @@ struct HeimdallDeskTests {
         }
         let allowed = await asked(approval("finder"))
         rig.answer(true)
-        #expect(await ended(allowed) == .allowed)
+        #expect(await ended(allowed) == .allowed(PermissionChoice()))
         let denied = await asked(approval("finder"))
         rig.answer(false)
         #expect(await ended(denied) == .denied)
@@ -665,19 +666,19 @@ struct HeimdallDeskTests {
     @Test func aPickerQueuesAndAnswersItsAsker() async throws {
         let rig = Rig()
         let alpha = await rig.ask(approval("alpha"))
-        let finder = await rig.pick(channels("finder", chosen: ["C0TEST0001"]))
+        let finder = await rig.pick(channels("finder"))
         #expect(rig.desk.held == 2)
         #expect(refusal(rig.desk.discuss(try discussAsk("notes"))) == .discussOpen)
         rig.answer(true)
         #expect(await ended(alpha))
-        #expect(rig.shows == .channels(channels("finder", chosen: ["C0TEST0001"])))
+        #expect(rig.shows == .channels(channels("finder")))
         let item = try #require(rig.desk.current?.id)
         rig.answer(true)
-        rig.desk.answerPick(["C0TEST0002"], item: item + 1)
+        rig.desk.savePick(["C0TEST0002"], item: item + 1)
         #expect(rig.desk.current?.id == item)
         rig.save(["C0TEST0002"])
-        #expect(await ended(finder) == ["C0TEST0002"])
-        rig.desk.answerPick([], item: item)
+        #expect(await ended(finder) == PickedChannels(["C0TEST0002"]))
+        rig.desk.savePick([], item: item)
         #expect(rig.desk.current == nil)
 
         let cancelled = await rig.pick(channels("finder"))
@@ -745,7 +746,7 @@ struct HeimdallDeskTests {
         #expect(rig.desk.confirmLink(ask, open: opener))
         let item = try #require(rig.desk.current?.id)
         rig.desk.answer(true, item: item)
-        rig.desk.answerPick(["C0123ABCD"], item: item)
+        rig.desk.savePick(["C0123ABCD"], item: item)
         #expect(rig.shows == .link(ask))
         rig.desk.answerLink(true, item: item)
         rig.desk.answerLink(true, item: item)

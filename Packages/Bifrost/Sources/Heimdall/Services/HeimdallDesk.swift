@@ -12,7 +12,8 @@ import Observation
 // to a module with no channels chosen, so the panel says what comes after it, and is nil
 // otherwise, as no channel picker follows then. An install and an update carry
 // the version they'd put in, and an update the version it replaces and the release's notes,
-// already cleaned and cut.
+// already cleaned and cut. name is what the new manifest calls the module, and an update's
+// fromName is what the user installed it as, which differs when the release renames it.
 package struct ApprovalRequest: Sendable, Equatable {
     package enum Kind: Sendable, Equatable {
         // A Load, or a Reload whose folder now holds another id, which is a new module.
@@ -25,6 +26,16 @@ package struct ApprovalRequest: Sendable, Equatable {
         case install
         // An update of an installed module to a newer version.
         case update
+        // The start of a module on a Bifrost that knows a permission it asked for before and the
+        // one that allowed it didn't.
+        case newPermissions
+        // The start of a module Bifrost has no saved answer for, such as the first one on a
+        // version that no longer trusts what an older one saved.
+        case askAgain
+
+        // Whether it's asked as a module starts, which is Bifrost's own doing rather than the
+        // answer to anything the user pressed.
+        var isAtStart: Bool { self == .newPermissions || self == .askAgain }
     }
 
     package let module: String
@@ -39,6 +50,33 @@ package struct ApprovalRequest: Sendable, Equatable {
     package var fromVersion: String? = nil
     package var notes: String? = nil
     package var slackConnected: Bool? = nil
+    package var fromName: String? = nil
+    // The optional permissions the user has turned off, whose switches start off, so an Allow on
+    // its own never turns one back on.
+    package var refused: Set<ModulePermission> = []
+
+    // The permissions with a switch: every optional one, except in the approval of a switch in
+    // Settings, which is about that one permission.
+    package var switches: Set<ModulePermission> {
+        guard kind != .switchedOn else { return [] }
+        return Set(permissions.filter(\.optional).map(\.permission))
+    }
+
+    // The switches that show off when off holds the ones the user has left off. llm-jobs-auto only
+    // starts jobs, so it goes off with llm-jobs.
+    package func shownOff(_ off: Set<ModulePermission>) -> Set<ModulePermission> {
+        var shown = off.intersection(switches)
+        if shown.contains(.jobs), switches.contains(.jobsAuto) { shown.insert(.jobsAuto) }
+        return shown
+    }
+
+    // What an Allow with those switches off comes to.
+    package func choice(off: Set<ModulePermission>) -> PermissionChoice {
+        let shown = shownOff(off)
+        return PermissionChoice(
+            declined: shown.subtracting(refused),
+            restored: refused.intersection(switches).subtracting(shown))
+    }
 
     // An install always shows, so the user sees the module's name, version and source before
     // anything of it runs, and so does every update (user decisions, 2026-12-07). Otherwise a
@@ -48,20 +86,24 @@ package struct ApprovalRequest: Sendable, Equatable {
         switch kind {
         case .install, .update: true
         case .load: !permissions.isEmpty
-        case .reload, .switchedOn: !permissions.isEmpty && !new.isEmpty
+        case .reload, .switchedOn, .newPermissions, .askAgain:
+            !permissions.isEmpty && !new.isEmpty
         }
     }
 }
 
-// What an update's approval shows besides the new version: the version it replaces and the
-// release's notes.
+// What an update's approval shows besides the new version: the version it replaces, the
+// release's notes and the name the module was installed as, so the heading names the module the
+// user knows even when the release renames it.
 package struct UpdateInfo: Sendable, Equatable {
     package let from: String
     package let notes: String
+    package let fromName: String?
 
-    package init(from: String, notes: String) {
+    package init(from: String, notes: String, fromName: String? = nil) {
         self.from = from
         self.notes = notes
+        self.fromName = fromName
     }
 }
 
@@ -76,24 +118,32 @@ package struct DiscussAsk: Sendable, Equatable {
 
 // The channel picker for a module's slack-read, which only Heimdall puts up: after an Allow that
 // gives slack-read to a module with no channels chosen, and from Choose channels… in Settings,
-// never at a module's ask. chosen is what the module reads now, which the picker starts with
-// ticked, and ownApp says Slack's connected through the user's own app, which Slack doesn't hold
-// to one channel a minute.
+// never at a module's ask. It doesn't say what the module reads now, as that goes by the workspace
+// and comes with its list (ChannelChoices). ownApp says Slack's connected through the user's own
+// app, which Slack doesn't hold to one channel a minute.
 package struct ChannelPick: Sendable, Equatable {
     package let module: String
     package let moduleName: String
     package let source: String
-    package let chosen: [String]
     package let ownApp: Bool
 
-    package init(
-        module: String, moduleName: String, source: String, chosen: [String], ownApp: Bool
-    ) {
+    package init(module: String, moduleName: String, source: String, ownApp: Bool) {
         self.module = module
         self.moduleName = moduleName
         self.source = source
-        self.chosen = chosen
         self.ownApp = ownApp
+    }
+}
+
+// What a Save in the picker hands back: the channels ticked, and the workspace whose list they were
+// ticked in, by its team's id, as Slack can be connected to another by the time it's saved.
+package struct PickedChannels: Sendable, Equatable {
+    package let workspace: String
+    package let channels: [String]
+
+    package init(workspace: String, channels: [String]) {
+        self.workspace = workspace
+        self.channels = channels
     }
 }
 
@@ -114,10 +164,30 @@ package struct LinkAsk: Sendable, Equatable {
     }
 }
 
+// Heimdall's offer to clear what a module has stored, which only Heimdall puts up, after the user
+// turned the module's permission off or disconnected Slack while it had stored something. It
+// names the module and where it came from, as the panel shows under the heading, and the
+// permission it lost.
+package struct ClearDataAsk: Sendable, Equatable {
+    package let module: String
+    package let moduleName: String
+    package let source: String
+    package let permission: ModulePermission
+
+    package init(
+        module: String, moduleName: String, source: String, permission: ModulePermission
+    ) {
+        self.module = module
+        self.moduleName = moduleName
+        self.source = source
+        self.permission = permission
+    }
+}
+
 // The one thing Heimdall's panel shows. The view hands id back with each click, so a click that
 // lands after its item has gone does nothing, even when the next item looks the same. A link is
-// the confirm of a SourceLink press, and linkRefused says a link wasn't opened, as it looked like
-// it held a secret.
+// the confirm of a SourceLink press, linkRefused says a link wasn't opened, as it looked like it
+// held a secret, and clearData is the offer to clear a module's stored data.
 package struct DeskItem: Sendable, Equatable, Identifiable {
     package enum Kind: Sendable, Equatable {
         case approval(ApprovalRequest)
@@ -125,24 +195,26 @@ package struct DeskItem: Sendable, Equatable, Identifiable {
         case channels(ChannelPick)
         case link(LinkAsk)
         case linkRefused(moduleName: String)
+        case clearData(ClearDataAsk)
     }
 
     // The items drop takes off the desk by module. Approvals never go that way, as they're
     // questions for the user, and nor does a refused link's notice, which holds nothing of the
     // module's but its name.
     package enum Droppable: Sendable, Equatable {
-        case discuss, channels, link
+        case discuss, channels, link, clearData
     }
 
     package let id: Int
     package let kind: Kind
 }
 
-// How an approval ended: the user's Allow, their Don't allow, which closing Heimdall's panel
-// counts as, or cancelled when Bifrost took it off the desk without their answer, as Developer
-// mode going off does.
+// How an approval ended: the user's Allow with what they made of the switches, their Don't allow,
+// which closing Heimdall's panel counts as, or cancelled when Bifrost took it off the desk without
+// their answer, as Developer mode going off does.
 enum ApprovalOutcome: Sendable, Equatable {
-    case allowed, denied, cancelled
+    case allowed(PermissionChoice)
+    case denied, cancelled
 }
 
 // How a press of Start session went. A refused folder, or a start refused before the session
@@ -157,9 +229,9 @@ package enum DiscussStart: Sendable, Equatable {
     case nothingOpen
 }
 
-// Holds what Heimdall's panel shows, one item at a time. Approvals and channel pickers queue and
-// each one answers the code that asked, and a module's Discuss request, a link confirm and a
-// refused link's notice only come when nothing else shows or waits.
+// Holds what Heimdall's panel shows, one item at a time. Approvals, channel pickers and offers to
+// clear a module's data queue and each one answers the code that asked, and a module's Discuss
+// request, a link confirm and a refused link's notice only come when nothing else shows or waits.
 // The panel opens when the first item arrives and closes once the last one's gone, and current
 // moves on before close is called, so the panelClosed that comes back finds nothing to answer.
 //
@@ -177,7 +249,10 @@ package final class HeimdallDesk {
     @ObservationIgnored private var askers: [Int: CheckedContinuation<ApprovalOutcome, Never>] =
         [:]
     // The code waiting on each channel picker.
-    @ObservationIgnored private var pickers: [Int: CheckedContinuation<[String]?, Never>] = [:]
+    @ObservationIgnored
+    private var pickers: [Int: CheckedContinuation<PickedChannels?, Never>] = [:]
+    // The code waiting on each offer to clear a module's data.
+    @ObservationIgnored private var clearers: [Int: CheckedContinuation<Bool, Never>] = [:]
     // What runs when the user presses Open link in each link confirm.
     @ObservationIgnored private var linkOpens: [Int: @MainActor (LinkAsk) -> Void] = [:]
     @ObservationIgnored private var nextID = 0
@@ -251,14 +326,14 @@ package final class HeimdallDesk {
     // Shows the approval, or queues it behind what shows, and gives true only for the user's
     // Allow.
     package func ask(_ approval: ApprovalRequest) async -> Bool {
-        await outcome(of: approval) == .allowed
+        if case .allowed = await outcome(of: approval) { true } else { false }
     }
 
     // The same, telling the user's Don't allow apart from an approval Bifrost cancelled. One with
     // nothing to ask is allowed at once without showing, and a cancel of the asking task cancels
     // it and takes it off the desk.
     func outcome(of approval: ApprovalRequest) async -> ApprovalOutcome {
-        guard approval.asksForSomething else { return .allowed }
+        guard approval.asksForSomething else { return .allowed(PermissionChoice()) }
         guard !Task.isCancelled else { return .cancelled }
         nextID += 1
         let id = nextID
@@ -272,23 +347,46 @@ package final class HeimdallDesk {
         }
     }
 
-    // Answers the approval the user clicked on, if it's still the one that shows.
-    package func answer(_ allow: Bool, item: DeskItem.ID) {
+    // Answers the approval the user clicked on, if it's still the one that shows, with what they
+    // made of its switches.
+    package func answer(
+        _ allow: Bool, choice: PermissionChoice = PermissionChoice(), item: DeskItem.ID
+    ) {
         guard let current, current.id == item, case .approval = current.kind else { return }
-        settle(item, allow ? .allowed : .denied)
+        settle(item, allow ? .allowed(choice) : .denied)
+    }
+
+    // True while the module's start still asks, showing or queued.
+    func asksAtStart(_ module: String) -> Bool {
+        items.contains { item in
+            guard case .approval(let approval) = item.kind else { return false }
+            return approval.module == module && approval.kind.isAtStart
+        }
+    }
+
+    // Cancels what the module's start asked, showing or queued, as a Reload or an update is about
+    // to ask about a newer version of it.
+    func dropStartAsk(of module: String) {
+        for item in items {
+            guard case .approval(let approval) = item.kind, approval.module == module,
+                approval.kind.isAtStart
+            else { continue }
+            settle(item.id, .cancelled)
+        }
     }
 
     // MARK: Channel pickers
 
-    // Shows the module's channel picker, or queues it behind what shows, as an approval does,
-    // and gives the channels the user saved, or nil for their Cancel, a close of the panel or a
-    // picker Bifrost took off the desk. A cancel of the asking task takes it off the desk too.
-    package func pick(_ pick: ChannelPick) async -> [String]? {
+    // Shows the module's channel picker, or queues it behind what shows, as an approval does, and
+    // gives the channels the user saved and their workspace, or nil for their Cancel, a close of
+    // the panel or a picker Bifrost took off the desk. A cancel of the asking task takes it off the
+    // desk too.
+    package func pick(_ pick: ChannelPick) async -> PickedChannels? {
         guard !Task.isCancelled else { return nil }
         nextID += 1
         let id = nextID
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (picker: CheckedContinuation<[String]?, Never>) in
+            await withCheckedContinuation { (picker: CheckedContinuation<PickedChannels?, Never>) in
                 pickers[id] = picker
                 add(DeskItem(id: id, kind: .channels(pick)))
             }
@@ -299,9 +397,36 @@ package final class HeimdallDesk {
 
     // Save with the channels ticked, or Cancel with nil, in the picker the user clicked in, if
     // it's still the one that shows.
-    package func answerPick(_ channels: [String]?, item: DeskItem.ID) {
+    package func answerPick(_ picked: PickedChannels?, item: DeskItem.ID) {
         guard let current, current.id == item, case .channels = current.kind else { return }
-        endPick(item, channels)
+        endPick(item, picked)
+    }
+
+    // MARK: Clear offers
+
+    // Offers to clear the module's stored data, or queues the offer behind what shows, as an
+    // approval does, and gives true only for the user's Clear data. Keep, a close of the panel,
+    // an offer Bifrost took off the desk and a cancel of the asking task all give false, so
+    // nothing's cleared without the user's click.
+    package func offerClear(_ ask: ClearDataAsk) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        nextID += 1
+        let id = nextID
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (clearer: CheckedContinuation<Bool, Never>) in
+                clearers[id] = clearer
+                add(DeskItem(id: id, kind: .clearData(ask)))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.endClear(id, false) }
+        }
+    }
+
+    // Clear data with true, or Keep with false, in the offer the user clicked in, if it's still
+    // the one that shows.
+    package func answerClear(_ clear: Bool, item: DeskItem.ID) {
+        guard let current, current.id == item, case .clearData = current.kind else { return }
+        endClear(item, clear)
     }
 
     // MARK: Links
@@ -339,7 +464,7 @@ package final class HeimdallDesk {
             if open { opens?(ask) }
         case .linkRefused:
             remove(item)
-        case .approval, .discuss, .channels:
+        case .approval, .discuss, .channels, .clearData:
             return
         }
     }
@@ -429,11 +554,12 @@ package final class HeimdallDesk {
         remove(item)
     }
 
-    // Takes the module's Discuss request, channel picker and link confirm off the desk, or only
-    // the one named, as when its discuss, slack-read or open-links permission is turned off, and
-    // all of them as Bifrost forgets it. That isn't the user's cancel, so the module doesn't have
-    // to wait, a picker taken off gives nil and a link confirm opens nothing. Its approvals stay,
-    // as they're questions for the user rather than its own asks.
+    // Takes the module's Discuss request, channel picker, link confirm and offer to clear its data
+    // off the desk, or only the one named, as when its discuss, slack-read or open-links
+    // permission is turned off or slack-read comes back on, and all of them as Bifrost forgets
+    // it. That isn't the user's cancel, so the module doesn't have to wait, a picker taken off
+    // gives nil, a link confirm opens nothing and an offer clears nothing. Its approvals stay, as
+    // they're questions for the user rather than its own asks.
     package func drop(module: String, only: DeskItem.Droppable? = nil) {
         let takes = { (kind: DeskItem.Droppable) in only == nil || only == kind }
         for item in items {
@@ -446,14 +572,16 @@ package final class HeimdallDesk {
                 if pick.module == module, takes(.channels) { endPick(item.id, nil) }
             case .link(let ask):
                 if ask.module == module, takes(.link) { remove(item.id) }
+            case .clearData(let ask):
+                if ask.module == module, takes(.clearData) { endClear(item.id, false) }
             }
         }
     }
 
-    // Cancels the module's Reload, update and switch approvals, showing or queued, as Bifrost
-    // forgets the module, so their askers hear No. A Load's or an install's approval stays, as
-    // it's for a module that isn't listed yet, and the Load or the install checks the list again
-    // once it's answered.
+    // Cancels the module's Reload, update, switch and start approvals, showing or queued, as
+    // Bifrost forgets the module, so their askers hear No. A Load's or an install's approval
+    // stays, as it's for a module that isn't listed yet, and the Load or the install checks the
+    // list again once it's answered.
     package func refuseChanges(of module: String) {
         for item in items {
             guard case .approval(let approval) = item.kind, approval.module == module,
@@ -463,22 +591,22 @@ package final class HeimdallDesk {
         }
     }
 
-    // Cancels the approvals and takes off the Discuss requests, channel pickers and link confirms
-    // that Developer mode going off ends, showing or queued, so their askers hear No or nil: every
-    // Load's, as no module can load while it's off and a Load's id isn't listed until it's
-    // allowed, and the Reload and switch approvals, Discuss requests, pickers and link confirms of
-    // the dev modules named. A refused link's notice stays until the user's OK. None of
-    // it is the user's answer, so no module has to wait after it and a Reload doesn't say its
-    // permissions were denied. An install's or an update's approval stays, and so does anything
-    // of an installed module, as installed modules run whatever Developer mode is (user
-    // decision, 2026-12-07).
+    // Cancels the approvals and takes off the Discuss requests, channel pickers, link confirms and
+    // offers to clear data that Developer mode going off ends, showing or queued, so their askers
+    // hear No, nil or Keep: every Load's, as no module can load while it's off and a Load's id
+    // isn't listed until it's allowed, and the Reload, switch and start approvals, Discuss
+    // requests, pickers, link confirms and clear offers of the dev modules named. A refused link's
+    // notice stays until the user's OK. None of it is the user's answer, so no module has to wait
+    // after it and a Reload doesn't say its permissions were denied. An install's or an update's
+    // approval stays, and so does anything of an installed module, as installed modules run
+    // whatever Developer mode is (user decision, 2026-12-07).
     package func clear(modules: Set<String>) {
         for item in items {
             switch item.kind {
             case .approval(let approval):
                 switch approval.kind {
                 case .load: settle(item.id, .cancelled)
-                case .reload, .switchedOn:
+                case .reload, .switchedOn, .newPermissions, .askAgain:
                     if modules.contains(approval.module) { settle(item.id, .cancelled) }
                 case .install, .update: break
                 }
@@ -490,6 +618,8 @@ package final class HeimdallDesk {
                 if modules.contains(ask.module) { remove(item.id) }
             case .linkRefused:
                 break
+            case .clearData(let ask):
+                if modules.contains(ask.module) { endClear(item.id, false) }
             }
         }
     }
@@ -497,18 +627,24 @@ package final class HeimdallDesk {
     // MARK: The panel
 
     // The user closed Heimdall's panel: every approval, showing or queued, is answered No, every
-    // channel picker and link confirm is cancelled and so is a Discuss request, and a refused
-    // link's notice goes. The panel's already gone, so close isn't called.
+    // channel picker and link confirm is cancelled and so is a Discuss request, every offer to
+    // clear data keeps the data, and a refused link's notice goes. What a module's start asked
+    // that never got to show is cancelled instead, as No there is remembered and the user hasn't
+    // seen it, so the module's next start asks. The panel's already gone, so close isn't called.
     package func panelClosed() {
-        let gone = items
+        let (gone, showing) = (items, current?.id)
         items = []
         current = nil
         linkOpens = [:]
         for item in gone {
             switch item.kind {
-            case .approval: askers.removeValue(forKey: item.id)?.resume(returning: .denied)
+            case .approval(let approval):
+                let unseen = approval.kind.isAtStart && item.id != showing
+                askers.removeValue(forKey: item.id)?
+                    .resume(returning: unseen ? .cancelled : .denied)
             case .discuss(let ask): noteCancel(of: ask.module)
             case .channels: pickers.removeValue(forKey: item.id)?.resume(returning: nil)
+            case .clearData: clearers.removeValue(forKey: item.id)?.resume(returning: false)
             case .link, .linkRefused: break
             }
         }
@@ -541,10 +677,16 @@ package final class HeimdallDesk {
         asker.resume(returning: outcome)
     }
 
-    private func endPick(_ id: Int, _ channels: [String]?) {
+    private func endPick(_ id: Int, _ picked: PickedChannels?) {
         guard let picker = pickers.removeValue(forKey: id) else { return }
         remove(id)
-        picker.resume(returning: channels)
+        picker.resume(returning: picked)
+    }
+
+    private func endClear(_ id: Int, _ clear: Bool) {
+        guard let clearer = clearers.removeValue(forKey: id) else { return }
+        remove(id)
+        clearer.resume(returning: clear)
     }
 
     private func remove(_ id: Int) {

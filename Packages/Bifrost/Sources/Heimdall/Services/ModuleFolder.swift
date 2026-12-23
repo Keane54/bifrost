@@ -21,15 +21,16 @@ package enum ModuleFolder {
     // A manifest is a few hundred bytes, so this only stops a huge file being read into memory.
     package static let manifestBytes = 1_048_576
 
-    // Reads both files of the folder and checks them. The folder itself can sit behind a link, as
-    // a user's ~/dev often does, but the two files in it can't.
+    // Reads both files of the folder and checks them, against the inventory when there's one
+    // (check). The folder itself can sit behind a link, as a user's ~/dev often does, but the two
+    // files in it can't.
     @concurrent package static func read(
-        _ folder: URL, limits: ModuleLimits
+        _ folder: URL, limits: ModuleLimits, inventory: HostInventory?
     ) async -> Result<ModuleFiles, LoadRefusal> {
         do throws(LoadRefusal) {
             let descriptor = try openFolder(path(of: folder))
             defer { close(descriptor) }
-            return read(in: descriptor, limits: limits)
+            return read(in: descriptor, limits: limits, inventory: inventory)
         } catch {
             return .failure(error)
         }
@@ -39,7 +40,7 @@ package enum ModuleFolder {
     // back the copy it has just written. A start's read of an installed copy is stored, as its
     // manifest is the one Bifrost already keeps (ModuleManifest.parse).
     static func read(
-        in folder: Int32, limits: ModuleLimits, stored: Bool = false
+        in folder: Int32, limits: ModuleLimits, inventory: HostInventory?, stored: Bool = false
     ) -> Result<ModuleFiles, LoadRefusal> {
         do throws(LoadRefusal) {
             // Over the cap, the manifest counts as not JSON, as no manifest is ever that big.
@@ -49,7 +50,9 @@ package enum ModuleFolder {
             let code = try readFile(
                 codeName, in: folder, limit: limits.codeBytes, missing: .noCode,
                 tooLarge: .codeTooLarge)
-            return check(manifest: manifest, code: code, limits: limits, stored: stored)
+            return check(
+                manifest: manifest, code: code, limits: limits, inventory: inventory,
+                stored: stored)
         } catch {
             return .failure(error)
         }
@@ -57,28 +60,65 @@ package enum ModuleFolder {
 
     // The one place a manifest and its code get checked, whether they came from a folder or a
     // download, so the two can't come to different answers. When the manifest gives codeSha256,
-    // module.js has to hash to it.
+    // module.js has to hash to it. A pair that passes is then held to the inventory, so a Load or
+    // a Reload of a module this build can't run is refused before anything's asked or written, and
+    // files that aren't the ones the manifest names are never called incompatible. The inventory
+    // has no default, so no caller can forget it: a Load passes the host's, while an install, an
+    // update and a Go back pass nil and hold the files to it themselves once their own checks have
+    // passed, and a read of files the hub has already checked, or that an install has just
+    // written, passes nil.
     package static func check(
-        manifest: Data, code: Data, limits: ModuleLimits, stored: Bool = false
+        manifest: Data, code: Data, limits: ModuleLimits, inventory: HostInventory?,
+        stored: Bool = false
     ) -> Result<ModuleFiles, LoadRefusal> {
         if manifest.count > manifestBytes { return .failure(.manifest(.notJSON)) }
-        let parsed: ModuleManifest
-        switch ModuleManifest.parse(manifest, stored: stored) {
-        case .success(let value): parsed = value
+        let reading: ManifestReading
+        switch ModuleManifest.read(manifest, stored: stored) {
+        case .success(let value): reading = value
         case .failure(let refusal): return .failure(.manifest(refusal))
         }
         if code.count > limits.codeBytes { return .failure(.codeTooLarge) }
         if code.isEmpty { return .failure(.codeEmpty) }
         if String(validating: code, as: UTF8.self) == nil { return .failure(.codeNotText) }
         let codeSha256 = ModuleCode.sha256(of: code)
-        if let expected = parsed.codeSha256, expected != codeSha256 {
+        if let expected = reading.codeSha256, expected != codeSha256 {
             return .failure(.codeHashMismatch)
         }
-        return .success(
-            ModuleFiles(
-                manifest: parsed, manifestBytes: manifest,
-                manifestSha256: ModuleCode.sha256(of: manifest), code: code,
-                codeSha256: codeSha256))
+        if let refusal = inventory.flatMap({ loadRefusal(of: reading, on: $0) }) {
+            return .failure(refusal)
+        }
+        let manifestSha256 = ModuleCode.sha256(of: manifest)
+        switch reading {
+        case .later(let later):
+            return .failure(
+                .later(
+                    LaterFiles(
+                        manifest: later, manifestSha256: manifestSha256, codeSha256: codeSha256)))
+        case .manifest(let parsed):
+            return .success(
+                ModuleFiles(
+                    manifest: parsed, manifestBytes: manifest, manifestSha256: manifestSha256,
+                    code: code, codeSha256: codeSha256))
+        }
+    }
+
+    // Why a Load won't take what the manifest reads as, or nil when it will. With every
+    // requirement met, a permission this build doesn't know is most likely a typo in a module
+    // that's being written, so it's named rather than called incompatible.
+    static func loadRefusal(of reading: ManifestReading, on inventory: HostInventory)
+        -> LoadRefusal?
+    {
+        switch reading {
+        case .later(let later):
+            let met = inventory.unmet(later.requires ?? [:]).isEmpty
+            return met ? .manifest(later.first) : inventory.refusal(of: later)
+        case .manifest(let manifest):
+            guard let found = inventory.incompatibility(of: manifest) else { return nil }
+            if found.unmet.isEmpty, let id = found.permissions.first {
+                return .manifest(.unknownPermission(id))
+            }
+            return .needsNewerBifrost(found)
+        }
     }
 
     // Reads a module's files again for a start, against the hashes its entry pins rather than new
@@ -87,7 +127,8 @@ package enum ModuleFolder {
     // copy that should never change, so both are read and each has to hash to what its record
     // keeps. One that doesn't, or has gone with its folder, is filesChanged, as no Reload can put
     // that right, while a folder Bifrost couldn't read stays unreadable, as it may be the Mac
-    // rather than the files.
+    // rather than the files. The hub has checked the entry's requires before this, so it reads
+    // with no inventory.
     @concurrent package static func code(
         of entry: ModuleEntry, limits: ModuleLimits
     ) async -> Result<ModuleCode, LoadRefusal> {
@@ -100,7 +141,7 @@ package enum ModuleFolder {
         do throws(LoadRefusal) {
             let folder = try openFolder(entry.folder)
             defer { close(folder) }
-            files = read(in: folder, limits: limits, stored: true)
+            files = read(in: folder, limits: limits, inventory: nil, stored: true)
         } catch {
             files = .failure(error)
         }

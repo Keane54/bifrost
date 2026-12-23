@@ -197,6 +197,67 @@ struct JSONFileTests {
         #expect(try JSONFile.read(file) == Data("data".utf8))
     }
 
+    // Steps that sync the folder do it after the rename, when the new file is already in place, and
+    // with a full sync of the folder itself. Without them a write leaves the folder alone. When the
+    // folder can't be synced the write throws, so the store counts it as not saved.
+    @Test func syncingTheFolderComesAfterTheRename() throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let file = folder.url.appending(path: "a.json")
+        let failing = Mutex(false)
+        let calls = Mutex<[String]>([])
+        let steps = WriteSteps.system(
+            control: { descriptor, command in
+                var info = stat()
+                fstat(descriptor, &info)
+                let isFolder = info.st_mode & S_IFMT == S_IFDIR
+                let text = (try? JSONFile.read(file)).flatMap { $0 }
+                    .map { String(decoding: $0, as: UTF8.self) }
+                calls.withLock {
+                    $0.append("\(isFolder ? "folder" : "file"), \(text ?? "nothing") there")
+                }
+                errno = EIO
+                return isFolder && failing.withLock { $0 } ? -1 : fcntl(descriptor, command)
+            }, flush: { _ in -1 })
+        try JSONFile.write(Data("one".utf8), to: file, steps: steps)
+        try JSONFile.write(Data("two".utf8), to: file, steps: steps.syncingFolder())
+        #expect(
+            calls.withLock { $0 } == ["file, nothing there", "file, one there", "folder, two there"]
+        )
+        failing.withLock { $0 = true }
+        let error = #expect(throws: POSIXError.self) {
+            try JSONFile.write(Data("three".utf8), to: file, steps: steps.syncingFolder())
+        }
+        #expect(error?.code == .EIO)
+        #expect(try names(folder.url) == ["a.json"])
+    }
+
+    // A volume that can't sync a folder at all has nothing better to give, so a save there works
+    // as it did. Any other failure, a missing folder among them, is thrown.
+    @Test(arguments: [
+        (EINVAL, nil), (ENOTSUP, nil), (EOPNOTSUPP, nil), (EIO, .EIO), (ENOSPC, .ENOSPC),
+    ] as [(Int32, POSIXErrorCode?)])
+    func onlyAVolumeThatCantSyncAFolderIsLetOff(fails: Int32, throwing: POSIXErrorCode?) throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let steps = WriteSteps.system(
+            control: { _, _ in -1 },
+            flush: { _ in
+                errno = fails
+                return -1
+            })
+        let sync = { (path: String) -> POSIXErrorCode? in
+            do {
+                try steps.syncFolder(path)
+                return nil
+            } catch {
+                return (error as? POSIXError)?.code
+            }
+        }
+        #expect(sync(path(folder.url)) == throwing)
+        #expect(sync(path(folder.url) + "/missing") == .ENOENT)
+    }
+
     @Test func aWriteReplacesTheOldFile() throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }

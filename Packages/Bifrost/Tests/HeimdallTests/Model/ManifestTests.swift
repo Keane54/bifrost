@@ -1,5 +1,7 @@
 import BifrostLayout
+import BifrostModuleHostCore
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -23,6 +25,16 @@ private func manifest(_ changes: [String: String?] = [:]) -> String {
 }
 
 private func quoted(_ text: String) -> String { "\"\(text)\"" }
+
+// A requires object from the shared cases as the parse gives it back, each revision a whole
+// number, or nil when the case leaves requires out.
+private func wholeNumbers(_ value: WireValue?) -> [String: Int]? {
+    guard case .object(let fields)? = value else { return nil }
+    return fields.compactMapValues { field in
+        guard case .number(let number) = field else { return nil }
+        return Int(exactly: number)
+    }
+}
 
 private func panels(_ count: Int) -> String {
     "[" + (0..<count).map { #"{"id":"p\#($0)","title":"Panel"}"# }.joined(separator: ",") + "]"
@@ -149,11 +161,32 @@ struct ManifestTests {
         #expect(plain?.suggests == nil)
     }
 
-    // A list longer than the permissions there are ends in an unknown id, so only the count
-    // check, which comes first, gives badPermissions for that row.
+    // Each name jobs.json has for a model reads back from a manifest and from the store, and runs
+    // as the model of that name.
+    @Test func eachModelAManifestCanNameRuns() throws {
+        let rows: [(String, ModelChoice)] = [
+            ("opus", .opus), ("sonnet", .sonnet), ("haiku", .haiku),
+        ]
+        #expect(JobModel.allCases.map(\.rawValue) == rows.map(\.0))
+        for (name, choice) in rows {
+            let suggests = #"{"model":"\#(name)"}"#
+            let parsed = try parse(manifest(["suggests": suggests])).get()
+            #expect(JobTerms(parsed.suggests, standardCap: 50).model == choice, "\(name)")
+            let stored = try JSONDecoder().decode(
+                ModuleRecord.self,
+                from: Data(
+                    #"""
+                    {"grants":{"allowed":["llm-jobs"],"removed":[]},
+                    "settings":{"llm-jobs":{"suggests":\#(suggests)}}}
+                    """#.utf8))
+            #expect(stored.suggests == parsed.suggests, "\(name)")
+        }
+    }
+
+    // The list of 33 names nothing this Bifrost knows, so only the count check, which comes
+    // first, gives badPermissions for that row.
     @Test func eachBadPermissionsListIsRefused() {
         let emoji = String(repeating: "\u{1F600}", count: 100)
-        let all = ModulePermission.allCases.map(\.rawValue)
         let rows: [(String, String)] = [
             ("not an array", #"{"id":"notify","reason":"To help."}"#),
             ("null", "null"),
@@ -169,7 +202,7 @@ struct ManifestTests {
             ("a reason of spaces", asks(["notify"], reason: "   ")),
             ("a reason of U+3000", asks(["notify"], reason: #"\u3000"#)),
             ("a reason of U+2800", asks(["notify"], reason: #" \u2800 "#)),
-            ("ten entries", asks(all + ["calendar-read"])),
+            ("33 entries", asks((1...33).map { "later-\($0)" })),
             ("llm-jobs-auto without llm-jobs", asks(["notify", "llm-jobs-auto"])),
         ]
         for (label, list) in rows {
@@ -201,15 +234,14 @@ struct ManifestTests {
         #expect((try? parse(near).get())?.name == "Bifrost notes")
     }
 
-    // M8: a module's name can't be one of the side bar's own names, matched as Bifrost and
-    // Heimdall are, in any case and with what draws as nothing taken out, so a module's panel
-    // button can't have exactly a built-in button's tooltip. The refusal names the side bar's
-    // own spelling, and the global buttons' Space labels count as well. A name that goes on from
-    // a side bar name with a space and then a dash reads as that button's dot tooltip, so it's
-    // refused too, with the dashes that look like a hyphen and a blank letter for the space, but
-    // a dash straight after the name, as in "Settings-sync", is fine. A hidden character is a bad
-    // name first, as it is with Bifrost and Heimdall, which keep the bad name text, and a name
-    // that only starts with a side bar name is fine.
+    // M8: a module's name can't be one of the side bar's own names, matched as Bifrost and Heimdall
+    // are, in any case and with what draws as nothing taken out, so a module's panel button can't
+    // have exactly a built-in button's tooltip. The refusal names the side bar's own spelling. A
+    // name that goes on from a side bar name with a space and then a dash reads as that button's
+    // dot tooltip, so it's refused too, with the dashes that look like a hyphen and a blank letter
+    // for the space, but a dash straight after the name, as in "Settings-sync", is fine. A hidden
+    // character is a bad name first, as it is with Bifrost and Heimdall, which keep the bad name
+    // text, and a name that only starts with a side bar name is fine.
     @Test func aBuiltInPanelNameIsRefused() {
         let rows: [(String, ManifestRefusal)] = [
             ("Settings", .reservedName("Settings")),
@@ -218,7 +250,7 @@ struct ManifestTests {
             ("Re\u{200C}views", .reservedName("Reviews")),
             (" usage\u{2800}hud ", .reservedName("Usage HUD")),
             ("NewSession", .reservedName("New session")),
-            ("reactivate ALL", .reservedName("Reactivate all")),
+            ("resume ALL", .reservedName("Resume all")),
             ("Heimdall", .badName),
             ("Daily update - Not sent yet", .reservedName("Daily update")),
             ("reviews \u{2013} a pull request waits", .reservedName("Reviews")),
@@ -226,20 +258,20 @@ struct ManifestTests {
             ("Settings\u{200C} \u{2212} sync", .reservedName("Settings")),
             ("Reviews \u{200C}- mine", .reservedName("Reviews")),
             ("Settings\u{2800}- sync", .reservedName("Settings")),
-            ("Launch - pad", .reservedName("Launch")),
+            ("Layouts - pad", .reservedName("Layouts")),
             ("Event log \u{FF0D} x", .reservedName("Event log")),
         ]
         for (name, refusal) in rows {
             #expect(parse(manifest(["name": quoted(name)])) == .failure(refusal), "\(name)")
         }
-        #expect(BuiltInNames.sideBar.count == 16)
+        #expect(BuiltInNames.sideBar.count == 14)
         for name in BuiltInNames.sideBar {
             let json = manifest(["name": quoted(name)])
             #expect(parse(json) == .failure(.reservedName(name)), "\(name)")
         }
         let fine = [
             "Settings sync", "Overviews - mine", "Reviews 2 - mine", "Settings: sync",
-            "Settings-sync", "Launch-pad", "PERFORMANCE\u{2014}Warning", "Settings\u{200C}-sync",
+            "Settings-sync", "Launch - pad", "PERFORMANCE\u{2014}Warning", "Settings\u{200C}-sync",
             "Daily update\u{2013} notes",
         ]
         for name in fine {
@@ -401,8 +433,10 @@ struct ManifestTests {
                 == "This module was built for an older version of Bifrost.")
         #expect(
             ManifestRefusal.badPermissions.text
-                == "bifrost-module.json needs each permission declared, with a known id, and a "
-                + "reason of 1-200 characters. llm-jobs-auto needs llm-jobs too.")
+                == "bifrost-module.json needs up to 32 permissions, each declared once, with a "
+                + "known id, a reason of 1-200 characters, and optional only ever true. "
+                + "llm-jobs-auto needs llm-jobs too, and can't need it when llm-jobs is "
+                + "optional.")
         #expect(
             ManifestRefusal.badSuggests.text
                 == "bifrost-module.json suggests only supports opus, sonnet or haiku models, with "
@@ -426,6 +460,115 @@ struct ManifestTests {
             ManifestRefusal.reservedName("Event log").text
                 == "bifrost-module.json can't use the name of one of Bifrost's own panels: "
                 + "Event log")
+        #expect(
+            ManifestRefusal.badRequires.text
+                == #"Invalid requires in bifrost-module.json. Expected a non-empty object, "#
+                + #"e.g. {"slack": 1}."#)
+        #expect(ManifestRefusal.tooManyRequires.text == "requires supports up to 32 capabilities.")
+        #expect(
+            ManifestRefusal.badRequiresName("requires.Slack").text
+                == "requires.Slack: Invalid capability name. Use 2\u{2013}40 lowercase letters, "
+                + "digits or hyphens, starting with a letter.")
+        #expect(
+            ManifestRefusal.badRequiresRevision("requires.slack").text
+                == "requires.slack must be an integer from 1 to 9999.")
+    }
+
+    // The cases manifest.test.ts reads too, so the two validators are held to one table: requires
+    // left out or given, with the refusal and the path it names, or none for one Bifrost takes,
+    // whose entries come back as whole numbers. The table's texts are the ones both give, word for
+    // word, each in pieces so no line of the file gets too long, with the path in place of {path}.
+    @Test func requiresTakesWhatTheSharedCasesSay() throws {
+        let table = try ManifestCases.table()
+        guard case .array(let cases)? = table["cases"], case .object(let texts)? = table["texts"]
+        else {
+            Issue.record("manifest-requires-cases.json has no cases or no texts")
+            return
+        }
+        #expect(texts.count == 4)
+        #expect(cases.count >= 20)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        for item in cases {
+            guard case .object(let fields) = item, case .string(let name)? = fields["name"] else {
+                Issue.record("A case with no name: \(item)")
+                continue
+            }
+            var changes: [String: String?] = [:]
+            if let requires = fields["requires"] {
+                let json = try encoder.encode(requires)
+                changes["requires"] = String(decoding: json, as: UTF8.self)
+            }
+            let result = parse(manifest(changes))
+            let shown: String
+            if case .string(let text)? = fields["shown"] { shown = text } else { shown = "" }
+            if case .failure(let refusal) = result, case .string(let code)? = fields["refusal"] {
+                var text = ""
+                if case .array(let pieces)? = texts[code] {
+                    for case .string(let piece) in pieces { text += piece }
+                }
+                #expect(refusal.text == text.replacing("{path}", with: shown), "\(name)")
+            }
+            switch fields["refusal"] {
+            case .string("badRequires")?:
+                #expect(result == .failure(.badRequires), "\(name)")
+            case .string("tooManyRequires")?:
+                #expect(result == .failure(.tooManyRequires), "\(name)")
+            case .string("badRequiresName")?:
+                #expect(result == .failure(.badRequiresName(shown)), "\(name)")
+            case .string("badRequiresRevision")?:
+                #expect(result == .failure(.badRequiresRevision(shown)), "\(name)")
+            case .null?:
+                let taken = try? result.get()
+                let expected = wholeNumbers(fields["requires"])
+                #expect(taken != nil && taken?.requires == expected, "\(name)")
+            default:
+                Issue.record("\(name) has a refusal this test doesn't know")
+            }
+        }
+    }
+
+    // A manifest with requires keeps it through the stores' round trip, so a module that needs a
+    // later capability still needs it after a restart, and the encode leaves it out when there's
+    // none.
+    @Test func requiresComesBackFromTheStores() throws {
+        let parsed = try parse(manifest(["requires": #"{"slack":3,"discuss":2}"#])).get()
+        #expect(parsed.requires == ["slack": 3, "discuss": 2])
+        #expect(ModuleStoreFiles.passesLoad(parsed))
+        let stored = try JSONEncoder().encode(parsed)
+        #expect(ModuleManifest.parse(stored, stored: true) == .success(parsed))
+        let plain = try parse(manifest()).get()
+        #expect(plain.requires == nil)
+        let text = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        #expect(!text.contains("requires"))
+    }
+
+    // requires comes after suggests and before the version, so a manifest refused for anything
+    // checked before it gets the answer it got before requires came in, even with requires wrong
+    // too, and one with requires wrong as well as a later key hears about requires.
+    @Test func requiresIsCheckedAfterSuggests() {
+        let rows: [(String, String, ManifestRefusal)] = [
+            ("bad id", manifest(["id": quoted("A"), "requires": "{}"]), .badID),
+            ("bad name", manifest(["name": quoted(""), "requires": "[]"]), .badName),
+            ("bad panels", manifest(["panels": "[]", "requires": #"{"Slack":1}"#]), .badPanels),
+            (
+                "unknown permission",
+                manifest(["permissions": asks(["read-files"]), "requires": "{}"]),
+                .unknownPermission("read-files")
+            ),
+            ("bad suggests", manifest(["suggests": "1", "requires": "{}"]), .badSuggests),
+            (
+                "bad version", manifest(["version": "1", "requires": #"{"slack":0}"#]),
+                .badRequiresRevision("requires.slack")
+            ),
+            ("bad hash", manifest(["codeSha256": quoted("x"), "requires": "{}"]), .badRequires),
+        ]
+        for (label, json, refusal) in rows {
+            #expect(parse(json) == .failure(refusal), "\(label)")
+        }
+        // A key inside requires names a capability, so it's never an unknown key.
+        let later = try? parse(manifest(["requires": #"{"some-later-capability":2}"#])).get()
+        #expect(later?.requires == ["some-later-capability": 2])
     }
 
     // open-links can name 1 to 10 hosts, each once and each one LinkHost takes as written, and no

@@ -243,7 +243,7 @@ struct HeimdallPanelTests {
             ApprovalView.never == [
                 "Access secrets: tokens, logins, keys, .env files, session transcripts, terminal "
                     + "output or the clipboard.",
-                "Use the network, or read files on this Mac.",
+                "Access the network or local files directly.",
                 "Start, read, type into or change a session.",
                 "Change Bifrost's settings, skills, hooks or repo trust.",
                 "Give itself additional permissions.",
@@ -255,6 +255,23 @@ struct HeimdallPanelTests {
                 == approval.permissions.map(\.permission.title))
         rig.desk.answer(false, item: try #require(rig.desk.current?.id))
         #expect(await ended(asked) == false)
+    }
+
+    // A permission the module works without is marked Optional, and one this Bifrost doesn't know
+    // has no row, as there's nothing to allow.
+    @Test func anOptionalPermissionIsMarked() throws {
+        let entries = [
+            PermissionCase.entry("notify", PermissionCase.optional),
+            PermissionCase.entry("read-usage"), laterEntry(optional: true),
+        ]
+        let manifest = try ModuleManifest.parse(moduleBytes(entries: entries).manifest).get()
+        let approval = ApprovalRequest(
+            module: "demo", name: "Demo", source: "/Users/test/code/demo", tier: manifest.tier,
+            permissions: manifest.permissions, new: [.notify, .readUsage], kind: .load)
+        let rows = ApprovalView.rows(approval)
+        #expect(rows.map(\.title) == [ModulePermission.notify, .readUsage].map(\.title))
+        #expect(rows.map(\.optional) == [true, false])
+        #expect(ApprovalView.optionalMark == "Optional")
     }
 
     // A Reload lists everything the new version asks for, with the new permissions first and

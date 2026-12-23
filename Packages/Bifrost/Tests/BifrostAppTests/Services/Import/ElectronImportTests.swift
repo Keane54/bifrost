@@ -452,7 +452,6 @@ struct ElectronImportTests {
         let settings = settingsStore.settings
         let settingsFields = try fixtureFields(.settings)
         #expect(settings.accountUsage)
-        #expect(settings.labels == .space)
         #expect(settings.terminalApp == .ghostty)
         #expect(settings.projectApp == .zed)
         #expect(settings.escalationMinutes == 25)
@@ -664,7 +663,6 @@ struct ElectronImportTests {
 
         await services.start()
         #expect(services.sessions.status == .claudeNotFound)
-        #expect(services.settings?.settings.labels == .space)
         #expect(services.settings?.settings.terminalApp == .ghostty)
         #expect(services.importReport == report)
 
@@ -698,7 +696,7 @@ struct ElectronImportTests {
 
         await services.start()
 
-        #expect(services.settings?.settings.labels == .space)
+        #expect(services.settings?.settings.terminalApp == .ghostty)
         #expect(services.uiState == nil)
         #expect(fileExists(path(home.supportFile(ElectronImport.markerName))))
         #expect(try Data(contentsOf: home.supportFile("registry.json")) == fixture(.registry))

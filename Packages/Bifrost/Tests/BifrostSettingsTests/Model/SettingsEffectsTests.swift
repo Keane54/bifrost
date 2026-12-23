@@ -113,7 +113,6 @@ struct SettingsEffectsTests {
             $0.escalationMinutes = 0
             $0.pollSeconds = 5
             $0.animatedBackground = false
-            $0.labels = .space
             $0.notifications = false
             $0.panelTransparency = 30
             $0.projectApp = .zed

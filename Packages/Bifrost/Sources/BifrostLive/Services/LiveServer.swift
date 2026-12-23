@@ -167,7 +167,8 @@ package final class LiveServer {
     private func open() async -> LiveServerState {
         // A start that a stop cancelled before it ran does nothing.
         if Task.isCancelled { return state }
-        let refused: @Sendable () -> Void = { [refusals] in
+        // Weak from the outside in, as the server holds the listener and the listener holds this.
+        let refused: @Sendable () -> Void = { [weak self, refusals] in
             guard refusals.add() else { return }
             Task { @MainActor [weak self] in self?.reportRefusals() }
         }

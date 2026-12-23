@@ -72,11 +72,18 @@ private func folderName(_ version: String, asks: [ModulePermission] = []) -> Str
         manifestSha256: ModuleCode.sha256(of: moduleBytes(version, asks: asks).manifest))
 }
 
-private func preparedFromFolder(_ folder: URL, host: FakeCodeHost) async throws
-    -> PreparedInstall
-{
-    try await ModuleInstaller(host: host, limits: .standard, moduleLimits: .standard)
-        .fromFolder(folder).get()
+private func preparedFromFolder(
+    _ folder: URL, host: FakeCodeHost, inventory: HostInventory = .current
+) async throws -> PreparedInstall {
+    try await ModuleInstaller(
+        host: host, limits: .standard, moduleLimits: .standard, inventory: inventory
+    )
+    .fromFolder(folder).get()
+}
+
+// The Event log's line for the demo module's version that needs a later Slack than this build's.
+private func needsSlack(_ version: String) -> String {
+    "demo \(version) incompatible. \(needsLaterSlack)"
 }
 
 // Puts another version's two files in a folder install's folder.
@@ -88,7 +95,7 @@ private func rewrite(_ folder: URL, with bytes: (manifest: Data, code: Data)) th
 private let movedCommit = String(repeating: "cd", count: 20)
 
 @MainActor
-@Suite("Installed module updates", .testTimeLimit)
+@Suite("Installed module updates", .testTimeLimit, .waitsForCleanup)
 struct InstalledUpdatesTests {
     // MARK: Checks
 
@@ -709,6 +716,155 @@ struct InstalledUpdatesTests {
         #expect(rig.releaseReads == 2)
     }
 
+    // MARK: Updates this build can't run
+
+    // A release's version that requires what this build doesn't have is on offer, as a check
+    // downloads nothing, but its update is refused before anything's asked, with the installed
+    // version's record, folder and grants as they were and the Event log saying what it needs.
+    // The row holds the refusal, so later checks don't offer that version again, and the next
+    // launch of a Bifrost that has what it needs updates to it.
+    @Test func anUpdateThisBuildCantRunKeepsTheInstalledVersion() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let before = try #require(rig.demo)
+        let folders = rig.versionFolders()
+        let bytes = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+
+        let refusal = await rig.unasked(rig.updating())
+        guard case .updateNeedsNewerBifrost(let incompatibility, "1.2.0")? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "1.3.0 is incompatible. Keeping 1.2.0.")
+        #expect(incompatibility.version.text == "1.3.0")
+        #expect(rig.demo == before && rig.versionFolders() == folders)
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        #expect(rig.changes == [.added("demo")])
+        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
+        #expect(rig.log.values.last == needsSlack("1.3.0"))
+
+        await rig.installed.checkForUpdates()
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+        await rig.installed.waitForWrites()
+        #expect(await InstalledModuleStore.open(folder: rig.support).modules == [before])
+
+        let later = rig.relaunched(inventory: laterInventory)
+        await later.installed.waitForOpen()
+        try scriptRelease(later.host, tag: "v1.3.0", files: bytes)
+        await later.installed.checkForUpdates()
+        #expect(later.installed.updates["demo"] == .available(version: "1.3.0"))
+        #expect(await later.answering(later.updating()) == nil)
+        #expect(later.demo?.current.version.text == "1.3.0")
+        #expect(later.demo?.previous == before.current)
+    }
+
+    // The refusal is held for the module and the version on offer, not only on the row, which a
+    // check that fails for a passing reason replaces. So once GitHub's in reach again after an
+    // offline check, the same version is still refused rather than offered, and the Event log
+    // doesn't hear it twice, while a newer version is offered as usual.
+    @Test func anUpdateThisBuildCantRunStaysRefusedThroughAnOfflineCheck() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let bytes = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
+        await rig.installed.checkForUpdates()
+        let refusal = try #require(await rig.unasked(rig.updating()))
+        #expect(rig.installed.updates["demo"] == .refused(refusal))
+
+        rig.host.release = .failure(.offline)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .failed(.release(.offline)))
+
+        try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(refusal))
+        #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
+        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+
+        try scriptRelease(rig.host, tag: "v1.4.0", files: moduleBytes("1.4.0", asks: [.notify]))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+    }
+
+    // A folder install's check reads the folder, so it finds a newer version this build can't
+    // run straight away, puts the refusal on the row and says what it needs once, however many
+    // checks find it. The same version in the folder with a requires added is nothing newer.
+    @Test func aFolderInstallsCheckFindsAVersionThisBuildCantRun() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let folder = try installFolder("demo-module", in: parent, bytes: moduleBytes("1.2.0"))
+        #expect(await rig.install(try await preparedFromFolder(folder, host: rig.host)) == nil)
+        let before = try #require(rig.demo)
+
+        try rewrite(folder, with: moduleBytes("1.2.0", requires: laterRequires))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .upToDate)
+
+        try rewrite(folder, with: moduleBytes("1.3.0", requires: laterRequires))
+        await rig.installed.checkForUpdates()
+        await rig.installed.checkForUpdates()
+        guard case .refused(let refusal)? = rig.installed.updates["demo"] else {
+            Issue.record("The row doesn't hold the refusal")
+            return
+        }
+        #expect(refusal.text == "1.3.0 is incompatible. Keeping 1.2.0.")
+        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+        #expect(!rig.log.values.contains { $0.hasPrefix("Couldn't check for updates") })
+        #expect(await rig.unasked(rig.updating()) == refusal)
+        #expect(rig.demo == before)
+        #expect(rig.host.calls.isEmpty)
+    }
+
+    // M4: a release tagged v1.4.0 whose manifest says 1.3.0 is broken in itself, so its update is
+    // refused for that, as the release's own checks come before its requires, rather than as a
+    // 1.3.0 this build can't run, which the row would never match to the 1.4.0 on offer. Once the
+    // release is put right it's refused for its requires, and that refusal is held at the version
+    // on offer, so later checks keep it refused rather than offering Update again.
+    @Test func anUpdateWhoseTagIsntItsVersionSaysSoBeforeItsRequires() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let before = try #require(rig.demo)
+        let wrong = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.4.0", files: wrong)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+        let mismatch = InstallRefusal.tagNotVersion(tag: "v1.4.0", version: "1.3.0")
+        #expect(await rig.unasked(rig.updating()) == mismatch)
+        #expect(rig.installed.updates["demo"] == .failed(mismatch))
+        #expect(!rig.log.values.contains { $0.contains(" needs slack ") })
+        #expect(rig.demo == before)
+
+        let fixed = moduleBytes("1.4.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.4.0", files: fixed)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+        let refusal = await rig.unasked(rig.updating())
+        guard case .updateNeedsNewerBifrost(let incompatibility, "1.2.0")? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(incompatibility.version.text == "1.4.0")
+        #expect(refusal?.text == "1.4.0 is incompatible. Keeping 1.2.0.")
+        let downloads = rig.downloads
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
+        #expect(rig.downloads == downloads)
+        #expect(rig.log.values.filter { $0 == needsSlack("1.4.0") }.count == 1)
+        #expect(rig.demo == before)
+    }
+
     // MARK: Updates
 
     // The approval names both versions and carries the release's notes, and on Update the new
@@ -737,7 +893,7 @@ struct InstalledUpdatesTests {
         #expect(await ended(update) == nil)
 
         let files = try ModuleFolder.check(
-            manifest: bytes.manifest, code: bytes.code, limits: .standard
+            manifest: bytes.manifest, code: bytes.code, limits: .standard, inventory: .current
         ).get()
         let module = try #require(rig.demo)
         #expect(module.manifest == files.manifest)
@@ -903,6 +1059,87 @@ struct InstalledUpdatesTests {
         #expect(await rig.saved() == ["demo"])
     }
 
+    // 1C M1: a quit that comes while an update's record is saving waits for the new permission
+    // the user allowed with it, so heimdall.json holds it once the wait is over.
+    @Test func aQuitWhileAnUpdateSavesKeepsItsGrants() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        // The install's own save goes straight through.
+        gate.open()
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let newer = moduleBytes("1.3.0", asks: [.notify, .readSessions])
+        try scriptRelease(rig.host, tag: "v1.3.0", files: newer)
+        let update = rig.updating()
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilWriting())
+        let quit = await rig.quitting()
+        gate.openAll()
+        await ended(quit)
+        #expect(rig.core.record("demo").grants.allowed == [.notify, .readSessions])
+        #expect(await rig.savedGrants("demo") == [.notify, .readSessions])
+        #expect(await ended(update) == nil)
+    }
+
+    // The same for going back to a version that asks for a permission the newer one dropped.
+    @Test func aQuitWhileGoingBackSavesKeepsItsGrants() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        // The install's and the update's own saves go straight through.
+        gate.open()
+        gate.open()
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify, .readSessions])) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
+        #expect(await rig.answering(rig.updating()) == nil)
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        let back = rig.goingBack()
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilWriting())
+        let quit = await rig.quitting()
+        gate.openAll()
+        await ended(quit)
+        #expect(rig.core.record("demo").grants.allowed == [.notify, .readSessions])
+        #expect(await rig.savedGrants("demo") == [.notify, .readSessions])
+        #expect(await ended(back) == nil)
+    }
+
+    // An update still reading its tag again when the quit begins doesn't save once it gets
+    // there, as the quit's wait has already looked for saves under way and wouldn't wait for
+    // it. Nothing is written at all, so the module comes back on 1.2.0 with what it had.
+    @Test func anUpdateThatReachesItsSaveAfterAQuitSavesNothing() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        gate.openAll()
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let newer = moduleBytes("1.3.0", asks: [.notify, .readSessions])
+        try scriptRelease(rig.host, tag: "v1.3.0", files: newer)
+        let update = rig.updating()
+        _ = try #require(await rig.approval())
+        // The tag's read after the answer waits while the quit begins.
+        let tag = rig.host.hold(.commit)
+        defer { tag.openAll() }
+        #expect(rig.answer(true))
+        #expect(await tag.waitUntilHolding())
+        rig.installed.stopAll()
+        await rig.installed.waitForWrites()
+        let writes = gate.writes
+        tag.openAll()
+        #expect(await ended(update) == .couldntSave)
+        await rig.installed.waitForWrites()
+        #expect(gate.writes == writes)
+        let saved = await InstalledModuleStore.open(folder: rig.support).modules
+        #expect(saved.map(\.current.version.text) == ["1.2.0"])
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        #expect(await rig.savedGrants("demo") == [.notify])
+    }
+
     // R21: the record keeps the newest approved tags by the versions they name, not by text.
     @Test func theRecordKeepsTheNewestTags() async throws {
         var limits = InstallLimits.standard
@@ -975,6 +1212,70 @@ struct InstalledUpdatesTests {
         #expect(forward.current.folder == updated.current.folder)
         #expect(forward.previous == back.current)
         #expect(rig.versionFolders() == folders)
+    }
+
+    // A version a later Bifrost installed, whose requires this build can't meet, stays where it is
+    // once Bifrost goes back to this one: Go back to it is refused before anything's asked, with
+    // the version that runs kept, and the Event log says what the older version needs.
+    @Test func goBackToAVersionThisBuildCantRunIsRefused() async throws {
+        let rig = try InstallRig(inventory: laterInventory)
+        defer { rig.remove() }
+        let first = try prepared("1.2.0", requires: laterRequires, inventory: laterInventory)
+        #expect(await rig.install(first) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        #expect(await rig.answering(rig.updating()) == nil)
+        let updated = try #require(rig.demo)
+        let folders = rig.versionFolders()
+
+        let older = rig.relaunched(inventory: .current)
+        await older.installed.waitForOpen()
+        let refusal = await older.unasked(older.goingBack())
+        guard case .goBackNeedsNewerBifrost(let incompatibility)? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "Previous version incompatible with Bifrost.")
+        #expect(incompatibility.version.text == "1.2.0")
+        #expect(older.demo == updated && older.versionFolders() == folders)
+        #expect(older.changes.isEmpty)
+        #expect(older.log.values == [needsSlack("1.2.0")])
+    }
+
+    // M2: Go back holds the older copy to its record before its requires, so a copy someone has
+    // changed says it's damaged even when it's also one this build can't run. That's so for a
+    // module.js edited on its own and for one whose manifest's codeSha256 was brought in line with
+    // it, a pair Load's own checks would take, which only the record can catch.
+    @Test func goBackSaysAChangedCopyIsDamagedBeforeItsRequires() async throws {
+        let rig = try InstallRig(inventory: laterInventory)
+        defer { rig.remove() }
+        let first = try prepared("1.2.0", requires: laterRequires, inventory: laterInventory)
+        #expect(await rig.install(first) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        #expect(await rig.answering(rig.updating()) == nil)
+        let updated = try #require(rig.demo)
+        let previous = try #require(updated.previous)
+        let folder = InstallFolders.path(id: "demo", folder: previous.folder, in: rig.support)
+        let manifestFile = URL(filePath: "\(folder)/\(ModuleFolder.manifestName)")
+        let changed = Data("globalThis.version = \"9.9.9\";\n".utf8)
+        try changed.write(to: URL(filePath: "\(folder)/\(ModuleFolder.codeName)"))
+
+        let older = rig.relaunched(inventory: .current)
+        await older.installed.waitForOpen()
+        #expect(await older.unasked(older.goingBack()) == .olderCopyDamaged)
+
+        let manifest = String(decoding: try Data(contentsOf: manifestFile), as: UTF8.self)
+        let rehashed = Data(
+            manifest.replacingOccurrences(
+                of: previous.codeSha256, with: ModuleCode.sha256(of: changed)
+            ).utf8)
+        try rehashed.write(to: manifestFile)
+        let pair = try ModuleFolder.check(
+            manifest: rehashed, code: changed, limits: .standard, inventory: nil
+        ).get()
+        #expect(pair.manifest.requires == ["slack": slackLater])
+        #expect(await older.unasked(older.goingBack()) == .olderCopyDamaged)
+        #expect(older.demo == updated && older.changes.isEmpty)
+        #expect(older.log.values.isEmpty)
     }
 
     // R21: going back asks as a Reload does, only for what the older manifest asks for that the
@@ -1092,7 +1393,7 @@ struct InstalledUpdatesTests {
         defer { gate.openAll() }
         rig.installed.folderRead = { folder in
             await gate.pass()
-            return await ModuleFolder.read(folder, limits: .standard)
+            return await ModuleFolder.read(folder, limits: .standard, inventory: nil)
         }
         let back = rig.goingBack()
         #expect(await gate.waitUntilHolding())

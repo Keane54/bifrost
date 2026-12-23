@@ -7,40 +7,69 @@
 // matter for a file nobody wrote by hand. The blank, reserved-name and stacked-mark checks read
 // Unicode's own tables, which Node and macOS can each have at a different version, so a character
 // newer than one of them can come out differently here, and Bifrost's Load has the last word.
-import { icons } from '../blocks/schema.ts'
+//
+// The file itself is read here too, by readManifest and parseManifest, the one reader the build,
+// the module compiler and anything else that reads a manifest go through, so they all take and
+// refuse the same bytes, and none of them has to load the bundler to do it.
+
 import type { IconName } from '../blocks/schema.ts'
+import { icons } from '../blocks/schema.ts'
 import { hasStackedMarks } from '../testing/call-args.ts'
+import { callLimits, permissionIds as ids } from '../testing/generated/index.ts'
+import { jobModels } from '../testing/generated/jobs.ts'
+import { openLinksTarget } from '../testing/generated/links.ts'
 import { isHidden } from '../text.ts'
+import { buildDefaults, readModuleFile } from './files.ts'
 import { parseVersion } from './version.ts'
 
-// What a module can ask for, in the order Bifrost lists them (ModulePermission).
-export const permissionIds = [
-  'notify',
-  'read-sessions',
-  'read-usage',
-  'read-service-status',
-  'llm-jobs',
-  'llm-jobs-auto',
-  'discuss',
-  'slack-read',
-  'open-links',
-] as const
+/** Every permission a manifest can ask for, in the order Bifrost lists them. */
+export const permissionIds = ids
 
+/** The name of a permission, such as `slack-read`. */
 export type PermissionId = (typeof permissionIds)[number]
 
-// The models a manifest can suggest for its jobs, which are the ones --model takes (ModelChoice
-// without its empty default).
-export const models = ['opus', 'sonnet', 'haiku'] as const
+/** One permission a manifest asks for. */
+// It's only ever a request: the user decides whether the module gets it, and can take it away
+// again. A module can't run without one that isn't optional, so only a Bifrost that knows it starts
+// the module. An optional one is left out of that: a Bifrost that doesn't know it still starts the
+// module, which has to check each call the permission is for. optional is only ever true, and left
+// out otherwise. hosts goes only on open-links, as the sites whose links open without asking.
+export interface RequestedPermission {
+  /** Which permission it is. */
+  readonly id: PermissionId
+  /** What the user reads when they decide. */
+  readonly reason: string
+  /** Lets a Bifrost that doesn't know the permission run the module without it. */
+  readonly optional?: true
+  /** For `open-links`, the sites whose links open without asking. */
+  readonly hosts?: readonly string[]
+}
 
+// The models a manifest can suggest for its jobs, which are jobs.json's (JobModel in Swift).
+export const models = jobModels
+
+/** Each capability a module can't do without, with the lowest revision it works with. */
+export type Requires = Record<string, number>
+
+/** What `bifrost-module.json` holds. */
 export interface Manifest {
+  /** How Bifrost knows the module, so a new one is a new module. */
   id: string
+  /** What the user sees it called. */
   name: string
+  /** `MAJOR.MINOR.PATCH`, which every release needs a new one of. */
   version: string
+  /** The version of the contract between a module and Bifrost, which is 1. */
   framework: number
+  /** The module's panels, one to eight. */
   panels: { id: string; title: string; icon?: IconName }[]
-  // hosts goes only on open-links, as the sites whose links open without asking.
-  permissions?: { id: PermissionId; reason: string; hosts?: string[] }[]
+  /** What it asks the user to allow. */
+  permissions?: RequestedPermission[]
+  /** The model and the daily cap its jobs start with, which the user can change. */
   suggests?: { model?: (typeof models)[number]; dailyCap?: number }
+  /** The capabilities it can't do without. */
+  requires?: Requires
+  /** The SHA-256 of `module.js`, which the build writes and nobody else does. */
   codeSha256?: string
 }
 
@@ -48,15 +77,21 @@ export interface Manifest {
 // ids counted in bytes, which is characters as an id is all ASCII, and texts in UTF-16 units.
 export const manifestRules = Object.freeze({
   frameworks: { min: 1, max: 1 },
-  idLength: { min: 2, max: 40 },
-  nameLength: { min: 1, max: 40 },
-  panelCount: { min: 1, max: 8 },
-  panelIDLength: { min: 1, max: 30 },
-  reasonLength: { min: 1, max: 200 },
-  dailyCaps: { min: 1, max: 500 },
-  // The most hosts open-links can name (LinkHost.most).
-  hostCount: { min: 1, max: 10 },
+  idLength: callLimits.manifestID,
+  nameLength: callLimits.manifestName,
+  // From core.json, as the two counts below are (CallLimits.manifestPanels).
+  panelCount: callLimits.manifestPanels,
+  panelIDLength: callLimits.manifestPanelID,
+  reasonLength: callLimits.manifestReason,
+  permissionsMost: callLimits.manifestPermissions,
+  // The daily caps a manifest can suggest, from jobs.json (CallLimits.dailyCapRange).
+  dailyCaps: callLimits.dailyCapRange,
+  // The most hosts open-links can name, from links.json (LinkHost.most).
+  hostCount: { min: 1, max: openLinksTarget.most },
   hashLength: 64,
+  // The revisions a requires entry can name, and the most entries it can have.
+  requiresRevisions: { min: 1, max: 9999 },
+  requiresMost: callLimits.manifestRequires,
   // The longest an unknown key's path gets in a refusal, and an unknown permission id.
   pathLength: 60,
   idShown: 40,
@@ -69,15 +104,15 @@ export const manifestRules = Object.freeze({
     'panels',
     'permissions',
     'suggests',
+    'requires',
   ],
   panelKeys: ['id', 'title', 'icon'],
-  permissionKeys: ['id', 'reason', 'hosts'],
+  permissionKeys: ['id', 'reason', 'hosts', 'optional'],
   suggestsKeys: ['model', 'dailyCap'],
   // The names Bifrost's own parts go by, which no module can take as its id or name.
   reserved: ['bifrost', 'heimdall'],
   // The side bar's own names (BuiltInNames.sideBar), which no module can take as its name, so
-  // its panel button can't have a built-in button's tooltip. The last two are New session and
-  // Resume all with the Space labels on.
+  // its panel button can't have a built-in button's tooltip.
   builtInNames: [
     'Overview',
     'New Overview',
@@ -93,8 +128,6 @@ export const manifestRules = Object.freeze({
     'Resume all',
     'Layouts',
     'Settings',
-    'Launch',
-    'Reactivate all',
   ],
   // The quote marks a reason can't hold, as Bifrost shows it in quotes.
   quotes: ['\u{22}', '\u{AB}', '\u{BB}', '\u{201C}', '\u{201D}'],
@@ -132,8 +165,9 @@ export const manifestRefusals = Object.freeze({
   newerFramework: 'This module needs a newer version of Bifrost.',
   olderFramework: 'This module was built for an older version of Bifrost.',
   badPermissions:
-    'bifrost-module.json needs each permission declared, with a known id, and a reason ' +
-    'of 1-200 characters. llm-jobs-auto needs llm-jobs too.',
+    'bifrost-module.json needs up to 32 permissions, each declared once, with a known id, ' +
+    'a reason of 1-200 characters, and optional only ever true. llm-jobs-auto needs llm-jobs ' +
+    "too, and can't need it when llm-jobs is optional.",
   unknownPermission:
     "This module asks for a permission this version of Bifrost doesn't support: {id}",
   badSuggests:
@@ -146,12 +180,21 @@ export const manifestRefusals = Object.freeze({
     'bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names ' +
     'such as example.com or *.example.com.',
   unknownKey: "bifrost-module.json has a key Bifrost doesn't know: {path}",
+  badRequires:
+    'Invalid requires in bifrost-module.json. Expected a non-empty object, e.g. {"slack": 1}.',
+  tooManyRequires: 'requires supports up to 32 capabilities.',
+  badRequiresName:
+    '{path}: Invalid capability name. Use 2\u201340 lowercase letters, digits or hyphens, ' +
+    'starting with a letter.',
+  badRequiresRevision: '{path} must be an integer from 1 to 9999.',
 })
 
+/** Which rule a manifest broke, for a script to branch on. */
 export type ManifestRefusal = keyof typeof manifestRefusals
 
-// A manifest Bifrost would refuse. The message is Bifrost's own text, and refusal names which one.
+/** A manifest Bifrost would refuse, with Bifrost's own words as its message. */
 export class ManifestError extends Error {
+  /** Which rule it broke. */
   readonly refusal: ManifestRefusal
 
   constructor(refusal: ManifestRefusal, shown = '') {
@@ -173,8 +216,86 @@ const field = (fields: Fields, key: string): unknown =>
 const within = (length: number, range: { min: number; max: number }) =>
   length >= range.min && length <= range.max
 
-// Gives back the manifest as it was when Bifrost would take it, and throws a ManifestError with
-// Bifrost's text when it wouldn't. The framework goes first, so a module built for another
+/**
+ * Reads a module's `bifrost-module.json` from its folder and checks it as Bifrost would. It throws
+ * a `ManifestError` for one Bifrost would refuse.
+ */
+// Bifrost reads any file name as bifrost-module.json, so its texts name that one.
+export function readManifest(root: string, name: string = buildDefaults.manifest): Manifest {
+  return parseManifest(readModuleFile(root, name))
+}
+
+// A manifest's bytes, taken as Bifrost would take them: strict UTF-8 that's JSON with no lone
+// surrogate in it, and then checkManifest.
+export function parseManifest(bytes: Uint8Array): Manifest {
+  const parsed = parseModuleJSON(bytes)
+  if (parsed === null) throw new ManifestError('notJSON')
+  return checkManifest(parsed.value)
+}
+
+// A module file's JSON, or null when Bifrost would call it not JSON: not UTF-8, not JSON, a lone
+// surrogate in it, or, when depth is given, nested deeper than that. A byte order mark at the
+// start is skipped, as the decoder skips one.
+export function parseModuleJSON(bytes: Uint8Array, depth?: number): { value: unknown } | null {
+  const text = decode(bytes)
+  if (text === null) return null
+  if (depth !== undefined && !isWithinNesting(text, depth)) return null
+  try {
+    const value: unknown = JSON.parse(text)
+    // A lone surrogate escape such as \ud800 parses here, but Bifrost's decoder refuses it.
+    return isWellFormedJSON(value) ? { value } : null
+  } catch {
+    return null
+  }
+}
+
+// The file's text, which has to be UTF-8, or null when it isn't.
+function decode(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+// True when the brackets and braces outside strings never go deeper than depth, counted on the
+// text as Bifrost counts the raw bytes (JSONNesting.isWithin), before anything parses it.
+function isWithinNesting(text: string, depth: number): boolean {
+  let level = 0
+  let inString = false
+  let afterBackslash = false
+  for (const character of text) {
+    if (inString) {
+      if (afterBackslash) afterBackslash = false
+      else if (character === '\\') afterBackslash = true
+      else if (character === '"') inString = false
+    } else if (character === '"') {
+      inString = true
+    } else if (character === '[' || character === '{') {
+      level += 1
+      if (level > depth) return false
+    } else if (character === ']' || character === '}') {
+      if (level === 0) return false
+      level -= 1
+    }
+  }
+  return true
+}
+
+// False when a key or a string anywhere in the value holds a lone surrogate. With the u flag a
+// surrogate pair is one character, so only a lone one matches.
+function isWellFormedJSON(value: unknown): boolean {
+  const lone = /[\uD800-\uDFFF]/u
+  if (typeof value === 'string') return !lone.test(value)
+  if (typeof value !== 'object' || value === null) return true
+  return Object.entries(value).every(([key, each]) => !lone.test(key) && isWellFormedJSON(each))
+}
+
+/**
+ * Checks a manifest you've already parsed, and gives it back as it was. It throws a `ManifestError`
+ * for one Bifrost would refuse.
+ */
+// The framework goes first, so a module built for another
 // version hears that rather than something about a key whose shape has moved on.
 export function checkManifest(value: unknown): Manifest {
   if (!isObject(value)) throw new ManifestError('notJSON')
@@ -187,8 +308,9 @@ export function checkManifest(value: unknown): Manifest {
   const builtIn = builtInName(name)
   if (builtIn !== undefined) throw new ManifestError('reservedName', builtIn)
   checkPanels(field(value, 'panels'))
-  checkPermissions(value)
+  if (Object.hasOwn(value, 'permissions')) checkPermissions(value.permissions)
   checkSuggests(value)
+  if (Object.hasOwn(value, 'requires')) checkRequires(value.requires)
   const version = field(value, 'version')
   if (typeof version !== 'string' || parseVersion(version) === null) {
     throw new ManifestError('badVersion')
@@ -214,7 +336,8 @@ function checkFramework(value: unknown) {
 }
 
 // The top level, each panel, each permission and suggests hold only their own keys. A level whose
-// value has the wrong shape is left for its own check to refuse.
+// value has the wrong shape is left for its own check to refuse, and so is a permission this SDK
+// doesn't know, as its id says more about what's wrong than a key of its own would.
 function checkKeys(fields: Fields) {
   refuseUnknownKey(fields, manifestRules.topKeys, '')
   const panels = field(fields, 'panels')
@@ -223,15 +346,17 @@ function checkKeys(fields: Fields) {
       if (isObject(panel)) refuseUnknownKey(panel, manifestRules.panelKeys, `panels[${index}].`)
     })
   }
-  const permissions = field(fields, 'permissions')
-  if (Array.isArray(permissions)) {
-    permissions.forEach((entry: unknown, index) => {
-      const path = `permissions[${index}].`
-      if (isObject(entry)) refuseUnknownKey(entry, manifestRules.permissionKeys, path)
-    })
-  }
+  checkPermissionKeys(field(fields, 'permissions'))
   const suggests = field(fields, 'suggests')
   if (isObject(suggests)) refuseUnknownKey(suggests, manifestRules.suggestsKeys, 'suggests.')
+}
+
+function checkPermissionKeys(permissions: unknown) {
+  if (!Array.isArray(permissions)) return
+  permissions.forEach((entry: unknown, index) => {
+    if (!isObject(entry) || isLaterPermission(entry)) return
+    refuseUnknownKey(entry, manifestRules.permissionKeys, `permissions[${index}].`)
+  })
 }
 
 // When a level has more than one unknown key, the first in code point order is named, as Swift
@@ -361,45 +486,76 @@ function checkPanels(value: unknown) {
   }
 }
 
-// A missing list asks for nothing. The list holds each permission once at most, so a longer one
-// is refused before any entry is read. An unknown id is named, made printable, and llm-jobs-auto
-// can't come without llm-jobs. Only open-links can name hosts.
-function checkPermissions(fields: Fields) {
-  if (!Object.hasOwn(fields, 'permissions')) return
-  const value = fields.permissions
-  if (!Array.isArray(value) || value.length > permissionIds.length) {
+// Gives back the permissions a manifest asks for as they were when Bifrost would take them, and
+// throws a ManifestError with Bifrost's text when it wouldn't. The list holds each permission once
+// at most and 32 in all, which goes before any entry, and optional is only ever true. An unknown
+// id is named, made printable. Bifrost lets a module keep an optional one it doesn't know, for a
+// later version that does, but this SDK knows every one it can ship, so here it's a mistake too.
+// llm-jobs-auto can't come without llm-jobs, and a module that can't run without llm-jobs-auto
+// can't run without llm-jobs either. Only open-links can name hosts.
+export function checkPermissions(value: unknown): RequestedPermission[] {
+  // checkManifest has been over the keys by now, but the harness comes straight here, and a
+  // misspelt optional would otherwise quietly ask for a permission the module needs.
+  checkPermissionKeys(value)
+  if (!Array.isArray(value) || value.length > manifestRules.permissionsMost) {
     throw new ManifestError('badPermissions')
   }
-  const found: string[] = []
+  // Whether each one found so far is optional, by its id.
+  const found = new Map<string, boolean>()
   for (const entry of value as unknown[]) {
     const id = isObject(entry) ? field(entry, 'id') : undefined
     if (!isObject(entry) || typeof id !== 'string') throw new ManifestError('badPermissions')
-    if (!permissionIds.some(known => known === id)) {
+    const known = permissionIds.some(each => each === id)
+    if (!known && !isPermissionID(id)) {
       throw new ManifestError('unknownPermission', printableID(id))
     }
-    const reason = field(entry, 'reason')
-    if (
-      found.includes(id) ||
-      typeof reason !== 'string' ||
-      !within(reason.length, manifestRules.reasonLength) ||
-      !isPlainText(reason) ||
-      Array.from(reason).some(character => manifestRules.quotes.includes(character))
-    ) {
+    if (found.has(id) || !isReason(field(entry, 'reason')) || !isOptionalOrLeftOut(entry)) {
       throw new ManifestError('badPermissions')
     }
+    if (!known) throw new ManifestError('unknownPermission', id)
     if (Object.hasOwn(entry, 'hosts')) checkHosts(entry.hosts, id)
-    found.push(id)
+    found.set(id, Object.hasOwn(entry, 'optional'))
   }
-  if (found.includes('llm-jobs-auto') && !found.includes('llm-jobs')) {
+  const auto = found.get('llm-jobs-auto')
+  const jobs = found.get('llm-jobs')
+  if (auto !== undefined && (jobs === undefined || (jobs && !auto))) {
     throw new ManifestError('badPermissions')
   }
+  return value as RequestedPermission[]
+}
+
+// The shape every permission's id has, whichever version of Bifrost brought it.
+function isPermissionID(id: string): boolean {
+  return /^[a-z0-9-]{1,40}$/.test(id)
+}
+
+// A well-formed request for a permission this SDK doesn't know, whose other keys it can't judge.
+function isLaterPermission(entry: Fields): boolean {
+  const id = field(entry, 'id')
+  if (typeof id !== 'string' || !isPermissionID(id) || !isOptionalOrLeftOut(entry)) return false
+  return !permissionIds.some(known => known === id)
+}
+
+function isOptionalOrLeftOut(entry: Fields): boolean {
+  return !Object.hasOwn(entry, 'optional') || entry.optional === true
+}
+
+// The author's reason, 1 to 200 characters on one line, with nothing in it that could hide or pass
+// for Bifrost's own words.
+function isReason(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    within(value.length, manifestRules.reasonLength) &&
+    isPlainText(value) &&
+    !Array.from(value).some(character => manifestRules.quotes.includes(character))
+  )
 }
 
 // Given, hosts is 1 to 10 patterns that parseHost takes as written, each once, so the approval
 // shows exactly what the module named.
 function checkHosts(value: unknown, permission: string) {
   if (
-    permission !== 'open-links' ||
+    permission !== openLinksTarget.permission ||
     !Array.isArray(value) ||
     !within(value.length, manifestRules.hostCount)
   ) {
@@ -472,9 +628,42 @@ function checkSuggests(fields: Fields) {
   }
 }
 
-// An id that didn't pass, made safe to show: only a-z, 0-9, "-", "." and "_" are kept, anything
-// else becomes "?", and it stops at idShown characters (printableID).
-function printableID(id: string): string {
+// Checks only a manifest's requires, for fix and the harness, and gives it back as it was. What it
+// takes is an object with 1 to 32 entries, each a capability named in the id shape with a whole
+// number from 1 to 9999. A name Bifrost doesn't know isn't wrong here, as a newer module can need
+// a capability an older Bifrost has never heard of: whether this SDK knows it is a question for
+// the compiler, and whether a host has it is the host's. The count goes first, as the Event log
+// line names every unmet entry, so a huge requires can't make it huge. The first bad entry in code
+// point order is named, with the author's key made printable, as Bifrost names it.
+export function checkRequires(value: unknown): Requires {
+  if (!isObject(value) || Object.keys(value).length === 0) throw new ManifestError('badRequires')
+  if (Object.keys(value).length > manifestRules.requiresMost) {
+    throw new ManifestError('tooManyRequires')
+  }
+  for (const name of Object.keys(value).sort(byCodePoint)) {
+    if (!isValidID(name)) throw new ManifestError('badRequiresName', requiresPath(name))
+    const revision = value[name]
+    if (
+      typeof revision !== 'number' ||
+      !Number.isInteger(revision) ||
+      !within(revision, manifestRules.requiresRevisions)
+    ) {
+      throw new ManifestError('badRequiresRevision', requiresPath(name))
+    }
+  }
+  return value as Requires
+}
+
+// A requires entry's path as its refusal names it, cut at pathLength as an unknown key's is.
+function requiresPath(name: string): string {
+  const limit = manifestRules.pathLength
+  return ('requires.' + printableKey(name, limit)).slice(0, limit)
+}
+
+// An id that didn't pass, or a capability a requires names, made safe to show: only a-z, 0-9, "-",
+// "." and "_" are kept, anything else becomes "?", and it stops at idShown characters
+// (printableID).
+export function printableID(id: string): string {
   const shown = Array.from(id).slice(0, manifestRules.idShown)
   return shown.map(character => (/^[a-z0-9._-]$/.test(character) ? character : '?')).join('')
 }

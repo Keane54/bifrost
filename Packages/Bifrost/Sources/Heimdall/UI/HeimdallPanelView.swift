@@ -1,10 +1,10 @@
 import BifrostLook
 import SwiftUI
 
-// Heimdall's panel: the approval, channel picker, Discuss request, link confirm or refused link's
-// notice the desk shows, or a line saying nothing's waiting when the user opens the panel from
-// the side bar. Each item gets views of its own, so nothing typed, chosen or focused carries over
-// to the next one.
+// Heimdall's panel: the approval, channel picker, Discuss request, link confirm, refused link's
+// notice or offer to clear a module's data the desk shows, or a line saying nothing's waiting
+// when the user opens the panel from the side bar. Each item gets views of its own, so nothing
+// typed, chosen or focused carries over to the next one.
 @MainActor
 package struct HeimdallPanelView: View {
     // The text the user approved with the mockup on 2026-12-01.
@@ -35,6 +35,8 @@ package struct HeimdallPanelView: View {
                 case .linkRefused(let name):
                     LinkRefusedView(
                         panels: panels, item: current.id, moduleName: name, style: look)
+                case .clearData(let ask):
+                    ClearDataView(panels: panels, item: current.id, ask: ask, style: look)
                 }
             } else {
                 Text(verbatim: Self.empty)

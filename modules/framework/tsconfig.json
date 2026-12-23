@@ -1,10 +1,24 @@
+// The module-facing code, which runs in Bifrost's module host, checked with the workspace's base
+// settings and the module config every module's own tsconfig extends, so it sees exactly the
+// built-ins JavaScriptCore has on the oldest macOS Bifrost runs on, and no DOM or Node. The module
+// config leaves a dependency's declarations unchecked, as an author can't fix them, but here
+// they're the SDK's own, so they're checked, as test/packages.test.ts does for the packed ones.
 {
-  "extends": "../tsconfig.base.json",
+  "extends": ["../tsconfig.base.json", "./tsconfig.module.json"],
   "compilerOptions": {
-    "lib": ["es2022"],
-    "types": [],
-    "noEmit": true
+    "noEmit": true,
+    "skipLibCheck": false
   },
-  "include": ["src", "test/types.check.tsx"],
-  "exclude": ["src/testing", "src/build", "src/release", "src/cli.ts"]
+  "include": ["src"],
+  "exclude": [
+    "src/testing",
+    "src/build",
+    "src/reference",
+    "src/release",
+    "src/eir",
+    "src/dev",
+    "src/cli.ts",
+    "src/commands.ts",
+    "src/format.ts"
+  ]
 }

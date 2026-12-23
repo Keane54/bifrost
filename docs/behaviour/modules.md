@@ -22,13 +22,16 @@ Bifrost keeps for modules are in `docs/behaviour/stores.md`. For writing a modul
 scaffold to a release, see `docs/writing-modules.md`.
 
 The code is in `Heimdall`. `Model` holds the rules: the manifest and its version, the permissions,
-the calls, the shadow tree, the block schemas, the caps, the notices, GitHub repos and releases,
-sample data, the link rule (`LinkRule` and `LinkHost`) and, in `Model/Slack`, Slack's ids, messages,
-sign-in and budget. `Services` holds the runtime, the call router, the core that keeps each module's
-grants, storage and jobs, the stores and the folder reads, the code host that reads GitHub
-(`GitHubReleases`), the installer and `InstalledModules`, which installs, checks, updates and goes
-back, and in `Services/Slack` the Slack connection (`SlackAccount`), the keychain item that holds
-its tokens (`SystemKeychain`) and the reader that reads channels for the modules (`SlackReader`).
+the calls, with the code generated from each capability's spec in `Model/Capabilities`, the shadow
+tree, the block schemas, the caps, the notices, GitHub repos and releases, sample data, the link
+rule (`LinkRule` and `LinkHost`) and, in `Model/Slack`, Slack's ids, messages, sign-in and budget.
+`Services` holds the runtime, the call router, the core that keeps each module's grants and
+records, a service for each capability in `Services/Capabilities`, the stores and the folder reads,
+the code host that reads GitHub (`GitHubReleases`), the installer and `InstalledModules`, which
+installs, checks, updates and goes back, and in `Services/Slack` the Slack connection
+(`SlackAccount`), the keychain item that holds its tokens (`SystemKeychain`) and the reader that
+reads channels for the modules (`SlackReader`). The specs themselves are in `modules/protocol`
+("Specs and services" below).
 `UI` holds the hub, Heimdall's panel, the mirror tree, the frame clock and the building block views.
 The host itself is the `bifrost-module-host` product (`BifrostModuleHost`), and the protocol, the
 sandbox profile, the self-test and the exit codes it shares with Heimdall are in
@@ -56,6 +59,10 @@ A module only runs in a build that has a module host, and every start checks tha
   in Settings > Modules.
 - A build with no host it can run never opens or creates `Modules/`, never checks for updates and
   never talks to GitHub or Slack for a module.
+- Only one copy of Bifrost at a time runs modules on a support folder, so two can't undo each
+  other's permissions. A second copy, or one that can't take the lock on `Modules/.lock`, is like a
+  build with no host until it's opened again, and Settings > Modules and any module's panel in the
+  layout say why (`Modules/.lock` in `docs/behaviour/stores.md`).
 - An installed module runs whenever there's a host, with Developer mode on or off (user decision,
   2026-12-07).
 - A module loaded from a folder, a dev module, also needs Developer mode, which is a check box in
@@ -84,14 +91,14 @@ The manifest holds these keys and no others:
   Heimdall in any case, so a notification or a heading can't pass for one of Bifrost's own. Both
   checks first take out every character that draws as nothing (white space, line breaks, format
   characters such as joiners, the blank braille pattern and the Hangul fillers), so "Bifrost" with
-  one of them added is still refused, and a name, title or reason made only of them is blank. A
-  name also can't read as one of the side bar's own buttons (`BuiltInNames`, such as Overview,
-  Event log, Daily update or Settings, and New session and Resume all with their Space labels),
-  checked the same way, as a module's panel button would then have a tooltip that's exactly the
-  built-in one. Nor can one that goes on from such a name with a space and then a dash, as "Daily
-  update - Not sent yet" would read as that button's dot tooltip, while "Settings-sync" is fine. A
-  module that took one of these names before the rule came in keeps running until an update or a
-  Reload brings a new manifest, which refuses it (user decision, 2026-12-09).
+  one of them added is still refused, and a name, title or reason made only of them is blank. A name
+  also can't read as one of the side bar's own buttons (`BuiltInNames`, such as Overview, Event log,
+  Daily update or Settings), checked the same way, as a module's panel button would then have a
+  tooltip that's exactly the built-in one. Nor can one that goes on from such a name with a space
+  and then a dash, as "Daily update - Not sent yet" would read as that button's dot tooltip, while
+  "Settings-sync" is fine. The framework's build refuses the same names. A module that took one of
+  these names before the rule came in keeps running until an update or a Reload brings a new
+  manifest, which refuses it (user decision, 2026-12-09).
 - `version`: `MAJOR.MINOR.PATCH`, each part a whole number up to 999999 with no leading zero, then
   optionally a `-` and dot-separated identifiers of letters, digits and hyphens, 40 characters in
   all and no `+` build part. An identifier can't be empty, and one made only of digits can't start
@@ -107,18 +114,29 @@ No character in a name, a title or a reason can carry more than four combining m
 them hangs far enough below its line to paint over the next one, and real text doesn't stack that
 many.
 
-Three more keys are optional:
+Four more keys are optional:
 
-- `permissions`: a list of what the module asks for, each as `{"id": …, "reason": …}`, with a
-  known id (see "Permissions"), the author's reason in 1 to 200 characters on one line with no
+- `permissions`: a list of up to 32 things the module asks for, each as `{"id": …, "reason": …}`,
+  with an id (see "Permissions"), the author's reason in 1 to 200 characters on one line with no
   hidden characters, not only spaces and no quote mark (`"`, `“`, `”`, `«` or `»`), as the approval
   shows it in quotes, and each id at most once. Leaving the list out asks for nothing.
-  `llm-jobs-auto` needs `llm-jobs` in the same list. `open-links` alone can add `hosts`, a list of
-  1 to 10 host patterns, each once, that "Links" describes, and leaving it out means every link
-  asks.
+  `"optional": true` says the module works without that one, and it's the only value the key takes.
+  Such a permission gets a switch in the approval, and one this Bifrost doesn't know stops nothing
+  (see "What a module requires"). 32 is well past the 9 there are, so a module can ask for ones a
+  later Bifrost adds. `llm-jobs-auto` needs `llm-jobs` in the same list, and one that isn't
+  optional needs an `llm-jobs` that isn't either. `open-links` alone can add `hosts`, a list of 1
+  to 10 host patterns, each once, that "Links" describes, and leaving it out means every link asks.
 - `suggests`: what the module would like for its module jobs, `{"model": …, "dailyCap": …}`, with
   either key left out. The model is `opus`, `sonnet` or `haiku`, and the cap a whole number from 1
   to 500. The approval shows both on `llm-jobs`, and Settings > Modules can override them.
+- `requires`: the lowest revision of each capability the module can't do without, such as
+  `{"slack": 3}`. It's an object with 1 to 32 entries, each named like an id (2 to 40 lower-case
+  letters, digits and hyphens, starting with a letter) with a whole number from 1 to 9999, so `{}`
+  is refused rather than read as nothing, and a module that runs on every Bifrost of its framework
+  leaves the key out. 32 is well past every capability there is. A name this Bifrost doesn't know
+  isn't a mistake in the file, as a newer module can need a capability an older Bifrost has never
+  heard of. Too many entries is said before any one entry is checked, and of two bad entries the
+  first in sorted order is named, with its key shown as an unknown key's is.
 - `codeSha256`: the SHA-256 of `module.js` as 64 lower-case hex characters. When it's there,
   `module.js` has to hash to it. An install needs it, so every start can check Bifrost's copy, and a
   dev module can leave it out.
@@ -129,6 +147,14 @@ writes the path itself, the author's key keeps only ASCII letters, digits, `-`, 
 anything else shown as `?`, an empty key shows as `""`, and the whole path is cut at 60 characters.
 Of two unknown keys at one level the first in sorted order is named, and a top-level key is named
 before one inside a panel, so the answer never changes from one read to the next.
+
+A module can come from a later Bifrost than this one, so a key, an icon or a model this Bifrost
+doesn't know is only a mistake once everything else has been looked at, and so are more panels,
+permissions, hosts or `requires` entries, or a higher daily cap, than the most given above. The
+whole manifest is read first, and anything malformed in it is refused by name. If the only odd
+things are ones a later Bifrost could have added, and the module asks for something this build
+doesn't have, the module is incompatible rather than broken (see "What a module requires"), and
+otherwise the first odd thing is named as the table below says.
 
 The framework goes first, so a module built for another version hears that rather than something
 about a key it doesn't know yet. Then come the keys at every level, then the values in the order
@@ -156,10 +182,14 @@ under Load from folder… or Install from folder…, and the install dialog show
 | Bad panels | bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 lower-case letters, digits and hyphens, and a title of 1 to 40 characters. |
 | A panel icon Bifrost doesn't have | bifrost-module.json gives a panel an icon Bifrost doesn't have. |
 | No version, or a bad one | bifrost-module.json needs a version like 1.2.0. |
-| Bad permissions or a repeated one, or a reason with a quote mark | bifrost-module.json needs each permission declared, with a known id, and a reason of 1-200 characters. llm-jobs-auto needs llm-jobs too. |
-| A permission this version doesn't know | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
+| Bad permissions, a repeated one or more than 32, a reason with a quote mark, or an `optional` that isn't `true` | bifrost-module.json needs up to 32 permissions, each declared once, with a known id, a reason of 1-200 characters, and optional only ever true. llm-jobs-auto needs llm-jobs too, and can't need it when llm-jobs is optional. |
+| A permission this version doesn't know that isn't optional, in a folder you load in Developer mode | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
 | `hosts` on anything but `open-links`, or a list that isn't 1 to 10 good patterns, each once | bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names such as example.com or *.example.com. |
+| `requires` that isn't an object with at least one entry | Invalid requires in bifrost-module.json. Expected a non-empty object, e.g. {"slack": 1}. |
+| `requires` with more than 32 entries | requires supports up to 32 capabilities. |
+| A `requires` entry whose name isn't like an id | \<path\>: Invalid capability name. Use 2&ndash;40 lowercase letters, digits or hyphens, starting with a letter. |
+| A `requires` entry whose revision isn't a whole number from 1 to 9999 | \<path\> must be an integer from 1 to 9999. |
 | A code hash that isn't 64 lower-case hex | bifrost-module.json needs codeSha256 to be 64 lower-case hex characters. |
 | A key Bifrost doesn't know | bifrost-module.json has a key Bifrost doesn't know: \<path\> |
 | Newer framework | This module needs a newer version of Bifrost. |
@@ -170,6 +200,71 @@ under Load from folder… or Install from folder…, and the install dialog show
 | `module.js` doesn't hash to `codeSha256` | module.js doesn't match the codeSha256 in bifrost-module.json. |
 | Either file is a link | bifrost-module.json and module.js have to be plain files in the folder, not links. |
 | The folder or a file can't be read | Bifrost couldn't read that folder. |
+
+### What a module requires
+
+Each build of Bifrost knows which capability revisions it implements, its host inventory, and a
+module's `requires` is held to it before any of the module's code runs. The inventory gives each
+capability's revision, the calls it answers and its limits, such as how long a job's prompt can be,
+so a module reads a cap from the Bifrost it's on instead of the one its SDK was built with.
+The check is made at an install, a Load, a Reload, an update, a Go back and every start, for
+installed and dev modules alike. Whether this build has a capability is a fact about the build
+alone, separate from the permissions you've allowed and from whether Slack is connected, which every
+call still answers for itself. A permission this build doesn't know counts the same way when the
+module can't do without it, whatever `requires` says. An optional one it doesn't know stops nothing:
+the module installs and runs, there's nothing to ask you about it, and the Event log says once that
+"\<id\>: \<permission\> is optional and isn't available in this version." In Developer mode an
+unknown permission is most likely a typo, so a Load or a Reload names it instead, unless the
+module's `requires` isn't met either. A pair of files that's broken says so first, as does an
+install or update with no `codeSha256` or a release whose tag isn't its manifest's version, and only
+a good pair is held to the inventory.
+
+| When | It says | What stays |
+| --- | --- | --- |
+| Install or Load | Incompatible with this version of Bifrost. | Nothing is asked or written |
+| Update | \<new version\> is incompatible. Keeping \<installed version\>. | The installed version with its folder, record, permissions and data. The row keeps the refusal while that version is the one on offer, so the checks don't offer it again until Bifrost starts again |
+| Reload of a dev module | Incompatible with this version of Bifrost. on its row | The version that was loaded, which keeps running |
+| Go back | Previous version incompatible with Bifrost. | The version that runs |
+| A start, such as after going back to an older Bifrost | Incompatible with this version of Bifrost. in its panels and on its row, with no button | The module's record, so it runs again on a Bifrost that has what it needs. No host starts |
+
+A module that needs a capability this build doesn't have at all gets the same text as one that needs
+a later revision, as a capability's name doesn't belong in the message. None of them names a
+release or tells you to update, as a build only knows the releases before it, which never have
+more than it does. The Event log gets one line with the detail each time, every unmet requirement
+in name order as capability@revision with what this build has of it, such as "finder 1.5.0
+incompatible. Requires github@1 (unavailable), slack@3 (available: 2)." or "notes 2.0.0
+incompatible. Asks for calendar-read (unavailable)." It names 32 of each at most and then says how
+many more there are. The stores never check `requires` when they open, so a record a later Bifrost
+saved stays through a downgrade.
+
+### Going back to an older Bifrost
+
+A module a later Bifrost installed or loaded can be in a form this one can't read at all, such as
+one with a new kind of source. Bifrost keeps it exactly as it was, with its files, its storage and
+what you allowed, and never runs any of it. Its row in Settings > Modules says "This version of
+Bifrost can't use this module. It's been kept as it was." with only Remove, its panels say what an
+incompatible module's do when that much can be read, and nothing else can take its id meanwhile.
+What you answered about a permission this Bifrost doesn't know stays too, so back on the later one
+the module is just as you left it. `docs/behaviour/stores.md` has the rules.
+
+### Releases with the module host
+
+Each Bifrost release that bundles the module host gets a row in `modules/protocol/releases.json`
+once it's out, with the revision of the core and of each capability it ships, read from that
+release's `wire.lock.json` by `node modules/protocol/generate.ts --record-release <tag>`, so nobody
+types one. Releases up to v1.7.0 came before the lock, when modules only ran in Bifrost Dev builds,
+so they have no row. The framework 1 baseline is what every supported host has, which is what the
+first release with the module host really ships, so it has to match that release's row and never
+changes after it. The Release workflow won't start a release while any release that bundles the
+host has no row, or while a release after the first of them has no lock to read one from.
+
+<!-- generated:releases -->
+
+| Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Framework 1 baseline | - | 1 | 1 | 2 | 3 | 1 | 4 | 1 | 1 |
+
+<!-- /generated:releases -->
 
 ## Installing a module
 
@@ -202,7 +297,7 @@ it unless it's working.
 
 A release has to follow three rules (user decision, 2026-12-07), and the release workflow that
 `pnpm create @bifrost-modules/module` gives a new module follows them for its author
-(`docs/writing-modules.md`):
+(`modules/framework/guides/releasing.md`):
 
 - Its tag names the manifest's version, as `v1.2.0` or `1.2.0` and nothing else, so Bifrost can see
   an update from the tag alone, without downloading anything.
@@ -222,15 +317,18 @@ an update's approval shows.
 Bifrost reads GitHub through its API (`GitHubReleases`, `GitHubWeb` and `GitHubCLI`):
 
 - First over plain HTTPS to `api.github.com`, with no login, no cookie and the API version
-  `2022-11-28`, and each request has 30 s. A download may follow GitHub's redirects, up to three,
-  only over HTTPS and only to `api.github.com`, `github.com`, `objects.githubusercontent.com` and
+  `2022-11-28`. A read of GitHub's JSON has 30 s, and a download of one of the two files has 2
+  minutes, its redirects included, as a 4 MiB `module.js` would need a steady connection to arrive
+  in 30 s. A download may follow GitHub's redirects, up to three, only over HTTPS and only to
+  `api.github.com`, `github.com`, `objects.githubusercontent.com` and
   `release-assets.githubusercontent.com`. Every other read refuses a redirect.
 - A 404 on the latest release asks for the repo itself: a repo that's there means it has no
   release yet, and one that isn't is private or missing. A private or missing repo, and GitHub's
   rate limit (403 or 429), are tried again through `gh api`, but only when `gh auth status` says
   you're signed in, so with no login `gh` never runs a request. `gh` always gets `--hostname
   github.com`, so a `GH_HOST` in your environment can't send the read anywhere else, and it runs in
-  the support folder as every `gh` call of Bifrost's does.
+  the support folder as every `gh` call of Bifrost's does. Its reads get the same limits, 30 s for
+  JSON and 2 minutes for a file, and `gh auth status` gets 30 s.
 
 | Refused | Text |
 | --- | --- |
@@ -270,7 +368,9 @@ either installed on one complete version or not installed at all, and the next s
 whatever was left over.
 
 Anything Heimdall still keeps for the id, left from a Remove that didn't finish, is forgotten
-before the question, so a new install asks for everything and starts with empty storage. One
+before the question, so a new install asks for everything and starts with empty storage. The
+exception is storage when `installed.json` or `dev-modules.json` was damaged and opened empty
+(`docs/behaviour/stores.md`), as what's kept could be this very module's. One
 install, update or going back of a module runs at a time, and a second one is called off with
 nothing to say.
 
@@ -280,6 +380,7 @@ nothing to say.
 | The tag names another version than the manifest | The release tag \<tag\> doesn't match the module's version, \<version\>. |
 | An installed module has the id, or comes from the same repo, whatever its case | A module with the id \<id\> is already installed. |
 | A dev module has the id, even with Developer mode off | A module with the id \<id\> is already loaded. |
+| `dev-modules.json` can't be read, so Bifrost can't tell which ids it has, which is refused before anything's asked | Bifrost can't read its list of loaded modules, so it can't add a new one. |
 | You said Don't install, or closed Heimdall's panel | This module wasn't installed, as you didn't allow it. |
 | The files couldn't be written or didn't read back, the record didn't save, or `installed.json` is one Bifrost never saves over, such as a later version's, which is refused before anything's asked | Bifrost couldn't save this module's files. |
 
@@ -347,7 +448,8 @@ plain text in a small box that scrolls and clips, so a markdown link shows as it
 "This release has no notes." for none, as a folder install always has. Under the notes it says "It
 asks for nothing new.", or "\<name\> now asks for more. The new permissions are marked." with the
 new ones first, marked New, and the list of what a module can never do. The buttons are Not now and
-Update.
+Update. A release can rename the module, so the heading names it as you installed it, and one that
+does says "This version renames it to \<new name\>." above the intro.
 
 After Update the tag has to point where it did before the question, so a tag moved in the meantime
 puts nothing in. Then the new version's folder is written and the record saves it as current, with
@@ -408,11 +510,12 @@ folders, so they come back when you turn it on again (user decision, 2026-11-30)
 run on and keep their panels (user decision, 2026-12-07).
 
 Turning it off also answers every Load waiting in Heimdall's panel No, along with a dev module's
-Reload or switched-on permission, and takes a dev module's Discuss request off it, while an
-install's or an update's approval stays. A dev module's permission you switch back on in Settings
-while it's off asks nothing. A Load or a Reload that was still reading its folder puts no approval
-up afterwards. You didn't deny anything, so a Reload whose approval it answers or holds back keeps
-the module as it was without saying its permissions were denied.
+Reload or switched-on permission, takes what its start asked off it to be asked again another time,
+and takes a dev module's Discuss request off it, while an install's or an update's approval stays. A
+dev module's permission you switch back on in Settings while it's off asks nothing. A Load or a
+Reload that was still reading its folder puts no approval up afterwards. You didn't deny anything,
+so a Reload whose approval it answers or holds back keeps the module as it was without saying its
+permissions were denied.
 
 The settings open in the background as Bifrost starts, so a dev module's panel in a saved layout can
 exist before Bifrost knows whether Developer mode is on. Until it does, the panel shows nothing at
@@ -429,6 +532,27 @@ counts Developer mode as off.
 records the SHA-256 of the code it read, and every later start checks the file against it. The
 manifest doesn't need `codeSha256` for a Load, but when it gives one, `module.js` has to match it.
 
+A folder the module SDK built also holds `bifrost-publication.json`, the publication record, which
+gives the SHA-256 of `module.js`, `bifrost-module.json` and `sample-data.json` (or says there's no
+sample data). The SDK writes it last, and while it's writing a build it keeps a marker,
+`.bifrost-publishing`, in the folder, so Bifrost reads every folder in one of four ways, each read
+going through one open folder (`DevFolder.read`):
+
+- A record that matches all three files is a whole build, and Bifrost checks, shows for approval
+  and runs exactly the bytes it read.
+- No record and no marker is a module an older SDK built, or one made by hand, read as Bifrost
+  always has.
+- The marker, or a record that doesn't match the files, is a build that's still being written.
+- A record that's cut short, isn't JSON, hasn't the record's shape, is over 16 KiB or 8 levels deep,
+  or has a `format` other than 1 is one Bifrost can't use, and it never falls back to reading the
+  folder as an older SDK's. A later SDK can add a key or another file to a record of format 1, which
+  Bifrost ignores, holding the three files it knows to their hashes as ever.
+
+A Load of a folder that's still being written is refused with "Bifrost couldn't read that folder."
+One with a record it can't use is refused with "This build needs a newer Bifrost." when the record's
+`format` is a later one, and "Bifrost can't read this build's record. Build the module again." when
+it's anything else.
+
 A folder Bifrost won't load leaves the list as it was, and Settings shows the reason under the
 button: one of the refusals in "The manifest", or one of these.
 
@@ -437,6 +561,8 @@ button: one of the refusals in "The manifest", or one of these.
 | Another listed module has the id, or an installed one does | A module with the id \<id\> is already loaded. |
 | You answered Don't allow when Load asked | This module didn't load, as its permissions were denied. |
 | The folder has gone | Bifrost couldn't find this module's folder. |
+| `installed.json` can't be saved, such as a later version's, so Bifrost can't tell which ids are installed | Bifrost can't read its list of installed modules, so it can't load a new one. |
+| `dev-modules.json` can't be read, so Bifrost can't tell which ids it has | Bifrost can't read its list of loaded modules, so it can't add a new one. |
 
 A module that asks for no permissions starts at once. One that asks for at least one shows the
 approval in Heimdall's panel first (see "Permissions and the approval"), and the module only joins
@@ -448,17 +574,29 @@ in the support folder (`docs/behaviour/stores.md`).
 ## Reload and Remove
 
 Reload reads a dev module's folder again and records the new code's hash, and if a panel of the
-module is open, the module starts afresh with what's there now. When the new manifest asks for
-permissions you haven't answered yet, the approval shows first with the new ones marked, and
-"Don't allow" there keeps the module as it was and says "This version asked for permissions you
-denied, so the module wasn't reloaded." A manifest that now suggests a higher daily cap or another
-model for its jobs asks for `llm-jobs` again in the same way, and the module's jobs keep the cap
-and model you allowed until you allow the new ones. A Reload that Bifrost refuses keeps the module
-as it was: one that's running carries on and Settings shows the problem on its row, and one that
-isn't shows the problem in its panels as well. A folder that now holds a module with another id
-puts that module in the old one's place in the list, and the old module's panels close, and so does
-a panel whose id the new manifest no longer names. An installed module has no Reload on its row,
-and the Reload of a notice in its panels starts it again from its installed files.
+module is open, the module starts afresh with what's there now. A folder that isn't a whole build is
+refused as a Load of it is (see "Loading a module from a folder") and the module carries on as it
+was. While the last build is still running, the row's text for a later `format` is "This build needs
+a newer Bifrost, so the last one is still running."
+
+Bifrost keeps the bytes of the build each dev module last loaded or reloaded, bound to that module's
+manifest and the approval you gave it, and a start runs them while the folder holds a build that's
+still being written, a newer build it hasn't reloaded yet, or one it can't use or refuses, whose
+refusal stays on the row, so opening a panel part way through a build runs the last one that worked.
+A folder an older SDK built is read at every start as it always was, so a rebuild there that hasn't
+been reloaded shows "This module's code has changed since it was loaded." The kept build goes with
+Remove and when Developer mode goes off, and after a relaunch, with nothing kept, a start takes only
+a whole build of the module's own code or an older SDK's folder. When the new manifest asks for
+permissions you haven't answered yet, the approval shows first with the new ones marked, and "Don't
+allow" there keeps the module as it was and says "This version asked for permissions you denied, so
+the module wasn't reloaded." A manifest that now suggests a higher daily cap or another model for
+its jobs asks for `llm-jobs` again in the same way, and the module's jobs keep the cap and model you
+allowed until you allow the new ones. A Reload that Bifrost refuses keeps the module as it was: one
+that's running carries on and Settings shows the problem on its row, and one that isn't shows the
+problem in its panels as well. A folder that now holds a module with another id puts that module in
+the old one's place in the list, and the old module's panels close, and so does a panel whose id the
+new manifest no longer names. An installed module has no Reload on its row, and the Reload of a
+notice in its panels starts it again from its installed files.
 
 Remove takes the module off the list, stops it and closes its panels, and Bifrost forgets
 everything it kept for the module: its jobs end, what you allowed and its job settings go, its
@@ -471,14 +609,34 @@ the last save of both lists, along with Bifrost's other stores.
 
 ## Reloading as you build
 
-While Developer mode is on, Bifrost watches each dev module's folder with FSEvents for a change to
-`bifrost-module.json` or `module.js`, and to `sample-data.json` while the module uses sample data.
-300 ms after the last change it reloads the module exactly as Reload does, approvals included, and
-the Event log says "\<id\>: Reloaded after its files changed." A burst of writes from one build
+While Developer mode is on, Bifrost watches each dev module's folder for a change to
+`bifrost-module.json`, `module.js` or `bifrost-publication.json`, and to `sample-data.json` while
+the module uses sample data. kqueue watches the folder, each of those files and the folder's
+parent, so a build's renames, a write in place and the folder being removed and made again all show
+straight away. FSEvents watches the same folders too, but only as a hint, as on a busy Mac it has
+run minutes late or lost events altogether. While at least one dev module is loaded, one timer
+looks at every dev module's folder once a second, so a change neither of them reports is still
+found within about a second, and nothing polls while Developer mode is off or no dev module is
+loaded. Every look compares the files' details (inode, size and times) with the last look's, so a
+change is reported once however many of these tell of it. Each watched folder holds six
+descriptors for kqueue (its parent, itself and its four files) and one for each folder above it,
+which FSEvents keeps open to notice the path itself changing. That's well within launchd's soft
+limit of 256 open files, which Bifrost doesn't raise, for a handful of dev modules.
+
+300 ms after the last change Bifrost reloads the module exactly as Reload does, approvals included,
+and the Event log says "\<id\>: Reloaded after its files changed." A burst of writes from one build
 reloads once, and a change that lands while a reload runs brings one more reload after it, so the
-module always ends up on the newest files. Only those names directly in the folder count, so other
-files and subfolders change nothing. The watch follows the list, so a Load, a Remove or Developer
-mode going off changes what's watched, and an installed module is never watched.
+module always ends up on the newest files. A build that changes nothing the module uses, the same
+code and manifest and, while it uses sample data, the same sample data, only has its hashes
+recorded, and nothing restarts. A folder that's part way through a build isn't reloaded and shows
+nothing on the row, as the record's rename at the end of the build brings the reload. One with a
+record Bifrost can't use isn't reloaded either, but no later rename is coming, so its row says why
+until the folder holds a whole build again. Bifrost's own log (Console, or `log stream` with the
+category `modules`) says each time a dev module's folder starts reading that way and when it's whole
+again, so a build that never finishes can be found while the Event log stays quiet. Only those names
+directly in the folder count, so other files and subfolders change nothing. The watch follows the
+list, so a Load, a Remove or Developer mode going off changes what's watched, and an installed
+module is never watched.
 
 ## Use sample data
 
@@ -488,9 +646,11 @@ author can see the module with data of their choosing. The switch is saved with 
 `dev-modules.json` and survives a Reload, and switching it either way asks nothing and starts an
 open module afresh. While it's on:
 
-- The calls that read your data answer from `sample-data.json` in the module's folder, which is read
-  again at every start: `sessions.list`, `usage.get`, `serviceStatus.get` and `llm.job`, which gets
-  the file's text or JSON answer. A call the file has no answer for gets `no-sample-data`.
+- The calls that read your data answer from `sample-data.json` in the module's folder:
+  `sessions.list`, `usage.get`, `serviceStatus.get` and `llm.job`, which gets the file's text or
+  JSON answer. A call the file has no answer for gets `no-sample-data`. A whole build's sample data
+  is the one its record names, read with the code, so a run never mixes two builds, and an older
+  SDK's folder has its file read again at every start.
 - Storage starts from the file's `storage` and lives in memory for that run, with the real caps, so
   nothing reaches the disk.
 - `notify` and `discuss.request` only write to the Event log, "Sample data: a notification,
@@ -512,19 +672,24 @@ The file looks like this, with every key optional apart from `version`:
            "llm.job": {"text": "A sample answer.", "json": {"items": [1, 2]}}}}
 ```
 
-Each answer has exactly the keys the real call gives (see "Calls"), storage keys are ones
-`storage.set` takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16
-deep and can't be a link. The framework's `bifrost-module build` checks the file the same way and
-copies it into the folder it builds. The demo module's `demo-sample-data.json` in
-`modules/host-check` has an answer for every call, and its build puts it in `dist-demo` as
-`sample-data.json`. A file Bifrost won't use stops the module with "This module's sample data
-couldn't be read, so it didn't start." and Reload, and the row says why:
+Each answer needs every key the real call gives (see "Calls"), storage keys are ones `storage.set`
+takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16 deep and
+can't be a link. A call this version doesn't know, or a field it doesn't know in an answer, is most
+likely from a later Bifrost, so it's left out and the module runs on the rest. Each start then
+writes one line to the Event log, such as "notes: sample-data.json has answers this version doesn't
+use: calendar.upcoming, pins in sessions.list.", which names the first eight and says "and 2 more"
+for the rest. Only a key it doesn't know at the top of the file stops the module. The framework's
+`bifrost-module build` is the one that catches a typo, as it refuses any call or field its SDK
+doesn't know, and it copies the file into the folder it builds. The demo module's
+`demo-sample-data.json` in `modules/host-check` has an answer for every call, and its build puts it
+in `dist-demo` as `sample-data.json`. A file Bifrost won't use stops the module with "This module's
+sample data couldn't be read, so it didn't start." and Reload, and the row says why:
 
 | Refused | Text |
 | --- | --- |
 | No file, a link or not a plain file | This module's folder has no sample-data.json. |
 | Not JSON, too deep or too big | sample-data.json isn't valid JSON. |
-| A key Bifrost doesn't know | sample-data.json has a key Bifrost doesn't know: \<key\> |
+| A key Bifrost doesn't know at the top of the file | sample-data.json has a key Bifrost doesn't know: \<key\> |
 | A version other than 1, or an answer or storage of the wrong shape | sample-data.json has an answer that isn't the shape the real call gives: \<key\> |
 
 ## A module's panels
@@ -559,10 +724,25 @@ Fixed layout a module's panel opens as a tab in the middle.
 - Each start of a dev module reads `module.js` again and only runs it when it still matches the
   hash Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
   module's start checks both files against its record ("An installed module's files"). The host
-  gets the code once, with your locale and time zone, as it has neither of its own.
-- A new host has 5 s to say hello, and its hello carries the result of its sandbox self-test. If
-  any descriptor besides its three pipes was open, or a file read, a network connection or a process
-  start got through, the module never runs.
+  gets the code once, with your locale and time zone, as it has neither of its own, and with the
+  host inventory, what this build implements and the limits it holds modules to. Your locale and
+  time zone become the defaults for the module's dates, numbers and sorting: the host gives your
+  locale to each built-in that takes one when the module leaves it out or gives an empty list, and
+  one the module passes goes on as it is. A locale JavaScriptCore can't use leaves its own default,
+  US English, and never stops a module starting. The module finds all three on a frozen
+  `__bifrostEnvironment` before its first line runs, the inventory frozen all the way down, so its
+  own SDK knows which calls to hand out. The inventory is the same for every module and every run,
+  sample mode included, and says nothing about you: Heimdall still checks every call itself.
+- A new host has 5 s to say hello, with protocol 3, the one whose code line carries the
+  inventory, so a host built before it never runs a module that would miss it. Its hello carries
+  the result of its sandbox self-test's six probes. If any descriptor besides its three pipes was
+  open, or a read of `/etc/passwd`, a TCP connect, a process start, a new file in `/private/tmp`
+  or a lookup of a Mach service (`com.apple.cfprefsd.daemon`) got through, the module never runs.
+  Only the sandbox's own refusal counts, so a probe that fails some other way, such as a file
+  that's missing or a service the Mac doesn't know, counts against the host too, and a hello
+  without all six fails as well. Anyone may make a file in `/private/tmp`, so for the new file only
+  the sandbox's EPERM counts, and any other failure, EACCES from the folder's own modes among them,
+  shows as `write=error` in the log.
 - The panel's host never takes the keyboard focus itself, and a block that does, such as a text
   field, sits in Bifrost's control zone like any other panel's field (`docs/behaviour/keys.md`).
 
@@ -586,7 +766,7 @@ A module hears four signals on protocol 2's signal line, each as `{"name": …, 
   whose messages have changed or whose pending read has ended, and with `"chosen": true` or
   `"connection": true` when what it can read has changed (see "The update signal").
 
-### Events and text fields
+### Buttons, events and text fields
 
 A click or a choice goes back to the module as an event for the handler the module gave the block:
 a Button's `onPress` with no value, a Segmented or Select's `onChange` with the option's value, a
@@ -594,6 +774,12 @@ TextField's `onChange` with its text and `onSubmit` with its text on Return. Eve
 they happened, and only while the module runs with no notice. One that can't go, because 64 lines
 are already waiting for the host or the line would be over the host's cap, is dropped rather than
 end the host.
+
+A Button shows the words inside it and its icon, and its `label` only names it for accessibility.
+One with no words inside and no icon this version can draw would be blank, so it shows its `label`
+instead. Text that draws as nothing, such as a space or a zero-width joiner, counts as no words, as
+it does in a module's name, and an icon name this version doesn't know counts as no icon. One with
+no label either stays blank.
 
 A text field owns its text while it has the focus, so a slow round trip through the module can't
 lose a key press or put two in the wrong order (`FieldValueRule`).
@@ -621,8 +807,10 @@ there.
 
 | Notice | When | Button |
 | --- | --- | --- |
-| This module was paused because it sent more changes than Bifrost allows. | Heimdall refused a batch of changes, so it stopped the host | Resume |
+| This module was paused because it sent more changes than Bifrost allows. | Heimdall refused a batch of changes for any reason but something it doesn't know, so it stopped the host | Resume |
 | This module was stopped because it kept sending more changes than Bifrost allows. Close its panel and open it again to restart it. | A second pause within 2 minutes of a Resume | None |
+| This module was paused because it uses something this version of Bifrost doesn't have. | The batch had a block, a prop, or a choice or an icon Heimdall doesn't know, as a module made for a later Bifrost could send | Resume |
+| This module was stopped because it kept using something this version of Bifrost doesn't have. Close its panel and open it again to restart it. | The same again within 2 minutes of a Resume | None |
 | This module stopped unexpectedly. | The host crashed, ended by itself or broke the protocol | Reload |
 | This module was stopped because it used too much memory. | The host's footprint went over 256 MB | Reload |
 | This module stopped responding, so Bifrost stopped it. | Five pings in a row got no answer | Reload |
@@ -632,6 +820,7 @@ there.
 | This module couldn't start. | The folder couldn't be read, the host didn't start or gave no hello in time, its hello was wrong, its JavaScript engine didn't start, or the code was too big to send | Reload |
 | Bifrost couldn't start this module safely, so it didn't run it. | The host's sandbox didn't turn on, or its self-test found a way out | Reload |
 | This module isn't installed or loaded. Add it again from Settings > Modules. | A panel restored from a saved layout whose module is on neither list, or a dev module's panel with Developer mode off | None |
+| The reason in Settings > Modules, such as "Modules were running in another copy of Bifrost when this one opened. Quit that one if it's still open, then open this one again to use them here." | A panel in a saved layout, in a copy of Bifrost that runs no modules ("Where a module can run", above) | None |
 | Bifrost couldn't find this module's folder. | A start or a Reload found a dev module's folder gone | Reload |
 
 A pause always means a fresh host, because a module whose batch was refused no longer agrees with
@@ -661,12 +850,13 @@ for whoever wrote the module:
 | The host stopped answering | Stopped because the module was not responding. |
 | A module job failed | A module job failed: \<detail\>. |
 
-A refusal's code names what was wrong and where, such as `unknown-block Foo` or `bad-prop onClick on
-12`, with any name from the module cleaned of hidden characters and cut short, to about 64
-characters. Two codes come from limits on the whole screen rather than one change: `too-much-text`
-when the strings in the module's tree add up to more than 400,000 units, and `screen-backlog` when a
-second backlog overflow comes within 5 seconds of the first. A crash, a memory kill and a hang have
-no code to add, so they show only their notice, and a crash's stderr goes to the log as above.
+A refusal's code names what was wrong and where, such as `unknown-block Foo`, `unknown-prop onClick
+on 12` or `bad-prop gap on 12`, with any name from the module cleaned of hidden characters and cut
+short, to about 64 characters. Two codes come from limits on the whole screen rather than one
+change: `too-much-text` when the strings in the module's tree add up to more than 400,000 units, and
+`screen-backlog` when a second backlog overflow comes within 5 seconds of the first. A crash, a
+memory kill and a hang have no code to add, so they show only their notice, and a crash's stderr
+goes to the log as above.
 
 Installs and updates write their own lines, with the module's id in front like the rest: "Installed
 \<version\> from \<source\>.", "Updated from \<old\> to \<new\>." and "Went back to \<version\>." A
@@ -703,21 +893,32 @@ Standard when it asks for nothing.
 A grant only counts while the manifest asks for it, you allowed it and you haven't turned it off,
 and `llm-jobs-auto` also needs `llm-jobs`. Allow gives everything the manifest asks for apart from
 what you turned off, and a permission you turned off stays off through Reloads and updates. A grant
-the manifest drops goes, so a later version that wants it back asks again. The hosts you allowed
-with `open-links` are kept with the grant, so a manifest that later names a host you haven't allowed
-asks for `open-links` again, as a raised job cap asks for `llm-jobs` again, and a host the manifest
-drops stops counting.
+the manifest drops goes, so a later version that wants it back asks again, and the parts of Bifrost
+that served it hear so the same as when you turn it off. A permission the module works without has
+an "Optional" badge in the approval and in Settings, and is allowed, turned off and refused like any
+other. The hosts you allowed with `open-links` are kept with the grant, so a manifest that later
+names a host you haven't allowed asks for `open-links` again, as a raised job cap asks for
+`llm-jobs` again, and a host the manifest drops stops counting.
+
+Each optional permission also has a switch in the approval, a check box beside its title that says
+On or Off (user decision, 2026-12-21). It starts on, or off when you'd turned the permission off
+before. Allow gives what's on and remembers what's off as turned off, just as the switch in Settings
+would, so it isn't asked about again and you can turn it on there. `llm-jobs-auto` goes off with
+`llm-jobs`, as it does nothing without it. A permission that isn't optional has no switch, as the
+module can't do without it, and neither has the approval that a switch in Settings brings up.
+Turning off one the module already had, in an update's approval say, takes it away as Settings does.
 
 The approval is the first thing in Heimdall's panel, which opens by itself (`HeimdallPanels` and
-`ApprovalView`). For a Load it reads "Allow \<name\>?" with the module's id and source under it,
-the tier badge, the permissions it asks for each with the author's reason in quotes, and under
+`ApprovalView`). For a Load it reads "Allow \<name\>?" with the module's id and source under it, the
+tier badge, the permissions it asks for each with the author's reason in quotes, and under
 `llm-jobs` the cap and model its jobs would run with, such as "Up to 20 jobs a day, with Haiku."
-(with the standard cap and "the default model" for what the manifest leaves out), then
-the list headed "What a module can never do": access secrets, use the network or read files on this
-Mac, start, read, type into or change a session, change Bifrost's settings, skills, hooks or repo
-trust, and give itself additional permissions. The buttons are Allow and Don't allow. An install
-and an update have their own heading and buttons ("Installing a module" and "Updates"). The intro
-line depends on why it shows:
+(with the standard cap and "the default model" for what the manifest leaves out), then the list
+headed "What a module can never do": access secrets, access the network or local files directly,
+start, read, type into or change a session, change Bifrost's settings, skills, hooks or repo trust,
+and give itself additional permissions. "Directly" is there because Bifrost can read Slack or open a
+link for a module you've allowed that, and the module's own code still can't. The buttons are Allow
+and Don't allow. An install and an update have their own heading and buttons ("Installing a module"
+and "Updates"), and a start's buttons are Not now and Allow. The intro line depends on why it shows:
 
 | When | Intro | Marked "New" |
 | --- | --- | --- |
@@ -726,22 +927,69 @@ line depends on why it shows:
 | Reload, or going back, that asks for more | \<name\> now asks for more. The new permissions are marked. | The new ones, listed first |
 | Update | You're on \<current\>. Here's what the release says is new: (then the notes, and "It asks for nothing new." or the line above) | The new ones, listed first |
 | You turn a permission back on in Settings | You turned the marked permission back on in Settings, so it needs your Allow again. | That permission |
+| A start, when Bifrost now knows a permission it asked for | This version of Bifrost can give \<name\> something it asked for before. It runs without these until you allow them, and Not now leaves them off. You can change any of them later in Settings > Modules. With one permission it ends "It runs without it until you allow it, and Not now leaves it off. You can change it later in Settings > Modules." | Nothing, as the list is only what's unanswered |
+| A start with no answer on record that Bifrost can trust, whether you allowed or turned off anything | Bifrost has no saved answer for what \<name\> may do. (then as above from "It runs without") | Nothing, for the same reason |
 
 Two permissions get a line of Bifrost's own under the author's reason (user decisions, 2026-12-09
 and 2026-12-10). Under `slack-read`, when an Allow would give it to a module with no channels chosen
-yet, the line says what comes after: "You'll choose the channels next." while Slack's connected, or
-"Connect Slack in Settings > Modules, then choose the channels." Under `open-links` it says which
-links open straight away, such as "Links to example.com and *.example.org open straight away, and
-any other link asks you first.", then a line for each wildcard, such as "*.example.org includes any
-subdomain of example.org.", then "Links that look like they hold a token or key won't open, but
-the check can miss some, so only allow sites you trust.", or only "Every link asks you first." when
-the manifest names no host. An Allow that gives `slack-read` to a module with no channels chosen
-puts the channel picker up straight after it (see "The channel picker").
+yet in the connected workspace, or in any while Slack isn't connected, the line says what comes
+after: "You'll choose the channels next." while Slack's connected, or "Connect Slack in Settings >
+Modules, then choose the channels." Under `open-links` it says which links open straight away, such
+as "Links to example.com and *.example.org open straight away, and any other link asks you first.",
+then a line for each wildcard, such as "*.example.org includes any subdomain of example.org.", then
+"Links that look like they hold a token or key won't open, but the check can miss some, so only
+allow sites you trust.", or only "Every link asks you first." when the manifest names no host. An
+Allow that gives `slack-read` to such a module puts the channel picker up straight after it (see
+"The channel picker").
 
-One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every
-one of them No and cancels a Discuss request. Turning a permission off in Settings > Modules works
-at once, and turning it back on shows an approval, so the switch only reads On once you've allowed
-it.
+One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every one
+of them No, apart from what a start asked and you never saw, and cancels a Discuss request. Turning
+a permission off in Settings > Modules works at once, and turning it back on shows an approval, so
+the switch only reads On once you've allowed it. Turning `llm-jobs` back on gives the cap and model
+that approval shows, so a higher cap or another model you'd picked before goes, as it does with any
+Allow that gives `llm-jobs` afresh, and a lower cap stays.
+
+Bifrost deletes the module's stamp before it saves anything you take away (`module-grants` in
+`docs/behaviour/stores.md`), and with the stamp gone the module has nothing allowed after a restart,
+so a full disk that refuses the save doesn't bring the permission back. The row then says "Off.
+Bifrost couldn't save this yet and is trying again.", and if Bifrost quits before it can save, the
+module's next start asks you for its other permissions again. If not even the stamp could be
+deleted, or the disk couldn't be made to keep that it was, it says "Off for now, but Bifrost
+couldn't save it, so it may be on again after a restart. Bifrost is still trying." A Slack channel
+you untick, a daily cap you lower or a model you change says the same of the change, as `slack-read`
+or `llm-jobs` itself can still be on. The Event log says when it couldn't be saved, and again once
+it has been. When nothing can be saved for as long as Bifrost runs, as it couldn't read
+`heimdall.json`, the row says "Bifrost can't save this change. It applies until Bifrost quits, and
+then the module asks again." and the Event log says the same. If the stamp couldn't be deleted then
+either, both leave out that Bifrost is still trying.
+
+### What a module's start asks
+
+A module can want something you've never answered without a Load, an install or an update to ask you
+about it. You might have updated Bifrost, which now knows an optional permission it didn't when you
+installed the module, or Bifrost might hold no answer it can trust. It keeps a stamp for each module
+beside `heimdall.json` that says its answers are the last ones you gave (`module-grants` in
+`docs/behaviour/stores.md`), and a module with no stamp has nothing allowed and none of the channels
+or hosts you'd picked. That's every module the first time you open a Bifrost that keeps stamps after
+one that didn't.
+
+So when a module starts, Bifrost asks once for whatever you've neither allowed nor turned off. The
+module doesn't wait for you. It runs straight away, and its calls for those permissions are refused
+with `not-allowed` until you answer. The approval lists only what's unanswered, never what you
+turned off, and its buttons are Not now and Allow:
+
+- Allow gives what's on and starts the module afresh, so it finds out.
+- Not now, or closing the panel while the question shows, turns them all off. You aren't asked
+  again, and Settings > Modules turns any of them on.
+- Closing the panel while the question waits behind another, quitting, Remove, or a Reload, an
+  update or a Go back that asks for itself takes it away unanswered, so a later start asks again if
+  there's still something to ask.
+- An Allow in one of those answers for the start too, even when the start asked while it was already
+  up, so nothing's left asking for what you've just allowed.
+
+A higher job cap or a new link host isn't asked about at a start, as only a new version of the
+module brings one and that asks for itself. A module on sample data isn't asked about until it uses
+real data.
 
 ## Calls
 
@@ -753,6 +1001,8 @@ failure (`HeimdallRouter`): the call cap, that the module is still on, that Bifr
 that you allowed its permission, the args and their caps, that you chose the Slack channel the call
 reads, and the set or notification cap. The host checks the line size and how many calls wait
 before any of that.
+
+<!-- generated:calls -->
 
 | Call | Needs | Args (only these keys) | Answer |
 | --- | --- | --- | --- |
@@ -769,6 +1019,8 @@ before any of that.
 | `slack.thread` | `slack-read`, the channel chosen | `channel`, `ts` | `{messages, fetchedAt, pending}`, the parent then its replies |
 | `slack.user` | `slack-read` | `id` | `{id, name}`, or `null` |
 
+<!-- /generated:calls -->
+
 - The session list has at most 200 rows, newest activity first, and never a session Discuss
   started. `state` is `working`, `needs-you`, `error`, `idle` or `parked`, and `branch` can be
   `null`. The folder, the name and the branch go through the same cleaning as any text.
@@ -781,9 +1033,24 @@ before any of that.
 - A notification shows as "\<module name\>: \<title\>", and a click on it opens the module's
   first panel. With Notifications off in Settings nothing shows, but the call still answers `null`.
 - The Slack calls are in "Slack" below. Every id in their args has to be in Slack's own form, or
-  the call is `bad-input`: a channel is `C` and 8 to 12 of `A-Z0-9`, a user `U` or `W` and 8 to 12,
-  and a `ts` 10 digits, a dot and 6 digits. So a direct message's id never gets as far as the
-  reader. `limit` is a whole number from 1 to 50, and 30 when it's left out.
+  the call is `bad-input`: a channel is a capital letter and 8 to 30 of `A-Z0-9`, a user `U` or `W`
+  and 8 to 30, and a `ts` 10 digits, a dot and 6 digits. A direct or a group message's id has that
+  form too, but nobody can choose one, so it's `channel-not-chosen` like any channel you didn't
+  tick, and never gets as far as the reader. `limit` is a whole number from 1 to 50, and 30 when
+  it's left out.
+- An optional arg can be left out, but `null` doesn't count as leaving it out, so a notification's
+  `body`, a job's `input` or `json`, a Discuss request's `cards` or Slack's `limit` sent as `null`
+  is `bad-input`. Only `storage.set` takes `null`, as its `value`, to remove the key.
+- One run's storage calls are handled one at a time, in the order the module made them. So the last
+  of several quick saves is the one that stays, and a `storage.get` sees every set and remove the
+  module made before it, whether or not it waited for them. A module can only count on that for
+  storage. Every other call runs beside the rest, so a slow job or Slack read never holds up a save,
+  a save never holds up a notification, and two of them sent together can be handled in either
+  order, such as two notifications, two jobs or two Discuss requests. A module that needs one to
+  come after another waits for the first one's answer. Only the handling waits its turn, so a module
+  that's slow to read its answers still has every save it's sent stored, and the answers go out
+  behind them in the same order. When the module stops, the storage calls still waiting their turn
+  are dropped with every other call that hasn't been handled yet.
 - The answer to every call but `storage.get` goes through the secret filter on the way out, so a
   token in a session name, a job's answer or anywhere else reaches the module as `***`. Every text
   and key in it is cleaned of hidden characters first, all but tab and LF, so a module that shows
@@ -796,6 +1063,8 @@ before any of that.
 
 A call Heimdall turns down gets one of these codes (`CallRefusal`), which an author can rely on:
 
+<!-- generated:refusals -->
+
 | Code | Message |
 | --- | --- |
 | `module-off` | This module has been turned off or removed. |
@@ -806,31 +1075,121 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `storage-full` | This module's storage can't go over 1 MB. |
 | `call-failed` | Bifrost couldn't finish this call, so try again later. |
 | `job-cap-reached` | This module has used all its module jobs for today. |
+| `bifrost-job-cap-reached` | Daily module job cap reached. (since jobs 2) |
 | `job-cancelled` | This module job was cancelled before it finished. |
 | `job-timed-out` | This module job took longer than 2 minutes, so Bifrost stopped it. |
 | `job-failed` | This module job didn't give an answer. |
 | `job-not-json` | This module job's answer wasn't one JSON value. |
 | `discuss-open` | Bifrost is already showing a request, so wait until it's closed. |
 | `discuss-too-soon` | Wait a moment before you ask again. |
+| `not-available-yet` | If Bifrost lacks the call, the hook reports this error without sending a request. |
 | `no-sample-data` | sample-data.json has no answer for this call. |
 | `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings > Modules. |
 | `channel-not-chosen` | The user hasn't chosen this channel for this module. |
-| `not-available-yet` | Only a build with no call services gives this one, which no build with a host does. |
+| `channel-not-readable` | This channel is no longer accessible. (since slack 4) |
 
-Slack's own failures reach the module as `call-failed`, with the method and Slack's error code in
-the Event log only. The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and
-`bad-answer`, stay as they were, and Heimdall never hears of them.
+<!-- /generated:refusals -->
+
+Slack's own failures reach the module as `call-failed`, apart from a channel that's gone or isn't
+public, with the method and Slack's error code in the Event log only. The host's own refusals,
+`too-many-calls`, `call-too-large`, `bad-call` and `bad-answer`, stay as they were, and Heimdall
+never hears of them.
+
+### Specs and services
+
+Each capability a module can call, its own storage, notifications, Bifrost's data, module jobs,
+Discuss, Slack and links, is described once, in a JSON spec of its own in
+`modules/protocol/capabilities`, and `modules/protocol/core.json` holds what the router owns: the
+order of the capabilities, the order of the refusal codes, the core's own codes and the call cap. A
+spec gives each call its wire name, the permission it needs, its args and their caps, its answer,
+how sample data answers it and examples of what it gives, along with the capability's limits and
+refusal codes. The generator, `node modules/protocol/generate.ts`, writes Heimdall's parse of each
+call, its answer types and the protocol its service implements into `Heimdall/Model/Capabilities`,
+the framework's call functions, its types, the SDK's catalogue of every call by its path on
+`bifrost` and the harness's checks into `modules/framework/src/client/generated` and
+`src/testing/generated`, and this doc's Calls, refusal and call caps tables, between their markers,
+which is why they only change with a spec. So Heimdall and an author's tests read a call's args by
+the same rules, though Bifrost never reads a spec while it runs and Swift's check is still the only
+one that counts. `modules/protocol/README.md` covers the format, the commands and what a new call
+takes.
+
+The specs also make sure a module that's already installed keeps working.
+`modules/protocol/wire.lock.json` keeps, for `core.json` and each capability, a revision, a
+fingerprint of everything about it a module could notice, down to the core's refusal codes and the
+cap on every call, and the revision that brought each call, arg, code and the like, which is where
+this doc's "since" notes come from. Nobody types a revision: the generator works each one out
+against the lock as the base commit has it, so anything a module could notice that changed goes up
+by one from the base however many edits made it, and a change can't rewrite the lock to suit itself.
+Once a release has shipped something, it refuses a change to it that would break a module whatever
+else changes, such as a call, an arg, a code or a cap that goes, a cap that allows less, read the
+way it means it, so a lower value, a narrower range, a shorter time allowed or a longer wait, a rate
+that lets a call be made less often, any change to a permission's target but a higher limit, as
+saved grants would need a migration, or a new value in an enum an answer gives, unless the spec says
+the enum is open. The protocol README lists every rule. What the releases shipped is in
+`modules/protocol/released/`, a file for each revision of the core and of each capability, and the
+same change to something no release has shipped only comes up for review, marked as unreleased. A
+cap whose spec marks it `reviewOnly`, as a default the user can change or something about how
+Bifrost works, such as when storage writes to disk, only gets a review, like any other change of
+policy, such as a permission's tier. Wording such as a refusal's message stays out of it, and so
+does the order of anything a module reads by name or as a set, such as an enum's values.
+`scripts/check.sh` runs it with `--check`, which also fails when a generated file is stale, and CI
+hands it the PR's base commit, or the commit before the push. Every example in a spec runs through
+Heimdall's router as a sample run (`CapabilityExamplesTests`) and through the framework's harness
+(`capability-examples.test.ts`), so both give the same answer, or the same refusal, for the same
+call. Those two agree because the same generator made both sides,
+so two modules built with older SDKs are kept compiled in HeimdallTests' `Fixtures/OldClients` as
+well: a development client built from the v1.7.0 source, and the unreleased Slack and links client
+from eb0222a9. `scripts/module-host-check/old-clients.sh`, which `scripts/check.sh` runs, starts
+each one in the real module host with the router answering over the samples and checks what the
+old client saw, so a change that breaks a module built with an older SDK fails there even when the
+specs and the generated code still agree. Each fixture's README says which commit it came from, how
+it was built and the digest a test holds it to. The first release with the module host adds a third,
+built with the packages it published, and `kept-releases.test.ts` fails until it's there
+([release.md](../release.md#keep-a-module-from-the-first-release) has the steps). The same script
+runs `Fixtures/SameBundle` too, a module built from today's client against a test baseline of
+v1.7.0's surface, so Slack sits above it. That one bundle runs on a Bifrost without Slack, where it
+falls back without a Slack call, on one with Slack, where its read reaches the sample service, and
+on one where `slack-read` isn't allowed, where the read comes back `not-allowed`. Its build is
+committed as well, and a modules test fails until it's rebuilt whenever the client or the generator
+changes it.
+
+Each capability has a service of its own in `Services/Capabilities` that does its work:
+`StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,
+`SlackService` and `LinksService`. `HeimdallCore` makes one of each for every module's real runs and
+keeps the grants, the records, the desk and `heimdall.json` itself. A service gets the module a call
+came from as a `CallingModule` and reads its grants only through that, in the same main-actor turn
+as whatever it does, so a switch you turn off while a call waits stops the call. The core tells
+every service once, in `core.json`'s order, when a module's run ends, when one of its permissions
+goes off, whether by a switch in Settings, one in an approval or a version that no longer asks for
+it (Slack disconnecting or signing Bifrost out counts for each module that held `slack-read`), when
+it's removed and when Bifrost quits. That's how a run's end cancels the module's jobs and hands the
+Slack reader its stop, how a Remove closes and deletes its storage, and how a quit ends every job
+and waits for each storage to write its newest values.
+
+The router knows no call by name. It asks the run's `CallPolicy`, which the core makes for a real
+run and the hub for a sample run, whether the module's on, whether you allowed the permission a
+call needs and chose the target it reads, such as a Slack channel, and which of Bifrost's secrets
+to mask in the answer. The generated `ModuleCall` reads the call and hands it to its capability's
+service in a `CapabilityServices`, which holds the core's services for a real run and samples for
+a sample run, so nothing a sample run calls can reach a real service. `CallLimits`,
+`CallRefusal`'s codes and messages, `ModulePermission`'s ids, tiers and titles, the keys
+sample-data.json takes and the host inventory, `HostInventory.current`, are generated from the
+specs too, the inventory with each capability at the revision `wire.lock.json` gives it and its
+spec's limits. What Heimdall sends a module unasked, such as a refresh or a change to Slack's
+channels, is made by `ModuleSignal` alone, and a test holds each one's name and value to the spec
+that has it.
 
 ### Storage
 
 Each module has a small store of its own, which survives a Reload, an update and a restart and goes
-when the module's removed. Keys are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, the
-encoded values add up to at most 1 MiB, and a change waits a second for each 64 KiB the values take,
-from one second up to 16, before it reaches the disk, so a burst of sets writes once with the newest
-values and a module that keeps setting a big value can't have its file rewritten every second. The
-wait goes by the size the write takes, so values that grow while it runs make it wait longer. The
-file is compact JSON, so the cap counts exactly the bytes on disk (`docs/behaviour/stores.md`). A
-set that would go over the cap is refused with `storage-full` and changes nothing.
+when the module's removed, or when you clear it after the module loses Slack (see "Clearing what a
+module stored"). Keys are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, the encoded values
+add up to at most 1 MiB, and a change waits a second for each 64 KiB the values take, from one
+second up to 16, before it reaches the disk, so a burst of sets writes once with the newest values
+and a module that keeps setting a big value can't have its file rewritten every second. The wait
+goes by the size the write takes, so values that grow while it runs make it wait longer. The file is
+compact JSON, so the cap counts exactly the bytes on disk (`docs/behaviour/stores.md`). A set that
+would go over the cap is refused with `storage-full` and changes nothing.
 
 ### Module jobs
 
@@ -846,17 +1205,25 @@ prompt and the input are cleaned and go through the secret filter first, as they
 the answer is filtered on the way back. A JSON job whose answer isn't one JSON value, with or
 without a fenced block around it, is `job-not-json`.
 
-- **When it starts.** A job needs `llm-jobs` and room under the day's cap. It then waits for
-  Refresh in the title bar, unless the module has `llm-jobs-auto`, and then for a place: one job
-  for each module at a time and two in all. A free place goes to the module that started a job
-  least recently, so two busy modules can't keep a third waiting. Permissions are read again while a
-  job waits, so turning `llm-jobs` off ends it, and turning `llm-jobs-auto` on or off frees it or
-  sends it back to wait for Refresh.
+- **When it starts.** A job needs `llm-jobs`, room under the module's daily cap, counting its own
+  waiting jobs as well as those that have started, and then room under the daily cap for all
+  modules, counting only the jobs that have started, so one module's waiting jobs can't hold the
+  others' room. It then waits for Refresh in the title bar, unless the module has `llm-jobs-auto`,
+  and then for a place: one job for each module at a time and two in all. A free place goes to the
+  module that started a job least recently, so two busy modules can't keep a third waiting.
+  Permissions and both caps are read again while a job waits, so turning `llm-jobs` off ends it, a
+  cap that's been reached by the time its turn comes ends it uncounted, and turning
+  `llm-jobs-auto` on or off frees it or sends it back to wait for Refresh.
 - **Caps.** The daily cap is 50 jobs unless the manifest suggests 1 to 500 and you allow it, or you
-  set one in Settings > Modules, and a job counts once it starts, on the local day. A job waits at
-  most 10 minutes for its turn and runs at most 2 minutes, with at most 1 MiB of output. The prompt
-  takes up to 8,000 units and the input up to 24,000, and the host's 32 KiB cap on a call's args
-  still comes first. Jobs run at utility priority.
+  set one in Settings > Modules, and a job counts once it starts, on the local day. Every module's
+  jobs together also have a daily cap, 200 unless you set one from 1 to 1,000 in Settings > Modules
+  (user decision, 2026-12-16). It's counted in `heimdall.json` apart from the modules' records, so
+  removing a module doesn't give its jobs back for the day. A job past the module's own cap gets
+  `job-cap-reached`, and one past the cap for all modules gets `bifrost-job-cap-reached`, "Daily
+  module job cap reached.", so a module can tell the two apart, and the module's own cap is checked
+  first. A job waits at most 10 minutes for its turn and runs at most 2 minutes, with at most 1 MiB
+  of output. The prompt takes up to 8,000 units and the input up to 24,000, and the host's 32 KiB
+  cap on a call's args still comes first. Jobs run at utility priority.
 - **Where it runs.** Each module has a job folder in a folder of its own in the per-user temporary
   folder, named after the support folder so Bifrost Dev and Bifrost never share one. It's emptied
   before and after every run, and all of them are emptied when Bifrost starts and when a module is
@@ -867,6 +1234,14 @@ without a fenced block around it, is `job-not-json`.
   failed: \<detail\>." to the Event log, with the first line of what went wrong, masked and cut
   short, for example "the job stopped with code 1." or "the job's answer couldn't be read.". The
   module only gets `job-failed`.
+- **Managed hooks.** An administrator's managed hooks and plugins still run for a job, as safe
+  mode keeps them by design, and they can see its masked prompt. The CLI leads a process group of
+  its own and Bifrost ends the whole group with the job, and once more after the CLI ends, so
+  nothing a hook or plugin starts in it outlives the job. A process that leaves the group with
+  `setsid` or `setpgid` can still outlive it, and so can one a hook starts through launchd, as
+  `open` does, which was never in the group (`docs/behaviour/process.md`). A CLI that doesn't start
+  in a group of its own is killed at once and the job fails, with "Couldn't start the module job in
+  its own process group." in the Event log.
 - A job's model is the one you picked in Settings, then the manifest's suggestion as you last
   allowed it, then the Claude Code CLI's own default.
 
@@ -912,18 +1287,19 @@ and while the module sets `disabled`.
 ### Heimdall's panel
 
 Heimdall's panel (`heimdall` in the layout) holds one item at a time, an approval, a channel picker,
-a Discuss request, a link's confirm or the notice of a link it didn't open, and says "Nothing's
-waiting for you here." when you open it with nothing queued. It opens
-by itself when something needs you and closes again once the last item has been answered. Everything
-a module wrote in it is clipped to its own frame, so combining marks can't paint over the lines
-around it, and the module's id and source, as "\<id\> · \<source\>", sit under each heading, so a
-module can't pass itself off as another or as Bifrost. The source is a dev module's folder, a
+a Discuss request, a link's confirm, the notice of a link it didn't open or the offer to clear what
+a module stored, and says "Nothing's waiting for you here." when you open it with nothing queued. It
+opens by itself when something needs you and closes again once the last item has been answered.
+Everything a module wrote in it is clipped to its own frame, so combining marks can't paint over the
+lines around it, and the module's id and source, as "\<id\> · \<source\>", sit under each heading,
+so a module can't pass itself off as another or as Bifrost. The source is a dev module's folder, a
 folder install's folder or `github.com/owner/name`, with your home folder as `~`. Its frame has a
 purple top line and a purple border whenever it's the active tab, and a purple glow instead of the
-cyan one only while it's on top (`docs/behaviour/windows.md`). An approval's, a picker's and a link
-confirm's buttons only count once the item has shown for half a second, so the second click of a
-double-click on Allow can't answer what comes up under it, and closing the panel answers every
-approval No and cancels its pickers, link confirms and a Discuss request.
+cyan one only while it's on top (`docs/behaviour/windows.md`). The buttons of an approval, a picker,
+a link confirm and an offer to clear only count once the item has shown for half a second, so the
+second click of a double-click on Allow can't answer what comes up under it, and closing the panel
+answers every approval No and every offer to clear Keep, and cancels its pickers, link confirms and
+a Discuss request.
 
 ## Slack
 
@@ -952,8 +1328,12 @@ tokens go into the keychain, and only then does `slack.json` name the workspace
 
 Bifrost never reads or sends a direct message. Its scopes don't cover them, every channel id has to
 be a `C` id before any request goes out, and the reader asks `conversations.list` for public
-channels only and drops any channel Slack marks as private, a direct message or a group, though
-the scopes are the real barrier. Bifrost never holds a client secret either.
+channels only and takes one only on Slack's word that it's public (`SlackEligibility`):
+`is_private` and `is_mpim` both there and false, `is_im` and `is_group` not true, and `is_channel`
+not false. The scopes are the real barrier. When a list has channels left out only because Slack
+didn't send `is_private` or `is_mpim`, the Event log says "Slack: left \<n\> channels out of the
+list, as Slack didn't say if they're public." with no names. Bifrost never holds a client secret
+either.
 
 The sign-in goes through Bifrost's own Slack app, which anyone can connect with one Allow, or
 through an app you've made for your workspace, once you've given its client ID under "Use your own
@@ -988,36 +1368,66 @@ and the Event log "Slack: couldn't disconnect, the keychain didn't open."
 
 From the moment a Disconnect or a sign-out starts, every Slack call gets `slack-not-connected`,
 and once the reader has dropped what it held, every running module that reads Slack hears an update
-(see "The update signal").
+(see "The update signal"). A read, a user lookup or the picker's list that was asked for before it
+is refused too, whenever its answer comes, even once Slack is connected again.
+
+### Which workspace
+
+The channels you choose belong to the workspace you chose them in. A channel's id means nothing
+outside its workspace, so connecting to another one never hands a module anything there:
+
+- Connected to the same workspace again, after a Disconnect, a sign-out or a restart, a module has
+  its channels back without a new answer.
+- Connected to another one, it reads nothing until you choose channels there, not even a channel
+  with the same id. Its row in Settings > Modules says "No channels chosen in this workspace yet.
+  The ones you chose in another workspace come back when you reconnect to it." Turning `slack-read`
+  off and on there leaves the other workspace's channels as they were.
+- With Slack not connected, the row says "The channels you chose come back when you reconnect to
+  their workspace.", and a call for one of them gets `slack-not-connected`. A channel you never
+  chose in any workspace is still `channel-not-chosen`.
+
+Bifrost knows the workspace by the team's id Slack gave it with the sign-in, which stays the same
+when the workspace is renamed. Channels saved before Bifrost kept the workspace don't count, as
+nothing says whose they were (`docs/behaviour/stores.md`).
 
 ### The channel picker
 
 The channel picker lives in Heimdall's panel, as choosing a target is part of allowing a permission
 (user decision, 2026-12-09). It opens by itself after an Allow that gives `slack-read` to a module
-with no channels chosen yet, and from "Choose channels…" on the module's `slack-read` row in
-Settings > Modules while that's on. A module can never open it.
+with no channels chosen yet in the connected workspace, and from "Choose channels…" on the module's
+`slack-read` row in Settings > Modules while that's on. A module can never open it.
 
 It reads "Choose channels for \<name\>", with the module's id and source under it, then "\<name\>
 can read messages in the public channels you tick, and nothing else in Slack." With Bifrost's own
 app it adds "Until Bifrost is on the Slack Marketplace, Slack lets it read one channel a minute, so
-a few channels work best." Under that come a Search channels field, "\<n\> of 20 chosen" and
-Slack's public channels that aren't archived, each on one line with `#` in front, with the
-module's own channels ticked, then Cancel and Save.
+a few channels work best." Under that come the workspace the list is from, as "Workspace:
+\<name\>", a Search channels field, "\<n\> of 20 chosen" and Slack's public channels that aren't
+archived, each on one line with `#` in front, with the module's own channels ticked, then Cancel and
+Save.
 
 - The list loads as the picker shows, with "Loading your channels…", 200 channels at a time and up
   to 10 pages, and it's kept for 10 minutes. One that hasn't come within 30 s, or that Slack
   failed, says "Bifrost couldn't load your channels from Slack, so try again in a minute." with
   Try again.
+- The workspace's name comes with the list, from the sign-in the list was asked for with, so it's
+  never one workspace's name over another's channels. It's the name Slack gave at that sign-in, so a
+  workspace that's been renamed since shows its new one the next time you connect. With no name it
+  shows the workspace's id.
 - With Slack not connected it says "Connect Slack in Settings > Modules first." with Open Settings,
   and the list loads by itself once Slack connects.
-- A channel the module reads that Slack's list doesn't have any more stays at the top under its id,
-  so a Save never drops it without you seeing. Nothing past the twentieth can be ticked.
+- Your ticks belong to the workspace the list came from. A list from another one starts them again
+  from what the module reads there, and a Save keeps them under the workspace you ticked them in,
+  even if Slack has connected to another since.
+- A channel the module reads, or that you've ticked, that Slack's list doesn't have any more stays
+  at the top under its id, so a Save never drops it without you seeing and you can untick it.
+  Nothing past the twentieth can be ticked.
 - Save needs the list, so you've seen what you're saving. Cancel, or closing the panel, keeps the
   channels as they were.
 
-Heimdall keeps only the ids of the channels you chose, in `heimdall.json`, and the names Settings
-shows stay in memory. A Save that changes them tells the module, and a channel it loses is let go
-of in the reader, so the module can't look up the people who wrote there any more.
+Heimdall keeps only the ids of the channels you chose and of their workspace, in `heimdall.json`,
+and the names Settings shows stay in memory. A Save that changes them tells the module, and a
+channel it loses is let go of in the reader, so the module can't look up the people who wrote there
+any more.
 
 ### Reading
 
@@ -1037,7 +1447,9 @@ Bifrost connected through Bifrost's own app in a workspace shares one budget, an
 Each method has its own queue, and one fetch runs from each at a time. A 429 holds that method back
 for Slack's `Retry-After`, from 1 s to 15 minutes, or a minute when it gives none, the fetch goes
 back to the front of its queue, and the Event log says "Slack: \<method\> is waiting \<n\> s, as
-Slack asked Bifrost to slow down." at most once a minute for each method.
+Slack asked Bifrost to slow down." at most once a minute for each method. That wait belongs to the
+workspace it came from, so another one you connect to doesn't sit through it, and it still holds if
+you go back within the time. The spacing in the table stays the same across a change of workspace.
 
 - A channel read in the last minute, or the last 10 s with your own app, is answered from memory
   with no call. Otherwise the ask queues one fetch for it, or joins the one already queued, and
@@ -1070,6 +1482,29 @@ Slack asked Bifrost to slow down." at most once a minute for each method.
   is, so a module that asks again on every update can't make Bifrost read a failing Slack any
   faster than a working one. The module gets `call-failed`, and the Event log says "Slack:
   \<method\> failed (\<code\>)." at most once a minute for each method and code.
+- When Slack refuses a channel it gave Bifrost before, as when it's been made private or deleted,
+  what the reader held for it goes at once: its messages, its threads, its name and who wrote there.
+  A refusal is any code but the ones for Slack being down, slow or busy, or for a sign-in or a page
+  cursor that's run out, so a code Bifrost doesn't know counts as one. `thread_not_found` only takes
+  its own thread, whichever page of it Slack was asked for.
+- The same goes when `conversations.info` says a channel isn't public or that Slack doesn't have it,
+  and then a read of it is refused with no request to Slack for as long as that answer is kept, an
+  hour at most, or until the picker's list has the channel as public again. A list that was
+  already on its way when Slack said so doesn't count. The Event log says why the channel went
+  quiet, once until Slack says it's public again.
+- When Slack has said `channel_not_found`, or that a channel isn't public, that one channel also
+  leaves the picker's list Bifrost is keeping for that workspace, with no request and no change to
+  the rest or to how long it's kept. It's back once Slack lets Bifrost read it, or a list asked for
+  after that has it. Slack being down or slow, a sign-in or a missing permission, or a code Bifrost
+  doesn't know isn't Slack saying no, so the list stays as it was. A picker that's already open
+  shows the change the next time it loads.
+- A channel that's gone or isn't public any more is `channel-not-readable` to a module that has it
+  ticked, for its messages and its threads, rather than `call-failed`, so the framework's hooks take
+  the old page off the screen instead of keeping it beside a retry that can't work. It comes when
+  Slack says `channel_not_found` or a lookup didn't show the channel's public, and it doesn't say
+  which. `slack.channels` leaves the same channel out, so a module learns nothing it couldn't tell
+  already. Anything else Slack refuses a channel for, a code Bifrost doesn't know among them, is
+  still `call-failed`.
 - A module can have at most 20 fetches waiting.
 
 What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the
@@ -1078,6 +1513,14 @@ module that stops, as when its last panel closes, takes its waiting fetches with
 module asked for them too, and a fetch it was the last asker of keeps nothing it reads, so Bifrost
 only reads a channel while a module that uses it is open. A module that loses a channel lets go of
 it the same way.
+
+A call that was checked just before its run stopped, or just before you took its channel away in the
+picker, never reaches Slack, whether the call or the change gets to the reader first. The Slack
+service counts every stop and every lost channel it hands the reader, each call carries the count
+from the moment it was checked, and the reader refuses a call once it has heard of more,
+`module-off` for a stopped run and `channel-not-chosen` for a lost channel, even when you've ticked
+it again since. A read of one channel only counts that channel's losses, and the channel list and a
+user lookup only count stops.
 
 ### The update signal
 
@@ -1090,14 +1533,20 @@ an `update` signal that names the channels it reads among those that changed, su
   failed, so no page stays pending for good;
 - with `"chosen": true`, when you change the module's channels in the picker, naming the new set
   and then what it lost, and when you turn `slack-read` off or back on, naming all of them;
-- with `"connection": true` and every channel the module reads, right after Slack connects and once
-  a Disconnect or a sign-out has dropped what the reader held.
+- with `"connection": true` and the channels the module has in that workspace, right after Slack
+  connects and once a Disconnect or a sign-out has dropped what the reader held.
+
+It never names a channel of another workspace. A module with no channels there, or none anywhere,
+still hears that Slack connected or went, with an empty list, as what its calls get has changed, and
+`useSlack` asks again for its channel then whether the update names it or not.
 
 The flags are there because the framework's hooks stop asking after `call-failed` until you press
 Refresh, and only an update that says what the module can read has changed wakes them before that
-(`docs/writing-modules.md`). A module in sample mode never hears an update, and one that a full
-outbox turns away isn't sent again, which is why the framework asks again by itself while a page
-is pending.
+(`modules/framework/guides/slack.md`). A module in sample mode never hears an update, and one that a
+full outbox turns away isn't sent again, so an update can be lost. The framework asks again by
+itself while a page is pending. Anything else its hooks hold, such as a page of a channel you've
+just unticked, stays on screen until they next ask: at a Refresh, a reload or the next change. The
+module can't read anything new from that channel meanwhile, as Bifrost has already taken it away.
 
 ### The Event log
 
@@ -1122,8 +1571,40 @@ verifier, a state or anything Slack wrote:
 | The keychain stopped a Disconnect | Slack: couldn't disconnect, the keychain didn't open. |
 | A callback Bifrost didn't start, once a minute at most | Slack: a sign-in link Bifrost didn't start was ignored. |
 | Slack failed a call, once a minute for each method and code | Slack: \<method\> failed (\<code\>). |
+| A lookup says a chosen channel isn't public, or that Slack doesn't have it | Slack: stopped reading a channel, as it's gone or isn't public any more. |
+| A lookup of a chosen channel leaves out `is_private` or `is_mpim` | Slack: stopped reading a channel, as Slack didn't say if it's public. |
 | Slack asked Bifrost to wait, once a minute for each method | Slack: \<method\> is waiting \<n\> s, as Slack asked Bifrost to slow down. |
 | The Release app's sign-in went to the login keychain, once a launch | Slack: the keychain wouldn't keep Bifrost's sign-in in its own item, so it's in your login keychain instead. |
+
+### Clearing what a module stored
+
+A module that reads Slack may have kept some of what it read in its own storage, so when it loses
+Slack, Heimdall offers to clear that storage (user decision, 2026-12-16). The offer comes when you
+turn the module's `slack-read` off, when an update or a Reload brings a manifest that no longer asks
+for it, and when Slack disconnects or signs Bifrost out, for each module that held `slack-read` and
+has stored something, and a module with nothing stored gets none.
+Turning `open-links` off offers nothing, as it hands a module nothing it could keep. A dev module in
+sample mode gets the offer too, as its real storage can still hold what an earlier run read.
+
+The offer shows in Heimdall's panel as "Clear \<name\>'s stored data?", with the module's id and
+source under it, then "\<name\> may have saved messages from Slack. Clearing deletes everything it
+stored, settings included." and the buttons Keep and Clear data. Keep leaves everything as it is,
+and so does closing the panel. Clear data stops the module first if it's running, so it can't write
+back what it still holds in memory, then deletes its storage folder and everything in it, writes
+"\<id\>: stored data cleared." to the Event log and starts the module again if it was running, as
+Reload does, so it comes back as a fresh start. It never touches another module's storage.
+
+A module has one offer at a time, and one only goes up while the module is still listed and still
+without `slack-read` or Slack. Turning `slack-read` back on takes it away, and so does a later
+manifest that asks for it again once you allow it, while connecting Slack again doesn't, and a
+module that's removed takes its offer with it. Only values the module could
+get back count as stored, so a storage file Bifrost can't read, or one a later Bifrost wrote, gets
+no offer, as the module opens it empty.
+
+A dev module isn't listed while Developer mode is off, so Slack disconnecting or signing Bifrost
+out then offers it nothing, and no offer comes once Developer mode is back on. Its data stays until
+it loses `slack-read` or Slack again with Developer mode on, or you remove it. Turning Developer
+mode off also takes a dev module's offer away and keeps its data.
 
 ### Sample data
 
@@ -1143,7 +1624,7 @@ block takes a `label` (required, one line), `disabled`, and exactly one of two t
   builds the link itself from the workspace's address, so a module can't add anything to it:
   `<workspace>archives/<channel>/p<ts without its dot>`, with `?thread_ts=<thread>&cid=<channel>`
   after it for a reply. It opens straight away, with no confirm, while the module holds
-  `slack-read`, you chose the channel for it, Slack's connected and the workspace's address is
+  `slack-read`, you chose the channel for it in the workspace that's connected, and its address is
   `https` under `.slack.com`. A `thread` of `null` counts as none, so a message's `threadTs` can go
   in as it is.
 - `href`, a web link, which needs `open-links` and goes through Heimdall's link rule.
@@ -1246,20 +1727,31 @@ marks.
 | The hello | 5 s |
 | A second pause after a Resume | Within 2 minutes stops the module |
 | The host's stderr kept for the log | The last 8 KiB |
-| Calls per module | A bucket of 100 that refills at 100 a second, refused with `too-fast` past it |
-| Storage sets per module | A bucket of 10 that refills at 10 a second |
-| Notifications per module | A bucket of 10, with one back every 6 s |
-| Storage | 1 MiB of encoded values, keys of 1 to 64 characters, a write waits 1 s for each 64 KiB, up to 16 s |
-| A notification | A title of 1 to 80 units on one line, a body of up to 300 with LF allowed |
-| A module job | A prompt of 1 to 8,000 units that isn't blank, an input of up to 24,000 |
-| Module jobs | 50 a day unless set (1 to 500), 1 at a time for each module and 2 in all, 10 min to wait and 2 min to run, 1 MiB of output |
-| A Discuss request | A title of 1 to 80 units, up to 8 cards of a label up to 40 and a text of 1 to 4,000, one open at a time, 5 s after a cancel, doubled for each cancel in a row up to 5 min |
-| Discuss session ids remembered | The newest 1,000, two for each start |
 | Combining marks | At most 4 on one character in a manifest's name, titles and reasons and a call's titles, labels, card texts and notification body |
 | Text in the whole tree | 400,000 units across every string, text nodes and props |
 | A second backlog overflow | Within 5 s of the first pauses the module |
 | Batches waiting for a frame | 2 MiB of the lines they came in (about 20 MB read), past which they're dropped and the panels draw again from a snapshot |
 | `bifrost-module.json` | 1 MiB |
+
+Calls have caps of their own, which come from the capability specs in `modules/protocol`
+(`CallLimits.standard` in Heimdall):
+
+<!-- generated:call-caps -->
+
+| Cap | Value |
+| --- | --- |
+| Calls per module | A bucket of 100 that refills at 100 a second, refused with `too-fast` past it |
+| Storage sets per module | A bucket of 10 that refills at 10 a second |
+| Storage | 1 MiB of encoded values, keys of 1 to 64 characters, a write waits 1 s for each 64 KiB, up to 16 s |
+| Notifications per module | A bucket of 10, with one back every 6 s |
+| A notification | A title of 1 to 80 units on one line, a body of up to 300 with LF allowed |
+| A module job | A prompt of 1 to 8,000 units that isn't blank, an input of up to 24,000 |
+| Module jobs | 50 a day unless set (1 to 500), 1 at a time for each module and 2 in all, 10 min to wait and 2 min to run, 1 MiB of output |
+| Module jobs for all modules | 200 a day unless set (1 to 1,000, since jobs 2) |
+| A Discuss request | A title of 1 to 80 units, up to 8 cards of a label up to 40 and a text of 1 to 4,000, one open at a time, 5 s after a cancel, doubled for each cancel in a row up to 5 min |
+| Discuss session ids remembered | The newest 1,000, two for each start |
+
+<!-- /generated:call-caps -->
 
 Installs, updates and the author's tools have caps of their own (`InstallLimits.standard`):
 
@@ -1268,7 +1760,8 @@ Installs, updates and the author's tools have caps of their own (`InstallLimits.
 | A release's answer from GitHub | 1 MiB, nesting 16, checked on the raw bytes first |
 | A tag's answer | 64 KiB |
 | Release notes shown | 4,000 units after cleaning, cut at a whole character |
-| One request to GitHub, over HTTPS or `gh` | 30 s |
+| A read of GitHub's JSON, over HTTPS or `gh`, and `gh`'s login check | 30 s |
+| A file download, over HTTPS or `gh`, redirects included | 2 minutes |
 | Redirects of a download | 3, over HTTPS, to the four GitHub hosts above |
 | Approved tags kept for each module | The newest 100 |
 | Versions kept for each module | The installed one and the one before |
@@ -1318,6 +1811,16 @@ These are known and left as they are for now.
 - The list of sessions Discuss started, which the module's session list leaves out, lives in
   `heimdall.json`. If that file can't be read, Bifrost starts it afresh, and a module with
   `read-sessions` sees the sessions Discuss started before that again.
+- If the support folder refuses both a write and a delete until Bifrost quits, something you turned
+  off can be on again after a restart. The permission's row says so while it's the case, and Bifrost
+  keeps trying until it quits. The same goes for a power cut in the few milliseconds before the disk
+  has the change. `docs/behaviour/stores.md` lists what's left under `module-grants`.
+- An install, an update or a Go back saves the module's record first and the permissions you
+  allowed after it, and a quit waits for both, but a crash between the two leaves the new
+  permissions unanswered, so the module's next start asks you for them. A permission the module has
+  that you switch off in that approval goes before either, so it's never left on. One
+  that hasn't started saving when you quit isn't saved at all, so after the restart an update or a
+  Go back leaves the module on the version it was on, and an install leaves it uninstalled.
 - A module job's CLI is a child of Bifrost, and Bifrost ends it when the job ends, but if Bifrost
   itself crashes mid-job nothing is left to end it, so it runs until it finishes or gives up on its
   own. Its folder is emptied the next time Bifrost starts.
@@ -1350,7 +1853,7 @@ These are known and left as they are for now.
 - A module that draws a `SourceLink` from a URL it found in a message pauses itself when that URL
   isn't a link Heimdall opens, as the `href` is refused like any other bad prop. The framework's
   harness refuses it the same way, so a test with such a message finds it
-  (`docs/writing-modules.md`).
+  (`modules/framework/guides/panels.md`).
 - macOS gives `bifrost-dev://` to one Bifrost Dev, and every work tree's Debug build registers
   itself, so a sign-in in one copy can come back to another, which ignores a callback it didn't
   start, and the sign-in waiting in the first copy times out.

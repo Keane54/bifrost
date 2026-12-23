@@ -1,0 +1,12 @@
+// The type tests' program, which framework:types checks: the module-facing code's own tsconfig,
+// so the tests see only what the host gives a module, with src taken in, as a module's globals
+// such as console come from the framework it imports. skipLibCheck is the one addition, as
+// Vitest's declarations name a few web globals the module program hasn't got. framework:types-exact
+// checks the same files with exactOptionalPropertyTypes on, through tsconfig.types-exact.json.
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "skipLibCheck": true
+  },
+  "include": ["../src", "**/*.test-d.ts", "**/*.test-d.tsx"]
+}

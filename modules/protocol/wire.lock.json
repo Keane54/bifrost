@@ -1,0 +1,1908 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts",
+  "lockVersion": 3,
+  "core": {
+    "revision": 3,
+    "sha256": "9864e60abd5bf0e6e73b63bf9134d96c06609214c05e9aa261f649a4f6ce352e",
+    "surface": {
+      "refusals": [
+        "module-off",
+        "not-allowed",
+        "unknown-call",
+        "bad-input",
+        "too-fast",
+        "call-failed",
+        "not-available-yet",
+        "no-sample-data"
+      ],
+      "hostRefusals": [
+        "too-many-calls",
+        "call-too-large",
+        "bad-call",
+        "bad-answer"
+      ],
+      "limits": {
+        "callBurst": {
+          "value": 100
+        },
+        "callsPerSecond": {
+          "value": 100
+        },
+        "manifestID": {
+          "range": [
+            2,
+            40
+          ],
+          "manifest": "length"
+        },
+        "manifestName": {
+          "range": [
+            1,
+            40
+          ],
+          "manifest": "length"
+        },
+        "manifestPanelID": {
+          "range": [
+            1,
+            30
+          ],
+          "manifest": "length"
+        },
+        "manifestReason": {
+          "range": [
+            1,
+            200
+          ],
+          "manifest": "length"
+        },
+        "manifestPanels": {
+          "range": [
+            1,
+            8
+          ],
+          "manifest": true
+        },
+        "manifestPermissions": {
+          "value": 32,
+          "manifest": true
+        },
+        "manifestRequires": {
+          "value": 32,
+          "manifest": true
+        }
+      },
+      "buckets": {
+        "calls": {
+          "burst": "callBurst",
+          "perSecond": "callsPerSecond"
+        }
+      }
+    },
+    "introduced": {
+      "refusals": {
+        "module-off": 1,
+        "not-allowed": 1,
+        "unknown-call": 1,
+        "bad-input": 1,
+        "too-fast": 1,
+        "call-failed": 1,
+        "not-available-yet": 1,
+        "no-sample-data": 1
+      },
+      "hostRefusals": {
+        "too-many-calls": 1,
+        "call-too-large": 1,
+        "bad-call": 1,
+        "bad-answer": 1
+      },
+      "limits": {
+        "callBurst": 1,
+        "callsPerSecond": 1,
+        "manifestID": 3,
+        "manifestName": 3,
+        "manifestPanelID": 3,
+        "manifestReason": 3,
+        "manifestPanels": 2,
+        "manifestPermissions": 2,
+        "manifestRequires": 2
+      },
+      "buckets": {
+        "calls": 1
+      }
+    }
+  },
+  "capabilities": {
+    "storage": {
+      "revision": 1,
+      "sha256": "118ac4e0025f036cae10d97506d141c469dd426c10922036e94c3479a163285b",
+      "surface": {
+        "calls": {
+          "storage.get": {
+            "permission": null,
+            "args": {
+              "key": {
+                "form": {
+                  "format": "key"
+                },
+                "required": true
+              }
+            },
+            "answer": "json"
+          },
+          "storage.set": {
+            "permission": null,
+            "args": {
+              "key": {
+                "form": {
+                  "format": "key"
+                },
+                "required": true
+              },
+              "value": {
+                "form": "json",
+                "required": true
+              }
+            },
+            "answer": "null"
+          }
+        },
+        "types": {},
+        "enums": {},
+        "formats": {
+          "key": "[a-z0-9._-]{storageKey}"
+        },
+        "refusals": [
+          "storage-full"
+        ],
+        "permissions": [],
+        "limits": {
+          "storageKey": {
+            "range": [
+              1,
+              64
+            ]
+          }
+        }
+      },
+      "policy": {
+        "permissions": {},
+        "calls": {
+          "storage.get": {
+            "bucket": null,
+            "filterAnswer": false,
+            "fit": null
+          },
+          "storage.set": {
+            "bucket": "sets",
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "storageBytes": {
+            "value": 1048576,
+            "unit": "bytes",
+            "client": true
+          },
+          "storageKey": {
+            "range": [
+              1,
+              64
+            ],
+            "client": true
+          },
+          "storageWriteEvery": {
+            "seconds": 1,
+            "time": "wait",
+            "reviewOnly": true
+          },
+          "storageWriteStep": {
+            "value": 65536,
+            "unit": "bytes",
+            "reviewOnly": true
+          },
+          "storageWriteMost": {
+            "seconds": 16,
+            "time": "allowed",
+            "reviewOnly": true
+          },
+          "setBurst": {
+            "value": 10
+          },
+          "setsPerSecond": {
+            "value": 10
+          }
+        },
+        "buckets": {
+          "sets": {
+            "burst": "setBurst",
+            "perSecond": "setsPerSecond"
+          }
+        }
+      },
+      "introduced": {
+        "calls": {
+          "storage.get": 1,
+          "storage.set": 1
+        },
+        "args": {
+          "storage.get": {
+            "key": 1
+          },
+          "storage.set": {
+            "key": 1,
+            "value": 1
+          }
+        },
+        "refusals": {
+          "storage-full": 1
+        },
+        "enums": {},
+        "fields": {},
+        "limits": {
+          "storageBytes": 1,
+          "storageKey": 1,
+          "storageWriteEvery": 1,
+          "storageWriteStep": 1,
+          "storageWriteMost": 1,
+          "setBurst": 1,
+          "setsPerSecond": 1
+        },
+        "permissions": {}
+      }
+    },
+    "notify": {
+      "revision": 1,
+      "sha256": "69d7b2c14a51e6a142649b4a2429d3e4ebd655ad4ad3709dbe75bf039a4a45d3",
+      "surface": {
+        "calls": {
+          "notify": {
+            "permission": "notify",
+            "args": {
+              "title": {
+                "form": {
+                  "text": "notifyTitle",
+                  "min": 1,
+                  "lines": ""
+                },
+                "required": true
+              },
+              "body": {
+                "form": {
+                  "text": "notifyBody",
+                  "min": 0,
+                  "lines": "\n"
+                },
+                "required": false,
+                "default": ""
+              }
+            },
+            "answer": "null"
+          }
+        },
+        "types": {},
+        "enums": {},
+        "formats": {},
+        "refusals": [],
+        "permissions": [
+          "notify"
+        ],
+        "limits": {
+          "notifyTitle": {
+            "value": 80
+          },
+          "notifyBody": {
+            "value": 300
+          }
+        }
+      },
+      "policy": {
+        "permissions": {
+          "notify": {
+            "tier": "standard",
+            "target": null
+          }
+        },
+        "calls": {
+          "notify": {
+            "bucket": "notifications",
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "notifyTitle": {
+            "value": 80,
+            "client": true
+          },
+          "notifyBody": {
+            "value": 300,
+            "client": true
+          },
+          "notifyBurst": {
+            "value": 10
+          },
+          "notifyRefill": {
+            "seconds": 6,
+            "time": "wait"
+          }
+        },
+        "buckets": {
+          "notifications": {
+            "burst": "notifyBurst",
+            "refillEvery": "notifyRefill"
+          }
+        }
+      },
+      "introduced": {
+        "calls": {
+          "notify": 1
+        },
+        "args": {
+          "notify": {
+            "title": 1,
+            "body": 1
+          }
+        },
+        "refusals": {},
+        "enums": {},
+        "fields": {},
+        "limits": {
+          "notifyTitle": 1,
+          "notifyBody": 1,
+          "notifyBurst": 1,
+          "notifyRefill": 1
+        },
+        "permissions": {
+          "notify": 1
+        }
+      }
+    },
+    "bifrost-data": {
+      "revision": 2,
+      "sha256": "45c4ade8f69fed2b5d254aca6cd471f5c32f891b3495b1ef9c6fdaadfe1dc42a",
+      "surface": {
+        "calls": {
+          "sessions.list": {
+            "permission": "read-sessions",
+            "args": {},
+            "answer": {
+              "list": {
+                "type": "Session"
+              },
+              "most": 200,
+              "unique": null
+            }
+          },
+          "usage.get": {
+            "permission": "read-usage",
+            "args": {},
+            "answer": {
+              "nullable": {
+                "type": "Usage"
+              }
+            }
+          },
+          "serviceStatus.get": {
+            "permission": "read-service-status",
+            "args": {},
+            "answer": {
+              "list": {
+                "type": "ServiceStatus"
+              },
+              "most": null,
+              "unique": null
+            }
+          }
+        },
+        "types": {
+          "Session": {
+            "name": "string",
+            "state": {
+              "enum": "SessionState"
+            },
+            "folder": "string",
+            "branch": {
+              "nullable": "string"
+            }
+          },
+          "UsageWindow": {
+            "usedPercent": {
+              "int": [
+                0,
+                100
+              ]
+            },
+            "resetsAt": {
+              "nullable": "time"
+            }
+          },
+          "Usage": {
+            "source": {
+              "enum": "UsageSource"
+            },
+            "updatedAt": "time",
+            "fiveHour": {
+              "nullable": {
+                "type": "UsageWindow"
+              }
+            },
+            "sevenDay": {
+              "nullable": {
+                "type": "UsageWindow"
+              }
+            }
+          },
+          "Incident": {
+            "name": "string",
+            "impact": {
+              "enum": "ServiceLevel"
+            },
+            "status": "string",
+            "startedAt": {
+              "nullable": "time"
+            }
+          },
+          "ServiceStatus": {
+            "id": "string",
+            "name": "string",
+            "level": {
+              "enum": "ServiceLevel"
+            },
+            "since": {
+              "nullable": "time"
+            },
+            "checkedAt": {
+              "nullable": "time"
+            },
+            "incidents": {
+              "list": {
+                "type": "Incident"
+              },
+              "most": null,
+              "unique": null
+            }
+          }
+        },
+        "enums": {
+          "SessionState": [
+            "working",
+            "needs-you",
+            "error",
+            "idle",
+            "parked"
+          ],
+          "ServiceLevel": [
+            "none",
+            "minor",
+            "major",
+            "critical",
+            "maintenance",
+            "unknown"
+          ],
+          "UsageSource": [
+            "account",
+            "session"
+          ]
+        },
+        "formats": {},
+        "refusals": [],
+        "permissions": [
+          "read-sessions",
+          "read-usage",
+          "read-service-status"
+        ],
+        "limits": {},
+        "openEnums": [
+          "SessionState",
+          "UsageSource"
+        ]
+      },
+      "policy": {
+        "permissions": {
+          "read-sessions": {
+            "tier": "standard",
+            "target": null
+          },
+          "read-usage": {
+            "tier": "standard",
+            "target": null
+          },
+          "read-service-status": {
+            "tier": "standard",
+            "target": null
+          }
+        },
+        "calls": {
+          "sessions.list": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": "sessions"
+          },
+          "usage.get": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          },
+          "serviceStatus.get": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {},
+        "buckets": {}
+      },
+      "introduced": {
+        "calls": {
+          "sessions.list": 1,
+          "usage.get": 1,
+          "serviceStatus.get": 1
+        },
+        "args": {},
+        "refusals": {},
+        "enums": {
+          "SessionState": {
+            "working": 1,
+            "needs-you": 1,
+            "error": 1,
+            "idle": 1,
+            "parked": 1
+          },
+          "ServiceLevel": {
+            "none": 1,
+            "minor": 1,
+            "major": 1,
+            "critical": 1,
+            "maintenance": 1,
+            "unknown": 1
+          },
+          "UsageSource": {
+            "account": 1,
+            "session": 1
+          }
+        },
+        "fields": {
+          "Session": {
+            "name": 1,
+            "state": 1,
+            "folder": 1,
+            "branch": 1
+          },
+          "UsageWindow": {
+            "usedPercent": 1,
+            "resetsAt": 1
+          },
+          "Usage": {
+            "source": 1,
+            "updatedAt": 1,
+            "fiveHour": 1,
+            "sevenDay": 1
+          },
+          "Incident": {
+            "name": 1,
+            "impact": 1,
+            "status": 1,
+            "startedAt": 1
+          },
+          "ServiceStatus": {
+            "id": 1,
+            "name": 1,
+            "level": 1,
+            "since": 1,
+            "checkedAt": 1,
+            "incidents": 1
+          }
+        },
+        "limits": {},
+        "permissions": {
+          "read-sessions": 1,
+          "read-usage": 1,
+          "read-service-status": 1
+        }
+      }
+    },
+    "jobs": {
+      "revision": 3,
+      "sha256": "a436e25877fc0528ca6d4534fe2e4dabb4aad30c3eb49ac17e2e6ca1dcadf40a",
+      "surface": {
+        "calls": {
+          "llm.job": {
+            "permission": "llm-jobs",
+            "args": {
+              "prompt": {
+                "form": {
+                  "clean": "jobPrompt",
+                  "lines": true,
+                  "notBlank": true
+                },
+                "required": true
+              },
+              "input": {
+                "form": {
+                  "clean": "jobInput",
+                  "lines": true,
+                  "notBlank": false
+                },
+                "required": false,
+                "default": ""
+              },
+              "json": {
+                "form": "bool",
+                "required": false,
+                "default": false
+              }
+            },
+            "answer": {
+              "oneOf": [
+                "JobText",
+                "JobJSON"
+              ]
+            }
+          }
+        },
+        "types": {
+          "JobText": {
+            "text": "string"
+          },
+          "JobJSON": {
+            "json": "json"
+          }
+        },
+        "enums": {
+          "JobModel": [
+            "opus",
+            "sonnet",
+            "haiku"
+          ]
+        },
+        "formats": {},
+        "refusals": [
+          "job-cap-reached",
+          "bifrost-job-cap-reached",
+          "job-cancelled",
+          "job-timed-out",
+          "job-failed",
+          "job-not-json"
+        ],
+        "permissions": [
+          "llm-jobs",
+          "llm-jobs-auto"
+        ],
+        "limits": {
+          "jobPrompt": {
+            "value": 8000
+          },
+          "jobInput": {
+            "value": 24000
+          }
+        }
+      },
+      "policy": {
+        "permissions": {
+          "llm-jobs": {
+            "tier": "standard",
+            "target": null
+          },
+          "llm-jobs-auto": {
+            "tier": "standard",
+            "target": null
+          }
+        },
+        "calls": {
+          "llm.job": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "jobPrompt": {
+            "value": 8000,
+            "client": true
+          },
+          "jobInput": {
+            "value": 24000,
+            "client": true
+          },
+          "dailyCap": {
+            "value": 50,
+            "reviewOnly": true
+          },
+          "dailyCapRange": {
+            "range": [
+              1,
+              500
+            ],
+            "manifest": true
+          },
+          "dailyCapInAll": {
+            "value": 200,
+            "reviewOnly": true
+          },
+          "dailyCapInAllRange": {
+            "range": [
+              1,
+              1000
+            ]
+          },
+          "jobsPerModule": {
+            "value": 1
+          },
+          "jobsInAll": {
+            "value": 2
+          },
+          "jobWait": {
+            "seconds": 600,
+            "time": "allowed"
+          },
+          "jobRun": {
+            "seconds": 120,
+            "time": "allowed"
+          },
+          "jobOutputBytes": {
+            "value": 1048576,
+            "unit": "bytes"
+          }
+        },
+        "buckets": {},
+        "manifestEnums": [
+          "JobModel"
+        ]
+      },
+      "introduced": {
+        "calls": {
+          "llm.job": 1
+        },
+        "args": {
+          "llm.job": {
+            "prompt": 1,
+            "input": 1,
+            "json": 1
+          }
+        },
+        "refusals": {
+          "job-cap-reached": 1,
+          "bifrost-job-cap-reached": 2,
+          "job-cancelled": 1,
+          "job-timed-out": 1,
+          "job-failed": 1,
+          "job-not-json": 1
+        },
+        "enums": {
+          "JobModel": {
+            "opus": 3,
+            "sonnet": 3,
+            "haiku": 3
+          }
+        },
+        "fields": {
+          "JobText": {
+            "text": 1
+          },
+          "JobJSON": {
+            "json": 1
+          }
+        },
+        "limits": {
+          "jobPrompt": 1,
+          "jobInput": 1,
+          "dailyCap": 1,
+          "dailyCapRange": 1,
+          "dailyCapInAll": 2,
+          "dailyCapInAllRange": 2,
+          "jobsPerModule": 1,
+          "jobsInAll": 1,
+          "jobWait": 1,
+          "jobRun": 1,
+          "jobOutputBytes": 1
+        },
+        "permissions": {
+          "llm-jobs": 1,
+          "llm-jobs-auto": 1
+        }
+      }
+    },
+    "discuss": {
+      "revision": 1,
+      "sha256": "7d956e961fbcdef8793d7f6606258649a038d115fc1cce644b7f2de6c7227920",
+      "surface": {
+        "calls": {
+          "discuss.request": {
+            "permission": "discuss",
+            "args": {
+              "title": {
+                "form": {
+                  "text": "discussTitle",
+                  "min": 1,
+                  "lines": ""
+                },
+                "required": true
+              },
+              "cards": {
+                "form": {
+                  "list": {
+                    "type": "DiscussCard"
+                  },
+                  "most": "discussCards",
+                  "unique": null
+                },
+                "required": false,
+                "default": []
+              }
+            },
+            "answer": "null"
+          }
+        },
+        "types": {
+          "DiscussCard": {
+            "label": {
+              "text": "discussLabel",
+              "min": 1,
+              "lines": ""
+            },
+            "text": {
+              "text": "discussText",
+              "min": 1,
+              "lines": "\n\t"
+            }
+          }
+        },
+        "enums": {},
+        "formats": {},
+        "refusals": [
+          "discuss-open",
+          "discuss-too-soon"
+        ],
+        "permissions": [
+          "discuss"
+        ],
+        "limits": {
+          "discussTitle": {
+            "value": 80
+          },
+          "discussCards": {
+            "value": 8
+          },
+          "discussLabel": {
+            "value": 40
+          },
+          "discussText": {
+            "value": 4000
+          }
+        }
+      },
+      "policy": {
+        "permissions": {
+          "discuss": {
+            "tier": "standard",
+            "target": null
+          }
+        },
+        "calls": {
+          "discuss.request": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "discussTitle": {
+            "value": 80,
+            "client": true
+          },
+          "discussCards": {
+            "value": 8,
+            "client": true
+          },
+          "discussLabel": {
+            "value": 40,
+            "client": true
+          },
+          "discussText": {
+            "value": 4000,
+            "client": true
+          },
+          "discussCooldown": {
+            "seconds": 5,
+            "time": "wait"
+          },
+          "discussCooldownMost": {
+            "seconds": 300,
+            "time": "wait"
+          },
+          "discussSessions": {
+            "value": 1000
+          }
+        },
+        "buckets": {}
+      },
+      "introduced": {
+        "calls": {
+          "discuss.request": 1
+        },
+        "args": {
+          "discuss.request": {
+            "title": 1,
+            "cards": 1
+          }
+        },
+        "refusals": {
+          "discuss-open": 1,
+          "discuss-too-soon": 1
+        },
+        "enums": {},
+        "fields": {
+          "DiscussCard": {
+            "label": 1,
+            "text": 1
+          }
+        },
+        "limits": {
+          "discussTitle": 1,
+          "discussCards": 1,
+          "discussLabel": 1,
+          "discussText": 1,
+          "discussCooldown": 1,
+          "discussCooldownMost": 1,
+          "discussSessions": 1
+        },
+        "permissions": {
+          "discuss": 1
+        }
+      }
+    },
+    "slack": {
+      "revision": 4,
+      "sha256": "20eec74a3f54712c3589d4ca4146c8e2e465b3128e9edb2137665d13ab46341b",
+      "surface": {
+        "calls": {
+          "slack.channels": {
+            "permission": "slack-read",
+            "args": {},
+            "answer": {
+              "list": {
+                "type": "SlackChannel"
+              },
+              "most": null,
+              "unique": null
+            }
+          },
+          "slack.history": {
+            "permission": "slack-read",
+            "args": {
+              "channel": {
+                "form": {
+                  "format": "channel"
+                },
+                "required": true,
+                "target": "slack-read"
+              },
+              "limit": {
+                "form": {
+                  "int": "slackHistory"
+                },
+                "required": false,
+                "default": "slackHistoryDefault"
+              }
+            },
+            "answer": {
+              "type": "SlackPage"
+            }
+          },
+          "slack.thread": {
+            "permission": "slack-read",
+            "args": {
+              "channel": {
+                "form": {
+                  "format": "channel"
+                },
+                "required": true,
+                "target": "slack-read"
+              },
+              "ts": {
+                "form": {
+                  "format": "ts"
+                },
+                "required": true
+              }
+            },
+            "answer": {
+              "type": "SlackPage"
+            }
+          },
+          "slack.user": {
+            "permission": "slack-read",
+            "args": {
+              "id": {
+                "form": {
+                  "format": "user"
+                },
+                "required": true
+              }
+            },
+            "answer": {
+              "nullable": {
+                "type": "SlackUser"
+              }
+            }
+          }
+        },
+        "types": {
+          "SlackChannel": {
+            "id": {
+              "format": "channel"
+            },
+            "name": {
+              "kept": 80,
+              "trim": true,
+              "lines": false,
+              "ellipsis": false
+            }
+          },
+          "SlackMessage": {
+            "ts": {
+              "format": "ts"
+            },
+            "user": {
+              "nullable": {
+                "format": "user"
+              }
+            },
+            "text": {
+              "kept": 4000,
+              "trim": false,
+              "lines": true,
+              "ellipsis": true
+            },
+            "threadTs": {
+              "nullable": {
+                "format": "ts"
+              }
+            },
+            "replies": {
+              "int": [
+                0,
+                1000000
+              ]
+            },
+            "edited": "bool"
+          },
+          "SlackPage": {
+            "messages": {
+              "list": {
+                "type": "SlackMessage"
+              },
+              "most": null,
+              "unique": null
+            },
+            "fetchedAt": {
+              "nullable": "time"
+            },
+            "pending": "bool"
+          },
+          "SlackUser": {
+            "id": {
+              "format": "user"
+            },
+            "name": "string"
+          }
+        },
+        "enums": {},
+        "formats": {
+          "channel": "[A-Z][A-Z0-9]{8,30}",
+          "user": "[UW][A-Z0-9]{8,30}",
+          "ts": "[0-9]{10}\\.[0-9]{6}"
+        },
+        "refusals": [
+          "slack-not-connected",
+          "channel-not-chosen",
+          "channel-not-readable"
+        ],
+        "permissions": [
+          "slack-read"
+        ],
+        "limits": {
+          "slackHistory": {
+            "range": [
+              1,
+              50
+            ]
+          },
+          "slackHistoryDefault": {
+            "value": 30
+          }
+        },
+        "signals": {
+          "update": {
+            "slack": {
+              "list": "string"
+            },
+            "connection": {
+              "only": true,
+              "optional": true
+            },
+            "chosen": {
+              "only": true,
+              "optional": true
+            }
+          }
+        }
+      },
+      "policy": {
+        "permissions": {
+          "slack-read": {
+            "tier": "permissive",
+            "target": {
+              "kind": "channels",
+              "format": "channel",
+              "most": 20,
+              "chosenBy": "picker",
+              "refusal": "channel-not-chosen"
+            }
+          }
+        },
+        "calls": {
+          "slack.channels": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          },
+          "slack.history": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": "history"
+          },
+          "slack.thread": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": "thread"
+          },
+          "slack.user": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "slackHistory": {
+            "range": [
+              1,
+              50
+            ],
+            "client": true
+          },
+          "slackHistoryDefault": {
+            "value": 30,
+            "client": true
+          }
+        },
+        "buckets": {}
+      },
+      "introduced": {
+        "calls": {
+          "slack.channels": 1,
+          "slack.history": 1,
+          "slack.thread": 1,
+          "slack.user": 1
+        },
+        "args": {
+          "slack.history": {
+            "channel": 1,
+            "limit": 1
+          },
+          "slack.thread": {
+            "channel": 1,
+            "ts": 1
+          },
+          "slack.user": {
+            "id": 1
+          }
+        },
+        "refusals": {
+          "slack-not-connected": 1,
+          "channel-not-chosen": 1,
+          "channel-not-readable": 4
+        },
+        "enums": {},
+        "fields": {
+          "SlackChannel": {
+            "id": 1,
+            "name": 1
+          },
+          "SlackMessage": {
+            "ts": 1,
+            "user": 1,
+            "text": 1,
+            "threadTs": 1,
+            "replies": 1,
+            "edited": 1
+          },
+          "SlackPage": {
+            "messages": 1,
+            "fetchedAt": 1,
+            "pending": 1
+          },
+          "SlackUser": {
+            "id": 1,
+            "name": 1
+          }
+        },
+        "limits": {
+          "slackHistory": 1,
+          "slackHistoryDefault": 1
+        },
+        "permissions": {
+          "slack-read": 1
+        },
+        "signals": {
+          "update": 1
+        },
+        "signalKeys": {
+          "update": {
+            "slack": 1,
+            "connection": 1,
+            "chosen": 1
+          }
+        }
+      }
+    },
+    "links": {
+      "revision": 1,
+      "sha256": "a4619a1f8fd2c6fdb994a0ca748e163148cdbd3d49d7f0c1396248340148db74",
+      "surface": {
+        "calls": {},
+        "types": {},
+        "enums": {},
+        "formats": {},
+        "refusals": [],
+        "permissions": [
+          "open-links"
+        ],
+        "limits": {}
+      },
+      "policy": {
+        "permissions": {
+          "open-links": {
+            "tier": "permissive",
+            "target": {
+              "kind": "hosts",
+              "most": 10,
+              "chosenBy": "manifest"
+            }
+          }
+        },
+        "calls": {},
+        "limits": {},
+        "buckets": {}
+      },
+      "introduced": {
+        "calls": {},
+        "args": {},
+        "refusals": {},
+        "enums": {},
+        "fields": {},
+        "limits": {},
+        "permissions": {
+          "open-links": 1
+        }
+      }
+    },
+    "ui": {
+      "revision": 1,
+      "sha256": "ebe4186b8790a91fda3f8728159df94bdb3a49dba791192a379d055ebe45a3d1",
+      "surface": {
+        "calls": {},
+        "types": {},
+        "enums": {},
+        "formats": {},
+        "refusals": [],
+        "permissions": [],
+        "limits": {
+          "shortText": {
+            "value": 200
+          },
+          "fieldMax": {
+            "value": 10000
+          },
+          "longText": {
+            "value": 8000
+          }
+        },
+        "blocks": {
+          "Panel": {
+            "props": {
+              "id": {
+                "text": "shortText",
+                "lines": false,
+                "cut": false
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "exactlyOne": [],
+            "children": "blocks"
+          },
+          "Stack": {
+            "props": {
+              "gap": {
+                "int": [
+                  0,
+                  32
+                ]
+              },
+              "align": {
+                "choice": [
+                  "leading",
+                  "center",
+                  "trailing"
+                ]
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "blocks"
+          },
+          "Row": {
+            "props": {
+              "gap": {
+                "int": [
+                  0,
+                  32
+                ]
+              },
+              "align": {
+                "choice": [
+                  "top",
+                  "center",
+                  "bottom"
+                ]
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "blocks"
+          },
+          "Card": {
+            "props": {
+              "title": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "blocks"
+          },
+          "Toolbar": {
+            "props": {},
+            "required": [],
+            "exactlyOne": [],
+            "children": "blocks"
+          },
+          "Text": {
+            "props": {
+              "tone": {
+                "choice": [
+                  "normal",
+                  "dim",
+                  "strong"
+                ]
+              },
+              "lines": {
+                "int": [
+                  1,
+                  20
+                ]
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "text"
+          },
+          "Heading": {
+            "props": {
+              "level": {
+                "int": [
+                  1,
+                  3
+                ]
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "text"
+          },
+          "Badge": {
+            "props": {
+              "tone": {
+                "choice": [
+                  "neutral",
+                  "accent",
+                  "success",
+                  "warning",
+                  "danger"
+                ]
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "text"
+          },
+          "Stat": {
+            "props": {
+              "label": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "value": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "exactlyOne": [],
+            "children": "none"
+          },
+          "Button": {
+            "props": {
+              "label": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "icon": "icon",
+              "style": {
+                "choice": [
+                  "primary",
+                  "plain"
+                ]
+              },
+              "disabled": "bool",
+              "onPress": "handler"
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "text"
+          },
+          "Segmented": {
+            "props": {
+              "options": {
+                "options": [
+                  2,
+                  8
+                ]
+              },
+              "value": {
+                "text": "shortText",
+                "lines": false,
+                "cut": false
+              },
+              "label": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "onChange": {
+                "handler": "string"
+              }
+            },
+            "required": [
+              "options"
+            ],
+            "exactlyOne": [],
+            "children": "none"
+          },
+          "Select": {
+            "props": {
+              "options": {
+                "options": [
+                  1,
+                  50
+                ]
+              },
+              "value": {
+                "text": "shortText",
+                "lines": false,
+                "cut": false
+              },
+              "label": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "onChange": {
+                "handler": "string"
+              }
+            },
+            "required": [
+              "options"
+            ],
+            "exactlyOne": [],
+            "children": "none"
+          },
+          "TextField": {
+            "props": {
+              "label": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "placeholder": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "defaultValue": {
+                "text": "fieldMax",
+                "lines": true,
+                "cut": false
+              },
+              "value": {
+                "text": "fieldMax",
+                "lines": true,
+                "cut": false
+              },
+              "valueSeq": {
+                "int": [
+                  0,
+                  2147483647
+                ]
+              },
+              "maxLength": {
+                "int": [
+                  1,
+                  10000
+                ]
+              },
+              "disabled": "bool",
+              "onChange": {
+                "handler": "string"
+              },
+              "onSubmit": {
+                "handler": "string"
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "none"
+          },
+          "List": {
+            "props": {
+              "gap": {
+                "int": [
+                  0,
+                  32
+                ]
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "blocks"
+          },
+          "Loading": {
+            "props": {
+              "label": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              }
+            },
+            "required": [],
+            "exactlyOne": [],
+            "children": "none"
+          },
+          "EmptyState": {
+            "props": {
+              "title": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "detail": {
+                "text": "longText",
+                "lines": true,
+                "cut": true
+              },
+              "icon": "icon"
+            },
+            "required": [
+              "title"
+            ],
+            "exactlyOne": [],
+            "children": "none"
+          },
+          "ErrorLine": {
+            "props": {},
+            "required": [],
+            "exactlyOne": [],
+            "children": "text"
+          },
+          "DiscussButton": {
+            "props": {
+              "label": {
+                "text": "shortText",
+                "lines": false,
+                "cut": true
+              },
+              "title": {
+                "line": [
+                  1,
+                  80
+                ],
+                "cut": true
+              },
+              "cards": "cards",
+              "disabled": "bool"
+            },
+            "required": [
+              "title"
+            ],
+            "exactlyOne": [],
+            "children": "none"
+          },
+          "SourceLink": {
+            "props": {
+              "label": {
+                "line": [
+                  1,
+                  200
+                ],
+                "cut": true
+              },
+              "href": "link",
+              "slack": "slackRef",
+              "disabled": "bool"
+            },
+            "required": [
+              "label"
+            ],
+            "exactlyOne": [
+              "href",
+              "slack"
+            ],
+            "children": "none"
+          }
+        },
+        "icons": [
+          "check",
+          "x",
+          "copy",
+          "plus",
+          "info",
+          "list",
+          "eye",
+          "activity",
+          "gauge",
+          "puzzle",
+          "message-square",
+          "chevron-right"
+        ],
+        "signals": {
+          "refresh": "null",
+          "panels": {
+            "list": "string"
+          },
+          "focus": "string"
+        }
+      },
+      "policy": {
+        "permissions": {},
+        "calls": {},
+        "limits": {
+          "nodes": {
+            "value": 5000,
+            "client": true
+          },
+          "depth": {
+            "value": 24,
+            "client": true
+          },
+          "opsPerBatch": {
+            "value": 20000,
+            "client": true
+          },
+          "longText": {
+            "value": 8000,
+            "client": true
+          },
+          "shortText": {
+            "value": 200,
+            "client": true
+          },
+          "fieldMax": {
+            "value": 10000,
+            "client": true
+          },
+          "textBudget": {
+            "value": 400000,
+            "client": true
+          },
+          "codeBytes": {
+            "value": 4194304,
+            "unit": "bytes",
+            "client": true
+          }
+        },
+        "buckets": {}
+      },
+      "introduced": {
+        "calls": {},
+        "args": {},
+        "refusals": {},
+        "enums": {},
+        "fields": {},
+        "limits": {
+          "nodes": 1,
+          "depth": 1,
+          "opsPerBatch": 1,
+          "longText": 1,
+          "shortText": 1,
+          "fieldMax": 1,
+          "textBudget": 1,
+          "codeBytes": 1
+        },
+        "permissions": {},
+        "blocks": {
+          "Panel": 1,
+          "Stack": 1,
+          "Row": 1,
+          "Card": 1,
+          "Toolbar": 1,
+          "Text": 1,
+          "Heading": 1,
+          "Badge": 1,
+          "Stat": 1,
+          "Button": 1,
+          "Segmented": 1,
+          "Select": 1,
+          "TextField": 1,
+          "List": 1,
+          "Loading": 1,
+          "EmptyState": 1,
+          "ErrorLine": 1,
+          "DiscussButton": 1,
+          "SourceLink": 1
+        },
+        "props": {
+          "Panel": {
+            "id": 1
+          },
+          "Stack": {
+            "gap": 1,
+            "align": 1
+          },
+          "Row": {
+            "gap": 1,
+            "align": 1
+          },
+          "Card": {
+            "title": 1
+          },
+          "Text": {
+            "tone": 1,
+            "lines": 1
+          },
+          "Heading": {
+            "level": 1
+          },
+          "Badge": {
+            "tone": 1
+          },
+          "Stat": {
+            "label": 1,
+            "value": 1
+          },
+          "Button": {
+            "label": 1,
+            "icon": 1,
+            "style": 1,
+            "disabled": 1,
+            "onPress": 1
+          },
+          "Segmented": {
+            "options": 1,
+            "value": 1,
+            "label": 1,
+            "onChange": 1
+          },
+          "Select": {
+            "options": 1,
+            "value": 1,
+            "label": 1,
+            "onChange": 1
+          },
+          "TextField": {
+            "label": 1,
+            "placeholder": 1,
+            "defaultValue": 1,
+            "value": 1,
+            "valueSeq": 1,
+            "maxLength": 1,
+            "disabled": 1,
+            "onChange": 1,
+            "onSubmit": 1
+          },
+          "List": {
+            "gap": 1
+          },
+          "Loading": {
+            "label": 1
+          },
+          "EmptyState": {
+            "title": 1,
+            "detail": 1,
+            "icon": 1
+          },
+          "DiscussButton": {
+            "label": 1,
+            "title": 1,
+            "cards": 1,
+            "disabled": 1
+          },
+          "SourceLink": {
+            "label": 1,
+            "href": 1,
+            "slack": 1,
+            "disabled": 1
+          }
+        },
+        "choices": {
+          "Stack.align": {
+            "leading": 1,
+            "center": 1,
+            "trailing": 1
+          },
+          "Row.align": {
+            "top": 1,
+            "center": 1,
+            "bottom": 1
+          },
+          "Text.tone": {
+            "normal": 1,
+            "dim": 1,
+            "strong": 1
+          },
+          "Badge.tone": {
+            "neutral": 1,
+            "accent": 1,
+            "success": 1,
+            "warning": 1,
+            "danger": 1
+          },
+          "Button.style": {
+            "primary": 1,
+            "plain": 1
+          }
+        },
+        "icons": {
+          "check": 1,
+          "x": 1,
+          "copy": 1,
+          "plus": 1,
+          "info": 1,
+          "list": 1,
+          "eye": 1,
+          "activity": 1,
+          "gauge": 1,
+          "puzzle": 1,
+          "message-square": 1,
+          "chevron-right": 1
+        },
+        "signals": {
+          "refresh": 1,
+          "panels": 1,
+          "focus": 1
+        }
+      }
+    }
+  }
+}

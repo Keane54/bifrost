@@ -127,11 +127,12 @@ struct BifrostDataTests {
             #expect(read == service && read.wire == service.wire)
         }
 
-        // A key the wire doesn't give, one left out, a state or level it doesn't name, a percent
-        // over 100 and a time that isn't whole are each nil.
+        // A key the wire doesn't give, as a later Bifrost's sample file can, is left out, while a
+        // key that's missing, a state or level it doesn't name, a percent over 100 and a time that
+        // isn't whole are each nil.
         guard case .object(var row) = sessions[0].wire else { return }
         row["id"] = .string("s-1")
-        #expect(SessionSummary(wire: .object(row)) == nil)
+        #expect(SessionSummary(wire: .object(row))?.wire == sessions[0].wire)
         row["id"] = nil
         row["branch"] = nil
         #expect(SessionSummary(wire: .object(row)) == nil)

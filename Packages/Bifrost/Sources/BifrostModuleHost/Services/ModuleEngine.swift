@@ -66,10 +66,15 @@ final class ModuleEngine {
         let sendCall: @convention(block) (String, String) -> Int = { [weak self] name, args in
             self?.call(name, args: args) ?? Refusal.badCall
         }
-        hooks = context.evaluateScript(Self.prelude)?
-            .call(withArguments: [
-                startTimer, sendBatch, sendLog, sendCall, load.locale, load.timeZone,
-            ])
+        // The inventory goes in as JSON text, which the prelude parses and freezes all the way
+        // down, and a line without one leaves the argument out, so the module gets none.
+        var arguments: [Any] = [
+            startTimer, sendBatch, sendLog, sendCall, load.locale, load.timeZone,
+        ]
+        if let inventory = load.inventory, let json = try? JSONEncoder().encode(inventory) {
+            arguments.append(String(decoding: json, as: UTF8.self))
+        }
+        hooks = context.evaluateScript(Self.prelude)?.call(withArguments: arguments)
         let url = URL(string: "bifrost-module:///module.js")
         context.evaluateScript(load.source, withSourceURL: url)
     }
@@ -144,12 +149,14 @@ final class ModuleEngine {
 
     // The globals the host adds, and nothing else: setTimeout, clearTimeout, queueMicrotask, a
     // console that sends log lines, __bifrostSend for the batches, __bifrostCall for calls to
-    // Bifrost and a frozen __bifrostEnvironment with the locale and time zone. The module sets
+    // Bifrost and a frozen __bifrostEnvironment with the locale, the time zone and, when the code
+    // line has one, the inventory, frozen all the way down so the module can't change what the SDK
+    // reads. The built-ins that take a locale use the user's by default. The module sets
     // __bifrostOnEvent itself, and the host calls it with the handler, value and seq of each
     // event, and __bifrostOnSignal, which the host calls with each signal's name and value. The
     // native functions come in as arguments, so the module can't reach them directly.
     private static let prelude = """
-        (function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone) {
+        (function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone, inventory) {
           'use strict';
           const timers = new Map();
           let nextTimer = 1;
@@ -182,7 +189,89 @@ final class ModuleEngine {
             if (!Array.isArray(ops)) throw new TypeError('__bifrostSend needs an array');
             if (!sendBatch(JSON.stringify(ops))) throw new TypeError('__bifrostSend needs JSON');
           };
-          globalThis.__bifrostEnvironment = Object.freeze({ locale, timeZone });
+          const freeze = (value) => {
+            if (typeof value === 'object' && value !== null) {
+              for (const key of Object.keys(value)) freeze(value[key]);
+              Object.freeze(value);
+            }
+            return value;
+          };
+          const environment = { locale, timeZone };
+          if (typeof inventory === 'string') environment.inventory = freeze(JSON.parse(inventory));
+          globalThis.__bifrostEnvironment = Object.freeze(environment);
+          // JavaScriptCore's own default is US English in here, so each built-in that takes a
+          // locale gets the user's when the module gives it none, or a list the standard reads as
+          // empty. One the module does give goes on as it is. A Proxy leaves everything else about
+          // the built-in alone, and its handler has no prototype, so nothing a module puts on
+          // Object.prototype becomes a trap. A plain number or sort goes to a formatter made on its
+          // first use and kept, as JavaScriptCore keeps its own, since one for each call is many
+          // times slower. The getters that give its function are read here, before the module's
+          // code runs, so one it puts in their place doesn't change what a plain call gives.
+          const { apply, construct } = Reflect;
+          const { getCanonicalLocales } = Intl;
+          const givesNone = (locales) => {
+            if (locales === undefined) return true;
+            if (typeof locales === 'string') return false;
+            try {
+              return getCanonicalLocales(locales).length === 0;
+            } catch {
+              // The built-in turns it down itself.
+              return false;
+            }
+          };
+          const localise = (owner, name, { at = 0, kind, once } = {}) => {
+            const value = new Proxy(owner[name], {
+              __proto__: null,
+              apply(target, self, args) {
+                if (givesNone(args[at])) {
+                  const plain = typeof self === kind && args[at + 1] === undefined;
+                  if (plain) return once(self, args[0]);
+                  args[at] = locale;
+                }
+                return apply(target, self, args);
+              },
+              construct(target, args, made) {
+                if (givesNone(args[at])) args[at] = locale;
+                return construct(target, args, made);
+              },
+            });
+            Object.defineProperty(owner, name, { value });
+            return value;
+          };
+          const localiseAll = () => {
+            const { NumberFormat, Collator } = Intl;
+            const get = (Made, name) => Object.getOwnPropertyDescriptor(Made.prototype, name).get;
+            const formatOf = get(NumberFormat, 'format');
+            const compareOf = get(Collator, 'compare');
+            let format;
+            let compare;
+            const numbers = (value) =>
+              (format ??= apply(formatOf, new NumberFormat(locale), []))(value);
+            const strings = (a, b) =>
+              (compare ??= apply(compareOf, new Collator(locale), []))(a, b);
+            for (const name of Object.getOwnPropertyNames(Intl)) {
+              if (typeof Intl[name].supportedLocalesOf !== 'function') continue;
+              const value = localise(Intl, name);
+              Object.defineProperty(value.prototype, 'constructor', { value });
+            }
+            for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+              localise(Date.prototype, name);
+            }
+            localise(Number.prototype, 'toLocaleString', { kind: 'number', once: numbers });
+            localise(BigInt.prototype, 'toLocaleString');
+            localise(Array.prototype, 'toLocaleString');
+            localise(Object.getPrototypeOf(Uint8Array.prototype), 'toLocaleString');
+            const sort = { at: 1, kind: 'string', once: strings };
+            localise(String.prototype, 'localeCompare', sort);
+            localise(String.prototype, 'toLocaleLowerCase');
+            localise(String.prototype, 'toLocaleUpperCase');
+          };
+          // With a locale JavaScriptCore doesn't take, its own default stays and the module starts.
+          let known = false;
+          try {
+            known = Intl.DateTimeFormat.supportedLocalesOf(locale).length > 0;
+          } catch {}
+          if (known) localiseAll();
           // Each waiting call keeps its promise's resolve and reject here until its result comes.
           const calls = new Map();
           const refusal = (code, message) => Object.assign(new Error(message), { code });

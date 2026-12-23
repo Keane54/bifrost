@@ -40,6 +40,8 @@ package actor ModuleRuntime {
         var panelsOwed = false
         var focus: [UInt8]?
         var focusOwed = false
+        // The newest usage the watchdog read, which stays after the end.
+        var usage: HostUsage?
 
         // Hands the owed lines to the outbox if the host takes lines now, the panels first so
         // the focus can't overtake the list it's about. True once nothing's owed, so a line
@@ -63,6 +65,19 @@ package actor ModuleRuntime {
         case line([UInt8]), tooLong, ended
     }
 
+    // A call that has passed the runtime's own checks and goes to the router.
+    private struct Call: Sendable {
+        let id: Int
+        let name: String
+        let args: WireValue
+    }
+
+    // What the router made of a call, for the module to hear.
+    private struct Answer: Sendable {
+        let id: Int
+        let outcome: CallOutcome
+    }
+
     private enum CodeLine {
         case ready([UInt8])
         case refused(StartFailure)
@@ -72,6 +87,9 @@ package actor ModuleRuntime {
     private let code: ModuleCode
     private let hostPath: String
     private let environment: HostEnvironment
+    // What the code line tells the module this build implements, or nil to send none, which only
+    // a test playing a Bifrost from before the inventory does.
+    private let inventory: HostInventory?
     private let limits: ModuleLimits
     private let relay: ScreenRelay
     private let router: any CallRouter
@@ -87,20 +105,23 @@ package actor ModuleRuntime {
     private var lastDropCount: Duration?
     private var watchdog: Watchdog
     private var callsWaiting: Set<Int> = []
+    // The module's storage calls in the order they came, which one task answers one at a time.
+    private let storageCalls = AsyncStream.makeStream(of: Call.self)
     private var attached = false
     private var generation = 0
     private let decoder = JSONDecoder()
 
     package init(
         manifest: ModuleManifest, code: ModuleCode, hostPath: String,
-        environment: HostEnvironment, limits: ModuleLimits, relay: ScreenRelay,
-        router: any CallRouter = UnavailableCalls(), clock: any Clock<Duration> = SuspendingClock(),
-        log: @escaping @Sendable (String) -> Void
+        environment: HostEnvironment, inventory: HostInventory? = .current, limits: ModuleLimits,
+        relay: ScreenRelay, router: any CallRouter = UnavailableCalls(),
+        clock: any Clock<Duration> = SuspendingClock(), log: @escaping @Sendable (String) -> Void
     ) {
         self.manifest = manifest
         self.code = code
         self.hostPath = hostPath
         self.environment = environment
+        self.inventory = inventory
         self.limits = limits
         self.relay = relay
         self.router = router
@@ -114,6 +135,11 @@ package actor ModuleRuntime {
 
     // The host's pid while it runs, and nil before the spawn and once the run has ended.
     package nonisolated var pid: pid_t? { life.withLock { $0.channel?.pid } }
+
+    // The host's footprint and CPU time at the watchdog's newest read, or nil before its first.
+    // It stays once the run has ended, so the hub can say what a host had used when it was
+    // killed.
+    package nonisolated var hostUsage: HostUsage? { life.withLock { $0.usage } }
 
     // MARK: The run
 
@@ -211,9 +237,14 @@ package actor ModuleRuntime {
         offer(.event(handler: event.handler, value: event.value, seq: event.seq))
     }
 
-    // Offers a signal from Bifrost itself, such as "refresh", the same way as an event, and gives
+    // Offers a signal from Bifrost itself, such as refresh, the same way as an event, and gives
     // false for the same reasons, before the code line included.
-    package nonisolated func signal(_ name: String, value: WireValue = .null) -> Bool {
+    package nonisolated func send(_ signal: ModuleSignal) -> Bool {
+        self.signal(signal.name, value: signal.value)
+    }
+
+    // The same with any name and value, for the tests of what a line can hold.
+    nonisolated func signal(_ name: String, value: WireValue = .null) -> Bool {
         offer(.signal(name: name, value: value))
     }
 
@@ -222,9 +253,7 @@ package actor ModuleRuntime {
     // the panels list and the code line when it comes before, or when a full outbox turned it
     // away, so the module always hears the newest one. True when it went out now.
     package nonisolated func focus(_ panel: String) -> Bool {
-        guard let line = Self.line(.signal(name: "focus", value: .string(panel))) else {
-            return false
-        }
+        guard let line = Self.line(.focus(panel)) else { return false }
         return life.withLock { s in
             s.focus = line
             s.focusOwed = true
@@ -247,8 +276,7 @@ package actor ModuleRuntime {
     // overtake a newer one, and one that a full outbox turns away goes ahead of the next event or
     // signal, or at the watchdog's next tick, so the module always ends up with the newest list.
     package nonisolated func setPanels(_ ids: [String]) {
-        let list = WireValue.array(ids.map(WireValue.string))
-        guard let line = Self.line(.signal(name: "panels", value: list)) else { return }
+        guard let line = Self.line(.panels(ids)) else { return }
         life.withLock { s in
             s.panels = line
             s.panelsOwed = true
@@ -266,6 +294,10 @@ package actor ModuleRuntime {
             guard s.accepting, let channel = s.channel, s.payOwed() else { return false }
             return channel.offer(line)
         }
+    }
+
+    private static func line(_ signal: ModuleSignal) -> [UInt8]? {
+        line(.signal(name: signal.name, value: signal.value))
     }
 
     // The message's line, or nil when it would be over the host's cap or nested deeper than the
@@ -331,7 +363,9 @@ package actor ModuleRuntime {
     // The code line, once the code has passed its checks: the size, the hash Load recorded, then
     // the line's own cap, as JSON escapes can make a 4 MB module.js twice that on the wire. Load
     // refuses code that's empty or isn't UTF-8 before it records a hash, so bytes like that which
-    // still match theirs weren't recorded by Load, and Reload runs its checks again.
+    // still match theirs weren't recorded by Load, and Reload runs its checks again. The line
+    // carries the inventory too, which the host puts where the module finds it before its code
+    // runs.
     private func codeLine() -> CodeLine {
         guard code.bytes.count <= limits.codeBytes else { return .refused(.codeTooLarge) }
         guard ModuleCode.sha256(of: code.bytes) == code.sha256 else {
@@ -340,7 +374,8 @@ package actor ModuleRuntime {
         guard !code.bytes.isEmpty, let source = String(validating: code.bytes, as: UTF8.self)
         else { return .refused(.codeChanged) }
         let load = CodeLoad(
-            source: source, locale: environment.locale, timeZone: environment.timeZone)
+            source: source, locale: environment.locale, timeZone: environment.timeZone,
+            inventory: inventory?.wire)
         guard let data = try? HostMessage.code(load).encoded() else {
             return .refused(.codeChanged)
         }
@@ -394,7 +429,11 @@ package actor ModuleRuntime {
     // MARK: While the module runs
 
     // The writer and the watchdog run as children, and the reader runs in the body so it can add
-    // a child for each call. Once the reader stops, everything else is cancelled.
+    // a child for each call. The storage calls share one child, as two of them can touch the same
+    // key: with a child each, an older save could land after a newer one. Their answers go out
+    // from another, in the same order, so a module that's slow to read them doesn't hold up its
+    // next save. Once the reader stops, everything else is cancelled, and the storage calls still
+    // in line are dropped.
     private func serve(_ channel: ProcessChannel, elapsed: @escaping @Sendable () -> Duration)
         async
     {
@@ -403,6 +442,16 @@ package actor ModuleRuntime {
             // watchdog finds out which.
             group.addTask { try? await channel.pumpOutbox() }
             group.addTask { await self.watch(channel, elapsed: elapsed) }
+            let answers = AsyncStream.makeStream(of: Answer.self)
+            group.addTask { [calls = storageCalls.stream] in
+                for await call in calls {
+                    if self.hasEnded { return }
+                    answers.continuation.yield(await self.answer(call))
+                }
+            }
+            group.addTask {
+                for await answer in answers.stream { await self.settle(answer, on: channel) }
+            }
             await read(channel, elapsed: elapsed, calls: &group)
             group.cancelAll()
         }
@@ -500,18 +549,26 @@ package actor ModuleRuntime {
             case .object = args, HostLimits.callArgsFit(args)
         else { return .protocolFault("bad-call") }
         callsWaiting.insert(id)
-        group.addTask { [router] in
-            let outcome = await router.answer(name: name, args: args)
-            await self.settle(id, with: outcome, on: channel)
+        let call = Call(id: id, name: name, args: args)
+        if StorageCall.Name(exactly: name) != nil {
+            storageCalls.continuation.yield(call)
+        } else {
+            group.addTask { await self.settle(self.answer(call), on: channel) }
         }
         return nil
     }
 
+    // Runs off the actor, so a slow answer never holds up the reader.
+    @concurrent
+    private nonisolated func answer(_ call: Call) async -> Answer {
+        Answer(id: call.id, outcome: await router.answer(name: call.name, args: call.args))
+    }
+
     // The result waits its turn in the outbox rather than being dropped, as the module's promise
     // would never settle without it. A result that comes after the end has nowhere to go.
-    private func settle(_ id: Int, with outcome: CallOutcome, on channel: ProcessChannel) async {
-        callsWaiting.remove(id)
-        guard !hasEnded, let line = Self.resultLine(id, outcome) else { return }
+    private func settle(_ answer: Answer, on channel: ProcessChannel) async {
+        callsWaiting.remove(answer.id)
+        guard !hasEnded, let line = Self.resultLine(answer.id, answer.outcome) else { return }
         _ = await channel.send(line)
     }
 
@@ -561,13 +618,18 @@ package actor ModuleRuntime {
     // Ticks the watchdog every footprintPoll until the run ends. A ping that doesn't fit in the
     // outbox is dropped, and as a full outbox means the host isn't reading, the missed pong is
     // fair. Each tick also hands over a panels list that a full outbox turned away, so it reaches
-    // the module even when nothing else goes out.
+    // the module even when nothing else goes out. The one read of the host's usage that gives the
+    // watchdog its footprint is kept too, so its CPU time comes at no extra cost.
     private func watch(_ channel: ProcessChannel, elapsed: @Sendable () -> Duration) async {
         while true {
             do { try await clock.sleep(for: limits.footprintPoll) } catch { return }
             if hasEnded { return }
-            life.withLock { _ = $0.payOwed() }
-            for action in watchdog.tick(at: elapsed(), footprint: channel.footprint()) {
+            let usage = channel.usage()
+            life.withLock { s in
+                _ = s.payOwed()
+                if let usage { s.usage = usage }
+            }
+            for action in watchdog.tick(at: elapsed(), footprint: usage?.footprint) {
                 switch action {
                 case .ping(let id):
                     if let line = try? HostMessage.ping(id).encoded() {

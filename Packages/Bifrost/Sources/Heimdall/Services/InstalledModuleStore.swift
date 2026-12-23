@@ -1,27 +1,34 @@
 import BifrostFoundation
 import Foundation
 
-// installed.json: the installed modules, in the order they went in, and the top-level fields a
-// later app wrote, which a save writes back (docs/behaviour/stores.md).
+// installed.json: the installed modules, in the order they went in, the entries this build can't
+// use, and the top-level fields a later app wrote, which a save writes back
+// (docs/behaviour/stores.md).
 private struct InstalledModulesFile: ModuleStoreFile {
     var modules: [InstalledModule] = []
+    var entries = KeptEntries<InstalledModule>()
     var unknown = UnknownFields()
-    // Only set by the decode: the entries it dropped, for the log, the version of a file a later
-    // app wrote (a number above 1), whether the store must never save over the file, as it gave a
-    // version other than 1 or a version 1 list that didn't decode, and whether it read a version 1
-    // list, which is the only time the record is the whole truth about the folders under
-    // Modules/installed. held has the ids of the entries it dropped, where Load would take the id,
-    // as a later app may have written them and still run them, and heldVersions the folder of each
-    // previous version it dropped, by the module's id, as that app may still go back to it.
+    // Only set by the decode: the entries it doesn't trust, for the log, the version of a file a
+    // later app wrote (a number above 1), whether the store must never save over the file, as it
+    // gave a version other than 1 or a version 1 list that didn't decode, and whether it read a
+    // version 1 list, which is the only time the record is the whole truth about the folders
+    // under Modules/installed. leaving has the ids whose whole folder stays, as an entry this
+    // build can't use names it, and heldVersions the folder of each previous version it can't
+    // read, by the module's id, as a later app may still go back to it.
     var dropped: [String] = []
     var laterVersion: Double?
     var readOnly = false
     var listed = false
-    var held: Set<String> = []
+    var leaving: Set<String> = []
     var heldVersions: [String: Set<String>] = [:]
 
-    init(modules: [InstalledModule] = [], unknown: UnknownFields = UnknownFields()) {
+    init(
+        modules: [InstalledModule] = [],
+        entries: KeptEntries<InstalledModule> = KeptEntries(),
+        unknown: UnknownFields = UnknownFields()
+    ) {
         self.modules = modules
+        self.entries = entries
         self.unknown = unknown
     }
 }
@@ -34,123 +41,71 @@ extension InstalledModulesFile {
     // A version other than 1, or none, opens with no modules and is marked, so the store never
     // saves over it, and so is a version 1 file whose modules isn't a list, as a save naming only
     // the modules installed from now on would let the next open's tidy take every folder it held.
-    // In a version 1 file each entry is read and checked on its own, so one that doesn't decode,
-    // isn't one Bifrost could have written or repeats an id goes alone, and dropped names it as
-    // modules[<index>], with the id when the entry decoded. A previous version that fails its
-    // checks only costs the module its way back, and dropped names it as modules[<index>].previous.
-    // A dropped entry's id goes into held too, and a dropped previous version's folder into
-    // heldVersions when it's a version folder's name, so its files stay until a save has dropped it
-    // for good. An unknown value with no JSON form throws NoJSONForm, so the store keeps a copy of
-    // the file.
+    // In a version 1 file each entry is read and checked on its own (KeptEntries), so one that
+    // doesn't decode or isn't one Bifrost could have written is held rather than trusted, and one
+    // that repeats an id goes, with each named in dropped. A previous version that fails its
+    // checks only costs the module its way back. An unknown top-level value with no JSON form
+    // throws NoJSONForm, so the store keeps a copy of the file.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
         let version = try? container.decode(Double.self, forKey: .version)
-        guard version == 1 else {
+        guard version == Double(ModuleStoreFiles.version) else {
             laterVersion = version.flatMap { $0 > 1 ? $0 : nil }
             readOnly = true
             return
         }
-        guard let entries = try? container.decode([StoredElement].self, forKey: .modules) else {
+        guard
+            let elements = try? container.decode(
+                [KeptElement<InstalledModule>].self, forKey: .modules)
+        else {
             dropped = ["modules"]
             readOnly = true
             return
         }
         listed = true
-        var ids: Set<String> = []
-        for (index, element) in entries.enumerated() {
-            guard let stored = element.entry else {
-                dropped.append("modules[\(index)]")
-                hold(element.id)
-                continue
-            }
-            var module = stored.module
-            let shownID = ModuleManifest.printableID(module.id)
-            guard module.isTrusted, ids.insert(module.id).inserted else {
-                dropped.append("modules[\(index)] (\(shownID))")
-                hold(module.id)
-                continue
-            }
-            let previousFails = module.previous.map { !module.fits($0) } ?? false
-            if stored.previousDropped || previousFails {
-                module.previous = nil
-                dropped.append("modules[\(index)].previous (\(shownID))")
-                if let folder = stored.previousFolder, InstallFolders.isFolderName(folder) {
-                    heldVersions[module.id, default: []].insert(folder)
-                }
-            }
-            modules.append(module)
-        }
-    }
-
-    // Holds the id of an entry the decode drops, when it's one Load would take, so the tidy
-    // leaves that module's folder alone. An entry this build can't read, such as one asking for
-    // a permission a later Bifrost added, then keeps its files for that later app to run.
-    private mutating func hold(_ id: String?) {
-        if let id, ModuleManifest.isValidID(id) { held.insert(id) }
+        var found = KeptEntries<InstalledModule>.Found()
+        entries = KeptEntries(elements, found: &found)
+        modules = found.modules
+        dropped = found.untrusted
+        leaving = found.leaving
+        heldVersions = found.previous
     }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
-        try container.encode(1, forKey: .version)
-        try container.encode(modules, forKey: .modules)
+        try container.encode(ModuleStoreFiles.version, forKey: .version)
+        var list = container.nestedUnkeyedContainer(forKey: .modules)
+        try entries.encode(modules, to: &list)
         try unknown.encode(to: encoder)
     }
 }
 
-// One element of the list, which always decodes: the entry when it does, and its id read on its
-// own, so an entry that doesn't decode can still hold its folder.
-private struct StoredElement: Decodable {
-    let entry: StoredEntry?
-    let id: String?
+extension InstalledModule: KeptModule {
+    static let idPath = ["id"]
+    static let folderPath = ["source", "path"]
 
-    private enum Key: String, CodingKey {
-        case id
-    }
+    var keptID: String { id }
 
-    init(from decoder: any Decoder) throws {
-        entry = try? StoredEntry(from: decoder)
-        id = try? decoder.container(keyedBy: Key.self).decode(String.self, forKey: .id)
-    }
-}
-
-// One entry as the file holds it, with a note of whether it gave a previous version that didn't
-// decode, which InstalledModule's own decode reads as none, so the log can still name it, and
-// that version's folder read on its own, so its files can stay all the same.
-private struct StoredEntry: Decodable {
-    let module: InstalledModule
-    let previousDropped: Bool
-    let previousFolder: String?
-
-    private enum Key: String, CodingKey {
-        case previous
-    }
-
-    private enum VersionKey: String, CodingKey {
-        case folder
-    }
-
-    init(from decoder: any Decoder) throws {
-        module = try InstalledModule(from: decoder)
-        let container = try decoder.container(keyedBy: Key.self)
-        let given = (try? container.decodeNil(forKey: .previous)) == false
-        previousDropped = given && module.previous == nil
-        previousFolder = try? container.nestedContainer(keyedBy: VersionKey.self, forKey: .previous)
-            .decode(String.self, forKey: .folder)
-    }
-}
-
-extension InstalledModule {
-    // True for an entry Bifrost could have written, which every start can then trust: its id is
-    // one Load takes and is its manifest's, the manifest passes Load's checks and gives the
-    // current version's code hash and version, and the current version passes its own checks. A
-    // GitHub install's repo id is a whole number above 0, or not there yet for a module installed
-    // before Bifrost kept it, and a folder install has none.
-    fileprivate var isTrusted: Bool {
-        ModuleManifest.isValidID(id) && id == manifest.id
-            && ModuleStoreFiles.passesLoad(manifest) && manifest.codeSha256 != nil
+    // True for an entry Bifrost could have written, which every start can then trust once its id
+    // and its manifest have passed Load's checks (KeptEntries): its id is its manifest's, the
+    // manifest gives the current version's code hash and version, and the current version passes
+    // its own checks. A GitHub install's repo id is a whole number above 0, or not there yet for
+    // a module installed before Bifrost kept it, and a folder install has none.
+    var isTrusted: Bool {
+        id == manifest.id && manifest.codeSha256 != nil
             && manifest.codeSha256 == current.codeSha256 && manifest.version == current.version
             && fits(current) && repoIDFits
+    }
+
+    var lacksPrevious: Bool { previous == nil }
+
+    mutating func dropBadPrevious() {
+        if let given = previous, !fits(given) { previous = nil }
+    }
+
+    func keepsPrevious(of entry: InstalledModule) -> Bool {
+        previous == nil && current == entry.current
     }
 
     private var repoIDFits: Bool {
@@ -191,15 +146,27 @@ extension InstalledModule {
 package final class InstalledModuleStore {
     nonisolated private static let what = "the installed modules"
 
+    // The modules Bifrost trusts, and the ones it only keeps, which nothing ever starts.
     package private(set) var modules: [InstalledModule]
+    package private(set) var held: [HeldModule]
+    private var entries: KeptEntries<InstalledModule>
+    private let inventory: HostInventory
     // The top-level fields of the file that this app doesn't know. Each save writes them back.
     private let unknown: UnknownFields
     // nil when the file or its folder couldn't be read or made private, or the file is of a
     // version other than 1 or its list didn't decode, so nothing is saved.
     private let queue: SaveQueue<InstalledModulesFile>?
+    let state: ModuleListState
 
-    private init(_ file: InstalledModulesFile, saver: FileSaver?) {
+    private init(
+        _ file: InstalledModulesFile, saver: FileSaver?, state: ModuleListState,
+        inventory: HostInventory
+    ) {
+        self.state = state
         modules = file.modules
+        entries = file.entries
+        held = file.entries.heldModules(on: inventory)
+        self.inventory = inventory
         unknown = file.unknown
         queue = saver.map(SaveQueue.init)
     }
@@ -220,29 +187,45 @@ package final class InstalledModuleStore {
     // version, or with no version or one below 1, and a version 1 file whose list didn't decode,
     // also never get a save over them, as a list naming only this build's installs would let the
     // next open's tidy take every other folder, so an install refuses instead. For the same reason
-    // an entry the decode drops keeps its whole folder, and a previous version it drops keeps its
-    // own, and each only goes at the open after a save has left it out. A test gives its own log,
-    // and the steps of the safe write.
+    // an entry this build can't use keeps its whole folder for as long as the file has it, and a
+    // previous version it can't read keeps its own. The inventory only says why an entry is held.
+    // A test gives its own log, and the steps of the safe write.
     package static func open(
-        folder: URL, log: any StoreLog = SystemStoreLog(), steps: WriteSteps = .system
+        folder: URL, inventory: HostInventory = .current, log: any StoreLog = SystemStoreLog(),
+        steps: WriteSteps = .system
     ) async -> InstalledModuleStore {
-        let (opened, tidies) = await openFile(file(in: folder), log: log, steps: steps)
-        if tidies {
+        let (opened, state) = await openFile(file(in: folder), log: log, steps: steps)
+        if state == .whole {
             let record = opened.value
-            await InstallFolders.tidy(keeping: keeping(record), leaving: record.held, in: folder)
+            await InstallFolders.tidy(
+                keeping: keeping(record), leaving: record.leaving, in: folder)
         }
-        return InstalledModuleStore(opened.value, saver: opened.saver)
+        return InstalledModuleStore(
+            opened.value, saver: opened.saver, state: state, inventory: inventory)
     }
-
-    // False when the store never saves, so an install refuses before it asks.
-    var canSave: Bool { queue != nil }
 
     // Sets the list at once and saves it. The task ends after the write of the newest list, or
     // at once when the store doesn't save.
     @discardableResult
     package func replace(_ modules: [InstalledModule]) -> Task<Void, Never> {
         self.modules = modules
-        return queue?.save(InstalledModulesFile(modules: modules, unknown: unknown)) ?? Task {}
+        entries.note(modules)
+        return queue?.save(
+            InstalledModulesFile(modules: modules, entries: entries, unknown: unknown)) ?? Task {}
+    }
+
+    // Takes an entry this build can't use out of the list and saves it, and gives whether the
+    // file no longer has it. A save that fails puts the entry back, as the file still names it.
+    package func removeHeld(_ id: String) -> Task<Bool, Never> {
+        guard let entry = entries.removeHeld(id) else { return Task { false } }
+        held.removeAll { $0.id == id }
+        let written = save(modules)
+        return Task {
+            if await written.value { return true }
+            entries.putBack(entry)
+            held = entries.heldModules(on: inventory)
+            return false
+        }
     }
 
     // Sets the list at once and saves it, like replace, but the task gives whether the file now
@@ -258,7 +241,7 @@ package final class InstalledModuleStore {
     }
 
     // The version folders each module keeps: its current one and the one before it, or the
-    // folder of a previous version the decode dropped.
+    // folder of a previous version this build can't read.
     private static func keeping(_ record: InstalledModulesFile) -> [String: Set<String>] {
         var kept = record.heldVersions
         for module in record.modules {
@@ -272,16 +255,16 @@ package final class InstalledModuleStore {
 
     // The Modules folder is made private before the read (ModuleStoreFiles.openPrivate). A file
     // of another version, or whose list didn't decode, opens with no saver, as a read error does,
-    // so this build reads it but never writes over it. The second value says whether the record
-    // is complete enough to tidy the folders by.
+    // so this build reads it but never writes over it. Only a whole record is complete enough to
+    // tidy the folders by.
     @concurrent private static func openFile(
         _ file: URL, log: any StoreLog, steps: WriteSteps
-    ) async -> (FileSaver.Opened<InstalledModulesFile>, Bool) {
+    ) async -> (FileSaver.Opened<InstalledModulesFile>, ModuleListState) {
         var opened = ModuleStoreFiles.openPrivate(
             file, default: InstalledModulesFile(), what: what, log: log, steps: steps)
         if opened.value.readOnly { opened.saver = nil }
-        var info = stat()
-        let missing = lstat(file.path(percentEncoded: false), &info) != 0 && errno == ENOENT
-        return (opened, opened.saver != nil && (opened.value.listed || missing))
+        let state = ModuleListState(
+            saves: opened.saver != nil, listed: opened.value.listed, file: file)
+        return (opened, state)
     }
 }

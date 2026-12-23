@@ -2,12 +2,12 @@ import BifrostFoundation
 
 /// Decides if this build of the app may run. The app calls it after the start rule.
 ///
-/// Before cutover, the release app has the bundle ID of the Electron app. If it starts, it can
-/// use the data of the Electron app. Thus only the development app may run until cutover.
+/// A Release build made on a Mac has the bundle ID of the Bifrost people have installed, so if it
+/// started it could use that app's data. Only the development app and a release may run.
 public enum StartGuard {
     /// The development app may always run. The release app may run only with `cutover`.
-    /// The app passes true only when the build sets the condition BIFROST_CUTOVER. No build
-    /// configuration sets it before cutover.
+    /// The app passes true only when its build set the condition BIFROST_CUTOVER, which only the
+    /// Release workflow does, on the command line. No build configuration ever sets it.
     public static func mayStart(variant: AppVariant, cutover: Bool) -> Bool {
         switch variant {
         case .development: true

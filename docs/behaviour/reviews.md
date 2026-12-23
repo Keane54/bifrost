@@ -2644,7 +2644,7 @@ What the panel shows below the tabs depends on where Reviews is:
 | --- | --- |
 | Watch GitHub is off | "Reviews is off. Turn on Watch GitHub in Settings to see your pull requests." and an Open Settings button, with no tabs |
 | On, with no answer yet | "Checking GitHub…", with no tabs |
-| On, but Bifrost can't find Claude Code | "Reviews needs Claude Code, and Bifrost can't find it. Install it, then open Bifrost again.", with no tabs; Reviews doesn't start in this run |
+| On, but Bifrost can't find Claude Code | "Reviews needs Claude Code, and Bifrost can't find it. Install it, then open Bifrost again.", with no tabs; Reviews doesn't start until Bifrost finds it, at the next start or with Try again in Settings > Live details |
 | The store didn't open | The store's own line, such as "Reviews is running in another copy of Bifrost.", with no tabs; this copy does nothing on GitHub |
 | gh is missing or logged out before the first good poll | The friendly gh line in place of the rows |
 | Any other failure of the first poll | Only the gh line, at the bottom |

@@ -1,0 +1,52 @@
+// React's own exports, as far as inspect can speak for them, as they aren't the SDK's to describe.
+// inspect-react.test.ts draws each of the first list with the module's own renderer, and holds the
+// two lists together to everything the React the framework is built with exports.
+export const inModules: readonly string[] = [
+  'Activity',
+  'Children',
+  'Component',
+  'Fragment',
+  'Profiler',
+  'PureComponent',
+  'StrictMode',
+  'Suspense',
+  'cloneElement',
+  'createContext',
+  'createElement',
+  'createRef',
+  'forwardRef',
+  'isValidElement',
+  'lazy',
+  'memo',
+  'startTransition',
+  'use',
+  'useActionState',
+  'useCallback',
+  'useContext',
+  'useDebugValue',
+  'useDeferredValue',
+  'useEffect',
+  'useEffectEvent',
+  'useId',
+  'useImperativeHandle',
+  'useInsertionEffect',
+  'useLayoutEffect',
+  'useMemo',
+  'useOptimistic',
+  'useReducer',
+  'useRef',
+  'useState',
+  'useSyncExternalStore',
+  'useTransition',
+]
+
+// Those nobody has tried in a module, which inspect says nothing about either way.
+export const untried: readonly string[] = [
+  'ViewTransition',
+  'act',
+  'addTransitionType',
+  'cache',
+  'cacheSignal',
+  'captureOwnerStack',
+  'version',
+]

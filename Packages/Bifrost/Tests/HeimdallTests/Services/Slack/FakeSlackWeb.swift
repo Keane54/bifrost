@@ -23,13 +23,14 @@ enum SlackFixtures {
     // The exchange's answer: the user's tokens under authed_user, and a bot token at the top level
     // only when asked for.
     static func grant(
-        _ pair: Int = 0, scope: String = scopes, expiresIn: Int = 43_199, bot: String? = nil
+        _ pair: Int = 0, scope: String = scopes, expiresIn: Int = 43_199, bot: String? = nil,
+        team: String = teamID, name: String = teamName
     ) -> Data {
         let top = bot.map { #""access_token":"\#($0)","token_type":"bot","# } ?? ""
         return Data(
             """
             {"ok":true,"app_id":"A0EXAMPLE1","enterprise":null,"is_enterprise_install":false,\(top)
-            "team":{"id":"\(teamID)","name":"\(teamName)"},
+            "team":{"id":"\(team)","name":"\(name)"},
             "authed_user":{"id":"\(userID)","scope":"\(scope)","access_token":"\(access[pair])",
             "token_type":"user","refresh_token":"\(refresh[pair])","expires_in":\(expiresIn)}}
             """.utf8)
@@ -73,7 +74,7 @@ enum SlackFixtures {
 
 // One request the fake got: the method, the form's names in order with its values, the token it
 // went with, and when on the test's clock it came, for a fake that has one.
-struct SlackCall: Sendable, Equatable {
+struct SlackWebCall: Sendable, Equatable {
     let method: SlackMethod
     let names: [String]
     let args: [String: String]
@@ -89,7 +90,7 @@ final class FakeSlackWeb: SlackWeb {
     private struct State {
         var queued: [SlackMethod: [SlackReply]] = [:]
         var standing: [SlackMethod: SlackReply] = [:]
-        var calls: [SlackCall] = []
+        var calls: [SlackWebCall] = []
         var gates: [SlackMethod: TestGate] = [:]
     }
 
@@ -100,9 +101,9 @@ final class FakeSlackWeb: SlackWeb {
         self.clock = clock
     }
 
-    var calls: [SlackCall] { state.withLock { $0.calls } }
+    var calls: [SlackWebCall] { state.withLock { $0.calls } }
 
-    func calls(_ method: SlackMethod) -> [SlackCall] { calls.filter { $0.method == method } }
+    func calls(_ method: SlackMethod) -> [SlackWebCall] { calls.filter { $0.method == method } }
 
     // The method's next calls answer with these, in order.
     func answer(_ method: SlackMethod, _ replies: SlackReply...) {
@@ -125,7 +126,7 @@ final class FakeSlackWeb: SlackWeb {
         let at = clock?.now.offset
         let (reply, gate) = state.withLock { s -> (SlackReply, TestGate?) in
             s.calls.append(
-                SlackCall(
+                SlackWebCall(
                     method: method, names: args.map(\.0),
                     args: Dictionary(args, uniquingKeysWith: { first, _ in first }),
                     token: token, at: at))

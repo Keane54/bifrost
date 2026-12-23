@@ -47,6 +47,18 @@ caller can check.
   once the program has ended, after the grace and a SIGKILL if it needs them, so the caller knows
   that nothing of the run still runs. Such a command needs SIGKILL or a grace, or the wait could
   last for ever.
+- A command can ask to own its process group (`ownsGroup`), which only a module job does.
+  Foundation's `Process` starts each program as the leader of a group of its own, and the runner
+  checks that straight after the start, killing a program that doesn't lead one so its run ends
+  `notStarted`. Every signal then goes to the whole group and to the program itself, in case it
+  has moved to another group, and one more SIGKILL goes to the group once the program has ended,
+  unless a stop's SIGKILL already reached it while the program ran. So nothing the program started
+  outlives the run, unless it left the group with `setsid` or `setpgid`, or was started through
+  launchd (`open`, `launchctl` or an XPC service) and so was never in it. That last SIGKILL goes
+  after Foundation has reaped the program, so if the group is empty by then and a new process got
+  the same pid and made itself a group leader in that moment, it would get it. That needs the pid
+  counter to come all the way round, so we don't expect to see it. A program that ends before the
+  check keeps its result.
 - With no input, stdin is empty and closed. A program that ends before it reads its input still
   gives its result, and the app doesn't crash (Bifrost handles EPIPE).
 - A name with no slash is looked up on the `PATH` of the command's environment, or on
@@ -161,7 +173,9 @@ and which environment to run it in.
   and never runs a real login shell.
 - Without claude, the app reads no session list and logs `Bifrost cannot find claude, so it does
   not read the session list.` Each Overview then shows `Bifrost can't find Claude Code. Install
-  it, then open Bifrost again.` in its error line.
+  it, then open Bifrost again.` in its error line. Try again in Settings > Live details, in Skills
+  or in the Setup dialog runs the same lookup, login shell included, and the start goes on if it
+  finds claude ([shell.md](shell.md)).
 
 ## Running claude
 

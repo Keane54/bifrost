@@ -1,0 +1,7 @@
+{
+  "id": "minimal",
+  "name": "Minimal",
+  "version": "0.1.0",
+  "framework": 1,
+  "panels": [{ "id": "main", "title": "Minimal", "icon": "puzzle" }]
+}

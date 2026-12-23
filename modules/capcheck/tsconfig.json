@@ -1,0 +1,10 @@
+// The lab runs under Node, so it's checked with Node's types, and against the lab's own compiler
+// pin, which is the point of the lab: its API proof only compiles if the declarations say what it
+// uses. The thin caller and the bench bring the framework's module compiler in with them.
+{
+  "extends": "../tsconfig.node.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["src", "test", "bench.ts"]
+}

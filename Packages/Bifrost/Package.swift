@@ -58,8 +58,8 @@ let package = Package(
         // module, because the host links nothing but Foundation and JavaScriptCore, and it sits up
         // here so Heimdall can use it.
         module("BifrostModuleHostCore"),
-        // sandbox.h is in no Swift module and sandbox_init is deprecated, so the host makes that
-        // one call through this small C target.
+        // sandbox.h is in no Swift module, sandbox_init is deprecated and Swift 6 won't read
+        // bootstrap_port, so the host makes those calls through this small C target.
         .target(name: "BifrostModuleHostSandbox"),
         // The module host, one process for each running module, which runs the module's
         // JavaScript in its own sandbox and talks JSON lines with its parent.
@@ -169,13 +169,16 @@ let package = Package(
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostSessions",
             ],
             resources: [.copy("Fixtures")]),
-        // Heimdall's tests drive a fake host, as the test sandbox can't start the real one.
+        // Heimdall's tests drive a fake host, as the test sandbox can't start the real one. The
+        // old clients in Fixtures/OldClients are modules built with older SDKs, which
+        // scripts/module-host-check/old-clients.sh runs in the real host outside it.
         tests(
             "Heimdall",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostModuleHostCore",
-            ]),
+            ],
+            resources: [.copy("Fixtures")]),
         // The settings and the state files of the Daily update, as the Electron app wrote them.
         tests(
             "BifrostDailyUpdate", ["BifrostFoundation", "BifrostSessions"],

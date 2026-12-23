@@ -1,0 +1,21 @@
+{
+  "framework": 1,
+  "id": "same-bundle-check",
+  "name": "Same bundle check",
+  "panels": [
+    {
+      "id": "main",
+      "title": "Search the channel",
+      "icon": "message-square"
+    }
+  ],
+  "permissions": [
+    {
+      "id": "slack-read",
+      "reason": "Searches the newest messages in the channel you choose.",
+      "optional": true
+    }
+  ],
+  "version": "1.0.0",
+  "codeSha256": "591cb62cd950fe1cc052290da7115de7975832a8d93dbe4314164f3b59004037"
+}

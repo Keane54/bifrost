@@ -1,8 +1,12 @@
 // The Slack demo module, Channel digest: one panel that shows the newest messages in the channels
 // the user chose for it, through useSlack, each with its author's name and an Open in Slack link,
 // and a web link that asks before it opens, as open-links names no host, so a hands-on run can try
-// slack-read, the channel picker, Slack's links and the link confirm. Every text the user sees
-// here, and the reasons in slack-demo-module.json, is demo text that only this module shows.
+// slack-read, the channel picker, Slack's links and the link confirm. It also keeps the channel it
+// last showed in its storage and opens on it next time, so the run can try Bifrost's offer to clear
+// what a module stored once it loses Slack. Every text the user sees here, and the reasons in
+// slack-demo-module.json, is demo text that only this module shows.
+
+import type { SlackMessage } from '@bifrost-modules/module-framework'
 import {
   Badge,
   Card,
@@ -12,21 +16,24 @@ import {
   Loading,
   Panel,
   Row,
+  render,
   Select,
   SourceLink,
   Stack,
-  Text,
-  render,
   slackText,
+  Text,
   useSlack,
   useSlackChannels,
   useSlackUser,
+  useStorage,
 } from '@bifrost-modules/module-framework'
-import type { SlackMessage } from '@bifrost-modules/module-framework'
-import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 
 const ABOUT = 'https://example.com/'
 const WAITING = 'Waiting for Slack…'
+// The storage key of the channel it last showed.
+const LAST_CHANNEL = 'last-channel'
 
 // The text cut to max UTF-16 units, never through the middle of a pair, as the names slackText
 // puts in can make a message longer than Bifrost sent it, and a text node holds 8,000 at most.
@@ -93,20 +100,32 @@ function Messages({
   )
 }
 
-// The chosen channels in a Select, the first until the user picks another, and its messages
-// under it.
+// The chosen channels in a Select, and the messages of the one it shows under it: the one the
+// user picks, or else the one it last showed while it's still chosen, or else the first. It waits
+// for its storage before it picks, so it doesn't read the first channel on the way.
 function Digest() {
   const { channels, loading, error } = useSlackChannels()
   const [picked, setPicked] = useState<string | null>(null)
-  const channel = channels.find(each => each.id === picked)?.id ?? channels[0]?.id ?? null
+  const [kept, keep, stored] = useStorage<string | null>(LAST_CHANNEL, null)
+  const channel = stored.loading
+    ? null
+    : (channels.find(each => each.id === picked)?.id ??
+      channels.find(each => each.id === kept)?.id ??
+      channels[0]?.id ??
+      null)
+  // Keeps the channel it shows whenever that changes, but not again after a set Bifrost refused,
+  // so a storage that refuses can't have it ask on every render.
+  useEffect(() => {
+    if (channel !== null && channel !== kept && stored.error === null) void keep(channel)
+  }, [channel, kept, keep, stored.error])
   // Channel names for slackText, so a channel a message mentions shows by its name.
   const names = Object.fromEntries(channels.map(each => [each.id, each.name]))
   const failed =
     error === null ? null : <ErrorLine>{`Couldn't list the channels (${error.code}).`}</ErrorLine>
-  let body
+  let body: ReactNode
   if (failed !== null && channel === null) {
     body = failed
-  } else if (channel === null && loading) {
+  } else if (channel === null && (loading || stored.loading)) {
     body = <Loading label={WAITING} />
   } else if (channel === null) {
     body = (

@@ -1,16 +1,22 @@
 // Plays a module's batches into a tree the way the host draws them, for a test to look at. It only
 // follows the ops, so it isn't a check: BatchChecker (check-batch.ts) holds the batches to
 // Heimdall's rules, and this only fails on an op that names a node it doesn't have.
-import type { Json } from '../client/calls.ts'
+
 import type { BlockType } from '../blocks/schema.ts'
+import type { Json } from '../client/calls.ts'
 import type { Op } from '../renderer/tree.ts'
 
-// What the tree shows: a text node as its string, and a block with its id, props and children.
+/** Something on screen in a test: a text as its string, or a block. */
 export type Shown = string | ShownNode
+/** A block on screen in a test, which `run.press` and `run.edit` take. */
 export interface ShownNode {
+  /** Bifrost's own number for it, which a test has no use for. */
   id: number
+  /** Which block it is, such as `Button`. */
   type: BlockType
+  /** Its props as Bifrost has them. A handler is a number of Bifrost's own, so press it instead. */
   props: Record<string, Json>
+  /** The texts and blocks inside it, in order. */
   children: Shown[]
 }
 
@@ -22,7 +28,11 @@ interface Held {
   hidden: boolean
 }
 
-// Returns what the batches show under the root, with hidden nodes left out. A removed node goes
+/**
+ * Turns the raw updates a module sent into the tree they show. `run.tree()` does this for you, so
+ * it's only for updates you got some other way.
+ */
+// Hidden nodes are left out. A removed node goes
 // with everything under it, so an op that names a node the host doesn't have, or no longer has,
 // throws, and so does one Heimdall has no name for.
 export function replay(batches: readonly (readonly Op[])[]): Shown[] {

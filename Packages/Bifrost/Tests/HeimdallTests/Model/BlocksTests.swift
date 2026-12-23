@@ -6,13 +6,8 @@ import Testing
 // The building blocks and what each one takes.
 @Suite("Building blocks")
 struct BlocksTests {
+    // What some blocks take, written out so a slip in ui.json shows here.
     @Test func everyKindHasASchema() {
-        let names: Set<String> = [
-            "Panel", "Stack", "Row", "Card", "Toolbar", "Text", "Heading", "Badge", "Stat",
-            "Button", "Segmented", "Select", "TextField", "List", "Loading", "EmptyState",
-            "ErrorLine", "DiscussButton", "SourceLink",
-        ]
-        #expect(Set(BlockKind.allCases.map(\.rawValue)) == names)
         for kind in BlockKind.allCases {
             let schema = BlockSchema.of(kind, limits: .standard)
             #expect(schema.required.isSubset(of: Set(schema.props.keys)), "\(kind)")
@@ -24,6 +19,8 @@ struct BlocksTests {
         #expect(BlockSchema.of(.select, limits: .standard).props["options"] == .options(1...50))
         let field = BlockSchema.of(.textField, limits: .standard)
         #expect(field.props["maxLength"] == .int(1...10_000))
+        // ui.json can only write the top as a number, and it's the most a wire id can be.
+        #expect(field.props["valueSeq"] == .int(0...wireIDs.upperBound))
         #expect(field.props["value"] == .text(max: 10_000, lines: true))
         #expect(field.props["defaultValue"] == .text(max: 10_000, lines: true))
         #expect(field.props["onChange"] == .handler)

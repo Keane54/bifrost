@@ -16,7 +16,8 @@ private let notFoundText = "gh: Not Found (HTTP 404)\n"
 
 // A stand-in for gh. Each call appends its arguments (tab-separated), its HOME and the folder it
 // runs in to files in the test's folder, then answers from answers/<key>: .out goes to stdout,
-// .err to stderr, .code is the exit code and .sleep makes it hang. A call with no answer fails.
+// .err to stderr, .code is the exit code, .sleep makes it hang and .delay holds the seconds it
+// waits before it answers. A call with no answer fails.
 private struct FakeGH {
     let folder: TemporaryFolder
     let path: String
@@ -41,6 +42,7 @@ private struct FakeGH {
             pwd -P >> "$folder/dirs"
             answer="$folder/answers/$(printf '%s' "$*" | tr ' /:' '___')"
             [ -f "$answer.sleep" ] && exec /bin/sleep 30
+            [ -f "$answer.delay" ] && /bin/sleep "$(cat "$answer.delay")"
             [ -f "$answer.err" ] && cat "$answer.err" >&2
             [ -f "$answer.out" ] && cat "$answer.out"
             [ -f "$answer.code" ] && exit "$(cat "$answer.code")"
@@ -62,17 +64,18 @@ private struct FakeGH {
     // The answer to one call. Any earlier answer to it goes first.
     func answer(
         _ arguments: [String], out: Data? = nil, err: String? = nil, code: Int32? = nil,
-        sleeps: Bool = false
+        sleeps: Bool = false, delay: Int? = nil
     ) throws {
         let key = String(arguments.joined(separator: " ").map { " /:".contains($0) ? "_" : $0 })
         let base = folder.appending("answers/\(key)")
-        for suffix in [".out", ".err", ".code", ".sleep"] {
+        for suffix in [".out", ".err", ".code", ".sleep", ".delay"] {
             try? FileManager.default.removeItem(atPath: base + suffix)
         }
         if let out { try out.write(to: URL(filePath: base + ".out")) }
         if let err { try Data(err.utf8).write(to: URL(filePath: base + ".err")) }
         if let code { try Data("\(code)".utf8).write(to: URL(filePath: base + ".code")) }
         if sleeps { try Data().write(to: URL(filePath: base + ".sleep")) }
+        if let delay { try Data("\(delay)".utf8).write(to: URL(filePath: base + ".delay")) }
     }
 
     func json(_ path: String, _ out: String) throws {
@@ -271,6 +274,46 @@ struct GitHubCLITests {
             try gh.answer(call, err: err, code: 1)
             #expect(await host.latestRelease(repo) == .failure(refusal))
         }
+    }
+
+    // 1C M6: through gh a download is held to fileTimeout rather than requestTimeout. One slower
+    // than a cut-short requestTimeout still arrives, and one that hangs past a cut-short
+    // fileTimeout is offline.
+    @Test func aFileReadGetsTheLongerLimit() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let gh = try FakeGH(in: folder)
+        let repo = try #require(demoRepo)
+        let bytes = Data("export default {}\n".utf8)
+        let download =
+            pinned + ["-H", "Accept:application/octet-stream", "\(api)/releases/assets/12"]
+        var limits = InstallLimits.standard
+        limits.requestTimeout = .milliseconds(500)
+        try gh.answer(download, out: bytes, delay: 1)
+        let slow = await cli(gh, limits: limits).download(asset(bytes), in: repo, limit: 100)
+        #expect(slow == .success(bytes))
+        limits = .standard
+        limits.fileTimeout = .milliseconds(500)
+        try gh.answer(download, sleeps: true)
+        let hung = await cli(gh, limits: limits).download(asset(bytes), in: repo, limit: 100)
+        #expect(hung == .failure(.offline))
+    }
+
+    // A JSON read is held to requestTimeout, whatever fileTimeout is: one slower than a cut-short
+    // fileTimeout still arrives, and one that hangs past a cut-short requestTimeout is offline.
+    @Test func aJSONReadKeepsTheShortOne() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let gh = try FakeGH(in: folder)
+        let repo = try #require(demoRepo)
+        var limits = InstallLimits.standard
+        limits.fileTimeout = .milliseconds(500)
+        try gh.answer(pinned + [api], out: Data(#"{"id":1296269}"#.utf8), delay: 1)
+        #expect(await cli(gh, limits: limits).repoID(repo) == .success(1_296_269))
+        limits = .standard
+        limits.requestTimeout = .milliseconds(500)
+        try gh.answer(pinned + [api], sleeps: true)
+        #expect(await cli(gh, limits: limits).repoID(repo) == .failure(.offline))
     }
 
     // A download that is over its limit is too large, as it is over HTTPS.

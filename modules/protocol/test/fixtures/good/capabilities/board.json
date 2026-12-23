@@ -1,0 +1,39 @@
+{
+  "capability": "board",
+  "doc": ["A board of cards a module reads, which sample mode answers straight from the file. It's",
+          "a test spec for a capability whose every sample is the file's value as it is."],
+  "permissions": {
+    "board-read": { "tier": "standard", "approved": "2026-12-16", "title": "See your board" }
+  },
+  "types": {
+    "BoardCard": {
+      "doc": ["One card, with when it last moved, or null when it never has."],
+      "fields": { "title": { "kept": 80, "trim": true }, "movedAt": { "nullable": "time" } }
+    }
+  },
+  "calls": {
+    "board.cards": {
+      "client": "cards({ filter })", "args": { "filter": { "type": "json", "default": null } },
+      "answer": { "list": "BoardCard" },
+      "doc": ["The cards on the board, top first, which a module can pass any filter to."],
+      "table": { "answer": "The cards, top first" },
+      "sample": { "shape": { "list": "BoardCard" } }
+    },
+    "board.size": {
+      "client": "size()", "args": {}, "answer": { "nullable": { "int": [0, 500] } },
+      "doc": ["How many cards the board holds, or null before Bifrost has read it."],
+      "table": { "answer": "How many cards, or `null`" },
+      "sample": { "shape": { "nullable": { "int": [0, 500] } } }
+    }
+  },
+  "samples": {
+    "demo": { "board.cards": [{ "title": "Plans", "movedAt": null }], "board.size": 1 }
+  },
+  "examples": [
+    { "call": "board.cards", "args": {}, "sample": "demo",
+      "answer": [{ "title": "Plans", "movedAt": null }] },
+    { "call": "board.cards", "args": {}, "refused": "no-sample-data" },
+    { "call": "board.size", "args": {}, "sample": "demo", "answer": 1 },
+    { "call": "board.size", "args": { "colour": "red" }, "refused": "bad-input" }
+  ]
+}

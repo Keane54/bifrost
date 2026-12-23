@@ -58,7 +58,7 @@ private func holds(_ result: Result<ModuleFiles, LoadRefusal>, _ bytes: Data) ->
 }
 
 private func read(_ folder: URL) async -> Result<ModuleFiles, LoadRefusal> {
-    await ModuleFolder.read(folder, limits: .standard)
+    await ModuleFolder.read(folder, limits: .standard, inventory: .current)
 }
 
 @Suite("Module folder", .testTimeLimit)
@@ -149,7 +149,7 @@ struct ModuleFolderTests {
         for (index, (name, manifest, code, passes)) in rows.enumerated() {
             let folder = try moduleFolder("m\(index)", in: parent, manifest: manifest, code: code)
             let checked = ModuleFolder.check(
-                manifest: Data(manifest.utf8), code: code, limits: .standard)
+                manifest: Data(manifest.utf8), code: code, limits: .standard, inventory: .current)
             #expect(await read(folder) == checked, "\(name)")
             #expect(((try? checked.get()) != nil) == passes, "\(name)")
         }

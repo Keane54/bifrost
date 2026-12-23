@@ -13,6 +13,15 @@ struct SlackMessageTests {
         return try SlackReads.page(data).get()
     }
 
+    // A mention's id can be as long as any other of Slack's, so its name can be read too.
+    @Test func aMentionsIDCanBeLong() {
+        let long = "U" + String(repeating: "A", count: 30)
+        let message = SlackMessage(
+            ts: SlackFixtures.ts(5), user: nil, text: "Ask <@\(long)|sam> or <@\(long)A>.",
+            threadTs: nil, replies: 0, edited: false)
+        #expect(message.users == [long])
+    }
+
     // An ordinary message keeps its ts, user, text, thread, replies and edit, and goes to a
     // module with exactly those keys.
     @Test func anOrdinaryMessageReadsWithEveryKey() throws {
@@ -163,8 +172,8 @@ struct SlackMessageTests {
         #expect(SlackMessage(wire: message.wire) == message)
         let channel = SlackChannel(id: SlackFixtures.channel, name: "general")
         #expect(SlackChannel(wire: channel.wire) == channel)
-        let direct = WireValue.object(["id": .string("D0123ABCD"), "name": .string("a")])
-        #expect(SlackChannel(wire: direct) == nil)
+        let named = WireValue.object(["id": .string("general"), "name": .string("a")])
+        #expect(SlackChannel(wire: named) == nil)
     }
 
     // R3: a page is cut to fit the host's line. A channel's keeps its newest messages, and a

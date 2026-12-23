@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostModuleHostSandbox
 import Darwin
 
 // The probes of the self-test, run once the sandbox is on. Each one tries something the sandbox
@@ -8,7 +9,9 @@ enum SelfTestProbe {
     static func run() -> SelfTestResult {
         // The descriptors go first, before the other probes open any of their own.
         let fds = descriptors()
-        return SelfTestResult(fds: fds, read: fileRead(), socket: connection(), spawn: start())
+        return SelfTestResult(
+            fds: fds, read: fileRead(), socket: connection(), spawn: start(), write: fileWrite(),
+            lookup: machLookup())
     }
 
     // The parent hands over 0 to 2 and nothing else. The sandbox checks a file when it's opened,
@@ -62,5 +65,29 @@ enum SelfTestProbe {
         var status: Int32 = 0
         waitpid(child, &status, 0)
         return .allowed
+    }
+
+    // A new file in /private/tmp, which anyone may write to but the profile never allows, so only
+    // the sandbox's EPERM counts as denied, and any other failure is an error (Outcome.of(write:)).
+    // The name has 16 random hex digits after the pid, as another account could plant a file at a
+    // name it can guess, and the EEXIST that would give fails the self-test, so no module could
+    // start. A write that gets through closes and removes its file before it reports.
+    private static func fileWrite() -> SelfTestResult.Outcome {
+        let digits = String(UInt64.random(in: .min ... .max), radix: 16)
+        let suffix = String(repeating: "0", count: 16 - digits.count) + digits
+        let path = "/private/tmp/bifrost-host-probe-\(getpid())-\(suffix)"
+        let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return .of(write: errno) }
+        close(descriptor)
+        unlink(path)
+        return .allowed
+    }
+
+    // A lookup of cfprefsd, which the profile leaves out. bootstrap_look_up has codes of its own
+    // rather than an errno, and only BOOTSTRAP_NOT_PRIVILEGED is the sandbox refusing, so a lookup
+    // that failed any other way, an unknown service for one, still fails the self-test. The shim
+    // gives back any port it got.
+    private static func machLookup() -> SelfTestResult.Outcome {
+        .of(lookup: bifrost_probe_mach_lookup("com.apple.cfprefsd.daemon"))
     }
 }

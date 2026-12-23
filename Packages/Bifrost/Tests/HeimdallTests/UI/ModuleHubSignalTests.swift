@@ -130,7 +130,7 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("Module hub, signals", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub, signals", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubSignalTests {
     init() throws { try TestSandbox.require() }
 
@@ -360,9 +360,10 @@ struct ModuleHubSignalTests {
     // off, after which it hears nothing more. Those two say the user chose, so the module asks
     // again even after a read that failed, and a read's own update doesn't.
     @Test func anUpdateReachesOnlyModulesThatReadTheChannel() async throws {
-        let rig = try HubRig(afterCode: splitNotes)
+        let rig = try HubRig(afterCode: splitNotes, slack: true)
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
+        await rig.slackAccount?.waitForOpen()
         try await rig.loadReading("ideas", id: "ideas", code: "ideas()")
         try await rig.loadReading("notes", id: "notes", code: "notes()")
         core.setChannels([general], module: "ideas")
@@ -394,9 +395,10 @@ struct ModuleHubSignalTests {
     }
 
     // Right after Slack connects, and as a Disconnect or a sign-out drops what the reader held,
-    // each running module that holds slack-read hears all its channels in an update that says
-    // the connection changed, so it asks again even after a read that failed, and one that has
-    // chosen none hears nothing. A read's own update doesn't say so.
+    // each running module that holds slack-read hears its channels in that workspace in an update
+    // that says the connection changed, so it asks again even after a read that failed. One with no
+    // channels there, or none chosen anywhere, hears it with none named, as its calls get another
+    // answer too. A read's own update doesn't say so, and there's none while Slack isn't connected.
     @Test func connectingTellsEverySlackModule() async throws {
         let rig = try HubRig(afterCode: splitNotes, slack: true)
         defer { rig.remove() }
@@ -412,14 +414,23 @@ struct ModuleHubSignalTests {
         #expect(await waitUntil { rig.lines("notes.jsonl").contains(panelsLine(["main"])) })
 
         account.onConnect()
-        #expect(await waitUntil { rig.updates() == [connectionLine([general, random])] })
-        await account.onDisconnect()
-        let twice = [connectionLine([general, random]), connectionLine([general, random])]
-        #expect(await waitUntil { rig.updates() == twice })
-        hub.slackUpdated([general])
-        #expect(await waitUntil { rig.updates() == twice + [updateLine([general])] })
+        let connected = connectionLine([general, random])
+        #expect(await waitUntil { rig.updates() == [connected] })
+        let none = connectionLine([])
+        #expect(await waitUntil { rig.updates("notes.jsonl") == [none] })
+        core.setChannels([general], in: "T0EXAMPLE2", module: "notes")
         #expect(await rig.barrier("notes", file: "notes.jsonl"))
-        #expect(rig.updates("notes.jsonl").isEmpty)
+        #expect(rig.updates("notes.jsonl") == [none])
+        hub.slackUpdated([general])
+        #expect(await waitUntil { rig.updates() == [connected, updateLine([general])] })
+        await account.onDisconnect()
+        let all = [connected, updateLine([general]), connected]
+        #expect(await waitUntil { rig.updates() == all })
+        #expect(await waitUntil { rig.updates("notes.jsonl") == [none, none] })
+        hub.slackUpdated([general])
+        #expect(await rig.barrier())
+        #expect(await rig.barrier("notes", file: "notes.jsonl"))
+        #expect(rig.updates() == all && rig.updates("notes.jsonl") == [none, none])
     }
 
     // A module in sample mode answers its Slack calls from its file, with the file's channels
@@ -479,7 +490,7 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
         let (account, web) = (try #require(rig.slackAccount), try #require(rig.slackWeb))
-        let reader = try #require(core.slack?.reader)
+        let reader = try #require(core.slackService.parts?.reader)
         await account.waitForOpen()
         web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         try await rig.loadReading("ideas", id: "ideas", code: "draw()")
@@ -489,7 +500,7 @@ struct ModuleHubSignalTests {
         #expect(web.calls(.conversationsHistory).count == 1)
 
         hub.panelClosed(mainPanel)
-        await core.waitForReader()
+        await core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(reader))
         #expect(web.calls(.conversationsHistory).count == 1)
@@ -508,7 +519,7 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
         let (account, web) = (try #require(rig.slackAccount), try #require(rig.slackWeb))
-        let reader = try #require(core.slack?.reader)
+        let reader = try #require(core.slackService.parts?.reader)
         await account.waitForOpen()
         web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         try await rig.loadReading("ideas", id: "ideas", code: "draw()")
@@ -518,7 +529,7 @@ struct ModuleHubSignalTests {
         #expect(await waitUntil { hub.sessions["ideas"]?.run == nil })
         #expect(web.calls(.conversationsHistory).count == 1)
 
-        await core.waitForReader()
+        await core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(reader))
         #expect(web.calls(.conversationsHistory).count == 1)

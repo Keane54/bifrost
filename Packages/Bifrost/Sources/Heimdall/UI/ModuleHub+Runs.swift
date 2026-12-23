@@ -67,30 +67,60 @@ extension ModuleHub {
     }
 
     // Reads the module's files off the main actor, then runs it, unless something stopped the
-    // start meanwhile. A module in sample mode reads its sample-data.json too, afresh for every
-    // run, once its code has read cleanly.
+    // start meanwhile. A dev module's folder is read once, with its sample data for sample mode,
+    // and while it holds no whole build of the module the start runs the build kept from its last
+    // Load or Reload (DevFolder.start). First its manifest's requires is held to the inventory, as
+    // Bifrost may have gone back to a version that can't meet what a module installed or loaded
+    // on a later one needs, and then nothing is read or spawned: the module keeps its record, its
+    // panels say why, and it runs again on a Bifrost that has what it needs.
     func start(_ session: ModuleSession) {
         guard sessions[session.id] === session, session.run == nil,
             let hostPath = config.hostPath, let module = entry(session.id), canStart(module)
         else { return }
+        if let incompatibility = config.inventory.incompatibility(of: module.manifest) {
+            let refusal = logged(.needsNewerBifrost(incompatibility))
+            setProblem(session.id, refusal)
+            session.notice = .of(refusal)
+            return
+        }
         session.ticket += 1
         let ticket = session.ticket
-        let (limits, callLimits) = (config.limits, self.callLimits)
+        let (limits, callLimits, codeRead) = (config.limits, self.callLimits, self.codeRead)
+        let inventory = config.inventory
+        let kept = module.isDev ? self.kept[module.id] : nil
         session.run = Task { [weak self] in
-            let code = await ModuleFolder.code(of: module, limits: limits)
-            var sample: Result<SampleData, LoadRefusal>?
-            if module.sampleData, case .success = code {
-                sample = await DevFolder.sampleData(in: module.folder, limits: callLimits)
+            let read: StartRead
+            if module.isDev {
+                read = await DevFolder.start(
+                    module, kept: kept, limits: limits, callLimits: callLimits,
+                    inventory: inventory)
+            } else {
+                switch await codeRead(module, limits) {
+                case .success(let code): read = .run(code, sample: nil, keep: nil, standing: nil)
+                case .failure(let refusal): read = .refused(refusal)
+                }
             }
             await self?.launch(
-                session, ticket: ticket, module: module, code: code, sample: sample,
-                hostPath: hostPath)
+                session, ticket: ticket, module: module, read: read, hostPath: hostPath)
+        }
+        if !module.sampleData { askAtStart(module) }
+    }
+
+    // Asks about any permission of the module the user has never answered, while it starts and runs
+    // without it. An Allow that changes what it holds starts a run that's going afresh, as a
+    // Reload's does, so the module finds out. Sample mode reaches nothing real, so it asks nothing.
+    private func askAtStart(_ module: ModuleEntry) {
+        guard let core else { return }
+        Task { [weak self] in
+            guard await core.askAtStart(module), let self, let session = self.sessions[module.id],
+                session.run != nil, let now = self.entry(module.id)
+            else { return }
+            self.startAgain(session, as: now)
         }
     }
 
     private func launch(
-        _ session: ModuleSession, ticket: Int, module: ModuleEntry,
-        code: Result<ModuleCode, LoadRefusal>, sample: Result<SampleData, LoadRefusal>?,
+        _ session: ModuleSession, ticket: Int, module: ModuleEntry, read: StartRead,
         hostPath: String
     ) async {
         guard session.ticket == ticket else { return }
@@ -98,27 +128,61 @@ extension ModuleHub {
             session.run = nil
             return
         }
-        let read: ModuleCode
+        let code: ModuleCode
         var data: SampleData?
+        var standing: LoadRefusal?
         do throws(LoadRefusal) {
-            read = try code.get()
-            // A run in sample mode never starts without its file's answers, so it can't fall back
-            // to the core's services.
-            if module.sampleData { data = try (sample ?? .failure(.sampleData(.missing))).get() }
+            switch read {
+            case .changed:
+                // As the runtime's own check of the code says, with nothing on the row.
+                setProblem(session.id, nil)
+                session.notice = .codeChanged
+                session.run = nil
+                return
+            case .refused(let refusal):
+                throw refusal
+            case .run(let given, let sample, let keep, let refusal):
+                // A run in sample mode never starts without its file's answers, so it can't fall
+                // back to the core's services.
+                if module.sampleData {
+                    data = try (sample ?? .failure(.sampleData(.missing))).get()
+                }
+                if let keep, let listed = entry(session.id), keep.isBuild(of: listed) {
+                    kept[session.id] = keep
+                }
+                code = given
+                standing = refusal
+            }
         } catch {
-            setProblem(session.id, error)
+            setProblem(session.id, logged(error))
             session.notice = .of(error)
             session.run = nil
             return
         }
-        setProblem(session.id, nil)
+        // A kept build that runs in place of a whole build Bifrost refused leaves that refusal on
+        // the row, as it's what the author has to put right.
+        setProblem(session.id, standing)
         let runtime = makeRuntime(
-            session, ticket: ticket, module: module, code: read, sample: data, hostPath: hostPath)
+            session, ticket: ticket, module: module, code: code, sample: data, hostPath: hostPath)
         let end = await runtime.run()
+        reportKill(end, of: module.id, usage: runtime.hostUsage)
         guard session.ticket == ticket else { return }
-        core?.moduleStopped(session.id)
+        core?.runEnded(session.id)
         session.run = nil
         session.notice = notice(after: end, of: session)
+    }
+
+    // A host the watchdog killed for its memory or a hang goes to the health log as well, with
+    // the CPU time it had used by the watchdog's last read, so the kill outlives a Clear of the
+    // Event log. It's reported even when a newer run has taken over, as the kill was real.
+    private func reportKill(_ end: RuntimeEnd, of id: String, usage: HostUsage?) {
+        let why: ModuleKill
+        switch end {
+        case .overMemory(let footprint): why = .memory(footprint)
+        case .hung: why = .hang
+        default: return
+        }
+        config.health(.moduleStopped(module: id, why: why, cpuTime: usage?.cpuTime))
     }
 
     // The new run gets its own relay, added before its first attach: it counts its attaches from
@@ -127,10 +191,11 @@ extension ModuleHub {
     // Event log says which module it came from. Its calls go to Heimdall's core while the run is
     // the module's current one, and an event goes to the host as the user typed it, as handing
     // that text to the module is what a field is for (user decision, 2026-12-01). A run in sample
-    // mode gets a router of its own over the sample file and a fresh storage in memory, and the
-    // core never makes one for it, so none of its calls can reach a real service. The runtime
-    // gets the open panels before it runs, so the module hears them straight after its code, in
-    // sample mode as well, and panelOpened and panelClosed tell it of each change from then on.
+    // mode gets a router of its own, with the sample policy and the samples over the sample file
+    // and a fresh storage in memory, and the core never makes one for it, so none of its calls
+    // can reach a real service. The runtime gets the open panels before it runs, so the module
+    // hears them straight after its code, in sample mode as well, and panelOpened and
+    // panelClosed tell it of each change from then on.
     private func makeRuntime(
         _ session: ModuleSession, ticket: Int, module: ModuleEntry, code: ModuleCode,
         sample: SampleData?, hostPath: String
@@ -150,22 +215,24 @@ extension ModuleHub {
         }
         let router: any CallRouter
         if let sample {
-            let services = SampleServices(
-                manifest: module.manifest, data: sample,
-                storage: SampleStorage(sample.storage, limits: callLimits), limits: callLimits,
-                clock: clock, isOn: isOn, log: { log("\(id): \($0)") })
-            router = HeimdallRouter(services: services, limits: callLimits, clock: clock)
+            if let note = sample.unusedNote { log("\(id): \(note)") }
+            router = HeimdallRouter(
+                policy: .sample(manifest: module.manifest, data: sample, entry: module, isOn: isOn),
+                services: .samples(
+                    data: sample, limits: callLimits, clock: clock, log: { log("\(id): \($0)") }),
+                limits: callLimits, clock: clock)
         } else {
             router = core?.router(for: module, isOn: isOn) ?? UnavailableCalls()
         }
         let runtime = ModuleRuntime(
             manifest: module.manifest, code: code, hostPath: hostPath,
-            environment: config.environment(), limits: config.limits, relay: relay,
-            router: router, clock: clock, log: { log("\(id): \($0)") })
+            environment: config.environment(), inventory: config.inventory,
+            limits: config.limits, relay: relay, router: router, clock: clock,
+            log: { log("\(id): \($0)") })
         runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
         if let name = focusedName(of: session, in: module.manifest) { _ = runtime.focus(name) }
         session.runtime = runtime
-        session.sampleChannels = Set(sample?.slackChannels?.map(\.id) ?? [])
+        session.sampleChannels = Set(sample?.chosenChannels?.map(\.id) ?? [])
         session.attached = false
         session.notice = nil
         session.lastOverflow = nil
@@ -183,11 +250,8 @@ extension ModuleHub {
 
     // A pause within againSoon of a Resume stops the module until its last panel closes.
     private func notice(after end: RuntimeEnd, of session: ModuleSession) -> ModuleNotice? {
-        guard case .paused = end else { return ModuleNotice.of(end) }
-        if let resumed = session.lastResume, timeline.now() - resumed < config.limits.againSoon {
-            return .stoppedAgain
-        }
-        return .paused
+        let soon = session.lastResume.map { timeline.now() - $0 < config.limits.againSoon }
+        return ModuleNotice.of(end, afterResume: soon ?? false)
     }
 
     // Kills the session's host at once, from this thread, and the run's end is ignored when it
@@ -200,14 +264,13 @@ extension ModuleHub {
         session.runtime?.kill()
     }
 
-    // Stops the session, ends its module jobs, running or waiting (user decision, 2026-12-01),
-    // tells the core its run has ended, so the Slack reader stops working for it, and lets go of
-    // its screen and notice, as if no panel had opened yet. A run that ends by itself tells the
+    // Stops the session, tells the core its run has ended, which ends its module jobs, running or
+    // waiting (user decision, 2026-12-01), and stops the Slack reader working for it, and lets go
+    // of its screen and notice, as if no panel had opened yet. A run that ends by itself tells the
     // core as it ends (launch).
     func end(_ session: ModuleSession) {
         halt(session)
-        core?.jobs.cancel(session.id)
-        core?.moduleStopped(session.id)
+        core?.runEnded(session.id)
         session.runtime = nil
         session.attached = false
         session.notice = nil
@@ -278,5 +341,25 @@ extension ModuleHub {
                 await runtime.detach()
             }
         }
+    }
+
+    // The processes Bifrost runs for modules now, for the Performance panel: the host of each
+    // module that's running, sample mode included, then the CLI of each job that runs, each under
+    // its module's name. A host leaves the list once its run has ended.
+    package func moduleProcesses() -> [ModuleProcess] {
+        let hosts = sessions.keys.sorted().compactMap { id -> ModuleProcess? in
+            guard let pid = sessions[id]?.runtime?.pid else { return nil }
+            return ModuleProcess(pid: pid, module: id, name: processName(of: id), kind: .host)
+        }
+        let jobs = (core?.jobsService.processes() ?? []).map { job in
+            ModuleProcess(
+                pid: job.pid, module: job.module, name: processName(of: job.module), kind: .job)
+        }
+        return hosts + jobs
+    }
+
+    // The name the module shows, or its id once it's no longer listed.
+    private func processName(of id: String) -> String {
+        entry(id)?.manifest.name ?? id
     }
 }

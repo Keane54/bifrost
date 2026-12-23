@@ -1,15 +1,12 @@
 # Releasing Bifrost
 
 A release of Bifrost is a signed, notarised build of the app, published on the Releases page of the
-Bifrost repo on GitHub together with the files that let installed copies update themselves, along
-with the two npm packages module authors build with. The Release workflow
+Bifrost repo on GitHub together with the files that let installed copies update themselves, and,
+when you ask for them, the two npm packages module authors build with. The Release workflow
 (`.github/workflows/release.yml`) builds it on GitHub runners, and a person starts it by hand. This
-page explains how a release runs, how the npm packages go out, how the first native release takes
-over from the Electron app (the bridge), how that handover is checked, and which steps are still
-left for you and for the cutover commit.
-
-These workflows only run once the native code has replaced the Electron code in the Bifrost repo.
-Until then they wait here, ready for that commit.
+page explains how a release runs, how the npm packages go out, how to pull a release back, how the
+Electron copies that are still out there move to the native app (the bridge) and how each release
+checks that they can, and the one-time set-up behind it all.
 
 ## What a release publishes
 
@@ -22,12 +19,13 @@ Each release publishes four files:
 | `latest-mac.yml` | The update feed that the Electron app reads. |
 | `appcast.xml` | The update feed that the native app reads. |
 
-Later native releases carry the Electron feed and the ZIP as well. An Electron copy that's switched
-off during the first native release looks at whichever release is newest when it next checks, so
-the Electron feed has to stay for as long as an Electron copy might still be out there.
+An Electron copy looks at whichever release is newest when it next checks, however long ago it last
+ran, so every release has to carry the Electron feed for as long as one might still be out there.
 
-Each release also publishes the module framework, `@bifrost-modules/module-framework`, and the
-scaffold, `@bifrost-modules/create-module`, to npm at the app's version (see "The npm packages").
+A release can also publish the module framework, `@bifrost-modules/module-framework`, and the
+scaffold, `@bifrost-modules/create-module`, to npm at the app's version, but only when you tick
+"Publish module packages to npm" and then approve the `npm` environment's deployment (see "The npm
+packages").
 
 ## Versions
 
@@ -38,17 +36,8 @@ Any other type, and a merge commit, gives no release. A commit counts as breakin
 a `!` (`feat!: ...`) or its message has a `BREAKING CHANGE:` footer. The tags have the form
 `v1.2.3`.
 
-The first native release is 1.0.0 (user decision, 2026-11-18), and nothing hard-codes that number.
-The last Electron release is v0.9.0, and the cutover commit is a breaking change, so
-semantic-release goes from 0.9.0 to 1.0.0 by its normal rules. After that, a fix gives 1.0.1, a
-feature 1.1.0 and the next breaking change 2.0.0. So the cutover commit message must have both the
-`!` and the footer, like this:
-
-```text
-feat!: replace the Electron app with the native app
-
-BREAKING CHANGE: Bifrost is now a native macOS app.
-```
+So after 1.7.0, a fix gives 1.7.1, a feature 1.8.0 and a breaking change 2.0.0. The last Electron
+release was v0.9.0, and every version from 1.0.0 on is the native app.
 
 The app's version (`CFBundleShortVersionString`) and its build number (`CFBundleVersion`) are both
 the semantic-release version, for example 1.0.1. Sparkle decides whether an update is newer by
@@ -64,7 +53,9 @@ Start a release from Actions > Release > Run workflow on `main`, or with the Git
 gh workflow run release.yml -R Keane54/bifrost -f mode=dry-run -f summary="<text>"
 ```
 
-Use `-f mode=release` for a real release. The summary is required in both modes. It can have at
+Use `-f mode=release` for a real release, and add `-f publish_npm=true` to publish the module
+packages to npm as well, which is the form's "Publish module packages to npm" box and is off unless
+you tick it. The summary is required in both modes. It can have at
 most 600 characters, and no line can start with `#`, because the release notes use `#` for their
 headings. It goes at the top of the release notes, where the app's What's new dialog and Sparkle's
 update window both show it (`scripts/release/summary.sh` checks it).
@@ -78,20 +69,25 @@ the job that holds the signing secrets builds nothing and runs no npm code, and 
 publishes to npm runs nothing but GitHub's own actions and npm itself.
 
 1. **Check** runs on a cheap Linux runner. It checks the summary, checks that CI passed for the
-   commit at the top of `main`, and asks semantic-release for the next version in a dry run. The
-   dry run also writes the full release notes, the summary followed by the notes of the commits, to
-   `.release-notes.md` (`scripts/release/save-notes.sh`). When no commit since the last release
-   needs a new version, the run stops there and no macOS runner starts. The dry run stays in this
-   job because semantic-release checks that it could push a tag even in a dry run, and the build
-   job's token can only read.
-2. **Build** runs on a `macos-26` runner with no environment, no secrets and a read-only token. It
+   commit at the top of `main`, checks the module release table has a row for every release that
+   bundles the module host and that the specs keep what every release has shipped
+   (`node modules/protocol/generate.ts --check-release`, which prints the command that adds each
+   missing row, and only warns in a dry run; see "After a release"), and asks semantic-release for
+   the next version in a dry run. The dry run also writes the full release notes, the summary
+   followed by the notes of the commits, to `.release-notes.md` (`scripts/release/save-notes.sh`).
+   When no commit since the last release needs a new version, the run stops there and no macOS
+   runner starts. The dry run stays in this job because semantic-release checks that it could push a
+   tag even in a dry run, and the build job's token can only read.
+2. **Build** runs on an `xcode-27` runner with no environment, no secrets and a read-only token. It
    checks that `main` hasn't moved, builds the Release app with its module host and the version
    from the check job, checks its Sparkle settings, and uploads the unsigned app and its version as
    a workflow artifact. The app goes into a `ditto` ZIP first, because an artifact doesn't keep the
-   symbolic links and file modes inside `Sparkle.framework`. CI keeps its builds between runs to
-   save time, but this job only restores the package checkouts and always builds the app from
-   scratch.
-3. **Sign** runs on a fresh `macos-26` runner in the `release` environment, which holds the signing
+   symbolic links and file modes inside `Sparkle.framework`. CI keeps its builds and package
+   checkouts between runs to save time, but this job restores no cache and always builds the app
+   from scratch. It fetches every package afresh at the revision `Package.resolved` pins, as long as
+   the project and `Package.resolved` are in step, as Xcode resolves again rather than failing when
+   they disagree.
+3. **Sign** runs on a fresh `xcode-27` runner in the `release` environment, which holds the signing
    secrets and only allows `main`. Its token can only read, and it runs nothing but GitHub's own
    actions, Apple's tools and the repo's scripts. It checks that `main` hasn't moved, downloads the
    artifact and checks its version, and treats the app as data: nothing inside it ever runs, and
@@ -110,7 +106,7 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    Then it removes the key files and the profile before it deletes the keychain, so a failed delete
    can't leave them behind, and uploads the files as the `bifrost-files` artifact, which stays on
    the run for seven days in both modes.
-4. **Check-app** runs in both modes on another `macos-26` runner, with no environment, no secrets
+4. **Check-app** runs in both modes on a `macos-26` runner, with no environment, no secrets
    and a read-only token, and the publish job waits for it. It checks out the commit the check job
    read, only for the repo's scripts, downloads `bifrost-files`, runs `check-zip.sh` on the update
    ZIP, unpacks it and runs `check-unpack.sh`, and checks the signature and the stapled ticket. Then
@@ -130,12 +126,14 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    from its lockfile, writes the release's version into both packages, and builds and packs them
    with `modules/scripts/pack.ts`. The two tarballs go up as the `npm-packages` artifact, which
    stays on the run for seven days, and each one's SHA-256 goes out as a job output.
-7. **npm-publish** only runs in release mode, once the publish job has found the new tag on
-   GitHub, in the `npm` environment, which only allows `main`. It holds no secret: npm's trusted
-   publishing swaps the job's GitHub OIDC token for a short-lived publish token. It checks out
-   nothing and installs nothing, checks that the runner's npm can use trusted publishing, downloads
-   the tarballs, checks each one against npm-pack's SHA-256 and publishes them with provenance (see
-   "The npm packages").
+7. **npm-publish** only runs in release mode with `publish_npm` ticked, once the publish job has
+   found the new tag on GitHub, in the `npm` environment, which only allows `main` and waits for
+   your approval before the job starts (see "Two gates before npm"). It holds no secret: npm's
+   trusted publishing swaps the job's GitHub OIDC token for a short-lived publish token. It checks
+   out nothing and installs nothing, checks that the runner's npm can use trusted publishing,
+   downloads the tarballs, checks each one against npm-pack's SHA-256 and that npm's `latest` for
+   each package isn't newer than the release, and publishes them with provenance, the framework
+   first and the scaffold once npm lists it (see "The npm packages").
 
 `scripts/release/build-app.sh` builds the app in the build job. It adds the `BIFROST_CUTOVER`
 compile condition on the `xcodebuild` command line only, so the published app is allowed to start
@@ -210,8 +208,8 @@ message never reaches the shell as code.
 A dry run goes through the first three jobs and npm-pack, with the next version, or the last one
 when no release is due. Its notes are the full notes of the dry run, or only the summary when no
 release is due. It keeps the files and the two npm tarballs as downloads on the workflow run for
-seven days, and makes no tag, no release and nothing on npm. Start with a dry run before each
-release, and never skip it before the first native one or the first one that publishes to npm.
+seven days, and makes no tag, no release and nothing on npm, whatever `publish_npm` says. Start
+with a dry run before each release, and never skip it before the first one that publishes to npm.
 
 Every action in the workflows is pinned to the commit SHA of a release, with the tag in a comment
 beside it, because a tag can be moved. To update an action, look up the commit of its new tag and
@@ -238,32 +236,264 @@ the copy in `.build/spm`.
 ### The npm packages
 
 Module authors build with two packages from `modules/`, the framework
-(`@bifrost-modules/module-framework`) and the scaffold (`@bifrost-modules/create-module`), and
-every release publishes both at the app's version, docs-only releases included. Every copy in the
-repo says 0.0.0, and the pack job writes the real version into both before it packs them, so a
-scaffold always pins the framework it was released with. `docs/writing-modules.md` is the guide
-for authors.
+(`@bifrost-modules/module-framework`) and the scaffold (`@bifrost-modules/create-module`), and a
+release that publishes them puts both out at the app's version, docs-only releases included. Every
+release builds and packs both, whether it publishes them or not. Every copy in the repo says 0.0.0,
+and the pack job writes the real version into both before it packs them, so a scaffold always pins
+the framework it was released with. `docs/writing-modules.md` is the guide for authors.
 
-npm's provenance check wants each package's `repository` to be the repo that publishes it, and the
-repo's files never name its owner, so the pack job writes `repository.url` from
-`GITHUB_REPOSITORY` as well. The tarballs it uploads are the only thing npm-publish gets, and
+npm's provenance check wants each package's `repository` to be the repo that publishes it, so the
+pack job writes `repository.url` from `GITHUB_REPOSITORY`, which always names the repo the run
+belongs to. The tarballs it uploads are the only thing npm-publish gets, and
 since any job in the run can replace an artifact, the pack job also writes each tarball's SHA-256
 as a job output, which no other job can change. npm-publish won't publish a tarball that doesn't
 match it.
 
 npm-publish needs npm 11.5.1 or later for trusted publishing and stops with a clear line if the
-runner's Node 24 has an older one, in which case pin a newer Node 24 in that job. It publishes the
+runner's Node 26 has an older one, in which case pin a newer Node 26 in that job. It publishes the
 framework first, as the scaffold's modules depend on it, and skips a version npm already lists, so
-it never tries to put a second tarball under the same number. Its token only lasts the job, and
-npm's trusted publisher for each package names this workflow and the `npm` environment, so no other
-workflow or branch can publish.
+it never tries to put a second tarball under the same number. The scaffold only goes once npm lists
+the framework version it pins: npm can take a moment to list a version it's just taken, so the job
+asks again every 10 seconds for two minutes, and if npm still doesn't list it, or can't be reached,
+the job stops with the scaffold unpublished and says so. So a scaffold on npm always points at a
+framework that's there too. Its token only lasts the job, and npm's trusted publisher for each
+package names this workflow and the `npm` environment, so no other workflow or branch can publish.
 
-If npm-publish fails after semantic-release has pushed the tag, use "Re-run failed jobs" on the
-same run. That reruns only npm-publish, with the same artifact, and it skips whichever package went
-up before the failure. Starting the workflow again doesn't help, as a new run finds no commit that
-needs a release, so the build, sign, publish and both npm jobs all skip. The artifact stays for
-seven days, and if that's passed, the version stays missing from npm and the next release publishes
-the next one.
+#### Two gates before npm
+
+Nothing goes to npm unless two separate things say yes:
+
+1. **The `publish_npm` input.** The Run workflow form's "Publish module packages to npm" box (or
+   `-f publish_npm=true`) is off by default, and npm-publish only runs for a release with it
+   ticked. A dry run never publishes, whatever the box says. It's part of the workflow, so a change
+   to it goes through review like any other change to the repo.
+2. **Your approval of the `npm` environment.** The environment has you as its required reviewer,
+   so once npm-publish is due the run stops at it with "Waiting for review", and nothing of the job
+   runs, the OIDC token included, until you press Review deployments and approve it. Self-approval
+   is allowed, as the person who starts a release is the one who approves it, and Reject leaves npm
+   alone. The environment also allows administrators to bypass its rules, which is left on as
+   you're the repo's only administrator, so in practice the gate is your approval, which you can
+   also skip as that administrator.
+
+#### A day's wait before a new framework installs
+
+A scaffolded module's `pnpm-workspace.yaml` sets `minimumReleaseAge: 1440`, and its `package.json`
+pins the framework at an exact version, so for about a day after the packages go to npm, a module
+made with the new scaffold can't install the framework it pins. Tried against a local registry
+with the pinned pnpm, 12.3.4:
+
+- `pnpm install` in a new module whose framework is under a day old stops with "within the
+  minimumReleaseAge cutoff" wherever nothing can answer, as in CI or a script. In a terminal pnpm
+  asks whether to add the version to `minimumReleaseAgeExclude` and go on: No stops it, and Yes
+  writes that exemption into the module's `pnpm-workspace.yaml`. It never waits, and with an exact
+  pin there's nothing older to fall back to. Only `minimumReleaseAgeStrict: false` would let it
+  through.
+- A store or metadata cache that already holds the version doesn't help, online or offline, and
+  nor does a lockfile that already has it, even with `--frozen-lockfile`, as pnpm checks the
+  publish time every time.
+- `pnpm create @bifrost-modules/module` waits about a day of its own accord, even with no setting,
+  so on publication day it runs the previous release's scaffold, which pins the previous framework
+  and installs fine. It does that even when the older versions are deprecated, as the 0.0.1 set-up
+  versions are, with a warning.
+- `npx @bifrost-modules/create-module` has no wait in npm 11, so it runs the new scaffold at once,
+  and the module it makes can't install until the framework is a day old.
+
+So once the packages are on npm, wait a day before you announce them or point authors at the new
+version. That matters most for the first release that publishes, when the version `pnpm create`
+falls back to is the 0.0.1 set-up one. The template exempts nothing from the wait, and changing
+that would be a change to the supply-chain policy rather than to how a release runs.
+
+#### Skipping npm when the app and the packages share a version
+
+The app and both packages share the semantic-release version, so a release that doesn't publish to
+npm leaves the packages at the last version that was published. Module authors see that version as
+npm's latest, and `pnpm create @bifrost-modules/module` makes a module with that release's scaffold,
+which pins that release's framework, so the two always match. A module built with it keeps working
+on the newer app, as Bifrost keeps older modules running, but it can't use anything the newer app's
+framework adds until the packages are published. npm's version numbers then have a gap, such as
+1.2.0 followed by 1.4.0, and a version that's skipped stays skipped: once a newer one is out,
+npm-publish stops before publishing an older version rather than move npm's `latest` tag back, and
+npm refuses one published without a tag too, so let the next release that publishes carry the
+change. Giving the packages versions of their own, apart from the app's, is a possible future
+change, and not something the workflow does today.
+
+#### When npm publication is declined, interrupted or only partly done
+
+- **Declined.** With the box unticked, npm-publish is skipped and the app ships alone. A skipped
+  job can't be re-run into publishing, as a re-run keeps the run's inputs, so those packages stay
+  unpublished and the next release with the box ticked publishes its own version. With the box
+  ticked but the deployment rejected, the job ends without running, and "Re-run failed jobs" on the
+  same run asks for your approval again, while the artifact lasts.
+- **Interrupted.** If npm-publish fails or is cancelled after semantic-release has pushed the tag,
+  use "Re-run failed jobs" on the same run. That reruns only npm-publish, which asks for your
+  approval again, uses the same artifact, checks the tarballs against npm-pack's checksums again,
+  skips whichever package went up before and publishes the rest. Starting the workflow again
+  doesn't help, as a new run finds no commit that needs a release, so the build, sign, publish and
+  both npm jobs all skip.
+- **Partly done after the app has shipped.** If the framework went up and the scaffold didn't, as
+  when npm took too long to list the framework, authors still get the previous scaffold, which pins
+  the previous framework, so nothing they make is broken, and re-running the job publishes the
+  scaffold. The other way round can't happen, as the scaffold waits for its framework.
+- **Too late to re-run.** The `npm-packages` artifact stays on the run for seven days. After that,
+  or once a later version is on npm, leave the gap: the version stays missing from npm, and the
+  next release that publishes carries its changes. Re-running an older run after a newer version is
+  out doesn't move npm's `latest` tag back: npm-publish reads each package's `latest` first and
+  stops with nothing published when it's newer than the run's version, or when npm can't say what
+  it is.
+
+## After a release
+
+A release that bundles the module host promises modules everything its specs list, so what it
+shipped has to be written down before the next one goes out. Once its tag is on GitHub, fetch the
+tags and open a small PR with what this makes:
+
+```sh
+git fetch --tags
+node modules/protocol/generate.ts --record-release v1.8.0
+```
+
+It reads the contract from the tag, never from your checkout, and adds the release's row to
+`modules/protocol/releases.json` and a file to `modules/protocol/released/` for each revision of the
+core and of a capability that no release had shipped before, along with the table in
+`docs/behaviour/modules.md` and the SDK's catalogue, which are made from them. From then on a change
+that takes away or narrows any of it is refused rather than put up for review. Nothing else writes
+those files, and nobody edits them by hand. There's no `released/` folder until the first release
+with the module host is recorded, and v1.7.0 and every release before it needs no row.
+
+### Keep a module from the first release
+
+The first release with a row, which is 2.0.0, also gets a module built with the packages it
+published, kept for good, so every later Bifrost can be shown to go on running what that release's
+authors made. From the moment the row's in, `modules/test/kept-releases.test.ts` fails until it's
+there, so both go in the same PR. Once both packages are on npm:
+
+1. Make it:
+
+   ```sh
+   pnpm --dir modules install --frozen-lockfile && pnpm --dir modules build
+   node modules/scripts/keep-release.ts v2.0.0
+   ```
+
+   It downloads the framework and the scaffold and holds each to the integrity npm lists for it.
+   With those, outside the repo, it makes a module as an author would, from the source in
+   `modules/test/fixtures/released-client`, which makes every call and uses the storage, reading,
+   job, Discuss and Slack hooks. When a release has a new call, add it there first. It builds the
+   module twice, which has to give the same bytes, and runs it in the release's own test harness.
+   Everything goes in `Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/v2.0.0`: `source`
+   with its lockfile, `built`, the host inventory that release hands a module (`host.json`), what
+   the module saw and drew (`seen.json`) and the integrities and digests (`kept.json`).
+
+   If the release never got to npm, download the `npm-packages` artifact from its run within the
+   seven days it's kept, and add `--from <the artifact's folder>`. Once that's gone too, pack them
+   again from the tag, as the run's npm-pack job does, and add `--rebuilt`, which has the fixture's
+   README say so:
+
+   ```sh
+   git worktree add --detach .worktrees/v2.0.0-packages v2.0.0
+   (
+     cd .worktrees/v2.0.0-packages
+     pnpm --dir modules install --frozen-lockfile --ignore-scripts
+     for package in modules/framework modules/create-module; do
+       (cd "$package" && npm pkg set version=2.0.0 repository.type=git \
+         repository.url=git+https://github.com/Keane54/bifrost.git)
+     done
+     node modules/scripts/pack.ts --out .build/npm
+   )
+   node modules/scripts/keep-release.ts v2.0.0 --rebuilt \
+     --from .worktrees/v2.0.0-packages/.build/npm
+   ```
+
+   Run step 2 before `git worktree remove --force .worktrees/v2.0.0-packages`, as it needs them too.
+
+2. Check that somebody else would get the same from the same packages:
+
+   ```sh
+   node modules/scripts/keep-release.ts v2.0.0 --check
+   ```
+
+   It builds the source that's kept, so it goes on working after the module in `fixtures` changes.
+   Packages that didn't come from npm need the same `--from` again.
+
+3. Run it in the module host that was released, which needs a checkout of the tag:
+
+   ```sh
+   git worktree add --detach .worktrees/v2.0.0 v2.0.0
+   kept=Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients/v2.0.0
+   cp -R "$kept" ".worktrees/v2.0.0/$kept"
+   .worktrees/v2.0.0/scripts/build-module-host.sh
+   .worktrees/v2.0.0/scripts/module-host-check/old-clients.sh
+   git worktree remove --force .worktrees/v2.0.0
+   ```
+
+   "Old clients in the real host" compares what the module saw there with `seen.json`. This is the
+   one time the released host itself is tried, as its source stays at the tag and can be built
+   again. No binary of it is kept, since a host only ever ships inside its own app.
+4. Run `pnpm --dir modules exec vitest run test/kept-releases.test.ts` and commit the folder with
+   the row.
+
+From then on every run of the tests holds the three ways round to it. The kept build runs in today's
+harness and in today's real host. The kept source builds with today's SDK. What that builds runs on
+the released Bifrost, played from `host.json`. Nothing in the folder changes again, and the older
+fixtures beside it stay as they are.
+
+A later release only needs one of its own when its SDK changed the client in a way that matters,
+such as how it makes a call, reads the inventory or draws. The same steps make it, and nothing says
+when one's missing, so decide it as you add the row.
+
+### When to do it
+
+Do this straight after each release, dry runs aside. The next release's check job stops until every
+release has its row, and says which command to run for one that was missed. The protocol README
+(`modules/protocol/README.md`, "What a release promised" and "The release table") has the rest.
+
+## Pulling a release back
+
+When a release turns out to be bad, turn it back into a draft straight away, so no more Macs get it,
+and then fix it with a new release:
+
+```sh
+gh release edit v<version> -R Keane54/bifrost --draft=true
+gh release view -R Keane54/bifrost
+```
+
+A draft isn't public, so GitHub's newest release is the one before it again, which the second
+command shows. The README's DMG link and both update feeds follow it, as they all read
+`releases/latest`, and the app's Release notes leave drafts out. The tag stays, and should.
+
+That stops the update spreading, but it doesn't take it off a Mac that has it. The feed then offers
+the older version, and Sparkle never installs one that's older than the app it's in, so those
+copies stay where they are until something newer comes out. One that had already downloaded the
+update can still install it when Bifrost quits.
+
+So the way out is forward. Fix it on `main`, or revert the commit, and start the Release workflow
+again: semantic-release counts from the tag of the pulled release, so after 1.8.0 the next fix is
+1.8.1, and every copy takes it. Its notes only cover the commits since that tag, so use the summary
+to say what the pulled release brought as well. If the pulled release has a row in
+`modules/protocol/releases.json`, keep it, and if it doesn't have one yet, add it as usual, as some
+Macs run that version and the next release's check goes by its tag.
+
+If the release published the npm packages too, npm's `latest` still points at them, and drafting
+the GitHub release doesn't change that. If the run is still waiting for the `npm` approval, press
+Reject and nothing goes up. Otherwise put both packages back to the last good version npm has, the
+scaffold first so nobody makes a new module that pins the bad framework:
+
+```sh
+npm login
+npm view @bifrost-modules/create-module versions
+npm dist-tag add @bifrost-modules/create-module@<last good version> latest
+npm dist-tag add @bifrost-modules/module-framework@<last good version> latest
+npm deprecate @bifrost-modules/create-module@<version> "Pulled, use another version."
+npm deprecate @bifrost-modules/module-framework@<version> "Pulled, use another version."
+```
+
+If npm has no earlier version worth going back to, as when the bad release is the first that
+published, leave `latest` where it is, deprecate both and fix forward.
+
+Don't unpublish them: npm never takes the same version again, and a module that pins that framework
+would stop installing. Don't re-run the pulled release's npm-publish job either, as it would put up
+whichever package was missing and move `latest` onto it. A module already built with the bad
+framework carries it in its own `module.js`, so its author has to update the framework and release
+the module again. The next release that publishes to npm moves `latest` on by itself.
 
 ## The bridge
 
@@ -273,8 +503,7 @@ names, check its size and its SHA-512 hash, and hand it to Squirrel.Mac. Squirre
 ZIP, takes the app inside that has the same bundle ID as the running app, and installs it only if
 it meets the running app's designated code requirement: in practice, the same bundle ID signed by
 the same Developer ID team. The native release app has the Electron app's bundle ID and is signed
-by the same team, so the first native release is the bridge on its own, and no extra Electron
-release is needed.
+by the same team, so any native release can take an Electron copy's place.
 
 The bridge must never reach a Mac older than macOS 26 (user decision, 2026-11-15), and
 `latest-mac.yml` says so in `minimumSystemVersion`. electron-updater compares that value with the
@@ -292,34 +521,17 @@ Sparkle on in the release app when both are there.
 
 ## The bridge check
 
-The bridge check takes the place of a rehearsal with two test releases (user decision,
-2026-11-18), because with two users, two test releases cost more than a failed update does. It has
-three steps.
+Every release and every dry run checks that an Electron copy would still accept the update, in two
+steps, and neither needs a published release:
 
-1. CI compares the code requirements. Every release and every dry run downloads the update ZIP
-   of the last Electron release (`BRIDGE_FROM_TAG` in `release.yml`, now `v0.9.0`), checks that it
-   really holds an Electron app (`electron-app.sh`), and reads that app's designated requirement
-   with `codesign`. Then it unpacks the new ZIP the way Squirrel.Mac does and checks the app inside
-   against that requirement with `codesign --verify --deep --strict --test-requirement`. The job
-   fails if the new app doesn't meet it. This step needs no release.
-2. CI builds the update files. It writes the update ZIP and `latest-mac.yml` in the form that
-   electron-updater reads. A dry run gives you both to look at.
-3. You update your own Mac first. As soon as the release is published, open Electron Bifrost on
-   your Mac and click "Check for updates" in Settings > Updates. The update should download, and
-   after the restart the native app should open in its place and import your data. The other Macs
-   check 10 seconds after Bifrost starts and then every hour, and they install a downloaded update
-   only when Bifrost quits or restarts, so there's a little time to react.
-
-If the update fails on your Mac, Electron Bifrost keeps running and keeps its data. Turn the
-release back into a draft straight away, so the other Macs don't get it:
-
-```sh
-gh release edit v1.0.0 -R Keane54/bifrost --draft=true
-```
-
-With the release a draft, the newest published release is v0.9.0 again, so the Electron copies see
-no update. On your own Mac, the fix is a manual install of the DMG. The other Macs wait for a fixed
-bridge, which is the next release: the tag `v1.0.0` stays, so a fix gives 1.0.1.
+1. The sign job compares the code requirements. It downloads the update ZIP of the last Electron
+   release (`BRIDGE_FROM_TAG` in `release.yml`, which is `v0.9.0`), checks that it really holds an
+   Electron app (`electron-app.sh`), and reads that app's designated requirement with `codesign`.
+   Then it unpacks the new ZIP the way Squirrel.Mac does and checks the app inside against that
+   requirement with `codesign --verify --deep --strict --test-requirement`. The job fails if the
+   new app doesn't meet it.
+2. It builds the update files. It writes the update ZIP and `latest-mac.yml` in the form that
+   electron-updater reads, and a dry run gives you both to look at.
 
 ## One-time steps
 
@@ -365,16 +577,17 @@ as a repository or organisation secret would undo that.
 
 The key pair exists: you made it on 2026-11-18. Its private key lives in your login Keychain and in
 your backup, and its public key is in `Config/Release.xcconfig` as `SPARKLE_PUBLIC_KEY`. Keep the
-pair for good: once a native release is out, the installed apps only accept updates signed with the
-private key that matches the public key they were built with.
+pair for good, as the installed apps only accept updates signed with the private key that matches
+the public key they were built with.
 
 An xcconfig file treats `//` as the start of a comment, so a key containing `//` would be cut short
 without any error. If you ever paste in a new key, write each `//` as `/$()/`.
 `scripts/release/check-sparkle.sh` compares the key in the built app with the full line of the file,
 and CI and every release run it.
 
-What's left is to put the private key into its secret. Run these on the Mac whose Keychain holds the
-key, from the repo after a package resolve (a `check.sh` run does one):
+The Release workflow signs with the copy in the `SPARKLE_PRIVATE_KEY` secret. If you ever have to
+set that secret again, run these on the Mac whose Keychain holds the key, from the repo after a
+package resolve (a `check.sh` run does one):
 
 ```sh
 tools=.build/spm/artifacts/sparkle/Sparkle/bin
@@ -390,12 +603,34 @@ environment next to the other signing secrets, and the last deletes the file.
 
 ### The pinned Xcode
 
-CI, the Release workflow and the module host check all pin Xcode 26.6 with `DEVELOPER_DIR`. If
-the `macos-26` runner image doesn't have that version, the step "Check the Xcode version" fails and
-lists the versions it does have. Change `DEVELOPER_DIR` in `ci.yml`, in the build and sign jobs of
-`release.yml` and in the three jobs of `module-host-check.yml` that pin it, all together, as
-`modules/test/host-check-workflow.test.ts` fails when they differ. A change to `ci.yml` or
-`release.yml` also starts the module host check's contract run, so a new Xcode always gets one.
+CI, the Release workflow and the module host check all pin Xcode 27.3 with `DEVELOPER_DIR`, on
+GitHub's `xcode-27` image, which runs macOS 27. If the image doesn't have that version, the step
+"Check the Xcode version" fails and lists the versions it does have. Change `DEVELOPER_DIR` in
+`ci.yml`, in the build and sign jobs of `release.yml` and in the three jobs of
+`module-host-check.yml` that pin it, all together, as `modules/test/host-check-workflow.test.ts`
+fails when they differ. A change to `ci.yml` or `release.yml` also starts the module host check's
+contract run, so a new Xcode always gets one.
+
+The jobs that only run the finished app, release's check-app and the module host check's signed
+check, stay on `macos-26` or include it, as macOS 26 is the oldest Bifrost runs on. The Swift tests
+themselves now run only on macOS 27, as GitHub's `macos-26` image has no Xcode 27.
+
+### Node
+
+CI, the Release workflow and the module host check take their Node from `.node-version` at the
+repo's root, which holds just the major, 26, and each setup step asks for its newest patch with
+`check-latest`, so every run is on the current 26.x and nobody has to bump a patch number.
+npm-publish, which checks nothing out, and a new module's own release workflow name the same major
+themselves. The file never holds a patch, as that would hold back only the jobs that read it and
+leave those two on a different Node, and `modules/test/host-check-workflow.test.ts` fails if it
+does or if any step goes its own way.
+
+The Minimum Node workflow is the one exception. It runs create-module's tests and a quick check of
+`bifrost-module` on 26.13.0, the oldest Node the packages accept, so a change that needs a newer
+one fails there rather than on an author's machine. Every package's `engines`, create-module's
+`oldestNode` and that job's version have to agree, which
+`modules/test/minimum-node-workflow.test.ts` checks, so when the floor moves, change all three
+together.
 
 ### npm and trusted publishing
 
@@ -407,7 +642,9 @@ npm jobs:
 1. In the GitHub repo's Settings > Environments, add an environment called `npm` whose deployment
    branches are `main` only. Do this before any release run, as GitHub makes a missing environment
    with no rules the first time a job names it, and this rule is the only branch check trusted
-   publishing gets.
+   publishing gets. Under Required reviewers add yourself, and leave "Prevent self-review" off, so
+   the person who starts a release can approve it. "Allow administrators to bypass configured
+   protection rules" stays on, as you're the only administrator (see "Two gates before npm").
 2. Publish each package once by hand, as npm only lets you link a trusted publisher to a package
    that already exists. Publish the tarballs `pack-all` makes, as it clears each package's `lib/`
    before it builds, so nothing an older build left on your Mac goes up with them. From the repo
@@ -476,31 +713,3 @@ These tests cover everything that doesn't need a secret:
 
 Never run `build-app.sh` on a Mac: it builds the Release app, which has the Electron app's bundle
 ID. `prepare.sh` needs the signing secrets, so only the sign job runs it.
-
-## What the cutover commit changes
-
-The cutover commit replaces the Electron code in the Bifrost repo with this repo. On the release
-side, it has to:
-
-- use the message form above (`feat!:` with a `BREAKING CHANGE:` footer), so the first native
-  release is 1.0.0;
-- replace the Electron release files with these: `ci.yml` and `release.yml` take over,
-  `pr-title.yml` stays the same, and `electron-builder.yml`, `electron-builder.release.ts`,
-  `RELEASING.md` (this page replaces it), `scripts/verify-release.ts`, the TypeScript scripts in
-  `scripts/release/`, and the Electron `package.json`, `pnpm-lock.yaml` and `pnpm-workspace.yaml`
-  go, with the small `package.json` and lockfile of this repo in their place;
-- give the README an Install section with the DMG link
-  (`https://github.com/Keane54/bifrost/releases/latest/download/Bifrost-arm64.dmg`), and update the
-  parts that say the repo is local only and has no CI;
-- update the header of `scripts/check.sh`, which says it stands in for CI until cutover. Its
-  `refuse-release` step stays as it is: CI runs `check.sh`, whose Release build never sets
-  `BIFROST_CUTOVER`, so the smoke script must still refuse that app. Only the release workflow adds
-  the condition;
-- update the comments that say "before cutover" (in `StartGuard.swift`, `AppDelegate.swift`,
-  `scripts/check_rules.py` and `Config/Release.xcconfig`), since the rule itself stays: no build
-  configuration ever sets the condition;
-- keep `BRIDGE_FROM_TAG` at the newest Electron release (v0.9.0 unless another one comes first).
-
-Before the first native release, the secret `SPARKLE_PRIVATE_KEY` must be set, the first CI run on
-`macos-26` must pass (it also proves the Xcode pin and the sandboxed tests on the runner), and a
-dry run should pass.

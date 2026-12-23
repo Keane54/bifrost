@@ -50,7 +50,7 @@ private func hash(_ code: String) -> String {
 
 // The code line a host gets for the source.
 private func codeLine(_ source: String) -> String {
-    #"{"locale":"en-GB","source":"\#(source)","timeZone":"Europe/London","type":"code"}"#
+    FakeModuleHost.codeLine(source)
 }
 
 extension HubRig {
@@ -63,16 +63,18 @@ extension HubRig {
     fileprivate func countReads() -> TestGate {
         let reads = TestGate()
         reads.openAll()
-        hub.folderRead = { folder, limits in
+        hub.folderRead = { folder, limits, inventory in
             await reads.pass()
-            return await DevFolder.load(folder, limits: limits)
+            return await DevFolder.read(folder, limits: limits, inventory: inventory)
         }
         return reads
     }
 }
 
 @MainActor
-@Suite("Module hub, reloading after a change", .testTimeLimit, .tags(.realProcess))
+@Suite(
+    "Module hub, reloading after a change", .testTimeLimit, .waitsForCleanup,
+    .tags(.realProcess))
 struct ModuleHubWatchTests {
     init() throws { try TestSandbox.require() }
 
@@ -84,7 +86,10 @@ struct ModuleHubWatchTests {
         let folder = try rig.moduleFolder("ideas", code: "draw()")
         #expect(await hub.load(folder: folder) == nil)
         #expect(watcher.folders == [ModuleFolder.path(of: folder)])
-        #expect(watcher.names == ["bifrost-module.json", "module.js", "sample-data.json"])
+        #expect(
+            watcher.names == [
+                "bifrost-module.json", "module.js", "sample-data.json", "bifrost-publication.json",
+            ])
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
 
@@ -148,8 +153,8 @@ struct ModuleHubWatchTests {
         #expect(await hub.load(folder: folder) == nil)
         let gate = TestGate()
         defer { gate.openAll() }
-        hub.folderRead = { folder, limits in
-            let read = await DevFolder.load(folder, limits: limits)
+        hub.folderRead = { folder, limits, inventory in
+            let read = await DevFolder.read(folder, limits: limits, inventory: inventory)
             await gate.pass()
             return read
         }
@@ -225,6 +230,41 @@ struct ModuleHubWatchTests {
         #expect(await waitUntil { rig.reloads == 1 })
         #expect(core.record("ideas").grants.allowed == [.notify, .readUsage])
         #expect(await waitUntil { rig.pids.count == 2 })
+    }
+
+    // The note on development grants goes in the Event log once, when a folder's module is first
+    // loaded, and not at a Reload, a reload after a change or the next launch, which all keep the
+    // module's grants. A Reload that finds another module in the folder loads a new one, so that
+    // one gets the note too, once.
+    @Test func theGrantsNoteShowsOnceWhenAFoldersModuleIsLoaded() async throws {
+        let watcher = FakeFolderWatcher()
+        let rig = try HubRig(watcher: watcher)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let told = { (id: String) in
+            rig.log.values.filter { $0 == "\(id): \(ModuleHub.grantsNote)" }.count
+        }
+        let folder = try rig.moduleFolder("ideas", asks: [.notify], code: "draw()")
+        #expect(try await rig.loadAllowing(folder) == nil)
+        #expect(told("ideas") == 1)
+
+        try rig.writeCode("draw(2)", in: folder)
+        #expect(await hub.reload("ideas") == nil)
+        try rig.writeCode("draw(3)", in: folder)
+        watcher.change("module.js", in: folder)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { rig.reloads == 1 })
+        let next = rig.anotherHub()
+        defer { next.stopAll() }
+        await next.waitForOpen()
+        #expect(next.modules.map(\.id) == ["ideas"])
+        #expect(told("ideas") == 1)
+
+        try rig.writeManifest(id: "notes", in: folder)
+        #expect(await hub.reload("ideas") == nil)
+        #expect(hub.modules.map(\.id) == ["notes"])
+        #expect(told("notes") == 1)
+        #expect(told("ideas") == 1)
     }
 
     // Developer mode going off stops the watch and drops a change still waiting for its files

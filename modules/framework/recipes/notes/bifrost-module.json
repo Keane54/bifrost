@@ -1,0 +1,11 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "version": "0.1.0",
+  "framework": 1,
+  "panels": [{ "id": "main", "title": "Notes", "icon": "list" }],
+  "permissions": [
+    { "id": "llm-jobs", "reason": "Summarises your note when you press Summarise." }
+  ],
+  "suggests": { "model": "haiku", "dailyCap": 20 }
+}

@@ -147,7 +147,7 @@ package final class ReviewsStore {
 
     // True when the file holds the change of the ticket: the first write whose generation is at
     // least the generation of the change saved. A failed write, a write that the saver skipped
-    // (the save is off) and a change after the close give false.
+    // (the copy before the first save failed) and a change after the close give false.
     package func saved(_ ticket: SaveTicket) async -> Bool {
         guard let generation = ticket.generation else { return false }
         return await queue.saved(generation)

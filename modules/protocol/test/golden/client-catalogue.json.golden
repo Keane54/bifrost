@@ -1,0 +1,440 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts",
+  "catalogueVersion": 1,
+  "capabilities": {
+    "storage": {
+      "title": "storage",
+      "revision": 1,
+      "permissions": {},
+      "calls": [
+        "bifrost.storage.get",
+        "bifrost.storage.set"
+      ],
+      "limits": {
+        "storageBytes": [
+          {
+            "since": 1,
+            "value": 1048576
+          }
+        ],
+        "storageKey": [
+          {
+            "since": 1,
+            "value": 64
+          }
+        ]
+      }
+    },
+    "notes": {
+      "title": "notes",
+      "revision": 2,
+      "permissions": {
+        "notes-read": {
+          "since": 1
+        },
+        "notes-tidy": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.notes.list",
+        "bifrost.notes.write",
+        "bifrost.notes.tidy"
+      ],
+      "limits": {
+        "noteTitle": [
+          {
+            "since": 1,
+            "value": 80
+          }
+        ],
+        "noteBody": [
+          {
+            "since": 1,
+            "value": 300
+          }
+        ],
+        "notePrompt": [
+          {
+            "since": 1,
+            "value": 8000
+          }
+        ],
+        "noteLabel": [
+          {
+            "since": 1,
+            "value": 40
+          }
+        ],
+        "noteList": [
+          {
+            "since": 2,
+            "value": 50
+          }
+        ],
+        "noteListDefault": [
+          {
+            "since": 2,
+            "value": 30
+          }
+        ]
+      }
+    },
+    "slack": {
+      "title": "Slack",
+      "revision": 1,
+      "permissions": {
+        "slack-read": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.slack.channels",
+        "bifrost.slack.history",
+        "bifrost.slack.thread",
+        "bifrost.slack.user"
+      ],
+      "limits": {
+        "slackHistory": [
+          {
+            "since": 1,
+            "value": 50
+          }
+        ],
+        "slackHistoryDefault": [
+          {
+            "since": 1,
+            "value": 30
+          }
+        ]
+      }
+    },
+    "board": {
+      "title": "board",
+      "revision": 1,
+      "permissions": {
+        "board-read": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.cards",
+        "bifrost.size"
+      ],
+      "limits": {}
+    }
+  },
+  "calls": {
+    "bifrost.storage.get": {
+      "wire": "storage.get",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "args": [
+        {
+          "name": "key",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.storage.set": {
+      "wire": "storage.set",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "args": [
+        {
+          "name": "key",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "value",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.notes.list": {
+      "wire": "notes.list",
+      "capability": "notes",
+      "since": 2,
+      "permission": "notes-read",
+      "args": [
+        {
+          "name": "limit",
+          "since": 2,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.notes.write": {
+      "wire": "notes.write",
+      "capability": "notes",
+      "since": 1,
+      "permission": "notes-read",
+      "args": [
+        {
+          "name": "title",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "body",
+          "since": 1,
+          "optional": true,
+          "options": false
+        },
+        {
+          "name": "cards",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "parent",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "topic",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.notes.tidy": {
+      "wire": "notes.tidy",
+      "capability": "notes",
+      "since": 1,
+      "permission": "notes-tidy",
+      "args": [
+        {
+          "name": "prompt",
+          "since": 1,
+          "optional": false,
+          "options": true
+        },
+        {
+          "name": "json",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "state",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "topic",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.slack.channels": {
+      "wire": "slack.channels",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": []
+    },
+    "bifrost.slack.history": {
+      "wire": "slack.history",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "limit",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.slack.thread": {
+      "wire": "slack.thread",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "ts",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.slack.user": {
+      "wire": "slack.user",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "id",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.cards": {
+      "wire": "board.cards",
+      "capability": "board",
+      "since": 1,
+      "permission": "board-read",
+      "args": [
+        {
+          "name": "filter",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.size": {
+      "wire": "board.size",
+      "capability": "board",
+      "since": 1,
+      "permission": "board-read",
+      "args": []
+    }
+  },
+  "inventory": {
+    "schema": 1,
+    "capabilities": {
+      "storage": {
+        "revision": 1,
+        "calls": {
+          "storage.get": [
+            "key"
+          ],
+          "storage.set": [
+            "key",
+            "value"
+          ]
+        },
+        "limits": {
+          "storageBytes": 1048576,
+          "storageKey": 64
+        }
+      },
+      "notes": {
+        "revision": 2,
+        "calls": {
+          "notes.list": [
+            "limit"
+          ],
+          "notes.write": [
+            "body",
+            "cards",
+            "parent",
+            "title",
+            "topic"
+          ],
+          "notes.tidy": [
+            "json",
+            "prompt",
+            "state",
+            "topic"
+          ]
+        },
+        "limits": {
+          "noteTitle": 80,
+          "noteBody": 300,
+          "notePrompt": 8000,
+          "noteLabel": 40,
+          "noteList": 50,
+          "noteListDefault": 30
+        }
+      },
+      "slack": {
+        "revision": 1,
+        "calls": {
+          "slack.channels": [],
+          "slack.history": [
+            "channel",
+            "limit"
+          ],
+          "slack.thread": [
+            "channel",
+            "ts"
+          ],
+          "slack.user": [
+            "id"
+          ]
+        },
+        "limits": {
+          "slackHistory": 50,
+          "slackHistoryDefault": 30
+        }
+      },
+      "board": {
+        "revision": 1,
+        "calls": {
+          "board.cards": [
+            "filter"
+          ],
+          "board.size": []
+        },
+        "limits": {}
+      }
+    }
+  },
+  "baselines": {
+    "1": {
+      "storage": 1,
+      "notes": 1,
+      "slack": 1,
+      "board": 1
+    }
+  },
+  "releases": [
+    {
+      "bifrost": "1.8.0",
+      "core": 1,
+      "capabilities": {
+        "storage": 1,
+        "notes": 1,
+        "slack": 1,
+        "board": 1
+      }
+    },
+    {
+      "bifrost": "1.9.0",
+      "core": 1,
+      "capabilities": {
+        "storage": 1,
+        "notes": 2,
+        "slack": 1,
+        "board": 1
+      }
+    }
+  ]
+}

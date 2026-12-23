@@ -86,7 +86,8 @@ private final class ListingSlack: SlackWeb {
     {
         guard method == .conversationsList else { return .failed(404) }
         let list =
-            #"{"ok":true,"channels":[{"id":"C0TEST0001","name":"general","is_private":false}],"#
+            #"{"ok":true,"channels":[{"id":"C0TEST0001","name":"general","is_private":false,"#
+            + #""is_mpim":false}],"#
             + #""response_metadata":{"next_cursor":""}}"#
         return .body(Data(list.utf8))
     }
@@ -156,11 +157,13 @@ private final class Bed {
         return (try? JSONDecoder().decode(SlackConnectionFile.self, from: data))?.connection
     }
 
-    func remove() { folder.remove() }
+    // Takes the folder away once the test has ended, after any core a test made on it has
+    // finished its stores' last saves, as each one hands that wait over first.
+    func remove() { folder.remove {} }
 }
 
 @MainActor
-@Suite("The shell and Heimdall", .serialized, .testTimeLimit)
+@Suite("The shell and Heimdall", .serialized, .testTimeLimit, .waitsForCleanup)
 struct ShellHeimdallTests {
     // Each way a Connect can end without a connection has its own line under the button, as the
     // plan's texts give them, a code from Slack goes into its line as it is, and an account that
@@ -304,18 +307,170 @@ struct ShellHeimdallTests {
         #expect(bed.account.app == .bifrost)
     }
 
-    // A module's slack-read row in Settings lists the channels chosen for it, and has Choose
-    // channels… only while slack-read is on. Its open-links row names the hosts whose links open
-    // straight away: those the user allowed that the manifest still names while it's on, and the
-    // manifest's own while it's off, as an Allow would give those.
+    // When neither the save nor the delete of the stamp works, the permission's row says from then
+    // on that it may be on again after a restart, and once the delete works, that it's off but
+    // still not saved. The other rows say nothing, and nor does this one once it's saved. A lowered
+    // cap that isn't saved shows the same way on the llm-jobs row, which is still on.
+    @Test func whenNothingWorksTheRowSaysSo() async throws {
+        let folder = try TemporaryFolder()
+        let support = folder.url.appending(path: "support", directoryHint: .isDirectory)
+        let failing = Mutex(false)
+        let steps = WriteSteps(
+            sync: { handle in
+                if failing.withLock({ $0 }) { throw POSIXError(.ENOSPC) }
+                try WriteSteps.system.sync(handle)
+            }, rename: WriteSteps.system.rename)
+        let clock = ManualClock()
+        let core = HeimdallCore(
+            supportFolder: support,
+            jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
+            links: .none, clock: clock, steps: steps, log: { _ in })
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        let manifest = ModuleManifest(
+            id: "demo", name: "Demo", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Demo")],
+            permissions: [
+                PermissionRequest(permission: .notify, reason: "Says when it's done."),
+                PermissionRequest(permission: .readUsage, reason: "Shows your usage."),
+                PermissionRequest(permission: .jobs, reason: "Sums it up."),
+            ])
+        let module = DevModule(manifest: manifest, folder: folder.appending("demo"), sha256: "")
+            .entry
+        core.listed = { $0 == "demo" ? module : nil }
+        await core.waitForOpen()
+        for permission in [ModulePermission.notify, .readUsage, .jobs] {
+            let asking = core.setPermission(permission, on: true, module: "demo")
+            await waitUntil { core.desk.current != nil }
+            core.desk.answer(true, item: try #require(core.desk.current?.id))
+            await asking.value
+        }
+        await core.waitForWrites()
+        let stamps = support.appending(path: "module-grants").path(percentEncoded: false)
+        #expect(FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+        let mode = { (bits: Int) in
+            try FileManager.default.setAttributes([.posixPermissions: bits], ofItemAtPath: stamps)
+        }
+        let warnings = { Shell.permissionRows(module, core: core).map(\.warning) }
+
+        failing.withLock { $0 = true }
+        try mode(0o500)
+        defer { try? mode(0o700) }
+        core.setPermission(.notify, on: false, module: "demo")
+        #expect(
+            await waitUntil {
+                warnings() == [
+                    "Off for now, but Bifrost couldn't save it, so it may be on again after a "
+                        + "restart. Bifrost is still trying.", nil, nil,
+                ]
+            })
+        #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true, true])
+        try mode(0o700)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        #expect(
+            await waitUntil {
+                warnings() == [
+                    "Off. Bifrost couldn't save this yet and is trying again.", nil, nil,
+                ]
+            })
+        #expect(!FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+        failing.withLock { $0 = false }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(30))
+        #expect(await waitUntil { warnings() == [nil, nil, nil] })
+        #expect(FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+
+        failing.withLock { $0 = true }
+        core.setDailyCap(1, module: "demo")
+        #expect(
+            await waitUntil {
+                warnings() == [
+                    nil, nil, "Bifrost couldn't save this change yet and is trying again.",
+                ]
+            })
+        #expect(!FileManager.default.fileExists(atPath: "\(stamps)/demo"))
+        failing.withLock { $0 = false }
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(5))
+        #expect(await waitUntil { warnings() == [nil, nil, nil] })
+    }
+
+    // When nothing can be saved for as long as Bifrost runs, as heimdall.json can't be read, the
+    // row says the change ends there. It says so of a permission that's off and of a lower cap on
+    // one that's on. With an old stamp that won't go either, every answer may be undone after a
+    // restart, and the row says that without saying Bifrost is still trying.
+    @Test(arguments: [true, false])
+    func whenSavingIsOffTheRowSaysHowLongTheChangeHolds(stampGoes: Bool) async throws {
+        let folder = try TemporaryFolder()
+        let support = folder.url.appending(path: "support", directoryHint: .isDirectory)
+        let modules = support.appending(path: "Modules", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: modules, withIntermediateDirectories: true)
+        let file = modules.appending(path: "heimdall.json")
+        try Data("{}".utf8).write(to: file)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0], ofItemAtPath: file.path(percentEncoded: false))
+        let stamps = support.appending(path: "module-grants", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: stamps, withIntermediateDirectories: true)
+        try Data().write(to: stamps.appending(path: "demo"))
+        let mode = { (bits: Int) in
+            try FileManager.default.setAttributes(
+                [.posixPermissions: bits], ofItemAtPath: stamps.path(percentEncoded: false))
+        }
+        if !stampGoes { try mode(0o500) }
+        defer { try? mode(0o700) }
+        let core = HeimdallCore(
+            supportFolder: support,
+            jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
+            links: .none, clock: ManualClock(), log: { _ in })
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
+        let manifest = ModuleManifest(
+            id: "demo", name: "Demo", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Demo")],
+            permissions: [
+                PermissionRequest(permission: .notify, reason: "Says when it's done."),
+                PermissionRequest(permission: .jobs, reason: "Sums it up."),
+            ])
+        let module = DevModule(manifest: manifest, folder: folder.appending("demo"), sha256: "")
+            .entry
+        core.listed = { $0 == "demo" ? module : nil }
+        await core.waitForOpen()
+        core.allow(module)
+        let warnings = { Shell.permissionRows(module, core: core).map(\.warning) }
+        let on = "Bifrost couldn't save this change, so it may be undone after a restart."
+        #expect(warnings() == (stampGoes ? [nil, nil] : [on, on]))
+
+        core.setPermission(.notify, on: false, module: "demo")
+        let text =
+            stampGoes
+            ? "Bifrost can't save this change. It applies until Bifrost quits, and then the module "
+                + "asks again."
+            : "Off for now, but Bifrost couldn't save it, so it may be on again after a restart."
+        #expect(await waitUntil { warnings() == [text, stampGoes ? nil : on] })
+        core.setDailyCap(1, module: "demo")
+        #expect(await waitUntil { warnings() == [text, stampGoes ? text : on] })
+        #expect(Shell.permissionRows(module, core: core).map(\.on) == [false, true])
+    }
+
+    // A module's slack-read row in Settings says when its channels wait for Slack to be connected,
+    // and has Choose channels… only while slack-read is on. Its open-links row names the hosts
+    // whose links open straight away: those the user allowed that the manifest still names while
+    // it's on, and the manifest's own while it's off, as an Allow would give those.
     @Test func theSlackAndLinkRowsSayWhatTheyReach() async throws {
         let folder = try TemporaryFolder()
-        defer { folder.remove() }
         let core = HeimdallCore(
             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
             links: .none, clock: ManualClock(), log: { _ in })
-        defer { core.stopAll() }
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
         await core.waitForOpen()
         func finder(_ hosts: [String]) -> ModuleEntry {
             let manifest = ModuleManifest(
@@ -346,10 +501,11 @@ struct ShellHeimdallTests {
         // The hub lists the module, so the core takes its channels.
         core.listed = { $0 == "finder" ? first : nil }
         core.allow(first)
-        core.setChannels(["C0TEST0001", "C0TEST0002"], module: "finder")
+        core.setChannels(
+            ["C0TEST0001", "C0TEST0002"], in: connection.teamID, module: "finder")
         rows = Shell.permissionRows(first, core: core)
         #expect(rows.map(\.on) == [true, true, true])
-        #expect(rows[1].detail == "Channels: #C0TEST0001, #C0TEST0002")
+        #expect(rows[1].detail == ModulesRows.channelsWaiting)
         #expect(rows[1].action == "Choose channels\u{2026}")
         #expect(rows[2].detail == links("example.com and b.example"))
         #expect(rows[0].action == nil && rows[2].action == nil)
@@ -363,7 +519,7 @@ struct ShellHeimdallTests {
         core.setPermission(.slackRead, on: false, module: "finder")
         core.setPermission(.openLinks, on: false, module: "finder")
         rows = Shell.permissionRows(wider, core: core)
-        #expect(rows[1].detail == "Channels: #C0TEST0001, #C0TEST0002")
+        #expect(rows[1].detail == ModulesRows.channelsWaiting)
         #expect(rows[1].action == nil)
         #expect(rows[2].detail == links("b.example and c.example"))
         #expect(Shell.permissionRows(first, core: nil).map(\.on) == [false, false, false])
@@ -375,8 +531,9 @@ struct ShellHeimdallTests {
                 + PermissionNotes.bestEffort)
     }
 
-    // Once a picker's list has named a module's channels, its slack-read row shows the names
-    // in place of the ids, and a channel the list doesn't have keeps its id.
+    // Once a picker's list has named a module's channels, its slack-read row shows the names in
+    // place of the ids, and a channel the list doesn't have keeps its id. With none chosen in the
+    // workspace that's connected, the row says the ones from another come back with it.
     @Test func theSlackRowNamesTheChannelsAPickerListed() async throws {
         let bed = try await Bed(connected: true)
         defer { bed.remove() }
@@ -388,7 +545,10 @@ struct ShellHeimdallTests {
             jobsRoot: bed.folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
             links: .none, slack: SlackParts(account: bed.account, reader: reader),
             clock: ManualClock(), log: { _ in })
-        defer { core.stopAll() }
+        defer {
+            core.stopAll()
+            TestCleanup.afterTest { await core.waitForWrites() }
+        }
         let manifest = ModuleManifest(
             id: "finder", name: "Finder", framework: 1,
             panels: [ModulePanel(id: "main", title: "Finder")],
@@ -400,13 +560,16 @@ struct ShellHeimdallTests {
         ).entry
         core.listed = { $0 == "finder" ? finder : nil }
         await core.waitForOpen()
-        core.setChannels(["C0TEST0001", "C0TEST0002"], module: "finder")
-        core.allow(finder)
         let row = { Shell.permissionRows(finder, core: core)[0].detail }
+        core.setChannels(["C0TEST0001"], in: "T0EXAMPLE2", module: "finder")
+        #expect(row() == ModulesRows.channelsElsewhere)
+        core.setChannels(
+            ["C0TEST0001", "C0TEST0002"], in: connection.teamID, module: "finder")
+        core.allow(finder)
         #expect(row() == "Channels: #C0TEST0001, #C0TEST0002")
         let choosing = core.chooseChannels(for: "finder")
         let item = try #require(core.desk.current?.id)
-        guard case .success = await core.publicChannels() else {
+        guard case .success = await core.channelChoices(for: "finder") else {
             Issue.record("The picker's list didn't load.")
             return
         }

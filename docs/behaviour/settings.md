@@ -56,7 +56,7 @@ Settings has nine sections, shown as tabs in this order:
 | Daily update | The daily update reminder and the drafts Claude writes for each channel |
 | Live details | The Claude Code plugin that sends Bifrost its live session details |
 | Skills | The Bifrost skills plugin |
-| Modules | Connecting Slack, installing and updating modules, and Developer mode, which loads one from a folder while you build it |
+| Modules | Connecting Slack, installing and updating modules, the daily cap on every module's jobs, and Developer mode, which loads one from a folder while you build it |
 | Updates | Automatic updates of Bifrost |
 
 Modules only has something to show in a build with a module host, which Bifrost Dev has once it's
@@ -76,24 +76,23 @@ it appears.
 
 | Row | Label | Control |
 | --- | --- | --- |
-| 1 | Labels | Plain or Space, as two choice buttons |
-| 2 | Terminal app | A menu: "Automatic (first installed: Warp, Ghostty, iTerm2, Terminal)", then each installed terminal app |
-| 3 | Default app for "Open project" | A menu: "Automatic (VS Code, else Zed, else your terminal app)", then each installed app except Finder |
-| 4 | Escalation time | Minutes from 0 to 120, where 0 turns escalation off |
-| 5 | Row flash | A check box |
-| 6 | macOS notification | A check box |
-| 7 | Sound for a red box | A check box |
-| 8 | Start at login | A check box |
-| 9 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." |
-| 10 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
-| 11 | Snap distance | Pixels from 0 to 32 |
-| 12 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |
-| 13 | Animated background | A check box, with the hint "Slowly shifting colours behind the panels. Turn it off to save battery." |
-| 14 | Interface scale | A menu from 80% to 150%, in steps of 10 |
-| 15 | Terminal font | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
-| 16 | Display mode | Window, Borderless or Fullscreen, as three choice buttons |
-| 17 | Layout | Panels or Fixed, as two choice buttons, with a hint |
-| 18 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
+| 1 | Terminal app | A menu: "Automatic (first installed: Warp, Ghostty, iTerm2, Terminal)", then each installed terminal app |
+| 2 | Default app for "Open project" | A menu: "Automatic (VS Code, else Zed, else your terminal app)", then each installed app except Finder |
+| 3 | Escalation time | Minutes from 0 to 120, where 0 turns escalation off |
+| 4 | Row flash | A check box |
+| 5 | macOS notification | A check box |
+| 6 | Sound for a red box | A check box |
+| 7 | Start at login | A check box |
+| 8 | Account usage from Anthropic | A check box, with the hint "Shows usage from all your devices. Bifrost reads your Claude Code login from the Keychain. macOS may ask you to allow this." It's off until you turn it on, here or in the Setup dialog. When it can't read your login, the reason shows under the row (`AccountUsageProblem`, in [usage.md](usage.md), "What each answer does") |
+| 9 | Poll interval | A menu: 1, 2, 3, 5 or 10 seconds |
+| 10 | Snap distance | Pixels from 0 to 32 |
+| 11 | Panel transparency | A menu from "0% (solid)" to 50%, in steps of 5 |
+| 12 | Animated background | A check box, with the hint "Slowly shifting colours behind the panels. Turn it off to save battery." |
+| 13 | Interface scale | A menu from 80% to 150%, in steps of 10 |
+| 14 | Terminal font | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
+| 15 | Display mode | Window, Borderless or Fullscreen, as three choice buttons |
+| 16 | Layout | Panels or Fixed, as two choice buttons, with a hint |
+| 17 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
 
 A few rows need more than their control to explain them:
 
@@ -139,9 +138,10 @@ Each section offers the search a set of rows, and each row has a text:
 - A Keys row is found by the name of its action, such as "Take control", or by its key.
 - Live details and Skills are each one row made of their words: the title, the state line, the
   button labels and, for Skills, the name of each skill. So "hand-over" finds the Skills section.
-- Modules has three rows, Slack, Installed modules and Developer mode, each found by its label, and
-  only in a build with the module host. The buttons and the lists of modules under them aren't
-  searched, but they come with their row, the dev modules only while Developer mode is on.
+- Modules has four rows, Slack, Installed modules, Daily jobs for all modules and Developer mode,
+  each found by its label, and only in a build with the module host. The buttons and the lists of
+  modules under them aren't searched, but they come with their row, the dev modules only while
+  Developer mode is on.
 
 A section with no rows isn't searched at all. That's how a section that still shows the later-build
 text stays out of the results, even when you type its title, and it's also true of Live details
@@ -254,11 +254,10 @@ Most settings need nothing more than the save to take effect. The window applies
 Interface scale, the snap distance, the panel transparency, the animated background and the
 terminal font of the chats included, every time the settings change, and the Overviews take Row
 flash at the same time. The registry follows the escalation time and the poll interval on its
-own, and the names of the session actions follow Labels because they're read from the settings
-each time they're shown. A few settings reach further, into macOS or into a part of
-the app that has to start, stop or rebuild something, and that work is the effect of the change
-(`SettingsEffects`). Bifrost compares the settings before and after each change and runs one effect
-for each of these settings that changed, always in this order:
+own. A few settings reach further, into macOS or into a part of the app that has to start, stop or
+rebuild something, and that work is the effect of the change (`SettingsEffects`). Bifrost compares
+the settings before and after each change and runs one effect for each of these settings that
+changed, always in this order:
 
 | Order | Setting | Effect |
 | --- | --- | --- |
@@ -371,10 +370,11 @@ Save never keeps Settings open with no error in sight. The full rules, with each
 ## Settings > Modules
 
 A module is an add-on panel that someone writes in JavaScript, and Bifrost runs each one in its own
-sandboxed process, the module host, while one of its panels is open. The section has three parts:
+sandboxed process, the module host, while one of its panels is open. The section has four parts:
 Slack, which the modules you allow can read once you connect it, the modules you've installed from
-a GitHub release or a folder, which run whenever there's a host, and Developer mode, which loads a
-module from a folder on your own Mac while you build it and is off by default.
+a GitHub release or a folder, which run whenever there's a host, the daily cap on every module's
+jobs together, and Developer mode, which loads a module from a folder on your own Mac while you
+build it and is off by default.
 
 The section only shows in a build that has the module host (`ModuleHostPath`, and "Where a module
 can run" in `docs/behaviour/modules.md`). Bifrost Dev finds the one `scripts/build-module-host.sh`
@@ -382,8 +382,18 @@ builds through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, and the
 the one in its own `Contents/Helpers`. A Bifrost Dev whose host hasn't been built yet shows "This
 build has no module host. Run scripts/build-module-host.sh, then open Bifrost Dev again." instead,
 and a Release app whose host has gone missing "This copy of Bifrost is missing its module host, so
-download Bifrost again to use modules." Either way the search leaves the section out, and Bifrost
-never opens or creates the files described below.
+download Bifrost again to use modules."
+
+Only one copy of Bifrost at a time runs modules on a support folder (`Modules/.lock` in
+`docs/behaviour/stores.md`). A second one shows "Modules were running in another copy of Bifrost
+when this one opened. Quit that one if it's still open, then open this one again to use them here."
+When Bifrost can't take that lock at all it shows "Modules are off in this copy of Bifrost, as it
+couldn't check whether another one is running them. Put that right, then open this one again to use
+them here." and then the reason, such as "Cannot lock /path/Modules/.lock: Permission denied."
+
+In all four cases a module's panel in a saved layout gives the same reason, the search
+leaves the section out, and Bifrost never opens or creates the files described below, apart from
+the lock.
 
 ### Slack
 
@@ -489,9 +499,26 @@ With the host there, the installed modules come after Slack, whether Developer m
 - Remove takes the module off the list, closes its panels and forgets everything Bifrost kept for
   it, its version folders included. Installing it again asks for everything.
 
+### The cap for all modules
+
+Under the installed modules comes one row for the daily cap on every module's jobs together, which
+shows whenever there's a host, with Developer mode on or off (user decision, 2026-12-16). It reads
+"Daily jobs for all modules" in the strong text colour, with a field at its right that holds the
+cap and takes a whole number from 1 to 1,000, ignoring anything else, and under it a dim line with
+how many jobs every module has started today, such as "3 of 200 used today". The cap is 200 until
+you change it, and it counts on top of each module's own daily cap, so a job needs room under both
+(`docs/behaviour/modules.md`, "Module jobs"). The count starts again each local day, and removing a
+module doesn't take its jobs off it. Both are kept in `heimdall.json`
+(`docs/behaviour/stores.md`).
+
+A new cap counts straight away, but while Bifrost can't save it a second line under the row says
+"Bifrost couldn't save this change, so it may be undone after a restart. Bifrost is still trying.",
+as a module's own row does. It goes once the cap has saved. When Bifrost couldn't read
+`heimdall.json` there's no later try, so the line leaves out "Bifrost is still trying."
+
 ### Developer mode
 
-Developer mode comes after the installed modules:
+Developer mode comes after the cap for all modules:
 
 - **Developer mode** is the usual check box, with the hint "Load a module from a folder on this
   Mac while you build it. Turning this off stops those modules and unloads them." It saves straight
@@ -534,6 +561,8 @@ Developer mode comes after the installed modules:
   off, as an Allow would give those. A switch reads On only while
   the grant counts. Turning one off works at once, and the module's next call to it is refused with
   `not-allowed`, a waiting job that needs it ends, and a Discuss request waiting on `discuss` goes.
+  Turning `slack-read` off for a module that has stored something also offers, in Heimdall's
+  panel, to clear what it stored (`docs/behaviour/modules.md`, "Clearing what a module stored").
   Turning one back on shows its approval in Heimdall's panel (`docs/behaviour/modules.md`,
   "Permissions and the approval"), so the switch only reads On once you've allowed it there. The
   switch of "Run module jobs without waiting for you to press Refresh" is off, and can't be
@@ -559,16 +588,16 @@ Settings knows nothing about how modules run. The shell makes Heimdall's module 
 and hands the section its links (`ModulesLinks`, built by `Shell.moduleLinks`): whether there's a
 host, the installed rows with their update states and the dev rows, each with their permissions and
 job settings, the folder pickers, the install dialog, Install, Load, Open, Update, Go back, Reload
-and Remove, Check for updates, the sample data and permission switches, Choose channels…, and the
-folder check. Slack has links of its own (`SlackLinks`, built by `Shell.slackLinks`), and the shell
-maps the account's state to the group's line, with the text of why the last Connect didn't work
-already filled in, so Settings never sees Heimdall's account. The
-shell also gives the hub Developer mode each time the settings change, and until the first time it
-does, a dev module's panel restored at launch shows no notice, so it never says "isn't installed or
-loaded" for a moment while the settings open. If Bifrost stops first, the hub counts Developer mode
-as off. A quit stops the update checks, waits for the last save of both lists along with the other
-stores, then kills every module host. Each line a module or its host logs reaches the Event log
-with the module's id in front, such as `ideas: ...`.
+and Remove, Check for updates, the sample data and permission switches, Choose channels…, the
+cap for all modules with its count for the day, and the folder check. Slack has links of its own
+(`SlackLinks`, built by `Shell.slackLinks`), and the shell maps the account's state to the group's
+line, with the text of why the last Connect didn't work already filled in, so Settings never sees
+Heimdall's account. The shell also gives the hub Developer mode each time the settings change, and
+until the first time it does, a dev module's panel restored at launch shows no notice, so it never
+says "isn't installed or loaded" for a moment while the settings open. If Bifrost stops first, the
+hub counts Developer mode as off. A quit stops the update checks, waits for the last save of both
+lists along with the other stores, then kills every module host. Each line a module or its host
+logs reaches the Event log with the module's id in front, such as `ideas: ...`.
 
 What the two files have to hold, how installs, updates and loads check them, how a module's panels
 run and what they say when something goes wrong are in `docs/behaviour/modules.md`.

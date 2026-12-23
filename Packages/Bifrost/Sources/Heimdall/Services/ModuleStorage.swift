@@ -29,7 +29,7 @@ extension StorageFile {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
         let version = try? container.decode(Double.self, forKey: .version)
-        guard version == 1 else {
+        guard version == Double(ModuleStoreFiles.version) else {
             laterVersion = version.flatMap { $0 > 1 ? $0 : nil }
             return
         }
@@ -50,7 +50,7 @@ extension StorageFile {
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
-        try container.encode(1, forKey: .version)
+        try container.encode(ModuleStoreFiles.version, forKey: .version)
         try container.encode(values, forKey: .values)
         try unknown.encode(to: encoder)
     }
@@ -160,6 +160,14 @@ package actor ModuleStorage {
         await writeChanges()
     }
 
+    // True while the module has nothing stored that it could get back, reading the file first if
+    // no call has yet. A closed storage holds nothing.
+    package var isEmpty: Bool {
+        guard !closed else { return true }
+        open()
+        return values.isEmpty
+    }
+
     // Drops a change that waits and refuses every later set, and ends once no write runs, so the
     // core's forget can then remove the folder knowing nothing will bring it back.
     package func close() async {
@@ -168,6 +176,29 @@ package actor ModuleStorage {
         timer?.cancel()
         timer = nil
         while let running = writer { await running.value }
+    }
+
+    // The user's Clear data: closes the storage for good, as a forget does, so a set that was
+    // already on its way is refused rather than written back, then deletes the folder and
+    // everything in it. The service makes a fresh storage for the module's next call.
+    package func clear() async {
+        await close()
+        values = [:]
+        sizes = [:]
+        entryBytes = 0
+        await Self.remove(folder: folder, log: log)
+    }
+
+    // True when storage.json in the folder holds a value, read straight from the disk for a
+    // module whose storage isn't open, with the same decode as an open, so nothing is made: no
+    // folder and no storage. A file the open would start empty from, as it can't be read or a
+    // later app wrote it, holds nothing the module could get back, so it counts as empty, as it
+    // would once open.
+    @concurrent package static func holdsValues(in folder: URL) async -> Bool {
+        guard let data = try? JSONFile.read(file(in: folder)),
+            let stored = try? JSONDecoder().decode(StorageFile.self, from: data)
+        else { return false }
+        return !stored.values.isEmpty
     }
 
     // Deletes a module's storage folder. The core closes the storage first.

@@ -1,7 +1,7 @@
 // The lines the module logs as it starts. The check app reads them from the host's log lines to
 // prove the host gives a module no network, no workers, no WebAssembly, no Node and no way to load
-// more code, that it hands the module the locale and time zone, that calls reach Bifrost and stop
-// at the cap, and that a signal from Bifrost reaches the module.
+// more code, that it hands the module the locale, the time zone and a frozen inventory, that calls
+// reach Bifrost and stop at the cap, and that a signal from Bifrost reaches the module.
 
 const GLOBALS = [
   'fetch',
@@ -18,6 +18,9 @@ const GLOBALS = [
 export interface Environment {
   readonly locale: string
   readonly timeZone: string
+  // What the host implements, which the SDK reads. Only its schema and whether it's frozen all the
+  // way down are logged.
+  readonly inventory?: unknown
 }
 export type Call = (name: string, args: Record<string, unknown>) => Promise<unknown>
 export type OnSignal = (name: string, value: unknown) => void
@@ -59,27 +62,46 @@ function read(probe: () => string): string {
   }
 }
 
+// True when the value and everything inside it is frozen, as the host freezes the inventory all
+// the way down, and for anything that isn't an object, which can't change anyway.
+function isDeepFrozen(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return true
+  return Object.isFrozen(value) && Object.values(value).every(isDeepFrozen)
+}
+
 // One line, "environment " and then JSON with sorted keys: the locale and time zone the host was
-// given, the hour of new Date(0) in that zone, which is "12" in Pacific/Auckland, and the zone a
-// plain Intl call falls back to, which shows whether the host set TZ before the context started.
+// given, the hour of new Date(0) in that zone, which is "12" in Pacific/Auckland, the zone a plain
+// Intl call falls back to, which shows whether the host set TZ before the context started, and the
+// inventory's schema, or null with none, and whether it's frozen all the way down.
 export function logEnvironment(environment = host.__bifrostEnvironment): void {
   const locale = environment?.locale ?? null
   const timeZone = environment?.timeZone ?? null
+  const inventory = environment?.inventory
+  const schema = (inventory as { schema?: unknown } | null | undefined)?.schema
   const options = { timeZone: timeZone ?? undefined, hour: 'numeric', hourCycle: 'h23' } as const
   const line = {
     defaultTimeZone: read(() => new Intl.DateTimeFormat().resolvedOptions().timeZone),
     hour: read(() => new Date(0).toLocaleString(locale ?? undefined, options)),
+    inventoryFrozen: inventory !== undefined && isDeepFrozen(inventory),
+    inventorySchema: typeof schema === 'number' ? schema : null,
     locale,
     timeZone,
   }
   console.log('environment ' + JSON.stringify(line))
 }
 
+// The engine's own import(), made when the check runs. The build refuses an import() left in
+// module.js, as the host has no module loader to run it, and that's just what this check proves,
+// so the import is made from text the build never sees.
+const engineImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<unknown>
+
 // Tries to import IMPORT_PROBE and logs "import allowed" or "import rejected: " and the reason once
 // the try has settled. An engine can refuse by throwing straight away or by rejecting the promise,
-// and both count as rejected. The specifier is passed in so the bundler leaves the import alone.
+// and both count as rejected.
 export async function logImportCheck(
-  load: (specifier: string) => Promise<unknown> = specifier => import(specifier),
+  load: (specifier: string) => Promise<unknown> = engineImport,
 ): Promise<void> {
   try {
     await load(IMPORT_PROBE)

@@ -3,18 +3,14 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24.2"
+    "node": ">=26.13"
   },
   "scripts": {
     "build": "node build.ts",
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "node build.ts && node --test 'test/*.test.ts'"
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
   },
   "dependencies": {
     "@bifrost-modules/module-framework": "workspace:*",
     "react": "19.3.1"
-  },
-  "devDependencies": {
-    "esbuild": "0.28.2"
   }
 }

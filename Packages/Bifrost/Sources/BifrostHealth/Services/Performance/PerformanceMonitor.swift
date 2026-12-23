@@ -329,7 +329,8 @@ package final class PerformanceMonitor {
         // A read with no app process failed: the sessions keep their values.
         if let found = reading.sessions { sessions = found }
         history.add(
-            reading.table, app: samplers.app.app, terminals: reading.terminals.map(\.pid))
+            reading.table, app: samplers.app.app, terminals: reading.terminals.map(\.pid),
+            modules: reading.modules)
         orphans = orphanWatch.count(reading.terminals, chatPanels: reading.chatPanels, at: at)
         let main = samplers.mainThread.longestWindow()
         mainThreadDelay = main.delay

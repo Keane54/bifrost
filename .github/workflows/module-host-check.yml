@@ -3,13 +3,13 @@ name: Module host check
 # Two kinds of run check the module host, the process Heimdall runs each module in.
 #
 # The contract job runs on each pull request and push to main that changes what the renderer or
-# the host is made of: the module workspace's lockfile and shared settings, the framework's source
-# and build settings, the check app and its test module, the host's Swift and its package, the
-# scripts that build them, and this workflow. It builds the check app ad hoc with
-# scripts/module-host-check/contract.sh, with no secrets and no signing, and runs the test module
-# in the real host, so a React or react-reconciler bump that breaks the renderer fails on its PR
-# before it merges. A new push to a pull request stops that PR's old contract run, but a run on
-# main always completes. Its report stays as an artifact for seven days.
+# the host is made of: the Node it builds with, the module workspace's lockfile and shared
+# settings, the framework's source and build settings, the check app and its test module, the
+# host's Swift and its package, the scripts that build them, and this workflow. It builds the
+# check app ad hoc with scripts/module-host-check/contract.sh, with no secrets and no signing, and
+# runs the test module in the real host, so a React or react-reconciler bump that breaks the
+# renderer fails on its PR before it merges. A new push to a pull request stops that PR's old
+# contract run, but a run on main always completes. Its report stays as an artifact for seven days.
 #
 # It also runs on any change to ci.yml or release.yml, as they pin the same Xcode as this workflow
 # (modules/test/host-check-workflow.test.ts holds the pins together), so a new Xcode always gets a
@@ -25,7 +25,7 @@ name: Module host check
 #
 # The signed run has three jobs for the same reason as the Release workflow: no third-party code
 # ever runs next to the signing keys (user decision, 2026-11-19, docs/release.md). The build job
-# runs SwiftPM, pnpm and esbuild with no secrets, the sign job holds the secrets but only signs and
+# runs SwiftPM, pnpm and Vite with no secrets, the sign job holds the secrets but only signs and
 # notarises the app it's handed, and the check job runs the stapled app with no secrets at all. All
 # three check out the commit the run started on, so they use the same scripts, and the sign and
 # check jobs run scripts/release/check-zip.sh on each ZIP before ditto unpacks it, so an entry
@@ -40,10 +40,12 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - .node-version
       - modules/pnpm-lock.yaml
       - modules/package.json
       - modules/pnpm-workspace.yaml
       - modules/tsconfig.base.json
+      - modules/tsconfig.node.json
       - modules/framework/package.json
       - modules/framework/tsconfig*.json
       - modules/framework/src/**
@@ -60,10 +62,12 @@ on:
   push:
     branches: [main]
     paths:
+      - .node-version
       - modules/pnpm-lock.yaml
       - modules/package.json
       - modules/pnpm-workspace.yaml
       - modules/tsconfig.base.json
+      - modules/tsconfig.node.json
       - modules/framework/package.json
       - modules/framework/tsconfig*.json
       - modules/framework/src/**
@@ -87,10 +91,10 @@ jobs:
     # Only a run by hand on main can sign, as the "release" environment allows only main, so a run
     # from another branch, a pull request or a push stops here before any runner starts.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -112,12 +116,13 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # The test module's build runs its TypeScript in Node, which needs 24 or later to strip the
-      # types. No cache, as the workflow only runs by hand.
+      # The test module's build runs its TypeScript in Node, which strips the types, on the newest
+      # patch of the major in .node-version. No cache, as the workflow only runs by hand.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       # With no identity the script signs ad hoc, and the sign job signs the app again for real.
@@ -145,14 +150,14 @@ jobs:
     needs: build
     # The build job's check again, so the secrets never depend on that job alone.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: xcode-27
     # The signing secrets live only in this environment, and it allows only main. This job builds
     # nothing and restores no cache, and it runs nothing inside the app: only GitHub's own
     # actions, the repo's scripts and Apple's tools.
     environment: release
     env:
       # The pinned Xcode, as in ci.yml. notarytool and stapler come from it.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -281,10 +286,11 @@ jobs:
       # One image failing shouldn't hide what the others found.
       fail-fast: false
       matrix:
-        # macos-26 is the only image for now, and a newer macOS image goes into this list when
-        # GitHub offers one. The job pins no Xcode, as stapler from the image's default one is all
-        # it needs, so that's the only line to change.
-        image: [macos-26]
+        # The oldest macOS Bifrost runs on, and macOS 27, which GitHub's image named after Xcode 27
+        # has. A newer macOS image goes into this list when GitHub offers one. The job pins no
+        # Xcode, as stapler from the image's default one is all it needs, so that's the only line
+        # to change.
+        image: [macos-26, xcode-27]
     runs-on: ${{ matrix.image }}
 
     steps:
@@ -390,11 +396,11 @@ jobs:
     concurrency:
       group: module-host-check-contract-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       # The pinned Xcode, as in ci.yml.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -416,12 +422,14 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # The test module's build runs its TypeScript in Node, which needs 24 or later to strip the
-      # types. No cache, so each run installs from the lockfile it's checking.
+      # The test module's build runs its TypeScript in Node, which strips the types, on the newest
+      # patch of the major in .node-version. No cache, so each run installs from the lockfile it's
+      # checking.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       # Builds the check app ad hoc, runs its checks with --ci and fails on any FAIL.

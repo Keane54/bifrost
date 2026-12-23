@@ -50,7 +50,7 @@ final class InstallRig {
     // opens, so a test can put files there first.
     convenience init(
         steps: WriteSteps = .system, limits: InstallLimits = .standard,
-        prepare: (URL) throws -> Void = { _ in }
+        inventory: HostInventory = .current, prepare: (URL) throws -> Void = { _ in }
     ) throws {
         let folder = try TemporaryFolder()
         let links = LinkCalls()
@@ -66,20 +66,20 @@ final class InstallRig {
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: links.links, clock: ManualClock(), log: { _ in })
         self.init(
-            support: support, core: core, steps: steps, limits: limits, owned: folder,
-            links: links)
+            support: support, core: core, steps: steps, limits: limits, inventory: inventory,
+            owned: folder, links: links)
     }
 
     // A rig on a hub's core and support folder, which the hub's rig takes away.
     convenience init(on hub: HubRig) throws {
         self.init(
             support: HubRig.support(of: hub.folder), core: try hub.core, steps: .system,
-            limits: .standard, owned: nil, links: nil)
+            limits: .standard, inventory: .current, owned: nil, links: nil)
     }
 
     private init(
         support: URL, core: HeimdallCore, steps: WriteSteps, limits: InstallLimits,
-        owned: TemporaryFolder?, links: LinkCalls?
+        inventory: HostInventory, owned: TemporaryFolder?, links: LinkCalls?
     ) {
         self.support = support
         self.core = core
@@ -91,15 +91,33 @@ final class InstallRig {
         self.clock = clock
         installed = InstalledModules(
             support: support,
-            installer: ModuleInstaller(host: host, limits: limits, moduleLimits: .standard),
+            installer: ModuleInstaller(
+                host: host, limits: limits, moduleLimits: .standard, inventory: inventory),
             core: core, limits: limits, clock: clock, log: { log.record($0) }, steps: steps)
         installed.changed = { [unowned self] in self.changes.append($0) }
     }
 
+    // Stops the checks and the core, and once installed.json and the core's stores have saved, as
+    // a quit waits for them, takes away the folder the rig owns. A rig on a hub's folder waits the
+    // same way, ahead of the hub's rig, which takes that folder away.
     func remove() {
         installed.stopAll()
         core.stopAll()
-        owned?.remove()
+        let (installed, owned) = (installed, owned)
+        TestCleanup.afterTest {
+            await installed.waitForWrites()
+            owned?.remove()
+        }
+    }
+
+    // A rig on the same support folder and core with another inventory and a fresh code host, as
+    // the next launch of a Bifrost that implements more, or less, would make. This rig's checks
+    // stop, and it still owns the folder, so it's the one a test removes.
+    func relaunched(inventory: HostInventory) -> InstallRig {
+        installed.stopAll()
+        return InstallRig(
+            support: support, core: core, steps: .system, limits: .standard, inventory: inventory,
+            owned: nil, links: nil)
     }
 
     // Starts the install, which waits for the user's answer.
@@ -143,6 +161,25 @@ final class InstallRig {
         await installed.waitForWrites()
         return await InstalledModuleStore.open(folder: support).modules.map(\.id)
     }
+
+    // Starts waitForWrites as a quit does, and only comes back once the quit is waiting in it,
+    // so a test that then lets a held save through knows the quit was there first.
+    func quitting() async -> Task<Void, Never> {
+        let started = TestSignal()
+        let installed = installed
+        let quit = Task {
+            started.send()
+            await installed.waitForWrites()
+        }
+        await started.wait(for: "the quit's start")
+        return quit
+    }
+
+    // The permissions a fresh open of heimdall.json finds the module allowed, with nothing
+    // waited for first.
+    func savedGrants(_ id: String) async -> Set<ModulePermission> {
+        await HeimdallStore.open(folder: support).record(id).grants.allowed
+    }
 }
 
 // A module's two files, checked, as an install from a GitHub release or a folder has them. A
@@ -150,11 +187,12 @@ final class InstallRig {
 // before Bifrost kept the id has.
 func prepared(
     _ version: String = "1.2.0", id: String = "demo", asks: [ModulePermission] = [],
-    source: InstallSource? = nil, repoID: Int? = releaseRepoID
+    source: InstallSource? = nil, repoID: Int? = releaseRepoID, requires: String? = nil,
+    inventory: HostInventory = .current
 ) throws -> PreparedInstall {
-    let bytes = moduleBytes(version, id: id, asks: asks)
+    let bytes = moduleBytes(version, id: id, asks: asks, requires: requires)
     let files = try ModuleFolder.check(
-        manifest: bytes.manifest, code: bytes.code, limits: .standard
+        manifest: bytes.manifest, code: bytes.code, limits: .standard, inventory: inventory
     ).get()
     let source = try source ?? exampleSource()
     let fromGitHub = if case .github = source { true } else { false }
@@ -165,7 +203,7 @@ func prepared(
 }
 
 @MainActor
-@Suite("Installed modules", .testTimeLimit)
+@Suite("Installed modules", .testTimeLimit, .waitsForCleanup)
 struct InstalledModulesTests {
     // The approval names the version and source before anything's written, and on Install the
     // version folder goes in, the record names it with the tag's commit, the module gets what
@@ -218,6 +256,40 @@ struct InstalledModulesTests {
         #expect(rig.answer(true))
         #expect(await ended(install) == nil)
         #expect(rig.installed.modules.map(\.id) == ["demo"])
+    }
+
+    // A module whose requires this build can't meet is refused before Heimdall's panel asks
+    // anything, from a folder or from a release, with nothing staged or recorded, and the Event log
+    // says what it needs. A Bifrost that has it installs the same files.
+    @Test func anInstallThisBuildCantRunIsRefusedBeforeItAsks() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let bytes = moduleBytes("1.2.0", requires: laterRequires)
+        let folder = try installFolder("demo", in: parent, bytes: bytes)
+        let refusal = await rig.installed.installFromFolder(folder)
+        guard case .load(.needsNewerBifrost(let incompatibility))? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "Incompatible with this version of Bifrost.")
+        let slack = UnmetRequirement(capability: "slack", needs: slackLater, has: slackNow)
+        #expect(incompatibility.unmet == [slack])
+        try scriptRelease(rig.host, tag: "v1.2.0", files: bytes)
+        let fromRelease = await rig.installed.prepareFromRelease("example-owner/demo-module")
+        #expect(fromRelease == .failure(.load(.needsNewerBifrost(incompatibility))))
+        #expect(rig.core.desk.current == nil)
+        #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
+        #expect(rig.changes.isEmpty)
+        let line = "demo 1.2.0 incompatible. \(needsLaterSlack)"
+        #expect(rig.log.values == [line, line])
+        #expect(await rig.saved() == [])
+
+        let later = rig.relaunched(inventory: laterInventory)
+        let install = Task { await later.installed.installFromFolder(folder) }
+        #expect(await later.answering(install) == nil)
+        #expect(later.installed.modules.map(\.id) == ["demo"])
     }
 
     @Test func dontInstallLeavesNothing() async throws {
@@ -521,6 +593,53 @@ struct InstalledModulesTests {
         #expect(rig.core.record("demo").grants.allowed == [.notify])
         #expect(!rig.installedFolders.isEmpty)
         #expect(await rig.saved() == ["demo"])
+    }
+
+    // 1C M1: a quit that comes while an install's record is saving waits for the grants that
+    // follow it as well, so once the wait is over heimdall.json holds what the user allowed and
+    // the module doesn't come back with its permissions off.
+    @Test func aQuitWhileAnInstallSavesKeepsItsGrants() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        let install = rig.installing(try prepared(asks: [.notify]))
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilWriting())
+        let quit = await rig.quitting()
+        gate.openAll()
+        await ended(quit)
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        #expect(await rig.savedGrants("demo") == [.notify])
+        #expect(await ended(install) == nil)
+    }
+
+    // 1C M1 once the record has landed: the seam holds the install after installed.json holds
+    // the record and before the grants, and a quit that starts there has to wait for the
+    // grants. The quit reads heimdall.json as it ends, so one that doesn't wait ends while the
+    // seam still holds and reads nothing. It gets a second to do that, which is all a pass costs.
+    @Test func aQuitAfterTheRecordLandsWaitsForItsGrants() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let gate = TestGate()
+        defer { gate.openAll() }
+        rig.installed.recordSaved = { await gate.pass() }
+        let install = rig.installing(try prepared(asks: [.notify]))
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilHolding())
+        let (installed, quitEnded) = (rig.installed, TestSignal())
+        let quit = Task {
+            await installed.waitForWrites()
+            let grants = await rig.savedGrants("demo")
+            quitEnded.send()
+            return grants
+        }
+        _ = await quitEnded.value(within: .seconds(1))
+        gate.openAll()
+        #expect(await ended(quit) == [.notify])
+        #expect(await ended(install) == nil)
     }
 
     // A Remove whose record is still saving keeps the id claimed until Heimdall has forgotten

@@ -1,8 +1,9 @@
 import BifrostModuleHostCore
 
 // Answers a module's calls. The runtime runs each answer in its own task, so a slow one holds up
-// nothing but that call. When the run ends the task is cancelled, and a router must then return
-// promptly, as the run waits for every call task before it ends.
+// nothing but that call, except that it hands over the storage calls one at a time, in the order
+// they came. When the run ends the task is cancelled, and a router must then return promptly, as
+// the run waits for every call task before it ends.
 package protocol CallRouter: Sendable {
     func answer(name: String, args: WireValue) async -> CallOutcome
 }

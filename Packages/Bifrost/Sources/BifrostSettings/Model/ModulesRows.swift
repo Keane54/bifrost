@@ -29,6 +29,15 @@ package enum ModulesRows {
     // texts the user approved on 2026-12-09.
     package static let notBundledHint =
         "This copy of Bifrost is missing its module host, so download Bifrost again to use modules."
+    // What a copy says that has a host but not the lock on the modules' files: another copy of
+    // Bifrost has it, or it couldn't be taken, with the reason at the end.
+    package static let otherCopyHint =
+        "Modules were running in another copy of Bifrost when this one opened. Quit that one if "
+        + "it's still open, then open this one again to use them here."
+    package static func notLockedHint(_ reason: String) -> String {
+        "Modules are off in this copy of Bifrost, as it couldn't check whether another one is "
+            + "running them. Put that right, then open this one again to use them here. \(reason)"
+    }
 
     // The installed modules, which show with the module host whether Developer mode is on or
     // off. The folder picker of Install from folder… is the system's own panel, so only its
@@ -46,6 +55,33 @@ package enum ModulesRows {
         "Choose the folder that holds bifrost-module.json and module.js. Bifrost installs its own "
         + "copy of both."
     package static let installPickerButton = "Install"
+
+    // Beside a permission the module says it works without.
+    package static let optional = "Optional"
+    // Under a permission while Bifrost can't save what the user took away: the switch itself, or
+    // one of its channels or a lower daily cap, whose row can still be on. The restart line is for
+    // when nothing at all could be written, so what's on disk may still allow it, and trying is
+    // false in it when there's no save to try again.
+    package static func unsaved(on: Bool, afterRestart: Bool, trying: Bool = true) -> String {
+        let still = trying ? " Bifrost is still trying." : ""
+        return switch (on, afterRestart) {
+        case (false, false): "Off. Bifrost couldn't save this yet and is trying again."
+        case (false, true):
+            "Off for now, but Bifrost couldn't save it, so it may be on again after a restart."
+                + still
+        case (true, false): "Bifrost couldn't save this change yet and is trying again."
+        case (true, true):
+            "Bifrost couldn't save this change, so it may be undone after a restart." + still
+        }
+    }
+    // The same when nothing can be saved for as long as Bifrost runs, on or off.
+    package static let unsavedUntilQuit =
+        "Bifrost can't save this change. It applies until Bifrost quits, and then the module asks "
+        + "again."
+
+    // An entry a later Bifrost wrote that this one can't read, on a row that only has Remove.
+    package static let held =
+        "This version of Bifrost can't use this module. It's been kept as it was."
 
     // A dev module's switch for its sample data, and the hint under it.
     package static let sampleDataLabel = "Use sample data"
@@ -77,6 +113,13 @@ package enum ModulesRows {
     // Heimdall's channel picker. The texts the user approved with the plan on 2026-12-09.
     package static let noChannels = "No channels chosen yet."
     package static let chooseChannels = "Choose channels…"
+    // The same line while the module has channels it can't read now: Slack isn't connected, or it's
+    // connected to a workspace the user hasn't chosen any in.
+    package static let channelsWaiting =
+        "The channels you chose come back when you reconnect to their workspace."
+    package static let channelsElsewhere =
+        "No channels chosen in this workspace yet. The ones you chose in another workspace come "
+        + "back when you reconnect to it."
 
     package static func channels(_ names: [String]) -> String {
         names.isEmpty ? noChannels : "Channels: " + names.map { "#\($0)" }.joined(separator: ", ")
@@ -88,6 +131,17 @@ package enum ModulesRows {
     // How many module jobs the module has run today out of its cap, on the Module jobs heading.
     package static func jobsToday(used: Int, cap: Int) -> String {
         "\(used) of \(cap) today"
+    }
+
+    // The daily cap on every module's jobs together, whose label is ModulesRow.jobsInAll, with
+    // how many they've started today under it, from the plan's texts the user approved on
+    // 2026-12-16. Its field takes the same range as Heimdall.
+    package static let dailyCapsInAll = 1...1000
+
+    // A count past the cap shows as the cap, as it can only come from a heimdall.json Heimdall
+    // couldn't read, which it counts as full, or from a cap lowered after the jobs ran.
+    package static func jobsInAll(used: Int, cap: Int) -> String {
+        "\(min(used, cap)) of \(cap) used today"
     }
 
     // The folder with the home folder shown as "~", so a long path still fits on the row. A

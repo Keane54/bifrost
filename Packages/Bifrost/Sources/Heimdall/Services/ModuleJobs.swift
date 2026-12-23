@@ -5,23 +5,32 @@ import Synchronization
 
 // What the queue reads about a module when one of its jobs asks to start: whether it holds
 // llm-jobs, whether llm-jobs-auto lets its jobs start without a Refresh, the model and daily cap
-// it has, and how many jobs it's started today.
+// it has, how many jobs it's started today, and the daily cap for all modules with how many jobs
+// every module together has started today. A policy that leaves the last two out puts no cap on
+// all modules.
 package struct JobPolicy: Sendable, Equatable {
     package var allowed: Bool
     package var auto: Bool
     package var model: ModelChoice
     package var cap: Int
     package var usedToday: Int
+    package var capInAll: Int = .max
+    package var usedTodayInAll: Int = 0
 }
 
-// Decides when each module job runs. A job needs llm-jobs and room under its module's daily cap,
-// then waits for Refresh unless the module has llm-jobs-auto, then for a place: jobsPerModule for
-// its module and jobsInAll across modules. A freed place goes to the module that started a job
-// least recently, and a module's own jobs go in the order they came, so two busy modules can't
-// keep a third one waiting. One that's waited jobWait in all is cancelled. The policy is read
-// again whenever the queue moves, so a permission removed while a job waits ends it and
-// llm-jobs-auto turned on or off frees it or sends it back to wait for Refresh. A job only counts
-// against the cap once it starts, so usedToday holds every job that's started today.
+// Decides when each module job runs. A job needs llm-jobs, room under its module's daily cap and
+// then room under the daily cap for all modules, so a module that's used its own jobs hears
+// job-cap-reached even once the cap for all modules is reached too. It then waits for Refresh
+// unless the module has llm-jobs-auto, then for a place: jobsPerModule for its module and
+// jobsInAll across modules. A freed place goes to the module that started a job least recently,
+// and a module's own jobs go in the order they came, so two busy modules can't keep a third one
+// waiting. One that's waited jobWait in all is cancelled. The policy is read again whenever the
+// queue moves, so a permission removed while a job waits ends it and llm-jobs-auto turned on or
+// off frees it or sends it back to wait for Refresh. A job only counts against the caps once it
+// starts, so usedToday and usedTodayInAll hold every job that's started today. When a job is
+// asked for, the module's own waiting jobs count against its cap too, but only started jobs count
+// against the cap for all modules, so one module's queue can't hold every other module's room,
+// and start checks both caps again before a job takes its place.
 @MainActor
 @Observable
 package final class ModuleJobs {
@@ -58,7 +67,8 @@ package final class ModuleJobs {
         @Sendable (JobRequest, String, ModelChoice) async -> Result<WireValue, CallRefusal>
 
     // policy gives nil for a module the queue shouldn't know, which refuses its jobs. count
-    // records that one of the module's jobs started, and run runs a job with the model it's given.
+    // records that one of the module's jobs started, in the module's count and the count for all
+    // modules before it returns, and run runs a job with the model it's given.
     package init(
         limits: CallLimits, clock: any Clock<Duration>,
         policy: @escaping @MainActor (String) -> JobPolicy?,
@@ -80,9 +90,15 @@ package final class ModuleJobs {
     {
         guard !stopped, !Task.isCancelled else { return .failure(.jobCancelled) }
         guard let policy = policy(module), policy.allowed else { return .failure(.notAllowed) }
-        // A job that's started is already in usedToday, so only the ones still waiting are added.
-        guard policy.usedToday + queued(module) < policy.cap else {
+        // A job that's started is already in usedToday, so the module's own waiting jobs are
+        // added for its cap. The cap for all modules counts only what's started, so jobs another
+        // module has waiting, maybe for a Refresh that never comes, can't hold this one back, and
+        // start checks that cap again as each job's turn comes.
+        guard Self.adding(policy.usedToday, queued(module)) < policy.cap else {
             return .failure(.jobCapReached)
+        }
+        guard policy.usedTodayInAll < policy.capInAll else {
+            return .failure(.bifrostJobCapReached)
         }
         nextID += 1
         let id = nextID
@@ -181,15 +197,19 @@ package final class ModuleJobs {
         lastStart[module] ?? 0
     }
 
-    // Reads the policy once more before the job takes its place. The cap is checked again too,
-    // in case it was lowered while the job waited. Whatever happens, the job leaves the ready
-    // ones that haven't started, so startNext's loop always ends.
+    // Reads the policy once more before the job takes its place. Both caps are checked again too,
+    // in case either was lowered while the job waited, and count raises usedTodayInAll at once,
+    // so a second job started in the same pass sees the first. Whatever happens, the job leaves
+    // the ready ones that haven't started, so startNext's loop always ends.
     private func start(_ job: Job) {
         let id = job.id
         guard let policy = policy(job.module), policy.allowed else {
             return end(id, .jobCancelled)
         }
         guard policy.usedToday < policy.cap else { return end(id, .jobCapReached) }
+        guard policy.usedTodayInAll < policy.capInAll else {
+            return end(id, .bifrostJobCapReached)
+        }
         guard policy.auto || job.clicked else { return update(id) { $0.ready = false } }
         // A caller that's gone has already settled the wake, and its submit would drop the job.
         guard job.wake.settle(.started) else { return drop(id) }
@@ -217,7 +237,14 @@ package final class ModuleJobs {
 
     // The module's jobs that haven't started yet.
     private func queued(_ module: String) -> Int {
-        jobs.count { $0.module == module && $0.run == nil }
+        jobs.count { $0.run == nil && $0.module == module }
+    }
+
+    // A count with the waiting jobs added, which stops at Int's top rather than overflowing, so a
+    // hand-edited count only reads as a cap that's reached.
+    private static func adding(_ count: Int, _ waiting: Int) -> Int {
+        let (sum, overflowed) = count.addingReportingOverflow(waiting)
+        return overflowed ? .max : sum
     }
 
     // MARK: Ending

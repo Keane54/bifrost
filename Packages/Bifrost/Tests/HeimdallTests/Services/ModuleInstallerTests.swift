@@ -18,9 +18,12 @@ let releaseCommit = String(repeating: "ab", count: 20)
 let releaseRepoID = 1_296_269
 
 // A module's two files as bytes. The code names the version, so each version has its own hashes.
+// entries are permissions as JSON, after the ones asks gives, and fields are more of the
+// manifest's top level, for what only a later SDK would write.
 func moduleBytes(
     _ version: String = "1.2.0", id: String = "demo", name: String = "Demo",
-    asks: [ModulePermission] = [], hash: CodeHashField = .matching
+    asks: [ModulePermission] = [], entries: [String] = [], hash: CodeHashField = .matching,
+    requires: String? = nil, fields: String? = nil
 ) -> (manifest: Data, code: Data) {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
     let hashField =
@@ -29,12 +32,14 @@ func moduleBytes(
         case .missing: ""
         case .wrong: #""codeSha256":"\#(String(repeating: "0", count: 64))","#
         }
-    let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
-        .joined(separator: ",")
+    let asked = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
+    let permissions = (asked + entries).joined(separator: ",")
+    let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
     let manifest =
-        "{" + hashField + #""framework":1,"id":"\#(id)","name":"\#(name)","#
+        "{" + (fields.map { $0 + "," } ?? "") + hashField
+        + #""framework":1,"id":"\#(id)","name":"\#(name)","#
         + #""panels":[{"id":"main","title":"Demo"}],"permissions":[\#(permissions)],"#
-        + #""version":"\#(version)"}"#
+        + requiresField + #""version":"\#(version)"}"#
     return (Data(manifest.utf8), code)
 }
 
@@ -178,6 +183,49 @@ struct ModuleInstallerTests {
             refusal(result)?.text
                 == "The release tag v1.2.0 doesn't match the module's version, 1.3.0.")
         #expect(!askedForACommit(host))
+    }
+
+    // M4: a release or folder that's broken in itself says so before anything about its requires,
+    // as Go back does, so a manifest with no codeSha256 or a tag that isn't the manifest's version
+    // is refused for that, even when this build couldn't run the module either. One that passes
+    // its own checks is then refused for its requires, still before the commit is asked for.
+    @Test func aBrokenReleaseOrFolderSaysSoBeforeItsRequires() async throws {
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let rows: [(String, String, (manifest: Data, code: Data), InstallRefusal)] = [
+            (
+                "no code hash", "v1.2.0", moduleBytes(hash: .missing, requires: laterRequires),
+                .needsCodeHash
+            ),
+            (
+                "a tag that isn't the version", "v1.4.0",
+                moduleBytes("1.3.0", requires: laterRequires),
+                .tagNotVersion(tag: "v1.4.0", version: "1.3.0")
+            ),
+        ]
+        for (label, tag, bytes, expected) in rows {
+            let host = FakeCodeHost()
+            try scriptRelease(host, tag: tag, files: bytes)
+            let result = await installer(host).fromRelease(try releaseRepo())
+            #expect(refusal(result) == expected, "\(label)")
+            #expect(!askedForACommit(host), "\(label)")
+        }
+        let noHash = try installFolder(
+            "no-hash", in: parent, bytes: moduleBytes(hash: .missing, requires: laterRequires))
+        #expect(refusal(await installer(FakeCodeHost()).fromFolder(noHash)) == .needsCodeHash)
+
+        let bytes = moduleBytes(requires: laterRequires)
+        let host = FakeCodeHost()
+        try scriptRelease(host, files: bytes)
+        let fromRelease = refusal(await installer(host).fromRelease(try releaseRepo()))
+        guard case .load(.needsNewerBifrost(let incompatibility))? = fromRelease else {
+            Issue.record("Not refused for its requires: \(String(describing: fromRelease))")
+            return
+        }
+        #expect(incompatibility.version.text == "1.2.0")
+        #expect(!askedForACommit(host))
+        let folder = try installFolder("later", in: parent, bytes: bytes)
+        #expect(refusal(await installer(host).fromFolder(folder)) == fromRelease)
     }
 
     // The commit is only asked for once both files have passed, and for the release's own tag,

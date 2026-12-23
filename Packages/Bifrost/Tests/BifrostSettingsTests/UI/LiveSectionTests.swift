@@ -34,7 +34,7 @@ struct LiveSectionTests {
     }
 
     // With no claude there is no control (row C6 of docs/ports/live): the section says that
-    // claude was not found, and Try again reads nothing.
+    // claude was not found. Try again looks for it, and says so when there's still none.
     @Test func withNoClaudeTheSectionShowsClaudeNotFound() async throws {
         let p = try await SettingsParts()
         let live = p.model.live
@@ -50,9 +50,11 @@ struct LiveSectionTests {
         #expect(live.warning)
         #expect(live.readOnce(.live) == nil)
         await section.press(.retry).value
-        #expect(section.content.stateLine == "claude was not found.")
+        #expect(section.content.stateLine == LiveTexts.claudeStillNotFound)
+        #expect(section.content.buttons == [.retry])
         #expect(section.content.error == nil)
-        #expect(SkillsSection(model: p.model).content.stateLine == "claude was not found.")
+        #expect(
+            SkillsSection(model: p.model).content.stateLine == LiveTexts.claudeStillNotFound)
     }
 
     @Test func aPluginThatIsNotInstalledOffersInstall() async throws {

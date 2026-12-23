@@ -50,7 +50,7 @@ struct ActionRunnerTests {
             branch: "worktree-w1", changedFiles: 1, unmergedCommits: 2, worktree: wt,
             head: headCommit)
         let row = try #require(h.row(s1))
-        #expect(model.text == Confirm.text(.delete(.checked(check)), row, .plain))
+        #expect(model.text == Confirm.text(.delete(.checked(check)), row))
         #expect(model.text.body.hasPrefix("This session has 2 commits that are not merged"))
         #expect(model.text.confirmAgain == "Delete anyway")
         #expect(model.showsOpenFolder)
@@ -423,7 +423,7 @@ struct ActionRunnerTests {
         let check = WorktreeCheck(
             branch: "worktree-w1", changedFiles: 1, unmergedCommits: 2, worktree: wt,
             head: headCommit)
-        #expect(checked.text == Confirm.text(.delete(.checked(check)), row, .plain))
+        #expect(checked.text == Confirm.text(.delete(.checked(check)), row))
         checked.cancel()
         await h.settle()
         #expect(h.calls.claudeRuns.isEmpty)

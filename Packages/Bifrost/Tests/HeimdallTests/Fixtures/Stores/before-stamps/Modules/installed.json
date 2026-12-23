@@ -1,0 +1,53 @@
+{
+  "modules" : [
+    {
+      "current" : {
+        "codeSha256" : "f27f54dcfb5291512c98f756007ce013aa74b7f529bc74e0b6f1f88bad4f4a08",
+        "commit" : "abababababababababababababababababababab",
+        "folder" : "1de9fc1e3ccb4fa7",
+        "installedAt" : 1797901085628,
+        "manifestSha256" : "1de9fc1e3ccb4fa72f174dedd67b4f28e48360be58ef41d769e6181e05702013",
+        "tag" : "v1.2.0",
+        "version" : "1.2.0"
+      },
+      "id" : "demo",
+      "manifest" : {
+        "codeSha256" : "f27f54dcfb5291512c98f756007ce013aa74b7f529bc74e0b6f1f88bad4f4a08",
+        "framework" : 1,
+        "id" : "demo",
+        "name" : "Demo",
+        "panels" : [
+          {
+            "id" : "main",
+            "title" : "Demo"
+          }
+        ],
+        "permissions" : [
+          {
+            "id" : "notify",
+            "reason" : "To try it."
+          },
+          {
+            "id" : "read-usage",
+            "reason" : "To try it."
+          },
+          {
+            "id" : "llm-jobs",
+            "reason" : "To try it."
+          }
+        ],
+        "version" : "1.2.0"
+      },
+      "previous" : null,
+      "repoID" : 1296269,
+      "source" : {
+        "kind" : "github",
+        "repo" : "example-owner/demo-module"
+      },
+      "tags" : {
+        "v1.2.0" : "abababababababababababababababababababab"
+      }
+    }
+  ],
+  "version" : 1
+}

@@ -7,7 +7,8 @@
 # The steps tests and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh), which refuses
 # the real shared state and the network. The steps resolve and modules-install fetch packages, so
 # they run outside it. So does modules, as the module workspace's tests need pnpm's own store and
-# cache, though none of them reaches the network.
+# cache, though none of them reaches the network. So does old-clients, as the real module host it
+# runs can't put its own sandbox on inside another (scripts/module-host-check/old-clients.sh).
 # The full output of each step goes to .build/check/<step>.log.
 # The script stops at the first failed step and exits 1.
 # With --keep-going, it runs each step and reports each failure in one run, as CI does. A step
@@ -265,10 +266,25 @@ build_release() {
 # ever. The step reads the PTYProcess object files of the Debug and the Release build with nm and
 # objdump. It changes no file.
 fork_child() {
-    objects=Build/Intermediates.noindex/Bifrost.build
     scripts/check-fork-child.sh 'PTYProcessC11forkAndExec' \
-        "$debug_data/$objects/Debug/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o" \
-        "$release_data/$objects/Release/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o"
+        "$(pty_object "$debug_data" Debug)" "$(pty_object "$release_data" Release)"
+}
+
+# Prints the PTYProcess object file of a build. Xcode 27 calls a package target's folder
+# BifrostSessions-t.build, and older versions BifrostSessions.build. With neither there, it prints
+# the new name, so the check fails on the missing file. With both there (an old build in the same
+# folder), it prints the newer file.
+# Usage: pty_object <DerivedData folder> <configuration>
+pty_object() {
+    objects="$1/Build/Intermediates.noindex/Bifrost.build/$2"
+    file=Objects-normal/arm64/PTYProcess.o
+    new="$objects/BifrostSessions-t.build/$file"
+    old="$objects/BifrostSessions.build/$file"
+    if [ -f "$old" ] && { [ ! -f "$new" ] || [ "$old" -nt "$new" ]; }; then
+        echo "$old"
+    else
+        echo "$new"
+    fi
 }
 
 # Expects exit 2 from smoke.sh: it must refuse the Release app and not start it.
@@ -277,10 +293,10 @@ refuse_release() {
     [ "$?" -eq 2 ]
 }
 
-# Installs the module workspace in modules/ from its lockfile, then fills pnpm's metadata cache with
-# what a scaffolded module installs, because the scaffold's clean-machine test installs a module
-# offline and pnpm resolves it from that cache (modules/scripts/seed-offline.ts). Both need the
-# network, so the step runs outside the test sandbox, as resolve does.
+# Installs the module workspace in modules/ from its lockfile, then fills pnpm's metadata cache and
+# store with what a scaffolded module installs, because the scaffold's clean-machine test installs a
+# module offline and pnpm resolves it from that cache (modules/scripts/seed-offline.ts). Both need
+# the network, so the step runs outside the test sandbox, as resolve does.
 modules_install() {
     pnpm --dir modules install --frozen-lockfile --ignore-scripts &&
         pnpm --dir modules seed-offline
@@ -293,21 +309,62 @@ resolve_package() {
     swift package resolve --package-path Packages/Bifrost --scratch-path .build/pkg
 }
 
-# Runs the tests of all modules of the package in the test sandbox. The first swift test builds
-# each module one time and runs the test targets that open no window: Foundation, Layout,
-# Sessions, Live, Settings and Dictation. The second swift test uses the same build and runs the
-# other test targets, which open windows. Some tests of the first group run timers on the real
-# clock (the tag timing), and the window tests load the main actor, so the two groups do not run
-# at the same time. Warnings are errors. The tests open no window in front and never activate
-# the test process.
+# Runs the tests of all modules of the package in the test sandbox, in three groups that share one
+# build. The first group opens no window: Foundation, Layout, Sessions, Live, Settings and
+# Dictation. The second is HeimdallTests, and the third is the rest, most of which open windows.
+# Some tests of the first group run timers on the real clock (the tag timing), and the others load
+# the main actor, so no two groups run at the same time. Every test of a group starts at once and
+# its time limit runs while it waits for the main actor, so in one group with the window tests
+# Heimdall's tests spent most of theirs in that queue. Warnings are errors. The tests open no window
+# in front and never activate the test process.
+#
+# With --keep-going every group runs, as one test that fails in the first says nothing about the
+# others, and the step still fails at the end. The build comes first by itself, so when it fails no
+# group runs against an older one.
 no_window_tests='^Bifrost(Foundation|Layout|Sessions|Live|Settings|Dictation)Tests\.'
+heimdall_tests='^HeimdallTests\.'
 package_tests() {
-    scripts/run-sandboxed.sh swift test --package-path Packages/Bifrost \
-        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
-        --filter "$no_window_tests" &&
-        scripts/run-sandboxed.sh swift test --package-path Packages/Bifrost \
-            --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
-            --skip-build --skip "$no_window_tests"
+    failed_groups=""
+    package_swift build --build-tests || return 1
+    test_group no-window --filter "$no_window_tests" &&
+        test_group heimdall --filter "$heimdall_tests" &&
+        test_group rest --skip "$no_window_tests" --skip "$heimdall_tests"
+    if [ -n "$failed_groups" ]; then
+        echo "failed test groups:$failed_groups"
+        return 1
+    fi
+}
+
+# Runs one group of the package's tests on the build that's there. The first argument is the
+# group's name and the rest choose its tests. It fails only when the groups after it shouldn't run.
+# Since Xcode 27 each test target in a group is a run of its own, and a group only passes when
+# every run that started has the line Swift Testing ends a good one with, as a test process can
+# leave part way with exit 0, which happened once with 207 tests still going.
+test_group() {
+    group=$1
+    shift
+    echo "test group $group"
+    group_log="$logs/tests-$group.log"
+    package_swift test --skip-build "$@" >"$group_log" 2>&1
+    group_status=$?
+    cat "$group_log"
+    if [ "$group_status" -eq 0 ]; then
+        runs=$(LC_ALL=C grep -c 'Test run started' "$group_log")
+        passed=$(LC_ALL=C grep -c 'Test run with [0-9]* tests* .*passed after' "$group_log")
+        [ "$runs" -gt 0 ] && [ "$runs" -eq "$passed" ] && return
+        echo "test group $group: only $passed of its $runs runs got to the end"
+    fi
+    failed_groups="$failed_groups $group"
+    [ "$keep_going" = yes ]
+}
+
+# Runs swift build or swift test on the package in the test sandbox, with the flags both need to
+# share one build. The first argument is the command and the rest are its own.
+package_swift() {
+    swift_command=$1
+    shift
+    scripts/run-sandboxed.sh swift "$swift_command" --package-path Packages/Bifrost \
+        --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors "$@"
 }
 
 # Builds the modules of the app in the release configuration with SwiftPM, with warnings as
@@ -320,17 +377,60 @@ package_release() {
         --target BifrostApp -Xswiftc -warnings-as-errors
 }
 
+# The generator's check, against wire.lock.json as the commit in BIFROST_PROTOCOL_BASE has it
+# when that's set, as CI sets it to the PR's base or the commit before the push. Without it a
+# local run compares with origin/main where this branch left it, but CI fails, as a base the
+# check picked for itself there could be the change's own lock.
+capabilities_check() {
+    if [ -n "${BIFROST_PROTOCOL_BASE:-}" ]; then
+        node modules/protocol/generate.ts --check --base "$BIFROST_PROTOCOL_BASE"
+    elif [ "${CI:-}" = true ]; then
+        echo "error: CI didn't set BIFROST_PROTOCOL_BASE, the commit whose wire.lock.json the" \
+            "specs are checked against" >&2
+        return 1
+    else
+        node modules/protocol/generate.ts --check
+    fi
+}
+
+# The capabilities step's "Needs review" lines, which run_step only puts in the step's log, so
+# they show in the output too, and on GitHub as warnings that the run's page lists. The generator
+# also puts them in GitHub's step summary.
+show_review() {
+    [ -f "$1" ] || return 0
+    review=$(awk '/^Needs review/ { on = 1; print; next } on && /^  / { print; next } { on = 0 }' \
+        "$1")
+    [ -n "$review" ] || return 0
+    printf '%s\n' "$review"
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+        printf '%s\n' "$review" | sed -n -e 's/%/%25/g' \
+            -e 's/^  \(.*\)$/::warning title=Wire lock needs review::\1/p'
+    fi
+}
+
 run_step forbidden-selftest scripts/test-check-forbidden.sh
 run_step rules-selftest scripts/test-check-rules.sh
 run_step debug-names-selftest scripts/test-debug-only-names.sh
 run_step rules python3 -I scripts/check_rules.py .
 run_step forbidden python3 -I scripts/check_forbidden.py Packages App
-# Node 24 or later runs the mod's TypeScript as it is, so the test of the Live details mod needs no
-# build and no packages.
+# Node strips the types of the mod's TypeScript and runs it as it is, so the test of the Live
+# details mod needs no build and no packages.
 run_step live-mod node --test scripts/test-live-mod.ts
+# The capability specs in modules/protocol against what's generated from them: it fails when a
+# generated Swift or TypeScript file, or wire.lock.json, isn't what the specs make, and when a spec
+# change would break a module that's already installed. It writes nothing, and Node runs the
+# generator as it is, so it needs nothing installed.
+run_step capabilities capabilities_check
+show_review "$logs/capabilities.log"
 # The module workspace's build, type check and tests: the framework, the scaffold, the host check's
 # test module and the workspace's own tests of the Release and host check workflows.
 run_step modules-install modules_install
+# Biome's lint of the module workspace's TypeScript, with the rules in modules/biome.json. biome ci
+# only reads, and the log lists only the errors, which are what fail the step, so the warnings
+# can't push them past the 20 diagnostics Biome shows. Biome colours its output whenever the
+# terminal type allows it, even into a file, so the colours are off for a log that reads plainly.
+run_step modules-lint --after modules-install \
+    pnpm --dir modules exec biome ci --colors=off --diagnostic-level=error
 run_step modules --after modules-install pnpm --dir modules test
 run_step resolve resolve_package
 run_step sandbox-selftest scripts/test-run-sandboxed.sh
@@ -339,6 +439,11 @@ run_step package-release --after resolve package_release
 # The module host that Bifrost Dev's Settings > Modules runs a module in, built and signed ad hoc
 # into .build/module-host. It reuses the test step's build folder.
 run_step module-host --after resolve scripts/build-module-host.sh
+# The modules built with older SDKs in the real module host, with Heimdall's router answering their
+# calls, so a router change that breaks a module someone already built fails here. It runs the host
+# from the step above. It reuses the test step's build but doesn't need that step to pass, as it
+# builds the tests itself when they aren't there.
+run_step old-clients --after resolve,module-host scripts/module-host-check/old-clients.sh
 run_step build-debug xcode_build Debug "$debug_data"
 # The self-test of the release scripts. It needs the Sparkle tools that the Debug build resolves
 # into .build/spm. The test of the semantic-release config needs the pnpm packages, so CI runs it

@@ -66,7 +66,7 @@ struct PermissionsTests {
     @Test func theApprovalListsThemAfterDiscuss() {
         let mixed: [ModulePermission] = [.openLinks, .notify, .slackRead, .discuss]
         #expect(mixed.sorted() == [.notify, .discuss, .slackRead, .openLinks])
-        #expect(ModulePermission.allCases.suffix(3) == [.discuss, .slackRead, .openLinks])
+        #expect(ModulePermission.allCases.filter(mixed.contains) == mixed.sorted())
     }
 
     // Only a list of hosts goes out, so every permission but open-links writes what it did

@@ -155,7 +155,9 @@ struct InstallFoldersTests {
         #expect(store.modules == [demo])
         #expect(contents(idFolder) == kept.sorted())
         let entry = demo.entry(support: support.url)
-        let read = try await ModuleFolder.read(URL(filePath: entry.folder), limits: .standard).get()
+        let read = try await ModuleFolder.read(
+            URL(filePath: entry.folder), limits: .standard, inventory: nil
+        ).get()
         #expect(read.codeSha256 == current.codeSha256)
     }
 

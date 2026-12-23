@@ -20,6 +20,8 @@ struct PerformanceEnvironment {
     let terminals: @MainActor () -> [TerminalProcess]
     let rows: @MainActor () -> [SessionRow]
     let chatPanels: @MainActor () -> Set<SessionID>
+    // The module hosts and job CLIs that run now (ModuleHub.moduleProcesses).
+    let modules: @MainActor () -> [ModuleProcess]
     // The gh command of the GitHub points, or nil before the app found claude.
     let gh: @Sendable () async -> GHCommand?
     // The UI state that keeps the choice of the Details row.
@@ -28,9 +30,13 @@ struct PerformanceEnvironment {
     let now: @Sendable () -> Date
 
     // The values of the services and of the window. A chat panel counts also as a back tab and
-    // in a minimised frame. gh is the gh of the services in the folder of the plan.
+    // in a minimised frame. gh is the gh of the services in the folder of the plan. modules comes
+    // from the module hub, which the shell makes after these parts.
     @MainActor
-    init(_ app: AppServices, layout: WindowLayoutModel, uiState: UIStateStore) {
+    init(
+        _ app: AppServices, layout: WindowLayoutModel, uiState: UIStateStore,
+        modules: @escaping @MainActor () -> [ModuleProcess]
+    ) {
         events = app.healthEvents
         home = app.home
         clones = ReviewsLayout(folder: app.sharedState.reviewsFolder).reposRoot
@@ -48,6 +54,7 @@ struct PerformanceEnvironment {
                     if case .chat(let session) = panel { session } else { nil }
                 })
         }
+        self.modules = modules
         let folder = app.performancePlan.ghFolder
         gh = { @MainActor [weak app] in app?.gh(in: folder) }
         self.uiState = uiState
@@ -60,6 +67,7 @@ struct PerformanceEnvironment {
         terminals: @escaping @MainActor () -> [TerminalProcess] = { [] },
         rows: @escaping @MainActor () -> [SessionRow] = { [] },
         chatPanels: @escaping @MainActor () -> Set<SessionID> = { [] },
+        modules: @escaping @MainActor () -> [ModuleProcess] = { [] },
         gh: @escaping @Sendable () async -> GHCommand? = { nil }, uiState: UIStateStore? = nil,
         clock: any Clock<Duration>, now: @escaping @Sendable () -> Date
     ) {
@@ -70,6 +78,7 @@ struct PerformanceEnvironment {
         self.terminals = terminals
         self.rows = rows
         self.chatPanels = chatPanels
+        self.modules = modules
         self.gh = gh
         self.uiState = uiState
         self.clock = clock
@@ -115,7 +124,8 @@ package final class PerformanceParts {
         PerformanceSamplers(
             app: AppUsage(
                 processes: environment.processes, terminals: environment.terminals,
-                rows: environment.rows, chatPanels: environment.chatPanels),
+                rows: environment.rows, chatPanels: environment.chatPanels,
+                modules: environment.modules),
             mac: .system, network: plan.measuresNetwork ? NetworkState() : nil,
             disk: DiskState(home: environment.home, clones: environment.clones),
             github: plan.measuresNetwork ? GitHubLimit(command: environment.gh) : nil,

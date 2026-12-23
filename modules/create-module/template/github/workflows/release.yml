@@ -46,7 +46,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
+          check-latest: true
           package-manager-cache: false
 
       # A tag that isn't the version in bifrost-module.json stops the run here, before the install
@@ -90,14 +91,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
+          check-latest: true
           package-manager-cache: false
 
       # Without install scripts, so no package's own code runs while the write token's here.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Refuses a tag that isn't the manifest's version, and a release that already has the files.
+      # Refuses a tag that isn't the manifest's version, and a release that already has different
+      # files.
       - name: Attach the build to the release
         env:
           GH_TOKEN: ${{ github.token }}

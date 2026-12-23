@@ -12,9 +12,9 @@ private func key(_ text: String) -> KeyBinding {
     .chord(chord(text))
 }
 
-// The key rows of the default keys, with the plain labels.
+// The key rows of the default keys.
 private let defaultKeyRows: [SearchRow] = KeySlot.all.map { slot in
-    SearchRow(id: slot.text, text: slot.label(.plain), key: KeyMap.defaults[slot])
+    SearchRow(id: slot.text, text: slot.label, key: KeyMap.defaults[slot])
 }
 
 @Suite("the match of a text")

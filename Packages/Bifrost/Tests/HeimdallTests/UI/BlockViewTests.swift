@@ -91,10 +91,11 @@ final class ShownBlocks {
 
     func show(_ content: some View) {
         let sink = ModuleEventSink { [weak self] event in self?.events.append(event) }
+        let rows = ListRowListener { [weak self] _ in self?.rowsAppeared += 1 }
         let view =
             content
             .environment(\.moduleEvents, sink)
-            .environment(\.listRowAppeared, { [weak self] _ in self?.rowsAppeared += 1 })
+            .environment(\.listRowListener, rows)
             .environment(\.accessibilityEnabled, true)
         let host = NSHostingView(rootView: view)
         host.frame = window.contentView?.bounds ?? .zero
@@ -157,6 +158,45 @@ final class ShownBlocks {
 @MainActor
 @Suite("Building block views", .tags(.window))
 struct BlockViewTests {
+    // Each block with only the props it can't do without, and one thing inside when it holds
+    // anything, passes the tree and takes up some room. ui.json can bring a block that the views
+    // only have an empty case for, and this is what notices.
+    @Test(arguments: BlockKind.allCases.filter { $0 != .panel })
+    func everyKindDrawsFromTheLeastItTakes(_ kind: BlockKind) throws {
+        let schema = BlockSchema.of(kind, limits: .standard)
+        let needed = schema.required.union(schema.exactlyOne.sorted().prefix(1))
+        var props: [String: WireValue] = [:]
+        for key in needed { props[key] = try #require(schema.props[key]).least }
+        // The batch as a module would send it: the block as 2 on Panel 1, and what's inside it.
+        func op(_ name: String, _ rest: WireValue...) -> WireValue {
+            .array([.string(name)] + rest)
+        }
+        var batch = [
+            op("create", .number(1), .string("Panel"), .object(["id": .string("main")])),
+            op("create", .number(2), .string(kind.rawValue), .object(props)),
+            op("append", .number(1), .number(2)), op("append", .number(0), .number(1)),
+            op("text", .number(3), .string("Inside")),
+        ]
+        switch schema.children {
+        case .none: batch.removeLast()
+        case .text: batch.append(op("append", .number(2), .number(3)))
+        case .blocks:
+            batch += [
+                op("create", .number(4), .string("Text"), .object([:])),
+                op("append", .number(4), .number(3)), op("append", .number(2), .number(4)),
+            ]
+        }
+        var tree = ShadowTree(panels: ["main"], limits: .standard)
+        let checked = try tree.apply(batch).get()
+
+        let mirror = MirrorTree()
+        mirror.apply(checked)
+        let node = try #require(mirror.panel("main")?.children.first)
+        let view = BlockView(node: node, depth: 2, limits: .standard).frame(width: 300)
+        let height = NSHostingView(rootView: view).fittingSize.height
+        #expect(height > 0)
+    }
+
     @Test func everyIconIsABifrostIcon() {
         #expect(ModuleIcons.names.allSatisfy { BlockIcons.icon($0) != nil })
         // Bifrost has icons a module can't name.
@@ -213,6 +253,48 @@ struct BlockViewTests {
         let button = try #require(shown.element("Liked 0"))
         #expect(button.role == NSAccessibility.Role.button)
         #expect(button.label == "Discuss")
+    }
+
+    // A Button with no words inside and no icon this build can draw shows its label, drawn just as
+    // the words inside would be. With words or an icon the label only names it, so nothing drawn
+    // changes.
+    @Test(arguments: ["default", "primary", "plain"])
+    func aButtonWithNothingInsideShowsItsLabel(style: String) throws {
+        let drawn = { (texts: [String], props: [String: WireValue]) throws -> CGImage in
+            let mirror = MirrorTree()
+            let button = textBlock(2, .button, texts, props: props)
+            mirror.apply(CheckedBatch(ops: panelHolding(button, top: [2])))
+            let panel = try #require(mirror.panel("main"))
+            let renderer = ImageRenderer(
+                content: BlockView(node: panel, depth: 1, limits: .standard)
+                    .frame(width: 200, height: 60, alignment: .topLeading)
+                    .background(Color.gray))
+            renderer.scale = 2
+            return try #require(renderer.cgImage)
+        }
+        let label = WireValue.string("Save")
+        let style = WireValue.string(style)
+        let same = { (one: CGImage, other: CGImage) in
+            Snapshot.differingPixels(one, other) == 0
+        }
+        let words = try drawn(["Save"], ["style": style])
+        #expect(!same(try drawn([], ["style": style]), words))
+        #expect(same(try drawn([], ["style": style, "label": label]), words))
+        // A space, then characters that draw as nothing: a zero-width space, a word joiner, a
+        // blank braille cell and a Hangul filler.
+        for blank in [" ", "\u{200B}", "\u{2060}", "\u{2800}", "\u{3164}"] {
+            let shown = try drawn([blank], ["style": style, "label": label])
+            #expect(same(shown, words), "U+\(String(blank.unicodeScalars.first!.value, radix: 16))")
+        }
+        let later = WireValue.string("later-icon")
+        #expect(same(try drawn([], ["style": style, "label": label, "icon": later]), words))
+        let check = WireValue.string("check")
+        let icon = try drawn([], ["style": style, "icon": check])
+        #expect(!same(icon, words))
+        #expect(same(try drawn([], ["style": style, "label": label, "icon": check]), icon))
+        let other = try drawn(["Keep"], ["style": style])
+        #expect(!same(other, words))
+        #expect(same(try drawn(["Keep"], ["style": style, "label": label]), other))
     }
 
     @Test func aButtonPressSendsItsHandler() async throws {
@@ -321,5 +403,28 @@ struct BlockViewTests {
         let placed = menu.convert(menu.alignmentRect(forFrame: menu.bounds), to: shown.host)
         #expect(placed.minX >= 0)
         #expect(placed.maxX <= 300)
+    }
+}
+
+extension PropType {
+    // The least a prop of this type takes.
+    fileprivate var least: WireValue {
+        switch self {
+        case .text, .line: .string("a")
+        case .int(let range): .number(Double(range.lowerBound))
+        case .bool: .bool(true)
+        case .choice(let names): .string(names[0])
+        case .icon: .string("check")
+        case .options(let range):
+            .array(
+                (0..<range.lowerBound).map {
+                    .object(["value": .string("\($0)"), "label": .string("a")])
+                })
+        case .handler: handlerProp(1)
+        case .cards: .array([])
+        case .link: .string("https://example.com/")
+        case .slackRef:
+            .object(["channel": .string("C0123ABCD"), "ts": .string("1733740000.000100")])
+        }
     }
 }

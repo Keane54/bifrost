@@ -55,13 +55,17 @@ private final class ShellScope {
     // never the real temporary folder, and leftJob leaves a job's folder in this home's job root
     // before the shell starts, as a quit in the middle of a job would. layoutMode: the layout
     // saved in ui-state.json before the shell is made. headless false gives a test home's normal
-    // window, whose show is a no-op here, so it shows without ever becoming key.
+    // window, whose show is a no-op here, so it shows without ever becoming key. starting changes
+    // the start before the shell is made from it, as the app does to lock the modules' files.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
         clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
         moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
         notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
-        layoutMode: LayoutMode = .panels, headless: Bool = true
+        layoutMode: LayoutMode = .panels, headless: Bool = true,
+        starting: @MainActor (Shell.Start, AppServices) async throws -> Shell.Start = { start, _ in
+            start
+        }
     ) async throws {
         UITestApp.prepare()
         fake = try FakeClaude()
@@ -98,14 +102,14 @@ private final class ShellScope {
             try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
             try Data("left".utf8).write(to: job.appending(path: "left.txt"))
         }
+        let start = Shell.Start(
+            title: "Bifrost Dev", testHome: true, headless: headless, debugBuild: false,
+            environment: environment, moduleHost: moduleHost,
+            moduleHostProblem: moduleHostProblem, temporaryFolder: temporary)
         shell = Shell(
-            start: Shell.Start(
-                title: "Bifrost Dev", testHome: true, headless: headless, debugBuild: false,
-                environment: environment, moduleHost: moduleHost,
-                moduleHostProblem: moduleHostProblem,
-                temporaryFolder: temporary),
-            services: services, uiStore: uiStore, windowStore: windowStore,
-            keys: KeyMap.defaults, moduleParts: parts.moduleParts, menu: { _ in })
+            start: try await starting(start, services), services: services, uiStore: uiStore,
+            windowStore: windowStore, keys: KeyMap.defaults, moduleParts: parts.moduleParts,
+            menu: { _ in })
         shell.window.setPresentation = { [unowned self] in presentations.append($0) }
         // A test never orders a window front.
         shell.window.present = { _, _ in }
@@ -294,18 +298,33 @@ private final class RecordingParts {
 // ids, titles and icons.
 private func moduleFiles(
     _ id: String, version: String,
-    panels: [(id: String, title: String, icon: String?)] = [("main", "Demo", "list")]
+    panels: [(id: String, title: String, icon: String?)] = [("main", "Demo", "list")],
+    asks: [(id: String, reason: String)] = []
 ) -> (manifest: Data, code: Data) {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
     let panelList = panels.map { panel in
         let icon = panel.icon.map { #","icon":"\#($0)""# } ?? ""
         return #"{"id":"\#(panel.id)","title":"\#(panel.title)"\#(icon)}"#
     }
+    let askList = asks.map { #"{"id":"\#($0.id)","reason":"\#($0.reason)"}"# }
+    let permissions =
+        asks.isEmpty ? "" : #""permissions":[\#(askList.joined(separator: ","))],"#
     let manifest =
         #"{"codeSha256":"\#(ModuleCode.sha256(of: code))","framework":1,"id":"\#(id)","#
         + #""name":"Demo","panels":[\#(panelList.joined(separator: ","))],"#
-        + #""version":"\#(version)"}"#
+        + permissions + #""version":"\#(version)"}"#
     return (Data(manifest.utf8), code)
+}
+
+// A module's notification through the notify service's grant check, as its run's call reaches
+// it.
+@MainActor
+private func notify(
+    from module: ModuleEntry, in core: HeimdallCore, title: String, body: String
+) async {
+    let calling = CallingModule(
+        entry: module, isOn: { true }, allows: { core.granted($0, to: module) })
+    _ = await core.notifyService.notify(title: title, body: body, for: calling)
 }
 
 // A login item that changes no real login item. Each change waits for the approval of the user
@@ -361,6 +380,11 @@ private struct FakeLogin: CommandRunner {
     }
 }
 
+// A Keychain read that the user refuses. It runs no program.
+private struct RefusedLogin: CommandRunner {
+    func run(_ command: Command) async -> ExecResult { ExecResult(.exited(51)) }
+}
+
 // The account usage answer: 10% of the 5-hour window and 95.4% of the 7-day window.
 private struct AccountAnswer: UsageFetcher {
     static let body = Data(
@@ -382,12 +406,16 @@ private func withShell(
     moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
     notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
     layoutMode: LayoutMode = .panels, headless: Bool = true,
+    starting: @MainActor (Shell.Start, AppServices) async throws -> Shell.Start = { start, _ in
+        start
+    },
     _ body: (ShellScope) async throws -> Void
 ) async throws {
     let scope = try await ShellScope(
         environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
         moduleHost: moduleHost, moduleHostProblem: moduleHostProblem, notifier: notifier,
-        poller: poller, leftJob: leftJob, layoutMode: layoutMode, headless: headless)
+        poller: poller, leftJob: leftJob, layoutMode: layoutMode, headless: headless,
+        starting: starting)
     do {
         try await body(scope)
     } catch {
@@ -618,6 +646,24 @@ struct ShellTests {
             model.links.onPanelOpen()
             #expect(model.links.loginItemProblem() == nil)
             #expect(store.settings.startAtLogin)
+        }
+    }
+
+    // A refused Keychain read stops the polls of account usage, and Settings says so until the
+    // setting goes off.
+    @Test func aRefusedKeychainReadReachesTheSettingsLink() async throws {
+        let poller = AccountPoller(
+            runner: RefusedLogin(), fetcher: AccountAnswer(), clock: ManualClock(), now: Date.init,
+            log: Recorder<AccountUsageEvent>())
+        try await withShell(poller: poller) { scope in
+            await scope.services.start()
+            let store = try #require(scope.services.settings)
+            let links = scope.shell.settingsLinks()
+            #expect(links.accountUsageProblem() == nil)
+            try await store.edit { $0.accountUsage = true }
+            #expect(await waitUntil { links.accountUsageProblem() == .notAllowed })
+            try await store.edit { $0.accountUsage = false }
+            #expect(await waitUntil { links.accountUsageProblem() == nil })
         }
     }
 
@@ -913,6 +959,10 @@ struct ShellTests {
             await scope.services.start()
             await waitUntil { scope.shell.dialogs.isOpen }
             #expect(scope.shell.dialogs.isOpen)
+            // The note that it has shown is in the support folder.
+            await scope.shell.setup?.noting?.value
+            let note = scope.services.supportFolder.appending(path: SetupSeen.fileName)
+            #expect(FileManager.default.fileExists(atPath: note.path(percentEncoded: false)))
         }
     }
 
@@ -927,6 +977,38 @@ struct ShellTests {
             #expect(live.skillsStatus?.skills.count == 8)
             let found = await scope.shell.runPluginAction(.install, skills: false)
             #expect(found == "claude was not found.")
+        }
+    }
+
+    // Claude Code comes while Bifrost runs. Try again does the rest of the start: the session list
+    // loads, the action runner is there and Reviews starts, with no restart. Two presses at once
+    // look one time and start one set of services.
+    @Test func tryAgainFinishesTheStartOnceClaudeIsThere() async throws {
+        try await withShell(noClaude: true) { scope in
+            let (services, live) = (scope.services, scope.shell.live)
+            await services.start()
+            await waitUntil { live.skillsStatus?.skills.isEmpty == false }
+            await live.press(.retry, .live, confirm: nil)
+            #expect(live.status?.error == LiveTexts.claudeStillNotFound)
+            #expect(live.skillsStatus?.error == LiveTexts.claudeStillNotFound)
+            #expect(live.skillsStatus?.skills.count == 8)
+            #expect(services.sessions.status == .claudeNotFound)
+
+            try FileManager.default.createSymbolicLink(
+                atPath: scope.fake.folder.appending("home/claude"),
+                withDestinationPath: scope.fake.claude)
+            async let first: Void = live.press(.retry, .live, confirm: nil)
+            async let second: Void = live.press(.retry, .skills, confirm: nil)
+            _ = await (first, second)
+            #expect(services.liveSources != nil)
+            #expect(live.status?.error != LiveTexts.claudeStillNotFound)
+            #expect(await waitUntil { services.sessions.loaded })
+            #expect(services.sessions.rows.count == 2)
+            #expect(await waitUntil { scope.shell.runner != nil })
+            #expect(services.reviews != nil)
+            let registry = try #require(services.registry)
+            _ = await services.findClaudeAgain()
+            #expect(services.registry === registry)
         }
     }
 
@@ -1061,8 +1143,8 @@ struct ShellTests {
 
     // When the services found claude, the shell makes the action runner and links it to the
     // keys, the side bar, the Overviews and the Selected Item panel, whose frame of the default
-    // layout gets its body. The labels of the side bar follow a change of the settings. The
-    // command files of an earlier run leave the run folder.
+    // layout gets its body. The runner follows a change of the settings. The command files of an
+    // earlier run leave the run folder.
     @Test func theRunnerLinksTheActionsOfTheWindow() async throws {
         try await withShell { scope in
             let shell = scope.shell
@@ -1088,10 +1170,9 @@ struct ShellTests {
             let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
             #expect(shell.layout.layout.frame(of: .chat(alpha)) != nil)
             await waitUntil { !FileManager.default.fileExists(atPath: old) }
-            #expect(shell.sideBar.labels == .plain)
             let store = try #require(scope.services.settings)
-            _ = try await store.edit { $0.labels = .space }
-            #expect(shell.sideBar.labels == .space)
+            _ = try await store.edit { $0.slashCommands = ["/review"] }
+            #expect(runner.context(FakeClaude.alpha.sessionId).slashFavourites == ["/review"])
         }
     }
 
@@ -1431,7 +1512,7 @@ struct ShellTests {
             #expect(pick.module == "ideas")
             let heimdall = try #require(shell.heimdall)
             #expect(!heimdall.picker.connected())
-            #expect(await heimdall.picker.channels() == .failure(.notConnected))
+            #expect(await heimdall.picker.channels("ideas") == .failure(.notConnected))
             #expect(shell.layout.layout.frame(of: .settings) == nil)
             heimdall.picker.openSettings()
             #expect(shell.layout.layout.frame(of: .settings) != nil)
@@ -1488,10 +1569,11 @@ struct ShellTests {
             await scope.services.start()
             let store = try #require(scope.services.settings)
             try await store.edit { $0.notifications = true }
-            let module = try await scope.loadModule("ideas", panels: ["main", "more"])
+            let module = try await scope.loadModule(
+                "ideas", panels: ["main", "more"], asks: [("notify", "To say hello.")])
             let core = try #require(shell.modules.core)
             #expect(shell.heimdallLinks.notificationsOn())
-            core.notify(from: module, title: "Hello", body: "Two new ideas")
+            await notify(from: module, in: core, title: "Hello", body: "Two new ideas")
             let note = AlertNote(
                 title: "Ideas: Hello", body: "Two new ideas", source: .module(id: "ideas"))
             let index = try #require(notifier.shown.firstIndex(of: note))
@@ -1513,10 +1595,11 @@ struct ShellTests {
             await scope.services.start()
             let store = try #require(scope.services.settings)
             try await store.edit { $0.notifications = false }
-            let module = try await scope.loadModule("ideas")
+            let module = try await scope.loadModule("ideas", asks: [("notify", "To say hello.")])
             let core = try #require(shell.modules.core)
             #expect(!shell.heimdallLinks.notificationsOn())
-            core.notify(from: module, title: "Hello", body: "")
+            #expect(core.granted(.notify, to: module))
+            await notify(from: module, in: core, title: "Hello", body: "")
             shell.heimdallLinks.notify("ideas", "Ideas: Hello", "")
             #expect(!notifier.shown.contains { $0.source == .module(id: "ideas") })
         }
@@ -1646,21 +1729,53 @@ struct ShellTests {
         }
     }
 
+    // The daily cap for all modules in Settings > Modules reaches Heimdall's core: it starts at
+    // the standard 200 with nothing used, a cap from the field reaches the core, and nil puts the
+    // standard back. Settings' cap fields take the same ranges as Heimdall.
+    @Test func theCapInAllReachesTheCore() async throws {
+        #expect(ModulesRows.dailyCaps == CallLimits.standard.dailyCapRange)
+        #expect(ModulesRows.dailyCapsInAll == CallLimits.standard.dailyCapInAllRange)
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let core = try #require(scope.shell.modules.core)
+            let links = scope.shell.settingsLinks().modules
+            await core.waitForOpen()
+            #expect(links.jobsInAll() == (used: 0, cap: 200))
+            links.setDailyCapInAll(350)
+            #expect(core.jobsInAll() == (used: 0, cap: 350))
+            #expect(links.jobsInAll() == (used: 0, cap: 350))
+            links.setDailyCapInAll(nil)
+            #expect(links.jobsInAll().cap == 200)
+            await core.waitForWrites()
+            #expect(!links.capInAllUnsaved())
+            let folder = scope.services.supportFolder.appending(path: "Modules")
+                .path(percentEncoded: false)
+            let mode = { (bits: Int) in
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: bits], ofItemAtPath: folder)
+            }
+            try mode(0o500)
+            defer { try? mode(0o700) }
+            links.setDailyCapInAll(5)
+            #expect(await waitUntil { links.capInAllUnsaved() })
+        }
+    }
+
     // A quit ends Heimdall's module jobs as it starts, before it waits for the last saves, so
     // nothing a module does meanwhile is left out of them: a job asked for once the quit has
     // begun is refused as cancelled rather than queued.
     @Test func quittingStopsModuleJobs() async throws {
         try await withShell(moduleHost: Self.noHost) { scope in
             let core = try #require(scope.shell.modules.core)
+            let jobs = core.jobsService.queue
             let job = JobRequest(prompt: "Sum up", input: "", json: false)
-            guard case .failure(.notAllowed) = await core.jobs.submit(job, module: "ideas") else {
+            guard case .failure(.notAllowed) = await jobs.submit(job, module: "ideas") else {
                 Issue.record("A job of a module that isn't loaded wasn't refused.")
                 return
             }
             let done = TestSignal()
             scope.shell.quit { done.send() }
             #expect(!done.sent)
-            guard case .failure(.jobCancelled) = await core.jobs.submit(job, module: "ideas")
+            guard case .failure(.jobCancelled) = await jobs.submit(job, module: "ideas")
             else {
                 Issue.record("A job during the quit wasn't cancelled.")
                 return
@@ -1757,6 +1872,20 @@ struct ShellTests {
         }
     }
 
+    // An entry this build can't use gets a row that says so, under its id when it gives no name.
+    @Test func aHeldModuleGetsARowOfItsOwn() {
+        let held = HeldModule(
+            id: "notes", name: nil, version: nil, folder: "/Users/test/code/notes",
+            why: .unreadable)
+        let row = Shell.heldRow(held)
+        #expect(row.id == "notes" && row.name == "notes" && row.held)
+        #expect(row.version.isEmpty && row.source.isEmpty && row.tier.isEmpty)
+        #expect(row.problem == ModulesRows.held && row.permissions.isEmpty)
+        let dev = Shell.heldDevRow(held, home: "/Users/test")
+        #expect(dev.id == "notes" && dev.name == "notes" && dev.held)
+        #expect(dev.folder == "~/code/notes" && dev.problem == ModulesRows.held)
+    }
+
     // A build with no module host makes no installed modules, no code host and no watcher, so
     // there's nothing to check and no Modules folder, and the installed links do nothing.
     @Test func aBuildWithNoHostMakesNoInstallerAndNoCheck() async throws {
@@ -1776,6 +1905,96 @@ struct ShellTests {
             #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
             #expect(scope.parts.hostsMade == 0 && scope.parts.watchers.isEmpty)
             #expect(scope.parts.host.calls == 0)
+        }
+    }
+
+    // A second copy of Bifrost, with the first a real process of its own that holds the modules'
+    // lock. After 4 s it starts with no modules, says why in Settings, and opens none of their
+    // files: opening one sets the mode of its folder back, and the core empties the job folders.
+    // Once the first is killed the next start gets the lock, and its files open as usual.
+    @Test func aSecondCopyRunsNoModulesAndOpensNoneOfTheirFiles() async throws {
+        let clock = ManualClock()
+        let marks = try TemporaryFolder()
+        defer { marks.remove() }
+        let names = ["heimdall.json", "installed.json", "dev-modules.json"]
+        let kept = Data(#"{"version":1,"modules":{}}"#.utf8)
+        var (first, start): (OtherCopy?, Shell.Start?) = (nil, nil)
+        try await withShell(
+            clock: clock, moduleHost: Self.noHost, leftJob: true,
+            starting: { asked, services in
+                start = asked
+                let copy = try await OtherCopy.start(
+                    support: services.supportFolder, marks: marks.url)
+                first = copy
+                #expect(copy.pid != getpid())
+                let taking = Task { await asked.holdingModules(for: services) }
+                let end = TaskEnd(taking)
+                await waitUntil {
+                    clock.advance(by: .milliseconds(100))
+                    return end.ended
+                }
+                let folder = services.supportFolder.appending(path: "Modules")
+                for name in names { try kept.write(to: folder.appending(path: name)) }
+                #expect(chmod(folder.path(percentEncoded: false), 0) == 0)
+                return await taking.value
+            }
+        ) { scope in
+            let (shell, copy) = (scope.shell, try #require(first))
+            let support = scope.services.supportFolder
+            let folder = support.appending(path: "Modules").path(percentEncoded: false)
+            defer { chmod(folder, 0o700) }
+            var info = stat()
+            #expect(shell.modules.core == nil && shell.installed == nil && shell.heimdall == nil)
+            #expect(shell.slackAccount == nil && !shell.modules.isAvailable)
+            let links = shell.settingsLinks().modules
+            #expect(!links.available())
+            #expect(links.hostProblem() == ModulesRows.otherCopyHint)
+            #expect(
+                ModulesRows.otherCopyHint
+                    == "Modules were running in another copy of Bifrost when this one opened. Quit "
+                    + "that one if it's still open, then open this one again to use them here.")
+            // A panel from a saved layout gives the same reason rather than asking for a module
+            // that's installed to be added again.
+            #expect(shell.modules.notice(of: "ideas")?.text == ModulesRows.otherCopyHint)
+            await shell.modules.waitForOpen()
+            await shell.modules.waitForWrites()
+            #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0)
+            let stamps = support.appending(path: "module-grants").path(percentEncoded: false)
+            #expect(!FileManager.default.fileExists(atPath: stamps))
+            let left = scope.jobsRoot.appending(path: "ideas/left.txt")
+            #expect(FileManager.default.fileExists(atPath: left.path(percentEncoded: false)))
+
+            #expect(chmod(folder, 0o700) == 0)
+            await copy.kill()
+            let next = try #require(await start?.holdingModules(for: scope.services))
+            #expect(next.moduleHost == Self.noHost && next.moduleHostProblem == nil)
+            #expect(next.modulesLock != nil)
+            for name in names {
+                #expect(try Data(contentsOf: URL(filePath: "\(folder)/\(name)")) == kept)
+            }
+            #expect(chmod(folder, 0) == 0)
+            _ = await HeimdallStore.open(folder: support)
+            #expect(stat(folder, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        }
+    }
+
+    // The shell keeps the lock it was started with. Nothing reads it there, and without it the app
+    // would let go as soon as the start was over.
+    @Test func theShellKeepsTheLock() async throws {
+        try await withShell(
+            moduleHost: Self.noHost, starting: { await $0.holdingModules(for: $1) }
+        ) { scope in
+            let file = ModulesLock.file(in: scope.services.supportFolder)
+            #expect(throws: FileLock.Failure.held) { try FileLock.take(file) }
+        }
+    }
+
+    // A build with no host never waits for the lock, nor makes the Modules folder to take it.
+    @Test func aBuildWithNoHostTakesNoLock() async throws {
+        try await withShell(starting: { await $0.holdingModules(for: $1) }) { scope in
+            #expect(scope.shell.settingsLinks().modules.hostProblem() == nil)
+            let modules = scope.services.supportFolder.appending(path: "Modules")
+            #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
         }
     }
 
@@ -1886,12 +2105,13 @@ struct ShellTests {
             shell.apply(store.settings)
             let files = moduleFiles(
                 "demo", version: "1.0.0",
-                panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)])
+                panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)],
+                asks: [("notify", "To say what's due.")])
             let module = try await scope.installModule(
                 "demo", from: scope.writeModule(files, to: "demo"))
             #expect(shell.modules.developerOn == false)
             let core = try #require(shell.modules.core)
-            core.notify(from: module, title: "Hello", body: "Two due today")
+            await notify(from: module, in: core, title: "Hello", body: "Two due today")
             let note = AlertNote(
                 title: "Demo: Hello", body: "Two due today", source: .module(id: "demo"))
             let index = try #require(notifier.shown.firstIndex(of: note))
@@ -2136,7 +2356,7 @@ struct ShellTests {
                 scope.services.sessions.rows.contains { $0.shortId?.text == "5a0e0009" }
             }
             #expect(shell.heimdallLinks.sessions().contains { $0.shortId == "5a0e0009" })
-            #expect(!core.listedSessions().contains { $0.shortId == "5a0e0009" })
+            #expect(!core.bifrostDataService.listed().contains { $0.shortId == "5a0e0009" })
         }
     }
 }

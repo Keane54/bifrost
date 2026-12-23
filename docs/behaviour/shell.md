@@ -22,8 +22,9 @@ never share data. These checks run before anything else so that a wrong build st
 - The bundle ID decides the identity, and the development app's bundle ID ends in `.native-dev`.
   An app with no usable bundle ID doesn't start. A Debug build with a release identity doesn't
   start either, so it can never use the data folders of the release app.
-- The development app may always run. The release app runs only when the build sets the cutover
-  condition, and no build sets it before cutover.
+- The development app may always run. The release app runs only when its build set the
+  `BIFROST_CUTOVER` condition, which only the Release workflow does, so a Release build made any
+  other way refuses to start and never touches the data of the Bifrost you use.
 - The updater starts only for the release app, and only when it has a feed URL and a public key.
   The development app never updates itself.
 - The release app ignores `BIFROST_TEST_HOME`. In the development app, a test home that the app
@@ -38,14 +39,27 @@ poller), so the notifier is in place before a click on a notification can arrive
 `AppServices` creates the session list model straight away in the status "starting", so the
 window has something to show at once. Before the window appears, it runs the one-time import of
 the Electron app's data (described in `docs/behaviour/import.md`) and then opens the UI stores, so
-no store ever opens a file that the import is about to replace. `start()` waits for that same
-import, then does the rest in this order:
+no store ever opens a file that the import is about to replace.
+
+A build with a module host then takes the lock on the modules' files (`Modules/.lock` in
+`docs/behaviour/stores.md`), still before the window appears. That takes no time unless another copy
+of Bifrost has it, when it's tried again for 4 s and the window comes up that much later. The window
+doesn't go ahead without it, as the shell makes the module hub, Heimdall's core and the panels'
+bodies from what it's given at the start, and opens the modules' files with them. Handing them over
+later would mean opening those files under a running window and swapping every panel and link over
+to the new parts, all for a start that only happens beside a second copy or one that's still
+quitting. A copy that doesn't get the lock is given no host, so it starts as a build without one
+does.
+
+Then the window appears. `start()` waits for that same import, then does the rest in this order:
 
 1. Open `settings.json` and `registry.json`. The window applies the settings straight away. Then
    `usage-alerts.json` opens and the usage notification starts to follow the usage values, and
    the account usage poller starts when Account usage from Anthropic is on.
 2. Find claude and the base environment of each claude run.
-3. If there's no claude, the list shows "claude not found" and nothing more starts.
+3. If there's no claude, the list shows "claude not found" and nothing more starts for now. Try
+   again in Settings or in the Setup dialog looks for it once more, and the start goes on from here
+   when it's there.
 4. Create the PTY manager of the chats with the claude runner.
 5. Create the registry with the escalation time and the poll interval from the settings, and
    point the session list at it. The list keeps no copy of the rows and reads them straight from
@@ -81,7 +95,8 @@ the settings change. The update checks start once the window shows, and the shel
 which module panel has the focus, the focused frame's panel or the Fixed layout's front tab, and
 whether the window is key. It also gives the side bar a button for each module panel. Any other
 build has no host, so nothing can run, no code host or watcher is made, and the hub never opens or
-creates its lists of modules ("Settings > Modules" in `docs/behaviour/settings.md`).
+creates its lists of modules ("Settings > Modules" in `docs/behaviour/settings.md`). The same goes
+for a copy that didn't get the modules' lock.
 
 When the saved layout mode is Fixed, the window starts straight into the fixed layout, with the
 saved fold of its right column, and never shows the panels first ("The fixed layout" in

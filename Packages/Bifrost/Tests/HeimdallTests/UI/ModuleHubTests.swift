@@ -31,7 +31,9 @@ final class HubCalls {
 // the reload after a change pass a fake for (ModuleHubWatchTests). slack gives the core Slack's
 // parts: an account connected to the example workspace from a slack.json with no token, once it
 // has read that file, and a reader with fake tokens on a fake Slack (slackWeb), as the shell
-// wires them, so nothing reaches Slack or a keychain (ModuleHubSignalTests).
+// wires them, so nothing reaches Slack or a keychain (ModuleHubSignalTests). inventory is what the
+// hub and its installed modules hold each module's requires to, this build's own unless a test
+// plays another Bifrost.
 @MainActor
 struct HubRig {
     let folder: TemporaryFolder
@@ -46,11 +48,14 @@ struct HubRig {
     let slackAccount: SlackAccount?
     let slackWeb: FakeSlackWeb?
     let hub: ModuleHub
+    // The hubs anotherHub made, whose stores save into the same folder.
+    let others = Recorder<ModuleHub>()
 
     init(
         afterCode: String = "", developerMode: Bool = true, told: Bool = true, host: Bool = true,
         limits: ModuleLimits = .standard, sleepingCLI: Bool = false, installs: Bool = false,
-        watcher: (any FolderWatching)? = nil, slack: Bool = false
+        watcher: (any FolderWatching)? = nil, slack: Bool = false,
+        inventory: HostInventory = .current
     ) throws {
         let folder = try TemporaryFolder()
         let fake = try FakeModuleHost(in: folder, afterCode: afterCode)
@@ -72,12 +77,15 @@ struct HubRig {
             : nil
         let installed =
             installs
-            ? core.map { Self.makeInstalled(folder: folder, core: $0, clock: clock, log: log) }
+            ? core.map {
+                Self.makeInstalled(
+                    folder: folder, core: $0, clock: clock, log: log, inventory: inventory)
+            }
             : nil
         hub = Self.makeHub(
             fake: fake, folder: folder, clock: clock, ticker: ticker, calls: calls, log: log,
             told: told, host: host, limits: limits, core: core, installed: installed,
-            watcher: watcher)
+            watcher: watcher, inventory: inventory)
         self.folder = folder
         self.fake = fake
         self.clock = clock
@@ -123,12 +131,14 @@ struct HubRig {
     }
 
     private static func makeInstalled(
-        folder: TemporaryFolder, core: HeimdallCore, clock: ManualClock, log: Recorder<String>
+        folder: TemporaryFolder, core: HeimdallCore, clock: ManualClock, log: Recorder<String>,
+        inventory: HostInventory
     ) -> InstalledModules {
         InstalledModules(
             support: support(of: folder),
             installer: ModuleInstaller(
-                host: FakeCodeHost(), limits: .standard, moduleLimits: .standard),
+                host: FakeCodeHost(), limits: .standard, moduleLimits: .standard,
+                inventory: inventory),
             core: core, limits: .standard, clock: clock, log: { log.record($0) })
     }
 
@@ -136,11 +146,13 @@ struct HubRig {
         fake: FakeModuleHost, folder: TemporaryFolder, clock: ManualClock, ticker: ManualTicker,
         calls: HubCalls, log: Recorder<String>, told: Bool = true, host: Bool = true,
         limits: ModuleLimits = .standard, core: HeimdallCore? = nil,
-        installed: InstalledModules? = nil, watcher: (any FolderWatching)? = nil
+        installed: InstalledModules? = nil, watcher: (any FolderWatching)? = nil,
+        inventory: HostInventory = .current
     ) -> ModuleHub {
         let config = ModuleHubConfig(
             hostPath: host ? fake.path : nil, storeFolder: support(of: folder), limits: limits,
-            environment: { HostEnvironment(locale: "en-GB", timeZone: "Europe/London") })
+            environment: { HostEnvironment(locale: "en-GB", timeZone: "Europe/London") },
+            inventory: inventory)
         let hub = ModuleHub(
             config: config, developerMode: { calls.developerMode },
             open: { calls.opened.append($0) }, close: { calls.closed.append($0) }, clock: clock,
@@ -165,16 +177,22 @@ struct HubRig {
 
     // A second hub on the same fake and stores, as Bifrost would make at its next launch. It has
     // its own ticker, and no core unless it installs, when it gets a core and installed modules
-    // of its own on the same support folder. The test stops it.
-    func anotherHub(told: Bool = true, installs: Bool = false) -> ModuleHub {
+    // of its own on the same support folder. Its inventory plays that launch's Bifrost. The test
+    // stops it.
+    func anotherHub(
+        told: Bool = true, installs: Bool = false, inventory: HostInventory = .current
+    ) -> ModuleHub {
         let core =
             installs ? Self.makeCore(folder: folder, clock: clock, links: links, log: log) : nil
-        return Self.makeHub(
+        let made = Self.makeHub(
             fake: fake, folder: folder, clock: clock, ticker: ManualTicker(), calls: calls,
             log: log, told: told, core: core,
             installed: core.map {
-                Self.makeInstalled(folder: folder, core: $0, clock: clock, log: log)
-            })
+                Self.makeInstalled(
+                    folder: folder, core: $0, clock: clock, log: log, inventory: inventory)
+            }, inventory: inventory)
+        others.record(made)
+        return made
     }
 
     // True once dev-modules.json holds the module, so a hub opened after this lists it.
@@ -196,10 +214,12 @@ struct HubRig {
         return await ended(load)
     }
 
-    // Kills whatever still runs, then takes the folder away.
+    // Kills whatever still runs, then takes the folder away once every hub the rig made has
+    // finished its stores' last saves, as a quit waits for them, so none lands after it's gone.
     func remove() {
         hub.stopAll()
-        folder.remove()
+        let hubs = [hub] + others.values
+        folder.remove { for each in hubs { await each.waitForWrites() } }
     }
 
     // MARK: Module folders
@@ -208,25 +228,30 @@ struct HubRig {
     // module.js holding the code, which the fake's afterCode can look for in its code line.
     func moduleFolder(
         _ name: String, id: String = "ideas", panels: [(String, String)] = [("main", "Ideas")],
-        asks: [ModulePermission] = [], code: String
+        asks: [ModulePermission] = [], entries: [String] = [], requires: String? = nil,
+        code: String
     ) throws -> URL {
         let folder = URL(filePath: self.folder.appending(name), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        try writeManifest(id: id, panels: panels, asks: asks, in: folder)
+        try writeManifest(
+            id: id, panels: panels, asks: asks, entries: entries, requires: requires, in: folder)
         try writeCode(code, in: folder)
         return folder
     }
 
+    // A requires goes in as given, and entries are permissions as JSON, after the ones in asks.
     func writeManifest(
         id: String, panels: [(String, String)] = [("main", "Ideas")],
-        asks: [ModulePermission] = [], in folder: URL
+        asks: [ModulePermission] = [], entries: [String] = [], requires: String? = nil,
+        in folder: URL
     ) throws {
         let list = panels.map { #"{"id":"\#($0.0)","title":"\#($0.1)"}"# }.joined(separator: ",")
-        let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
-            .joined(separator: ",")
+        let asked = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
+        let permissions = (asked + entries).joined(separator: ",")
+        let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
         let manifest =
             #"{"framework":1,"id":"\#(id)","name":"Ideas","panels":[\#(list)],"#
-            + #""permissions":[\#(permissions)],"version":"1.0.0"}"#
+            + #""permissions":[\#(permissions)],"# + requiresField + #""version":"1.0.0"}"#
         try Data(manifest.utf8).write(to: folder.appending(path: ModuleFolder.manifestName))
     }
 
@@ -245,7 +270,7 @@ struct HubRig {
 
     // The code lines the fake has had, one for each host that got as far as running a module.
     var runs: Int {
-        ((try? fake.received()) ?? []).filter { $0.hasPrefix(#"{"locale":"#) }.count
+        ((try? fake.received()) ?? []).filter(FakeModuleHost.isCodeLine).count
     }
 
     // The pids recordPid wrote, one for each host in the order they ran.
@@ -298,7 +323,9 @@ struct HubRig {
     }
 
     // A batch the shadow tree refuses, as no block is called Script, which pauses the module.
-    nonisolated static let badLine = #"{"ops":[["create",9,"Script",{}]],"type":"batch"}"#
+    nonisolated static let badLine = #"{"ops":[["create",0,"Stack",{}]],"type":"batch"}"#
+    // One this version of Bifrost doesn't have the block for.
+    nonisolated static let unknownLine = #"{"ops":[["create",9,"Script",{}]],"type":"batch"}"#
 
     // Counts the host's run in the runs file, then waits for the file go-<run> before the step,
     // so the test says when each run gets there.
@@ -381,14 +408,19 @@ private let sidePanel = PanelID.module(id: "ideas", panel: "side")
 private let twoPanels = [("main", "Ideas"), ("side", "Side")]
 
 @MainActor
-@Suite("Module hub", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubTests {
     init() throws { try TestSandbox.require() }
 
     @Test func eachEndHasItsNotice() {
-        let probes = SelfTestResult(fds: .closed, read: .allowed, socket: .denied, spawn: .denied)
+        let probes = SelfTestResult(
+            fds: .closed, read: .allowed, socket: .denied, spawn: .denied, write: .denied,
+            lookup: .denied)
         let cases: [(RuntimeEnd, ModuleNotice?)] = [
-            (.stopped, nil), (.paused(.tooFast), .paused),
+            (.stopped, nil), (.paused(.tooFast), .paused), (.paused(.badProp(3, "gap")), .paused),
+            (.paused(.unknownBlock("Gauge")), .pausedOnUnknown),
+            (.paused(.unknownProp(3, "footer")), .pausedOnUnknown),
+            (.paused(.unknownValue(3, "tone")), .pausedOnUnknown),
             (.failedToStart(.codeChanged), .codeChanged),
             (.failedToStart(.selfTest(probes)), .unsafe), (.failedToStart(.sandbox), .unsafe),
             (.failedToStart(.spawn(ENOENT)), .couldntStart),
@@ -403,7 +435,11 @@ struct ModuleHubTests {
         #expect(ModuleNotice.folderGone.text == LoadRefusal.folderGone.text)
         #expect(ModuleNotice.filesChanged.text == LoadRefusal.filesChanged.text)
         #expect(ModuleNotice.paused.action == .resume)
-        for notice in [ModuleNotice.stoppedAgain, .notLoaded, .filesChanged] {
+        #expect(ModuleNotice.pausedOnUnknown.action == .resume)
+        let stuck: [ModuleNotice] = [
+            .stoppedAgain, .stoppedOnUnknown, .notLoaded, .filesChanged,
+        ]
+        for notice in stuck {
             #expect(notice.action == nil)
         }
         // A start whose read was refused: a folder that's gone and an installed module's changed
@@ -432,9 +468,7 @@ struct ModuleHubTests {
         #expect(await rig.frames { rig.text() == "hi" })
         #expect(rig.fake.started)
         #expect(rig.hub.notice(of: "ideas") == nil)
-        let codeLine =
-            #"{"locale":"en-GB","source":"draw()","timeZone":"Europe/London","type":"code"}"#
-        #expect(try rig.fake.received().first == codeLine)
+        #expect(try rig.fake.received().first == FakeModuleHost.codeLine("draw()"))
     }
 
     // Review Focus 5: closing one of two panels keeps the module running, and closing both
@@ -580,6 +614,46 @@ struct ModuleHubTests {
         #expect(!rig.fake.started)
     }
 
+    // A folder whose requires this build can't meet is refused at Load before anything's asked or
+    // saved, and a Reload that brings one keeps the version that was loaded running, with the
+    // refusal on its row. The Event log says what each needs, and a Bifrost that has it reloads
+    // the new version.
+    @Test func aLoadOrReloadThisBuildCantRunIsRefused() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let later = try rig.moduleFolder("later", requires: laterRequires, code: "draw()")
+        let refusal = await hub.load(folder: later)
+        guard case .needsNewerBifrost(let incompatibility)? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "Incompatible with this version of Bifrost.")
+        #expect(try rig.core.desk.current == nil)
+        #expect(hub.modules.isEmpty && !rig.saved("ideas"))
+        let line = "ideas 1.0.0 incompatible. \(needsLaterSlack)"
+        #expect(rig.log.values.filter { $0 == line }.count == 1)
+
+        let folder = try rig.moduleFolder("ideas", code: "draw()")
+        #expect(await hub.load(folder: folder) == nil)
+        let loaded = try #require(hub.entry("ideas"))
+        try rig.writeManifest(id: "ideas", requires: laterRequires, in: folder)
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(await hub.reload("ideas") == .needsNewerBifrost(incompatibility))
+        #expect(hub.entry("ideas") == loaded)
+        #expect(hub.problem(of: "ideas") == .needsNewerBifrost(incompatibility))
+        #expect(hub.notice(of: "ideas") == nil && hub.sessions["ideas"]?.runtime != nil)
+        #expect(kill(try #require(rig.pids.first), 0) == 0)
+        #expect(rig.log.values.filter { $0 == line }.count == 2)
+        hub.stopAll()
+
+        let next = rig.anotherHub(inventory: laterInventory)
+        defer { next.stopAll() }
+        #expect(await next.reload("ideas") == nil)
+        #expect(next.entry("ideas")?.manifest.requires == ["slack": slackLater])
+    }
+
     // Review Focus 3: a module whose folder moved or went says so, with Reload, and so does its
     // row in Settings.
     @Test func aMissingFolderShowsItsNotice() async throws {
@@ -678,6 +752,29 @@ struct ModuleHubTests {
         #expect(await waitUntil { rig.hub.notice(of: "ideas") == .paused })
     }
 
+    // A module that draws something this version doesn't have says so, and Resume and the 2 minutes
+    // work as they do for any other pause.
+    @Test func aPauseOnSomethingUnknownSaysSo() async throws {
+        let rig = try HubRig(afterCode: HubRig.onCue(FakeModuleHost.lines([HubRig.unknownLine])))
+        defer { rig.remove() }
+        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        rig.hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.runs == 1 })
+        #expect(rig.make("go-1"))
+        #expect(await waitUntil { rig.hub.notice(of: "ideas") != nil })
+        #expect(rig.hub.notice(of: "ideas") == .pausedOnUnknown)
+
+        rig.hub.resume("ideas")
+        #expect(await waitUntil { rig.runs == 2 })
+        #expect(rig.hub.notice(of: "ideas") == nil)
+        rig.clock.advance(by: .seconds(60))
+        #expect(rig.make("go-2"))
+        #expect(await waitUntil { rig.hub.notice(of: "ideas") != nil })
+        #expect(rig.hub.notice(of: "ideas") == .stoppedOnUnknown)
+        rig.hub.resume("ideas")
+        #expect(rig.hub.notice(of: "ideas") == .stoppedOnUnknown)
+    }
+
     @Test func aCrashShowsReloadAndReloadReadsTheFolderAgain() async throws {
         let rig = try HubRig(
             afterCode: HubRig.recordPid + "if (index($line, 'CRASH') >= 0) { exit 1; } "
@@ -698,6 +795,8 @@ struct ModuleHubTests {
         #expect(rig.pids.count == 2)
     }
 
+    // A folder with no publication record, as an SDK before the record writes, is read as it
+    // always has been: a start after a rebuild the hub hasn't reloaded says the code has changed.
     @Test func aRebuildWithoutReloadShowsCodeChanged() async throws {
         let rig = try HubRig(afterCode: HubRig.recordPid)
         defer { rig.remove() }
@@ -708,6 +807,32 @@ struct ModuleHubTests {
         #expect(await waitUntil { rig.hub.notice(of: "ideas") == .codeChanged })
         #expect(rig.hub.notice(of: "ideas")?.action == .reload)
         #expect(!rig.fake.started)
+    }
+
+    // With a publication record, a rebuild the hub hasn't reloaded leaves the build it loaded to
+    // run, as the hub keeps it (user decision, 2026-12-20), and after a relaunch, with nothing
+    // kept, a complete newer build says the code has changed, as a legacy folder's always does.
+    @Test func aRebuildWithoutReloadRunsTheKeptBuild() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid)
+        defer { rig.remove() }
+        let folder = URL(filePath: rig.folder.appending("ideas"), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let writer = RecordPublish(folder: folder, watcher: FakeFolderWatcher())
+        try writer.publish(publishedA)
+        #expect(try await rig.loadAllowing(folder) == nil)
+        try writer.publish(PublishedChange.everything.build)
+        rig.hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(rig.received(FakeModuleHost.codeLine(publishedA.code)))
+        #expect(rig.hub.notice(of: "ideas") == nil)
+
+        await rig.hub.waitForWrites()
+        rig.hub.stopAll()
+        let next = rig.anotherHub()
+        defer { next.stopAll() }
+        next.panelOpened(mainPanel)
+        #expect(await waitUntil { next.notice(of: "ideas") == .codeChanged })
+        #expect(rig.pids.count == 1)
     }
 
     // MARK: The whole hub
@@ -1198,7 +1323,8 @@ struct ModuleHubTests {
         #expect(try await rig.loadAllowing(folder) == nil)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
-        let (jobs, request) = (core.jobs, JobRequest(prompt: "Sum up", input: "", json: false))
+        let jobs = core.jobsService.queue
+        let request = JobRequest(prompt: "Sum up", input: "", json: false)
         let running = Task { await jobs.submit(request, module: "ideas") }
         #expect(await waitUntil { hub.waiting("ideas") == 1 })
         hub.refresh("ideas")
@@ -1259,7 +1385,7 @@ struct ModuleHubTests {
         let cli = try #require(rig.claude.pid)
         hub.stopAll()
         #expect(await waitUntil { hostGone(cli) })
-        let later = await core.jobs.submit(
+        let later = await core.jobsService.queue.submit(
             JobRequest(prompt: "Again", input: "", json: false), module: "ideas")
         #expect(later == .failure(.jobCancelled))
     }
@@ -1473,9 +1599,9 @@ struct ModuleHubTests {
         let plans = try rig.moduleFolder("plans", id: "plans", asks: [.readUsage], code: "b()")
         let gate = TestGate()
         defer { gate.openAll() }
-        hub.folderRead = { folder, limits in
+        hub.folderRead = { folder, limits, inventory in
             await gate.pass()
-            return await DevFolder.load(folder, limits: limits)
+            return await DevFolder.read(folder, limits: limits, inventory: inventory)
         }
         let reload = Task { await hub.reload("ideas") }
         let load = Task { await hub.load(folder: plans) }
@@ -1536,9 +1662,9 @@ struct ModuleHubTests {
         let plans = try rig.moduleFolder("plans", id: "plans", code: "b()")
         let gate = TestGate()
         defer { gate.openAll() }
-        hub.folderRead = { folder, limits in
+        hub.folderRead = { folder, limits, inventory in
             await gate.pass()
-            return await DevFolder.load(folder, limits: limits)
+            return await DevFolder.read(folder, limits: limits, inventory: inventory)
         }
         let reload = Task { await hub.reload("ideas") }
         let load = Task { await hub.load(folder: plans) }

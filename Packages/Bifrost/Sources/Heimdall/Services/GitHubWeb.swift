@@ -41,7 +41,7 @@ package struct GitHubWeb: CodeHost {
 }
 
 // One GET of api.github.com through GuardedGet. Only a file download follows redirects, and only
-// to GitHub's file hosts.
+// to GitHub's file hosts, and only it gets the longer time limit, which covers every redirect.
 private struct HTTPSTransport: GitHubTransport {
     private static let apiHost = "api.github.com"
 
@@ -61,10 +61,10 @@ private struct HTTPSTransport: GitHubTransport {
         let redirects: RedirectRule =
             kind == .file
             ? .within(hosts: GitHubWeb.fileHosts, hops: limits.redirectHops) : .refuse
+        let timeout = kind == .file ? limits.fileTimeout : limits.requestTimeout
         guard
             let answer = await get.get(
-                url, headers: headers, timeout: limits.requestTimeout, maxBytes: limit,
-                redirects: redirects)
+                url, headers: headers, timeout: timeout, maxBytes: limit, redirects: redirects)
         else { return .offline }
         switch answer.status {
         case 200..<300:

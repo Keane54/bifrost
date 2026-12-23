@@ -7,7 +7,9 @@ import { Buffer } from 'node:buffer'
 // The prelude as the host runs it. It's a function that takes the host's native hooks, puts the
 // globals on the module's global object and gives back the four the host calls into the module
 // with: fire for a timer, event, signal and result.
-export const prelude = `(function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone) {
+// biome-ignore format: a template can't wrap, so its first line keeps a line of its own
+export const prelude =
+  `(function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone, inventory) {
   'use strict';
   const timers = new Map();
   let nextTimer = 1;
@@ -40,7 +42,89 @@ export const prelude = `(function (startTimer, sendBatch, sendLog, sendCall, loc
     if (!Array.isArray(ops)) throw new TypeError('__bifrostSend needs an array');
     if (!sendBatch(JSON.stringify(ops))) throw new TypeError('__bifrostSend needs JSON');
   };
-  globalThis.__bifrostEnvironment = Object.freeze({ locale, timeZone });
+  const freeze = (value) => {
+    if (typeof value === 'object' && value !== null) {
+      for (const key of Object.keys(value)) freeze(value[key]);
+      Object.freeze(value);
+    }
+    return value;
+  };
+  const environment = { locale, timeZone };
+  if (typeof inventory === 'string') environment.inventory = freeze(JSON.parse(inventory));
+  globalThis.__bifrostEnvironment = Object.freeze(environment);
+  // JavaScriptCore's own default is US English in here, so each built-in that takes a
+  // locale gets the user's when the module gives it none, or a list the standard reads as
+  // empty. One the module does give goes on as it is. A Proxy leaves everything else about
+  // the built-in alone, and its handler has no prototype, so nothing a module puts on
+  // Object.prototype becomes a trap. A plain number or sort goes to a formatter made on its
+  // first use and kept, as JavaScriptCore keeps its own, since one for each call is many
+  // times slower. The getters that give its function are read here, before the module's
+  // code runs, so one it puts in their place doesn't change what a plain call gives.
+  const { apply, construct } = Reflect;
+  const { getCanonicalLocales } = Intl;
+  const givesNone = (locales) => {
+    if (locales === undefined) return true;
+    if (typeof locales === 'string') return false;
+    try {
+      return getCanonicalLocales(locales).length === 0;
+    } catch {
+      // The built-in turns it down itself.
+      return false;
+    }
+  };
+  const localise = (owner, name, { at = 0, kind, once } = {}) => {
+    const value = new Proxy(owner[name], {
+      __proto__: null,
+      apply(target, self, args) {
+        if (givesNone(args[at])) {
+          const plain = typeof self === kind && args[at + 1] === undefined;
+          if (plain) return once(self, args[0]);
+          args[at] = locale;
+        }
+        return apply(target, self, args);
+      },
+      construct(target, args, made) {
+        if (givesNone(args[at])) args[at] = locale;
+        return construct(target, args, made);
+      },
+    });
+    Object.defineProperty(owner, name, { value });
+    return value;
+  };
+  const localiseAll = () => {
+    const { NumberFormat, Collator } = Intl;
+    const get = (Made, name) => Object.getOwnPropertyDescriptor(Made.prototype, name).get;
+    const formatOf = get(NumberFormat, 'format');
+    const compareOf = get(Collator, 'compare');
+    let format;
+    let compare;
+    const numbers = (value) =>
+      (format ??= apply(formatOf, new NumberFormat(locale), []))(value);
+    const strings = (a, b) =>
+      (compare ??= apply(compareOf, new Collator(locale), []))(a, b);
+    for (const name of Object.getOwnPropertyNames(Intl)) {
+      if (typeof Intl[name].supportedLocalesOf !== 'function') continue;
+      const value = localise(Intl, name);
+      Object.defineProperty(value.prototype, 'constructor', { value });
+    }
+    for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+      localise(Date.prototype, name);
+    }
+    localise(Number.prototype, 'toLocaleString', { kind: 'number', once: numbers });
+    localise(BigInt.prototype, 'toLocaleString');
+    localise(Array.prototype, 'toLocaleString');
+    localise(Object.getPrototypeOf(Uint8Array.prototype), 'toLocaleString');
+    const sort = { at: 1, kind: 'string', once: strings };
+    localise(String.prototype, 'localeCompare', sort);
+    localise(String.prototype, 'toLocaleLowerCase');
+    localise(String.prototype, 'toLocaleUpperCase');
+  };
+  // With a locale JavaScriptCore doesn't take, its own default stays and the module starts.
+  let known = false;
+  try {
+    known = Intl.DateTimeFormat.supportedLocalesOf(locale).length > 0;
+  } catch {}
+  if (known) localiseAll();
   // Each waiting call keeps its promise's resolve and reject here until its result comes.
   const calls = new Map();
   const refusal = (code, message) => Object.assign(new Error(message), { code });
@@ -86,6 +170,15 @@ export const prelude = `(function (startTimer, sendBatch, sendLog, sendCall, loc
     },
   };
 })`
+
+// Whether the prelude can use a locale, by the same test as its own.
+export function isUsableLocale(locale: string): boolean {
+  try {
+    return Intl.DateTimeFormat.supportedLocalesOf(locale).length > 0
+  } catch {
+    return false
+  }
+}
 
 // The caps the host keeps on a module's calls.
 export const hostLimits = Object.freeze({

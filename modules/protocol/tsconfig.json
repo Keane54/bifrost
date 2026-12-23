@@ -1,0 +1,11 @@
+// The generator and its tests only run under Node, so they're checked with Node's types. The
+// golden copies under test/golden are what the emitters write for other places, so they aren't
+// checked as part of this package.
+{
+  "extends": "../tsconfig.node.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["generate.ts", "src", "test"],
+  "exclude": ["test/golden"]
+}

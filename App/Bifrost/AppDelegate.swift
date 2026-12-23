@@ -43,8 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private static let isDebugBuild = false
     #endif
 
-    /// True only in a build that sets the condition BIFROST_CUTOVER. No build configuration
-    /// sets it before cutover. Thus the release build does not run before cutover.
+    /// True only in a build that sets the condition BIFROST_CUTOVER, which only the Release
+    /// workflow does. No build configuration sets it, so any other Release build refuses to start.
     #if BIFROST_CUTOVER
     private static let isCutoverBuild = true
     #else
@@ -189,13 +189,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             moduleHostProblem: ModuleHostPath.problem(key: hostKey, app: app),
             temporaryFolder: FileManager.default.temporaryDirectory, identity: identity)
         // The one-time import of the Electron data runs first, then the two UI stores open. Both
-        // run off the main actor (openUIStores). Then the window shows. Then the services start.
-        Task {
+        // run off the main actor (openUIStores). Then the modules' files are locked, which only
+        // takes time when another copy of Bifrost has them, 4 s at most. Then the window shows.
+        // Then the services start.
+        Task { [self] in
             await services.openUIStores()
             guard let uiStore = services.uiState, let windowStore = services.windowState else {
                 return
             }
-            self.openShell(start, services: services, uiStore: uiStore, windowStore: windowStore)
+            self.openShell(
+                await start.holdingModules(for: services), services: services, uiStore: uiStore,
+                windowStore: windowStore)
             #if DEBUG
             if let socket = plan.testPort, let shell = self.shell {
                 self.startTestPort(

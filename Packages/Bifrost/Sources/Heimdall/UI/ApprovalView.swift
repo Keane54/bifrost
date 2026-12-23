@@ -3,20 +3,29 @@ import BifrostSessions
 import SwiftUI
 
 // One permission as the approval lists it: Bifrost's title for it, the author's reason in quotes,
-// as that part is the module's own words, whether it's marked New, and Bifrost's own note under
-// it, if it has one (ApprovalView.note).
+// as that part is the module's own words, whether it's marked New or Optional, and Bifrost's own
+// note under it, if it has one (ApprovalView.note). An optional one has a switch, which can't be
+// used while canSwitch is false, as llm-jobs-auto's can't with llm-jobs off.
 struct ApprovalRow: Equatable {
+    struct Switch: Equatable {
+        let permission: ModulePermission
+        let on: Bool
+        var canSwitch = true
+    }
+
     let title: String
     let reason: String
     let new: Bool
+    var optional = false
     var note: String? = nil
+    var toggle: Switch? = nil
 }
 
 // An approval in Heimdall's panel: the heading with the module's tier, its id and folder, an intro
 // picked by why it shows, the permissions and the never list, which scroll, and the two buttons
-// at the bottom, named for what's asked: Don't allow and Allow, Don't install and Install, or Not
-// now and Update. The strong one isn't the default button, so Return allows, installs and updates
-// nothing.
+// at the bottom, named for what's asked: Don't allow and Allow, Don't install and Install, Not now
+// and Update, or Not now and Allow for what a module's start asks. The strong one isn't the
+// default button, so Return allows, installs and updates nothing.
 @MainActor
 struct ApprovalView: View {
     // The texts the user approved with the mockup on 2026-12-01, and the install and update ones
@@ -32,17 +41,30 @@ struct ApprovalView: View {
     static let loadIntro =
         "It asks for these permissions. You can remove any of them later in Settings > Modules."
     static let newMark = "New"
+    // On a permission the module says it works without.
+    static let optionalMark = "Optional"
     static let neverHeading = "What a module can never do"
     static let never = [
         "Access secrets: tokens, logins, keys, .env files, session transcripts, terminal output "
             + "or the clipboard.",
-        "Use the network, or read files on this Mac.",
+        "Access the network or local files directly.",
         "Start, read, type into or change a session.",
         "Change Bifrost's settings, skills, hooks or repo trust.",
         "Give itself additional permissions.",
     ]
     static let switchedOnIntro =
         "You turned the marked permission back on in Settings, so it needs your Allow again."
+
+    // What a module's start asks opens with why Bifrost asks by itself, then says it's running
+    // without them, and that Not now lasts. It lists only what's unanswered, so that's what makes
+    // it one permission or several.
+    private static func startIntro(_ approval: ApprovalRequest, why: String) -> String {
+        approval.new.count == 1
+            ? "\(why) It runs without it until you allow it, and Not now leaves it off. You can "
+                + "change it later in Settings > Modules."
+            : "\(why) It runs without these until you allow them, and Not now leaves them off. "
+                + "You can change any of them later in Settings > Modules."
+    }
 
     // The line under llm-jobs' reason, with the model's name as the New session dialog gives it.
     static func jobTerms(_ terms: JobTerms) -> String {
@@ -56,13 +78,23 @@ struct ApprovalView: View {
     }
 
     // The heading asks what the buttons answer: an install names the module, and an update the
-    // version it'd put in.
+    // version it'd put in. An update names the module as the user installed it, since a release
+    // can rename it to something they've never seen.
     static func heading(_ approval: ApprovalRequest) -> String {
         switch approval.kind {
-        case .load, .reload, .switchedOn: "Allow \(approval.name)?"
+        case .load, .reload, .switchedOn, .newPermissions, .askAgain: "Allow \(approval.name)?"
         case .install: "Install \(approval.name)?"
-        case .update: "Update \(approval.name) to \(approval.version ?? "")?"
+        case .update: "Update \(approval.fromName ?? approval.name) to \(approval.version ?? "")?"
         }
+    }
+
+    // The line under an update's heading when the release renames the module, which gives the
+    // new name, or nil when it keeps the one it was installed as. The user approved the text on
+    // 2026-12-16.
+    static func renamed(_ approval: ApprovalRequest) -> String? {
+        guard approval.kind == .update, let from = approval.fromName, from != approval.name
+        else { return nil }
+        return "This version renames it to \(approval.name)."
     }
 
     // The two buttons, the one that says no first.
@@ -71,6 +103,7 @@ struct ApprovalView: View {
         case .load, .reload, .switchedOn: (dontAllow, allow)
         case .install: (dontInstall, install)
         case .update: (notNow, update)
+        case .newPermissions, .askAgain: (notNow, allow)
         }
     }
 
@@ -88,6 +121,14 @@ struct ApprovalView: View {
         case .load: return loadIntro
         case .reload: return more(approval.name)
         case .switchedOn: return switchedOnIntro
+        case .newPermissions:
+            return startIntro(
+                approval,
+                why: "This version of Bifrost can give \(approval.name) something it asked for "
+                    + "before.")
+        case .askAgain:
+            return startIntro(
+                approval, why: "Bifrost has no saved answer for what \(approval.name) may do.")
         case .install:
             if approval.permissions.isEmpty { return "\(from) It asks for no permissions." }
             return "\(from) It asks for these permissions, and you can remove any of them later "
@@ -99,18 +140,31 @@ struct ApprovalView: View {
 
     // Every permission the manifest asks for, in its order. A Reload, an update and a switch
     // turned back on mark the ones the user hasn't answered and put them first, while a Load and
-    // an install mark nothing, as it's all new.
-    static func rows(_ approval: ApprovalRequest) -> [ApprovalRow] {
+    // an install mark nothing, as it's all new. A start that asks lists only what it asks, with
+    // nothing to mark. off is the switches the user has off in the panel, or nil for the ones that
+    // start off.
+    static func rows(_ approval: ApprovalRequest, off: Set<ModulePermission>? = nil)
+        -> [ApprovalRow]
+    {
         let marks =
             switch approval.kind {
-            case .load, .install: false
+            case .load, .install, .newPermissions, .askAgain: false
             case .reload, .switchedOn, .update: true
             }
-        let rows = approval.permissions.map { asked in
-            ApprovalRow(
-                title: asked.permission.title, reason: "\"\(asked.reason)\"",
-                new: marks && approval.new.contains(asked.permission),
-                note: note(asked, in: approval))
+        let shownOff = approval.shownOff(off ?? approval.refused)
+        let asks = approval.permissions.filter {
+            !approval.kind.isAtStart || approval.new.contains($0.permission)
+        }
+        let rows = asks.map { asked in
+            let permission = asked.permission
+            let toggle = ApprovalRow.Switch(
+                permission: permission, on: !shownOff.contains(permission),
+                canSwitch: permission != .jobsAuto || !shownOff.contains(.jobs))
+            return ApprovalRow(
+                title: permission.title, reason: "\"\(asked.reason)\"",
+                new: marks && approval.new.contains(permission), optional: asked.optional,
+                note: note(asked, in: approval),
+                toggle: approval.switches.contains(permission) ? toggle : nil)
         }
         return rows.filter(\.new) + rows.filter { !$0.new }
     }
@@ -129,8 +183,10 @@ struct ApprovalView: View {
 
     // The permissions the panel lists, with the never list under them: all of them, except that
     // an update asking for nothing new lists none and says so instead.
-    static func listed(_ approval: ApprovalRequest) -> [ApprovalRow] {
-        let rows = rows(approval)
+    static func listed(_ approval: ApprovalRequest, off: Set<ModulePermission>? = nil)
+        -> [ApprovalRow]
+    {
+        let rows = rows(approval, off: off)
         guard approval.kind == .update else { return rows }
         return rows.contains(where: \.new) ? rows : []
     }
@@ -154,7 +210,9 @@ struct ApprovalView: View {
         VStack(spacing: 0) {
             ScrollView {
                 ApprovalDetails(
-                    approval: approval, source: panels.shown(folder: approval.source), style: style
+                    approval: approval, source: panels.shown(folder: approval.source),
+                    style: style, off: panels.switchedOff(item: item),
+                    set: { panels.setPermission($0, on: $1, item: item) }
                 )
                 .padding(style.points(12))
             }
@@ -168,25 +226,32 @@ struct ApprovalView: View {
     }
 }
 
-// Everything in an approval above its buttons. An update shows the release's notes under its
-// intro, then whether it asks for more. The permissions and the never list show whenever there's
-// a permission to list, so an install asking for none, or an update asking for nothing new, has
-// neither.
+// Everything in an approval above its buttons. An update that renames the module says so before
+// its intro, in a line clipped like every other that holds a module's name, and shows the
+// release's notes under its intro, then whether it asks for more. The permissions and the never
+// list show whenever there's a permission to list, so an install asking for none, or an update
+// asking for nothing new, has neither.
 @MainActor
 struct ApprovalDetails: View {
     let approval: ApprovalRequest
     // Where the module came from, as the panel shows it.
     let source: String
     let style: PanelStyle
+    // The optional permissions whose switches are off, and what a press of one does.
+    var off: Set<ModulePermission>? = nil
+    var set: @MainActor (ModulePermission, Bool) -> Void = { _, _ in }
 
     var body: some View {
-        let rows = ApprovalView.listed(approval)
+        let rows = ApprovalView.listed(approval, off: off)
         VStack(alignment: .leading, spacing: style.points(10)) {
             HeimdallHeading(
                 text: ApprovalView.heading(approval), module: approval.module, source: source,
                 style: style
             ) {
                 TierBadge(text: approval.tier.badge, style: style)
+            }
+            if let renamed = ApprovalView.renamed(approval) {
+                ModuleLine(text: renamed)
             }
             ApprovalIntro(approval: approval, source: source)
             if approval.kind == .update {
@@ -202,7 +267,7 @@ struct ApprovalDetails: View {
             if !rows.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        PermissionLine(row: row, style: style)
+                        PermissionLine(row: row, style: style, set: set)
                     }
                 }
                 .overlay(alignment: .bottom) { EdgeLineView(metrics: style.metrics) }
@@ -296,19 +361,35 @@ struct ReleaseNotesFrame: ViewModifier {
 // A permission: its title in the strong colour, with the New mark at the right when it has one,
 // and the author's reason under it, dim, with an edge line above, then Bifrost's note in the
 // normal colour, as that line is Bifrost's own. The reason is the module's own text, so it's
-// clipped to its frame and can't paint over the next permission.
+// clipped to its frame and can't paint over the next permission. An optional one ends its first
+// line with the same check box its row in Settings has, which the keyboard reaches too.
 struct PermissionLine: View {
     let row: ApprovalRow
     let style: PanelStyle
+    var set: @MainActor (ModulePermission, Bool) -> Void = { _, _ in }
 
     var body: some View {
+        let set = self.set
         VStack(alignment: .leading, spacing: style.points(2)) {
             HStack(alignment: .top, spacing: style.points(8)) {
                 Text(verbatim: row.title)
                     .foregroundStyle(ThemeTokens.textStrong.color)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if row.optional { TierBadge(text: ApprovalView.optionalMark, style: style) }
                 if row.new { NewMark(style: style) }
+                if let toggle = row.toggle {
+                    Toggle(
+                        isOn: Binding(
+                            get: { toggle.on }, set: { on in set(toggle.permission, on) })
+                    ) {
+                        Text(verbatim: toggle.on ? "On" : "Off")
+                    }
+                    .toggleStyle(BifrostCheckboxStyle(metrics: style.metrics, keyboardFocus: true))
+                    .fixedSize()
+                    .disabled(!toggle.canSwitch)
+                    .accessibilityLabel(row.title)
+                }
             }
             Text(verbatim: row.reason)
                 .foregroundStyle(style.dim)

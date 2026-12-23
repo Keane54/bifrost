@@ -1,0 +1,1255 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts",
+  "protocolReferenceVersion": 1,
+  "capabilities": {
+    "storage": {
+      "title": "storage",
+      "revision": 1,
+      "doc": [
+        "A module's own storage, which only it can reach, so it needs no permission."
+      ],
+      "operations": [
+        "bifrost.storage.get",
+        "bifrost.storage.set"
+      ],
+      "permissions": [],
+      "caps": [
+        {
+          "cap": "Storage",
+          "says": [
+            "1 MiB of encoded values, keys of 1 to 64 characters, a write waits 1 s for each",
+            "64 KiB, up to 16 s"
+          ]
+        }
+      ]
+    },
+    "notes": {
+      "title": "notes",
+      "revision": 3,
+      "doc": [
+        "Notes a module keeps, and the jobs it runs over them. It's a test spec that uses",
+        "every form the checker takes that storage and slack don't."
+      ],
+      "operations": [
+        "bifrost.notes.list",
+        "bifrost.notes.write",
+        "bifrost.notes.tidy"
+      ],
+      "permissions": [
+        "notes-read",
+        "notes-tidy"
+      ],
+      "caps": [
+        {
+          "cap": "Note writes per module",
+          "says": [
+            "A bucket of 10, with one back every 6 s"
+          ]
+        },
+        {
+          "cap": "A notes list",
+          "says": [
+            "1 to 50 notes, and 30 when limit is left out"
+          ]
+        }
+      ]
+    },
+    "slack": {
+      "title": "Slack",
+      "revision": 3,
+      "doc": [
+        "Reads the public Slack channels the user chose for the module, through Bifrost's",
+        "own connection, so a module never holds a token."
+      ],
+      "operations": [
+        "bifrost.slack.channels",
+        "bifrost.slack.history",
+        "bifrost.slack.thread",
+        "bifrost.slack.user"
+      ],
+      "permissions": [
+        "slack-read"
+      ],
+      "caps": []
+    },
+    "board": {
+      "title": "board",
+      "revision": 2,
+      "doc": [
+        "A board of cards a module reads, which sample mode answers straight from the",
+        "file. It's a test spec for a capability whose every sample is the file's value",
+        "as it is."
+      ],
+      "operations": [
+        "bifrost.cards",
+        "bifrost.size"
+      ],
+      "permissions": [
+        "board-read"
+      ],
+      "caps": []
+    }
+  },
+  "operations": {
+    "bifrost.storage.get": {
+      "wire": "storage.get",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "doc": [
+        "The value stored under key, or null when there's none."
+      ],
+      "args": [
+        {
+          "name": "key",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false,
+          "format": "key",
+          "pattern": "[a-z0-9._-]{1,64}"
+        }
+      ],
+      "answer": {
+        "type": "Json"
+      },
+      "refusals": [],
+      "capabilityRefusals": [
+        "storage-full"
+      ],
+      "limits": [
+        "storageKey"
+      ],
+      "sample": {
+        "under": "storage",
+        "type": "{ readonly [key: string]: Json }",
+        "takes": "Json for each key",
+        "example": {
+          "theme": "dark"
+        }
+      }
+    },
+    "bifrost.storage.set": {
+      "wire": "storage.set",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "doc": [
+        "Stores value under key, and a null value removes the key."
+      ],
+      "args": [
+        {
+          "name": "key",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false,
+          "format": "key",
+          "pattern": "[a-z0-9._-]{1,64}"
+        },
+        {
+          "name": "value",
+          "type": "Json",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false
+        }
+      ],
+      "answer": {
+        "type": "void"
+      },
+      "refusals": [],
+      "capabilityRefusals": [
+        "storage-full"
+      ],
+      "limits": [
+        "storageKey"
+      ],
+      "sample": {
+        "under": "storage",
+        "type": "{ readonly [key: string]: Json }",
+        "takes": "Json for each key",
+        "example": {
+          "theme": "dark"
+        }
+      }
+    },
+    "bifrost.notes.list": {
+      "wire": "notes.list",
+      "capability": "notes",
+      "since": 2,
+      "permission": "notes-read",
+      "doc": [
+        "The notes, newest first, up to limit of them, or with after the ones after it."
+      ],
+      "args": [
+        {
+          "name": "limit",
+          "type": "number",
+          "since": 2,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "min": 1,
+          "max": 50,
+          "default": 30
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "since": 3,
+          "later": true,
+          "optional": true,
+          "options": true,
+          "format": "noteId",
+          "pattern": "N[0-9]{6}"
+        }
+      ],
+      "answer": {
+        "type": "Note[]",
+        "most": 200
+      },
+      "refusals": [
+        "not-allowed"
+      ],
+      "capabilityRefusals": [
+        "note-locked"
+      ],
+      "limits": [
+        "noteList",
+        "noteListDefault"
+      ],
+      "sample": {
+        "under": "calls[\"notes.list\"]",
+        "type": "Note[]",
+        "takes": "Note[]",
+        "example": [
+          {
+            "id": "N000001",
+            "state": "draft",
+            "title": "Plans",
+            "body": "Plans",
+            "savedAt": 1765101600000,
+            "pinned": false,
+            "views": 3,
+            "parent": null,
+            "tags": []
+          }
+        ]
+      }
+    },
+    "bifrost.notes.write": {
+      "wire": "notes.write",
+      "capability": "notes",
+      "since": 1,
+      "permission": "notes-read",
+      "doc": [
+        "Writes a note with a title on one line, a body and up to eight cards."
+      ],
+      "args": [
+        {
+          "name": "title",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false,
+          "min": 1,
+          "max": 80,
+          "lines": false
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": false,
+          "min": 0,
+          "max": 300,
+          "lines": true,
+          "default": ""
+        },
+        {
+          "name": "cards",
+          "type": "NoteCard[]",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "most": 8,
+          "default": []
+        },
+        {
+          "name": "parent",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "format": "noteId",
+          "pattern": "N[0-9]{6}"
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "max": 40,
+          "lines": false,
+          "notBlank": false
+        }
+      ],
+      "answer": {
+        "type": "void"
+      },
+      "refusals": [
+        "not-allowed"
+      ],
+      "capabilityRefusals": [
+        "note-locked"
+      ],
+      "limits": [
+        "noteTitle",
+        "noteBody"
+      ],
+      "sample": null
+    },
+    "bifrost.notes.tidy": {
+      "wire": "notes.tidy",
+      "capability": "notes",
+      "since": 1,
+      "permission": "notes-tidy",
+      "doc": [
+        "Tidies the notes in a state, and answers in text or, with json, one JSON value."
+      ],
+      "args": [
+        {
+          "name": "prompt",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": true,
+          "max": 8000,
+          "lines": true,
+          "notBlank": true
+        },
+        {
+          "name": "json",
+          "type": "boolean",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "default": false
+        },
+        {
+          "name": "state",
+          "type": "NoteState",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "values": [
+            "draft",
+            "needs-you",
+            "done"
+          ],
+          "open": false,
+          "default": "draft"
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "max": 40,
+          "lines": false,
+          "notBlank": false
+        }
+      ],
+      "answer": {
+        "type": "TidyAnswer"
+      },
+      "refusals": [
+        "not-allowed"
+      ],
+      "capabilityRefusals": [
+        "note-locked"
+      ],
+      "limits": [
+        "notePrompt"
+      ],
+      "sample": {
+        "under": "calls[\"notes.tidy\"]",
+        "type": "string | null",
+        "takes": "string | null",
+        "example": null
+      }
+    },
+    "bifrost.slack.channels": {
+      "wire": "slack.channels",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "doc": [
+        "The chosen channels Slack still has, in the order the user chose them."
+      ],
+      "args": [],
+      "answer": {
+        "type": "SlackChannel[]"
+      },
+      "refusals": [
+        "not-allowed"
+      ],
+      "capabilityRefusals": [
+        "slack-not-connected"
+      ],
+      "limits": [],
+      "sample": {
+        "under": "calls[\"slack.channels\"]",
+        "type": "SlackChannel[]",
+        "takes": "SlackChannel[]",
+        "example": [
+          {
+            "id": "C0123ABCD",
+            "name": "team-chat"
+          }
+        ]
+      }
+    },
+    "bifrost.slack.history": {
+      "wire": "slack.history",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "doc": [
+        "The channel's newest messages, newest first, up to limit of them, or with cursor",
+        "the ones before that message, and with since none from before then."
+      ],
+      "args": [
+        {
+          "name": "channel",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false,
+          "format": "channel",
+          "pattern": "C[A-Z0-9]{8,12}",
+          "target": "slack-read"
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "min": 1,
+          "max": 50,
+          "default": 30
+        },
+        {
+          "name": "cursor",
+          "type": "string",
+          "since": 2,
+          "later": true,
+          "optional": true,
+          "options": true,
+          "format": "ts",
+          "pattern": "[0-9]{10}\\.[0-9]{6}"
+        },
+        {
+          "name": "since",
+          "type": "number",
+          "since": 3,
+          "later": true,
+          "optional": true,
+          "options": true,
+          "unit": "milliseconds since 1970"
+        }
+      ],
+      "answer": {
+        "type": "SlackPage"
+      },
+      "refusals": [
+        "not-allowed",
+        "channel-not-chosen"
+      ],
+      "capabilityRefusals": [
+        "slack-not-connected"
+      ],
+      "limits": [
+        "slackHistory",
+        "slackHistoryDefault"
+      ],
+      "sample": {
+        "under": "calls[\"slack.history\"]",
+        "type": "{ readonly [key: string]: SlackMessage[] }",
+        "takes": "SlackMessage[] for each channel",
+        "example": {
+          "C0123ABCD": [
+            {
+              "ts": "1765101600.000100",
+              "user": "U0123ABCD",
+              "text": "Hello",
+              "threadTs": null,
+              "replies": 0,
+              "edited": false,
+              "reactions": 0
+            }
+          ]
+        }
+      }
+    },
+    "bifrost.slack.thread": {
+      "wire": "slack.thread",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "doc": [
+        "A thread by its parent's ts: the parent, then its replies oldest first. A parent",
+        "Bifrost hasn't seen in the channel's history is bad-input."
+      ],
+      "args": [
+        {
+          "name": "channel",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false,
+          "format": "channel",
+          "pattern": "C[A-Z0-9]{8,12}",
+          "target": "slack-read"
+        },
+        {
+          "name": "ts",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false,
+          "format": "ts",
+          "pattern": "[0-9]{10}\\.[0-9]{6}"
+        }
+      ],
+      "answer": {
+        "type": "SlackPage"
+      },
+      "refusals": [
+        "not-allowed",
+        "channel-not-chosen"
+      ],
+      "capabilityRefusals": [
+        "slack-not-connected"
+      ],
+      "limits": [],
+      "sample": {
+        "under": "calls[\"slack.thread\"]",
+        "type": "{ readonly [key: string]: SlackMessage[] }",
+        "takes": "SlackMessage[] for each channel/ts",
+        "example": {
+          "C0123ABCD/1765101600.000100": [
+            {
+              "ts": "1765101600.000100",
+              "user": "U0123ABCD",
+              "text": "Hello",
+              "threadTs": null,
+              "replies": 0,
+              "edited": false,
+              "reactions": 0
+            }
+          ]
+        }
+      }
+    },
+    "bifrost.slack.user": {
+      "wire": "slack.user",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "doc": [
+        "The name of someone who wrote or was mentioned in a chosen channel, or null."
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "optional": false,
+          "options": false,
+          "format": "user",
+          "pattern": "[UW][A-Z0-9]{8,12}"
+        }
+      ],
+      "answer": {
+        "type": "SlackUser | null"
+      },
+      "refusals": [
+        "not-allowed"
+      ],
+      "capabilityRefusals": [
+        "slack-not-connected"
+      ],
+      "limits": [],
+      "sample": {
+        "under": "calls[\"slack.user\"]",
+        "type": "{ readonly [key: string]: string }",
+        "takes": "string for each user",
+        "example": {
+          "U0123ABCD": "user-a"
+        }
+      }
+    },
+    "bifrost.cards": {
+      "wire": "board.cards",
+      "capability": "board",
+      "since": 1,
+      "permission": "board-read",
+      "doc": [
+        "The cards on the board, top first, up to limit of them, which a module can pass",
+        "any filter to."
+      ],
+      "args": [
+        {
+          "name": "filter",
+          "type": "Json",
+          "since": 1,
+          "later": false,
+          "optional": true,
+          "options": true,
+          "default": null
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "since": 2,
+          "later": true,
+          "optional": true,
+          "options": true,
+          "min": 1,
+          "max": 50
+        }
+      ],
+      "answer": {
+        "type": "BoardCard[]"
+      },
+      "refusals": [
+        "not-allowed"
+      ],
+      "capabilityRefusals": [],
+      "limits": [],
+      "sample": {
+        "under": "calls[\"board.cards\"]",
+        "type": "BoardCard[]",
+        "takes": "BoardCard[]",
+        "example": [
+          {
+            "title": "Plans",
+            "movedAt": null
+          }
+        ]
+      }
+    },
+    "bifrost.size": {
+      "wire": "board.size",
+      "capability": "board",
+      "since": 1,
+      "permission": "board-read",
+      "doc": [
+        "How many cards the board holds, or null before Bifrost has read it."
+      ],
+      "args": [],
+      "answer": {
+        "type": "number | null",
+        "min": 0,
+        "max": 500
+      },
+      "refusals": [
+        "not-allowed"
+      ],
+      "capabilityRefusals": [],
+      "limits": [],
+      "sample": {
+        "under": "calls[\"board.size\"]",
+        "type": "number | null",
+        "takes": "number | null",
+        "example": 1
+      }
+    }
+  },
+  "anyCallRefusals": [
+    "too-many-calls",
+    "call-too-large",
+    "bad-call",
+    "bad-answer",
+    "module-off",
+    "unknown-call",
+    "bad-input",
+    "too-fast",
+    "call-failed",
+    "not-available-yet",
+    "no-sample-data"
+  ],
+  "permissions": {
+    "notes-read": {
+      "capability": "notes",
+      "since": 1,
+      "tier": "standard",
+      "title": [
+        "Read your notes"
+      ],
+      "target": null,
+      "operations": [
+        "bifrost.notes.list",
+        "bifrost.notes.write"
+      ]
+    },
+    "notes-tidy": {
+      "capability": "notes",
+      "since": 1,
+      "tier": "standard",
+      "title": [
+        "Tidy your notes without asking"
+      ],
+      "target": null,
+      "operations": [
+        "bifrost.notes.tidy"
+      ]
+    },
+    "slack-read": {
+      "capability": "slack",
+      "since": 1,
+      "tier": "permissive",
+      "title": [
+        "Read messages in the public Slack channels you choose"
+      ],
+      "target": {
+        "kind": "channels",
+        "most": 20,
+        "chosenBy": "picker"
+      },
+      "operations": [
+        "bifrost.slack.channels",
+        "bifrost.slack.history",
+        "bifrost.slack.thread",
+        "bifrost.slack.user"
+      ]
+    },
+    "board-read": {
+      "capability": "board",
+      "since": 1,
+      "tier": "standard",
+      "title": [
+        "See your board"
+      ],
+      "target": null,
+      "operations": [
+        "bifrost.cards",
+        "bifrost.size"
+      ]
+    }
+  },
+  "refusals": {
+    "too-many-calls": {
+      "from": "host",
+      "since": 1
+    },
+    "call-too-large": {
+      "from": "host",
+      "since": 1
+    },
+    "bad-call": {
+      "from": "host",
+      "since": 1
+    },
+    "bad-answer": {
+      "from": "host",
+      "since": 1
+    },
+    "module-off": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "This module has been turned off or removed."
+      ]
+    },
+    "not-allowed": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "This module doesn't have the permission this call needs."
+      ]
+    },
+    "unknown-call": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "Bifrost doesn't know this call."
+      ]
+    },
+    "bad-input": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "This call's args aren't in the shape it needs."
+      ]
+    },
+    "too-fast": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "This module is making calls too quickly, so wait a moment and try again."
+      ]
+    },
+    "call-failed": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "Bifrost couldn't finish this call, so try again later."
+      ]
+    },
+    "not-available-yet": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "This call isn't available in this version of Bifrost."
+      ]
+    },
+    "no-sample-data": {
+      "from": "core",
+      "since": 1,
+      "message": [
+        "sample-data.json has no answer for this call."
+      ]
+    },
+    "storage-full": {
+      "from": "storage",
+      "since": 1,
+      "message": [
+        "This module's storage can't go over 1 MB."
+      ]
+    },
+    "note-locked": {
+      "from": "notes",
+      "since": 2,
+      "message": [
+        "This note is locked, so it can't change."
+      ]
+    },
+    "slack-not-connected": {
+      "from": "slack",
+      "since": 1,
+      "message": [
+        "Slack isn't connected, so ask the user to connect it in Settings > Modules."
+      ]
+    },
+    "channel-not-chosen": {
+      "from": "slack",
+      "since": 1,
+      "message": [
+        "The user hasn't chosen this channel for this module."
+      ]
+    }
+  },
+  "limits": {
+    "storageBytes": {
+      "capability": "storage",
+      "since": 1,
+      "value": 1048576,
+      "says": "1 MiB",
+      "doc": []
+    },
+    "storageKey": {
+      "capability": "storage",
+      "since": 1,
+      "value": 64,
+      "says": "1 to 64",
+      "doc": []
+    },
+    "noteTitle": {
+      "capability": "notes",
+      "since": 1,
+      "value": 80,
+      "says": "80",
+      "doc": []
+    },
+    "noteBody": {
+      "capability": "notes",
+      "since": 1,
+      "value": 300,
+      "says": "300",
+      "doc": []
+    },
+    "notePrompt": {
+      "capability": "notes",
+      "since": 1,
+      "value": 8000,
+      "says": "8,000",
+      "doc": []
+    },
+    "noteLabel": {
+      "capability": "notes",
+      "since": 1,
+      "value": 40,
+      "says": "40",
+      "doc": [
+        "A card's label, in UTF-16 units."
+      ]
+    },
+    "noteList": {
+      "capability": "notes",
+      "since": 2,
+      "value": 50,
+      "says": "1 to 50",
+      "doc": []
+    },
+    "noteListDefault": {
+      "capability": "notes",
+      "since": 2,
+      "value": 30,
+      "says": "30",
+      "doc": []
+    },
+    "slackHistory": {
+      "capability": "slack",
+      "since": 1,
+      "value": 50,
+      "says": "1 to 50",
+      "doc": []
+    },
+    "slackHistoryDefault": {
+      "capability": "slack",
+      "since": 1,
+      "value": 30,
+      "says": "30",
+      "doc": []
+    }
+  },
+  "types": {
+    "Note": {
+      "capability": "notes",
+      "doc": [
+        "One note, with its body cut at 4,000 units."
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "format": "noteId",
+          "pattern": "N[0-9]{6}"
+        },
+        {
+          "name": "state",
+          "type": "NoteState",
+          "since": 1,
+          "later": false,
+          "values": [
+            "draft",
+            "needs-you",
+            "done"
+          ],
+          "open": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "max": 80,
+          "lines": false
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "max": 4000,
+          "lines": true
+        },
+        {
+          "name": "savedAt",
+          "type": "number",
+          "since": 1,
+          "later": false,
+          "unit": "milliseconds since 1970"
+        },
+        {
+          "name": "pinned",
+          "type": "boolean",
+          "since": 1,
+          "later": false
+        },
+        {
+          "name": "views",
+          "type": "number",
+          "since": 1,
+          "later": false,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "name": "parent",
+          "type": "string | null",
+          "since": 1,
+          "later": false,
+          "format": "noteId",
+          "pattern": "N[0-9]{6}"
+        },
+        {
+          "name": "tags",
+          "type": "Json",
+          "since": 2,
+          "later": true
+        }
+      ]
+    },
+    "NoteCard": {
+      "capability": "notes",
+      "doc": [
+        "Part of what bifrost.notes.write takes."
+      ],
+      "fields": [
+        {
+          "name": "label",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "min": 1,
+          "max": 40,
+          "lines": false
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "since": 1,
+          "later": false
+        }
+      ]
+    },
+    "NoteText": {
+      "capability": "notes",
+      "doc": [
+        "What bifrost.notes.tidy answers."
+      ],
+      "fields": [
+        {
+          "name": "text",
+          "type": "string",
+          "since": 1,
+          "later": false
+        }
+      ]
+    },
+    "NoteJSON": {
+      "capability": "notes",
+      "doc": [
+        "What bifrost.notes.tidy answers."
+      ],
+      "fields": [
+        {
+          "name": "json",
+          "type": "Json",
+          "since": 1,
+          "later": false
+        }
+      ]
+    },
+    "NoteState": {
+      "capability": "notes",
+      "doc": [
+        "What Note.state and bifrost.notes.tidy's state can be."
+      ],
+      "values": [
+        "draft",
+        "needs-you",
+        "done"
+      ],
+      "open": false
+    },
+    "TidyAnswer": {
+      "capability": "notes",
+      "doc": [
+        "What bifrost.notes.tidy answers, told apart by its keys."
+      ],
+      "oneOf": [
+        "NoteText",
+        "NoteJSON"
+      ]
+    },
+    "SlackChannel": {
+      "capability": "slack",
+      "doc": [
+        "A public channel the user chose, by its id and its name without the #."
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "format": "channel",
+          "pattern": "C[A-Z0-9]{8,12}"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "max": 80,
+          "lines": false
+        }
+      ]
+    },
+    "SlackMessage": {
+      "capability": "slack",
+      "doc": [
+        "One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is",
+        "null for a message with no user, and threadTs is null outside a thread."
+      ],
+      "fields": [
+        {
+          "name": "ts",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "format": "ts",
+          "pattern": "[0-9]{10}\\.[0-9]{6}"
+        },
+        {
+          "name": "user",
+          "type": "string | null",
+          "since": 1,
+          "later": false,
+          "format": "user",
+          "pattern": "[UW][A-Z0-9]{8,12}"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "max": 4000,
+          "lines": true
+        },
+        {
+          "name": "threadTs",
+          "type": "string | null",
+          "since": 1,
+          "later": false,
+          "format": "ts",
+          "pattern": "[0-9]{10}\\.[0-9]{6}"
+        },
+        {
+          "name": "replies",
+          "type": "number",
+          "since": 1,
+          "later": false,
+          "min": 0,
+          "max": 1000000
+        },
+        {
+          "name": "edited",
+          "type": "boolean",
+          "since": 1,
+          "later": false
+        },
+        {
+          "name": "reactions",
+          "type": "number",
+          "since": 2,
+          "later": true,
+          "min": 0,
+          "max": 1000
+        }
+      ]
+    },
+    "SlackPage": {
+      "capability": "slack",
+      "doc": [
+        "The messages, fetchedAt for when Bifrost last read them from Slack (null before",
+        "the first read and in sample mode), and pending while a read waits or runs."
+      ],
+      "fields": [
+        {
+          "name": "messages",
+          "type": "SlackMessage[]",
+          "since": 1,
+          "later": false
+        },
+        {
+          "name": "fetchedAt",
+          "type": "number | null",
+          "since": 1,
+          "later": false,
+          "unit": "milliseconds since 1970"
+        },
+        {
+          "name": "pending",
+          "type": "boolean",
+          "since": 1,
+          "later": false
+        }
+      ]
+    },
+    "SlackUser": {
+      "capability": "slack",
+      "doc": [
+        "What bifrost.slack.user answers."
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "format": "user",
+          "pattern": "[UW][A-Z0-9]{8,12}"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "since": 1,
+          "later": false
+        }
+      ]
+    },
+    "BoardCard": {
+      "capability": "board",
+      "doc": [
+        "One card, with when it last moved, or null when it never has."
+      ],
+      "fields": [
+        {
+          "name": "title",
+          "type": "string",
+          "since": 1,
+          "later": false,
+          "max": 80,
+          "lines": false
+        },
+        {
+          "name": "movedAt",
+          "type": "number | null",
+          "since": 1,
+          "later": false,
+          "unit": "milliseconds since 1970"
+        }
+      ]
+    }
+  },
+  "signals": {}
+}

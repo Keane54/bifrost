@@ -18,11 +18,14 @@ permissions:
 jobs:
   checks:
     name: Checks, tests and builds (macOS)
-    runs-on: macos-26
+    runs-on: xcode-27
+    # About twice what a run takes, so it only stops one that hangs, and well before GitHub's own
+    # limit of 6 hours.
+    timeout-minutes: 75
     env:
       # The pinned Xcode. The Release workflow pins the same version. docs/release.md tells how to
       # change it.
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
     steps:
       - name: Checkout code
@@ -113,19 +116,74 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # The live-mod and modules steps of check.sh run TypeScript in Node, which needs 24 or later
-      # to strip the types. The modules steps install from the registry on each run, with no
-      # cache.
+      # The live-mod and modules steps of check.sh run TypeScript in Node, which strips the types,
+      # on the newest patch of the major in .node-version, as every workflow does. The modules
+      # steps install from the registry on each run, with no cache.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
+      # check.sh's capabilities step checks the specs against wire.lock.json as the base has it, so
+      # a lock rewritten in the same change can't vouch for itself. The base is the PR's base
+      # commit, or the commit before the push, or main when a push has none. The checkout holds
+      # only this commit, so this fetches the base too and hands check.sh its SHA. It also fetches
+      # the tag of each row in modules/protocol/releases.json, shallowly, so the same check holds
+      # each row to its tag's lock before it can reach main, and the tag of each release after the
+      # first row, or the newest release's while there's no row. Those show the check a release
+      # whose record hasn't landed yet, which only the remote knows about, so nothing it shipped
+      # can be taken away before it does.
+      - name: Fetch the base of the wire lock check
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=${PR_BASE:-$BEFORE}
+          # A push that starts a branch has a before of all zeros.
+          case "$base" in
+            *[!0]*) ;;
+            *) base=main ;;
+          esac
+          git fetch --no-tags --depth=1 origin "$base"
+          commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+          echo "BIFROST_PROTOCOL_BASE=$commit" >> "$GITHUB_ENV"
+          # The table is read where the protocol folder keeps it, so a change that moves the folder
+          # has to move this path too, rather than quietly fetch no tag at all.
+          [ -f modules/protocol/releases.json ] || {
+            echo "::error::There's no modules/protocol/releases.json, so this step can't fetch" \
+              "the tags of its rows. If the protocol folder moved, move this path with it."
+            exit 1
+          }
+          # A table that doesn't read, or a version that isn't one, is left for check.sh to refuse.
+          tags=$(git ls-remote --tags --refs origin 'v*')
+          versions=$(TAGS="$tags" node -p '
+            const release = /^\d+\.\d+\.\d+$/
+            const order = (a, b) => a.localeCompare(b, "en", { numeric: true })
+            const only = list => list.filter(each => release.test(each)).sort(order)
+            let rows = []
+            try {
+              const table = process.getBuiltinModule("node:fs").readFileSync(
+                "modules/protocol/releases.json", "utf8")
+              rows = only(JSON.parse(table).releases.map(row => row.bifrost))
+            } catch {}
+            const out = only(process.env.TAGS.split("\n").map(line => line.split("refs/tags/v")[1]))
+            const since = rows.length === 0 ? out.slice(-1) : out.filter(v => order(v, rows[0]) > 0)
+            const all = new Set([...rows, ...since])
+            Array.from(all).join(" ")')
+          for version in $versions; do
+            git fetch --no-tags --depth=1 origin "refs/tags/v$version:refs/tags/v$version" || {
+              echo "::error::releases.json has a row for $version, but there's no tag" \
+                "v$version to check it against."
+              exit 1
+            }
+          done
+
       # The steps of check.sh: the self-tests of the checkers, the rules, the test of the Live
-      # details mod, the module workspace's install and tests, the package tests in the test
-      # sandbox, the module host of Bifrost Dev, the Debug and the Release builds, the release
-      # self-test and the smoke test.
+      # details mod, the module workspace's install, lint and tests, the package tests in the test
+      # sandbox, the module host of Bifrost Dev, the old modules and the other real-host suites in
+      # the real host, the Debug and the Release builds, the release self-test and the smoke test.
       # The Release build has no BIFROST_CUTOVER, so the smoke script refuses to start it.
       # --keep-going runs each step and lists each failure, so one run shows all of them.
       # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build
@@ -169,7 +227,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           cache: "pnpm"
 
       - name: Install dependencies

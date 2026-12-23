@@ -8,11 +8,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { scaffold } from './scaffold.ts'
+import { scaffold, starters } from './scaffold.ts'
 import { isTooOld } from './versions.ts'
 
 const usage =
-  'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]'
+  `Usage: pnpm create @bifrost-modules/module <folder> [--starter ${starters.join('|')}] ` +
+  '[--id <id>] [--name <name>]'
 
 // Every copy in the repo is 0.0.0, and the Release workflow writes the real version in before it
 // packs one, so 0.0.0 means this copy has no framework release to pin.
@@ -24,23 +25,31 @@ function ownVersion(): string {
   return version
 }
 
-async function main(args: string[]): Promise<number> {
-  if (isTooOld(process.versions.node)) {
-    console.error(`create-module needs Node 24.2 or later, and this is ${process.versions.node}.`)
-    return 1
-  }
-  let parsed
+// The arguments as parseArgs reads them, or null for ones it can't read, such as an unknown flag.
+function parse(args: string[]) {
   try {
-    parsed = parseArgs({
+    return parseArgs({
       args,
       allowPositionals: true,
       options: {
         id: { type: 'string' },
         name: { type: 'string' },
+        starter: { type: 'string' },
         framework: { type: 'string' },
       },
     })
   } catch {
+    return null
+  }
+}
+
+async function main(args: string[]): Promise<number> {
+  if (isTooOld(process.versions.node)) {
+    console.error(`create-module needs Node 26.13 or later, and this is ${process.versions.node}.`)
+    return 1
+  }
+  const parsed = parse(args)
+  if (parsed === null) {
     console.error(usage)
     return 2
   }
@@ -58,8 +67,8 @@ async function main(args: string[]): Promise<number> {
     )
     return 1
   }
-  const { id, name } = parsed.values
-  const made = await scaffold({ folder, framework, id, name })
+  const { id, name, starter } = parsed.values
+  const made = await scaffold({ folder, framework, id, name, starter })
   console.log(
     `Made ${made.name} in ${folder}. Next, cd into it and run pnpm install, pnpm test and pnpm ` +
       'build, then load its dist folder in Bifrost Dev with Developer mode on.',

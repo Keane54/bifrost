@@ -47,11 +47,10 @@ import Heimdall
 // panel then run their actions through it. Until then, their actions do nothing, and the Selected
 // Item panel is empty. Show Info has the app actions of the runner (AppActions, with the installed
 // apps), so its Copy session ID and its open of the PR use the same opens and the same clipboard.
-// The runner reads the settings of the store at each read, so the labels and the states follow
-// each change of the settings. The installed apps come from InstalledAppList, which follows the
-// Terminal app setting from the open of the settings store. At the start of the runner, the files
-// that an earlier run left in the run folder of Open in terminal go
-// (TerminalLauncher.removeOldFiles).
+// The runner reads the settings of the store at each read, so the states follow each change of the
+// settings. The installed apps come from InstalledAppList, which follows the Terminal app setting
+// from the open of the settings store. At the start of the runner, the files that an earlier run
+// left in the run folder of Open in terminal go (TerminalLauncher.removeOldFiles).
 //
 // The Settings panel: the shell makes its part with the window. When the settings store of the
 // services opens (step 1 of their start), the shell makes the model of the panel with the live
@@ -65,10 +64,10 @@ import Heimdall
 // the Settings button from it at its init. When the services found claude, the model gets the
 // two controls and the version check of Claude Code for the minimum of Bifrost
 // (AppServices.liveSources). With no claude, it gets no controls and the bundled skills folder,
-// so Settings > Skills still lists the skills. The
-// notice about the version of Claude Code at the top of Settings > General follows the version
-// of the model. The window that becomes the key window lets a warning read again
-// (LiveModel.windowFocused), and the quit stops the model.
+// so Settings > Skills still lists the skills, and Try again looks for claude
+// (AppServices.findClaudeAgain). The notice about the version of Claude Code at the top of
+// Settings > General follows the version of the model. The window that becomes the key window
+// lets a warning read again (LiveModel.windowFocused), and the quit stops the model.
 //
 // The rows: the shell observes the session list of the services (AppServices.sessions). At each
 // change of the rows or of loaded, it syncs the chats. Each part of the shell reads the rows from
@@ -101,7 +100,7 @@ import Heimdall
 // Event log reads its model, the names of the rows and the Live details notice of the live model
 // (its hint shows while the notice is not on), the Usage HUD the session usage and the account
 // poller, Show Info the PR lookup after the start made it, and the Watchlist the registry for a
-// move and the label set of the settings.
+// move.
 //
 // The window delegate gives the key state of the window: the background moves only in the key
 // window, and a drag of a frame turns the cursor rects on again when the window stops being the key
@@ -117,6 +116,8 @@ import Heimdall
 // whatever Developer mode is, and a module loaded from a folder only while Developer mode is on,
 // which apply(_:) hands it on each change of the settings, and which it hears is off if the
 // services stop before the settings open.
+// The files of all of them are locked before the shell is made (Start.holdingModules), and a copy
+// of Bifrost that doesn't get the lock starts as a build with no host does.
 // A build with the host also gets Heimdall's core, which answers the modules' calls through
 // the shell's links (ShellHeimdall.swift), Heimdall's own panel, where the user allows what a
 // module asks for and starts the sessions it suggests, the installed modules with their installer
@@ -171,7 +172,7 @@ public struct UpdaterHooks {
 @MainActor
 public final class Shell {
     // The values of the start that the shell uses.
-    public struct Start {
+    public struct Start: Sendable {
         let title: String
         let testHome: Bool
         let headless: Bool
@@ -180,12 +181,13 @@ public final class Shell {
         // (SetupDialog.opensAtStart).
         let environment: [String: String]
         // The module host that runs the modules, or nil in a build with none it can run
-        // (ModuleHostPath).
-        let moduleHost: String?
-        // Why there's no host, which Settings > Modules shows in place of the section: a Bifrost
-        // Dev build whose host hasn't been built, or a Release app missing its bundled one. Nil
-        // keeps the section's later text.
-        let moduleHostProblem: HostProblem?
+        // (ModuleHostPath) and in a copy that didn't get the modules' lock.
+        private(set) var moduleHost: String?
+        // Why there's no host, which Settings > Modules shows in place of the section. Nil keeps
+        // the section's later text.
+        private(set) var moduleHostProblem: HostProblem?
+        // The lock on the modules' files, which the shell keeps for as long as it lives.
+        private(set) var modulesLock: FileLock?
         // The per-user temporary folder, which holds the module job folders, so they're outside
         // any git work tree and their path has no user name in it.
         let temporaryFolder: URL
@@ -208,6 +210,26 @@ public final class Shell {
             self.moduleHostProblem = moduleHostProblem
             self.temporaryFolder = temporaryFolder
             self.identity = identity
+        }
+
+        // This start with the lock on the modules' files in the services' support folder, or with
+        // no host and the reason when it can't have it, so the shell opens none of them. A build
+        // with no host takes no lock, as it never makes the Modules folder. A lock another copy
+        // holds is waited for, for 4 s at most (ModulesLock). That's before the window shows, as
+        // the shell makes the hub, the core and every panel's body from this start, and a shell
+        // that began without them would have to open the files and swap all of those as it runs.
+        @MainActor
+        public func holdingModules(for services: AppServices) async -> Start {
+            guard moduleHost != nil else { return self }
+            var start = self
+            do throws(FileLock.Failure) {
+                start.modulesLock = try await ModulesLock.take(
+                    in: services.supportFolder, clock: services.clock)
+            } catch {
+                start.moduleHost = nil
+                start.moduleHostProblem = HostProblem(error)
+            }
+            return start
         }
     }
 
@@ -262,6 +284,10 @@ public final class Shell {
     // Slack's account, only in a build with the module host (ShellHeimdall.swift).
     let slackAccount: SlackAccount?
     private let moduleHostProblem: HostProblem?
+    // Held from before the shell opens the modules' files, and never let go by the app, whose shell
+    // lives until the process ends, so it outlives the last save of a quit. Nothing reads it, but
+    // the lock goes with the last reference to it, so this has to stay.
+    private let modulesLock: FileLock?
     // The body of the Settings panel. It gets its model when the settings store opens.
     let settingsPanels = SettingsPanels()
     // The dialogs of the window, in their layer over the canvas, or over the Fixed layout's
@@ -421,7 +447,6 @@ public final class Shell {
             look: look, clock: services.clock, now: services.now, zone: .autoupdatingCurrent)
         watchlist = WatchlistPanels(
             model: overviews, registry: { [weak services] in services?.registry },
-            labels: { [weak services] in services?.settings?.settings.labels ?? .plain },
             look: look, filter: { keyFilter })
         // The row menu of the Reviews panel is the Bifrost menu of the canvas, which the shared
         // Overview model holds.
@@ -445,9 +470,13 @@ public final class Shell {
                 clipboard: clipboard, look: look),
             clock: services.clock, now: services.now)
         self.dailyUpdate = dailyUpdate
+        // The panel lists the module hub's processes, and the hub comes after these parts.
+        weak var moduleHub: ModuleHub?
         let performance = PerformanceParts(
             plan: services.performancePlan,
-            environment: PerformanceEnvironment(services, layout: layout, uiState: uiStore),
+            environment: PerformanceEnvironment(
+                services, layout: layout, uiState: uiStore,
+                modules: { moduleHub?.moduleProcesses() ?? [] }),
             style: { PanelStyle(metrics: metrics(), transparency: look.panelTransparency) },
             clock: services.clock)
         self.performance = performance
@@ -470,15 +499,19 @@ public final class Shell {
             slack: slackAccount)
         self.heimdallLinks = heimdallLinks
         moduleHostProblem = start.moduleHostProblem
+        modulesLock = start.modulesLock
         let slackParts = Self.slackParts(
             slackAccount, parts: moduleParts.slack, services: services,
             log: { moduleLog.yield($0) })
+        // Health hears of anything the modules' stores couldn't save.
+        let storeLog = HealthStoreLog(health: services.health)
         let core = start.moduleHost.map { _ in
             HeimdallCore(
                 supportFolder: services.supportFolder,
                 jobsRoot: Self.jobsRoot(
                     support: services.supportFolder, temporary: start.temporaryFolder),
                 links: heimdallLinks, slack: slackParts, clock: services.clock,
+                storeLog: storeLog,
                 log: { moduleLog.yield($0) })
         }
         // The installed modules, with their installer and its code host, and the watcher of the
@@ -489,13 +522,16 @@ public final class Shell {
                 installer: ModuleInstaller(
                     host: moduleParts.codeHost(services), limits: .standard,
                     moduleLimits: .standard),
-                core: core, limits: .standard, clock: services.clock,
+                core: core, limits: .standard, clock: services.clock, storeLog: storeLog,
                 log: { moduleLog.yield($0) })
         }
         self.installed = installed
         let modules = ModuleHub(
             config: ModuleHubConfig(
-                hostPath: start.moduleHost, storeFolder: services.supportFolder),
+                hostPath: start.moduleHost, hostProblem: start.moduleHostProblem?.text,
+                storeFolder: services.supportFolder,
+                health: { [health = services.health] in health.record($0) },
+                storeLog: storeLog),
             developerMode: { [weak services] in
                 services?.settings?.settings.developerMode ?? false
             },
@@ -504,6 +540,7 @@ public final class Shell {
             ticker: DisplayLinkTicker(window: { shellWindow }), log: { moduleLog.yield($0) },
             core: core, installed: installed, watcher: core.map { _ in moduleParts.watcher() })
         self.modules = modules
+        moduleHub = modules
         let style = { @MainActor in
             PanelStyle(metrics: metrics(), transparency: look.panelTransparency)
         }
@@ -523,8 +560,8 @@ public final class Shell {
                 }, home: home,
                 channels: ChannelPickerLinks(
                     connected: { [weak core] in core?.isSlackConnected ?? false },
-                    channels: { [weak core] in
-                        await core?.publicChannels() ?? .failure(.notConnected)
+                    channels: { [weak core] module in
+                        await core?.channelChoices(for: module) ?? .failure(.notConnected)
                     },
                     openSettings: {
                         if let model = settingsPanels.model {
@@ -694,9 +731,13 @@ public final class Shell {
             }
         }
         // The controls when the services found claude, or none when they found no claude. Only
-        // the first of the two counts.
+        // the first of the two counts: with none, Try again looks for claude and gives the model
+        // the controls itself.
         let found = Observations {
             (services.liveSources, services.sessions.status == .claudeNotFound)
+        }
+        let lookAgain: @MainActor () async -> LiveModel.Sources? = { [weak services] in
+            await services?.findClaudeAgain()
         }
         liveAttach = Task { [live] in
             for await (sources, noClaude) in found {
@@ -705,7 +746,8 @@ public final class Shell {
                     return
                 }
                 if noClaude {
-                    live.attach(nil, skillsFolder: services.skillsSource)
+                    live.attach(
+                        nil, skillsFolder: services.skillsSource, lookAgain: lookAgain)
                     return
                 }
             }
@@ -880,8 +922,8 @@ public final class Shell {
             actions: actions, input: input, registry: registry, apps: appActions,
             terminals: terminals, layout: layout, selection: selection, chats: chats,
             dialogs: dialogs, uiState: uiStore,
-            // The store is observable, so a reader of the labels or of an action state follows
-            // each change of the settings.
+            // The store is observable, so a reader of an action state follows each change of the
+            // settings.
             settings: { [weak services] in
                 services?.settings?.settings ?? BifrostSettings.Settings()
             },
@@ -1211,7 +1253,10 @@ public final class Shell {
             for await notice in notices { model?.versionNotice = notice }
         }
         let dialogs = dialogs
-        setup = SetupDialog(settings: model, atStart: setupAtStart) { dialogs.setup($0) }
+        setup = SetupDialog(
+            settings: model, atStart: setupAtStart,
+            seen: SetupSeen(folder: services.supportFolder)
+        ) { dialogs.setup($0) }
         releaseNotes.startWhatsNew(version: Self.appVersion, settings: store, dialogs: dialogs)
         dailyUpdate.start(settings: store, environment: DailyEnvironment(services)) {
             [weak self] in
@@ -1257,6 +1302,7 @@ public final class Shell {
                 GeneralApps.find(home: home, terminal: $0, exists: ProjectApps.fileExists)
             },
             loginItemProblem: { [weak services] in services?.loginItemProblem },
+            accountUsageProblem: { [weak services] in services?.poller?.problem },
             openLoginItems: { SystemLoginItem.openSystemSettings() },
             onPanelOpen: { [weak services] in services?.readLoginItemAgain() },
             appVersion: Self.appVersion,
@@ -1284,7 +1330,8 @@ public final class Shell {
     // The links of Settings > Modules to the module hub, the installed modules and Heimdall's
     // core. The rows read the hub's observed list and problems, the installed modules' observed
     // record and update states and the core's observed records, so the section follows each
-    // load, install, check, update, going back and removal and each grant, model, cap and job.
+    // load, install, check, update, going back and removal and each grant, model, cap and job,
+    // the cap for all modules and the day's count of every module's jobs among them.
     // Each folder loses any character that could change how the row reads, then shows the home
     // as "~". A switch turned off takes the permission away at once, and one turned on asks in
     // Heimdall's panel first, so it only shows On once the user has allowed it there. Choose
@@ -1300,16 +1347,17 @@ public final class Shell {
         return ModulesLinks(
             available: { modules.isAvailable }, hostProblem: { hostProblem },
             rows: {
-                modules.modules.filter(\.isDev).map { module in
+                let rows = modules.modules.filter(\.isDev).map { module in
                     let id = module.id
                     return DevModuleRow(
                         id: id, name: module.manifest.name,
                         folder: ModulesRows.shortFolder(
                             withoutHiddenCharacters(module.folder), home: home),
-                        problem: modules.problem(of: id)?.text, tier: module.manifest.tier.badge,
+                        problem: modules.problemText(of: id), tier: module.manifest.tier.badge,
                         permissions: Self.permissionRows(module, core: core),
                         jobs: Self.jobsRow(module, core: core), sampleData: module.sampleData)
                 }
+                return rows + modules.heldDevModules.map { Self.heldDevRow($0, home: home) }
             },
             load: { [weak self] in
                 let folder = await self?.pickModuleFolder(
@@ -1326,6 +1374,10 @@ public final class Shell {
             },
             setModel: { core?.setModel($1, module: $0) },
             setDailyCap: { core?.setDailyCap($1, module: $0) },
+            setDailyCapInAll: { core?.setDailyCapInAll($0) },
+            jobsInAll: { core?.jobsInAll() ?? (used: 0, cap: CallLimits.standard.dailyCapInAll) },
+            capInAllUnsaved: { core?.capInAllUnsaved() ?? false },
+            canSave: { core?.canSave ?? true },
             installed: { Self.installedRows(installed, hub: modules, home: home) },
             installFromFolder: { [weak self] in
                 guard let installed else { return .cancelled }

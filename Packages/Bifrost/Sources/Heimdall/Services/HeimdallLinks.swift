@@ -3,7 +3,8 @@ import Foundation
 
 // What Heimdall's core needs from the rest of the app. The shell fills it in, and `none` is a
 // Bifrost with nothing behind it, for tests and previews: no notifications, no data, no sessions,
-// no CLI and no browser, so a job fails, a Discuss start is refused and nothing opens.
+// no CLI and no browser, so a job fails, a Discuss start is refused and nothing opens. No closure
+// has a default, so a new one doesn't compile until the shell has filled it in.
 package struct HeimdallLinks: Sendable {
     // Whether Settings has Notifications on, and a notification from a module, given the module's
     // id and a title that already starts with the module's name.
@@ -43,7 +44,7 @@ package struct HeimdallLinks: Sendable {
         secrets: @escaping @Sendable () -> [String],
         openHeimdall: @escaping @MainActor @Sendable () -> Void,
         closeHeimdall: @escaping @MainActor @Sendable () -> Void,
-        openInBrowser: @escaping @MainActor @Sendable (URL) async -> Bool = { _ in false }
+        openInBrowser: @escaping @MainActor @Sendable (URL) async -> Bool
     ) {
         self.notificationsOn = notificationsOn
         self.notify = notify
@@ -61,5 +62,6 @@ package struct HeimdallLinks: Sendable {
     package static let none = HeimdallLinks(
         notificationsOn: { false }, notify: { _, _, _ in }, sessions: { [] }, usage: { nil },
         serviceStatus: { [] }, startSession: { _, _ in .failure(.claudeNotFound) },
-        claude: { nil }, secrets: { [] }, openHeimdall: {}, closeHeimdall: {})
+        claude: { nil }, secrets: { [] }, openHeimdall: {}, closeHeimdall: {},
+        openInBrowser: { _ in false })
 }

@@ -8,16 +8,25 @@ import Testing
 
 @testable import Heimdall
 
-// The router over a fake set of services that records every call it gets, with a manual clock
-// for the caps. Nothing here reaches a real store, session or job.
+// The generic router over a fake policy and a fake set of services that record every call they
+// get, with a manual clock for the caps. Nothing here reaches a real store, session or job.
 
 private let token = "ghp_" + String(repeating: "A", count: 36)
 private let secret = "literal-secret-1"
 private let done = WireValue.object(["text": .string("done")])
 
-// Records each thing the router asks, in order: "isOn", "has <permission>", the service with its
-// main argument, and "secrets". Every permission is allowed unless a test says otherwise.
-private final class FakeServices: ModuleServices {
+// The module every call comes from, which the fake hands each capability's service.
+private let demo = ModuleEntry(
+    manifest: ModuleManifest(
+        id: "demo", name: "Demo", framework: 1, panels: [ModulePanel(id: "main", title: "Demo")],
+        permissions: []),
+    folder: "/tmp/demo", codeSha256: "", manifestSha256: nil, origin: .dev)
+
+// Records each thing the router asks, in order: "isOn", "has <permission>", "hasChannel <id>" for
+// a chosen target, the service with its main argument, and "secrets". Every permission is allowed
+// unless a test says otherwise. It gives the router a policy and a set of services that record
+// here.
+private final class FakeServices: Sendable {
     struct State {
         var on = true
         var allowed = Set(ModulePermission.allCases)
@@ -35,9 +44,13 @@ private final class FakeServices: ModuleServices {
         var jobAnswer: Result<WireValue, CallRefusal> = .success(done)
         var discussAnswer: Result<Void, CallRefusal> = .success(())
         var secrets: [String] = []
-        // The Slack channels the user chose, and what every Slack call answers.
+        // The Slack channels the user chose, what each Slack call answers, and the refusal every
+        // Slack call gives instead when there's one.
         var chosen: Set<String> = []
-        var slackAnswer: Result<WireValue, CallRefusal> = .success(.array([]))
+        var slackChannels: [SlackChannel] = []
+        var slackPage = SlackPage(messages: [], fetchedAt: nil, pending: false)
+        var slackUser: SlackUser?
+        var slackRefusal: CallRefusal?
     }
 
     private let state = Mutex(State())
@@ -48,7 +61,7 @@ private final class FakeServices: ModuleServices {
         state.withLock { edit(&$0) }
     }
 
-    private func record<T: Sendable>(_ event: String, _ read: (inout State) -> T) -> T {
+    fileprivate func record<T: Sendable>(_ event: String, _ read: (inout State) -> T) -> T {
         let (value, cancel) = state.withLock { s in
             s.events.append(event)
             let value = read(&s)
@@ -59,74 +72,162 @@ private final class FakeServices: ModuleServices {
         return value
     }
 
-    @MainActor func isOn() -> Bool { record("isOn") { $0.on } }
-
-    func has(_ permission: ModulePermission) async -> Bool {
-        record("has \(permission.rawValue)") { $0.allowed.contains(permission) }
+    // The run's policy. The only target a call has is a Slack channel, and the module the
+    // services see is a fixed one, as the router only hands it on.
+    var policy: CallPolicy {
+        CallPolicy(
+            isOn: { self.record("isOn") { $0.on } },
+            has: { permission in
+                self.record("has \(permission.rawValue)") { $0.allowed.contains(permission) }
+            },
+            hasTarget: { target in
+                self.record("hasChannel \(target.value)") { $0.chosen.contains(target.value) }
+            },
+            secrets: { self.record("secrets") { $0.secrets } },
+            calling: { CallingModule(entry: demo, isOn: { true }, allows: { _ in true }) })
     }
 
-    @MainActor func storageGet(_ key: String) async -> WireValue {
-        record("storage.get \(key)") { $0.stored[key] ?? .null }
+    var services: CapabilityServices {
+        CapabilityServices(
+            storage: FakeStorage(self), notify: FakeNotify(self),
+            bifrostData: FakeBifrostData(self), jobs: FakeJobs(self), discuss: FakeDiscuss(self),
+            slack: FakeSlack(self), links: LinksSamples())
+    }
+}
+
+// Storage's calls, recorded with the rest.
+@MainActor
+private final class FakeStorage: StorageCalls {
+    private let services: FakeServices
+
+    nonisolated init(_ services: FakeServices) {
+        self.services = services
     }
 
-    @MainActor func storageSet(_ key: String, _ value: WireValue) async
+    func get(key: String, for module: CallingModule) async -> Result<WireValue, CallRefusal> {
+        services.record("storage.get \(key)") { .success($0.stored[key] ?? .null) }
+    }
+
+    func set(key: String, value: WireValue, for module: CallingModule) async
         -> Result<Void, CallRefusal>
     {
-        record("storage.set \(key)") { s in
+        services.record("storage.set \(key)") { s in
             if case .success = s.setAnswer { s.stored[key] = value }
             return s.setAnswer
         }
     }
+}
 
-    @MainActor func notify(title: String, body: String) async {
-        record("notify \(title)") { _ in () }
+// Notifications, recorded with the rest.
+@MainActor
+private final class FakeNotify: NotifyCalls {
+    private let services: FakeServices
+
+    nonisolated init(_ services: FakeServices) {
+        self.services = services
     }
 
-    @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal> {
-        record("sessions") { .success($0.sessions) }
-    }
-
-    @MainActor func usage() async -> Result<UsageSummary?, CallRefusal> {
-        record("usage") { .success($0.usage) }
-    }
-
-    @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
-        record("serviceStatus") { .success($0.services) }
-    }
-
-    @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
-        record("job \(request.prompt)") { $0.jobAnswer }
-    }
-
-    @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {
-        record("discuss \(request.title)") { $0.discussAnswer }
-    }
-
-    func hasChannel(_ id: String) async -> Bool {
-        record("hasChannel \(id)") { $0.chosen.contains(id) }
-    }
-
-    @MainActor func slackChannels() async -> Result<WireValue, CallRefusal> {
-        record("slackChannels") { $0.slackAnswer }
-    }
-
-    @MainActor func slackHistory(_ channel: String, limit: Int) async
-        -> Result<WireValue, CallRefusal>
+    func notify(title: String, body: String, for module: CallingModule) async
+        -> Result<Void, CallRefusal>
     {
-        record("slackHistory \(channel) \(limit)") { $0.slackAnswer }
+        services.record("notify \(title)") { _ in .success(()) }
+    }
+}
+
+// Bifrost's data, recorded with the rest. The sessions come in the order the test gives them, as
+// the real service has already put them newest first.
+@MainActor
+private final class FakeBifrostData: BifrostDataCalls {
+    private let services: FakeServices
+
+    nonisolated init(_ services: FakeServices) {
+        self.services = services
     }
 
-    @MainActor func slackThread(_ channel: String, ts: String) async
-        -> Result<WireValue, CallRefusal>
+    func sessions(for module: CallingModule) async -> Result<[Session], CallRefusal> {
+        services.record("sessions") { .success($0.sessions.map(\.answer)) }
+    }
+
+    func usage(for module: CallingModule) async -> Result<UsageSummary?, CallRefusal> {
+        services.record("usage") { .success($0.usage) }
+    }
+
+    func serviceStatus(for module: CallingModule) async -> Result<[ServiceSummary], CallRefusal> {
+        services.record("serviceStatus") { .success($0.services) }
+    }
+}
+
+// Module jobs, recorded with the rest. The answer a test gives is a job's answer as the module
+// gets it.
+@MainActor
+private final class FakeJobs: JobsCalls {
+    private let services: FakeServices
+
+    nonisolated init(_ services: FakeServices) {
+        self.services = services
+    }
+
+    func job(prompt: String, input: String, json: Bool, for module: CallingModule) async
+        -> Result<JobAnswer, CallRefusal>
     {
-        record("slackThread \(channel) \(ts)") { $0.slackAnswer }
+        services.record("job \(prompt)") { s in
+            s.jobAnswer.flatMap { JobAnswer(wire: $0).map { .success($0) } ?? .failure(.jobFailed) }
+        }
+    }
+}
+
+// Discuss's call, recorded with the rest.
+@MainActor
+private final class FakeDiscuss: DiscussCalls {
+    private let services: FakeServices
+
+    nonisolated init(_ services: FakeServices) {
+        self.services = services
     }
 
-    @MainActor func slackUser(_ id: String) async -> Result<WireValue, CallRefusal> {
-        record("slackUser \(id)") { $0.slackAnswer }
+    func discuss(title: String, cards: [DiscussCard], for module: CallingModule) async
+        -> Result<Void, CallRefusal>
+    {
+        services.record("discuss \(title)") { $0.discussAnswer }
+    }
+}
+
+// Slack's calls, recorded with the rest, each giving the test's answer for it or the refusal.
+@MainActor
+private final class FakeSlack: SlackCalls {
+    private let services: FakeServices
+
+    nonisolated init(_ services: FakeServices) {
+        self.services = services
     }
 
-    func secrets() async -> [String] { record("secrets") { $0.secrets } }
+    func channels(for module: CallingModule) async -> Result<[SlackChannel], CallRefusal> {
+        services.record("slackChannels") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackChannels)
+        }
+    }
+
+    func history(channel: String, limit: Int, for module: CallingModule) async
+        -> Result<SlackPage, CallRefusal>
+    {
+        services.record("slackHistory \(channel) \(limit)") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackPage)
+        }
+    }
+
+    func thread(channel: String, ts: String, for module: CallingModule) async
+        -> Result<SlackPage, CallRefusal>
+    {
+        services.record("slackThread \(channel) \(ts)") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackPage)
+        }
+    }
+
+    func user(id: String, for module: CallingModule) async -> Result<SlackUser?, CallRefusal> {
+        services.record("slackUser \(id)") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackUser)
+        }
+    }
 }
 
 private struct Rig {
@@ -134,8 +235,9 @@ private struct Rig {
     let services = FakeServices()
     let router: HeimdallRouter
 
-    init() {
-        router = HeimdallRouter(services: services, limits: .standard, clock: clock)
+    init(limits: CallLimits = .standard) {
+        router = HeimdallRouter(
+            policy: services.policy, services: services.services, limits: limits, clock: clock)
     }
 
     func call(_ name: String, _ args: [String: WireValue] = [:]) async -> CallOutcome {
@@ -191,6 +293,120 @@ struct HeimdallRouterTests {
             }
             #expect(await rig.call(row.name, ["title": .number(5)]) == refused(row.refusal))
             #expect(rig.services.events == row.events, "\(row.refusal)")
+        }
+    }
+
+    // The whole chain, one row for each place a call can be refused, each with a call and a state
+    // that would fail every check after that place too: the module off, nothing allowed, no
+    // channel chosen and Slack not connected, unless the row needs a check before it to pass. So
+    // each refusal can only come from its own check, and the services see exactly the checks
+    // before it, in order. The last row passes them all and goes through the filter.
+    //
+    // One pair isn't told apart: the chosen target before the call's own bucket. A call's target
+    // and bucket come from its spec through the generated ModuleCall, not from this fake, and no
+    // spec gives a call both (Slack's reads have a target, storage.set and notify a bucket), so no
+    // call can fail both here. A spec that gives one both needs a row here for that order.
+    @Test func theRouterKeepsItsCheckOrder() async {
+        struct Row {
+            let name: String
+            let args: [String: WireValue]
+            let limits: CallLimits
+            let edit: (inout FakeServices.State) -> Void
+            let outcome: CallOutcome
+            let events: [String]
+        }
+        func doomed(_ state: inout FakeServices.State) {
+            state.on = false
+            state.allowed = []
+            state.chosen = []
+            state.slackRefusal = .slackNotConnected
+            state.secrets = [secret]
+        }
+        var noCalls = CallLimits.standard
+        noCalls.callBurst = 0
+        var noNotes = CallLimits.standard
+        noNotes.notifyBurst = 0
+        let bad: [String: WireValue] = ["channel": .string("general")]
+        let good: [String: WireValue] = ["channel": .string(channelID)]
+        let chose = "hasChannel \(channelID)"
+        let asked = ["isOn", "has slack-read"]
+        let empty = SlackPage(messages: [], fetchedAt: nil, pending: false)
+        let rows = [
+            Row(
+                name: "no.such.call", args: [:], limits: noCalls, edit: { doomed(&$0) },
+                outcome: refused(.tooFast), events: []),
+            Row(
+                name: "no.such.call", args: [:], limits: .standard, edit: { doomed(&$0) },
+                outcome: refused(.moduleOff), events: ["isOn"]),
+            Row(
+                name: "no.such.call", args: [:], limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                }, outcome: refused(.unknownCall), events: ["isOn"]),
+            Row(
+                name: "slack.history", args: bad, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                }, outcome: refused(.notAllowed), events: asked),
+            Row(
+                name: "slack.history", args: bad, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                }, outcome: refused(.badInput), events: asked),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.offAfter = chose
+                }, outcome: refused(.channelNotChosen), events: asked + [chose]),
+            Row(
+                name: "notify", args: notifyArgs, limits: noNotes,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.notify]
+                    $0.offAfter = "has notify"
+                }, outcome: refused(.tooFast), events: ["isOn", "has notify"]),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.chosen = [channelID]
+                    $0.offAfter = chose
+                }, outcome: refused(.moduleOff), events: asked + [chose, "isOn"]),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.chosen = [channelID]
+                }, outcome: refused(.slackNotConnected),
+                events: asked + [chose, "isOn", "slackHistory \(channelID) 30"]),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.chosen = [channelID]
+                    $0.slackRefusal = nil
+                }, outcome: .value(empty.wire),
+                events: asked + [chose, "isOn", "slackHistory \(channelID) 30", "secrets"]),
+        ]
+        for (place, row) in rows.enumerated() {
+            let rig = Rig(limits: row.limits)
+            rig.services.change(row.edit)
+            #expect(await rig.call(row.name, row.args) == row.outcome, "row \(place)")
+            #expect(rig.services.events == row.events, "row \(place)")
         }
     }
 
@@ -254,21 +470,24 @@ struct HeimdallRouterTests {
         #expect(!rig.services.events.contains("secrets"))
     }
 
-    // The clock stands still, so the 101st call comes back too-fast at once rather than waiting
-    // for room, and it reaches nothing. A second later there's room for 100 again.
+    // The clock stands still, so of 101 calls sent together one comes back too-fast at once rather
+    // than waiting for room, and it reaches nothing. A second later there's room for 100 again.
+    // They go together, as one after another each would wait for its own turn on the main actor
+    // behind every other test.
     @Test func aCallFloodIsRefusedNotQueued() async {
         let rig = Rig()
-        var outcomes: [CallOutcome] = []
-        for _ in 0..<101 { outcomes.append(await rig.call("storage.get", getArgs)) }
-        #expect(outcomes.prefix(100).allSatisfy { $0 == .value(.null) })
-        #expect(outcomes.last == refused(.tooFast))
-        #expect(rig.services.events.count { $0 == "storage.get k" } == 100)
-        #expect(rig.services.events.count { $0 == "isOn" } == 200)
-        rig.clock.advance(by: .seconds(1))
-        var again: [CallOutcome] = []
-        for _ in 0..<101 { again.append(await rig.call("storage.get", getArgs)) }
-        #expect(again.prefix(100).allSatisfy { $0 == .value(.null) })
-        #expect(again.last == refused(.tooFast))
+        for flood in 1...2 {
+            let calls = (0..<101).map { _ in
+                Task { await rig.call("storage.get", getArgs) }
+            }
+            var outcomes: [CallOutcome] = []
+            for call in calls { outcomes.append(await call.value) }
+            #expect(outcomes.count { $0 == .value(.null) } == 100)
+            #expect(outcomes.count { $0 == refused(.tooFast) } == 1)
+            #expect(rig.services.events.count { $0 == "storage.get k" } == 100 * flood)
+            #expect(rig.services.events.count { $0 == "isOn" } == 200 * flood)
+            rig.clock.advance(by: .seconds(1))
+        }
     }
 
     // Ten sets and ten notifications go at once, and the 11th of each is too-fast while other
@@ -317,27 +536,6 @@ struct HeimdallRouterTests {
         #expect(rig.services.events.count { $0 == "secrets" } == 2)
     }
 
-    @Test func sessionsAreCappedNewestFirst() async {
-        let rig = Rig()
-        let all = (0..<250).map { session("s\($0)", at: 1_000 + $0) }
-        rig.services.change { $0.sessions = all.shuffled() }
-        let newest = (50..<250).reversed().map { all[$0].wire }
-        #expect(await rig.call("sessions.list") == .value(.array(newest)))
-    }
-
-    // Sessions with the same activity time come in the order of their ids, so the list is the
-    // same every time.
-    @Test func sessionsWithTheSameTimeKeepTheirIDOrder() async {
-        let rig = Rig()
-        let rows = [
-            session("b", at: 5, id: "2"), session("a", at: 5, id: "1"),
-            session("c", at: 9, id: "3"),
-        ]
-        rig.services.change { $0.sessions = rows }
-        let expected = WireValue.array([rows[2].wire, rows[1].wire, rows[0].wire])
-        #expect(await rig.call("sessions.list") == .value(expected))
-    }
-
     // The module goes off while its call waits, as when its last panel closes and its jobs are
     // cancelled: while its permission is looked up, or just after the first check for a call
     // that needs none. The router asks again as it starts the service, so nothing starts, a job
@@ -372,7 +570,7 @@ struct HeimdallRouterTests {
     // MARK: Slack
 
     // A channel the user didn't choose is refused straight after the parse, before the reader
-    // is asked anything, and a direct message's id never gets as far as the check. A module
+    // is asked anything, and so is a direct message's id, which nobody can choose. A module
     // without slack-read isn't asked about its channels at all.
     @Test func aChannelThatWasntChosenIsRefused() async {
         let rig = Rig()
@@ -390,8 +588,9 @@ struct HeimdallRouterTests {
         let direct = Rig()
         #expect(
             await direct.call("slack.history", ["channel": .string("D0123ABCD")])
-                == refused(.badInput))
-        #expect(direct.services.events == ["isOn", "has slack-read"])
+                == refused(.channelNotChosen))
+        #expect(
+            direct.services.events == ["isOn", "has slack-read", "hasChannel D0123ABCD"])
 
         let quiet = Rig()
         quiet.services.change { $0.allowed.remove(.slackRead) }
@@ -402,37 +601,47 @@ struct HeimdallRouterTests {
     }
 
     // Each Slack call with good args reaches its own service, and only the two that read a
-    // channel ask whether it was chosen.
+    // channel ask whether it was chosen. The answer is that service's in the call's shape, and
+    // its refusal goes back as it is.
     @Test func eachSlackCallReachesItsService() async {
         let rig = Rig()
-        let answer = WireValue.object(["id": .string("U0123ABCD"), "name": .string("user-a")])
+        let general = SlackChannel(id: channelID, name: "general")
+        let page = SlackPage(
+            messages: [
+                SlackMessage(
+                    ts: stamp, user: "U0123ABCD", text: "Lunch?", threadTs: nil, replies: 0,
+                    edited: false)
+            ], fetchedAt: 1_733_740_100_000, pending: false)
+        let user = SlackUser(id: "U0123ABCD", name: "user-a")
         rig.services.change {
             $0.chosen = [channelID]
-            $0.slackAnswer = .success(answer)
+            $0.slackChannels = [general]
+            $0.slackPage = page
+            $0.slackUser = user
         }
-        let calls: [(String, [String: WireValue], [String])] = [
-            ("slack.channels", [:], ["slackChannels"]),
+        let calls: [(String, [String: WireValue], WireValue, [String])] = [
+            ("slack.channels", [:], .array([general.wire]), ["slackChannels"]),
             (
-                "slack.history", ["channel": .string(channelID)],
+                "slack.history", ["channel": .string(channelID)], page.wire,
                 ["hasChannel \(channelID)", "slackHistory \(channelID) 30"]
             ),
             (
-                "slack.history", ["channel": .string(channelID), "limit": .number(5)],
+                "slack.history", ["channel": .string(channelID), "limit": .number(5)], page.wire,
                 ["hasChannel \(channelID)", "slackHistory \(channelID) 5"]
             ),
             (
-                "slack.thread", ["channel": .string(channelID), "ts": .string(stamp)],
+                "slack.thread", ["channel": .string(channelID), "ts": .string(stamp)], page.wire,
                 ["hasChannel \(channelID)", "slackThread \(channelID) \(stamp)"]
             ),
-            ("slack.user", ["id": .string("U0123ABCD")], ["slackUser U0123ABCD"]),
+            ("slack.user", ["id": .string("U0123ABCD")], user.wire, ["slackUser U0123ABCD"]),
         ]
-        for (name, args, events) in calls {
+        for (name, args, answer, events) in calls {
             rig.services.change { $0.events = [] }
             #expect(await rig.call(name, args) == .value(answer), "\(name)")
             let between = rig.services.events.filter { $0 != "isOn" && !$0.hasPrefix("has ") }
             #expect(between == events + ["secrets"], "\(name)")
         }
-        rig.services.change { $0.slackAnswer = .failure(.slackNotConnected) }
+        rig.services.change { $0.slackRefusal = .slackNotConnected }
         #expect(await rig.call("slack.channels") == refused(.slackNotConnected))
     }
 
@@ -454,7 +663,7 @@ struct HeimdallRouterTests {
         rig.services.change {
             $0.chosen = [channelID]
             $0.secrets = [access]
-            $0.slackAnswer = .success(page.wire)
+            $0.slackPage = page
         }
         let masked = SlackPage(
             messages: [
@@ -467,32 +676,5 @@ struct HeimdallRouterTests {
             ], fetchedAt: 1_733_740_100_000, pending: false)
         let answer = await rig.call("slack.history", ["channel": .string(channelID)])
         #expect(answer == .value(masked.wire))
-    }
-
-    // 200 rows with long names, folders and branches would be far over the host's line cap, so
-    // the oldest are dropped until the answer fits, and the list comes back cut short rather
-    // than refused as call-too-large. One more row wouldn't have fitted.
-    @Test func aLongSessionListIsCutToFitTheLine() async throws {
-        let rig = Rig()
-        let all = (0..<200).map { index in
-            SessionSummary(
-                id: "id-\(index)", shortId: nil,
-                name: "\(index) " + String(repeating: "n", count: 2_000),
-                state: .working, folder: "/" + String(repeating: "f", count: 1_023),
-                branch: String(repeating: "b", count: 255), lastActivity: index)
-        }
-        rig.services.change { $0.sessions = all }
-        let newest = all.reversed().map(\.wire)
-        guard case .value(.array(let rows)) = await rig.call("sessions.list") else {
-            Issue.record("sessions.list didn't answer with a list.")
-            return
-        }
-        #expect(!rows.isEmpty)
-        #expect(rows.count < 200)
-        #expect(rows == Array(newest.prefix(rows.count)))
-        let result = HostMessage.result(id: Int(Int32.max), outcome: .value(.array(rows)))
-        #expect(try result.encoded().count <= HostLimits.lineBytes)
-        let oneMore = WireValue.array(Array(newest.prefix(rows.count + 1)))
-        #expect(try JSONFile.encode(oneMore, form: .compact).count > SessionSummary.listBytes)
     }
 }

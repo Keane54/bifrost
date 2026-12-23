@@ -22,9 +22,8 @@
 //   replaces it.
 // - A failed move shows its reason in the error line until the user closes it.
 // - While the panel is in a window, it follows the rows, the selection, the Row flash setting,
-//   the icons of the terminal apps, the Interface scale and the label set with Observations.
+//   the icons of the terminal apps and the Interface scale with Observations.
 import AppKit
-import BifrostFoundation
 import BifrostKeyboard
 import BifrostLayout
 import BifrostLook
@@ -40,16 +39,14 @@ package struct WatchlistInput: Equatable, Sendable {
     // The icon of the app that shows each row that has one, by row ID.
     package var appIcons: [String: AppIcon]
     package var metrics: CanvasMetrics
-    package var emptyText: String
 
     @MainActor
-    package init(model: OverviewModel, labels: LabelSet, look: PanelLook) {
+    package init(model: OverviewModel, look: PanelLook) {
         rows = WatchOrder.watched(model.sessions.rows)
         selected = model.selection.selectedId
         rowFlash = model.rowFlash
         appIcons = model.appIcons(rows)
         metrics = look.metrics
-        emptyText = WatchOrder.emptyText(labels)
     }
 }
 
@@ -70,7 +67,7 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
 
     package let scrollView = NSScrollView()
     package let table = WatchlistTable()
-    package let emptyText = PassiveLabel(wrappingLabelWithString: "")
+    package let emptyText = PassiveLabel(wrappingLabelWithString: WatchOrder.emptyText)
     package let errorLine = PanelErrorLine()
     package private(set) var input: WatchlistInput?
     // The reason of the last failed move, until the user closes it or the next move.
@@ -78,7 +75,6 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
 
     private let model: OverviewModel
     private let registry: () -> RegistryService?
-    private let labels: () -> LabelSet
     private let look: PanelLook
     private let filter: () -> WindowKeyFilter?
     private var press: RowPress?
@@ -89,17 +85,14 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
 
     // model: the model that the session lists share (the rows, the selection, the Row flash
     // setting, the icons and the Open and row menu actions). registry gives the registry of the
-    // move, or nil before the start of the services made it. labels gives the label set of the
-    // settings; it can read observed values. filter gives the key filter of the window, for the
-    // hold keys of a row click (D8).
+    // move, or nil before the start of the services made it. filter gives the key filter of the
+    // window, for the hold keys of a row click (D8).
     package init(
-        model: OverviewModel, registry: @escaping () -> RegistryService?,
-        labels: @escaping () -> LabelSet, look: PanelLook,
+        model: OverviewModel, registry: @escaping () -> RegistryService?, look: PanelLook,
         filter: @escaping () -> WindowKeyFilter?
     ) {
         self.model = model
         self.registry = registry
-        self.labels = labels
         self.look = look
         self.filter = filter
         super.init(frame: .zero)
@@ -161,7 +154,7 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
 
     // The values of now.
     private var currentInput: WatchlistInput {
-        WatchlistInput(model: model, labels: labels(), look: look)
+        WatchlistInput(model: model, look: look)
     }
 
     override package func layout() {
@@ -196,7 +189,6 @@ package final class WatchlistPanel: NSView, NSTableViewDataSource, NSTableViewDe
             newIcons: new.appIcons, all: old?.rowFlash != new.rowFlash, columns: [0])
         table.showSelection(new.selected, in: new.rows)
         refreshLooks()
-        emptyText.stringValue = new.emptyText
         emptyText.isHidden = !new.rows.isEmpty
         errorLine.show(error, metrics: new.metrics)
         needsLayout = true

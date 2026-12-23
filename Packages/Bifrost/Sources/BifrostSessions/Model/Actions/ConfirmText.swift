@@ -88,13 +88,11 @@ package enum Confirm {
 
     // The texts of the dialog, or nil when the action needs no confirmation. Only a Stop of a
     // session that works asks first. Delete and Take control always ask.
-    package static func text(_ kind: ConfirmKind, _ row: SessionRow, _ labels: LabelSet)
-        -> ConfirmText?
-    {
+    package static func text(_ kind: ConfirmKind, _ row: SessionRow) -> ConfirmText? {
         switch kind {
-        case .stop: stopText(row, labels)
-        case .takeControl: takeControlText(row, labels)
-        case .delete(let check): deleteText(row, labels, check)
+        case .stop: stopText(row)
+        case .takeControl: takeControlText(row)
+        case .delete(let check): deleteText(row, check)
         }
     }
 
@@ -116,17 +114,16 @@ package enum Confirm {
 
     // MARK: - The texts
 
-    private static func stopText(_ row: SessionRow, _ labels: LabelSet) -> ConfirmText? {
+    private static func stopText(_ row: SessionRow) -> ConfirmText? {
         guard row.state == .working else { return nil }
-        let label = ActionID.stop.title(labels)
+        let label = ActionID.stop.title
         let body =
-            "\(named(row)) is working right now. \(verbs(labels).stopIt) anyway? The current "
-            + "turn will end."
+            "\(named(row)) is working right now. Stop it anyway? The current turn will end."
         return ConfirmText(title: label, body: body, confirm: label)
     }
 
-    private static func takeControlText(_ row: SessionRow, _ labels: LabelSet) -> ConfirmText {
-        let label = ActionID.takeControl.title(labels)
+    private static func takeControlText(_ row: SessionRow) -> ConfirmText {
+        let label = ActionID.takeControl.title
         let who = row.name == row.claudeName ? "" : " \(named(row))"
         let app = row.terminalApp.map(withoutHiddenCharacters) ?? ""
         let place = app.isEmpty ? "its terminal" : app
@@ -134,30 +131,25 @@ package enum Confirm {
         return ConfirmText(title: label, body: body, confirm: label)
     }
 
-    private static func deleteText(_ row: SessionRow, _ labels: LabelSet, _ check: DeleteCheck)
-        -> ConfirmText
-    {
-        let label = ActionID.delete.title(labels)
-        // The title names the session, so the word "session" of the plain label goes:
-        // "Delete fix-a", or "Self-destruct fix-a" with the space labels.
-        let word = " session"
-        let verbOfTitle = label.hasSuffix(word) ? String(label.dropLast(word.count)) : label
-        let title = "\(verbOfTitle) \(named(row))"
-        let verb = verbs(labels).delete
-        let ask = "Are you sure you want to \(verb.lowercased()) this?"
-        let again = "\(verb) anyway"
+    private static func deleteText(_ row: SessionRow, _ check: DeleteCheck) -> ConfirmText {
+        let label = ActionID.delete.title
+        // The title names the session, so it goes without the word "session" of the label:
+        // "Delete fix-a".
+        let title = "Delete \(named(row))"
+        let ask = "Are you sure you want to delete this?"
+        let again = "Delete anyway"
         // claude rm keeps the transcript file, so the text does not say that the conversation
         // goes.
         let plain = ConfirmText(
             title: title,
-            body: "\(verb) \(named(row))? This removes the session from Claude Code and Bifrost.",
+            body: "Delete \(named(row))? This removes the session from Claude Code and Bifrost.",
             confirm: label)
         switch check {
         case .unchecked:
             return plain
         case .shared:
             return ConfirmText(
-                title: title, body: "\(sharedKeeps) \(verb) \(named(row))? \(sharedLater)",
+                title: title, body: "\(sharedKeeps) Delete \(named(row))? \(sharedLater)",
                 confirm: label)
         case .failed:
             return ConfirmText(
@@ -200,14 +192,5 @@ package enum Confirm {
         let name = withoutHiddenCharacters(row.name)
         guard row.name != row.claudeName else { return name }
         return "\(name) (Claude Code name: \(withoutHiddenCharacters(row.claudeName)))"
-    }
-
-    // The verbs of the dialog bodies. The body uses the verbs of the label set, as the title and
-    // the button do.
-    private static func verbs(_ labels: LabelSet) -> (delete: String, stopIt: String) {
-        switch labels {
-        case .plain: ("Delete", "Stop it")
-        case .space: ("Self-destruct", "Power it down")
-        }
     }
 }

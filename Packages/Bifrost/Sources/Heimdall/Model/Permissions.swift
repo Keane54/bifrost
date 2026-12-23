@@ -1,49 +1,10 @@
+import BifrostModuleHostCore
 import BifrostSessions
 
-// What a module can ask for in bifrost-module.json, in the order the approval and Settings list
-// them. Storage and the module's own panels need no permission. The two that reach past Bifrost,
-// reading Slack and opening links in the browser, are Permissive, and each has a target the user
-// picks or sees: the channels they choose for slack-read, and the hosts open-links names.
-package enum ModulePermission: String, CaseIterable, Codable, Sendable, Comparable {
-    case notify
-    case readSessions = "read-sessions"
-    case readUsage = "read-usage"
-    case readServiceStatus = "read-service-status"
-    case jobs = "llm-jobs"
-    // Lets a module start its jobs without a Refresh, so it only counts alongside jobs.
-    case jobsAuto = "llm-jobs-auto"
-    case discuss
-    case slackRead = "slack-read"
-    case openLinks = "open-links"
-
-    package var tier: ModuleTier {
-        switch self {
-        case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto, .discuss:
-            .standard
-        case .slackRead, .openLinks:
-            .permissive
-        }
-    }
-
-    // The texts the user approved with the mockup on 2026-12-01, and the Permissive ones with the
-    // plan on 2026-12-09.
-    package var title: String {
-        switch self {
-        case .notify: "Show notifications"
-        case .readSessions: "See your session list: names, states, folders and branches"
-        case .readUsage: "See your plan usage"
-        case .readServiceStatus: "See the service status Bifrost checks"
-        case .jobs:
-            "Send text to an AI model for short jobs. It can't use the web, files or tools."
-        case .jobsAuto: "Run module jobs without waiting for you to press Refresh"
-        case .discuss: "Suggest sessions for you to start"
-        case .slackRead: "Read messages in the public Slack channels you choose"
-        case .openLinks: "Open links in your browser"
-        }
-    }
-
-    // An enum with raw values gets no Comparable of its own, so it sorts in the order of the cases
-    // above, which is the order the approval lists them.
+// ModulePermission's cases, tiers and titles come from the specs, in Capabilities.generated.swift.
+// An enum with raw values gets no Comparable of its own, so it sorts in the order of its cases,
+// which is the order the approval lists them.
+extension ModulePermission: Comparable {
     package static func < (lhs: Self, rhs: Self) -> Bool { lhs.place < rhs.place }
 
     private var place: Int { Self.allCases.firstIndex(of: self) ?? 0 }
@@ -69,23 +30,29 @@ package enum ModuleTier: String, CaseIterable, Sendable, Comparable {
 
 // One permission the manifest asks for, with the author's reason, which the approval shows under
 // its title, and for open-links the hosts whose links open straight away, which is empty for
-// every other permission and for an open-links whose every link asks. The keys are the
-// manifest's, and the encode leaves out an empty hosts list, so the dev modules store writes what
-// Load reads back.
+// every other permission and for an open-links whose every link asks. An optional one is for a
+// module that runs without it, so a Bifrost that doesn't have it still takes the module, but it
+// needs the user's Allow like any other. The keys are the manifest's, and the encode leaves out
+// an empty hosts list and an optional that's off, so the dev modules store writes what Load
+// reads back.
 package struct PermissionRequest: Codable, Sendable, Equatable {
     package let permission: ModulePermission
     package let reason: String
     package let hosts: [String]
+    package let optional: Bool
 
     private enum CodingKeys: String, CodingKey {
         case permission = "id"
-        case reason, hosts
+        case reason, hosts, optional
     }
 
-    package init(permission: ModulePermission, reason: String, hosts: [String] = []) {
+    package init(
+        permission: ModulePermission, reason: String, hosts: [String] = [], optional: Bool = false
+    ) {
         self.permission = permission
         self.reason = reason
         self.hosts = hosts
+        self.optional = optional
     }
 
     package init(from decoder: any Decoder) throws {
@@ -93,6 +60,7 @@ package struct PermissionRequest: Codable, Sendable, Equatable {
         permission = try container.decode(ModulePermission.self, forKey: .permission)
         reason = try container.decode(String.self, forKey: .reason)
         hosts = try container.decodeIfPresent([String].self, forKey: .hosts) ?? []
+        optional = try container.decodeIfPresent(Bool.self, forKey: .optional) ?? false
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -100,6 +68,49 @@ package struct PermissionRequest: Codable, Sendable, Equatable {
         try container.encode(permission, forKey: .permission)
         try container.encode(reason, forKey: .reason)
         if !hosts.isEmpty { try container.encode(hosts, forKey: .hosts) }
+        if optional { try container.encode(true, forKey: .optional) }
+    }
+}
+
+// A permission the manifest asks for that this Bifrost doesn't know, as a later one added it. The
+// entry is kept as it came, since its other keys are the later Bifrost's business, so a save
+// gives it back whole. It can't be granted here: an optional one the module does without, and one
+// that isn't stops the module running (HostInventory.incompatibility).
+package struct UnknownPermission: Codable, Sendable, Equatable {
+    package let id: String
+    package let optional: Bool
+    package let raw: WireValue
+
+    // Nil unless the entry has a well-formed id this Bifrost doesn't know and optional is true
+    // or left out.
+    package init?(_ raw: WireValue) {
+        guard case .object(let fields) = raw, case .string(let id)? = fields["id"],
+            Self.isWellFormed(id), ModulePermission(rawValue: id) == nil
+        else { return nil }
+        switch fields["optional"] {
+        case nil: optional = false
+        case .bool(true)?: optional = true
+        default: return nil
+        }
+        self.id = id
+        self.raw = raw
+    }
+
+    package init(from decoder: any Decoder) throws {
+        guard let known = Self(try WireValue(from: decoder)) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "Not a permission."))
+        }
+        self = known
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        try raw.encode(to: encoder)
+    }
+
+    // 1 to 40 lower-case ASCII letters, digits and hyphens, the shape every permission's id has.
+    package static func isWellFormed(_ id: String) -> Bool {
+        (1...40).contains(id.utf8.count) && id.utf8.allSatisfy(ModuleManifest.isIDByte)
     }
 }
 
@@ -154,12 +165,25 @@ package enum PermissionNotes {
 // What the manifest suggests for its module jobs, used until the user picks their own in
 // Settings. Either key can be left out, and the encode leaves out a nil one too.
 package struct JobSuggestion: Codable, Sendable, Equatable {
-    package let model: ModelChoice?
+    package let model: JobModel?
     package let dailyCap: Int?
 
-    package init(model: ModelChoice? = nil, dailyCap: Int? = nil) {
+    package init(model: JobModel? = nil, dailyCap: Int? = nil) {
         self.model = model
         self.dailyCap = dailyCap
+    }
+}
+
+extension JobModel {
+    // What --model a job runs with when a manifest names this model. The names are jobs.json's,
+    // and a release keeps every one it shipped, so when Bifrost retires a model this is where its
+    // name gets the one to run instead.
+    package var choice: ModelChoice {
+        switch self {
+        case .opus: .opus
+        case .sonnet: .sonnet
+        case .haiku: .haiku
+        }
     }
 }
 
@@ -172,7 +196,7 @@ package struct JobTerms: Sendable, Equatable {
 
     package init(_ suggestion: JobSuggestion?, standardCap: Int) {
         cap = suggestion?.dailyCap ?? standardCap
-        model = suggestion?.model ?? .standard
+        model = suggestion?.model?.choice ?? .standard
     }
 
     // True when these terms spend more than the ones allowed: a higher cap, or another model,

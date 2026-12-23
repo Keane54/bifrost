@@ -40,6 +40,16 @@ package enum PerformanceText {
 
     package static func terminals(_ count: Int) -> String { "Chat terminals (\(count))" }
 
+    // The module row: "Modules (2)", then "Largest: Ideas, 120 MB" for the host with the most
+    // memory and "Module jobs (1)" while jobs run.
+    package static func modules(_ count: Int) -> String { "Modules (\(count))" }
+
+    package static func largest(_ module: ModuleProcessUse) -> String {
+        "Largest: \(module.name), \(HealthText.memory(module.memory))"
+    }
+
+    package static func moduleJobs(_ count: Int) -> String { "Module jobs (\(count))" }
+
     package static func more(_ count: Int) -> String { "\(count) more" }
 
     package static func frameRate(_ fps: Double?) -> String {

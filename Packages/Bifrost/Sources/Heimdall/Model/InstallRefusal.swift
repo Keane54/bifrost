@@ -39,8 +39,15 @@ package enum InstallRefusal: Error, Sendable, Equatable {
     // The older version Go back would return to has files that don't match its record. The
     // version that runs is fine, so only going back is refused.
     case olderCopyDamaged
+    // The version on offer requires capability revisions this build doesn't have, so the
+    // installed version, which it carries, stays with its folder, record, grants and storage.
+    case updateNeedsNewerBifrost(Incompatibility, installed: String)
+    // The older version Go back would return to requires capability revisions this build doesn't
+    // have, so the version that runs stays.
+    case goBackNeedsNewerBifrost(Incompatibility)
 
-    // The texts the user approved with the mockup on 2026-12-07.
+    // The texts the user approved with the mockup on 2026-12-07, and the two for capability
+    // revisions this build doesn't have with the host inventory decisions on 2026-12-17.
     package var text: String? {
         switch self {
         case .load(.cancelled), .cancelled: nil
@@ -65,6 +72,9 @@ package enum InstallRefusal: Error, Sendable, Equatable {
         case .busy: "Bifrost is already working on this module, try again when it's done."
         case .olderCopyDamaged:
             "The older copy of this module is corrupted, so Bifrost can't go back to it."
+        case .updateNeedsNewerBifrost(let incompatibility, let installed):
+            incompatibility.updateText(keeping: installed)
+        case .goBackNeedsNewerBifrost(let incompatibility): incompatibility.goBackText
         }
     }
 
@@ -79,7 +89,8 @@ package enum InstallRefusal: Error, Sendable, Equatable {
             .release(.badAnswer):
             true
         case .load, .release, .needsCodeHash, .tagNotVersion, .alreadyInstalled, .notAllowed,
-            .cancelled, .notNewer, .tagMoved, .filesChanged, .differentID, .olderCopyDamaged:
+            .cancelled, .notNewer, .tagMoved, .filesChanged, .differentID, .olderCopyDamaged,
+            .updateNeedsNewerBifrost, .goBackNeedsNewerBifrost:
             false
         }
     }

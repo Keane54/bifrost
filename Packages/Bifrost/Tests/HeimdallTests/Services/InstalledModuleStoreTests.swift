@@ -10,13 +10,20 @@ import Testing
 
 // A module's two files as an install reads them. The code names the version, so each version
 // has its own hashes and its own folder.
-func installFiles(_ version: String = "1.2.0", id: String = "demo") throws -> ModuleFiles {
+// A requires goes in as given, and the files are held to the inventory given.
+func installFiles(
+    _ version: String = "1.2.0", id: String = "demo", requires: String? = nil,
+    inventory: HostInventory = .current
+) throws -> ModuleFiles {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
+    let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
     let manifest = #"{"codeSha256":"\#(ModuleCode.sha256(of: code))","framework":1,"#
         + #""id":"\#(id)","name":"Demo","panels":[{"id":"main","title":"Demo"}],"#
-        + #""version":"\#(version)"}"#
-    return try ModuleFolder.check(manifest: Data(manifest.utf8), code: code, limits: .standard)
-        .get()
+        + requiresField + #""version":"\#(version)"}"#
+    return try ModuleFolder.check(
+        manifest: Data(manifest.utf8), code: code, limits: .standard, inventory: inventory
+    )
+    .get()
 }
 
 func exampleSource() throws -> InstallSource {
@@ -144,6 +151,22 @@ struct InstalledModuleStoreTests {
         #expect(entry.manifestSha256 == demo.current.manifestSha256)
     }
 
+    // A record whose requires this build can't meet, as one a later Bifrost installed has once
+    // Bifrost goes back to this version, still opens with everything it had, so the module runs
+    // again once Bifrost is updated. Only its start is refused.
+    @Test func aRecordThisBuildCantRunStillOpens() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let files = try installFiles("1.2.0", requires: laterRequires, inventory: laterInventory)
+        let later = installedModule(files, source: try exampleSource())
+        #expect(HostInventory.current.incompatibility(of: later.manifest) != nil)
+        let store = await openInstalledStore(support)
+        await ended(store.replace([later]))
+        let reopened = await openInstalledStore(support)
+        #expect(reopened.modules == [later])
+        #expect(reopened.modules.first?.manifest.requires == ["slack": slackLater])
+    }
+
     // A hand-edited record can't point a start at a folder outside Modules/installed/<id>/, or
     // at files whose hashes or version don't match the manifest it holds. Each entry that isn't
     // one Bifrost could have written goes on its own, a previous version that fails its checks
@@ -216,14 +239,13 @@ struct InstalledModuleStoreTests {
         #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
-    // A later Bifrost can write an entry this one can't read: one that asks for a permission it
+    // A later Bifrost can write an entry this one can't read: one from a kind of source it
     // added doesn't decode here, and one with a panel icon it added fails Load's checks. Each is
-    // dropped, but its whole folder stays through the open, so going back to the later app finds
-    // the module where it left it, while the rest of the record is tidied as normal. A previous
-    // version in a form this build can't decode keeps its folder the same way, so that app can
-    // still go back to it. The next save leaves them out, and only the open after that clears
-    // their folders.
-    @Test func anEntryThisBuildCantReadKeepsItsFolder() async throws {
+    // held, and its whole folder stays through every open and save, so going back to the later app
+    // finds the module where it left it, while the rest of the record is tidied as normal. A
+    // previous version in a form this build can't decode keeps its folder the same way, so that
+    // app can still go back to it. Only a Remove takes a held entry and lets its folder go.
+    @Test func theTidyLeavesAHeldFolder() async throws {
         let support = try TemporaryFolder()
         defer { support.remove() }
         let source = try exampleSource()
@@ -236,13 +258,12 @@ struct InstalledModuleStoreTests {
         let trail = installedModule(trailNew, previous: trailOld, source: source)
         var trailKept = trail
         trailKept.previous = nil
-        let laterPermission: [[String: Any]] = [["id": "a-later-permission", "reason": "Later."]]
         let laterIcon: [[String: Any]] = [["id": "main", "title": "Maps", "icon": "a-later-icon"]]
         let entries: [[String: Any]] = [
             try object(demo),
             changing(
-                try object(installedModule(notes, source: source)), ["manifest", "permissions"],
-                to: laterPermission),
+                try object(installedModule(notes, source: source)), ["source", "kind"],
+                to: "a-later-kind"),
             changing(
                 try object(installedModule(maps, source: source)), ["manifest", "panels"],
                 to: laterIcon),
@@ -270,10 +291,19 @@ struct InstalledModuleStoreTests {
         let trailFolders = [trail.current.folder, try #require(trail.previous?.folder)]
         #expect(contents("\(installed)/trail") == trailFolders.sorted())
 
+        #expect(store.held.map(\.id) == ["notes", "maps"])
+
         await ended(store.replace(store.modules))
-        #expect(await openInstalledStore(support).modules == [demo, trailKept])
+        let next = await openInstalledStore(support)
+        #expect(next.modules == [demo, trailKept] && next.held == store.held)
+        #expect(contents(installed) == ["demo", "maps", "notes", "trail"])
+        #expect(contents("\(installed)/notes") == ["extra", try #require(names["notes"])].sorted())
+        #expect(contents("\(installed)/trail") == trailFolders.sorted())
+
+        #expect(await next.removeHeld("notes").value)
+        #expect(await next.removeHeld("maps").value)
+        #expect(await openInstalledStore(support).held.isEmpty)
         #expect(contents(installed) == ["demo", "trail"])
-        #expect(contents("\(installed)/trail") == [trail.current.folder])
     }
 
     // A file that doesn't parse opens empty and is copied before the first save over it. The
@@ -320,7 +350,7 @@ struct InstalledModuleStoreTests {
         for text in texts {
             let file = try writeStore(support, Data(text.utf8))
             let store = await openInstalledStore(support)
-            #expect(store.modules == [] && !store.canSave)
+            #expect(store.modules == [] && store.state == .closed)
             #expect(FileManager.default.fileExists(atPath: folder))
             #expect(await store.save([notes]).value == false)
             await ended(store.replace([demo]))

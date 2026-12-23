@@ -96,26 +96,16 @@ struct SideBarModuleTests {
     }
 
     // The side bar in a hosting view in a window tall enough for every button, never ordered
-    // front. With a label set, the bar gets an action runner whose settings hold it, so the
-    // global buttons draw that set's labels.
+    // front.
     @MainActor
     private final class Shown {
         let parts: Parts
         let window: NSWindow
         let host: NSHostingView<SideBarView>
-        private let harness: ActionsHarness?
 
-        init(labels: LabelSet? = nil) async throws {
+        init() async throws {
             UITestApp.prepare()
             parts = try await Parts()
-            if let labels {
-                let harness = try await ActionsHarness()
-                harness.values.settings.labels = labels
-                parts.sideBar.runner = harness.runner
-                self.harness = harness
-            } else {
-                harness = nil
-            }
             host = NSHostingView(rootView: parts.view)
             window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 40, height: 1000),
@@ -203,31 +193,22 @@ struct SideBarModuleTests {
         }
     }
 
-    // M8: every label the bar draws is in BuiltInNames.sideBar, and the list holds nothing the
-    // bar doesn't draw, so no module can take a built-in button's name and a new button can't be
-    // left off the list. The bar is drawn with each label set, and the list is the plain bar in
-    // its order, then what the Space labels draw that the plain ones don't. The tips are read
-    // from the drawn bar, so a button added to the view shows up here even when nothing else
-    // names it, and an off button's reason on a tip's second line isn't part of its name.
+    // M8: every label the bar draws is in BuiltInNames.sideBar, in the bar's order, so no module
+    // can take a built-in button's name and a new button can't be left off the list. The tips
+    // are read from the drawn bar, so a button added to the view shows up here even when nothing
+    // else names it, and an off button's reason on a tip's second line isn't part of its name.
     @Test func theSideBarUsesTheList() async throws {
-        var tips: [String] = []
-        var labels: [String] = []
-        for set in LabelSet.allCases {
-            let shown = try await Shown(labels: set)
-            defer { shown.close() }
-            let drawn = shown.tips.map { String($0.text.prefix { $0 != "\n" }) }
-            #expect(drawn.count == 14, "\(set)")
-            tips += drawn.filter { !tips.contains($0) }
-            let view = shown.parts.view
-            let buttons =
-                [view.overviewButton, view.newOverviewButton, view.selectedItemButton]
-                + view.panelButtons + view.globalButtons
-                + [view.layoutsButton, view.settingsButton]
-            labels += buttons.map(\.label).filter { !labels.contains($0) }
-        }
-        #expect(tips == BuiltInNames.sideBar)
-        #expect(labels == BuiltInNames.sideBar)
-        #expect(tips.suffix(2) == [BuiltInNames.launch, BuiltInNames.reactivateAll])
+        let shown = try await Shown()
+        defer { shown.close() }
+        let tips = shown.tips.map { String($0.text.prefix { $0 != "\n" }) }
+        let view = shown.parts.view
+        let buttons =
+            [view.overviewButton, view.newOverviewButton, view.selectedItemButton]
+            + view.panelButtons + view.globalButtons
+            + [view.layoutsButton, view.settingsButton]
+        #expect(tips.count == 14)
+        #expect(tips == buttons.map(\.label))
+        #expect(BuiltInNames.sideBar == tips)
     }
 
     // The small gap sits only between an installed module's buttons and a dev module's, as the

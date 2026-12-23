@@ -23,8 +23,8 @@ export function record(): Op[][] {
 
 // Sends an event the way the host does, which reaches the newest root.
 export function send(handler: number, value: unknown = null, seq?: number) {
-  assert.equal(typeof host.__bifrostOnEvent, 'function', 'the renderer sets __bifrostOnEvent')
-  host.__bifrostOnEvent!(handler, value, seq)
+  assert.ok(typeof host.__bifrostOnEvent === 'function', 'the renderer sets __bifrostOnEvent')
+  host.__bifrostOnEvent(handler, value, seq)
 }
 
 type Create = Extract<Op, ['create', ...unknown[]]>

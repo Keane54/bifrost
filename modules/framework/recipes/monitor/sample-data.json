@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "calls": {
+    "usage.get": {
+      "source": "account",
+      "updatedAt": 1782123300000,
+      "fiveHour": { "usedPercent": 42, "resetsAt": 1782135000000 },
+      "sevenDay": { "usedPercent": 86, "resetsAt": 1782460800000 }
+    }
+  }
+}

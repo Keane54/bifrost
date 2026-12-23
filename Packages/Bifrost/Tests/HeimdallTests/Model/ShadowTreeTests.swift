@@ -160,7 +160,10 @@ struct ShadowTreeTests {
             ("unknown op", #"[["move",2,3]]"#, .badOp(index: 0)),
             ("too few fields", #"[["hide",2],["append",2]]"#, .badOp(index: 1)),
             ("unknown block", #"[["create",10,"Marquee",{}]]"#, .unknownBlock("Marquee")),
-            ("unknown prop", #"[["create",10,"Stack",{"colour":"red"}]]"#, .badProp(10, "colour")),
+            (
+                "unknown prop", #"[["create",10,"Stack",{"colour":"red"}]]"#,
+                .unknownProp(10, "colour")
+            ),
             ("wrong prop type", #"[["create",10,"Stack",{"gap":"4"}]]"#, .badProp(10, "gap")),
             ("LF in a label", #"[["create",10,"Loading",{"label":"a\nb"}]]"#, .hiddenCharacter(10)),
             ("U+202E in a text node", #"[["text",10,"a\u202Eb"]]"#, .hiddenCharacter(10)),
@@ -178,7 +181,15 @@ struct ShadowTreeTests {
             ("int out of range", #"[["create",10,"Stack",{"gap":33}]]"#, .badProp(10, "gap")),
             (
                 "choice not listed", #"[["create",10,"Stack",{"align":"middle"}]]"#,
+                .unknownValue(10, "align")
+            ),
+            (
+                "choice of the wrong type", #"[["create",10,"Stack",{"align":1}]]"#,
                 .badProp(10, "align")
+            ),
+            (
+                "unknown prop in an update", #"[["update",5,{"colour":"red"}]]"#,
+                .unknownProp(5, "colour")
             ),
             (
                 "handler not {$fn: n}", #"[["create",10,"Button",{"onPress":{"fn":1}}]]"#,
@@ -186,7 +197,7 @@ struct ShadowTreeTests {
             ),
             (
                 "icon not listed", #"[["create",10,"Button",{"icon":"rocket"}]]"#,
-                .badProp(10, "icon")
+                .unknownValue(10, "icon")
             ),
             (
                 "option value twice",
@@ -626,7 +637,7 @@ struct ShadowTreeTests {
                 .badProp(10, "title")
             ),
             ("no title", ["title": .null], .badProp(10, "title")),
-            ("a handler", ["onPress": handler(1)], .badProp(10, "onPress")),
+            ("a handler", ["onPress": handler(1)], .unknownProp(10, "onPress")),
         ]
         for (label, change, refusal) in rows {
             var tree = try baseTree()
@@ -709,8 +720,8 @@ struct ShadowTreeTests {
             ),
             ("no ts", ["slack": .object(["channel": .string("C0123ABCD")])], .badProp(10, "slack")),
             (
-                "a direct message",
-                ["slack": .object(ref.merging(["channel": .string("D0123ABCD")]) { $1 })],
+                "a channel's name",
+                ["slack": .object(ref.merging(["channel": .string("general")]) { $1 })],
                 .badProp(10, "slack")
             ),
             (
@@ -724,7 +735,7 @@ struct ShadowTreeTests {
             ("a string", ["slack": .string("C0123ABCD")], .badProp(10, "slack")),
             (
                 "a handler", ["href": .string("https://example.com/"), "onPress": handler(1)],
-                .badProp(10, "onPress")
+                .unknownProp(10, "onPress")
             ),
         ]
         for (name, props, refusal) in rows {

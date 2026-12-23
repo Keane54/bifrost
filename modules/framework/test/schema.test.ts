@@ -1,81 +1,60 @@
-// Holds the building blocks' rules, the icons, the tree caps and the hidden characters to
-// Heimdall's own Swift, read as text, so none of them can drift from what Bifrost checks and no
-// value is typed in here a second time.
+// Holds the tree caps, the signals and the hidden characters to Heimdall's own Swift, read as text,
+// so none of them can drift from what Bifrost checks and no value is typed in here a second time.
+// The blocks' rules and the icons need no such test, as both sides' come from ui.json.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { join } from 'node:path'
 
-import * as components from '../src/blocks/blocks.ts'
-import { blocks, icons, moduleLimits } from '../src/blocks/schema.ts'
-import type { BlockRule, BlockType } from '../src/blocks/schema.ts'
+import { test } from 'vitest'
+
+import { loadSpecs } from '../../protocol/src/check.ts'
+
+import * as components from '../src/blocks/generated/blocks.ts'
+import { blocks, moduleLimits } from '../src/blocks/schema.ts'
+import { frameworkCatalogue } from '../src/build/compiler/index.ts'
+import type { SignalName } from '../src/client/signals.ts'
 import { cleanText, hiddenRanges, isHidden } from '../src/text.ts'
-import {
-  enumType,
-  findLet,
-  readBlockSchemas,
-  readCases,
-  readFields,
-  readStrings,
-  readSwift,
-  readTrueCases,
-  swiftFile,
-  SwiftFields,
-} from './swift-source.ts'
-import type { Environment, SwiftFile } from './swift-source.ts'
+import type { SwiftFile } from './swift-source.ts'
+import { readCases, readModuleLimits, readSwift, readTrueCases, swiftFile } from './swift-source.ts'
 
-const blocksSwift = readSwift('Heimdall/Model/Blocks.swift')
-const moduleLimitsSwift = readSwift('Heimdall/Model/ModuleLimits.swift')
-const callLimitsSwift = readSwift('Heimdall/Model/CallLimits.swift')
-const wireSwift = readSwift('Heimdall/Model/Wire.swift')
 const rulesSwift = readSwift('BifrostSessions/Model/Rules.swift')
 
-// The names BlockSchema.of reads besides its own lets, each from the Swift that sets it.
-function environment(): Environment {
-  return {
-    limits: readFields(moduleLimitsSwift, 'standard'),
-    wireIDs: findLet(wireSwift, 'wireIDs'),
-    CallLimits: new SwiftFields(new Map([['standard', readFields(callLimitsSwift, 'standard')]])),
-    PropType: enumType,
-  }
-}
-
-// A block's rule as plain data, with the required props and the ones it needs exactly one of
-// sorted as the reader gives them.
-function plain(rule: BlockRule) {
-  return {
-    props: { ...rule.props },
-    required: [...rule.required].sort(),
-    exactlyOne: [...(rule.exactlyOne ?? [])].sort(),
-    children: rule.children,
-  }
-}
-
-test('theBlocksMatchHeimdall', () => {
-  const kinds = readCases(blocksSwift, 'BlockKind')
-  assert.deepEqual(Object.keys(blocks).sort(), kinds.map(kind => kind.value).sort())
-  const schemas = readBlockSchemas(blocksSwift, environment())
-  assert.deepEqual([...schemas.keys()].sort(), kinds.map(kind => kind.name).sort())
-  for (const kind of kinds) {
-    const rule: BlockRule = blocks[kind.value as BlockType]
-    assert.deepEqual(plain(rule), schemas.get(kind.name), kind.value)
-  }
-})
-
 // JSX checks the props, but what reaches the renderer is still the block's name.
+// One that came after the framework baseline isn't there with no Bifrost to have it, and
+// ifSupported comes with the first of them.
 test('eachBlockIsItsWireName', () => {
-  assert.deepEqual(Object.keys(components).sort(), Object.keys(blocks).sort())
-  for (const [name, component] of Object.entries(components)) assert.equal(component, name)
-})
-
-test('theIconsMatchHeimdall', () => {
-  assert.deepEqual([...icons].sort(), readStrings(blocksSwift, 'names').sort())
+  const { later = {} } = frameworkCatalogue
+  const drawn = Object.entries(components).filter(([name]) => name !== 'ifSupported')
+  assert.deepEqual(drawn.map(([name]) => name).sort(), Object.keys(blocks).sort())
+  for (const [name, component] of drawn) {
+    assert.equal(component, Object.hasOwn(later, name) ? undefined : name)
+  }
 })
 
 test('theLimitsMatchHeimdall', () => {
-  const standard = readFields(moduleLimitsSwift, 'standard')
+  const standard = readModuleLimits()
   for (const [key, value] of Object.entries(moduleLimits)) {
     assert.ok(standard.fields.has(key), `ModuleLimits has no ${key}`)
     assert.equal(value, standard.fields.get(key), key)
   }
+})
+
+// A signal gets its revision from the spec that has it, so neither side can change without the lock
+// seeing it.
+test('theSignalsMatchTheSpecs', () => {
+  const root = join(import.meta.dirname, '..', '..', 'protocol')
+  const { specs } = loadSpecs(root)
+  // Neither side lists its signals as data, so their names are read from ModuleSignal, which makes
+  // every one Bifrost sends, and from the type a listener names one by.
+  const signals = specs.flatMap(spec => Object.keys(spec.signals)).sort()
+  const made = readSwift('Heimdall/Model/ModuleSignal.swift').text
+  const sent = [...made.matchAll(/case \.\w+: "(\w+)"/g)].map(([, name]) => name)
+  assert.deepEqual(sent.sort(), signals)
+  const heard: Record<SignalName, true> = { refresh: true, panels: true, focus: true, update: true }
+  assert.deepEqual(Object.keys(heard).sort(), signals)
+  // update is about what Slack has read, and nothing else goes on it later, as every module that
+  // listens for it would hear that too.
+  const owner = specs.find(spec => Object.hasOwn(spec.signals, 'update'))
+  assert.equal(owner?.capability, 'slack')
 })
 
 test('theHiddenCharactersMatchHeimdall', () => {
@@ -109,14 +88,7 @@ function changed(file: SwiftFile, from: string, to: string): { file: SwiftFile; 
 test('theReaderNamesTheFileAndLineItCouldntRead', () => {
   const where = (name: string, line: number) =>
     new RegExp(`^Error: ${name.replaceAll('.', '\\.')}:${line}: couldn't read `)
-  const gap = changed(blocksSwift, 'PropType.int(0...32)', 'PropType.int(0..<33)')
-  assert.throws(() => readBlockSchemas(gap.file, environment()), where(blocksSwift.name, gap.line))
-  const style = changed(blocksSwift, '.choice(["primary", "plain"])', '.choice(buttonStyles)')
-  const read = () => readBlockSchemas(style.file, environment())
-  assert.throws(read, where(blocksSwift.name, style.line))
-  const one = changed(blocksSwift, 'exactlyOne: ["href", "slack"]', 'exactlyOne: targets')
-  const targets = () => readBlockSchemas(one.file, environment())
-  assert.throws(targets, where(blocksSwift.name, one.line))
+  const blocksSwift = readSwift('Heimdall/Model/Capabilities/Blocks.generated.swift')
   const kind = changed(blocksSwift, 'case stack = "Stack"', 'case stack = Stack')
   assert.throws(() => readCases(kind.file, 'BlockKind'), where(blocksSwift.name, kind.line))
   const hidden = changed(rulesSwift, '0x180E,', '0x180E as UInt32,')

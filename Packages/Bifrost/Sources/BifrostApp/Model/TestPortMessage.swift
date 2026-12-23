@@ -528,9 +528,10 @@ extension TestBench {
     }
 }
 
-// What Heimdall's panel shows, as the state names it. A refused link's notice counts as a link.
+// What Heimdall's panel shows, as the state names it. A refused link's notice counts as a link,
+// and clearData is the offer to clear a module's stored data.
 package enum TestPanelItem: String, Sendable, Equatable {
-    case approval, channels, link, discuss
+    case approval, channels, link, discuss, clearData
 }
 
 // Where Slack's account stands, as the state names it. signedOut is a sign-in Slack turned down

@@ -65,7 +65,7 @@ resize, snap and stack them, then save the layout by name.
 1. Download [Bifrost for Apple silicon][dmg] from the
    [latest release](https://github.com/Keane54/bifrost/releases).
 2. Open the DMG and drag Bifrost to Applications.
-3. Open Bifrost. The setup dialog walks you through the rest.
+3. Open Bifrost. A panel offers the optional features, and you can change them later in Settings.
 
 Bifrost updates itself after that, and you can turn automatic checks off in Settings > Updates. If
 you used the Electron version, it updates to this one by itself and keeps your layouts and
@@ -73,7 +73,7 @@ settings.
 
 ## Build and test
 
-You need Xcode 26.6 or later. On a new Mac, also install the Metal Toolchain once:
+You need Xcode 27.3 or later. On a new Mac, also install the Metal Toolchain once:
 
     xcodebuild -downloadComponent MetalToolchain
 
@@ -81,12 +81,43 @@ Before each commit, run the same check as CI:
 
     scripts/check.sh
 
-The check also builds and tests the module workspace in `modules/`, so it needs Node 24.2 or later
+The check also builds and tests the module workspace in `modules/`, so it needs Node 26.13 or later
 and pnpm, and its `modules-install` step needs the network, as it installs the workspace from its
 lockfile and fills pnpm's cache for the scaffold's offline test. To run only the workspace's
-checks, use `pnpm --dir modules test`. For one package's tests, run `node --test 'test/*.test.ts'`
-in its folder, with the glob in quotes so Node expands it, as Node 24 reads a bare folder after
-`--test` as a file to run.
+checks, use `pnpm --dir modules test`, which builds, type-checks and runs every suite once. It's
+the only command that checks everything, and the one CI runs. `pnpm --dir modules lint` checks the
+workspace's lint and layout with Biome, as a new module's `pnpm lint` does, writing nothing.
+
+The workspace's tests run on Vitest. From `modules/`, once `pnpm build` has built the framework:
+
+    pnpm exec vitest run host-check/test/checks.test.ts -t aSignalIsLogged   # one test
+    pnpm exec vitest run host-check/test/checks.test.ts                       # one file
+    pnpm exec vitest run --project host-check                                 # one package
+    pnpm exec vitest run --reporter=json --outputFile=.build/vitest.json      # results as JSON
+    pnpm test:changed           # the tests that import what you changed, or pass a branch
+    pnpm test:types             # the type tests, which tsc checks
+    pnpm test:coverage          # V8 coverage, in modules/coverage as text, HTML and JSON
+
+None of these is the full check, as each runs part of the suite or, like the JSON and coverage runs,
+skips the build and the type check, so `pnpm test` is what says the workspace passes. Judge any run
+by its exit status alone: when a type project's tsc can't run, Vitest exits with 1 but still counts
+its type tests as passed, and its JSON can say `"success": true`. Coverage has no thresholds yet, as
+V8 can't see code that runs bundled in a vm or in a child process, and they wait until that code is
+accounted for. A coverage run with `--project` reports nothing, as Vitest 5.1.2 reads the include
+list from the project's own folder, so narrow one with file paths instead. `pnpm test:watch` and
+`pnpm test:ui` are there when you want them.
+
+For a small change, check as you go with the narrowest of these that reaches what you changed, and
+run the whole suite once at the end: the file you're working on while you work on it, which takes
+seconds, then its package's project, then `pnpm test` before you hand the work on, merge or
+release. Pick the project rather than `test:changed` to see a change through, as `test:changed`
+and `vitest related` only follow imports. They miss a test that runs your code in a child process,
+such as the framework's command, the generator, `pack.ts` or a scaffolded module, and one that
+reads a file rather than importing it, such as a fixture, a template or a capability spec, while a
+package's project holds all of them.
+
+Vitest runs two workers on CI and, locally, the Mac's cores less four, from two up to eight. Set
+`VITEST_MAX_WORKERS` or pass `--maxWorkers` to pick another number for a run.
 
 Run any other test through the test sandbox, which keeps tests away from your real Claude Code
 files, the network and the Keychain:
@@ -136,7 +167,7 @@ and the sign-in times out.
 | `Config/` | Build settings and the Debug app's Info.plist |
 | `scripts/` | The check script, the test sandbox, the smoke test and the fake `claude` and `gh` |
 | `tools/bench/` | The performance bench |
-| `modules/` | The module workspace: the framework and the scaffold that go to npm, and the host check's test modules |
+| `modules/` | The module workspace: `protocol`, the specs that the calls on both sides are generated from, the framework and the scaffold that go to npm, and the host check's test modules. The map in [`CLAUDE.md`](CLAUDE.md) says where each part is and what to run when you change it |
 | `tools/module-host-check/` | The host check app, which runs the real module host the way Bifrost does |
 
 ## Docs
@@ -149,8 +180,8 @@ and the sign-in times out.
   [Live details and skills](docs/explainers/live-and-skills.html),
   [Reviews](docs/explainers/reviews.html) and
   [Heimdall and modules](docs/explainers/heimdall.html).
-- [`docs/writing-modules.md`](docs/writing-modules.md) walks through writing a module, from the
-  scaffold to a release.
+- [`docs/writing-modules.md`](docs/writing-modules.md) is the way in to writing a module, and
+  [`docs/module-framework.md`](docs/module-framework.md) to changing the framework it's built with.
 - [`docs/release.md`](docs/release.md) explains releases.
 - [`PRIVACY.md`](PRIVACY.md) says what Bifrost keeps and sends, Slack included.
 - [`docs/WRITING.md`](docs/WRITING.md) explains how to write the docs.

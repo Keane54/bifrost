@@ -1,3 +1,4 @@
+import BifrostFoundation
 import Darwin
 
 // Gives one read of the process table. The app uses ProcessTable. A test gives a fake.
@@ -35,7 +36,7 @@ package struct ProcessTable: ProcessSampling {
                 ProcessSample(
                     pid: pid, parent: pid_t(bitPattern: info.pbsi_ppid),
                     footprint: usage.ri_phys_footprint,
-                    cpuTime: cpuTime(ticks: usage.ri_user_time &+ usage.ri_system_time)))
+                    cpuTime: MachTime.duration(ticks: usage.ri_user_time &+ usage.ri_system_time)))
         }
         return table
     }
@@ -66,18 +67,4 @@ package struct ProcessTable: ProcessSampling {
         }
         return result == 0 ? info : nil
     }
-
-    // The CPU times of proc_pid_rusage are in units of the Mach time base. The time base gives
-    // nanoseconds.
-    private static func cpuTime(ticks: UInt64) -> Duration {
-        guard timebase.denom > 0 else { return .zero }
-        let nanoseconds = Double(ticks) * Double(timebase.numer) / Double(timebase.denom)
-        return .nanoseconds(Int64(nanoseconds))
-    }
-
-    private static let timebase: mach_timebase_info_data_t = {
-        var base = mach_timebase_info_data_t()
-        mach_timebase_info(&base)
-        return base
-    }()
 }

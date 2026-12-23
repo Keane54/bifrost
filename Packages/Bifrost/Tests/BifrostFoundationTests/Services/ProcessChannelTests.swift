@@ -167,6 +167,23 @@ struct ProcessChannelTests {
         #expect(code == 0)
     }
 
+    // The child holds 64 MB and spends at least 50 ms of its own CPU time before it says ready,
+    // then waits on stdin, so its CPU time stays put while the test reads it twice.
+    @Test func usageGivesFootprintAndCPUTime() async throws {
+        let channel = try await perl(
+            #"my $s = "x" x (64 * 1024 * 1024); my $u = (times)[0]; "#
+                + #"1 while (times)[0] - $u < 0.05; $| = 1; print "ready\n"; <STDIN>;"#)
+        #expect(try await channel.nextLine(limit: lineLimit) == bytes("ready"))
+        let usage = try #require(channel.usage())
+        #expect(usage.footprint > 48 * 1024 * 1024)
+        #expect(usage.cpuTime >= .milliseconds(50))
+        let kernel = try #require(cpuTime(of: channel.pid))
+        #expect(max(usage.cpuTime - kernel, kernel - usage.cpuTime) < .milliseconds(1))
+        channel.closeOutbox()
+        #expect(await channel.exit() == .exited(0))
+        #expect(channel.usage() == nil)
+    }
+
     @Test func stderrKeepsItsTail() async throws {
         let channel = try await perl(#"printf STDERR "line %05d\n", $_ for 1 .. 10000;"#)
         #expect(await channel.exit() == .exited(0))

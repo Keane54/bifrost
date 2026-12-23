@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.node.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["."],
+  "exclude": ["**/*.test-d.ts", "**/*.test-d.tsx"]
+}

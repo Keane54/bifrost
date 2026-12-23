@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { checkTag } from '../../framework/src/build/version.ts'
 import { runStep } from '../../test/workflow.ts'
@@ -187,7 +188,10 @@ test('onlyTheReleaseJobCanWriteAndItRunsNoTests', () => {
   const last = releaseSteps.at(-1) ?? []
   assert.deepEqual(pairs(child(last, 'env').children), ['GH_TOKEN: ${{ github.token }}'])
   const others = [...checkSteps, ...releaseSteps.slice(0, -1)]
-  assert.deepEqual(others.filter(step => keys(step).includes('env')), [])
+  assert.deepEqual(
+    others.filter(step => keys(step).includes('env')),
+    [],
+  )
   assert.equal(text.match(/GH_TOKEN|GITHUB_TOKEN/g)?.length, 1)
 
   // Each job's checkout leaves no credentials behind for the steps that follow it, and neither
@@ -203,7 +207,8 @@ test('onlyTheReleaseJobCanWriteAndItRunsNoTests', () => {
     const node = steps.filter(step => uses(step, 'actions/setup-node'))
     assert.equal(node.length, 1)
     assert.deepEqual(pairs(child(node[0] ?? [], 'with').children), [
-      'node-version: "24"',
+      'node-version: "26"',
+      'check-latest: true',
       'package-manager-cache: false',
     ])
   }
@@ -212,7 +217,7 @@ test('onlyTheReleaseJobCanWriteAndItRunsNoTests', () => {
 test('aTagThatIsntTheVersionStopsTheRunBeforeTheInstall', t => {
   const script = runBlock(readFileSync(workflowPath, 'utf8'), 'Check the tag is the version')
   const folder = mkdtempSync(join(tmpdir(), 'module-tag-check-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   // The step runs as GitHub runs it, from a file under bash -e (runStep), with this test's Node
   // first on the PATH.
   const path = [dirname(process.execPath), process.env.PATH].join(delimiter)
@@ -225,9 +230,16 @@ test('aTagThatIsntTheVersionStopsTheRunBeforeTheInstall', t => {
   // It takes the same tags as the framework's checkTag for a good version. A bad version is the
   // release step's to refuse, as only the framework knows the version's rules.
   const cases = [
-    ['0.1.0', 'v0.1.0'], ['0.1.0', '0.1.0'], ['0.1.0', 'v0.2.0'], ['0.1.0', '0.1'],
-    ['0.1.0', 'V0.1.0'], ['0.1.0', 'release-0.1.0'], ['0.1.0', 'v0.1.0-beta.1'],
-    ['1.0.0-beta.1', 'v1.0.0-beta.1'], ['1.0.0-beta.1', '1.0.0-beta.1'], ['1.0.0-beta.1', 'v1.0.0'],
+    ['0.1.0', 'v0.1.0'],
+    ['0.1.0', '0.1.0'],
+    ['0.1.0', 'v0.2.0'],
+    ['0.1.0', '0.1'],
+    ['0.1.0', 'V0.1.0'],
+    ['0.1.0', 'release-0.1.0'],
+    ['0.1.0', 'v0.1.0-beta.1'],
+    ['1.0.0-beta.1', 'v1.0.0-beta.1'],
+    ['1.0.0-beta.1', '1.0.0-beta.1'],
+    ['1.0.0-beta.1', 'v1.0.0'],
   ] as const
   for (const [version, tag] of cases) {
     const done = check(version, tag)

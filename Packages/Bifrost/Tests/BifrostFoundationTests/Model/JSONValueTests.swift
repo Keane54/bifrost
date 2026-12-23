@@ -85,9 +85,9 @@ struct JSONValueTests {
 
 // A stored type with two known keys and the unknown fields of its file.
 private struct Stored: Codable, Equatable {
-    enum Key: String, CodingKey { case version, labels }
+    enum Key: String, CodingKey { case version, mode }
 
-    var labels = "plain"
+    var mode = "small"
     var unknown = UnknownFields()
 
     init() {}
@@ -95,13 +95,13 @@ private struct Stored: Codable, Equatable {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
-        labels = (try? container.decode(String.self, forKey: .labels)) ?? "plain"
+        mode = (try? container.decode(String.self, forKey: .mode)) ?? "small"
     }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
         try container.encode(1, forKey: .version)
-        try container.encode(labels, forKey: .labels)
+        try container.encode(mode, forKey: .mode)
         try unknown.encode(to: encoder)
     }
 }
@@ -109,9 +109,9 @@ private struct Stored: Codable, Equatable {
 @Suite("unknown fields")
 struct UnknownFieldsTests {
     @Test func theDecodeKeepsOnlyTheKeysThatTheTypeDoesNotName() throws {
-        let text = #"{"version": 1, "labels": "space", "theme": "light", "zoom": [2]}"#
+        let text = #"{"version": 1, "mode": "large", "theme": "light", "zoom": [2]}"#
         let stored = try JSONDecoder().decode(Stored.self, from: Data(text.utf8))
-        #expect(stored.labels == "space")
+        #expect(stored.mode == "large")
         #expect(stored.unknown.values == ["theme": "light", "zoom": [2]])
     }
 
@@ -119,13 +119,13 @@ struct UnknownFieldsTests {
     // stores.
     @Test func theEncodeWritesTheUnknownFieldsAfterTheKnownKeys() throws {
         var stored = Stored()
-        stored.labels = "space"
+        stored.mode = "large"
         stored.unknown = UnknownFields(["theme": "light", "zoom": [2]])
         let text = String(decoding: try JSONFile.encode(stored), as: UTF8.self)
         #expect(
             text == """
                 {
-                  "labels" : "space",
+                  "mode" : "large",
                   "theme" : "light",
                   "version" : 1,
                   "zoom" : [

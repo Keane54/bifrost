@@ -13,8 +13,9 @@ import Synchronization
 //   (a raw value or an unknown field with no JSON form).
 // - The store can ask for a backup copy before the first save, for example of a file of a later
 //   version. That copy logs nothing.
-// - If a copy fails, the saver logs it and turns the save off, so the file stays. Then each save
-//   writes nothing. A new copy replaces an old copy.
+// - If a copy fails, the save writes nothing, so the file stays. Each later save tries the copy
+//   again and writes only once there is one, as a full disk can have room again. The saver logs
+//   the first failure. A new copy replaces an old copy.
 // - Another read error, for example a folder at the path or no permission, gives the default
 //   value and no saver, so the store never writes over a file that it did not read.
 // - With a size limit, a value whose compact JSON has more bytes than the limit is not saved,
@@ -27,7 +28,8 @@ package final class FileSaver: Sendable {
     // The result of one save.
     package enum SaveResult: Sendable, Equatable {
         case saved
-        // No write ran: the save is off, or the value is larger than the limit.
+        // No write ran: the copy before the first save failed, or the value is larger than the
+        // limit.
         case skipped
         // The write failed.
         case failed(FileError)
@@ -42,11 +44,10 @@ package final class FileSaver: Sendable {
 
     // What the first save does before its write.
     private enum Step {
-        // Copy the file to this path. logged is true for the copy of a file that does not parse.
-        case copyFirst(String, logged: Bool)
+        // Copy the file to this path. logged is true for the copy of a file that does not parse,
+        // and failed once a copy has failed, so the log hears of it one time.
+        case copyFirst(String, logged: Bool, failed: Bool)
         case save
-        // The copy failed, so no save writes.
-        case off
     }
 
     package let path: String
@@ -73,7 +74,7 @@ package final class FileSaver: Sendable {
         self.form = form
         self.steps = steps
         self.log = log
-        step = Mutex(copy.map { .copyFirst($0, logged: unreadable) } ?? .save)
+        step = Mutex(copy.map { .copyFirst($0, logged: unreadable, failed: false) } ?? .save)
     }
 
     // Read and decode a store file off the main actor (see openNow).
@@ -149,18 +150,21 @@ package final class FileSaver: Sendable {
             return .skipped
         }
         return step.withLock { state in
-            if case .copyFirst(let target, let logged) = state {
+            if case .copyFirst(let target, let logged, let failed) = state {
                 do {
                     try JSONFile.copy(path, to: target)
                     if logged { log.record(.keptUnreadableCopy(file: path, copy: target)) }
                     state = .save
                 } catch {
-                    let failure = FileError(error, call: .copy(to: target), path: path)
-                    log.record(.copyFailed(file: path, copy: target, what: what, error: failure))
-                    state = .off
+                    if !failed {
+                        let failure = FileError(error, call: .copy(to: target), path: path)
+                        log.record(
+                            .copyFailed(file: path, copy: target, what: what, error: failure))
+                    }
+                    state = .copyFirst(target, logged: logged, failed: true)
+                    return .skipped
                 }
             }
-            guard case .save = state else { return .skipped }
             do {
                 try JSONFile.write(data, to: URL(fileURLWithPath: path), steps: steps)
                 return .saved
@@ -178,9 +182,21 @@ package final class FileSaver: Sendable {
 // Each save gets a generation: one more than the save before it. saved(_:) gives the result of
 // the first write whose generation is at least the generation of a save, so a store can wait
 // until the file holds a change before it acts on it.
+// With retries, a write that failed runs again on its own, with the same value and generation,
+// after 5 seconds, then 30, then every minute, until one saves or a new save takes its place, and
+// only the first failure in a row is logged. No store has it unless it asks, and ended hears the
+// generation and the result of every write, in the turn it ends.
 @MainActor
 package final class SaveQueue<Value: Encodable & Sendable> {
     private let saver: FileSaver
+    // The clock the retries wait on, or nil for a queue that has none.
+    private let retries: (any Clock<Duration>)?
+    private let ended: (@MainActor (Int, Bool) -> Void)?
+    // The newest value, kept for the retries until it's saved.
+    private var newest: Value?
+    // The failures since the last write that saved, and the wait before the next try.
+    private var failures = 0
+    private var retry: Task<Void, Never>?
     // The value that waits for its write, with its generation.
     private var waiting: (generation: Int, value: Value)?
     // The save task. nil when no write runs and no value waits.
@@ -193,9 +209,20 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     // The calls of saved(_:) that wait for the write of their generation.
     private var waiters: [(generation: Int, wake: CheckedContinuation<Bool, Never>)] = []
 
-    package init(_ saver: FileSaver) {
-        self.saver = saver
+    package convenience init(_ saver: FileSaver) {
+        self.init(saver, retries: nil, ended: nil)
     }
+
+    package init(
+        _ saver: FileSaver, retries: (any Clock<Duration>)?,
+        ended: (@MainActor (Int, Bool) -> Void)?
+    ) {
+        self.saver = saver
+        self.retries = retries
+        self.ended = ended
+    }
+
+    deinit { retry?.cancel() }
 
     // True when each save has ended, and the last write failed or wrote nothing.
     package var lastWriteFailed: Bool {
@@ -207,21 +234,54 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     @discardableResult
     package func save(_ value: Value) -> Task<Void, Never> {
         generation += 1
+        if retries != nil { newest = value }
+        return write(value)
+    }
+
+    // Writes a value that failed again now rather than at its next retry, once the write that
+    // runs has ended, and gives the generation the file holds, or nil when the last write failed.
+    // That isn't the newest one when a save came in the moment the write ended. With nothing
+    // unsaved it writes nothing.
+    @discardableResult
+    package func retryNow() async -> Int? {
+        await task?.value
+        if lastWriteFailed, let newest { await write(newest).value }
+        return written.saved ? written.generation : nil
+    }
+
+    @discardableResult
+    private func write(_ value: Value) -> Task<Void, Never> {
+        retry?.cancel()
+        retry = nil
         waiting = (generation, value)
         if let task { return task }
         let task = Task {
             while let next = waiting {
                 waiting = nil
                 let result = await saver.save(next.value)
-                if case .failed(let failure) = result {
+                failures = result == .saved ? 0 : failures + 1
+                if case .failed(let failure) = result, retries == nil || failures == 1 {
                     saver.log.record(.saveFailed(what: saver.what, error: failure))
                 }
                 finish(next.generation, saved: result == .saved)
             }
             self.task = nil
+            if lastWriteFailed { startRetry() } else { newest = nil }
         }
         self.task = task
         return task
+    }
+
+    private func startRetry() {
+        guard let retries else { return }
+        let waits: [Duration] = [.seconds(5), .seconds(30), .seconds(60)]
+        let wait = waits[min(failures, waits.count) - 1]
+        retry = Task { [weak self] in
+            guard (try? await retries.sleep(for: wait)) != nil, !Task.isCancelled,
+                let self, let newest
+            else { return }
+            write(newest)
+        }
     }
 
     // True when the file holds the value of the generation: the first write whose generation is
@@ -235,6 +295,7 @@ package final class SaveQueue<Value: Encodable & Sendable> {
     // Record the end of the write of the generation, and wake each call that waits for it.
     private func finish(_ ended: Int, saved: Bool) {
         written = (ended, saved)
+        self.ended?(ended, saved)
         let due = waiters.filter { $0.generation <= ended }
         waiters.removeAll { $0.generation <= ended }
         for waiter in due { waiter.wake.resume(returning: saved) }

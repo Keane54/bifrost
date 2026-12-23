@@ -197,8 +197,8 @@ extension Shell {
     }
 
     // Slack's parts for Heimdall's core: the account, and a reader that reads with its tokens on
-    // a way to Slack of its own. A Disconnect or a sign-out waits for the reader to drop every
-    // message it holds before Settings hears Slack has gone.
+    // a way to Slack of its own. The core's Slack service has the reader drop every message it
+    // holds at a Disconnect or a sign-out, before Settings hears Slack has gone.
     static func slackParts(
         _ account: SlackAccount?, parts: ShellSlackParts?, services: AppServices,
         log: @escaping @Sendable (String) -> Void
@@ -206,7 +206,6 @@ extension Shell {
         guard let account, let parts else { return nil }
         let reader = SlackReader(
             tokens: account, web: parts.web(), clock: services.clock, now: services.now, log: log)
-        account.onDisconnect = { [weak reader] in await reader?.forgetAll() }
         return SlackParts(account: account, reader: reader)
     }
 
@@ -358,31 +357,56 @@ extension Shell {
         // With no core nothing's granted, as an empty record allows nothing.
         let record = core?.record(manifest.id) ?? ModuleRecord()
         let jobs = record.grants.has(.jobs, in: manifest)
+        let taken = core?.taken(manifest.id)
         return manifest.permissions.map { asked in
             let on = record.grants.has(asked.permission, in: manifest)
+            let unsaved = taken?.permissions.contains(asked.permission) == true
             return ModulePermissionRow(
                 id: asked.permission.rawValue, title: asked.permission.title,
                 reason: asked.reason, on: on, enabled: asked.permission != .jobsAuto || jobs,
                 detail: permissionDetail(asked, record: record, manifest: manifest, core: core),
-                action: asked.permission == .slackRead && on ? ModulesRows.chooseChannels : nil)
+                action: asked.permission == .slackRead && on ? ModulesRows.chooseChannels : nil,
+                optional: asked.optional,
+                warning: unsaved ? unsavedWarning(taken?.state, on: on) : nil)
         }
     }
 
-    // The line under a permission's reason. slack-read lists its channels by name once the
-    // user has saved them in the picker this run, and by id otherwise, as heimdall.json keeps
-    // only ids and names are never stored. open-links names the hosts whose links open straight
-    // away: those the user allowed while it's on, and those an Allow would give while it's off.
+    private static func unsavedWarning(_ state: HeimdallStore.Taken.State?, on: Bool) -> String? {
+        switch state {
+        case nil, .saving: nil
+        case .unsaved: ModulesRows.unsaved(on: on, afterRestart: false)
+        case .untilQuit: ModulesRows.unsavedUntilQuit
+        case .stuck: ModulesRows.unsaved(on: on, afterRestart: true)
+        case .stuckUntilQuit: ModulesRows.unsaved(on: on, afterRestart: true, trying: false)
+        }
+    }
+
+    // The line under a permission's reason. slack-read lists its channels in the connected
+    // workspace, by name once the user has saved them in the picker this run, and by id otherwise,
+    // as heimdall.json keeps only ids and names are never stored. With none there, it says so when
+    // channels are kept for another workspace, or for when Slack's connected again. open-links
+    // names the hosts whose links open straight away: those the user allowed while it's on, and
+    // those an Allow would give while it's off.
     private static func permissionDetail(
         _ asked: PermissionRequest, record: ModuleRecord, manifest: ModuleManifest,
         core: HeimdallCore?
     ) -> String? {
         switch asked.permission {
         case .slackRead:
-            ModulesRows.channels(record.channels.map { core?.channelName($0) ?? $0 })
+            slackDetail(record, channels: core?.channels(of: manifest.id) ?? [], core: core)
         case .openLinks: PermissionNotes.links(record.allowedHosts(in: manifest) ?? asked.hosts)
         case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto, .discuss:
             nil
         }
+    }
+
+    private static func slackDetail(
+        _ record: ModuleRecord, channels: [String], core: HeimdallCore?
+    ) -> String {
+        guard channels.isEmpty, record.keepsChannels, let core else {
+            return ModulesRows.channels(channels.map { core?.channelName($0) ?? $0 })
+        }
+        return core.isSlackConnected ? ModulesRows.channelsElsewhere : ModulesRows.channelsWaiting
     }
 
     // The module jobs group of the row, only for a module that asks for them: the model and cap
@@ -434,16 +458,35 @@ extension Shell {
     {
         guard let installed else { return [] }
         let core = hub.core
-        return zip(installed.modules, installed.entries).map { module, entry in
+        let rows = zip(installed.modules, installed.entries).map { module, entry in
             let current = module.current.version.text
             return InstalledModuleRow(
                 id: module.id, name: module.manifest.name, version: current,
                 source: source(module.source, home: home), tier: module.manifest.tier.badge,
-                problem: hub.problem(of: module.id)?.text,
+                problem: hub.problemText(of: module.id),
                 update: installed.updates[module.id].flatMap { updateRow($0, current: current) },
                 goBack: module.olderVersion?.version.text,
                 permissions: permissionRows(entry, core: core), jobs: jobsRow(entry, core: core))
         }
+        return rows + installed.held.map(heldRow)
+    }
+
+    // The row of an installed entry this build can't use, after the ones it can. It goes by its id
+    // when the entry gives no name Bifrost would show.
+    static func heldRow(_ held: HeldModule) -> InstalledModuleRow {
+        InstalledModuleRow(
+            id: held.id, name: held.name ?? held.id, version: held.version ?? "", source: "",
+            tier: "", problem: ModulesRows.held, held: true)
+    }
+
+    // The same for a dev entry, with the folder it was loaded from when it names one.
+    static func heldDevRow(_ held: HeldModule, home: String) -> DevModuleRow {
+        let folder = held.folder.map {
+            ModulesRows.shortFolder(withoutHiddenCharacters($0), home: home)
+        }
+        return DevModuleRow(
+            id: held.id, name: held.name ?? held.id, folder: folder ?? "",
+            problem: ModulesRows.held, tier: "", held: true)
     }
 
     // Where an installed module came from, as its row shows it: the repo's owner/name, or the
@@ -638,7 +681,7 @@ extension Shell {
             channelsLoaded: heimdall?.channelsLoaded ?? false)
         if let slackAccount {
             parts.slack = Self.testSlackStatus(slackAccount.state)
-            if let core = modules.core, let reader = core.slack?.reader {
+            if let core = modules.core, let reader = core.slackService.parts?.reader {
                 let channels = Set(modules.modules.flatMap { core.channels(of: $0.id) })
                 for channel in channels {
                     parts.cached[channel] = await reader.cachedCount(channel)
@@ -654,6 +697,7 @@ extension Shell {
         case .channels: .channels
         case .link, .linkRefused: .link
         case .discuss: .discuss
+        case .clearData: .clearData
         }
     }
 

@@ -23,7 +23,7 @@ package enum SourceLinkTarget: Sendable, Equatable {
     package static func slackRef(_ value: WireValue) -> SourceLinkTarget? {
         guard case .object(let fields) = value,
             Set(fields.keys).isSubset(of: ["channel", "ts", "thread"]),
-            case .string(let channel)? = fields["channel"], SlackIDs.isChannel(channel),
+            case .string(let channel)? = fields["channel"], SlackIDs.isConversation(channel),
             case .string(let ts)? = fields["ts"], SlackIDs.isTimestamp(ts)
         else { return nil }
         switch fields["thread"] {
@@ -109,12 +109,12 @@ package enum LinkRule {
 
     // The link to a Slack message in the workspace at teamURL, built by Heimdall alone:
     // <team>archives/<channel>/p<ts without its dot>, and for a reply ?thread_ts=<thread>&cid=
-    // <channel> after it. nil when the team URL isn't https under .slack.com or an id isn't
-    // Slack's.
+    // <channel> after it. nil when the team URL isn't https under .slack.com, an id isn't Slack's
+    // or the channel isn't one a module may read.
     package static func slackURL(teamURL: String, channel: String, ts: String, thread: String?)
         -> URL?
     {
-        guard let team = SlackConnection.teamURL(teamURL), SlackIDs.isChannel(channel),
+        guard let team = SlackConnection.teamURL(teamURL), SlackEligibility.mayRead(channel),
             SlackIDs.isTimestamp(ts), thread.map(SlackIDs.isTimestamp) ?? true
         else { return nil }
         var text = "\(team)archives/\(channel)/p\(ts.filter { $0 != "." })"
