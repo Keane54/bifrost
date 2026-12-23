@@ -42,9 +42,17 @@ test('ciRunsEveryPhaseOfCheckSh', () => {
     })),
   )
   assert.equal(found.filter(each => each.run?.includes('--phase')).length, phases.length)
-  // Only the summary can fail without failing the job, and the build is only kept from a good run,
-  // as the step that writes its times has no if of its own.
-  assert.equal(checks.match(/continue-on-error:/g)?.length, 1)
+  // Only the summary can fail without failing the job, which nothing else can say either.
+  const lenient = checks.split(/^(?= {6}- )/m).filter(each => /\bcontinue-on-error\b/.test(each))
+  assert.deepEqual(
+    lenient.map(each => /^ {8}id: (.*)$/m.exec(each)?.[1]),
+    ['summary'],
+  )
+  // The check of all the results comes right after the phases and stops the job, and the build is
+  // only kept from a good run, as neither step has an if of its own.
+  const confirm = step(checks, 'confirm')
+  assert.deepEqual([confirm.if, confirm.run], [undefined, 'scripts/check.sh --summary'])
+  assert.equal(found[baseline + 1 + phases.length]?.id, 'confirm')
   assert.match(step(checks, 'summary').run ?? '', /^scripts\/check\.sh --summary >> /)
   assert.equal(step(checks, 'save-times').if, undefined)
   assert.equal(step(checks, 'logs').if, 'failure()')
@@ -158,15 +166,20 @@ test('aPhaseCheckShDoesntHaveFails', t => {
 // step's log sits between a stop and its token, which has to be on a line of its own.
 test('aFailedStepsLogCantRunAWorkflowCommand', t => {
   const { phase } = checker(t)
+  // What failed comes first, even when it's a long way before the end.
   const { lines } = phase('first', {
-    A: "echo '::error::not one of ours'; printf 'no line end'; exit 1",
+    A: "echo '✘ it broke'; echo '::error::error: not ours'; seq 60; printf 'no line end'; exit 1",
     GITHUB_ACTIONS: 'true',
   })
   const stop = lines.findIndex(line => line.startsWith('::stop-commands::'))
   const token = (lines[stop] ?? '').replace('::stop-commands::', '')
   assert.match(token, /^resume-[0-9a-f]{32}$/)
   assert.deepEqual(lines.slice(stop + 1), [
-    '::error::not one of ours',
+    'What failed in a.log, up to 40 lines:',
+    '✘ it broke',
+    '::error::error: not ours',
+    'The last 40 lines of a.log:',
+    ...Array.from({ length: 39 }, (_, index) => String(index + 22)),
     'no line end',
     `::${token}::`,
     '::error title=First things::The a check failed. Its whole log is in check-logs.',
@@ -178,6 +191,8 @@ test('aFailedStepsLogCantRunAWorkflowCommand', t => {
 test('aCancelledRunStopsWhereItIs', t => {
   const { run } = checker(t)
   assert.deepEqual(run({ C: 'kill -TERM $PPID' }), { status: 1, lines: ['ok a', 'ok b'] })
+  // A summary fails unless everything passed, which is how CI's confirm step finds a gap.
+  assert.equal(run({ SUMMARISE: 'yes' }).status, 1)
   assert.deepEqual(run({ SUMMARISE: 'yes', JOB_STATUS: 'failure' }).lines, [
     '### Checks failed',
     '',

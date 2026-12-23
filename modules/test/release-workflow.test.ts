@@ -966,6 +966,15 @@ test.for<{
     rows: [`| GitHub release | Published as ${released} |`, '| npm | Failed |'],
   },
   {
+    when: 'the publish job failing, maybe after the release is out',
+    change: { PUBLISH: 'failure', NPM: 'skipped' },
+    title: 'Publishing failed, check the releases page',
+    rows: [
+      '| GitHub release | Failed, check the ' +
+        '[releases page](https://github.com/owner/repo/releases) |',
+    ],
+  },
+  {
     when: 'signing failing',
     change: { SIGN: 'failure', VERIFY: 'skipped', PUBLISH: 'skipped', NPM: 'skipped' },
     title: 'Release failed',

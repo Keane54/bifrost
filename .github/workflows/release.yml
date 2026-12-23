@@ -927,6 +927,8 @@ jobs:
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           package="https://www.npmjs.com/package/@bifrost-modules"
           app=$(result "$PUBLISH" "Published as [v$version]($repo/releases/tag/v$version)")
+          # The tag and the release can be out by the time a later step of that job fails.
+          [ "$PUBLISH" != failure ] || app="Failed, check the [releases page]($repo/releases)"
           sdk="[module-framework]($package/module-framework/v/$version)"
           sdk="$sdk and [create-module]($package/create-module/v/$version)"
           sdk=$(result "$NPM" "Published $sdk")
@@ -945,6 +947,8 @@ jobs:
           done
           if [ "$failed" = yes ] && [ "$PUBLISH" = success ]; then
             title="Bifrost $version published, but a later job failed"
+          elif [ "$PUBLISH" = failure ]; then
+            title="Publishing failed, check the releases page"
           elif [ "$failed" = yes ]; then
             title="$mode failed"
           elif [ "$MODE" = dry-run ]; then

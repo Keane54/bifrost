@@ -109,16 +109,20 @@ run_step() {
     fi
 }
 
-# On GitHub, prints the end of a failed step's log and names the step in an annotation, so most
-# failures can be read without downloading the logs. A test can print a line that reads as a
+# On GitHub, prints the lines of a failed step's log that say what failed (Swift Testing's, a
+# compiler's and Vitest's), as they can be thousands of lines before the end, then the end of the
+# log, and names the step in an annotation, so most failures can be read without downloading the
+# logs. A test can print a line that reads as a
 # workflow command, so GitHub takes no commands until it sees the token. The empty line is for a
 # log whose last line doesn't end.
 show_failure() {
     [ "${GITHUB_ACTIONS:-}" = true ] || return 0
     token="resume-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-    echo "The last 100 lines of $1.log:"
     echo "::stop-commands::$token"
-    tail -n 100 "$logs/$1.log"
+    echo "What failed in $1.log, up to 40 lines:"
+    LC_ALL=C grep -aE '✘|error: |(^|[^A-Za-z])FAIL ' "$logs/$1.log" | head -n 40 | cut -c 1-500
+    echo "The last 40 lines of $1.log:"
+    tail -n 40 "$logs/$1.log"
     echo
     echo "::$token::"
     echo "::error title=$phase_title::The $1 check failed. Its whole log is in check-logs."
@@ -128,7 +132,8 @@ show_failure() {
 finish_steps() {
     if [ "$summarise" = yes ]; then
         print_summary
-        exit 0
+        [ "$summary_failed" = no ]
+        exit
     fi
     if [ -n "$only_phase" ]; then
         case " $phases " in
@@ -162,8 +167,9 @@ duration() {
 # --- The summary --------------------------------------------------------------------------------
 #
 # check.sh --summary goes through the same phases and steps as a run, so a step that never ran
-# shows as "Not run" rather than going missing. It only prints names from check.sh, numbers and
-# the address GitHub gave for the logs, never a test's output, so nothing in it needs escaping.
+# shows as "Not run" rather than going missing, and it exits 1 unless every step passed. It only
+# prints names from check.sh, numbers and the address GitHub gave for the logs, never a test's
+# output, so nothing in it needs escaping.
 
 rows=""
 failures=""

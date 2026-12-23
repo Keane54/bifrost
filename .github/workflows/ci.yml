@@ -258,6 +258,12 @@ jobs:
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: scripts/check.sh --keep-going --phase smoke
 
+      # A phase that's missing here, or whose failure was let through, stops the job at this step.
+      # It only prints to the log, and the last step writes the same table to the run's page.
+      - name: Confirm every check passed
+        id: confirm
+        run: scripts/check.sh --summary
+
       # An xcconfig file reads "//" as the start of a comment. This step reads the Sparkle key of
       # the Release app that check.sh built, so a key that the build cut fails here.
       - name: Verify Sparkle configuration

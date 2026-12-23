@@ -21,7 +21,8 @@
 # the last run of the other phases found. CI runs each phase as a step of its own that way, so the
 # run's page shows where it is. A new phase needs its step in .github/workflows/ci.yml too, which
 # modules/test/ci-workflow.test.ts checks.
-# With --summary, it runs nothing and prints the results of the last run in Markdown, for CI.
+# With --summary, it runs nothing and prints the results of the last run in Markdown, for CI. It
+# exits 1 unless every step passed.
 # With --clean, the script removes the .build folder when the run ends.
 #
 # The script never starts the Release build. It only builds that app.
