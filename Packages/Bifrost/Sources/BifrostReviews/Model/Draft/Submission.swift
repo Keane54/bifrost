@@ -31,11 +31,11 @@ package struct SentReview: Sendable, Equatable {
     package var isEmpty: Bool { body.trimmed().isEmpty && comments.isEmpty }
 }
 
-// A reply as it goes to GitHub, and the one of your draft that it was. lastSeen: the newest comment
-// there that you'd seen when you wrote it, so after a restart a later one still counts as new.
+// A reply as it goes to GitHub, and the one of your draft that it was. lastSeen is that one's, so
+// after a restart a question that came later still counts as new.
 package struct SentReply: Sendable, Equatable {
     package var conversation: NodeID
-    package var lastSeen: NodeID
+    package var lastSeen: Date
     package var text: String
     package var draft: UUID
 }
@@ -319,14 +319,14 @@ extension Submission.Operation.Content {
             self = .push(from: from, to: to)
         case "reply":
             guard let conversation = fields["conversation"]?.nodeID,
-                let lastSeen = fields["lastSeen"]?.nodeID, let text = fields["text"]?.string,
+                let lastSeen = fields["lastSeen"]?.time, let text = fields["text"]?.string,
                 let draft = fields["draft"]?.string.flatMap(UUID.init(uuidString:))
             else { return nil }
             self = .reply(
                 SentReply(conversation: conversation, lastSeen: lastSeen, text: text, draft: draft))
         case "resolve":
             guard let conversation = fields["conversation"]?.nodeID,
-                let lastSeen = fields["lastSeen"]?.nodeID
+                let lastSeen = fields["lastSeen"]?.time
             else { return nil }
             self = .resolve(ResolveTick(conversation: conversation, lastSeen: lastSeen))
         case Submission.Operation.review:
@@ -345,13 +345,12 @@ extension Submission.Operation.Content {
         case .reply(let reply):
             [
                 "conversation": .string(reply.conversation.text),
-                "lastSeen": .string(reply.lastSeen.text), "text": .string(reply.text),
+                "lastSeen": .time(reply.lastSeen), "text": .string(reply.text),
                 "draft": .string(reply.draft.uuidString.lowercased()),
             ]
         case .resolve(let tick):
             [
-                "conversation": .string(tick.conversation.text),
-                "lastSeen": .string(tick.lastSeen.text),
+                "conversation": .string(tick.conversation.text), "lastSeen": .time(tick.lastSeen),
             ]
         case .review(let review): review.fields
         case .request(let people): ["people": .array(people.map(JSONValue.string))]

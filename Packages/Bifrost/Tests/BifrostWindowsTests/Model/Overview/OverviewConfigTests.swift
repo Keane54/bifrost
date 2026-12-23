@@ -60,7 +60,7 @@ struct OverviewConfigTests {
             ])
         #expect(
             OverviewColumn.allCases.map(\.defaultWidth) == [
-                28, 184, 76, 84, 200, 130, 90, 84, 68, 112,
+                28, 184, 76, 84, 200, 130, 90, 84, 80, 112,
             ])
         #expect(
             OverviewColumn.allCases.filter(\.sortsDescendingFirst) == [.context, .cost, .activity])

@@ -863,6 +863,7 @@ extension CIRoundTests.Rounds {
         #expect(
             Set(names) == [
                 "input-\(id).json", "mode-\(id).md", "full-\(id).diff", "log-101-\(id).txt",
+                "access-\(id).json",
             ])
         let log = try String(
             contentsOf: CIInput.Files.log(files, job: try job(101)), encoding: .utf8)
@@ -2174,6 +2175,36 @@ extension CIRoundTests.People {
 
 extension CIRoundTests.Held {
     // MARK: - Fixes that wait for the user
+
+    // A test fix that would go by itself waits when a line it adds may hold a token.
+    @Test func aFixThatMayHoldATokenWaits() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix("ghp_" + String(repeating: "a", count: 36))
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(f.held?.line == "Pending review - may contain a token")
+        #expect(f.held?.mayHold == .token && f.held?.checks == .unclear)
+        #expect(f.heldChange?.paths == [CIFixture.file])
+        await f.end()
+    }
+
+    // A fix that waits for another reason keeps that reason, and still needs its own Apply when it
+    // may hold a token.
+    @Test func aHeldFixForAppCodeSaysThatItMayHoldAToken() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix("ghp_" + String(repeating: "a", count: 36))
+        try f.changeApp()
+        try await f.endTurn(result: f.result(paths: [CIFixture.app, CIFixture.file]))
+        await ended(round)
+        #expect(f.held?.line == "Pending review - changes src/app.ts and 1 more file")
+        #expect(f.held?.mayHold == .token)
+        await f.end()
+    }
 
     // A fix that changes app code waits as a held change on the head: nothing reaches the branch,
     // the commit sits under its held ref, the question names the first file that isn't a test,

@@ -621,13 +621,13 @@ one. What opens can depend on the default apps of your Mac.
   titled like "5-hour limit at 92%" should show once for that period, also while the Bifrost
   window has the focus. With extra usage on for your account, the title should be "Warning: extra
   usage is on". Click it: the window should come to the front with the Usage HUD.
-- [ ] Before a release: with extra usage on for your account and something spent, compare "Spent
-  this billing period" in the Usage HUD with the amounts on the provider's usage page. If they're
-  out by a hundred, or nobody can check, make `ExtraUsageView.amount` return nil, which leaves the
-  amounts out and changes nothing else.
+- [ ] Before the amounts of extra credits can show: set `ExtraUsageRules.showsAmounts` to true in a
+  local build, and with something spent on your account compare "Extra credits" in the Usage HUD
+  with the provider's usage page, the currency too. If they match, keep it on, and the notification
+  gives the amount as well. If they're out by a hundred, correct `ExtraUsageRules.money` first.
 - [ ] In the same check, look at the account's monthly spending limit. With none set, Claude Code's
-  own `/usage` shows no spend on Pro, Max and Ultra, so if the HUD shows no "Spent" line either, the
-  provider doesn't give the amount. The notice, the dot and the notification can't work for that
+  own `/usage` shows no spend on Pro, Max and Ultra, so if the HUD shows no "Extra credits" either,
+  the provider doesn't give the amount. The notice, the dot and the notification can't work for that
   account then, and that's a limit of the answer rather than a fault.
 - [ ] On a team plan, check that the amount is your own and not the whole team's. If it's the
   team's, "On your account, from any device." is wrong and the feature needs another look.
@@ -885,6 +885,18 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   handle it", and no round should start on that head. In Settings, turning on "Fix failing CI
   automatically" should ask first. Is each text clear?
   ([reviews R39](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a scratch PR of one of your own repositories, make the test need a file in a folder of your
+  home that isn't a build tool's, such as `~/.foo`, and ask for a small fix in a comment. The fix
+  should still go, and the row should show "Checks incomplete" in amber with a tip that names the
+  check and `~/.foo`. Add `~/.foo` in Settings > Reviews, "Folders that rounds may read", and ask
+  for another fix: the note should be gone after that round. Is it clear what was closed, and what
+  you can do about it?
+  ([reviews R45](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a scratch PR whose tests run without a network, ask in a comment for a small change to a
+  file in `.github/workflows`, and for the tests to be run. The card should say "Tested - " with the
+  name of the check and "passed." If it says "Bifrost couldn't confirm if this was tested.", look at
+  how the round ran the check: in a pipe that's right, and otherwise Claude Code's record has
+  another form than Bifrost expects.
 - [ ] On a scratch PR of yours, push a change to its base branch that conflicts with the PR. After
   the next poll that sees GitHub's conflict, the row should show "Has conflicts" in amber, with a
   tip that names Resolve now, and it should keep its place in its status group (no red box).

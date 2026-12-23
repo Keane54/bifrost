@@ -84,7 +84,7 @@ struct ReviewDraftTests {
         let done = DraftNote(
             anchor: box.anchor, text: "Use `<` here.", finished: true, finding: "r1-0")
         let reply = DraftReply(
-            conversation: thread, lastSeen: try ReviewData.node("PRRC_1"), text: "It does now.",
+            conversation: thread, lastSeen: Rows.at(-10), text: "It does now.",
             finished: true)
         store.files.type(pr) {
             $0.draft.comments = [box, done]
@@ -99,7 +99,7 @@ struct ReviewDraftTests {
             $0.place = LinePlace(path: "src/a.swift", side: .left, line: 3)
         }
         let before = store.files[pr].draft
-        let tick = ResolveTick(conversation: thread, lastSeen: try ReviewData.node("PRRC_2"))
+        let tick = ResolveTick(conversation: thread, lastSeen: Rows.at(-5))
         store.files.type(pr) { $0.draft.resolves = [tick] }
         #expect(store.files[pr].draft.replies == before.replies)
         #expect(store.files[pr].draft.comments == before.comments)
@@ -192,9 +192,9 @@ struct ReviewDraftTests {
         let odd = "{\"id\": \"later\", \"text\": \"Two.\"}"
         let reply = """
             {"id": "6f1f0c1e-9a0b-4b0e-8a55-0a4f3f0d2c12", "conversation": "PRRT_1",
-             "lastSeen": "PRRC_1", "text": "Yes.", "finished": false, "new": [2]}
+             "lastSeen": 1794312000000, "text": "Yes.", "finished": false, "new": [2]}
             """
-        let tick = "{\"conversation\": \"PRRT_1\", \"lastSeen\": \"PRRC_1\", \"new\": 3}"
+        let tick = "{\"conversation\": \"PRRT_1\", \"lastSeen\": 1794312000000, \"new\": 3}"
         let text = """
             {"version": 1, "pr": "Owner-A/Repo-A#7", "earlier": ["Old."], "notes": ["n"],
              "draft": {"comments": [\(odd), \(known)], "replies": [\(reply)], "summary": "S",
@@ -246,6 +246,7 @@ struct ReviewDraftTests {
         for part in [
             "\"draft\": 3", "\"draft\": {\"comments\": 3}", "\"draft\": {\"summary\": 1}",
             "\"draft\": {\"resolves\": \"x\"}", "\"submission\": {}",
+            "\"tried\": {\"a\": 1}",
         ] {
             let text = "{\"version\": 1, \"earlier\": [\"Old.\"], \(part)}"
             #expect(SavedReview.read(Data(text.utf8)) == .later)
@@ -277,13 +278,13 @@ struct ReviewDraftTests {
         review.draft.comments = [try note(" \n", finished: false)]
         #expect(review.isSpent && !review.isEmpty)
         let thread = try ReviewData.node("PRRT_1")
-        let tick = ResolveTick(conversation: thread, lastSeen: thread)
+        let tick = ResolveTick(conversation: thread, lastSeen: Rows.now)
         let changes: [(inout ReviewDraft) throws -> Void] = [
             { $0.comments[0].text = "x" }, { $0.summary = "S" }, { $0.resolves = [tick] },
             {
                 $0.replies = [
                     DraftReply(
-                        conversation: thread, lastSeen: thread, text: "Yes.", finished: false)
+                        conversation: thread, lastSeen: Rows.now, text: "Yes.", finished: false)
                 ]
             },
         ]
@@ -300,12 +301,12 @@ struct ReviewDraftTests {
         let thread = try ReviewData.node("PRRT_1")
         let later: JSONValue = [
             "comments": [["id": "later"]],
-            "resolves": [["conversation": "PRRT_2", "lastSeen": "PRRC_1"]],
+            "resolves": [["conversation": "PRRT_2", "lastSeen": .time(Rows.now)]],
         ]
         var draft = try #require(ReviewDraft(later))
         draft.comments = [try note("Use `<`."), try note(" ", finished: false)]
         draft.replies = [
-            DraftReply(conversation: thread, lastSeen: thread, text: "Yes.", finished: false)
+            DraftReply(conversation: thread, lastSeen: Rows.now, text: "Yes.", finished: false)
         ]
         draft.summary = "Two points."
         #expect(

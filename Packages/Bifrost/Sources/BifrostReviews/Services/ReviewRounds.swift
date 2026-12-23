@@ -71,7 +71,8 @@ package final class ReviewRounds {
         viewer: { [weak self] in self?.answer()?.viewer },
         eventLine: { [weak self] in self?.eventLine($0) },
         inUse: { [weak self] in self?.sessions.requestInUse($0) ?? false },
-        coAuthor: { [weak self] in self?.config.coAuthor })
+        coAuthor: { [weak self] in self?.config.coAuthor },
+        outgoing: { [sessions, userHome] in sessions.outgoing(home: userHome) })
     // The own requests of the user (RequestRounds.swift).
     private(set) lazy var own = OwnRequests(
         store: store, repos: repos, writes: writes, now: now,
@@ -199,6 +200,7 @@ package final class ReviewRounds {
         self.now = now
         self.clock = clock
         timeline = Timeline(clock)
+        sessions.addedFolders = config.folders
     }
 
     // MARK: - Start and stop
@@ -324,6 +326,7 @@ package final class ReviewRounds {
     // New settings: the count of the sessions, the models and the automatic rounds.
     package func apply(_ new: ReviewsConfig) {
         config = new
+        sessions.addedFolders = new.folders
         queue.setMax(new.maxSessions)
     }
 
